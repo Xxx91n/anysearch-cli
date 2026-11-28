@@ -1,9 +1,9 @@
 // Best-effort removal of work files a killed run left next to a file it was
 // publishing.
 //
-// Design: no database binding — node:fs/node:path plus the dependency-free pid
-// check, kept out of migration-backup.ts so config writes never load
-// better-sqlite3.
+// Design: no database binding — node:fs/node:path plus the pid check, which
+// pulls in one integer predicate and nothing else, kept out of
+// migration-backup.ts so config writes never load better-sqlite3.
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

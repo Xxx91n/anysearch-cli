@@ -33,9 +33,8 @@ const dist = join(root, "apps", "cli", "dist", "index.js");
 const DELTA_OUT = process.env.ANS_VERTICAL_DELTA_OUT
   ?? join(root, ".scratch", "vertical-eval", "delta.json");
 const rawLimit = process.env.ANS_VERTICAL_DELTA_LIMIT;
-// Only an unset variable means "no cap". A set value is decimal digits or a
-// failure: Number("") is 0, and Number("1e3")/Number("0x10") are integers that a
-// plain isInteger check would accept as a smaller cap than the one written.
+// Decimal digits or a failure: Number() would read "1e3" and "0x10" as other
+// numbers, so a plain isInteger check would accept a cap nobody wrote.
 const limitSet = rawLimit !== undefined;
 const limitDigits = /^[0-9]+$/.test((rawLimit ?? "").trim());
 const limitNum = limitSet ? (limitDigits ? Number((rawLimit ?? "").trim()) : NaN) : 0;

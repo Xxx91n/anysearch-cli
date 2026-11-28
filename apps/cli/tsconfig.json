@@ -16,6 +16,9 @@
       "@anysearch-cli/retriever": [
         "../../packages/retriever/src/index.ts"
       ],
+      "@anysearch-cli/retriever/num": [
+        "../../packages/retriever/src/num.ts"
+      ],
       "@anysearch-cli/store": [
         "../../packages/store/src/index.ts"
       ],

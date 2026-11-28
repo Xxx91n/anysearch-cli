@@ -281,7 +281,7 @@ export async function runSearch(args: string[]): Promise<number> {
     if (isJson) {
       // 这次跑用的预算。评测是另起一个进程跑 --json 的，看不到内存里的
       // CompositionResult，钟只能跟着这份输出走，否则量出来的数说不清是几秒。
-      const deadlineMs = reportedDeadlineMs(engine);
+      const deadlineMs = armedDeadlineMs;
       const out = {
         query: queryClean,
         mode,

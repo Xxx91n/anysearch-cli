@@ -27,3 +27,12 @@ test("a list holding a non-string or empty id is refused as missing", () => {
     );
   }
 });
+
+// A sparse array has a length but no ids: `every` skips its holes, so this one
+// used to pass and read as three usable arms with `null` in the output.
+test("a sparse arm list is refused as missing", () => {
+  assert.throws(
+    () => envelopeArmLists({ ...full, providersQueried: new Array(3) }),
+    /retriever envelope metadata missing providersQueried$/,
+  );
+});

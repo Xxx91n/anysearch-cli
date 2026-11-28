@@ -6,6 +6,7 @@
 // consolidate() is now a shell that calls pure consolidateState() then executes I/O.
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
+import { signedRowIdRef } from "@anysearch-cli/store";
 import { loadPiCodingAgent } from "./pi-sdk";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
@@ -259,9 +260,7 @@ export function collectRecallSourceRefs(
     for (const hit of internal) {
       const rowid = Number(hit?.rowid);
       if (!Number.isInteger(rowid) || rowid === 0) continue;
-      const ref = rowid > 0
-        ? { kind: "material" as const, id: rowid }
-        : { kind: "knowledge" as const, id: Math.abs(rowid) };
+      const ref = signedRowIdRef(rowid);
       const key = ref.kind + ":" + ref.id;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1753,14 +1752,10 @@ export class MemoryPipeline {
                   if (!include) break;
                   parts.push(include);
                   used += sep + include.length;
-                  // The hit id encoding already carries the kind: a positive
-                  // rowid is an archived material, a negative one a knowledge
-                  // row (see SessionStore's semantic arm).
+                  // The hit id encoding carries the kind; signedRowIdRef owns it.
                   const rowid = Number(h?.rowid);
                   if (!Number.isInteger(rowid) || rowid === 0) continue;
-                  const ref = rowid > 0
-                    ? { kind: "material" as const, id: rowid }
-                    : { kind: "knowledge" as const, id: Math.abs(rowid) };
+                  const ref = signedRowIdRef(rowid);
                   const key = ref.kind + ":" + ref.id;
                   if (seen.has(key)) continue;
                   seen.add(key);

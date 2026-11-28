@@ -1,4 +1,5 @@
-// Backfill fixture checks. CI runs these every time; the push gate only when it runs the full suite.
+// Backfill fixture checks. CI runs these every time; the push gate runs them
+// with the other shared judgments on a full run (#672).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -6,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -112,7 +113,7 @@ function tree(t, options = {}) {
   mkdirSync(join(dir, "domains"));
   writeFileSync(join(dir, "domains", "docs.toml"), "[sources]\nurlAllowlist = [\"" + DOCS_HOST + "\"]\n", "utf8");
   writeJson(join(dir, "eval-badcases.json"), { badcases: [badcase()] });
-  writeJson(join(dir, "eval-golden.json"), golden(options.goldenQuestion));
+  writeJson(join(dir, GOLDEN_FILE), golden(options.goldenQuestion));
   writeJson(join(dir, "eval-looks.coverage.json"), coverage());
   return dir;
 }
@@ -133,7 +134,7 @@ function run(dir, args, nodeArgs = [], env = {}) {
   return r;
 }
 
-const LEDGERS = ["eval-golden.json", "eval-badcases.json", "eval-looks.coverage.json"];
+const LEDGERS = [GOLDEN_FILE, "eval-badcases.json", "eval-looks.coverage.json"];
 
 function ledgerText(dir, file) {
   try {
@@ -224,7 +225,7 @@ const REJECTS = [
   },
   {
     name: "--new rejects entry values that are not objects",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries.push(null); },
     pattern: /entries must contain objects/,
   },
@@ -278,7 +279,7 @@ const REJECTS = [
   },
   {
     name: "an out-of-range golden scope is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.scopes["docs-g0001"] = "sometimes"; },
     pattern: /scope for docs-g0001 must be stub\|live\|both/,
   },
@@ -293,73 +294,73 @@ const REJECTS = [
   },
   {
     name: "a golden schema other than anysearch/docs-golden@1 is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.schema = "anysearch/docs-golden@9"; },
     pattern: /schema must be anysearch\/docs-golden@1/,
   },
   {
     name: "an empty golden entries list is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries = []; },
     pattern: /has no entries/,
   },
   {
     name: "an empty golden scopes map is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.scopes = {}; },
     pattern: /scopes must not be empty/,
   },
   {
-    name: "a golden scopes value that is not an object is rejected",
-    file: "eval-golden.json",
+    name: "a golden scopes map that is an array is rejected",
+    file: GOLDEN_FILE,
     edit: (g) => { g.scopes = []; },
     pattern: /scopes must be an object/,
   },
   {
     name: "a golden entries value that is not an array is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries = {}; },
     pattern: /entries must be an array/,
   },
   {
     name: "a golden entry with a repeated id is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries.push(liveRow("docs-g0001", "How do I install the widget twice?")); },
     pattern: /duplicate id: docs-g0001/,
   },
   {
     name: "a golden entry whose id is not a string is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries[0].id = 7; },
     pattern: /entry id must be a non-empty string/,
   },
   {
     name: "a golden entry without a domain is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { delete g.entries[0].domain; },
     pattern: /has no domain/,
   },
   {
     name: "a golden entry whose verdict is outside answer|abstain is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries[0].expected.verdict = "maybe"; },
     pattern: /expected.verdict must be answer/,
   },
   {
     name: "a golden entry without a scope is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?")); },
     pattern: /entry docs-g0002 has no scope/,
   },
   {
     name: "a tombstoned golden entry carrying a scope is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.entries[0].tombstone = tombstone(); },
     pattern: /tombstoned entry docs-g0001 must not carry a scope/,
   },
   {
     name: "a golden scope without an entry is rejected",
-    file: "eval-golden.json",
+    file: GOLDEN_FILE,
     edit: (g) => { g.scopes["docs-g9999"] = "stub"; },
     pattern: /scope for unknown entry docs-g9999/,
   },
@@ -507,11 +508,14 @@ test("--new writes the next docs row and promotes the badcase", (t) => {
   const dir = tree(t);
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   const entry = g.entries.at(-1);
   assert.equal(entry.id, "docs-g0002");
   assert.equal(g.scopes["docs-g0002"], "live");
   assert.equal(entry.provenance.ref, "eval-badcases.json");
+  // The pass-through proof: a row whose harvestedAt became `new Date()` would
+  // still satisfy every other assertion here.
+  assert.equal(entry.provenance.harvestedAt, "2026-11-27");
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
@@ -524,6 +528,23 @@ test("--new writes the next docs row and promotes the badcase", (t) => {
   assert.deepEqual(classes("lang"), { en: 2 });
 });
 
+test("--new refuses a coverage manifest that disagrees with the corpus", (t) => {
+  const dir = tree(t);
+  editJson(join(dir, "eval-looks.coverage.json"), (c) => {
+    // A covered dimension no golden row carries — the state a wrong recount
+    // leaves behind, and the one only the pre-write cross-check sees.
+    const hops = c.dimensions.find((d) => d.dimension === "hops");
+    hops.status = "covered";
+    hops.count = 1;
+    delete hops.entryTrigger;
+    delete hops.owner;
+  });
+  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /hops: declared covered but no golden entry carries the tag/);
+  assert.equal(readJson(dir, "eval-badcases.json").badcases[0].status, "open", "nothing was written");
+});
+
 test("--new persists a URL anchor with its stability_class", (t) => {
   const dir = tree(t);
   editJson(join(dir, "eval-badcases.json"), (b) => {
@@ -534,7 +555,7 @@ test("--new persists a URL anchor with its stability_class", (t) => {
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   const entry = g.entries.at(-1);
   assert.deepEqual(entry.expected.mustHitUrls, [DOCS_URL]);
   assert.equal(entry.stability_class, "frozen-spec");
@@ -549,7 +570,7 @@ test("a mustHitPaths-only answer row still auto-scopes live", (t) => {
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(readJson(dir, "eval-golden.json").scopes["docs-g0002"], "live");
+  assert.equal(readJson(dir, GOLDEN_FILE).scopes["docs-g0002"], "live");
 });
 
 test("node too old to strip types refuses instead of writing unvalidated", (t) => {
@@ -564,7 +585,7 @@ test("node too old to strip types refuses instead of writing unvalidated", (t) =
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /cannot load the store validator/);
   assert.match(r.stderr, /needs >= 22\.18/);
-  assert.equal(readJson(dir, "eval-golden.json").scopes["docs-g0002"], undefined);
+  assert.equal(readJson(dir, GOLDEN_FILE).scopes["docs-g0002"], undefined);
 });
 
 test("a valid --new writes an entry the store validator accepts", async (t) => {
@@ -585,7 +606,7 @@ test("a valid --new writes an entry the store validator accepts", async (t) => {
   // The refusal path must not have fired: this run loaded the validator.
   assert.doesNotMatch(r.stderr, /cannot load the store validator/, "the real validator must have run, not been refused");
   const { crossCheckDocsGolden, validateCoverageManifest, validateDocsGoldenEntry } = docs;
-  const written = readJson(dir, "eval-golden.json");
+  const written = readJson(dir, GOLDEN_FILE);
   const manifest = readJson(dir, "eval-looks.coverage.json");
   assert.deepEqual(validateDocsGoldenEntry(written.entries.at(-1)), [], "the written row passes the real entry validator");
   assert.deepEqual(validateCoverageManifest(manifest), [], "the recount leaves a valid manifest");
@@ -605,13 +626,13 @@ test("--new starts at docs-g0001 when the corpus has no docs rows", (t) => {
   const dir = tree(t);
   // The next id comes from the docs-gNNNN rows already in the corpus; with none
   // of them the counter branch with no numbers is what runs.
-  editJson(join(dir, "eval-golden.json"), (g) => {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries = [liveRow("vert-f1105", "Which vertical handles travel?")];
     g.scopes = { "vert-f1105": "live" };
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   assert.equal(g.entries.at(-1).id, "docs-g0001");
   assert.equal(g.scopes["docs-g0001"], "live");
 });
@@ -658,7 +679,7 @@ test("--into attaches to the same-question row", (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
   const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   assert.match(g.entries[0].notes, /badcase docs-bc0001/);
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
@@ -667,19 +688,19 @@ test("--into attaches to the same-question row", (t) => {
 
 test("--new numbers docs rows from docs-g ids only", (t) => {
   const dir = tree(t);
-  editJson(join(dir, "eval-golden.json"), (g) => {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries.push(liveRow("vert-f1105", "A vertical fixture question?"));
     g.scopes["vert-f1105"] = "live";
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   assert.equal(g.entries.at(-1).id, "docs-g0002", "vert-* ids carry four digits and must not advance the docs sequence");
 });
 
 test("--new skips a tombstoned row with the same question", (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
-  editJson(join(dir, "eval-golden.json"), (g) => {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries[0].tombstone = tombstone();
     g.entries[0].expected = { verdict: "answer" };
     g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
@@ -688,7 +709,7 @@ test("--new skips a tombstoned row with the same question", (t) => {
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
-  const g = readJson(dir, "eval-golden.json");
+  const g = readJson(dir, GOLDEN_FILE);
   assert.equal(g.entries.length, 3);
   assert.equal(g.entries.at(-1).id, "docs-g0003");
   assert.equal(g.scopes["docs-g0003"], "live");
@@ -709,7 +730,7 @@ test("--into rejects a tombstone target", (t) => {
   // A tombstoned row carries no scope. The second row stays live only so the
   // scopes map is not empty — the file-level check would fire first.
   expectFail(t, (dir) => {
-    editJson(join(dir, "eval-golden.json"), (g) => {
+    editJson(join(dir, GOLDEN_FILE), (g) => {
       g.entries[0].expected = { verdict: "answer" };
       g.entries[0].tombstone = tombstone();
       delete g.scopes["docs-g0001"];
@@ -733,7 +754,7 @@ test("a docs.toml without urlAllowlist is reported, not thrown", (t) => {
 
 test("a broken eval-golden.json reports invalid JSON", (t) => {
   expectFail(t, (dir) => {
-    writeFileSync(join(dir, "eval-golden.json"), "{", "utf8");
+    writeFileSync(join(dir, GOLDEN_FILE), "{", "utf8");
   }, /invalid JSON in eval-golden\.json/);
 });
 
@@ -745,19 +766,19 @@ test("a missing coverage file reports cannot read", (t) => {
 
 test("--into rejects a domain mismatch", (t) => {
   expectFail(t, (dir) => {
-    editJson(join(dir, "eval-golden.json"), (g) => { g.entries[0].domain = "vert"; });
+    editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].domain = "vert"; });
   }, /domain mismatch/, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
 });
 
 test("--into rejects a question mismatch", (t) => {
   expectFail(t, (dir) => {
-    editJson(join(dir, "eval-golden.json"), (g) => { g.entries[0].question = "A different question?"; });
+    editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].question = "A different question?"; });
   }, /question mismatch/, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
 });
 
 test("--into rejects a target with no question", (t) => {
   expectFail(t, (dir) => {
-    editJson(join(dir, "eval-golden.json"), (g) => { delete g.entries[0].question; });
+    editJson(join(dir, GOLDEN_FILE), (g) => { delete g.entries[0].question; });
   }, /has no string question/, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
 });
 
@@ -817,13 +838,13 @@ test("neither --into nor --new is a usage error", (t) => {
 
 test("a missing eval-golden.json reports cannot read", (t) => {
   expectFail(t, (dir) => {
-    rmSync(join(dir, "eval-golden.json"));
+    rmSync(join(dir, GOLDEN_FILE));
   }, /cannot read eval-golden\.json/);
 });
 
 test("a null eval-golden.json root is reported as a root problem", (t) => {
   expectFail(t, (dir) => {
-    writeJson(join(dir, "eval-golden.json"), null);
+    writeJson(join(dir, GOLDEN_FILE), null);
   }, /eval-golden\.json root must be an object/);
 });
 

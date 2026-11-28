@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { isPositiveWholeInt, unwrapRetrieved } from "@anysearch-cli/retriever";
 import { collectTaskRecords, planSummaryRebuild, readStoredMessageText } from "./summary-rebuild.js";
-import { parseSummarySourceRefs, type SummarySourceRef } from "./summary-sources.js";
+import { parseSummarySourceRefs, signedRowIdRef, type SummarySourceRef } from "./summary-sources.js";
 
 export interface LegacySummaryState {
   anchorId: number;
@@ -73,7 +73,7 @@ function transcriptSources(db: Database.Database, sessionId: string, createdAt: 
       for (const hit of payload.internal) {
         const id: unknown = hit?.rowid;
         if (typeof id === "number" && Number.isInteger(id) && id !== 0) {
-          sources.push({ kind: id > 0 ? "material" : "knowledge", id: Math.abs(id) });
+          sources.push(signedRowIdRef(id));
         } else reasons.push("tool record " + record.id + " has a recall hit without an exact source id");
       }
     } else {

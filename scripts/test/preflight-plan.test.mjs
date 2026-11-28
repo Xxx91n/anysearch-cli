@@ -14,8 +14,10 @@ import {
 } from "../preflight-plan.mjs";
 import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
 
-// The one row two tests below need by name, written once.
-const GOLDEN_READERS = ["@anysearch-cli/kernel", "@anysearch-cli/store"];
+// The reader sets more than one row below needs by name: the corpus records
+// share one, and every domain TOML reaches the same three packages.
+const CORPUS_READERS = ["@anysearch-cli/kernel", "@anysearch-cli/store"];
+const DOMAIN_READERS = ["@anysearch-cli/cli", "@anysearch-cli/kernel", "@anysearch-cli/store"];
 
 // The same shape as the real workspace: four apps on top, four shared
 // packages below, embedding as a peer of store and the apps.
@@ -130,12 +132,12 @@ test("a root file runs the packages whose tests read it, and stops there", () =>
     // Store is the one reader here; kernel depends on store but its tests do
     // not read this file, so the dependent does not run.
     [["eval-looks.coverage.json"], ["@anysearch-cli/store"]],
-    [["domains/docs.toml"], ["@anysearch-cli/cli", "@anysearch-cli/kernel", "@anysearch-cli/store"]],
-    [["domains/research.toml", "domains/default.toml"], ["@anysearch-cli/cli", "@anysearch-cli/kernel", "@anysearch-cli/store"]],
+    [["domains/docs.toml"], DOMAIN_READERS],
+    [["domains/research.toml", "domains/default.toml"], DOMAIN_READERS],
     [["eval-looks.json"], ["@anysearch-cli/store"]],
-    [["eval-badcases.json"], ["@anysearch-cli/kernel", "@anysearch-cli/store"]],
-    [["eval-golden.json"], GOLDEN_READERS],
-    [["eval-golden.json", "eval-looks.coverage.json"], GOLDEN_READERS],
+    [["eval-badcases.json"], CORPUS_READERS],
+    [["eval-golden.json"], CORPUS_READERS],
+    [["eval-golden.json", "eval-looks.coverage.json"], CORPUS_READERS],
     // Store's docs-golden test asserts this one resolves on disk; nothing reads
     // the prose, so store is the whole run.
     [["AGENTS.md"], ["@anysearch-cli/store"]],
@@ -191,7 +193,7 @@ test("a README beside a root file keeps the readers plan", () => {
   // What this case adds is the extra path: a root file next to a README still
   // takes the readers plan instead of degrading to the suite or to incremental.
   // The reader list itself is pinned by the table above.
-  assert.deepEqual(plan.packages, GOLDEN_READERS);
+  assert.deepEqual(plan.packages, CORPUS_READERS);
 });
 
 test("a root file whose reader is gone stops the gate, never turns into a skip", () => {

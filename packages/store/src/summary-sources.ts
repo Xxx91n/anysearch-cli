@@ -80,6 +80,15 @@ export interface SummarySourceRef {
   id: number;
 }
 
+/**
+ * The row-id encoding a recall hit carries: a positive id is an archived
+ * material, a negative one a knowledge row (SessionStore's semantic arm).
+ * Callers own the input guard — a whole, non-zero number; this maps the sign.
+ */
+export function signedRowIdRef(rowid: number): SummarySourceRef {
+  return rowid > 0 ? { kind: "material", id: rowid } : { kind: "knowledge", id: Math.abs(rowid) };
+}
+
 /** One resumed anchor that a set of source refs makes stale. */
 export interface DependentSummary {
   sessionId: string;

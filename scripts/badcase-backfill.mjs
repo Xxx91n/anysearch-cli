@@ -42,6 +42,28 @@ function fail(msg) {
   console.error("badcase-backfill: " + msg);
   process.exit(2);
 }
+
+// The docs allowlist, read once per question asked: the --new checks ask here,
+// and the pre-write cross-check asks again to judge the whole corpus.
+function docsAllowlist() {
+  let docsText;
+  try {
+    docsText = readFileSync(DOCS_TOML, "utf8");
+  } catch (err) {
+    fail("cannot read domains/docs.toml: " + (err.code ?? err.message));
+  }
+  let docsToml;
+  try {
+    docsToml = parseToml(docsText);
+  } catch (err) {
+    fail("invalid TOML in domains/docs.toml: " + err.message);
+  }
+  const allowlist = docsToml.sources?.urlAllowlist;
+  if (!Array.isArray(allowlist) || allowlist.some((h) => typeof h !== "string")) {
+    fail("cannot read sources.urlAllowlist from domains/docs.toml");
+  }
+  return allowlist;
+}
 function readJson(file, label) {
   let text;
   try {
@@ -179,7 +201,8 @@ if (into) {
   if (mustNotHitPaths !== undefined && (!Array.isArray(mustNotHitPaths) || mustNotHitPaths.length === 0 || mustNotHitPaths.some((u) => typeof u !== "string" || u.length === 0))) {
     fail(id + " mustNotHitPaths must be a non-empty string[]");
   }
-  // Array fields are judged as written, never through `?? []`.
+  // Each array field is judged as written here; only a field that passes that
+  // check is defaulted to an empty array below.
   if (expected.mustHitUrls !== undefined && !Array.isArray(expected.mustHitUrls)) fail(id + " mustHitUrls must be an array");
   if (expected.mustHitHosts !== undefined && !Array.isArray(expected.mustHitHosts)) fail(id + " mustHitHosts must be an array");
   if (expected.mustHitPaths !== undefined && !Array.isArray(expected.mustHitPaths)) fail(id + " mustHitPaths must be {path,tolerate}[]");
@@ -208,22 +231,7 @@ if (into) {
       fail(next + " carries mustHitUrls with stability_class '" + bc.stability_class + "' — ship-gate only accepts controlled|frozen-spec for a byte-exact URL anchor");
     }
   }
-  let docsText;
-  try {
-    docsText = readFileSync(DOCS_TOML, "utf8");
-  } catch (err) {
-    fail("cannot read domains/docs.toml: " + (err.code ?? err.message));
-  }
-  let docsToml;
-  try {
-    docsToml = parseToml(docsText);
-  } catch (err) {
-    fail("invalid TOML in domains/docs.toml: " + err.message);
-  }
-  const allowlist = docsToml.sources?.urlAllowlist;
-  if (!Array.isArray(allowlist) || allowlist.some((h) => typeof h !== "string")) {
-    fail("cannot read sources.urlAllowlist from domains/docs.toml");
-  }
+  const allowlist = docsAllowlist();
   const allow = new Set(allowlist);
   for (const host of mustHitHosts) {
     if (!allow.has(host)) fail(id + " mustHitHost " + host + " outside domains/docs.toml urlAllowlist");
@@ -257,16 +265,19 @@ if (into) {
   console.log("created " + next + " from " + id);
 }
 
-async function realValidatorProblems(entry) {
-  let validateDocsGoldenEntry;
+async function loadValidator() {
   try {
-    ({ validateDocsGoldenEntry } = await import(VALIDATOR_URL));
+    return await import(VALIDATOR_URL);
   } catch (err) {
     // node < 22.18 reports the .ts import as an unknown extension; any other
     // error means the validator could not run at all.
     if (err?.code !== "ERR_UNKNOWN_FILE_EXTENSION") throw err;
     fail("node " + process.version + " cannot load the store validator (needs >= 22.18) — refusing to write on this script's checks alone");
   }
+}
+
+async function realValidatorProblems(entry) {
+  const { validateDocsGoldenEntry } = await loadValidator();
   return validateDocsGoldenEntry(entry);
 }
 
@@ -295,6 +306,18 @@ for (const d of cov.dimensions) {
   }
 }
 cov.recordedAt = new Date().toISOString().slice(0, 10);
+
+// The single entry was checked before the push; this one judges the manifest the
+// recount produced against the corpus it will be written beside. A recount this
+// script got wrong would otherwise land on disk behind a "coverage recounted"
+// line and only turn red in CI. The corpus rows themselves are the store suite's
+// business — this script owns the one row it adds.
+const { validateCoverageManifest, crossCheckDocsGolden } = await loadValidator();
+const manifestProblems = [
+  ...validateCoverageManifest(cov),
+  ...crossCheckDocsGolden(golden, cov, docsAllowlist()),
+];
+if (manifestProblems.length > 0) fail(id + " would write a coverage manifest that disagrees with the corpus: " + manifestProblems.join("; "));
 
 // Repo convention: committed ledgers write atomically (tmp + rename).
 function atomicWrite(path, content) {

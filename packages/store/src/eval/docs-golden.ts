@@ -102,13 +102,10 @@ export type DocsGoldenToleratedSegment = (typeof DOCS_GOLDEN_TOLERATED_SEGMENTS)
 export const DOCS_GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"] as const;
 export type DocsGoldenStabilityClass = (typeof DOCS_GOLDEN_STABILITY_CLASSES)[number];
 
-// controlled vocabulary for cell tombstones (the `tombstone`
-// block on a demoted entry). Demotion is an explicit declaration, never a
-// silent removal — the reason code names WHY the cell left the measurable set,
-// and the list is closed so free text cannot drift (spelling drift is the
-// failure mode the closed list exists to stop). Extending the list is a
-// corpus-governance act, not an inline edit: a new code must arrive with the
-// corpus row that uses it and with this validator's negative case.
+// Closed vocabulary for cell tombstones (the `tombstone` block on a demoted
+// entry). The reason code names WHY the cell left the measurable set; free text
+// would drift in spelling. Extending it is a corpus-governance act, not an
+// inline edit.
 export const TOMBSTONE_REASON_CODES = ["upstream-validator-vs-doc-mismatch"] as const;
 export type TombstoneReasonCode = (typeof TOMBSTONE_REASON_CODES)[number];
 

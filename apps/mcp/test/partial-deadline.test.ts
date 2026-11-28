@@ -29,10 +29,13 @@ const fakeSpan: any = {
   finish: () => {},
 };
 
-function makeEngine(envelopes: FusedEnvelope[], requestTimeoutMs?: number): CompositionResult {
+function makeEngine(envelopes: FusedEnvelope[], requestTimeoutMs?: number, engineTimeoutMs?: number): CompositionResult {
   let i = 0;
   return {
-    retriever: { search: async (_q: Query) => envelopes[Math.min(i++, envelopes.length - 1)] },
+    retriever: {
+      search: async (_q: Query) => envelopes[Math.min(i++, envelopes.length - 1)],
+      ...(engineTimeoutMs !== undefined ? { requestTimeoutMs: engineTimeoutMs } : {}),
+    },
     store: {
       createSession: async (d: string) => ({ id: "s", domain: d, createdAt: "" }),
       saveResults: async () => {},
@@ -130,13 +133,14 @@ async function main() {
     assert(doc.deadlineMs === 4000, "5: the text half keeps the key too");
   }
 
-  // 6. The result carries a copy and the engine holds a different budget. The
-  // engine ran the fanout, so its number wins; the copy is only a fallback.
+  // 6. The result carries a copy and the engine has its own budget. The engine
+  // ran the fanout, so its number wins; the copy is only a fallback. Both are
+  // set at construction: the field is public and readonly, so only a test-side
+  // cast could change it later, and that would be the one thing this case is
+  // meant to rule out.
   {
     const whole = envelope({});
-    const eng = makeEngine([whole]);
-    (eng as any).requestTimeoutMs = 4000;
-    (eng as any).retriever.requestTimeoutMs = 8000;
+    const eng = makeEngine([whole], 4000, 8000);
     const res = await captureHandlers(eng).research_web({ question: "q", depth: "brief" });
     assert(res?.structuredContent?.deadlineMs === 8000, "6: the engine's own budget wins over the result's copy");
   }

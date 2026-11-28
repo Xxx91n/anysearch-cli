@@ -52,7 +52,7 @@ const FAILING_GATE_TEST = PASSING_GATE_TEST.replace("assert.equal(1, 1);", "asse
 
 // The group names the gate must print. One copy, so a wording change lands in
 // one place instead of leaving two assertions to drift apart.
-const GATE_GROUP_NAMES = "push gate, plus the shared judgments (CI change policy, workflow checks)";
+const GATE_GROUP_NAMES = "push gate, plus the shared judgments (CI change policy, workflow checks, backfill checks)";
 
 test("a red run exits non-zero and names the failed task", () => {
   withFakePnpm({ code: 1, lines: [" Tasks:    1 successful, 1 failed", "\u001b[31mFailed:\u001b[0m @anysearch-cli/kernel#test"] }, (bin) => {
@@ -480,9 +480,9 @@ test("a full run runs the gate's own tests first", () => {
   });
 });
 
-// The two shared judgments are the ones the gate and CI both read: a broken
-// change policy or workflow checker used to pass every local push and show up
-// only in the CI run the gate exists to spare.
+// The shared judgments are the ones the gate and CI both read: a broken
+// change policy, workflow checker or backfill fixture check used to pass every
+// local push and show up only in the CI run the gate exists to spare.
 test("a full run also runs the shared judgments and reports how many tests ran", async () => {
   const files = gateTestFiles();
   await withWorkspace({ pnpm: passingPnpm, files }, ({ root, bin }) => {
@@ -491,9 +491,9 @@ test("a full run also runs the shared judgments and reports how many tests ran",
     assert.ok(result.stdout.includes(`running the gate's own tests: ${GATE_GROUP_NAMES}`), result.stdout);
     // The files line names the shared judgment, whatever else it lists.
     assert.match(result.stdout, /\[preflight\] gate self-test files: .*scripts\/test\/ci-changes\.test\.mjs/);
-    // Four stand-in tests across three groups, so the group count cannot stand
+    // Five stand-in tests across four groups, so the group count cannot stand
     // in for the total and still pass.
-    assert.ok(result.stdout.includes("gate self-test green: 4 tests in 3 groups"), result.stdout);
+    assert.ok(result.stdout.includes("gate self-test green: 5 tests in 4 groups"), result.stdout);
     // The suite still runs after the self-test.
     assert.match(result.stdout, /pnpm ran/);
   });
@@ -1226,6 +1226,7 @@ function gateTestFiles(overrides = {}) {
     "scripts/test/preflight-plan.test.mjs": TWO_TEST_GATE_TEST,
     "scripts/test/ci-changes.test.mjs": PASSING_GATE_TEST,
     "scripts/test/check-workflows.test.mjs": PASSING_GATE_TEST,
+    "scripts/test/badcase-backfill.test.mjs": PASSING_GATE_TEST,
     ...overrides,
   };
 }

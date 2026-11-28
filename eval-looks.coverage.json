@@ -73,7 +73,7 @@
     {
       "dimension": "adversarial",
       "status": "deferred",
-      "entryTrigger": "docs 域真实流量中首次注入尝试；回灌时 --new 不直接带入这一维，要手工改成 covered 并同时补 count/classes 和对应的金语料行（只改 status 会让 validateCoverageManifest / crossCheckDocsGolden 先红）",
+      "entryTrigger": "docs 域真实流量里第一次出现注入尝试",
       "owner": "B4"
     }
   ]

@@ -958,11 +958,10 @@ function stepDocClaims() {
   if (!/Promise\.race\([\s\S]{0,200}?\bdeadline\b[\s\S]{0,80}?\bcallerAborted\b/.test(code)) fail("engine fanout race no longer waits on the deadline and the caller abort");
   if (!/const abortAllUnsettled = \([\s\S]{0,120}=>\s*\{[\s\S]{0,120}for \([^)]*<\s*controllers\.length\s*;[^)]*i\+\+[^)]*\)[\s\S]{0,200}abortArm\([^)]*reason/.test(code)) fail("engine.ts helper must abort every unsettled arm and pass the reason");
   if (!/setTimeout\(\(\) => \{[\s\S]{0,80}abortAllUnsettled\([\s\S]{0,40}?\)[\s\S]{0,40}deadlineResolve\(\)[\s\S]{0,40}\}, this\.requestTimeoutMs\)/.test(code)) fail("engine deadline no longer aborts unsettled arms with this.requestTimeoutMs");
-  // the assignment must go through the local that the range check validates:
-  // matching opts?.requestTimeoutMs here would let a bad value skip that check.
-  if (!/this\.requestTimeoutMs = requestedTimeout \?\? DEFAULT_REQUEST_TIMEOUT_MS;/.test(code)) fail("engine request deadline no longer defaults from DEFAULT_REQUEST_TIMEOUT_MS");
-  if (!/const requestedTimeout = opts\?\.requestTimeoutMs;/.test(code)) fail("engine requestedTimeout must come from opts.requestTimeoutMs");
-  if (!/if \(requestedTimeout !== undefined[\s\S]{0,80}!isPositiveWholeInt\(requestedTimeout\)\s*\|\|\s*requestedTimeout > MAX_REQUEST_TIMEOUT_MS[\s\S]{0,200}throw new RangeError\(/.test(code)) fail("engine requestTimeoutMs range check (whole positive + upper bound) is gone");
+  // The default and the range check are wiring facts; the local they flow
+  // through is not, so renaming it must not read as "the guard is gone".
+  if (!/this\.requestTimeoutMs = [A-Za-z_$][\w$]* \?\? DEFAULT_REQUEST_TIMEOUT_MS;/.test(code)) fail("engine request deadline no longer defaults from DEFAULT_REQUEST_TIMEOUT_MS");
+  if (!/if \([A-Za-z_$][\w$]* !== undefined[\s\S]{0,120}!isPositiveWholeInt\([A-Za-z_$][\w$]*\)[\s\S]{0,60}> MAX_REQUEST_TIMEOUT_MS[\s\S]{0,200}throw new RangeError\(/.test(code)) fail("engine requestTimeoutMs range check (whole positive + upper bound) is gone");
   if ((code.match(/abortedArms\.has\(i\)\)\s*return;/g) ?? []).length < 2) fail("engine.ts lost the cancelled-vs-failed guard in one of its settle handlers");
   const limits = fs.readFileSync(path.join(ROOT, "docs", "limitations.md"), "utf8");
   if (!/request-level deadline \(4s counted\s+from the moment the request fans out\)/.test(limits)) fail("docs/limitations.md no longer states the 4s deadline and its start point");

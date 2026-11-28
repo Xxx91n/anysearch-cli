@@ -13,10 +13,12 @@
  * not route it through this module; scripts/probe-process.mjs and
  * scripts/preflight-test.mjs own that question.
  *
- * This module imports only the shared integer predicate (a leaf, no DB), so the
- * config write path can ask about a pid without loading the database binding.
+ * This module imports only the shared integer predicate, by its `./num` entry
+ * point: the package root would load the search contract, typebox and
+ * node:crypto, and the config write path asks about a pid while doing nothing
+ * else.
  */
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 
 export type PidLiveness = "alive" | "dead" | "unknown";
 

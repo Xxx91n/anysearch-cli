@@ -31,6 +31,7 @@ const cli: Options & { noExternal: string[] } = {
   },
   noExternal: [
     "@anysearch-cli/retriever",
+    "@anysearch-cli/retriever/num",
     "@anysearch-cli/retriever/providers",
     "@anysearch-cli/store",
     "@anysearch-cli/kernel",

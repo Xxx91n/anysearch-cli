@@ -51,13 +51,13 @@ export function emptyLooksLedger(): LooksLedger {
 }
 
 type CorpusCheck =
-  | { ok: true; entryIds: Set<string> }
+  | { ok: true; rows: Map<string, unknown> }
   | { ok: false; reason: string };
 
-// The corpus's entry ids when readGoldenFile accepts the file, else its reason.
+// The corpus's rows by id when readGoldenFile accepts the file, else its reason.
 function checkCorpus(file: string): CorpusCheck {
   try {
-    return { ok: true, entryIds: new Set(readGoldenFile(file).entries.map((e) => e.id)) };
+    return { ok: true, rows: new Map(readGoldenFile(file).entries.map((e) => [e.id, e])) };
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
@@ -72,6 +72,27 @@ function goldenBlockIds(value: unknown): string[] {
     const id = (entry as { id?: unknown } | undefined)?.id;
     return typeof id === "string" ? [id] : [];
   });
+}
+
+// The rows a ledger's `golden` block and the corpus both claim but describe
+// differently — a merge conflict, or an edit made in the old layout. The corpus
+// wins either way; this is what keeps that choice from being silent.
+function goldenBlockDrift(value: unknown, rows: Map<string, unknown>): string[] {
+  const entries = (value as { entries?: unknown } | undefined)?.entries;
+  if (!Array.isArray(entries)) return [];
+  const drifted: string[] = [];
+  for (const entry of entries) {
+    const mine = entry as { id?: unknown; question?: unknown; expected?: unknown } | undefined;
+    if (typeof mine?.id !== "string" || !rows.has(mine.id)) continue;
+    const theirs = rows.get(mine.id) as { question?: unknown; expected?: unknown } | undefined;
+    if (
+      JSON.stringify(mine.question) !== JSON.stringify(theirs?.question) ||
+      JSON.stringify(mine.expected) !== JSON.stringify(theirs?.expected)
+    ) {
+      drifted.push(mine.id);
+    }
+  }
+  return drifted;
 }
 
 function hashRows(rows: LooksLedgerEntry[]): string {
@@ -91,8 +112,9 @@ export function readLooksLedger(file: string): LooksLedger {
   if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
   // An old checkout or a merge conflict can leave a `golden` block in the
   // ledger. The next write drops it for good, so drop it here only when the
-  // corpus beside it holds every row the block claims. The input object is left
-  // untouched either way.
+  // corpus beside it holds every row the block claims. A row present on both
+  // sides that says something different is named on stderr first: the corpus
+  // wins, but never silently. The input object is left untouched either way.
   let j = parsedRoot;
   if (parsedRoot.golden !== undefined) {
     const corpus = join(dirname(file), GOLDEN_FILE);
@@ -100,11 +122,15 @@ export function readLooksLedger(file: string): LooksLedger {
     if (!check.ok) {
       writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
     } else {
-      const known = check.entryIds;
+      const known = check.rows;
       const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
       if (lost.length > 0) {
         writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "\n");
       } else {
+        const drifted = goldenBlockDrift(parsedRoot.golden, known);
+        if (drifted.length > 0) {
+          writeStderr("[eval] the golden block in " + file + " answers differently from " + corpus + " for " + drifted.join(", ") + " — dropping it anyway, the corpus row wins\n");
+        }
         const { golden: _stale, ...rest } = parsedRoot;
         j = rest;
         writeStderr("[eval] ignoring the stale golden block in " + file + " — the corpus lives in " + corpus + "\n");

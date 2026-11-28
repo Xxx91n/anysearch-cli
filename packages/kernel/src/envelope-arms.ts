@@ -14,12 +14,15 @@ const ARM_FIELDS = ["providersQueried", "providersCancelled", "providersFailed"]
 type ArmField = (typeof ARM_FIELDS)[number];
 type ArmMeta = Pick<FusedEnvelope["metadata"], ArmField>;
 
-// An absent list is not neutral: `failed: []` reads as "no arm failed", so a
-// total outage would come back as a success naming no failed providers, and
-// `cancelled: []` would clear `partial`. A list holding anything other than
-// provider ids is the same kind of unusable, so it is refused as missing too.
+// Refused as missing: an absent list would read as "no arm failed" / "no arm
+// cut off", and a list holding anything but provider ids is unusable the same
+// way.
 function usableArmList(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((id) => typeof id === "string" && id !== "");
+  if (!Array.isArray(value)) return false;
+  // for...of visits a hole as undefined; every() skips holes, which would let
+  // `new Array(3)` through as three usable provider ids.
+  for (const id of value) if (typeof id !== "string" || id === "") return false;
+  return true;
 }
 
 export function envelopeArmLists(metadata: unknown): EnvelopeArmLists {
