@@ -532,15 +532,16 @@ test("a red push gate names its own group", async () => {
   });
 });
 
-// Design: the guard asks for a parser, not for a node_modules directory — a tree
+// Design: the guard asks for parsers, not for a node_modules directory — a tree
 // with the directory but no parser cannot answer either, and calling that a
-// broken judgment sends the operator to the wrong place.
+// broken judgment sends the operator to the wrong place. Both parsers the shared
+// judgments need are named, so the message says which one is missing.
 test("a full run without a resolvable parser says which command to run", async () => {
   await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
     rmSync(join(root, "node_modules", ".pnpm"), { recursive: true, force: true });
     const result = runCliIn(root, bin, ["--full"], { selfTest: true });
     assert.equal(result.status, 2);
-    assert.match(result.stderr, /no YAML parser under node_modules — run `pnpm install --ignore-scripts` first/);
+    assert.match(result.stderr, /no YAML parser and no TOML parser \(smol-toml\) under node_modules — run `pnpm install --ignore-scripts` first/);
     assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
     assert.equal(result.stdout.includes("pnpm ran"), false);
   });
@@ -1049,11 +1050,15 @@ function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPa
     copyFileSync(join(scripts, name), join(root, "scripts", name));
   }
   for (const [name, content] of Object.entries(files ?? {})) write(join(root, name), content);
-  // The gate refuses a full run without the YAML parser a shared judgment
-  // resolves, so the fixture ships one in the layout pnpm uses.
+  // The gate refuses a full run without the parsers its shared judgments
+  // resolve, so the fixture ships one in the layout pnpm uses.
   const yaml = join(root, "node_modules", ".pnpm", "yaml@0.0.0", "node_modules", "yaml");
   write(join(yaml, "package.json"), JSON.stringify({ name: "yaml", version: "0.0.0", main: "index.js" }));
   write(join(yaml, "index.js"), "module.exports = {};\n");
+  // The backfill group's script imports smol-toml, so the guard asks for it too.
+  const toml = join(root, "node_modules", ".pnpm", "smol-toml@0.0.0", "node_modules", "smol-toml");
+  write(join(toml, "package.json"), JSON.stringify({ name: "smol-toml", version: "0.0.0", main: "index.js" }));
+  write(join(toml, "index.js"), "module.exports = { parse: () => ({}) };\n");
   if (workspace) write(join(root, "pnpm-workspace.yaml"), 'packages:\n  - "apps/*"\n');
   write(join(root, "apps", "dsh-plugin", "package.json"), JSON.stringify({ name: "@anysearch-cli/dsh-plugin" }));
   for (const [dir, manifest] of Object.entries(extraPackages ?? {})) {

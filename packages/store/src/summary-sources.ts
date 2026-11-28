@@ -439,9 +439,11 @@ export function resolveSummarySourcesFromReads(
   for (const read of reads ?? []) {
     const url = read?.url;
     const rowId = read?.rowId;
-    // A knowledge citation is recognized by its URL, so it needs one.
+    // A knowledge citation is recognized by its URL, so it needs one; the id
+    // segment has to be plain digits, else Number() would read "0x10" as 16.
     if (typeof url === "string" && url.startsWith(KNOWLEDGE_PREFIX)) {
-      const id = Number(url.slice(KNOWLEDGE_PREFIX.length));
+      const rawId = url.slice(KNOWLEDGE_PREFIX.length);
+      const id = /^\d+$/.test(rawId) ? Number(rawId) : 0;
       if (!isPositiveWholeInt(id)) continue;
       if (!knowledgeStmt.get(id)) continue;
       push("knowledge", id);

@@ -434,7 +434,7 @@ export function distillGap(messages: any[], fromIdx: number): TaggedGap {
           : "retrieved",
         traceId,
       });
-      const rowId = Number(item?.archiveRowId);
+      const archiveRef = signedRowIdRef(item?.archiveRowId);
       results.push({
         url: typeof item?.url === "string" ? item.url : "",
         title: typeof item?.title === "string" ? item.title : "",
@@ -444,7 +444,7 @@ export function distillGap(messages: any[], fromIdx: number): TaggedGap {
         // #263: carried through when the search path recorded it. Absent on an
         // older transcript or a store without the seam — the URL bridge then
         // applies, which is why this stays optional rather than defaulted.
-        ...(isPositiveWholeInt(rowId) ? { archiveRowId: rowId } : {}),
+        ...(archiveRef?.kind === "material" ? { archiveRowId: archiveRef.id } : {}),
       });
       label = combineLabels(label, itemLabel);
     }

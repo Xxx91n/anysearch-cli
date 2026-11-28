@@ -1,18 +1,17 @@
-// Outer shape checks for eval-golden.json, run by ship-gate and the badcase
-// backfill; the per-entry rules are the store validator's
-// (packages/store/src/eval/docs-golden.ts).
+// The checks ship-gate and the badcase backfill run on eval-golden.json before
+// any reader opens it: the document's shape, its ids and scopes, and the
+// domain/verdict fields the anchors need. Field-level rules (intent, dimensions,
+// question text) are the store validator's
+// (packages/store/src/eval/docs-golden.ts), which only the store tests load.
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
-// What every live-only reader filters on. Derived from the vocabulary rather
-// than a second hand copy of the pair: "stub" is the only value that is not
-// live-capable, and a value added later lands on the live side until someone
-// decides otherwise. packages/store/test/eval-golden-vocab-parity.test.ts
-// compares this answer with corpus-files.ts for every value held here.
+// What every live-only reader filters on; the same equality corpus-files.ts
+// answers with, so the two are written the same way.
 export function isLiveScope(scope) {
-  return GOLDEN_SCOPE_VALUES.includes(scope) && scope !== "stub";
+  return scope === "live" || scope === "both";
 }
 export const GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"];
 export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];

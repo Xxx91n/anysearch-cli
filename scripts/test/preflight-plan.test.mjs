@@ -14,11 +14,10 @@ import {
 } from "../preflight-plan.mjs";
 import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
 
-// The reader sets more than one row below needs by name: eval-golden.json and
-// eval-badcases.json are both kernel+store, and every domain TOML reaches the
-// same three packages.
-const CORPUS_READERS = ["@anysearch-cli/kernel", "@anysearch-cli/store"];
-const DOMAIN_READERS = ["@anysearch-cli/cli", "@anysearch-cli/kernel", "@anysearch-cli/store"];
+// Named reader sets come from the answers file, so a reader change edits it and
+// the table below stays about which combination lands on which row.
+const CORPUS_READERS = EXPECTED_ROOT_READERS["eval-golden.json"];
+const DOMAIN_READERS = EXPECTED_ROOT_READERS.domains;
 
 // The same shape as the real workspace: four apps on top, four shared
 // packages below, embedding as a peer of store and the apps.

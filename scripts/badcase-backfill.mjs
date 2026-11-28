@@ -277,10 +277,13 @@ async function loadValidator() {
   try {
     return await import(VALIDATOR_URL);
   } catch (err) {
-    // node < 22.18 reports the .ts import as an unknown extension; any other
-    // error means the validator could not run at all.
-    if (err?.code !== "ERR_UNKNOWN_FILE_EXTENSION") throw err;
-    fail("node " + process.version + " cannot load the store validator (needs >= 22.18) — refusing to write on this script's checks alone");
+    // node < 22.18 reports the .ts import as an unknown extension. Anything else
+    // — the file moved, or it does not parse — is this script's dependency
+    // failing, and a raw stack trace would leave the reader to guess the step.
+    if (err?.code === "ERR_UNKNOWN_FILE_EXTENSION") {
+      fail("node " + process.version + " cannot load the store validator (needs >= 22.18) — refusing to write on this script's checks alone");
+    }
+    fail("cannot load the store validator " + VALIDATOR_URL + ": " + (err?.code ?? err?.message));
   }
 }
 

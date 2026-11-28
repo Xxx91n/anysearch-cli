@@ -390,6 +390,8 @@ export async function runSearch(args: string[]): Promise<number> {
 
     console.log("Providers queried: " + arms.queried.join(", "));
     printFailedArms(arms.failed, envelope.metadata, credentialSources);
+    // This command passes no caller signal, so a cut arm here can only be the
+    // request deadline — the wording the formatter prints.
     const cancelledLine = formatProvidersCancelledLine(cancelledProviders);
     if (cancelledLine) console.log(cancelledLine);
     if (providerAbsentLine) console.log(providerAbsentLine);

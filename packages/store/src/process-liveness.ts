@@ -14,8 +14,8 @@
  * scripts/preflight-test.mjs own that question.
  *
  * The one import goes to the retriever's `./num` leaf, so asking about a pid
- * never pulls the package root's graph (search contract, provider registry,
- * typebox) in behind it.
+ * never pulls the package root's graph (the search contract, content-trust's
+ * typebox schemas) in behind it.
  */
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 

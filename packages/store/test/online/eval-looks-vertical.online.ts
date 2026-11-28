@@ -12,10 +12,8 @@
 // Control entries (role:"control") record existence facts — their failures
 // walk the degraded list, never the red gate (iii).
 // ANS_VERTICAL_DELTA_LIMIT=N caps the corpus slice for smoke runs.
-// Only an unset variable runs the full corpus; any set value must be decimal
-// digits (a positive integer) and anything else fails the run. A missing dist
-// SKIPs the lane, before any of these checks; an invalid limit or an empty live
-// slice FAILs it (exit 1).
+// A missing dist SKIPs the lane, before any of these checks; an invalid limit or
+// an empty live slice FAILs it (exit 1).
 
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";

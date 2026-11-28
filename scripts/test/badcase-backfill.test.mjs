@@ -18,7 +18,19 @@ const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 // carry validatorSkip. --into never loads the validator, and the refusals that
 // stop before it run on every node.
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
-const validatorSkip = spawnSync(process.execPath, ["-e", "import(" + JSON.stringify(VALIDATOR) + ")"], { encoding: "utf8" }).status === 0
+const validatorProbe = spawnSync(
+  process.execPath,
+  ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => {}, (e) => { process.stderr.write(String(e?.code)); process.exit(3); })"],
+  { encoding: "utf8" },
+);
+const probeCode = (validatorProbe.stderr ?? "").trim();
+// Only an unknown .ts extension means this node is too old. Any other failure is
+// the validator itself, and has to be red: skipping every --new case would hide
+// a broken validator behind a green CI.
+if (validatorProbe.status !== 0 && probeCode !== "ERR_UNKNOWN_FILE_EXTENSION") {
+  throw new Error("the store validator does not import (" + (probeCode || "exit " + validatorProbe.status) + ")");
+}
+const validatorSkip = validatorProbe.status === 0
   ? false
   : "node " + process.version + " cannot import the store validator (.ts)";
 const QUESTION = "How do I install the widget?";
@@ -689,9 +701,10 @@ test("a validator that cannot load stops the run before anything is written", (t
   const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
     ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "no-such-validator.ts")).href,
   });
-  // A missing or unloadable validator stops the write on every node.
-  assert.notEqual(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stderr, /ERR_MODULE_NOT_FOUND|Cannot find module/);
+  // A missing or unloadable validator stops the write on every node, and the
+  // script says so itself instead of letting the import's stack trace out.
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /^badcase-backfill: cannot load the store validator .*ERR_MODULE_NOT_FOUND/);
   LEDGERS.forEach((file, i) => {
     assert.equal(ledgerText(dir, file), before[i], file + " changed despite the validator failure");
   });
