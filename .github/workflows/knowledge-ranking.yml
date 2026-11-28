@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: candidate
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: baseline
           # #283 starting point; do not move this to the latest main.
