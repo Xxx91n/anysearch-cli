@@ -954,6 +954,7 @@ function stepDocClaims() {
   // Strip line and block comments before matching, so prose can never satisfy a guard.
   const code = eng.replace(/^\s*\/\/[^\n]*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
   if (!/const DEFAULT_REQUEST_TIMEOUT_MS = 4000;/.test(code)) fail("engine request deadline drifted from 4000ms - update docs/limitations.md and this assertion");
+  if (!/const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;/.test(code)) fail("engine timeout ceiling drifted from 2^31-1 - setTimeout clamps anything above it to an immediate fire");
   if (!/Promise\.race\([\s\S]{0,200}?\bdeadline\b[\s\S]{0,80}?\bcallerAborted\b/.test(code)) fail("engine fanout race no longer waits on the deadline and the caller abort");
   if (!/const abortAllUnsettled = \([\s\S]{0,120}=>\s*\{[\s\S]{0,120}for \([^)]*<\s*controllers\.length\s*;[^)]*i\+\+[^)]*\)[\s\S]{0,200}abortArm\([^)]*reason/.test(code)) fail("engine.ts helper must abort every unsettled arm and pass the reason");
   if (!/setTimeout\(\(\) => \{[\s\S]{0,80}abortAllUnsettled\([\s\S]{0,40}?\)[\s\S]{0,40}deadlineResolve\(\)[\s\S]{0,40}\}, this\.requestTimeoutMs\)/.test(code)) fail("engine deadline no longer aborts unsettled arms with this.requestTimeoutMs");

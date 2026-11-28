@@ -12,10 +12,13 @@ export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
-// What every live-only reader filters on, in one place: a scope vocabulary
-// change must not leave a script filtering on a stale pair.
+// What every live-only reader filters on. Derived from the vocabulary rather
+// than a second hand copy of the pair: "stub" is the only value that is not
+// live-capable, and a value added later lands on the live side until someone
+// decides otherwise. packages/store/test/eval-golden-vocab-parity.test.ts
+// compares this answer with corpus-files.ts for every value held here.
 export function isLiveScope(scope) {
-  return scope === "live" || scope === "both";
+  return GOLDEN_SCOPE_VALUES.includes(scope) && scope !== "stub";
 }
 export const GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"];
 export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];

@@ -126,11 +126,9 @@ function run(dir, args, nodeArgs = [], env = {}) {
     encoding: "utf8",
     timeout: 30_000,
   });
-  // A timeout or a missing node leaves status null; name that instead of
-  // letting "expected null to equal 2" point at the script logic.
+  // A timeout, a missing node or a killed child all leave status null; assert the
+  // cause so the case reports that instead of looking like a logic mismatch.
   assert.equal(r.error, undefined, String(r.error));
-  // A child killed by a signal leaves status null and error undefined; assert the
-  // signal so a killed run says so instead of looking like a logic bug.
   assert.equal(r.signal, null, "badcase-backfill killed by " + r.signal);
   return r;
 }
@@ -216,7 +214,7 @@ const REJECTS = [
     name: "--new rejects a mustHitUrl host outside the allowlist",
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].expected.mustHitUrls = ["https://evil.example/install"]; },
-    pattern: /mustHitUrl host evil\.example outside/,
+    pattern: /mustHitUrl \S+ host evil\.example outside/,
   },
   {
     name: "--new rejects a bad evidence.runAt",

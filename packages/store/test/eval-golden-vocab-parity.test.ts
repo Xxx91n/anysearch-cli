@@ -6,7 +6,7 @@
 // vocabulary that drifted. Order carries no meaning here (both sides are
 // membership lists) so the comparison sorts.
 import * as shape from "../../../scripts/golden-shape.mjs";
-import { GOLDEN_FILE } from "../src/eval/corpus-files";
+import { GOLDEN_FILE, isLiveScope as isLiveScopeInStore } from "../src/eval/corpus-files";
 import {
   DOCS_GOLDEN_COVERAGE_SCHEMA,
   DOCS_GOLDEN_DIMENSION_VALUES,
@@ -35,6 +35,16 @@ assert(
   "GOLDEN_FILE mirror drifted: golden-shape.mjs has " + shape.GOLDEN_FILE + ", corpus-files.ts has " + GOLDEN_FILE,
 );
 assert(shape.GOLDEN_SCHEMA === DOCS_GOLDEN_SCHEMA, "schema literal mirror drifted");
+// The gate's live-scope answer has to match the store's for every value the
+// vocabulary holds: the kinds check below only sees "is a function", which
+// would accept a `scope === "stub"` implementation and quietly move the rows
+// ship-gate calls live.
+for (const scope of shape.GOLDEN_SCOPE_VALUES) {
+  assert(
+    shape.isLiveScope(scope) === isLiveScopeInStore(scope),
+    "isLiveScope disagrees with corpus-files.ts for scope " + scope,
+  );
+}
 // The coverage schema has no reader on this side: the backfill imports it to build
 // fixtures and ship-gate never checks a manifest, so only this comparison keeps
 // the two literals from drifting apart.

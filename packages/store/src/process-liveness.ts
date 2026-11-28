@@ -13,16 +13,16 @@
  * not route it through this module; scripts/probe-process.mjs and
  * scripts/preflight-test.mjs own that question.
  *
- * This module imports nothing, so the config write path can ask about a pid
- * without loading the database binding.
+ * This module imports only the shared integer predicate (a leaf, no DB), so the
+ * config write path can ask about a pid without loading the database binding.
  */
+import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+
 export type PidLiveness = "alive" | "dead" | "unknown";
 
-// Same shape as retriever's isPositiveWholeInt, spelled here because this module
-// imports nothing (see above).
 export function probePid(pid: number): PidLiveness {
   // Only one positive pid can be answered; anything else is unknown, not a guess.
-  if (!Number.isInteger(pid) || pid <= 0) return "unknown";
+  if (!isPositiveWholeInt(pid)) return "unknown";
   try {
     process.kill(pid, 0);
     return "alive";

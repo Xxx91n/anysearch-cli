@@ -228,17 +228,19 @@ if (into) {
   for (const host of mustHitHosts) {
     if (!allow.has(host)) fail(id + " mustHitHost " + host + " outside domains/docs.toml urlAllowlist");
   }
+  // Element types and shapes were checked above; these loops add only what is
+  // not yet known: the scheme, the path form and the tolerate vocabulary.
   // Hostname only, like crossCheckDocsGolden; URL() lowercases but keeps "www.".
   for (const url of mustHitUrls) {
-    if (typeof url !== "string" || !/^https?:\/\//.test(url)) fail(id + " mustHitUrl must be http(s): " + url);
+    if (!/^https?:\/\//.test(url)) fail(id + " mustHitUrl must be http(s): " + url);
     let host;
     try { host = new URL(url).hostname; } catch { fail(id + " mustHitUrl unparseable: " + url); }
-    if (!allow.has(host)) fail(id + " mustHitUrl host " + host + " outside domains/docs.toml urlAllowlist");
+    if (!allow.has(host)) fail(id + " mustHitUrl " + url + " host " + host + " outside domains/docs.toml urlAllowlist");
   }
   for (const pm of mustHitPaths) {
-    if (!pm || typeof pm.path !== "string" || !pm.path.startsWith("/")) fail(id + " mustHitPaths pattern must start with /");
-    if (!Array.isArray(pm.tolerate) || pm.tolerate.some((t) => !GOLDEN_TOLERATED_SEGMENTS.includes(t))) {
-      fail(id + " mustHitPaths tolerate outside locale|version|dated: " + pm.path);
+    if (!pm.path.startsWith("/")) fail(id + " mustHitPaths pattern must start with /: " + pm.path);
+    if (pm.tolerate.some((t) => !GOLDEN_TOLERATED_SEGMENTS.includes(t))) {
+      fail(id + " mustHitPaths tolerate outside locale|version|dated: " + pm.path + " " + JSON.stringify(pm.tolerate));
     }
   }
   if (mustHitPaths.length > 0 && (mustNotHitPaths?.length ?? 0) === 0) {

@@ -22,10 +22,10 @@ function withProbe(code: string | null, body: () => void): void {
   }
 }
 
-test("probePid's own pid rule matches isPositiveWholeInt at the boundary", () => {
-  // process-liveness.ts spells the rule itself (the module imports nothing);
-  // this pins that copy to the shared predicate so the two cannot start
-  // answering differently about the same pid.
+test("a pid the shared rule refuses is unknown, never a guess", () => {
+  // probePid reads the same predicate the rest of the product does; this pins
+  // the reading, not the predicate: a shape it refuses must come back unknown
+  // (never "dead"), and a pid it accepts must be answered.
   for (const bad of [-1, 0, 1.5, -0.5, NaN, Infinity]) {
     assert.equal(isPositiveWholeInt(bad), false, bad + " is not a positive whole int");
     assert.equal(probePid(bad), "unknown", bad + " must be unknown, not a guess");

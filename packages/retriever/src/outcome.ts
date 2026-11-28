@@ -15,9 +15,11 @@ export type SearchOutcome = (typeof SEARCH_OUTCOMES)[number];
  * One fanout was cut short: at least one arm was asked but not waited for. The
  * engine records only which arms were cut. This judges a single fanout; a tool
  * that merges several rounds decides the call-level answer itself.
+ *
+ * The list is required: a hand-built envelope that omits it is refused at the
+ * host boundary (envelopeArmLists), never read here as "no arm was cut".
  */
 export function isPartialPool(providersCancelled: readonly string[]): boolean {
-  // An arm was cut, so the pool is short.
   return providersCancelled.length > 0;
 }
 

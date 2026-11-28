@@ -386,8 +386,10 @@ function resolveRequestTimeoutMs(raw?: number, capMs = EVAL_REQUEST_TIMEOUT_CAP_
 /**
  * The budget to report for one fanout: the wrapper's own value when it is a
  * positive whole number, else the result's copy under the same rule, else 4s.
- * The clamp here is setTimeout's ceiling, not the engine's budget cap: a wrapper
- * that reports two hours is reported as two hours.
+ * The clamp is MAX_REQUEST_TIMEOUT_MS (setTimeout's ceiling, the same number
+ * the engine's constructor enforces); the 15s eval ceiling
+ * (EVAL_REQUEST_TIMEOUT_CAP_MS) is not applied here, so a wrapper that reports
+ * two hours is reported as two hours.
  */
 export function reportedDeadlineMs(eng: Pick<CompositionResult, "requestTimeoutMs" | "retriever">): number {
   const retrieverMs = eng.retriever.requestTimeoutMs;

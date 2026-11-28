@@ -172,7 +172,7 @@ export async function runConsolidate(argv: string[]): Promise<number> {
   const verbose = args.includes("--verbose");
   const li = args.indexOf("--limit");
   const limit = li >= 0 ? Number(args[li + 1]) : undefined;
-  if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
+  if (limit !== undefined && !isPositiveWholeInt(limit)) {
     process.stderr.write("ans consolidate: --limit must be a positive integer\n");
     return 2;
   }
