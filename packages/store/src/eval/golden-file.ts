@@ -8,10 +8,6 @@ import {
   type GoldenScope,
 } from "./docs-golden";
 
-// Forwarded from the leaf for readers already on this module; the kernel stub
-// test goes to eval/corpus-files on purpose, so it does not pull the reader in.
-export { GOLDEN_FILE, isLiveScope, isStubScope } from "./corpus-files";
-
 // GoldenFile is DocsGoldenSet plus the entry-id -> stub|live|both sidecar map;
 // the executors read scopes and entries from the same document in one pass.
 export type GoldenFile = DocsGoldenSet & { scopes: Record<string, GoldenScope> };

@@ -5,8 +5,10 @@
 // （同一真实提问的回归证据，不制造重复条目）。
 // node scripts/badcase-backfill.mjs --id docs-bc0001 --new
 // create 模式：为新提问生成下一条 docs-gNNNN golden 条目，并自动重算
-// eval-looks.coverage.json 的 covered 维度计数。只接 answer+mustHit* 的提问（写
-// live）；abstain 等需要 stub lane 的条目要有 kernel scenario fixture，本脚本不造，会直接拒绝。
+// eval-looks.coverage.json 的 covered 维度计数。只接 docs 域的 answer+mustHit* 提问（写
+// live），而且这条提问带的每个维度都得在 eval-looks.coverage.json 里标成 covered，落在
+// deferred 维度上会被直接拒：先去补覆盖。abstain 等需要 stub lane 的条目要有 kernel
+// scenario fixture，本脚本不造，也一并拒绝。
 //
 // 禁合成护栏：badcase 必须带 observed + evidence.command，否则拒绝回灌。
 // 写盘前先挡掉 schema、词表、domain、expected、mustHit* 配对、runAt 这些坏输入，
@@ -77,6 +79,19 @@ function readJson(file, label) {
     fail("invalid JSON in " + label + ": " + err.message);
   }
 }
+// Only the --new path reads the manifest: --into annotates two existing records
+// and rewrites neither the coverage counts nor anything else in it.
+function readCoverageManifest() {
+  const cov = readJson(COVERAGE, "eval-looks.coverage.json");
+  if (!cov || typeof cov !== "object" || Array.isArray(cov)) fail("eval-looks.coverage.json root must be an object");
+  if (!Array.isArray(cov.dimensions)) fail("eval-looks.coverage.json: dimensions must be an array");
+  // A row that is not an object cannot be covered or deferred; rejecting it here
+  // keeps the script from writing a manifest the store validator would refuse.
+  if (!cov.dimensions.every((d) => d && typeof d === "object" && !Array.isArray(d))) {
+    fail("eval-looks.coverage.json: dimensions must contain objects");
+  }
+  return cov;
+}
 function arg(name) {
   const i = process.argv.indexOf("--" + name);
   return i === -1 ? null : process.argv[i + 1];
@@ -108,14 +123,7 @@ const golden = readJson(GOLDEN, GOLDEN_FILE);
 // fail() for all of them: the first call exits, so a loop shows only one.
 const shapeProblems = goldenShapeProblems(golden);
 if (shapeProblems.length > 0) fail(GOLDEN_FILE + " " + shapeProblems.join("; "));
-const cov = readJson(COVERAGE, "eval-looks.coverage.json");
-if (!cov || typeof cov !== "object" || Array.isArray(cov)) fail("eval-looks.coverage.json root must be an object");
-if (!Array.isArray(cov.dimensions)) fail("eval-looks.coverage.json: dimensions must be an array");
-// A row that is not an object cannot be covered or deferred; rejecting it here
-// keeps the script from writing a manifest the store validator would refuse.
-if (!cov.dimensions.every((d) => d && typeof d === "object" && !Array.isArray(d))) {
-  fail("eval-looks.coverage.json: dimensions must contain objects");
-}
+const cov = create ? readCoverageManifest() : null;
 
 if (into) {
   const target = golden.entries.find((e) => e.id === into);

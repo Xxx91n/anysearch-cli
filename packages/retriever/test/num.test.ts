@@ -4,6 +4,7 @@
 // here rather than borrowing another package's test.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { isPositiveWholeInt } from "../src/num";
 
 test("whole numbers above zero pass", () => {
@@ -23,4 +24,13 @@ test("the guard narrows the type", () => {
   // Compiles only because the predicate is `n is number`; a plain boolean would
   // not narrow `raw` for the arithmetic below.
   assert.equal(isPositiveWholeInt(raw) ? raw + 1 : null, 8);
+});
+
+// The leaf has to stay import-free: process-liveness, the config write path and
+// the lock paths import it so the package barrel (typebox under it) stays out of
+// their graph, and an import added here would undo that with no other red.
+test("the leaf imports nothing", () => {
+  const source = readFileSync(new URL("../src/num.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^\s*(?:import|export)\b.*\bfrom\b/m);
+  assert.doesNotMatch(source, /\brequire\(/);
 });

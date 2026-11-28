@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,10 +12,11 @@ import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SC
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 
-// Every case that writes goes through the store validator, a .ts file node only
-// imports from 22.18 on. The script refuses to write when it cannot load it, so
-// on an older node those cases answer 2 — that is the node, not the script
-// breaking, and the failure cases still run because they stop earlier.
+// Every --new case goes through the store validator, a .ts file node only
+// imports from 22.18 on; the script refuses to write when it cannot load it, so
+// on an older node those cases answer 2 before reaching what they assert and
+// carry validatorSkip. --into never loads the validator, and the refusals that
+// stop before it run on every node.
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
 const validatorSkip = spawnSync(process.execPath, ["-e", "import(" + JSON.stringify(VALIDATOR) + ")"], { encoding: "utf8" }).status === 0
   ? false
@@ -549,7 +550,7 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   assert.deepEqual(classes("lang"), { en: 2 });
 });
 
-test("--new refuses a coverage manifest that disagrees with the corpus", (t) => {
+test("--new refuses a coverage manifest that disagrees with the corpus", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   editJson(join(dir, "eval-looks.coverage.json"), (c) => {
     // A covered dimension no golden row carries — the state a wrong recount
@@ -696,7 +697,7 @@ test("a validator that cannot load stops the run before anything is written", (t
   });
 });
 
-test("--into attaches to the same-question row", { skip: validatorSkip }, (t) => {
+test("--into attaches to the same-question row", (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
   const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
   assert.equal(r.status, 0, r.stderr);
@@ -707,6 +708,15 @@ test("--into attaches to the same-question row", { skip: validatorSkip }, (t) =>
   assert.equal(b.badcases[0].promotedTo, "docs-g0001");
   // --into annotates two records; the coverage manifest is not one of them.
   assert.equal(readJson(dir, "eval-looks.coverage.json").recordedAt, "2026-11-27");
+});
+
+test("--into runs with the coverage manifest gone", (t) => {
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  rmSync(join(dir, "eval-looks.coverage.json"));
+  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readJson(dir, "eval-badcases.json").badcases[0].promotedTo, "docs-g0001");
+  assert.equal(existsSync(join(dir, "eval-looks.coverage.json")), false, "attach must not recreate the manifest");
 });
 
 test("--new numbers docs rows from docs-g ids only", { skip: validatorSkip }, (t) => {

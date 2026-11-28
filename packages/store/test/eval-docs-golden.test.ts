@@ -14,7 +14,8 @@ import {
   writeLooksLedger,
   type LooksLedgerEntry,
 } from "../src/eval/looks-ledger";
-import { GOLDEN_FILE, isLiveScope, isStubScope, readGoldenFile } from "../src/eval/golden-file";
+import { GOLDEN_FILE, isLiveScope, isStubScope } from "../src/eval/corpus-files";
+import { readGoldenFile } from "../src/eval/golden-file";
 import {
   DOCS_GOLDEN_DIMENSIONS,
   GOLDEN_SCOPE_VALUES,

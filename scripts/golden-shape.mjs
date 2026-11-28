@@ -1,7 +1,6 @@
-// The outer shape checks ship-gate and the badcase backfill run on
-// eval-golden.json before its per-entry rules are judged. Those rules live in
-// the store validator; the vocabularies' TS originals live beside it, and
-// packages/store/test/eval-golden-vocab-parity.test.ts compares the two.
+// Outer shape checks for eval-golden.json, run by ship-gate and the badcase
+// backfill; the per-entry rules are the store validator's
+// (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
@@ -49,9 +48,8 @@ export function goldenShapeProblems(doc) {
   } else if (!entriesReadable) {
     problems.push("entries must contain objects");
   } else {
-    // readGoldenFile rejects a non-string or repeated id; without the same two
-    // checks a duplicated row passes this gate and throws when the executor
-    // opens the file, and ship-gate's anchor lookup silently takes the first.
+    // Duplicate ids are caught here, else the gate passes and the executor
+    // throws when it opens the file.
     const seen = new Set();
     for (const e of doc.entries) {
       if (!hasId(e)) {
@@ -73,10 +71,9 @@ export function goldenShapeProblems(doc) {
       }
     }
   }
-  // Same pairing readGoldenFile makes: a tombstoned row has no scope, every
-  // other row has exactly one. Gated on the two shapes being readable rather
-  // than on "no problems at all": a bad schema or one wrong scope value must
-  // not hide every pairing and anchor error behind a second run.
+  // A tombstoned row has no scope, every other row exactly one. Judged as soon
+  // as both shapes are readable, so one wrong scope value cannot hide the
+  // pairing errors behind a second run.
   if (idsReadable && scopesReadable) {
     const scopes = doc.scopes;
     const ids = new Set(doc.entries.map((e) => e.id));

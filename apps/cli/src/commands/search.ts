@@ -279,15 +279,14 @@ export async function runSearch(args: string[]): Promise<number> {
 
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
-      // 这次跑用的预算。评测是另起一个进程跑 --json 的，看不到内存里的
-      // CompositionResult，钟只能跟着这份输出走，否则量出来的数说不清是几秒。
-      const deadlineMs = armedDeadlineMs;
       const out = {
         query: queryClean,
         mode,
-        requestTimeoutMs: deadlineMs,
-        // 两个键同一个数：评测报告认准上面那个，`deadlineMs` 是给脚本新加的键。
-        deadlineMs,
+        // 这次跑用的预算。评测另起一个进程跑 --json，看不到内存里的 CompositionResult，
+        // 钟只能跟着这份输出走。两个键同一个数：评测报告认准 requestTimeoutMs，
+        // deadlineMs 是给脚本新加的键。
+        requestTimeoutMs: armedDeadlineMs,
+        deadlineMs: armedDeadlineMs,
         results: envelope.results,
         // providersFailed exposed so install-smoke's fault leg names the failed
         // arm from a structured field, not a string match on human output.

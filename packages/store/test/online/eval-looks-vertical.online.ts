@@ -23,7 +23,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { GOLDEN_FILE, isLiveScope, readGoldenFile } from "../../src/eval/golden-file";
+import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
+import { readGoldenFile } from "../../src/eval/golden-file";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, "..", "..", "..", "..");
@@ -36,8 +37,9 @@ const rawLimit = process.env.ANS_VERTICAL_DELTA_LIMIT;
 // Decimal digits or a failure: Number() would read "1e3" and "0x10" as other
 // numbers, so a plain isInteger check would accept a cap nobody wrote.
 const limitSet = rawLimit !== undefined;
-const limitDigits = /^[0-9]+$/.test((rawLimit ?? "").trim());
-const limitNum = limitSet ? (limitDigits ? Number((rawLimit ?? "").trim()) : NaN) : 0;
+const trimmedLimit = (rawLimit ?? "").trim();
+let limitNum = 0;
+if (limitSet) limitNum = /^[0-9]+$/.test(trimmedLimit) ? Number(trimmedLimit) : NaN;
 const CONCURRENCY = 4;
 
 function hostOf(url: string): string {
@@ -119,7 +121,7 @@ async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<v
 
 (async () => {
   if (!existsSync(dist)) { console.log("SKIP: dist/index.js missing — run pnpm -C apps/cli build first"); process.exit(0); }
-  if (limitSet && (!Number.isInteger(limitNum) || limitNum <= 0)) {
+  if (limitSet && !(limitNum > 0)) {
     console.error("FAIL: ANS_VERTICAL_DELTA_LIMIT must be decimal digits (a positive integer); only an unset variable means a full run (got " + JSON.stringify(rawLimit) + ")");
     process.exit(1);
   }

@@ -75,8 +75,7 @@ function goldenBlockIds(value: unknown): string[] {
 }
 
 // The rows a ledger's `golden` block and the corpus both claim but describe
-// differently — a merge conflict, or an edit made in the old layout. The corpus
-// wins either way; this is what keeps that choice from being silent.
+// differently — a merge conflict, or an edit made in the old layout.
 function goldenBlockDrift(value: unknown, rows: Map<string, unknown>): string[] {
   const entries = (value as { entries?: unknown } | undefined)?.entries;
   if (!Array.isArray(entries)) return [];
@@ -110,11 +109,9 @@ export function readLooksLedger(file: string): LooksLedger {
   }
   const parsedRoot = parsed as Record<string, unknown>;
   if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
-  // An old checkout or a merge conflict can leave a `golden` block in the
-  // ledger. The next write drops it for good, so drop it here only when the
-  // corpus beside it holds every row the block claims. A row present on both
-  // sides that says something different is named on stderr first: the corpus
-  // wins, but never silently. The input object is left untouched either way.
+  // An old checkout or a merge conflict can leave a `golden` block in the ledger.
+  // The corpus wins: drop the block, naming the rows that disagree on stderr. The
+  // parsed object is copied, never mutated.
   let j = parsedRoot;
   if (parsedRoot.golden !== undefined) {
     const corpus = join(dirname(file), GOLDEN_FILE);
@@ -128,12 +125,10 @@ export function readLooksLedger(file: string): LooksLedger {
         writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "\n");
       } else {
         const drifted = goldenBlockDrift(parsedRoot.golden, known);
-        if (drifted.length > 0) {
-          writeStderr("[eval] the golden block in " + file + " answers differently from " + corpus + " for " + drifted.join(", ") + " — dropping it anyway, the corpus row wins\n");
-        }
         const { golden: _stale, ...rest } = parsedRoot;
         j = rest;
-        writeStderr("[eval] ignoring the stale golden block in " + file + " — the corpus lives in " + corpus + "\n");
+        writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
+          + (drifted.length > 0 ? "; rows that disagree: " + drifted.join(", ") : "") + "\n");
       }
     }
   }

@@ -1,7 +1,7 @@
 // #265 (D10): inspect one legacy summary only when the caller needs it.
 import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
-import { isPositiveWholeInt, unwrapRetrieved } from "@anysearch-cli/retriever";
+import { unwrapRetrieved } from "@anysearch-cli/retriever";
 import { collectTaskRecords, planSummaryRebuild, readStoredMessageText } from "./summary-rebuild.js";
 import { parseSummarySourceRefs, signedRowIdRef, type SummarySourceRef } from "./summary-sources.js";
 
@@ -65,8 +65,8 @@ function transcriptSources(db: Database.Database, sessionId: string, createdAt: 
     }
     if (Array.isArray(payload?.results)) {
       for (const item of payload.results) {
-        const id: unknown = item?.archiveRowId;
-        if (isPositiveWholeInt(id)) sources.push({ kind: "material", id });
+        const ref = signedRowIdRef(item?.archiveRowId);
+        if (ref?.kind === "material") sources.push(ref);
         else reasons.push("tool record " + record.id + " does not name the exact material version it read");
       }
     } else if (Array.isArray(payload?.internal)) {

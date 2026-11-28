@@ -6,7 +6,6 @@
 // consolidate() is now a shell that calls pure consolidateState() then executes I/O.
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
-import { signedRowIdRef } from "@anysearch-cli/store";
 import { loadPiCodingAgent } from "./pi-sdk";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
@@ -54,7 +53,7 @@ import { rewriteQuery, classifyQdf } from "./query-rewrite";
 // place this file renders a summary block goes through `renderSummaryBlock`, which
 // applies the cap itself.
 import {
-  isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS,
+  isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS, signedRowIdRef,
   type LegacySummaryState, type CompactionConfig,
 } from "@anysearch-cli/store"; // no inline regex copies
 import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";

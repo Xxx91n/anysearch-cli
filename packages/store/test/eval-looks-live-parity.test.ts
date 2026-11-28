@@ -17,7 +17,8 @@ import {
   type QuarantineEntry,
   type QuarantineLedger,
 } from "../src/eval/quarantine-ledger";
-import { GOLDEN_FILE, readGoldenFile } from "../src/eval/golden-file";
+import { GOLDEN_FILE } from "../src/eval/corpus-files";
+import { readGoldenFile } from "../src/eval/golden-file";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..", "..", "..");

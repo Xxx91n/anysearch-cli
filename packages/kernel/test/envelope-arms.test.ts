@@ -14,8 +14,21 @@ test("the three lists come back under their short names", () => {
 });
 
 test("a missing list is named on its own", () => {
-  assert.throws(() => envelopeArmLists({ ...full, providersFailed: undefined }), /missing providersFailed$/);
+  for (const field of ["providersQueried", "providersCancelled", "providersFailed"]) {
+    const partial: Record<string, unknown> = { ...full };
+    delete partial[field];
+    assert.throws(
+      () => envelopeArmLists(partial),
+      new RegExp("retriever envelope metadata missing " + field + "$"),
+      field + " must be the only field named",
+    );
+  }
   assert.throws(() => envelopeArmLists({ ...full, providersQueried: "tavily" }), /missing providersQueried$/);
+});
+
+test("absent metadata names all three", () => {
+  assert.throws(() => envelopeArmLists(undefined), /missing providersQueried, providersCancelled, providersFailed$/);
+  assert.throws(() => envelopeArmLists(null), /missing providersQueried, providersCancelled, providersFailed$/);
 });
 
 test("a list holding a non-string or empty id is refused as missing", () => {

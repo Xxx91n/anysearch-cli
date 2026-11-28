@@ -30,7 +30,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
-import { GOLDEN_FILE, isLiveScope, readGoldenFile } from "../../src/eval/golden-file";
+import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
+import { readGoldenFile } from "../../src/eval/golden-file";
 
 let passed = 0, failed = 0, skipped = 0;
 function assert(cond: boolean, msg: string) {
