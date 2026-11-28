@@ -23,7 +23,7 @@ test("a missing list is named on its own", () => {
       field + " must be the only field named",
     );
   }
-  assert.throws(() => envelopeArmLists({ ...full, providersQueried: "tavily" }), /missing providersQueried$/);
+  assert.throws(() => envelopeArmLists({ ...full, providersQueried: "tavily" }), /malformed: providersQueried must be a string\[\] of provider ids/);
 });
 
 test("absent metadata names all three", () => {
@@ -31,11 +31,11 @@ test("absent metadata names all three", () => {
   assert.throws(() => envelopeArmLists(null), /missing providersQueried, providersCancelled, providersFailed$/);
 });
 
-test("a list holding a non-string or empty id is refused as missing", () => {
+test("a list holding a non-string or empty id is refused as malformed", () => {
   for (const bad of [[null], [{ id: "exa" }], [""], [7]]) {
     assert.throws(
       () => envelopeArmLists({ ...full, providersCancelled: bad }),
-      /retriever envelope metadata missing providersCancelled$/,
+      /retriever envelope metadata malformed: providersCancelled must be a string\[\] of provider ids/,
       JSON.stringify(bad) + " must be refused",
     );
   }
@@ -43,9 +43,9 @@ test("a list holding a non-string or empty id is refused as missing", () => {
 
 // A sparse array has a length but no ids: `every` skips its holes, so this one
 // used to pass and read as three usable arms with `null` in the output.
-test("a sparse arm list is refused as missing", () => {
+test("a sparse arm list is refused as malformed", () => {
   assert.throws(
     () => envelopeArmLists({ ...full, providersQueried: new Array(3) }),
-    /retriever envelope metadata missing providersQueried$/,
+    /retriever envelope metadata malformed: providersQueried must be a string\[\] of provider ids/,
   );
 });

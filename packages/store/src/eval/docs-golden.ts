@@ -2,8 +2,9 @@
 // eval-golden.json. This module owns the entry schema, the eight-dimension
 // slice vocabulary, the scope values, and the eval-looks.coverage.json contract.
 //
-// It takes no imports at all: scripts/badcase-backfill.mjs loads this file with
-// plain node, and an import without a file extension fails to resolve there.
+// It takes no runtime imports: scripts/badcase-backfill.mjs loads this file with
+// plain node, and a runtime import without a file extension fails to resolve
+// there. `import type` is erased by the type stripping and stays fine.
 
 export const DOCS_GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const DOCS_GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
@@ -94,9 +95,9 @@ export interface DocsGoldenVerticalSpec {
 }
 
 // Closed vocabularies: DOCS_GOLDEN_TOLERATED_SEGMENTS gates
-// expected.mustHitPaths.tolerate; DOCS_GOLDEN_STABILITY_CLASSES gates
-// entry.stability_class. A new value in either list rides with the corpus row
-// that uses it and a counterexample in the validator's own tests.
+// expected.mustHitPaths.tolerate, DOCS_GOLDEN_STABILITY_CLASSES gates
+// entry.stability_class. Adding a value means adding a corpus row that uses it
+// and a case in eval-docs-golden.test.ts's 1d section.
 export const DOCS_GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"] as const;
 export type DocsGoldenToleratedSegment = (typeof DOCS_GOLDEN_TOLERATED_SEGMENTS)[number];
 export const DOCS_GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"] as const;

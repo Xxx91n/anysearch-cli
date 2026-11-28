@@ -31,6 +31,13 @@ const table = (values: Record<string, readonly string[]>): string =>
       .map((key) => [key, [...values[key]].sort()]),
   );
 
+// scripts/badcase-backfill.mjs loads docs-golden.ts with plain node, so only
+// `import type` is safe there: a runtime import would need a file extension this
+// module does not carry.
+const docsGoldenSource = readFileSync(new URL("../src/eval/docs-golden.ts", import.meta.url), "utf8");
+const runtimeImports = [...docsGoldenSource.matchAll(/^\s*import\s+(?!type\b)[^;]*;/gm)].map((m) => m[0].trim());
+assert(runtimeImports.length === 0, "docs-golden.ts must keep only type-only imports, found: " + runtimeImports.join(" "));
+
 assert(
   shape.GOLDEN_FILE === GOLDEN_FILE,
   "GOLDEN_FILE mirror drifted: golden-shape.mjs has " + shape.GOLDEN_FILE + ", corpus-files.ts has " + GOLDEN_FILE,

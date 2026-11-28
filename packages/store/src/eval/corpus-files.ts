@@ -1,6 +1,5 @@
-// The corpus file name and the scope predicates, kept in a leaf module so they
-// can be imported by subpath and stay off the package's root surface. A store
-// test pins which value each predicate claims.
+// The corpus file name and the scope predicates, in their own file so the
+// store's subpath export can reach them without the package root.
 import type { GoldenScope } from "./docs-golden";
 
 export const GOLDEN_FILE = "eval-golden.json";

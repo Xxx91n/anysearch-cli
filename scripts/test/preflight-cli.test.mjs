@@ -547,6 +547,19 @@ test("a full run without a resolvable parser says which command to run", async (
   });
 });
 
+// The real half-installed tree installs one parser and not the other, so the
+// single-missing branch is the one that has to name the right parser.
+test("a run missing only the TOML parser names that one", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    rmSync(join(root, "node_modules", ".pnpm", "smol-toml@0.0.0"), { recursive: true, force: true });
+    const result = runCliIn(root, bin, ["--full"], { selfTest: true });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /no TOML parser \(smol-toml\) under node_modules — run `pnpm install --ignore-scripts` first/);
+    assert.equal(result.stderr.includes("YAML"), false, result.stderr);
+    assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
+  });
+});
+
 test("an incremental push does not pay for the gate's own tests", async () => {
   await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: passingPnpm }, ({ root, bin }) => {
     const result = runCliIn(root, bin, [], { selfTest: true });
@@ -1051,7 +1064,7 @@ function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPa
   }
   for (const [name, content] of Object.entries(files ?? {})) write(join(root, name), content);
   // The gate refuses a full run without the parsers its shared judgments
-  // resolve, so the fixture ships one in the layout pnpm uses.
+  // resolve, so the fixture ships both in the layout pnpm uses.
   const yaml = join(root, "node_modules", ".pnpm", "yaml@0.0.0", "node_modules", "yaml");
   write(join(yaml, "package.json"), JSON.stringify({ name: "yaml", version: "0.0.0", main: "index.js" }));
   write(join(yaml, "index.js"), "module.exports = {};\n");

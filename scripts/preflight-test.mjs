@@ -44,13 +44,12 @@
 //   node scripts/preflight-test.mjs --dry-run  # print the plan, run nothing
 
 import { spawn, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveYaml } from "./check-workflows.mjs";
+import { resolveInstalled, resolveYaml } from "./check-workflows.mjs";
 import { flushStreams } from "./preflight-flush.mjs";
 import { localFiles, pushedFiles, PUSH_UNKNOWN } from "./preflight-change.mjs";
 import { commandArgs } from "./preflight-command.mjs";
@@ -61,24 +60,6 @@ import { broken, planPreflight, strictPushGate } from "./preflight-plan.mjs";
 import { writeStderr } from "./preflight-stderr.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-// The backfill group spawns scripts/badcase-backfill.mjs, which imports smol-toml
-// at the top, so the uninstalled-tree check has to cover the same way resolveYaml
-// does for the YAML parser.
-function resolveSmolToml(rootDir) {
-  try {
-    return createRequire(path.join(rootDir, "package.json"))("smol-toml");
-  } catch { /* not a direct dep */ }
-  const store = path.join(rootDir, "node_modules", ".pnpm");
-  if (fs.existsSync(store)) {
-    for (const d of fs.readdirSync(store).filter((x) => /^smol-toml@/.test(x))) {
-      try {
-        return createRequire(path.join(store, d, "package.json"))("smol-toml");
-      } catch { /* keep looking */ }
-    }
-  }
-  return null;
-}
 const args = process.argv.slice(2);
 
 // Design: a reader that went away (piping into head) turns every later write into
@@ -246,14 +227,15 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
 // that drives the script with a fake pnpm; PREFLIGHT_GATE_TESTS replaces the
 // group list so that test does not re-enter the whole suite.
 if (selfTest) {
-  // Design: the shared judgments need two parsers, asked for here by resolving
-  // them the way the groups' scripts do — an uninstalled or half-installed tree
-  // would otherwise report a broken judgment. Name the command instead.
+  // Design: the shared judgments need two parsers. The backfill group runs
+  // scripts/badcase-backfill.mjs, which imports smol-toml at the top, so that
+  // parser is asked for here too — an uninstalled or half-installed tree would
+  // otherwise report a broken judgment. Name the command instead.
   // PREFLIGHT_GATE_TESTS means a test supplied its own files.
   if (!process.env.PREFLIGHT_GATE_TESTS) {
     const missing = [
       ["YAML parser", resolveYaml(root)],
-      ["TOML parser (smol-toml)", resolveSmolToml(root)],
+      ["TOML parser (smol-toml)", resolveInstalled(root, "smol-toml")],
     ].filter(([, parser]) => !parser).map(([name]) => name);
     if (missing.length > 0) {
       removeTestHome(testHome);

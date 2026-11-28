@@ -6,6 +6,8 @@
 // - merge-gate / CI runs set ANS_EVAL_NO_LOOK=1 -> read-only, never spend a look;
 // - only a release-grade peek sets ANS_EVAL_LOOKS_WRITE=1 -> appends exactly one row.
 // Reading always happens, so the caller computes the next look number from committed state.
+// Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
+// block a pre-split checkout left behind, and writes one stderr line when it does.
 //
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
@@ -74,22 +76,29 @@ function goldenBlockIds(value: unknown): string[] {
   });
 }
 
+// Same value, keys in a fixed order: a merge conflict that only reordered an
+// entry's keys is not a disagreement.
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(record[k])).join(",") + "}";
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 // The rows a ledger's `golden` block and the corpus both claim but describe
-// differently — a merge conflict, or an edit made in the old layout.
+// differently — every field compared, so a changed tombstone or provenance
+// counts as a disagreement too.
 function goldenBlockDrift(value: unknown, rows: Map<string, unknown>): string[] {
   const entries = (value as { entries?: unknown } | undefined)?.entries;
   if (!Array.isArray(entries)) return [];
   const drifted: string[] = [];
   for (const entry of entries) {
-    const mine = entry as { id?: unknown; question?: unknown; expected?: unknown } | undefined;
-    if (typeof mine?.id !== "string" || !rows.has(mine.id)) continue;
-    const theirs = rows.get(mine.id) as { question?: unknown; expected?: unknown } | undefined;
-    if (
-      JSON.stringify(mine.question) !== JSON.stringify(theirs?.question) ||
-      JSON.stringify(mine.expected) !== JSON.stringify(theirs?.expected)
-    ) {
-      drifted.push(mine.id);
-    }
+    const id = (entry as { id?: unknown } | undefined)?.id;
+    if (typeof id !== "string" || !rows.has(id)) continue;
+    if (canonicalJson(entry) !== canonicalJson(rows.get(id))) drifted.push(id);
   }
   return drifted;
 }
@@ -109,8 +118,9 @@ export function readLooksLedger(file: string): LooksLedger {
   }
   const parsedRoot = parsed as Record<string, unknown>;
   if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
-  // An old checkout or a merge conflict can leave a `golden` block in the ledger.
-  // The corpus wins: drop the block, naming the rows that disagree on stderr. The
+  // Transitional: no writer produces a `golden` block any more, so this only
+  // cleans a checkout made before the split — delete it once none can exist. The
+  // corpus wins: drop the block, naming the rows that disagree on stderr. The
   // parsed object is copied, never mutated.
   let j = parsedRoot;
   if (parsedRoot.golden !== undefined) {
@@ -122,7 +132,7 @@ export function readLooksLedger(file: string): LooksLedger {
       const known = check.rows;
       const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
       if (lost.length > 0) {
-        writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "\n");
+        writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
       } else {
         const drifted = goldenBlockDrift(parsedRoot.golden, known);
         const { golden: _stale, ...rest } = parsedRoot;

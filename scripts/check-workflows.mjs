@@ -236,19 +236,26 @@ export function structuralCheck(text) {
   return { problems, topKeys };
 }
 
-export function resolveYaml(rootDir = ROOT) {
+// Resolve one dependency from the workspace: a direct dep first, else the pnpm
+// store's per-package dir, since a parser can arrive as a transitive dep.
+export function resolveInstalled(rootDir, name) {
   try {
-    return createRequire(path.join(rootDir, "package.json"))("yaml");
+    return createRequire(path.join(rootDir, "package.json"))(name);
   } catch { /* not a direct dep */ }
   const store = path.join(rootDir, "node_modules", ".pnpm");
   if (fs.existsSync(store)) {
-    for (const d of fs.readdirSync(store).filter((x) => /^yaml@/.test(x))) {
+    const prefix = new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "@");
+    for (const d of fs.readdirSync(store).filter((x) => prefix.test(x))) {
       try {
-        return createRequire(path.join(store, d, "package.json"))("yaml");
+        return createRequire(path.join(store, d, "package.json"))(name);
       } catch { /* keep looking */ }
     }
   }
   return null;
+}
+
+export function resolveYaml(rootDir = ROOT) {
+  return resolveInstalled(rootDir, "yaml");
 }
 
 function main() {

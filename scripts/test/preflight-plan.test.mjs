@@ -17,6 +17,7 @@ import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
 // Named reader sets come from the answers file, so a reader change edits it and
 // the table below stays about which combination lands on which row.
 const CORPUS_READERS = EXPECTED_ROOT_READERS["eval-golden.json"];
+const BADCASE_READERS = EXPECTED_ROOT_READERS["eval-badcases.json"];
 const DOMAIN_READERS = EXPECTED_ROOT_READERS.domains;
 
 // The same shape as the real workspace: four apps on top, four shared
@@ -131,16 +132,16 @@ test("a root file runs the packages whose tests read it, and stops there", () =>
   for (const [files, readers] of [
     // Store is the one reader here; kernel depends on store but its tests do
     // not read this file, so the dependent does not run.
-    [["eval-looks.coverage.json"], ["@anysearch-cli/store"]],
+    [["eval-looks.coverage.json"], EXPECTED_ROOT_READERS["eval-looks.coverage.json"]],
     [["domains/docs.toml"], DOMAIN_READERS],
     [["domains/research.toml", "domains/default.toml"], DOMAIN_READERS],
-    [["eval-looks.json"], ["@anysearch-cli/store"]],
-    [["eval-badcases.json"], CORPUS_READERS],
+    [["eval-looks.json"], EXPECTED_ROOT_READERS["eval-looks.json"]],
+    [["eval-badcases.json"], BADCASE_READERS],
     [["eval-golden.json"], CORPUS_READERS],
     [["domains/docs.toml", "eval-golden.json"], DOMAIN_READERS],
     // Store's docs-golden test asserts this one resolves on disk; nothing reads
     // the prose, so store is the whole run.
-    [["AGENTS.md"], ["@anysearch-cli/store"]],
+    [["AGENTS.md"], EXPECTED_ROOT_READERS["AGENTS.md"]],
   ]) {
     const plan = planPreflight(root, files);
     assert.equal(plan.mode, "readers", files.join(","));

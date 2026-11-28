@@ -106,7 +106,9 @@ provider-failure fields). It never carries
 the result list itself. `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
 a host that implements `RetrieverPort` itself must write all three. Both tools
-fail the call with `retriever envelope metadata missing <field>` rather than
+fail the call with `retriever envelope metadata missing <field>` when a list is
+absent, or `retriever envelope metadata malformed: <field> must be a string[] of
+provider ids` when one is present but unusable, rather than
 reading an absent list as "no arm" — `providersFailed` is what names an outage,
 and `providersCancelled` is what sets `partial`. The credential record (`credentialSources`) is
 deliberately written into both halves, because hosts split on

@@ -20,7 +20,7 @@ const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
 const validatorProbe = spawnSync(
   process.execPath,
-  ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => {}, (e) => { process.stderr.write(String(e?.code)); process.exit(3); })"],
+  ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => {}, (e) => { process.stderr.write(String(e?.code ?? e?.message)); process.exit(3); })"],
   { encoding: "utf8" },
 );
 const probeCode = (validatorProbe.stderr ?? "").trim();
@@ -167,6 +167,14 @@ function ledgerText(dir, file) {
   }
 }
 
+// A refused run leaves every ledger byte-identical: the script writes only after
+// its last check, and even then through tmp+rename.
+function expectLedgersUnchanged(dir, before, why) {
+  LEDGERS.forEach((file, i) => {
+    assert.equal(ledgerText(dir, file), before[i], file + " changed " + why);
+  });
+}
+
 function expectFail(t, mutate, pattern, args = ["--id", "docs-bc0001", "--new"], options = {}) {
   const dir = tree(t, options);
   mutate(dir);
@@ -175,11 +183,7 @@ function expectFail(t, mutate, pattern, args = ["--id", "docs-bc0001", "--new"],
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /badcase-backfill: /);
   assert.match(r.stderr, pattern);
-  // A refused run must leave every ledger byte-identical: the script writes only
-  // after the last check, and even then through tmp+rename.
-  LEDGERS.forEach((file, i) => {
-    assert.equal(ledgerText(dir, file), before[i], file + " changed despite exit 2");
-  });
+  expectLedgersUnchanged(dir, before, "despite exit 2");
 }
 
 // Cases that take non-default argv, rewrite several files, or delete a file
@@ -306,13 +310,13 @@ const REJECTS = [
     pattern: /scope for docs-g0001 must be stub\|live\|both/,
   },
   {
-    name: "--new rejects a row the auto-scope cannot build (not answer+mustHit*)",
+    name: "--new rejects an answer row with no anchor",
     file: "eval-badcases.json",
     edit: (b) => {
       delete b.badcases[0].expected.mustHitHosts;
       delete b.badcases[0].expected.mustHitPaths;
     },
-    pattern: /can only auto-scope an answer\+mustHit\*/,
+    pattern: /answer row with no mustHitHosts \/ mustHitUrls \/ mustHitPaths/,
   },
   {
     name: "a golden schema other than anysearch/docs-golden@1 is rejected",
@@ -690,9 +694,7 @@ test("a validator that reports problems stops the write", (t) => {
   // is the only thing standing between a bad row and the corpus.
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /would fail the store validator: forced problem/);
-  LEDGERS.forEach((file, i) => {
-    assert.equal(ledgerText(dir, file), before[i], file + " changed despite the validator refusal");
-  });
+  expectLedgersUnchanged(dir, before, "despite the validator refusal");
 });
 
 test("a validator that cannot load stops the run before anything is written", (t) => {
@@ -705,9 +707,7 @@ test("a validator that cannot load stops the run before anything is written", (t
   // script says so itself instead of letting the import's stack trace out.
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /^badcase-backfill: cannot load the store validator .*ERR_MODULE_NOT_FOUND/);
-  LEDGERS.forEach((file, i) => {
-    assert.equal(ledgerText(dir, file), before[i], file + " changed despite the validator failure");
-  });
+  expectLedgersUnchanged(dir, before, "despite the validator failure");
 });
 
 test("--into attaches to the same-question row", (t) => {

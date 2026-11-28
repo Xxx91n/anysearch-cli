@@ -93,7 +93,9 @@ export function signedRowIdRef(raw: unknown): SummarySourceRef | undefined {
   if (typeof raw === "string" && !/^-?\d+$/.test(raw)) return undefined;
   if (typeof raw !== "number" && typeof raw !== "string") return undefined;
   const rowid = Number(raw);
-  if (!Number.isInteger(rowid) || rowid === 0) return undefined;
+  // isSafeInteger, not isInteger: "9007199254740993" rounds to ...992 under
+  // Number(), an id no row ever had.
+  if (!Number.isSafeInteger(rowid) || rowid === 0) return undefined;
   return rowid > 0 ? { kind: "material", id: rowid } : { kind: "knowledge", id: Math.abs(rowid) };
 }
 

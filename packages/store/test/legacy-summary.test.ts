@@ -165,7 +165,7 @@ test("a recall payload's row id is read the same way in both arms", async () => 
 test("a row id written as a string is read only as decimal digits", () => {
   assert.deepEqual(signedRowIdRef("9"), { kind: "material", id: 9 });
   assert.deepEqual(signedRowIdRef("-7"), { kind: "knowledge", id: 7 });
-  for (const bad of ["0x10", " 9 ", "1e3", "9.0", "", "0", "NaN", true, null, undefined]) {
+  for (const bad of ["0x10", " 9 ", "1e3", "9.0", "9007199254740993", "", "0", "NaN", true, null, undefined]) {
     assert.equal(signedRowIdRef(bad), undefined, JSON.stringify(bad) + " is no row id");
   }
 });

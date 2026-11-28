@@ -14,9 +14,8 @@ const ARM_FIELDS = ["providersQueried", "providersCancelled", "providersFailed"]
 type ArmField = (typeof ARM_FIELDS)[number];
 type ArmMeta = Pick<FusedEnvelope["metadata"], ArmField>;
 
-// Refused as missing: an absent list would read as "no arm failed" / "no arm
-// cut off", and a list holding anything but provider ids is unusable the same
-// way.
+// Refused as malformed: a list holding anything but provider ids is unusable,
+// and naming it "missing" would send the host looking for a field it wrote.
 function usableArmList(value: unknown): value is string[] {
   if (!Array.isArray(value)) return false;
   // for...of visits a hole as undefined; every() skips holes, which would let
@@ -27,8 +26,12 @@ function usableArmList(value: unknown): value is string[] {
 
 export function envelopeArmLists(metadata: unknown): EnvelopeArmLists {
   const probe = metadata as Partial<ArmMeta> | undefined;
-  const missing = ARM_FIELDS.filter((field) => !usableArmList(probe?.[field]));
-  if (missing.length > 0) throw new Error("retriever envelope metadata missing " + missing.join(", "));
+  const absent = ARM_FIELDS.filter((field) => probe?.[field] === undefined);
+  if (absent.length > 0) throw new Error("retriever envelope metadata missing " + absent.join(", "));
+  const malformed = ARM_FIELDS.filter((field) => !usableArmList(probe?.[field]));
+  if (malformed.length > 0) {
+    throw new Error("retriever envelope metadata malformed: " + malformed.join(", ") + " must be a string[] of provider ids");
+  }
   const lists = metadata as ArmMeta;
   return { queried: lists.providersQueried, cancelled: lists.providersCancelled, failed: lists.providersFailed };
 }

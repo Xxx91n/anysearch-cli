@@ -169,6 +169,9 @@ if (into) {
     const val = tag.slice(sep + 1);
     const allowed = Object.hasOwn(GOLDEN_DIMENSION_VALUES, dim) ? GOLDEN_DIMENSION_VALUES[dim] : undefined;
     if (!allowed || !allowed.includes(val)) fail(id + " dimension tag outside the eight-dimension vocabulary: " + tag);
+    if (!cov.dimensions.some((d) => d && d.dimension === dim)) {
+      fail(id + " dimension '" + dim + "' is not in eval-looks.coverage.json — add its row there before backfilling it");
+    }
     if (!coveredDims.has(dim)) fail(id + " dimension '" + dim + "' is deferred in eval-looks.coverage.json; backfill cannot carry it until coverage marks it covered");
   }
   const provType = bc.provenance?.type ?? "internal-dogfood";
@@ -217,17 +220,19 @@ if (into) {
   const mustHitUrls = expected.mustHitUrls ?? [];
   const mustHitHosts = expected.mustHitHosts ?? [];
   const mustHitPaths = expected.mustHitPaths ?? [];
-  // Element types here, before the verdict/stability gates below: otherwise a
-  // null URL is first reported as "carries mustHitUrls but no stability_class"
-  // and the real field error waits for the next run.
+  // Element types first: a null URL must be reported as a bad element, not as a
+  // missing stability_class.
   if (mustHitHosts.some((h) => typeof h !== "string")) fail(id + " mustHitHosts must be string[]");
   if (mustHitUrls.some((u) => typeof u !== "string")) fail(id + " mustHitUrls must be string[]");
   if (mustHitPaths.some((pm) => !pm || typeof pm.path !== "string" || !Array.isArray(pm.tolerate))) {
     fail(id + " mustHitPaths must be {path,tolerate}[]");
   }
   const mustHit = mustHitHosts.length > 0 || mustHitUrls.length > 0 || mustHitPaths.length > 0;
-  if (!(expected.verdict === "answer" && mustHit)) {
-    fail("--new can only auto-scope an answer+mustHit* row (live); " + next + " needs the stub lane, which needs a kernel scenario fixture this script cannot invent — add the row and fixture by hand");
+  if (expected.verdict !== "answer") {
+    fail("--new only builds an answer row that auto-scopes live; " + next + " expects " + String(expected.verdict) + ", which needs the stub lane and a kernel scenario fixture this script cannot invent — add the row and fixture by hand");
+  }
+  if (!mustHit) {
+    fail(next + " is an answer row with no mustHitHosts / mustHitUrls / mustHitPaths — an answer row needs at least one anchor");
   }
   // ship-gate only lets a byte-exact URL anchor sit on a controlled|frozen-spec
   // target; "external" is a legal stability_class but not a controllable one.
@@ -292,13 +297,11 @@ async function realValidatorProblems(entry) {
   return validateDocsGoldenEntry(entry);
 }
 
-// --new adds a row, so the manifest it will sit beside is recounted and
-// judged against the corpus before anything is written. --into only annotates
-// two existing records: rewriting the manifest there would add a file to the
-// diff and claim a recount that changed nothing.
+// --new adds a row, so the manifest beside it is recounted and checked against
+// the corpus before anything is written; --into rewrites neither.
 if (create) {
-  // Recount covered dimension counts AND class histograms so the manifest stays
-  // honest after backfill (count-only recount let classes drift).
+  // Recount counts and class histograms together: a count-only recount let the
+  // histograms drift.
   const counts = new Map();
   const classHist = new Map();
   for (const e of golden.entries) {
@@ -323,11 +326,8 @@ if (create) {
   }
   cov.recordedAt = new Date().toISOString().slice(0, 10);
 
-  // The single entry was checked before the push; this one judges the manifest the
-  // recount produced against the corpus it will be written beside. A recount this
-  // script got wrong would otherwise land on disk behind a "coverage recounted"
-  // line and only turn red in CI. The corpus rows themselves are the store suite's
-  // business — this script owns the one row it adds.
+  // The recounted manifest faces the same validator and cross-check the entry
+  // did, so a wrong recount cannot reach disk.
   const { validateCoverageManifest, crossCheckDocsGolden } = await loadValidator();
   const manifestProblems = [
     ...validateCoverageManifest(cov),
