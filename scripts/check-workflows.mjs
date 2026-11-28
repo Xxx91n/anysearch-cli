@@ -237,18 +237,25 @@ export function structuralCheck(text) {
 }
 
 // Resolve one dependency from the workspace: a direct dep first, else the pnpm
-// store's per-package dir, since a parser can arrive as a transitive dep.
+// store's per-package dir, since a parser can arrive as a transitive dep. Only
+// "not installed" falls through: a module that is present but fails to load (a
+// broken native build, a bad entry point) is a real failure, and reporting it as
+// "run pnpm install" would send the reader the wrong way.
 export function resolveInstalled(rootDir, name) {
   try {
     return createRequire(path.join(rootDir, "package.json"))(name);
-  } catch { /* not a direct dep */ }
+  } catch (err) {
+    if (err?.code !== "MODULE_NOT_FOUND") throw err;
+  }
   const store = path.join(rootDir, "node_modules", ".pnpm");
   if (fs.existsSync(store)) {
     const prefix = new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "@");
     for (const d of fs.readdirSync(store).filter((x) => prefix.test(x))) {
       try {
         return createRequire(path.join(store, d, "package.json"))(name);
-      } catch { /* keep looking */ }
+      } catch (err) {
+        if (err?.code !== "MODULE_NOT_FOUND") throw err;
+      }
     }
   }
   return null;

@@ -50,8 +50,8 @@ const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", 
 
 function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domain: string; subDomain?: string; params?: Record<string, unknown> }): any {
   const args = [dist, "search", question, "--json"];
-  // draft: vertical entries ride the real --vertical-* flags —
-  // the live leg exercises the same config boundary a user types at.
+  // Vertical entries ride the real --vertical-* flags, so the live leg exercises
+  // the same config boundary a user types at.
   if (vertical) {
     args.push("--vertical-domain", vertical.domain);
     if (vertical.subDomain) args.push("--vertical-sub-domain", vertical.subDomain);
@@ -163,7 +163,7 @@ function main() {
   // (packages/kernel/test/eval-looks-stub.test.ts).
   const coldDir = mkdtempSync(join(tmpdir(), "ans-looks-cold-"));
   writeFileSync(join(coldDir, "cold.toml"), [
-    'name = "cold"', 'description = "eval-looks live cold fixture (r61 narrow domain)"',
+    'name = "cold"', 'description = "eval-looks live cold fixture (narrow domain)"',
     '[settings]', 'language = "TypeScript"', 'depth = "docs"',
     '[skills]', 'active = ["search"]',
     '[sources]', 'enabled = ["anysearch"]', 'urlAllowlist = ["nonexistent.invalid"]',
@@ -224,7 +224,7 @@ function main() {
         for (const n of e.expected.mustNotHitPaths ?? [])
           assert(pathMiss(j.results, n, hosts), e.id + " mustNotHitPath " + n + " absent from results");
       }
-      // draft: expected.vertical assertion surface (live leg).
+      // expected.vertical assertion surface (live leg).
       // hit rides on the fused results' extra.vertical marker; control entries
       // pin the silent-fallback surface — see degraded handling below.
       const vexp = e.expected?.vertical;
@@ -243,7 +243,7 @@ function main() {
         }
         if (vexp.degraded === "general-fallback") {
           // The vertical arm produced no marked results; the general fanout
-          // still answers. Existence is the assertion (iii).
+          // still answers, and that the results exist is the whole assertion.
           assert(j.results.length >= 1, e.id + " general-fallback: results exist");
         }
       }

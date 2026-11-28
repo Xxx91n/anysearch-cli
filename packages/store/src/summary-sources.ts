@@ -99,6 +99,14 @@ export function signedRowIdRef(raw: unknown): SummarySourceRef | undefined {
   return rowid > 0 ? { kind: "material", id: rowid } : { kind: "knowledge", id: Math.abs(rowid) };
 }
 
+// A decimal row id: plain digits, and a safe integer once converted. Number()
+// alone reads "0x10" as 16 and rounds anything past 2^53 to a row nobody wrote.
+function decimalRowId(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw)) return undefined;
+  const id = Number(raw);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
 /** One resumed anchor that a set of source refs makes stale. */
 export interface DependentSummary {
   sessionId: string;
@@ -441,12 +449,11 @@ export function resolveSummarySourcesFromReads(
   for (const read of reads ?? []) {
     const url = read?.url;
     const rowId = read?.rowId;
-    // A knowledge citation is recognized by its URL, so it needs one; the id
-    // segment has to be plain digits, else Number() would read "0x10" as 16.
+    // A knowledge citation is recognized by its URL, so it needs one; its id
+    // segment goes through the same safe-decimal read as signedRowIdRef.
     if (typeof url === "string" && url.startsWith(KNOWLEDGE_PREFIX)) {
-      const rawId = url.slice(KNOWLEDGE_PREFIX.length);
-      const id = /^\d+$/.test(rawId) ? Number(rawId) : 0;
-      if (!isPositiveWholeInt(id)) continue;
+      const id = decimalRowId(url.slice(KNOWLEDGE_PREFIX.length));
+      if (id === undefined) continue;
       if (!knowledgeStmt.get(id)) continue;
       push("knowledge", id);
       continue;

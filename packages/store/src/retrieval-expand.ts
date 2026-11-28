@@ -2,8 +2,7 @@
 // unit SQLite's substr/length use, so an emoji cannot shift the next offset.
 
 import type Database from "better-sqlite3";
-import { sanitizeText } from "@anysearch-cli/retriever";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
+import { isPositiveWholeInt, sanitizeText } from "@anysearch-cli/retriever";
 import { HAS_PAGE_BODY_EXPR } from "./retrieval-content.js";
 import { LIVE_PAGE_SQL, sectionsForPages, type MemorySection } from "./retrieval-chunks.js";
 import { sqliteTimestampToIso } from "./sqlite-time.js";

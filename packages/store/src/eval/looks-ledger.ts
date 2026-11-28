@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeStderr } from "../stderr";
+import { canonicalize } from "@anysearch-cli/retriever";
 import { GOLDEN_FILE } from "./corpus-files";
 import { readGoldenFile } from "./golden-file";
 
@@ -76,18 +77,6 @@ function goldenBlockIds(value: unknown): string[] {
   });
 }
 
-// Same value, keys in a fixed order: a merge conflict that only reordered an
-// entry's keys is not a disagreement.
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort();
-    return "{" + keys.map((k) => JSON.stringify(k) + ":" + canonicalJson(record[k])).join(",") + "}";
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
 // The rows a ledger's `golden` block and the corpus both claim but describe
 // differently — every field compared, so a changed tombstone or provenance
 // counts as a disagreement too.
@@ -98,7 +87,7 @@ function goldenBlockDrift(value: unknown, rows: Map<string, unknown>): string[] 
   for (const entry of entries) {
     const id = (entry as { id?: unknown } | undefined)?.id;
     if (typeof id !== "string" || !rows.has(id)) continue;
-    if (canonicalJson(entry) !== canonicalJson(rows.get(id))) drifted.push(id);
+    if (canonicalize(entry) !== canonicalize(rows.get(id))) drifted.push(id);
   }
   return drifted;
 }

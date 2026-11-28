@@ -12,11 +12,10 @@ import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SC
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 
-// Every --new case goes through the store validator, a .ts file node only
-// imports from 22.18 on; the script refuses to write when it cannot load it, so
-// on an older node those cases answer 2 before reaching what they assert and
-// carry validatorSkip. --into never loads the validator, and the refusals that
-// stop before it run on every node.
+// Every case that writes goes through the store validator, a .ts file node only
+// imports from 22.18 on. Cases that reach it carry validatorSkip — the probe
+// below decides. --into never loads the validator, and refusals that stop
+// earlier run on every node.
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
 const validatorProbe = spawnSync(
   process.execPath,
@@ -186,8 +185,8 @@ function expectFail(t, mutate, pattern, args = ["--id", "docs-bc0001", "--new"],
   expectLedgersUnchanged(dir, before, "despite exit 2");
 }
 
-// Cases that take non-default argv, rewrite several files, or delete a file
-// stay as their own tests below.
+// Single-field changes go in this table; cases that take other argv, touch
+// several files, or delete one write their own test.
 const REJECTS = [
   {
     name: "--new rejects a host outside the allowlist",
@@ -627,9 +626,6 @@ test("node too old to strip types refuses instead of writing unvalidated", (t) =
 });
 
 test("a valid --new writes an entry the store validator accepts", { skip: validatorSkip }, async (t) => {
-  // The script refuses to write when node cannot load the validator (22.0-22.17
-  // reports the .ts import as an unknown extension), so this test can only claim
-  // the strong thing on a node that loads it.
   let docs;
   try {
     docs = await import("../../packages/store/src/eval/docs-golden.ts");
@@ -872,6 +868,32 @@ test("a null eval-looks.coverage.json root is reported, not a TypeError", (t) =>
 
 test("an --id naming no badcase reports it", (t) => {
   expectFail(t, () => {}, /badcase not found: docs-bc9999/, ["--id", "docs-bc9999", "--new"]);
+});
+
+test("a missing eval-badcases.json reports cannot read", (t) => {
+  expectFail(t, (dir) => {
+    rmSync(join(dir, "eval-badcases.json"));
+  }, /cannot read eval-badcases\.json/);
+});
+
+test("an unparseable eval-badcases.json reports invalid JSON", (t) => {
+  expectFail(t, (dir) => {
+    writeFileSync(join(dir, "eval-badcases.json"), "{", "utf8");
+  }, /invalid JSON in eval-badcases\.json/);
+});
+
+test("an unparseable eval-looks.coverage.json reports invalid JSON", (t) => {
+  expectFail(t, (dir) => {
+    writeFileSync(join(dir, "eval-looks.coverage.json"), "{", "utf8");
+  }, /invalid JSON in eval-looks\.coverage\.json/);
+});
+
+test("a dimension the manifest does not carry is named, not called deferred", (t) => {
+  expectFail(t, (dir) => {
+    editJson(join(dir, "eval-looks.coverage.json"), (c) => {
+      c.dimensions = c.dimensions.filter((d) => d.dimension !== "lang");
+    });
+  }, /dimension 'lang' is not in eval-looks\.coverage\.json/);
 });
 
 test("an --into naming no golden target reports it", (t) => {

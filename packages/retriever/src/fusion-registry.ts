@@ -43,8 +43,9 @@ export const FUSION_REGISTRY = Object.freeze({
 export const REGISTERED_WEB_PROVIDERS: readonly string[] = Object.keys(FUSION_REGISTRY.weights.web);
 export const REGISTERED_MEMORY_ARMS: readonly string[] = Object.keys(FUSION_REGISTRY.weights.memory);
 
-// Canonical JSON with sorted keys so the pin hash is order-stable.
-function canonicalize(v: unknown): string {
+// Canonical JSON with sorted keys: the pin hash here and the ledger's drift
+// check compare values through this one rule.
+export function canonicalize(v: unknown): string {
   if (v === null || typeof v !== "object") return JSON.stringify(v)!;
   if (Array.isArray(v)) return "[" + v.map(canonicalize).join(",") + "]";
   const o = v as Record<string, unknown>;

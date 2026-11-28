@@ -961,7 +961,9 @@ function stepDocClaims() {
   // The value has to come from the opts read, so an assignment that defaults the
   // constant onto itself does not read as "still wired".
   if (!/const ([A-Za-z_$][\w$]*) = opts\?\.requestTimeoutMs;[\s\S]{0,600}?this\.requestTimeoutMs = \1 \?\? DEFAULT_REQUEST_TIMEOUT_MS;/.test(code)) fail("engine request deadline no longer takes opts.requestTimeoutMs and defaults it from DEFAULT_REQUEST_TIMEOUT_MS");
-  if (!/if \([A-Za-z_$][\w$]* !== undefined[\s\S]{0,120}!isPositiveWholeInt\([A-Za-z_$][\w$]*\)[\s\S]{0,60}> MAX_REQUEST_TIMEOUT_MS[\s\S]{0,200}throw new RangeError\(/.test(code)) fail("engine requestTimeoutMs range check (whole positive + upper bound) is gone");
+  // One identifier, three places: the undefined check, the predicate and the
+  // bound all name the same variable, so a half-renamed check cannot pass.
+  if (!/if \(([A-Za-z_$][\w$]*) !== undefined[\s\S]{0,120}!isPositiveWholeInt\(\1\)[\s\S]{0,60}\1 > MAX_REQUEST_TIMEOUT_MS[\s\S]{0,200}throw new RangeError\(/.test(code)) fail("engine requestTimeoutMs range check (whole positive + upper bound) is gone");
   if ((code.match(/abortedArms\.has\(i\)\)\s*return;/g) ?? []).length < 2) fail("engine.ts lost the cancelled-vs-failed guard in one of its settle handlers");
   const limits = fs.readFileSync(path.join(ROOT, "docs", "limitations.md"), "utf8");
   if (!/request-level deadline \(4s counted\s+from the moment the request fans out\)/.test(limits)) fail("docs/limitations.md no longer states the 4s deadline and its start point");

@@ -1,8 +1,10 @@
 // The checks ship-gate and the badcase backfill run on eval-golden.json before
 // any reader opens it: the document's shape, its ids and scopes, and the
 // domain/verdict fields the anchors need. Field-level rules (intent, dimensions,
-// question text) are the store validator's
-// (packages/store/src/eval/docs-golden.ts), which only the store tests load.
+// question text) belong to the store validator
+// (packages/store/src/eval/docs-golden.ts) — the same one readGoldenFile calls
+// and the backfill imports before it writes a row, so a change there reaches
+// every runner, not only the store tests.
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";

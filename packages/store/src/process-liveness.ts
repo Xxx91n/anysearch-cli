@@ -13,9 +13,10 @@
  * not route it through this module; scripts/probe-process.mjs and
  * scripts/preflight-test.mjs own that question.
  *
- * The one import goes to the retriever's `./num` leaf, so asking about a pid
- * never pulls the package root's graph (the search contract, content-trust's
- * typebox schemas) in behind it.
+ * Only leaf modules with no dependencies of their own may be imported here: the
+ * config write path and the hook bundle both load this file, so anything that
+ * pulls the package root (typebox) or the database binding in would ride along.
+ * `./num` is the one import for that reason.
  */
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 

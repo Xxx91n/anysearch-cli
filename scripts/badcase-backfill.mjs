@@ -191,13 +191,18 @@ if (into) {
   if (typeof harvestedAt !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(harvestedAt)) {
     fail(id + " evidence.runAt must be the real ISO date (YYYY-MM-DD) of the observation, got: " + String(harvestedAt));
   }
+  // The expected block is rebuilt from the keys the corpus models, so a field a
+  // badcase picked up by hand cannot ride into eval-golden.json unchecked.
+  const EXPECTED_KEYS = ["verdict", "minResults", "mustHitHosts", "mustHitUrls", "mustHitPaths", "mustNotHitPaths", "vertical"];
+  const unknownExpected = Object.keys(bc.expected).filter((k) => !EXPECTED_KEYS.includes(k));
+  if (unknownExpected.length > 0) fail(id + " expected carries keys the corpus does not model: " + unknownExpected.join(", "));
   const entry = {
     id: next,
     domain,
     question: bc.question,
     questionLang: bc.questionLang,
     intent: bc.intent,
-    expected: bc.expected,
+    expected: Object.fromEntries(EXPECTED_KEYS.filter((k) => bc.expected[k] !== undefined).map((k) => [k, bc.expected[k]])),
     dimensions: tags,
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
     provenance: { type: "internal-dogfood", ref: "eval-badcases.json", harvestedAt },
