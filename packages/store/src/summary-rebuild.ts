@@ -29,7 +29,7 @@
 // recovery.
 
 import type Database from "better-sqlite3";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { containsSecret } from "./secret.js";
 import {
   isSourceCurrent,

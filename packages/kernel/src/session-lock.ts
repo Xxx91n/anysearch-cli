@@ -70,7 +70,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { probePid, type PidLiveness } from "@anysearch-cli/store/process-liveness";
 
 /**

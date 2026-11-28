@@ -281,43 +281,49 @@ async function realValidatorProblems(entry) {
   return validateDocsGoldenEntry(entry);
 }
 
-// Recount covered dimension counts AND class histograms so the manifest stays
-// honest after backfill (count-only recount let classes drift).
-const counts = new Map();
-const classHist = new Map();
-for (const e of golden.entries) {
-  for (const t of e.dimensions ?? []) {
-    const s = String(t);
-    const sep = s.indexOf(":");
-    const d = s.slice(0, sep);
-    counts.set(d, (counts.get(d) ?? 0) + 1);
-    const h = classHist.get(d) ?? new Map();
-    h.set(s.slice(sep + 1), (h.get(s.slice(sep + 1)) ?? 0) + 1);
-    classHist.set(d, h);
-  }
-}
-for (const d of cov.dimensions) {
-  if (d?.status === "covered") {
-    const n = counts.get(d.dimension) ?? 0;
-    if (n > 0) {
-      d.count = n;
-      if (d.classes) d.classes = Object.fromEntries(classHist.get(d.dimension) ?? []);
+// --new adds a row, so the manifest it will sit beside is recounted and
+// judged against the corpus before anything is written. --into only annotates
+// two existing records: rewriting the manifest there would add a file to the
+// diff and claim a recount that changed nothing.
+if (create) {
+  // Recount covered dimension counts AND class histograms so the manifest stays
+  // honest after backfill (count-only recount let classes drift).
+  const counts = new Map();
+  const classHist = new Map();
+  for (const e of golden.entries) {
+    for (const t of e.dimensions ?? []) {
+      const s = String(t);
+      const sep = s.indexOf(":");
+      const d = s.slice(0, sep);
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+      const h = classHist.get(d) ?? new Map();
+      h.set(s.slice(sep + 1), (h.get(s.slice(sep + 1)) ?? 0) + 1);
+      classHist.set(d, h);
     }
   }
-}
-cov.recordedAt = new Date().toISOString().slice(0, 10);
+  for (const d of cov.dimensions) {
+    if (d?.status === "covered") {
+      const n = counts.get(d.dimension) ?? 0;
+      if (n > 0) {
+        d.count = n;
+        if (d.classes) d.classes = Object.fromEntries(classHist.get(d.dimension) ?? []);
+      }
+    }
+  }
+  cov.recordedAt = new Date().toISOString().slice(0, 10);
 
-// The single entry was checked before the push; this one judges the manifest the
-// recount produced against the corpus it will be written beside. A recount this
-// script got wrong would otherwise land on disk behind a "coverage recounted"
-// line and only turn red in CI. The corpus rows themselves are the store suite's
-// business — this script owns the one row it adds.
-const { validateCoverageManifest, crossCheckDocsGolden } = await loadValidator();
-const manifestProblems = [
-  ...validateCoverageManifest(cov),
-  ...crossCheckDocsGolden(golden, cov, docsAllowlist()),
-];
-if (manifestProblems.length > 0) fail(id + " would write a coverage manifest that disagrees with the corpus: " + manifestProblems.join("; "));
+  // The single entry was checked before the push; this one judges the manifest the
+  // recount produced against the corpus it will be written beside. A recount this
+  // script got wrong would otherwise land on disk behind a "coverage recounted"
+  // line and only turn red in CI. The corpus rows themselves are the store suite's
+  // business — this script owns the one row it adds.
+  const { validateCoverageManifest, crossCheckDocsGolden } = await loadValidator();
+  const manifestProblems = [
+    ...validateCoverageManifest(cov),
+    ...crossCheckDocsGolden(golden, cov, docsAllowlist()),
+  ];
+  if (manifestProblems.length > 0) fail(id + " would write a coverage manifest that disagrees with the corpus: " + manifestProblems.join("; "));
+}
 
 // Repo convention: committed ledgers write atomically (tmp + rename).
 function atomicWrite(path, content) {
@@ -327,5 +333,5 @@ function atomicWrite(path, content) {
 }
 atomicWrite(GOLDEN, JSON.stringify(golden, null, 2) + "\n");
 atomicWrite(BADCASES, JSON.stringify(badcases, null, 2) + "\n");
-atomicWrite(COVERAGE, JSON.stringify(cov, null, 2) + "\n");
-console.log("badcase-backfill: " + id + " promoted (" + (into ? "attach" : "create") + ") under " + ROOT + "; coverage recounted; run packages/store/test/eval-docs-golden.test.ts to verify");
+if (create) atomicWrite(COVERAGE, JSON.stringify(cov, null, 2) + "\n");
+console.log("badcase-backfill: " + id + " promoted (" + (into ? "attach" : "create") + ") under " + ROOT + (create ? "; coverage recounted" : "") + "; run packages/store/test/eval-docs-golden.test.ts to verify");

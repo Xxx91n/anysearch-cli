@@ -13,10 +13,9 @@
  * not route it through this module; scripts/probe-process.mjs and
  * scripts/preflight-test.mjs own that question.
  *
- * This module imports only the shared integer predicate, by its `./num` entry
- * point: the package root would load the search contract, typebox and
- * node:crypto, and the config write path asks about a pid while doing nothing
- * else.
+ * The one import goes to the retriever's `./num` leaf, so asking about a pid
+ * never pulls the package root's graph (search contract, provider registry,
+ * typebox) in behind it.
  */
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 

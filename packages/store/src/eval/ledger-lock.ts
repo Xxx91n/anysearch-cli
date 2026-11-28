@@ -17,7 +17,7 @@
 import { closeSync, linkSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { probePid } from "../process-liveness.js";
 
 // A lock whose claim names no usable identity is reaped past this age. It bounds the wait on a

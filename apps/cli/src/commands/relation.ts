@@ -1,7 +1,7 @@
 // ans relation: entity-relation edge inspection + idempotent backfill.
 // Subcommands: list [--entity N] [--limit N] | backfill-relations [--apply] [--batch N] [--from-id N] [--limit N] [--reprocess]
 
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { createEngineForActiveDomain } from "../db";
 import type { RelationRow, BackfillRelationsResult } from "@anysearch-cli/store";
 

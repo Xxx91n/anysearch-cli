@@ -5,6 +5,7 @@
 // sorted comparison, layout-independent — and let the failure name the
 // vocabulary that drifted. Order carries no meaning here (both sides are
 // membership lists) so the comparison sorts.
+import { readFileSync } from "node:fs";
 import * as shape from "../../../scripts/golden-shape.mjs";
 import { GOLDEN_FILE, isLiveScope as isLiveScopeInStore } from "../src/eval/corpus-files";
 import {
@@ -72,30 +73,36 @@ assert(
   "intent vocabulary mirror drifted",
 );
 
-// scripts/golden-shape.d.mts is a hand-written second copy of these types and
-// nothing else reads it, so pin the export list and each export's kind here: a
-// name added, dropped or reshaped in the .mjs without the .d.mts following fails
-// this test instead of leaving a lying type behind.
+// scripts/golden-shape.d.mts is a hand-written second copy of these types, so it
+// is read here instead of trusted: every export has to be declared, nothing may
+// be declared that the module does not export, and the declared type has to be
+// the kind the value actually is. An export added, dropped or reshaped in the
+// .mjs without the declaration following fails this test.
+const dtsLines = readFileSync(new URL("../../../scripts/golden-shape.d.mts", import.meta.url), "utf8")
+  .split("\n")
+  .map((line) => line.trim())
+  .filter((line) => line.startsWith("export declare "));
+const declaredExport = (name: string, kind: string): string | undefined => {
+  if (kind === "function") return "export declare function " + name + "(";
+  if (kind === "string") return "export declare const " + name + ": string;";
+  if (kind === "string[]") return "export declare const " + name + ": readonly string[];";
+  if (kind === "object") return "export declare const " + name + ": Record<string, readonly string[]>;";
+  return undefined;
+};
 const kindOf = (value: unknown): string => {
   if (typeof value === "function") return "function";
   if (Array.isArray(value)) return value.every((v) => typeof v === "string") ? "string[]" : "array";
   return typeof value;
 };
-const shapeKinds = Object.entries(shape)
-  .map(([name, value]) => name + "=" + kindOf(value))
-  .sort()
-  .join(",");
-const declaredKinds = [
-  "GOLDEN_COVERAGE_SCHEMA=string",
-  "GOLDEN_DIMENSION_VALUES=object",
-  "GOLDEN_FILE=string",
-  "GOLDEN_SCHEMA=string",
-  "GOLDEN_SCOPE_VALUES=string[]",
-  "GOLDEN_STABILITY_CLASSES=string[]",
-  "GOLDEN_TOLERATED_SEGMENTS=string[]",
-  "goldenShapeProblems=function",
-  "isLiveScope=function",
-]
-  .sort()
-  .join(",");
-assert(shapeKinds === declaredKinds, "golden-shape.mjs exports drifted from golden-shape.d.mts: " + shapeKinds);
+assert(
+  dtsLines.length === Object.keys(shape).length,
+  "golden-shape.d.mts declares " + dtsLines.length + " exports, golden-shape.mjs has " + Object.keys(shape).length,
+);
+for (const [name, value] of Object.entries(shape)) {
+  const kind = kindOf(value);
+  const declared = declaredExport(name, kind);
+  assert(typeof declared === "string", "no declaration text pinned for a " + kind + " export — extend declaredExport (" + name + ")");
+  const wanted = declared as string;
+  const found = kind === "function" ? dtsLines.some((line) => line.startsWith(wanted)) : dtsLines.includes(wanted);
+  assert(found, "golden-shape.d.mts does not declare " + name + " as " + wanted);
+}

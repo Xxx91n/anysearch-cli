@@ -1,5 +1,5 @@
-// Backfill fixture checks. CI runs these every time; the push gate runs them
-// with the other shared judgments on a full run (#672).
+// What scripts/badcase-backfill.mjs refuses and what it writes: every case runs
+// the script against a throwaway corpus in a temp directory.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -11,6 +11,15 @@ import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SC
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
+
+// Every case that writes goes through the store validator, a .ts file node only
+// imports from 22.18 on. The script refuses to write when it cannot load it, so
+// on an older node those cases answer 2 — that is the node, not the script
+// breaking, and the failure cases still run because they stop earlier.
+const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
+const validatorSkip = spawnSync(process.execPath, ["-e", "import(" + JSON.stringify(VALIDATOR) + ")"], { encoding: "utf8" }).status === 0
+  ? false
+  : "node " + process.version + " cannot import the store validator (.ts)";
 const QUESTION = "How do I install the widget?";
 // The fixture host appears in the badcase, its docs.toml allowlist, the anchor
 // URLs and the crossCheck call below; one constant keeps them in step.
@@ -496,6 +505,18 @@ const REJECTS = [
     edit: (b) => { b.badcases[0].expected.mustNotHitPaths = [""]; },
     pattern: /mustNotHitPaths must be a non-empty string\[\]/,
   },
+  {
+    name: "a tombstoned golden row still needs a domain",
+    file: GOLDEN_FILE,
+    edit: (g) => {
+      g.entries[0].tombstone = tombstone();
+      delete g.scopes["docs-g0001"];
+      g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+      g.scopes["docs-g0002"] = "live";
+      g.entries[0].domain = 7;
+    },
+    pattern: /entry docs-g0001 has no domain/,
+  },
 ];
 
 for (const { name, file, edit, pattern } of REJECTS) {
@@ -504,7 +525,7 @@ for (const { name, file, edit, pattern } of REJECTS) {
   });
 }
 
-test("--new writes the next docs row and promotes the badcase", (t) => {
+test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
@@ -545,7 +566,7 @@ test("--new refuses a coverage manifest that disagrees with the corpus", (t) => 
   assert.equal(readJson(dir, "eval-badcases.json").badcases[0].status, "open", "nothing was written");
 });
 
-test("--new persists a URL anchor with its stability_class", (t) => {
+test("--new persists a URL anchor with its stability_class", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   editJson(join(dir, "eval-badcases.json"), (b) => {
     b.badcases[0].expected.mustHitUrls = [DOCS_URL];
@@ -563,7 +584,7 @@ test("--new persists a URL anchor with its stability_class", (t) => {
   assert.equal(cov.dimensions.find((d) => d.dimension === "intent")?.classes?.howto, 2);
 });
 
-test("a mustHitPaths-only answer row still auto-scopes live", (t) => {
+test("a mustHitPaths-only answer row still auto-scopes live", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   editJson(join(dir, "eval-badcases.json"), (b) => {
     delete b.badcases[0].expected.mustHitHosts;
@@ -588,7 +609,7 @@ test("node too old to strip types refuses instead of writing unvalidated", (t) =
   assert.equal(readJson(dir, GOLDEN_FILE).scopes["docs-g0002"], undefined);
 });
 
-test("a valid --new writes an entry the store validator accepts", async (t) => {
+test("a valid --new writes an entry the store validator accepts", { skip: validatorSkip }, async (t) => {
   // The script refuses to write when node cannot load the validator (22.0-22.17
   // reports the .ts import as an unknown extension), so this test can only claim
   // the strong thing on a node that loads it.
@@ -622,7 +643,7 @@ test("--new rejects a question already in the golden corpus", (t) => {
   expectFail(t, () => {}, /use --into/, ["--id", "docs-bc0001", "--new"], { goldenQuestion: QUESTION });
 });
 
-test("--new starts at docs-g0001 when the corpus has no docs rows", (t) => {
+test("--new starts at docs-g0001 when the corpus has no docs rows", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   // The next id comes from the docs-gNNNN rows already in the corpus; with none
   // of them the counter branch with no numbers is what runs.
@@ -675,7 +696,7 @@ test("a validator that cannot load stops the run before anything is written", (t
   });
 });
 
-test("--into attaches to the same-question row", (t) => {
+test("--into attaches to the same-question row", { skip: validatorSkip }, (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
   const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
   assert.equal(r.status, 0, r.stderr);
@@ -684,9 +705,11 @@ test("--into attaches to the same-question row", (t) => {
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0001");
+  // --into annotates two records; the coverage manifest is not one of them.
+  assert.equal(readJson(dir, "eval-looks.coverage.json").recordedAt, "2026-11-27");
 });
 
-test("--new numbers docs rows from docs-g ids only", (t) => {
+test("--new numbers docs rows from docs-g ids only", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries.push(liveRow("vert-f1105", "A vertical fixture question?"));
@@ -698,7 +721,7 @@ test("--new numbers docs rows from docs-g ids only", (t) => {
   assert.equal(g.entries.at(-1).id, "docs-g0002", "vert-* ids carry four digits and must not advance the docs sequence");
 });
 
-test("--new skips a tombstoned row with the same question", (t) => {
+test("--new skips a tombstoned row with the same question", { skip: validatorSkip }, (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
   editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries[0].tombstone = tombstone();

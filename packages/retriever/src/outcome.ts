@@ -11,12 +11,8 @@ export const SEARCH_OUTCOMES = ["answer", "failed", "cancelled", "abstain", "emp
 
 export type SearchOutcome = (typeof SEARCH_OUTCOMES)[number];
 
-/**
- * A fanout was cut short: some arm was asked and not waited for. Judges one
- * fanout; a tool merging several rounds decides the call-level answer itself.
- * envelopeArmLists refuses an absent list at the host boundary, so it is never
- * read here as "none was cut".
- */
+/** Some arm was asked and not waited for, so the pool is short. Judges one
+ * fanout; a tool that merges rounds answers for the call itself. */
 export function isPartialPool(providersCancelled: readonly string[]): boolean {
   return providersCancelled.length > 0;
 }

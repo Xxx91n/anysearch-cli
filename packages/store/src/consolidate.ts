@@ -7,7 +7,7 @@
 // -> inserts use lastInsertRowid.
 
 import type Database from "better-sqlite3";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { embedText, cosineSimilarity } from "./embedding-arm.js";
 import { classifyTier, TAU_TIER } from "./time-decay.js";
 import { suspendSummariesForCorrection, liveHeadOf } from "./summary-sources.js";

@@ -81,11 +81,16 @@ export interface SummarySourceRef {
 }
 
 /**
- * The row-id encoding a recall hit carries: a positive id is an archived
- * material, a negative one a knowledge row (SessionStore's semantic arm).
- * Callers own the input guard — a whole, non-zero number; this maps the sign.
+ * The ref a recall hit's row id names: a positive id is an archived material, a
+ * negative one a knowledge row (SessionStore's semantic arm). The id may arrive
+ * as a number or as the string a JSON producer left; anything that is not a
+ * whole, non-zero number after that read is no id at all, so every caller reads
+ * a payload the same way instead of each adding its own guard.
  */
-export function signedRowIdRef(rowid: number): SummarySourceRef {
+export function signedRowIdRef(raw: unknown): SummarySourceRef | undefined {
+  if (typeof raw !== "number" && typeof raw !== "string") return undefined;
+  const rowid = Number(raw);
+  if (!Number.isInteger(rowid) || rowid === 0) return undefined;
   return rowid > 0 ? { kind: "material", id: rowid } : { kind: "knowledge", id: Math.abs(rowid) };
 }
 

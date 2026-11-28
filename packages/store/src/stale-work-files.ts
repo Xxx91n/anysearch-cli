@@ -7,6 +7,7 @@
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { pidIsAlive } from "./process-liveness.js";
 
 /** How old a work file must be before it cannot belong to a live run. */
@@ -63,7 +64,7 @@ export function workFileOwnerIsLive(suffix: string): (name: string) => boolean {
   return (name) => {
     if (!name.endsWith(suffix)) return false;
     const pid = Number(name.slice(0, -suffix.length).split(".").pop());
-    return Number.isInteger(pid) && pid > 0 && pid !== process.pid && pidIsAlive(pid);
+    return isPositiveWholeInt(pid) && pid !== process.pid && pidIsAlive(pid);
   };
 }
 

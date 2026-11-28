@@ -4,7 +4,7 @@
 // `pidIsAlive` is the boolean reading every lock and ledger uses.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { pidIsAlive, probePid } from "../src/process-liveness";
 
 /** Run `body` with process.kill stubbed: null = probe succeeds, else the thrown code. */

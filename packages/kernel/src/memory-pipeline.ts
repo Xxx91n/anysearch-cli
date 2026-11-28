@@ -258,9 +258,8 @@ export function collectRecallSourceRefs(
     const internal = parsed?.internal;
     if (!Array.isArray(internal)) continue;
     for (const hit of internal) {
-      const rowid = Number(hit?.rowid);
-      if (!Number.isInteger(rowid) || rowid === 0) continue;
-      const ref = signedRowIdRef(rowid);
+      const ref = signedRowIdRef(hit?.rowid);
+      if (!ref) continue;
       const key = ref.kind + ":" + ref.id;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1753,9 +1752,8 @@ export class MemoryPipeline {
                   parts.push(include);
                   used += sep + include.length;
                   // The hit id encoding carries the kind; signedRowIdRef owns it.
-                  const rowid = Number(h?.rowid);
-                  if (!Number.isInteger(rowid) || rowid === 0) continue;
-                  const ref = signedRowIdRef(rowid);
+                  const ref = signedRowIdRef(h?.rowid);
+                  if (!ref) continue;
                   const key = ref.kind + ":" + ref.id;
                   if (seen.has(key)) continue;
                   seen.add(key);

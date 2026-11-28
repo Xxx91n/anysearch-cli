@@ -71,10 +71,9 @@ function transcriptSources(db: Database.Database, sessionId: string, createdAt: 
       }
     } else if (Array.isArray(payload?.internal)) {
       for (const hit of payload.internal) {
-        const id: unknown = hit?.rowid;
-        if (typeof id === "number" && Number.isInteger(id) && id !== 0) {
-          sources.push(signedRowIdRef(id));
-        } else reasons.push("tool record " + record.id + " has a recall hit without an exact source id");
+        const ref = signedRowIdRef(hit?.rowid);
+        if (ref) sources.push(ref);
+        else reasons.push("tool record " + record.id + " has a recall hit without an exact source id");
       }
     } else {
       reasons.push("tool record " + record.id + " has no supported source record");

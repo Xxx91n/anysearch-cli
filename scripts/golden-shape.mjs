@@ -1,11 +1,7 @@
-// Outer checks for eval-golden.json, shared by ship-gate and the badcase
-// backfill: schema, entries/scopes shape, the scope vocabulary and the fields the
-// anchors read. The vocabularies' TS originals live in the store package:
-// eval/docs-golden.ts, plus GOLDEN_FILE in eval/corpus-files.ts;
-// packages/store/test/eval-golden-vocab-parity.test.ts compares the two by value.
-// The per-entry rules — id format, intent, expected — live in the store
-// validator, which the backfill runs itself and ship-gate only runs through
-// step 3's test suite (--quick skips that step).
+// The outer shape checks ship-gate and the badcase backfill run on
+// eval-golden.json before its per-entry rules are judged. Those rules live in
+// the store validator; the vocabularies' TS originals live beside it, and
+// packages/store/test/eval-golden-vocab-parity.test.ts compares the two.
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
@@ -33,14 +29,13 @@ export const GOLDEN_DIMENSION_VALUES = {
   adversarial: ["injection"],
 };
 
-// The problems that make a parsed corpus unusable, in file order. The caller
-// names the file and decides how to exit.
+// The problems that make a parsed corpus unusable. The caller names the file
+// and decides how to exit.
 export function goldenShapeProblems(doc) {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return ["root must be an object"];
   const problems = [];
-  // One predicate per shape, shared by the field errors below and by the
-  // pairing gate at the end, so the two halves cannot disagree about what is
-  // readable and silently skip the pairing checks.
+  // One predicate per shape: the field errors below and the pairing gate at the
+  // end both read these.
   const isObjectEntry = (e) => !!e && typeof e === "object" && !Array.isArray(e);
   const hasId = (e) => typeof e.id === "string" && e.id.length > 0;
   const entriesReadable = Array.isArray(doc.entries) && doc.entries.length > 0 && doc.entries.every(isObjectEntry);
@@ -87,16 +82,17 @@ export function goldenShapeProblems(doc) {
     const ids = new Set(doc.entries.map((e) => e.id));
     for (const e of doc.entries) {
       const scoped = Object.prototype.hasOwnProperty.call(scopes, e.id);
+      // The anchors and the executor read these two fields, so every row is
+      // judged on them — a tombstoned row still has to say what it was. Without
+      // this a row missing one got reported as a missing anchor.
+      if (typeof e.domain !== "string" || e.domain.length === 0) problems.push("entry " + e.id + " has no domain");
+      const verdict = e.expected && typeof e.expected === "object" ? e.expected.verdict : undefined;
+      if (verdict !== "answer" && verdict !== "abstain") problems.push("entry " + e.id + " expected.verdict must be answer|abstain");
       if (e.tombstone !== undefined) {
         if (scoped) problems.push("tombstoned entry " + e.id + " must not carry a scope");
         continue;
       }
       if (!scoped) problems.push("entry " + e.id + " has no scope");
-      // The anchor checks read these two fields; without them a row missing one
-      // gets reported as a missing anchor instead of as the row that broke.
-      if (typeof e.domain !== "string" || e.domain.length === 0) problems.push("entry " + e.id + " has no domain");
-      const verdict = e.expected && typeof e.expected === "object" ? e.expected.verdict : undefined;
-      if (verdict !== "answer" && verdict !== "abstain") problems.push("entry " + e.id + " expected.verdict must be answer|abstain");
     }
     for (const id of Object.keys(scopes)) {
       if (!ids.has(id)) problems.push("scope for unknown entry " + id);
