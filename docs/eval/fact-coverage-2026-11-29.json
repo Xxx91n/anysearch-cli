@@ -1,6 +1,6 @@
 {
   "schema": "anysearch/fact-coverage@1",
-  "generatedAt": "2026-11-28T16:51:50.653Z",
+  "generatedAt": "2026-11-28T17:07:46.154Z",
   "llm": {
     "provider": "openai",
     "model": "deepseek-v4.1-flash",
@@ -18,7 +18,7 @@
         {
           "id": "sqlite-wal",
           "topic": "SQLite 的 WAL 模式怎么工作、有什么限制",
-          "knowledge": "Write-Ahead Logging (WAL) is an alternative to the rollback journal that SQLite has used since version 3.7.0. In WAL mode readers do not block writers and a writer does not block readers. Turning WAL on is one statement: PRAGMA journal_mode=WAL. The setting is stored in the database file, so every later connection reads it back and you do not have to set it again. Only one write transaction can be active at a time. Set PRAGMA busy_timeout to a few seconds so a second writer waits instead of failing immediately. The timeout is per connection and is not persisted in the database file.",
+          "knowledge": "Write-Ahead Logging (WAL) is an alternative to the rollback journal that SQLite has used since version 3.7.0. In WAL mode readers do not block writers and a writer does not block readers. Reading and writing can proceed at the same time. Turning WAL on is one statement: PRAGMA journal_mode=WAL. The setting is stored in the database file, so every later connection reads it back and you do not have to set it again. After the switch the directory holds three files: the database, a -wal file that receives every commit, and a -shm file that coordinates readers. Only one write transaction can be active at a time.",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -38,8 +38,8 @@
             {
               "text": "WAL 会在数据库旁边多出 -wal 和 -shm 两个文件。",
               "inSnippetWindow": false,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "-shm 里放的是 wal-index 哈希表，读者不用扫整个 WAL 就能找到最新提交的页。",
@@ -84,13 +84,13 @@
               "judgeRaw": "0"
             }
           ],
-          "covered": 2,
+          "covered": 3,
           "total": 10
         },
         {
           "id": "s3-multipart",
           "topic": "对象存储分片上传的大小、数量和清理规则",
-          "knowledge": "分片上传把一个大对象拆成多个分片并发上传，全部传完后再合并成一个对象。除最后一个分片外，每个分片最小 5 MiB；单个分片最大 5 GiB，一次分片上传最多 10000 个分片，因此单个对象最大 5 TiB。没有调用 CompleteMultipartUpload 的上传会一直留在存储里，已上传的分片照样占用空间，也照样计费。可以调用 ListMultipartUploads 列出未完成的上传，再对每个 UploadId 调用 AbortMultipartUpload，也可以配置生命周期规则自动清理未完成的分片上传。分片上传出来的对象，ETag 不是整个对象的 MD5；某个分片上传失败，用同一个分片号重传即可，新分片会覆盖旧分片。",
+          "knowledge": "分片上传把一个大对象拆成多个分片并发上传，全部传完后再合并成一个对象。除最后一个分片外，每个分片最小 5 MiB；单个分片最大 5 GiB，一次分片上传最多 10000 个分片。未调用 CompleteMultipartUpload 的上传会一直留在存储里，已上传的分片照样占用空间并计费，可用 ListMultipartUploads 列出后对每个 UploadId 调用 AbortMultipartUpload 清理，或配置 AbortIncompleteMultipartUpload 生命周期规则自动清理。分片上传对象的 ETag 不是整个对象的 MD5；同一分片号重传会覆盖旧分片且不会产生重复分片；客户端可以记录 UploadId 和已传完的分片号，下次从缺的分片继续断点续传。",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -110,8 +110,8 @@
             {
               "text": "单个对象最大 5 TiB。",
               "inSnippetWindow": true,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "同一个分片号重传是覆盖，不会产生重复分片。",
@@ -156,13 +156,13 @@
               "judgeRaw": "0"
             }
           ],
-          "covered": 5,
+          "covered": 4,
           "total": 10
         },
         {
           "id": "actions-billing",
           "topic": "GitHub Actions 的免费额度、计费倍数和限制",
-          "knowledge": "GitHub Actions is free for public repositories on standard hosted runners, while private repositories get included minutes and storage each month and are billed past that. GitHub Free includes 2,000 minutes and 500 MB of storage per month, GitHub Pro and GitHub Team each include 3,000 minutes, and GitHub Enterprise Cloud includes 50,000 minutes and 50 GB of storage. A single job may run for at most 6 hours, and a workflow run may run for at most 35 days including approval wait. GitHub Free allows 20 concurrent jobs, GitHub Pro allows 40, and GitHub Team allows 60. A Windows minute is two Linux minutes and a macOS minute is ten, and moving a build that did not need macOS onto ubuntu-latest cut that workflow's bill by 87 percent.",
+          "knowledge": "GitHub Actions is free for public repositories on standard hosted runners. For private repositories, every account gets an included amount of minutes and storage each month, and usage past that is billed. GitHub Free includes 2,000 minutes and 500 MB of storage per month. A single job may run for at most 6 hours. A workflow run may run for at most 35 days, including time spent waiting for approval. GitHub Free allows 20 concurrent jobs, GitHub Pro allows 40, and GitHub Team allows 60. The multiplier is the whole story: a Windows minute is two Linux minutes and a macOS minute is ten. Moving a build that did not need macOS onto ubuntu-latest cut that workflow's bill by 87 percent.",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -238,13 +238,13 @@
       "missRate": 0.6333333333333333,
       "inWindow": {
         "total": 14,
-        "covered": 10
+        "covered": 9
       },
       "beyondWindow": {
         "total": 16,
-        "covered": 1
+        "covered": 2
       },
-      "knowledgeChars": 1645,
+      "knowledgeChars": 1647,
       "itemsStored": 3,
       "storedCoverage": 0.36666666666666664,
       "judgeErrors": 0,
@@ -252,10 +252,10 @@
       "usage": {
         "calls": 3,
         "inputTokens": 271,
-        "outputTokens": 15968,
+        "outputTokens": 23635,
         "cacheReadTokens": 2048,
         "cacheWriteTokens": 0,
-        "totalTokens": 18287,
+        "totalTokens": 25954,
         "costUsd": 0,
         "costBasis": "unknown",
         "missing": [
@@ -273,6 +273,7 @@
         "gateRejected": 0,
         "noConclusion": 0,
         "quotesMissing": 0,
+        "quotesMalformed": 0,
         "clustersOverBudget": 0,
         "add": 3,
         "update": 0,
@@ -285,7 +286,7 @@
         {
           "id": "sqlite-wal",
           "topic": "SQLite 的 WAL 模式怎么工作、有什么限制",
-          "knowledge": "SQLite WAL mode is an alternative to the rollback journal that SQLite has used since version 3.7.0; in WAL mode readers do not block writers and a writer does not block readers, the original content stays in the database file while changes are appended to a separate WAL file, a commit happens when a commit record is appended to the WAL, and a checkpoint moves committed transactions from the WAL back into the database file. WAL mode requires two extra files beside the database, the -wal file and the -shm shared-memory file; the -shm file holds the wal-index and is rebuilt from the -wal file on the first connection after a crash, so it can be deleted while no connection is open. By default SQLite runs a checkpoint when the WAL reaches 1000 pages, and the PRAGMA wal_autocheckpoint setting changes that threshold; TRUNCATE also resets the WAL file to zero bytes, and a checkpoint cannot finish while a reader still holds a snapshot from an older frame, so a long-running read keeps the WAL growing. WAL does not work over a network filesystem because it depends on shared memory that is coherent between all processes, all processes that use a database must be on the same host computer, and the database page size must be between 512 and 65536 bytes and must not change while in WAL mode. Turning WAL on is one statement: PRAGMA journal_mode=WAL, and the setting is stored in the database file, so every later connection reads it back and you do not have to set it again. Only one write transaction can be active at a time, and setting PRAGMA busy_timeout to a few seconds makes a second writer wait instead of failing immediately, though the timeout is per connection and is not persisted in the database file. A read transaction that later tries to write can fail with SQLITE_BUSY_SNAPSHOT, and the fix is to end the read transaction and start a new one.",
+          "knowledge": "Write-Ahead Logging (WAL) is an alternative to the rollback journal that SQLite has used since version 3.7.0. In WAL mode readers do not block writers and a writer does not block readers. WAL mode requires two extra files beside the database: the -wal file and the -shm shared-memory file. A checkpoint moves committed transactions from the WAL back into the database file. By default SQLite runs a checkpoint when the WAL reaches 1000 pages. A checkpoint cannot finish while a reader still holds a snapshot from an older frame, so a long-running read keeps the WAL growing. Only one write transaction can be active at a time. WAL does not work over a network filesystem, because it depends on shared memory that is coherent between all processes. The database page size must be between 512 and 65536 bytes and must not change while in WAL mode.",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -293,8 +294,8 @@
             {
               "text": "WAL 从 SQLite 3.7.0 开始提供。",
               "inSnippetWindow": true,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "WAL 模式下读不挡写、写不挡读。",
@@ -317,14 +318,14 @@
             {
               "text": "默认 WAL 涨到 1000 页就触发 checkpoint，阈值可以用 wal_autocheckpoint 改。",
               "inSnippetWindow": false,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "TRUNCATE checkpoint 会把 WAL 文件清回 0 字节。",
               "inSnippetWindow": false,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "只要有读者还拿着旧快照，checkpoint 就做不完，WAL 会一直涨。",
@@ -341,8 +342,8 @@
             {
               "text": "读事务中途想写会报 SQLITE_BUSY_SNAPSHOT，得结束旧事务重开。",
               "inSnippetWindow": false,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "WAL 下页大小必须在 512 到 65536 字节之间，而且不能中途改。",
@@ -351,13 +352,13 @@
               "judgeRaw": "1"
             }
           ],
-          "covered": 8,
+          "covered": 6,
           "total": 10
         },
         {
           "id": "s3-multipart",
           "topic": "对象存储分片上传的大小、数量和清理规则",
-          "knowledge": "分片上传把一个大对象拆成多个分片并发上传，全部传完后再合并成一个对象。单个分片最大 5 GiB，一次分片上传最多 10000 个分片，因此单个对象最大 5 TiB。最后调用 CompleteMultipartUpload 并提交分片清单，服务端按清单顺序合并。没有调用 CompleteMultipartUpload 的上传会一直留在存储里，已上传的分片照样占用空间，也照样计费。AbortMultipartUpload 会删掉这个 UploadId 下的全部分片，操作不可恢复。生命周期规则可以配一条 AbortIncompleteMultipartUpload，把 7 天前还没完成的分片上传自动清掉。分片上传出来的对象，ETag 不是整个对象的 MD5。某个分片上传失败，用同一个分片号重传即可，新分片会覆盖旧分片。",
+          "knowledge": "分片上传把一个大对象拆成多个分片并发上传，全部传完后再合并成一个对象。除最后一个分片外，每个分片最小 5 MiB；最后一个分片可以小于 5 MiB，也可以是 0 字节。单个分片最大 5 GiB，一次分片上传最多 10000 个分片，因此单个对象最大 5 TiB。没有调用 CompleteMultipartUpload 的上传会一直留在存储里，已上传的分片照样占用空间，也照样计费。生命周期规则可以配一条 AbortIncompleteMultipartUpload，把 7 天前还没完成的分片上传自动清掉。分片上传出来的对象，ETag 不是整个对象的 MD5。某个分片上传失败，用同一个分片号重传即可，新分片会覆盖旧分片。",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -365,8 +366,8 @@
             {
               "text": "除最后一片外，每个分片最小 5 MiB，最后一片可以更小甚至是 0 字节。",
               "inSnippetWindow": true,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "单个分片最大 5 GiB，一次上传最多 10000 个分片。",
@@ -389,8 +390,8 @@
             {
               "text": "没完成的上传会一直占存储、照样计费，要 AbortMultipartUpload 手动清。",
               "inSnippetWindow": true,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "生命周期规则可以自动清掉 7 天前还没完成的分片上传。",
@@ -407,8 +408,8 @@
             {
               "text": "分片可以并发上传，顺序不限。",
               "inSnippetWindow": false,
-              "covered": true,
-              "judgeRaw": "1"
+              "covered": false,
+              "judgeRaw": "0"
             },
             {
               "text": "合并完成后不能再往这个对象追加分片。",
@@ -423,13 +424,13 @@
               "judgeRaw": "0"
             }
           ],
-          "covered": 7,
+          "covered": 6,
           "total": 10
         },
         {
           "id": "actions-billing",
           "topic": "GitHub Actions 的免费额度、计费倍数和限制",
-          "knowledge": "GitHub Actions is free for public repositories on standard hosted runners. For private repositories, every account gets an included amount of minutes and storage each month, and usage past that is billed. A Linux minute costs 1 minute, a Windows minute costs 2 minutes, and a macOS minute costs 10 minutes. Self-hosted runners do not consume GitHub-hosted minutes at all; you pay your own infrastructure bill instead. A cancelled job is billed for the minutes it actually used before the cancellation. The limit is per account and covers both minutes and storage. Moving a build that did not need macOS onto ubuntu-latest cut that workflow's bill by 87 percent.",
+          "knowledge": "GitHub Actions is free for public repositories on standard hosted runners, while private repositories get monthly included minutes and storage and are billed past that; minutes are multiplied before included amounts are spent, with Linux at 1, Windows at 2, and macOS at 10, and past-included rates are $0.008 per Linux minute, $0.016 per Windows minute, $0.08 per macOS minute, and $0.25 per GB per month for storage. Self-hosted runners do not consume GitHub-hosted minutes, queued time is not billed, jobs may run at most 6 hours, workflow runs at most 35 days, matrices at most 256 jobs, and workflows at most 20 reusable workflow calls; concurrency is 20/40/60 on Free/Pro/Team per account. Cancelled jobs are billed for minutes actually used, failed jobs are billed like successful ones, queued-cancelled jobs are not billed, and spending limits are per account covering minutes and storage. Moving a build that did not need macOS onto ubuntu-latest cut that workflow's bill by 87 percent.",
           "knowledgeRows": 1,
           "stored": true,
           "judgedFrom": "knowledge",
@@ -455,38 +456,38 @@
             {
               "text": "超出额度后 Linux 每分钟 0.008 美元、Windows 0.016、macOS 0.08。",
               "inSnippetWindow": false,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "存储超出额度按每 GB 每月 0.25 美元计。",
-              "inSnippetWindow": false,
-              "covered": false,
-              "judgeRaw": "0"
-            },
-            {
-              "text": "自托管 runner 不消耗 GitHub 托管分钟，花的是自己的机器钱。",
               "inSnippetWindow": false,
               "covered": true,
               "judgeRaw": "1"
             },
             {
-              "text": "单个 job 最长跑 6 小时，一次 workflow run 最长 35 天。",
-              "inSnippetWindow": true,
+              "text": "自托管 runner 不消耗 GitHub 托管分钟，花的是自己的机器钱。",
+              "inSnippetWindow": false,
               "covered": false,
               "judgeRaw": "0"
+            },
+            {
+              "text": "单个 job 最长跑 6 小时，一次 workflow run 最长 35 天。",
+              "inSnippetWindow": true,
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "矩阵最多展开 256 个 job。",
               "inSnippetWindow": true,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "免费计划并发 20 个 job，并发上限按账号算不按仓库算。",
               "inSnippetWindow": true,
-              "covered": false,
-              "judgeRaw": "0"
+              "covered": true,
+              "judgeRaw": "1"
             },
             {
               "text": "取消的 job 按取消前实际用的分钟计费。",
@@ -495,34 +496,34 @@
               "judgeRaw": "1"
             }
           ],
-          "covered": 4,
+          "covered": 8,
           "total": 10
         }
       ],
       "factsTotal": 30,
-      "factsCovered": 19,
-      "coverage": 0.6333333333333333,
-      "missRate": 0.3666666666666667,
+      "factsCovered": 20,
+      "coverage": 0.6666666666666666,
+      "missRate": 0.33333333333333337,
       "inWindow": {
         "total": 14,
-        "covered": 8
+        "covered": 12
       },
       "beyondWindow": {
         "total": 16,
-        "covered": 11
+        "covered": 8
       },
-      "knowledgeChars": 2886,
+      "knowledgeChars": 2152,
       "itemsStored": 3,
-      "storedCoverage": 0.6333333333333333,
+      "storedCoverage": 0.6666666666666666,
       "judgeErrors": 0,
       "promptTokens": 3598,
       "usage": {
         "calls": 3,
         "inputTokens": 270,
-        "outputTokens": 30537,
+        "outputTokens": 25096,
         "cacheReadTokens": 3328,
         "cacheWriteTokens": 0,
-        "totalTokens": 34135,
+        "totalTokens": 28694,
         "costUsd": 0,
         "costBasis": "unknown",
         "missing": [
@@ -540,6 +541,7 @@
         "gateRejected": 0,
         "noConclusion": 0,
         "quotesMissing": 0,
+        "quotesMalformed": 0,
         "clustersOverBudget": 0,
         "add": 3,
         "update": 0,
@@ -548,15 +550,15 @@
     }
   },
   "delta": {
-    "factsCovered": 8,
-    "coverage": 0.26666666666666666,
-    "beyondWindowCovered": 10,
+    "factsCovered": 9,
+    "coverage": 0.3,
+    "beyondWindowCovered": 6,
     "promptTokens": 1279,
-    "outputTokens": 14569,
+    "outputTokens": 1461,
     "usd": null,
-    "tokensPerExtraFact": 160,
-    "totalTokens": 15848,
-    "totalTokensPerExtraFact": 1981,
+    "tokensPerExtraFact": 142,
+    "totalTokens": 2740,
+    "totalTokensPerExtraFact": 304,
     "usdPerExtraFact": null
   }
 }

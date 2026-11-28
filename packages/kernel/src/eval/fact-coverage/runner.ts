@@ -26,8 +26,8 @@ import {
 import {
   createConsolidationSeams,
   type ConsolidationUsage,
-} from "../../consolidation.js";
-import { createLlmSession, type LlmEndpointKind } from "../../llm-init.js";
+} from "../../consolidation";
+import { createLlmSession, type LlmEndpointKind } from "../../llm-init";
 import {
   FACT_COVERAGE_ITEMS,
   FACT_COVERAGE_SNIPPET_CHARS,
@@ -35,7 +35,7 @@ import {
   snippetOf,
   type FactCoverageFact,
   type FactCoverageItem,
-} from "./fixtures.js";
+} from "./fixtures";
 
 export const FACT_COVERAGE_SCHEMA = "anysearch/fact-coverage@1";
 
@@ -103,7 +103,11 @@ export interface FactCoverageItemResult {
   /** The live knowledge rows this item's materials produced, joined for the judge. */
   knowledge: string;
   knowledgeRows: number;
-  /** The run stored a knowledge row for this item; false means the fidelity gate refused it. */
+  /**
+   * The run stored a knowledge row for this item. False covers every way nothing
+   * reached the library — fidelity gate refused the cluster, the summary carried no
+   * conclusion, or the quotes block was missing; `judgedFrom` says which.
+   */
   stored: boolean;
   /** What the judge read: the stored row, the summary the gate refused, or nothing. */
   judgedFrom: "knowledge" | "summary" | "none";
@@ -145,6 +149,8 @@ export interface FactCoverageArmResult {
     gateRejected: number;
     noConclusion: number;
     quotesMissing: number;
+    /** A `<quotes>` block that came back unreadable; counts apart from quotesMissing. */
+    quotesMalformed: number;
     clustersOverBudget: number;
     add: number;
     update: number;
@@ -179,9 +185,13 @@ export interface FactCoverageReport {
   };
 }
 
-/** What the report calls each arm, in one place so the tables cannot drift. */
-function armLabel(arm: FactCoverageArm): string {
-  return arm === "snippet" ? "500 字片段" : "整页";
+/**
+ * What the report calls each arm, in one place so the tables, progress lines and
+ * conclusion cannot drift — including the window size, so `--snippet-chars 800`
+ * is not summarised as "500 字片段".
+ */
+export function armLabel(arm: FactCoverageArm, snippetChars: number): string {
+  return arm === "snippet" ? snippetChars + " 字片段" : "整页";
 }
 
 function ratio(part: number, whole: number): number {
@@ -198,7 +208,11 @@ function costOf(
     return { usd: usage.costUsd, basis: usage.costBasis };
   }
   if (usdIn !== undefined || usdOut !== undefined) {
-    const usd = (usage.inputTokens * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
+    // Price the whole prompt, cache reads and writes included: they are prompt
+    // tokens the provider counted. Cache reads are usually billed below fresh
+    // input, so a single --usd-in gives an upper bound, never a made-up saving.
+    const promptTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+    const usd = (promptTokens * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
     return { usd, basis: "operator-rate" };
   }
   return { usd: null, basis: "unknown" };
@@ -300,6 +314,7 @@ function summarizeRun(report: ConsolidateReport): FactCoverageArmResult["run"] {
     gateRejected: report.gateRejected,
     noConclusion: report.noConclusion,
     quotesMissing: report.quotesMissing,
+    quotesMalformed: report.quotesMalformed,
     clustersOverBudget: report.clustersOverBudget,
     add: report.add,
     update: report.update,
@@ -332,7 +347,7 @@ async function runArm(
       streamFn: session.streamFn,
       apiKey: session.apiKey,
     });
-    progress("[" + armLabel(arm) + "] seeded " + seeded.itemByMaterialId.size + " materials, consolidating");
+    progress("[" + armLabel(arm, snippetChars) + "] seeded " + seeded.itemByMaterialId.size + " materials, consolidating");
     // Keep the conclusion of every summary the model produced. The fidelity gate
     // can refuse a cluster after the model already answered (one claim it cannot
     // tie to a snippet rejects the whole cluster), and that refusal says nothing
@@ -425,7 +440,7 @@ async function runArm(
         total: facts.length,
       });
       progress(
-        "[" + armLabel(arm) + "] " + item.id + ": " + covered + "/" + facts.length +
+        "[" + armLabel(arm, snippetChars) + "] " + item.id + ": " + covered + "/" + facts.length +
         " facts, " + rows + " knowledge row(s)" + (stored ? "" : ", gate refused — judged the summary") +
         ", " + judged.length + " chars",
       );
@@ -452,7 +467,7 @@ async function runArm(
   } finally {
     seeded.store.close();
     if (!opts.keepDb) rmSync(seeded.dir, { recursive: true, force: true });
-    else progress("[" + armLabel(arm) + "] kept the library at " + seeded.dir);
+    else progress("[" + armLabel(arm, snippetChars) + "] kept the library at " + seeded.dir);
   }
 }
 
@@ -516,7 +531,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("|---|---|---|---|---|---|---|---|---|");
   for (const arm of [report.arms.snippet, report.arms.content]) {
     lines.push(
-      "| " + armLabel(arm.arm) +
+      "| " + armLabel(arm.arm, report.snippetChars) +
       " | " + arm.factsCovered + "/" + arm.factsTotal + " (" + pct(arm.coverage) + ")" +
       " | " + pct(arm.missRate) +
       " | " + arm.inWindow.covered + "/" + arm.inWindow.total +
@@ -546,11 +561,11 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   lines.push("## 每臂的整理结果");
   lines.push("");
-  lines.push("| 喂法 | 扫到簇 | 触发 | 新增 | 更新 | 判官拒 | 没结论 | 缺引文 | 没调成模型 |");
-  lines.push("|---|---|---|---|---|---|---|---|---|");
+  lines.push("| 喂法 | 扫到簇 | 触发 | 新增 | 更新 | 闸拒 | 没结论 | 缺引文 | 引文坏 | 没调成模型 |");
+  lines.push("|---|---|---|---|---|---|---|---|---|---|");
   for (const arm of [report.arms.snippet, report.arms.content]) {
     lines.push(
-      "| " + armLabel(arm.arm) +
+      "| " + armLabel(arm.arm, report.snippetChars) +
       " | " + arm.run.clustersScanned +
       " | " + arm.run.clustersTriggered +
       " | " + arm.run.add +
@@ -558,6 +573,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
       " | " + arm.run.gateRejected +
       " | " + arm.run.noConclusion +
       " | " + arm.run.quotesMissing +
+      " | " + arm.run.quotesMalformed +
       " | " + arm.run.llmUnavailable +
       " |",
     );
@@ -567,7 +583,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   const d = report.delta;
   lines.push(
-    "整页比 500 字片段多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
+    "整页比 " + armLabel("snippet", report.snippetChars) + " 多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
     "片段窗口外多覆盖 " + d.beyondWindowCovered + " 条；" +
     "多花的 token 是 " + d.promptTokens + " 输入 + " + (d.totalTokens - d.promptTokens) + " 输出" +
     (d.totalTokensPerExtraFact === null

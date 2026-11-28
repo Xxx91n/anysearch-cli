@@ -14,16 +14,17 @@ import {
   FACT_COVERAGE_ITEMS,
   FACT_COVERAGE_SNIPPET_CHARS,
   type FactCoverageItem,
-} from "./fixtures.js";
+} from "./fixtures";
 import {
   FACT_JUDGE_RUBRIC,
+  armLabel,
   formatFactCoverageReport,
   runFactCoverage,
   type FactCoverageReport,
   type FactJudge,
   type FactJudgeResult,
-} from "./runner.js";
-import type { LlmEndpointKind } from "../../llm-init.js";
+} from "./runner";
+import type { LlmEndpointKind } from "../../llm-init";
 
 interface Args {
   json?: string;
@@ -102,10 +103,6 @@ function help(): string {
     "退出码: 0 正常；2 配置缺失；1 模型没跑起来或材料没成簇。",
     "",
   ].join("\n");
-}
-
-function armLabelOf(arm: "snippet" | "content"): string {
-  return arm === "snippet" ? "500 字片段" : "整页";
 }
 
 function trimSlash(url: string): string {
@@ -222,17 +219,17 @@ async function main(): Promise<number> {
   for (const arm of [report.arms.snippet, report.arms.content]) {
     if (arm.judgeErrors > 0) {
       process.stderr.write(
-        "fact-coverage: " + armLabelOf(arm.arm) + " 有 " + arm.judgeErrors + " 次判官调用失败，这次跑不出结论\n",
+        "fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 有 " + arm.judgeErrors + " 次判官调用失败，这次跑不出结论\n",
       );
       return 1;
     }
     if (arm.run.llmUnavailable > 0) {
-      process.stderr.write("fact-coverage: " + arm.arm + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论\n");
+      process.stderr.write("fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论\n");
       return 1;
     }
     if (arm.run.clustersTriggered < items.length) {
       process.stderr.write(
-        "fact-coverage: " + arm.arm + " 只触发了 " + arm.run.clustersTriggered + "/" + items.length +
+        "fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 只触发了 " + arm.run.clustersTriggered + "/" + items.length +
         " 个簇，材料没聚到一起，这次跑不出结论\n",
       );
       return 1;
