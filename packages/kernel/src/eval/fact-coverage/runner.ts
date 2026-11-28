@@ -126,6 +126,13 @@ export interface FactCoverageArmResult {
   knowledgeChars: number;
   /** Items whose knowledge row was actually written (the rest were gate-refused). */
   itemsStored: number;
+  /**
+   * Coverage of the knowledge base alone: a gate-refused item counts as zero
+   * here, so the headline cannot borrow what only a refused summary said.
+   */
+  storedCoverage: number;
+  /** Judge calls that failed outright; a run with any of these has no answer. */
+  judgeErrors: number;
   /** Prompt-side tokens the provider reported, cached reads and writes included. */
   promptTokens: number;
   usage: ConsolidationUsage;
@@ -165,14 +172,17 @@ export interface FactCoverageReport {
     usd: number | null;
     /** Extra input tokens spent per extra fact remembered; null when nothing improved. */
     tokensPerExtraFact: number | null;
+    /** Whole-run token delta (prompt + output) per extra fact. */
+    totalTokens: number;
+    totalTokensPerExtraFact: number | null;
     usdPerExtraFact: number | null;
   };
 }
 
-const ARM_LABEL: Record<FactCoverageArm, string> = {
-  snippet: "snippet",
-  content: "content",
-};
+/** What the report calls each arm, in one place so the tables cannot drift. */
+function armLabel(arm: FactCoverageArm): string {
+  return arm === "snippet" ? "500 字片段" : "整页";
+}
 
 function ratio(part: number, whole: number): number {
   return whole === 0 ? 0 : part / whole;
@@ -313,15 +323,16 @@ async function runArm(
       ...(opts.llm.api ? { api: opts.llm.api } : {}),
       ...(opts.llm.apiKey ? { apiKey: opts.llm.apiKey } : {}),
     });
-    // A custom endpoint gets pi-ai's 8192-token reply default, and a reasoning
-    // model can spend all of it thinking and come back with no text at all. The
-    // ceiling costs nothing when it is not used, so give the model room to finish.
+    // Design: raise the reply ceiling to 32k for this evaluation — a custom
+    // endpoint gets pi-ai's 8192-token default, and a reasoning model can spend
+    // all of it thinking and return no text at all. The ceiling costs nothing
+    // when it is not used, and the product's own default stays untouched.
     const seams = createConsolidationSeams({
       model: { ...session.model, maxTokens: 32_768 },
       streamFn: session.streamFn,
       apiKey: session.apiKey,
     });
-    progress("[" + ARM_LABEL[arm] + "] seeded " + seeded.itemByMaterialId.size + " materials, consolidating");
+    progress("[" + armLabel(arm) + "] seeded " + seeded.itemByMaterialId.size + " materials, consolidating");
     // Keep the conclusion of every summary the model produced. The fidelity gate
     // can refuse a cluster after the model already answered (one claim it cannot
     // tie to a snippet rejects the whole cluster), and that refusal says nothing
@@ -362,6 +373,8 @@ async function runArm(
     let beyondWindowTotal = 0;
     let beyondWindowCovered = 0;
     let knowledgeChars = 0;
+    let storedFactsCovered = 0;
+    let judgeErrors = 0;
 
     for (const item of items) {
       const materialIds = new Set<number>();
@@ -381,6 +394,7 @@ async function runArm(
           ? { score: 0 as const, raw: stored ? "(no knowledge written)" : "(no summary produced)" }
           : await opts.judge(fact.text, judged);
         if (verdict.score === 1) covered++;
+        if (verdict.error) judgeErrors++;
         if (inWindow) {
           inWindowTotal++;
           if (verdict.score === 1) inWindowCovered++;
@@ -398,6 +412,7 @@ async function runArm(
       }
       factsTotal += facts.length;
       factsCovered += covered;
+      if (stored) storedFactsCovered += covered;
       itemResults.push({
         id: item.id,
         topic: item.topic,
@@ -410,7 +425,7 @@ async function runArm(
         total: facts.length,
       });
       progress(
-        "[" + ARM_LABEL[arm] + "] " + item.id + ": " + covered + "/" + facts.length +
+        "[" + armLabel(arm) + "] " + item.id + ": " + covered + "/" + facts.length +
         " facts, " + rows + " knowledge row(s)" + (stored ? "" : ", gate refused — judged the summary") +
         ", " + judged.length + " chars",
       );
@@ -427,6 +442,8 @@ async function runArm(
       beyondWindow: { total: beyondWindowTotal, covered: beyondWindowCovered },
       knowledgeChars,
       itemsStored: itemResults.filter((i) => i.stored).length,
+      storedCoverage: ratio(storedFactsCovered, factsTotal),
+      judgeErrors,
       promptTokens: seams.usage.inputTokens + seams.usage.cacheReadTokens + seams.usage.cacheWriteTokens,
       usage: seams.usage,
       cost: costOf(seams.usage, opts.usdPerMTokIn, opts.usdPerMTokOut),
@@ -435,7 +452,7 @@ async function runArm(
   } finally {
     seeded.store.close();
     if (!opts.keepDb) rmSync(seeded.dir, { recursive: true, force: true });
-    else (opts.onProgress ?? (() => {}))("[" + ARM_LABEL[arm] + "] kept the library at " + seeded.dir);
+    else progress("[" + armLabel(arm) + "] kept the library at " + seeded.dir);
   }
 }
 
@@ -474,12 +491,16 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
       outputTokens: content.usage.outputTokens - snippet.usage.outputTokens,
       usd: extraUsd,
       tokensPerExtraFact: extraFacts > 0 ? Math.round(extraTokens / extraFacts) : null,
+      totalTokens: extraTokens + (content.usage.outputTokens - snippet.usage.outputTokens),
+      totalTokensPerExtraFact: extraFacts > 0
+        ? Math.round((extraTokens + (content.usage.outputTokens - snippet.usage.outputTokens)) / extraFacts)
+        : null,
       usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? extraUsd / extraFacts : null,
     },
   };
 }
 
-/** The operator-facing summary: one table, then the delta in one sentence. */
+/** The operator-facing summary: the comparison tables, then the delta in one sentence. */
 export function formatFactCoverageReport(report: FactCoverageReport): string {
   const pct = (x: number): string => (x * 100).toFixed(1) + "%";
   const usd = (x: number | null): string => (x === null ? "未知" : "$" + x.toFixed(4));
@@ -495,7 +516,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("|---|---|---|---|---|---|---|---|---|");
   for (const arm of [report.arms.snippet, report.arms.content]) {
     lines.push(
-      "| " + (arm.arm === "snippet" ? "500 字片段" : "整页") +
+      "| " + armLabel(arm.arm) +
       " | " + arm.factsCovered + "/" + arm.factsTotal + " (" + pct(arm.coverage) + ")" +
       " | " + pct(arm.missRate) +
       " | " + arm.inWindow.covered + "/" + arm.inWindow.total +
@@ -516,7 +537,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
     const s = report.arms.snippet.items[i]!;
     const c = report.arms.content.items[i]!;
     const mark = (r: FactCoverageItemResult): string =>
-      r.covered + "/" + r.total + (r.judgedFrom === "summary" ? "（判官拒了，按摘要判）" : r.judgedFrom === "none" ? "（没有产出）" : "");
+      r.covered + "/" + r.total + (r.judgedFrom === "summary" ? "（保真闸拒了，按摘要判）" : r.judgedFrom === "none" ? "（没有产出）" : "");
     lines.push(
       "| " + s.id + " | " + mark(s) + " | " + mark(c) +
       " | " + s.knowledge.length + " / " + c.knowledge.length + " |",
@@ -529,7 +550,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("|---|---|---|---|---|---|---|---|---|");
   for (const arm of [report.arms.snippet, report.arms.content]) {
     lines.push(
-      "| " + (arm.arm === "snippet" ? "500 字片段" : "整页") +
+      "| " + armLabel(arm.arm) +
       " | " + arm.run.clustersScanned +
       " | " + arm.run.clustersTriggered +
       " | " + arm.run.add +
@@ -548,10 +569,18 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push(
     "整页比 500 字片段多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
     "片段窗口外多覆盖 " + d.beyondWindowCovered + " 条；" +
-    "多花的输入 token 是 " + d.promptTokens + " 条" +
-    (d.tokensPerExtraFact === null ? "" : "，平均多记一条事实多花 " + d.tokensPerExtraFact + " 输入 token") +
+    "多花的 token 是 " + d.promptTokens + " 输入 + " + (d.totalTokens - d.promptTokens) + " 输出" +
+    (d.totalTokensPerExtraFact === null
+      ? ""
+      : "，平均多记一条事实多花 " + d.totalTokensPerExtraFact + " 总 token（其中输入 " + d.tokensPerExtraFact + "）") +
     (d.usdPerExtraFact === null ? "" : "，多记一条约 " + usd(d.usdPerExtraFact)) +
     "。",
+  );
+  lines.push("");
+  lines.push(
+    "落库口径（保真闸拒掉的条目算 0）：片段 " + report.arms.snippet.storedCoverage.toFixed(3) +
+    "，整页 " + report.arms.content.storedCoverage.toFixed(3) +
+    "。上面的覆盖数是「模型读到的摘要说到了几条」，这一行才是「知识库里真留下几条」。",
   );
   const refused = [...report.arms.snippet.items, ...report.arms.content.items]
     .filter((i) => i.judgedFrom === "summary")
@@ -560,8 +589,13 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
     lines.push("");
     lines.push(
       "注意：" + [...new Set(refused)].join("、") + " 的整理被保真闸整簇拒了（有一句结论在片段里找不到依据），" +
-      "这些条目判的是模型当时写出来的摘要，不是库里存下的知识；表里「存进库的条目」单独记了这个数。",
+      "这些条目判的是模型当时写出来的摘要，不是库里存下的知识。",
     );
+  }
+  const judgeErrors = report.arms.snippet.judgeErrors + report.arms.content.judgeErrors;
+  if (judgeErrors > 0) {
+    lines.push("");
+    lines.push("注意：有 " + judgeErrors + " 次判官调用失败（按 0 记），这次结果不可用。");
   }
   return lines.join("\n") + "\n";
 }

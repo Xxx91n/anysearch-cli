@@ -36,6 +36,19 @@ interface Args {
   keepDb: boolean;
 }
 
+/** A NaN window would make the snippet arm read whole pages and erase the comparison. */
+function positiveInt(flag: string, raw: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new Error(flag + " must be a positive integer, got " + JSON.stringify(raw));
+  return n;
+}
+
+function nonNegative(flag: string, raw: string): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 0) throw new Error(flag + " must be a non-negative number, got " + JSON.stringify(raw));
+  return n;
+}
+
 function parseArgs(argv: readonly string[]): Args {
   const args: Args = { snippetChars: FACT_COVERAGE_SNIPPET_CHARS, keepDb: false };
   for (let i = 0; i < argv.length; i++) {
@@ -49,10 +62,10 @@ function parseArgs(argv: readonly string[]): Args {
       case "--json": args.json = value(); break;
       case "--md": args.md = value(); break;
       case "--items": args.items = value().split(",").map((s) => s.trim()).filter(Boolean); break;
-      case "--snippet-chars": args.snippetChars = Number(value()); break;
+      case "--snippet-chars": args.snippetChars = positiveInt(flag, value()); break;
       case "--judge-model": args.judgeModel = value(); break;
-      case "--usd-in": args.usdIn = Number(value()); break;
-      case "--usd-out": args.usdOut = Number(value()); break;
+      case "--usd-in": args.usdIn = nonNegative(flag, value()); break;
+      case "--usd-out": args.usdOut = nonNegative(flag, value()); break;
       case "--keep-db": args.keepDb = true; break;
       case "--help":
       case "-h":
@@ -89,6 +102,10 @@ function help(): string {
     "退出码: 0 正常；2 配置缺失；1 模型没跑起来或材料没成簇。",
     "",
   ].join("\n");
+}
+
+function armLabelOf(arm: "snippet" | "content"): string {
+  return arm === "snippet" ? "500 字片段" : "整页";
 }
 
 function trimSlash(url: string): string {
@@ -166,6 +183,15 @@ async function main(): Promise<number> {
     process.stderr.write("fact-coverage: ANS_LLM_BASE_URL 设了就必须给 ANS_LLM_API = chat | messages | responses\n");
     return 2;
   }
+  // Design: the judge is a plain OpenAI-compatible chat call, so the endpoint
+  // must speak that protocol — 整理 itself would work over messages/responses,
+  // but every fact would then be judged by a 404 and read as "not covered".
+  if (api !== "chat") {
+    process.stderr.write(
+      "fact-coverage: 判官走 OpenAI 兼容的 /chat/completions，端点必须是 ANS_LLM_API=chat；messages/responses 现在不支持\n",
+    );
+    return 2;
+  }
 
   const allItems: readonly FactCoverageItem[] = FACT_COVERAGE_ITEMS;
   const items = args.items
@@ -194,6 +220,12 @@ async function main(): Promise<number> {
   if (args.md) writeOut(args.md, markdown);
 
   for (const arm of [report.arms.snippet, report.arms.content]) {
+    if (arm.judgeErrors > 0) {
+      process.stderr.write(
+        "fact-coverage: " + armLabelOf(arm.arm) + " 有 " + arm.judgeErrors + " 次判官调用失败，这次跑不出结论\n",
+      );
+      return 1;
+    }
     if (arm.run.llmUnavailable > 0) {
       process.stderr.write("fact-coverage: " + arm.arm + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论\n");
       return 1;
