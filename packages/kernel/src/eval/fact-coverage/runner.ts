@@ -524,7 +524,8 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   const costNote = (basis: string): string =>
     basis === "operator-rate" ? "（按你给的单价估）"
       : basis === "operator-rate-partial" ? "（只给了输入或输出一边的价，另一边按 0 算，偏少）"
-        : "";
+        : basis === "mixed" ? "（其中一部分是估的）"
+          : "";
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
@@ -589,7 +590,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   const d = report.delta;
   lines.push(
-    "整页比" + armLabel("snippet", report.snippetChars) + "多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
+    "整页比「" + armLabel("snippet", report.snippetChars) + "」多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
     "片段窗口外多覆盖 " + d.beyondWindowCovered + " 条；" +
     "多花的 token 是 " + d.promptTokens + " 输入 + " + (d.totalTokens - d.promptTokens) + " 输出" +
     (d.totalTokensPerExtraFact === null

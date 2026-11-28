@@ -83,7 +83,7 @@ function parseArgs(argv: readonly string[]): Args {
 
 function help(): string {
   return [
-    "fact-coverage — 整页 vs 500 字片段，同一批材料跑两遍，比覆盖率/漏检/成本",
+    "fact-coverage — 整页 vs " + FACT_COVERAGE_SNIPPET_CHARS + " 字片段，同一批材料跑两遍，比覆盖率/漏检/成本",
     "",
     "用法: pnpm -C packages/kernel eval:facts [--json 路径] [--md 路径] [选项]",
     "  整页 vs " + FACT_COVERAGE_SNIPPET_CHARS + " 字片段，两臂各跑一遍整理再逐条判事实。",
@@ -140,11 +140,13 @@ function makeJudge(baseUrl: string, model: string, apiKey: string | undefined): 
       }
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
       const text = String(data.choices?.[0]?.message?.content ?? "").trim();
-      // The answer is one character; accept it as the whole reply or as the first
-      // standalone digit, and never guess when neither is there.
-      const hit = text.match(/^([01])\b/) ?? text.match(/(?:^|\s)([01])(?:\s|$)/) ?? text.match(/([01])/);
-      if (!hit) return { score: 0, raw: text.slice(0, 40), error: "judge reply has no 0/1" };
-      return { score: hit[1] === "1" ? 1 : 0, raw: text.slice(0, 40) };
+      // The rubric asks for one character. Anything else is a failed call, not a
+      // zero: a chatty reply ("as of 3.7.0 …") would otherwise score 0 and quietly
+      // look like the summary missed the fact.
+      if (text !== "0" && text !== "1") {
+        return { score: 0, raw: text.slice(0, 40), error: "judge reply is not 0/1" };
+      }
+      return { score: text === "1" ? 1 : 0, raw: text };
     } catch (e) {
       return { score: 0, raw: "", error: "judge failed: " + (e instanceof Error ? e.message : String(e)) };
     }

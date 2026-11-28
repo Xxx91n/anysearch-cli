@@ -33,6 +33,7 @@ ANS_LLM_API_KEY=<key> \
 | `s3-multipart` | 分片上传 / 清理未完成 / 常见问题 | 10 |
 | `actions-billing` | 计费 / 用量上限 / 省钱 | 10 |
 
+三条都是 example.com 上的合成材料，不是真实网页，只用来把「喂多少正文」这个变量单独拎出来。
 每条事实带一句原文引文和它出自哪一页。`packages/kernel/test/fact-coverage-fixture.test.ts` 会把这些规则钉住：
 
 - 每条至少三个材料——store 的批次门槛（`CLUSTER_MIN`）是 3，不到 3 个根本进不了整理；
