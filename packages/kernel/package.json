@@ -23,6 +23,7 @@
     "typescript": "^5.6.0"
   },
   "scripts": {
+    "eval:facts": "tsx src/eval/fact-coverage/cli.ts",
     "test": "node --import tsx --test \"test/**/*.test.ts\" \"test/**/*.test.mjs\" --test-timeout=30000",
     "check": "tsc --noEmit"
   },

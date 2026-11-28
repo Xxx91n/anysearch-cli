@@ -1,0 +1,224 @@
+// `pnpm -C packages/kernel eval:facts` — the fact-coverage evaluation (#614).
+//
+// Reads the endpoint from the same env the product uses (ANS_LLM_*), runs both
+// feed methods over the fixed set, prints the comparison, and optionally writes
+// the JSON + Markdown record. Needs a real model: there is no offline mode, and
+// a run without a reachable endpoint exits 2 instead of reporting zeros.
+//
+// Exit codes: 0 = both arms ran and the report answers the question;
+// 2 = setup (missing endpoint/model/key, no items); 1 = the run did not happen
+// (model unreachable, or the materials never formed a cluster).
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import {
+  FACT_COVERAGE_ITEMS,
+  FACT_COVERAGE_SNIPPET_CHARS,
+  type FactCoverageItem,
+} from "./fixtures.js";
+import {
+  FACT_JUDGE_RUBRIC,
+  formatFactCoverageReport,
+  runFactCoverage,
+  type FactCoverageReport,
+  type FactJudge,
+  type FactJudgeResult,
+} from "./runner.js";
+import type { LlmEndpointKind } from "../../llm-init.js";
+
+interface Args {
+  json?: string;
+  md?: string;
+  items?: string[];
+  snippetChars: number;
+  judgeModel?: string;
+  usdIn?: number;
+  usdOut?: number;
+  keepDb: boolean;
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  const args: Args = { snippetChars: FACT_COVERAGE_SNIPPET_CHARS, keepDb: false };
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    const value = (): string => {
+      const v = argv[++i];
+      if (v === undefined) throw new Error(flag + " needs a value");
+      return v;
+    };
+    switch (flag) {
+      case "--json": args.json = value(); break;
+      case "--md": args.md = value(); break;
+      case "--items": args.items = value().split(",").map((s) => s.trim()).filter(Boolean); break;
+      case "--snippet-chars": args.snippetChars = Number(value()); break;
+      case "--judge-model": args.judgeModel = value(); break;
+      case "--usd-in": args.usdIn = Number(value()); break;
+      case "--usd-out": args.usdOut = Number(value()); break;
+      case "--keep-db": args.keepDb = true; break;
+      case "--help":
+      case "-h":
+        process.stdout.write(help());
+        process.exit(0);
+        break;
+      default:
+        throw new Error("unknown flag: " + flag);
+    }
+  }
+  return args;
+}
+
+function help(): string {
+  return [
+    "fact-coverage — 整页 vs 500 字片段，同一批材料跑两遍，比覆盖率/漏检/成本",
+    "",
+    "用法: pnpm -C packages/kernel eval:facts [--json 路径] [--md 路径] [选项]",
+    "",
+    "环境变量（和产品一致）:",
+    "  ANS_LLM_PROVIDER / ANS_LLM_MODEL / ANS_LLM_BASE_URL / ANS_LLM_API / ANS_LLM_API_KEY",
+    "  JUDGE_MODEL 可选，判官换个模型；不设就用摘要模型",
+    "",
+    "选项:",
+    "  --json 路径        把完整报告写成 JSON",
+    "  --md 路径          把报告写成 Markdown（贴票用）",
+    "  --items a,b        只跑指定的条目 id（冒烟用）",
+    "  --snippet-chars N  片段窗口大小，默认 " + FACT_COVERAGE_SNIPPET_CHARS,
+    "  --judge-model M    判官模型，默认同摘要模型",
+    "  --usd-in N         输入每百万 token 的美元价，端点不报价时用来估算成本",
+    "  --usd-out N        输出每百万 token 的美元价",
+    "  --keep-db          跑完保留临时库，方便查为什么没写出知识",
+    "",
+    "退出码: 0 正常；2 配置缺失；1 模型没跑起来或材料没成簇。",
+    "",
+  ].join("\n");
+}
+
+function trimSlash(url: string): string {
+  return url.replace(/\/+$/, "");
+}
+
+/** One yes/no question per fact, temperature 0, same rubric for both arms. */
+function makeJudge(baseUrl: string, model: string, apiKey: string | undefined): FactJudge {
+  return async (fact: string, knowledge: string): Promise<FactJudgeResult> => {
+    const body = {
+      model,
+      temperature: 0,
+      // A reasoning model spends the first tokens thinking; a tiny cap returns an
+      // empty `choices` array with every token spent on reasoning.
+      max_tokens: 1024,
+      messages: [
+        { role: "system", content: FACT_JUDGE_RUBRIC },
+        { role: "user", content: "事实：" + fact + "\n\n知识库摘要：\n" + knowledge },
+      ],
+    };
+    try {
+      const res = await fetch(trimSlash(baseUrl) + "/chat/completions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(apiKey ? { authorization: "Bearer " + apiKey } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (!res.ok) {
+        return { score: 0, raw: "http " + res.status, error: "judge http " + res.status };
+      }
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+      const text = String(data.choices?.[0]?.message?.content ?? "").trim();
+      // The answer is one character; accept it as the whole reply or as the first
+      // standalone digit, and never guess when neither is there.
+      const hit = text.match(/^([01])\b/) ?? text.match(/(?:^|\s)([01])(?:\s|$)/) ?? text.match(/([01])/);
+      if (!hit) return { score: 0, raw: text.slice(0, 40), error: "judge reply has no 0/1" };
+      return { score: hit[1] === "1" ? 1 : 0, raw: text.slice(0, 40) };
+    } catch (e) {
+      return { score: 0, raw: "", error: "judge failed: " + (e instanceof Error ? e.message : String(e)) };
+    }
+  };
+}
+
+function writeOut(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text, "utf8");
+}
+
+async function main(): Promise<number> {
+  let args: Args;
+  try {
+    args = parseArgs(process.argv.slice(2));
+  } catch (e) {
+    process.stderr.write("fact-coverage: " + (e instanceof Error ? e.message : String(e)) + "\n");
+    return 2;
+  }
+
+  const provider = process.env.ANS_LLM_PROVIDER?.trim() ?? "";
+  const model = process.env.ANS_LLM_MODEL?.trim() ?? "";
+  const baseUrl = process.env.ANS_LLM_BASE_URL?.trim() ?? "";
+  const api = (process.env.ANS_LLM_API?.trim() ?? "") as LlmEndpointKind | "";
+  const apiKey = process.env.ANS_LLM_API_KEY?.trim();
+  const judgeModel = args.judgeModel ?? process.env.JUDGE_MODEL?.trim() ?? model;
+
+  if (!provider || !model || !baseUrl) {
+    process.stderr.write(
+      "fact-coverage: 需要 ANS_LLM_PROVIDER / ANS_LLM_MODEL / ANS_LLM_BASE_URL（判官也走这个端点）\n",
+    );
+    return 2;
+  }
+  if (api !== "chat" && api !== "messages" && api !== "responses") {
+    process.stderr.write("fact-coverage: ANS_LLM_BASE_URL 设了就必须给 ANS_LLM_API = chat | messages | responses\n");
+    return 2;
+  }
+
+  const allItems: readonly FactCoverageItem[] = FACT_COVERAGE_ITEMS;
+  const items = args.items
+    ? allItems.filter((i) => args.items!.includes(i.id))
+    : allItems;
+  if (items.length === 0) {
+    process.stderr.write("fact-coverage: --items 没匹配到任何条目，可选：" + allItems.map((i) => i.id).join(", ") + "\n");
+    return 2;
+  }
+
+  const report: FactCoverageReport = await runFactCoverage({
+    llm: { provider, model, baseUrl, api, ...(apiKey ? { apiKey } : {}) },
+    judge: makeJudge(baseUrl, judgeModel, apiKey),
+    judgeModel,
+    items,
+    snippetChars: args.snippetChars,
+    ...(args.usdIn !== undefined ? { usdPerMTokIn: args.usdIn } : {}),
+    ...(args.usdOut !== undefined ? { usdPerMTokOut: args.usdOut } : {}),
+    keepDb: args.keepDb,
+    onProgress: (line) => process.stderr.write(line + "\n"),
+  });
+
+  const markdown = formatFactCoverageReport(report);
+  process.stdout.write(markdown);
+  if (args.json) writeOut(args.json, JSON.stringify(report, null, 2) + "\n");
+  if (args.md) writeOut(args.md, markdown);
+
+  for (const arm of [report.arms.snippet, report.arms.content]) {
+    if (arm.run.llmUnavailable > 0) {
+      process.stderr.write("fact-coverage: " + arm.arm + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论\n");
+      return 1;
+    }
+    if (arm.run.clustersTriggered < items.length) {
+      process.stderr.write(
+        "fact-coverage: " + arm.arm + " 只触发了 " + arm.run.clustersTriggered + "/" + items.length +
+        " 个簇，材料没聚到一起，这次跑不出结论\n",
+      );
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// Exit through exitCode so a piped stdout is not cut mid-report; the timer only
+// matters when a provider SDK leaves a handle open after the run is over.
+main().then(
+  (code) => {
+    process.exitCode = code;
+    setTimeout(() => process.exit(code), 250).unref();
+  },
+  (e) => {
+    process.stderr.write("fact-coverage: " + (e instanceof Error ? e.stack ?? e.message : String(e)) + "\n");
+    process.exitCode = 1;
+    setTimeout(() => process.exit(1), 250).unref();
+  },
+);
