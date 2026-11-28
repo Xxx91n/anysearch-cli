@@ -6,8 +6,9 @@
 // a run without a reachable endpoint exits 2 instead of reporting zeros.
 //
 // Exit codes: 0 = both arms ran and the report answers the question;
-// 2 = setup (missing endpoint/model/key, no items); 1 = the run did not happen
-// (model unreachable, or the materials never formed a cluster).
+// 2 = setup (missing endpoint/model/key, no items, a judge endpoint that is not
+// OpenAI-compatible chat); 1 = the run did not happen (model unreachable, the
+// materials never formed a cluster, or a judge call failed).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -85,6 +86,7 @@ function help(): string {
     "fact-coverage — 整页 vs 500 字片段，同一批材料跑两遍，比覆盖率/漏检/成本",
     "",
     "用法: pnpm -C packages/kernel eval:facts [--json 路径] [--md 路径] [选项]",
+    "  整页 vs " + FACT_COVERAGE_SNIPPET_CHARS + " 字片段，两臂各跑一遍整理再逐条判事实。",
     "",
     "环境变量（和产品一致）:",
     "  ANS_LLM_PROVIDER / ANS_LLM_MODEL / ANS_LLM_BASE_URL / ANS_LLM_API / ANS_LLM_API_KEY",
@@ -100,7 +102,7 @@ function help(): string {
     "  --usd-out N        输出每百万 token 的美元价",
     "  --keep-db          跑完保留临时库，方便查为什么没写出知识",
     "",
-    "退出码: 0 正常；2 配置缺失；1 模型没跑起来或材料没成簇。",
+    "退出码: 0 正常；2 配置缺失；1 模型没跑起来、材料没成簇，或判官有调用失败。",
     "",
   ].join("\n");
 }

@@ -48,7 +48,7 @@ export const FACT_JUDGE_RUBRIC = [
   "Do not give 1 just because the note is about the same topic.",
 ].join("\n");
 
-export function factJudgeRubricHash(): string {
+function factJudgeRubricHash(): string {
   return createHash("sha1").update(FACT_JUDGE_RUBRIC).digest("hex").slice(0, 12);
 }
 
@@ -210,10 +210,12 @@ function costOf(
   if (usdIn !== undefined || usdOut !== undefined) {
     // Price the whole prompt, cache reads and writes included: they are prompt
     // tokens the provider counted. Cache reads are usually billed below fresh
-    // input, so a single --usd-in gives an upper bound, never a made-up saving.
+    // input, so one --usd-in for all of them is an upper bound, never a made-up
+    // saving. A missing rate is not a zero: the figure is then partial and says so.
     const promptTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
     const usd = (promptTokens * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
-    return { usd, basis: "operator-rate" };
+    const partial = usdIn === undefined || usdOut === undefined;
+    return { usd, basis: partial ? "operator-rate-partial" : "operator-rate" };
   }
   return { usd: null, basis: "unknown" };
 }
@@ -519,6 +521,10 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
 export function formatFactCoverageReport(report: FactCoverageReport): string {
   const pct = (x: number): string => (x * 100).toFixed(1) + "%";
   const usd = (x: number | null): string => (x === null ? "未知" : "$" + x.toFixed(4));
+  const costNote = (basis: string): string =>
+    basis === "operator-rate" ? "（按你给的单价估）"
+      : basis === "operator-rate-partial" ? "（只给了输入或输出一边的价，另一边按 0 算，偏少）"
+        : "";
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
@@ -539,7 +545,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
       " | " + arm.itemsStored + "/" + arm.items.length +
       " | " + arm.promptTokens +
       " | " + arm.usage.outputTokens +
-      " | " + usd(arm.cost.usd) + (arm.cost.basis === "operator-rate" ? "（按你给的单价估）" : "") +
+      " | " + usd(arm.cost.usd) + costNote(arm.cost.basis) +
       " |",
     );
   }
@@ -583,7 +589,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   const d = report.delta;
   lines.push(
-    "整页比 " + armLabel("snippet", report.snippetChars) + " 多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
+    "整页比" + armLabel("snippet", report.snippetChars) + "多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
     "片段窗口外多覆盖 " + d.beyondWindowCovered + " 条；" +
     "多花的 token 是 " + d.promptTokens + " 输入 + " + (d.totalTokens - d.promptTokens) + " 输出" +
     (d.totalTokensPerExtraFact === null
