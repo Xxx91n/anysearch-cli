@@ -521,3 +521,21 @@ test("a manually registered arm survives a credential generation swap", async ()
   assert.deepEqual(second.metadata.providersQueried, ["manual"],
     "the manual arm is merged into the generation the hook returns");
 });
+
+test("an already-aborted search skips the credential refresh but still fans out once", async () => {
+  let refreshes = 0;
+  const manual = mockProvider("aborted", ["https://example.com/aborted"]);
+  const engine = new RetroaererdEngine([manual], {
+    requestTimeoutMs: 5000,
+    beforeSearch: () => {
+      refreshes++;
+      return { providers: [], providerBuildErrors: {} };
+    },
+  });
+  const controller = new AbortController();
+  controller.abort();
+  const result = await engine.search({ query: "aborted", mode: "fast", signal: controller.signal });
+  assert.equal(refreshes, 0, "a pre-aborted request does not reread credentials");
+  assert.deepEqual(result.metadata.providersQueried, ["aborted"],
+    "the fanout still runs once so the arm can observe the aborted signal");
+});
