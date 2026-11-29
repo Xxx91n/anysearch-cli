@@ -97,6 +97,12 @@ test("别的 __error 是真坏了，不记没测到", () => {
   assert.equal(unmeasuredReason({ __error: "spawn ENOENT" }, false), null);
 });
 
+test("CLI 自己超时没回话，也算没测到", () => {
+  const why = unmeasuredReason({ __timeout: true, __error: "Error: spawnSync ETIMEDOUT" }, false);
+  assert.ok(why !== null);
+  assert.match(why, /60s wall/);
+});
+
 test("过半没测到才 INCONCLUSIVE，正好一半不算", () => {
   assert.equal(roundInconclusive({ pass: 0, fail: 5, unmeasured: 5 }), false);
   assert.equal(roundInconclusive({ pass: 0, fail: 4, unmeasured: 6 }), true);

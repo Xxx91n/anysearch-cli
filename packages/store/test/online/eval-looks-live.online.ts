@@ -8,10 +8,11 @@
 // Skip policy: the bundled bin must exist and at least one provider key must be
 // set — a silent zero-provider run would fake a pass, so we skip loudly instead.
 //
-// Two outcomes besides a normal pass/fail:
+// Besides a normal PASS/FAIL:
 // - UNMEASURED — no queried source came back (all failed, all cut off by the
-//   deadline, or no key). The reason is printed; the entry is neither a pass
-//   nor a fail.
+//   deadline, or no key), or an abstain row hit a cut arm so "nothing in this
+//   domain" cannot be judged. The reason is printed; the entry is neither a
+//   pass nor a fail.
 // - A round with more than half UNMEASURED prints INCONCLUSIVE and exits 1.
 //
 // Behavior notes:
@@ -75,7 +76,12 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
     if (vertical.params !== undefined) args.push("--vertical-params", JSON.stringify(vertical.params));
   }
   const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 60000 });
-  if (r.error) return { __error: String(r.error) };
+  if (r.error) {
+    // 外层 60 秒墙被撞响：CLI 这一趟没回话，和"源没回来"一样属于没测到，
+    // 不把它记成语料坏了。
+    const code = (r.error as NodeJS.ErrnoException).code;
+    return { __error: String(r.error), __timeout: code === "ETIMEDOUT" || r.signal === "SIGTERM" };
+  }
   try { return JSON.parse(r.stdout); } catch {
     // stderr 会进 CI 日志：先按仓库的规矩脱敏，再留最后一段够读的上下文。
     const detail = redactSecrets(String(r.stderr ?? ""), { keepPaths: false }).replace(/\s+/g, " ").trim().slice(-300);
@@ -221,13 +227,14 @@ function main() {
       // Anything else is a real break (spawn failure, unreadable stdout).
       assert(false, e.id + " ran (" + j.__error + ")");
     } else {
-      // The --json contract always carries providersQueried, a list of non-empty
-      // provider ids. Anything else means this lane and the CLI disagree about
-      // the shape — red, not "unmeasured".
+      // The --json contract always carries providersQueried, a non-empty list of
+      // non-empty provider ids. Anything else means this lane and the CLI
+      // disagree about the shape — red, not "unmeasured".
       assert(
         Array.isArray(j.providersQueried) &&
+          j.providersQueried.length > 0 &&
           j.providersQueried.every((p: unknown) => typeof p === "string" && p.length > 0),
-        e.id + " providersQueried is a list of provider ids (" + JSON.stringify(j.providersQueried) + ")",
+        e.id + " providersQueried is a non-empty list of provider ids (" + JSON.stringify(j.providersQueried) + ")",
       );
       if (e.expected.verdict === "abstain") {
         assert(j.abstain?.abstain === true, e.id + " abstain marker (got " + JSON.stringify(j.abstain) + ")");
