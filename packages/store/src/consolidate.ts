@@ -261,10 +261,7 @@ function stripSummaryTags(text: string): string {
 function withoutQuotesBlock(text: string): string {
   // Design: pair the tags by hand in one linear pass — the lazy regex this
   // replaces rescanned to the end of the string for every unclosed opening, so
-  // K orphans cost O(K * length) (#716). Rules unchanged: a closed block is
-  // dropped and leaves a line break, a nested opening inside a block is page
-  // text and goes with it, a closing tag with no block becomes a line break,
-  // and everything from a still-open block on is dropped.
+  // K orphans cost O(K * length).
   let kept = "";
   let pendingStart = 0;
   let inBlock = false;
