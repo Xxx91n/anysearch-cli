@@ -587,6 +587,10 @@ async function runProviders(
   options: FetchToolOptions,
   signal: AbortSignal | undefined,
 ): Promise<FetchBatch> {
+  // Snapshot the arms for this run: a credential swap splices the shared
+  // `fetchProviders` array in place, and an in-flight read must finish on the
+  // generation it started with.
+  const arms = [...providers];
   const pending = new Map<string, ProviderWork>(
     urls.map((url) => [url.identity, { url: url.url, attempts: [], lastClass: "unknown" }]),
   );
@@ -599,7 +603,7 @@ async function runProviders(
     try { options.ledger.settleCalls(options.budgetId, 1, 1); } catch (e) { reportBudgetFault("fetch settlement", e); }
   };
 
-  providerLoop: for (const provider of providers) {
+  providerLoop: for (const provider of arms) {
     if (pending.size === 0) break;
     // 这家本轮别再叫了：已经坏到不可能在同一次 run 里恢复，再叫只会计一次 calls。
     // 状态只在这一次 run 内存活——工具实例是每轮 run 新建的。

@@ -633,6 +633,9 @@ export function registerAnsChat(
             domain,
             fetchProviders: eng.fetchProviders,
             ...memory,
+            // Production always has `host`; hand-built test doubles cast a
+            // partial CompositionResult, so the optional access keeps them
+            // working without changing the required production type.
             domainTomlPath: domainTomlPath(eng.host?.cwd, eng.domainName ?? "default", eng.domainsDirs, eng.host?.env),
             // The flag and the path both come from the engine: an engine built
             // with no domain name never declared one, so a missing TOML is the

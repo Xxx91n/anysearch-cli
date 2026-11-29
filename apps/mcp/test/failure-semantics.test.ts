@@ -501,6 +501,17 @@ async function main() {
       const rdoc = JSON.parse(String(research?.content?.[0]?.text));
       assert(rdoc.credentialSources?.exa === "env", "custom host: research_web takes the same fallback");
       assert(typeof rdoc.providerBuildErrors?.exa === "string", "custom host: research_web build errors fall back too");
+
+      // A host with no seam at all: the fallback is undefined, but the key must
+      // stay present as null rather than disappear from the JSON.
+      const noSeam = {
+        ...makeEngine(async () => emptyEnvelope(["exa"])),
+        credentialSources: undefined,
+        providerBuildErrors: {},
+        retriever: { search: async () => emptyEnvelope(["exa"]) },
+      } as unknown as CompositionResult;
+      const bare = JSON.parse(String((await captureHandlers(noSeam).search_web({ query: "x" }))?.content?.[0]?.text));
+      assert(bare.credentialSources === null, "custom host without a seam keeps credentialSources as null");
     }
 
     // ---- 6. Partial failure with results stays a success + metadata ----

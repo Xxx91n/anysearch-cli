@@ -1,6 +1,3 @@
-// What search-credential resolution concluded, shared by the composition root
-// and the engine that reports the generation a fanout actually used.
-
 import type { CredentialFileNotice } from "./credential-file-notice";
 
 /**
@@ -29,10 +26,5 @@ export type CredentialSources =
   /** Resolution threw. The arms fell back to their own env; `error` explains why. */
   | { status: "failed"; error: string };
 
-/**
- * Where one search arm's key came from. `"none"` means no key is configured: a
- * missing, empty, or whitespace-only key all read as none, because the resolver
- * and this record both trim. Whether the arm can still search, or was built at
- * all, is providerBuildErrors' business.
- */
+/** Where one arm's key came from; `none` means no key. Buildability is `providerBuildErrors`' concern. */
 export type CredentialSourceLabel = "env" | "user" | "none";

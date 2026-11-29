@@ -248,7 +248,7 @@ export class RetroaererdEngine {
   // terminal's choice, eval raises it, tests shrink it; absent is 4s.
   // Public and readonly only because RetrieverPort declares the same field.
   readonly requestTimeoutMs: number;
-  // #715: off-port refresh hook. It runs before a fanout snapshots providers
+  // Off-port refresh hook. It runs before a fanout snapshots providers
   // and returns the generation that fanout must use, so a swap during the call
   // cannot relabel the result. Absent on directly constructed engines.
   private beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined;
@@ -308,11 +308,10 @@ export class RetroaererdEngine {
   }
 
   /**
-   * #715: swap the whole generation at once — arms plus the credential record
-   * they were built from. Not on RetrieverPort: the composition root is the only
-   * caller, and an embedder that never asked for refresh never needs it. An in-flight
-   * search already holds its own generation object, so this only changes what
-   * later searches take.
+   * Swap the whole generation at once: arms plus the credential record they
+   * were built from. Not on RetrieverPort; the composition root is the only
+   * caller. An in-flight search holds its own generation object, so this only
+   * changes what later searches take.
    */
   replaceProviders(generation: ProviderGeneration): void {
     this.currentGeneration = this.withManualProviders({ ...generation, providers: [...generation.providers] });
@@ -322,15 +321,19 @@ export class RetroaererdEngine {
   // decision 1A: implements RetrieverPort.
   // decision 1B: accepts Query (superset with provider filter + kernel-side extras).
   async search(q: Query): Promise<FusedEnvelope> {
-    // #715: reread credentials before every fanout, and take the generation this
+    // Reread credentials before every fanout, and take the generation this
     // call must use. The hook returns the whole snapshot, so a concurrent swap
     // between the reread and the provider snapshot cannot pair new providers
     // with the previous credential record. `undefined` means no credential seam
     // was configured, so the engine's own current generation is the answer.
     // The refresh runs before the fanout clock: a local file reread and a
     // provider rebuild are request preparation, not provider work, so they
-    // do not consume the request deadline.
-    const baseGeneration = (this.beforeSearch ? await this.beforeSearch() : undefined) ?? this.currentGeneration;
+    // do not consume the request deadline. A caller that is already cancelled
+    // skips the refresh; the fanout still runs once so each arm observes the
+    // aborted signal.
+    const baseGeneration = (q.signal?.aborted || !this.beforeSearch
+      ? undefined
+      : await this.beforeSearch()) ?? this.currentGeneration;
     const generation = this.withManualProviders(baseGeneration);
     const start = Date.now();
     const gate = this.gate;

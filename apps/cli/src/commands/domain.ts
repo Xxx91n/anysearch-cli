@@ -11,22 +11,24 @@
 import { configPath, readConfig, writeConfig } from "../config-env";
 import { domainSearchDirs } from "../db";
 import {
+  captureHostEnv,
   describeDomainFailure,
   describeDomainFallback,
   resolveDomainConstraint,
   type DomainConstraint,
+  type HostEnv,
 } from "@anysearch-cli/kernel";
 import { listDomainTomls } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
 // implementation for both call sites).
-function listDomains(): Set<string> {
-  return new Set([...listDomainTomls(domainSearchDirs(process.env, process.cwd())).keys()].map((f) => f.replace(/\.toml$/, "")));
+function listDomains(host: HostEnv): Set<string> {
+  return new Set([...listDomainTomls(domainSearchDirs(host.env, host.cwd)).keys()].map((f) => f.replace(/\.toml$/, "")));
 }
 
-function printAvailable(): void {
-  const names = listDomains();
+function printAvailable(host: HostEnv): void {
+  const names = listDomains(host);
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
@@ -43,14 +45,16 @@ export async function runDomain(args: string[]): Promise<number> {
   // `resolveActiveDomain` sees exactly what every other command sees. readConfig
   // is only here to say WHERE the selection came from.
   const persisted = readConfig();
-  const active = resolveActiveDomain();
+  const host = captureHostEnv();
+  const dirs = domainSearchDirs(host.env, host.cwd);
+  const active = resolveActiveDomain(host.env);
   const current = active.name;
 
   if (args.length === 0) {
     const constraint = resolveDomainConstraint({
       name: active.name,
       declared: active.declared,
-      dirs: domainSearchDirs(process.env, process.cwd()),
+      dirs,
     });
     console.log("当前领域：" + current + (active.declared ? "" : "（没指定，用默认）"));
     if (persisted.ANS_DOMAIN) {
@@ -62,13 +66,13 @@ export async function runDomain(args: string[]): Promise<number> {
       // must not exit non-zero over it.
       if (constraint.fatal) {
         process.stderr.write(describeDomainFailure(constraint) + "\n");
-        printAvailable();
+        printAvailable(host);
         return 1;
       }
       process.stderr.write(describeDomainFallback(constraint) + "\n");
     }
     if (constraint.state === "established") printResolved(constraint);
-    printAvailable();
+    printAvailable(host);
     console.log("换领域：ans domain <名字>");
     return 0;
   }
@@ -79,19 +83,19 @@ export async function runDomain(args: string[]): Promise<number> {
   const newDomain = args[0]!.trim();
   if (!newDomain || newDomain === "." || newDomain === ".." || /[\\/]/.test(newDomain)) {
     process.stderr.write("领域名要写成不带路径的单名，例如 docs。\n");
-    printAvailable();
+    printAvailable(host);
     return 2;
   }
   // Validate the whole thing — file, inheritance chain, every field — before
   // anything is written. Nothing below can leave the old selection replaced by
   // one that does not load.
-  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs: domainSearchDirs(process.env, process.cwd()) });
+  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs });
   if (constraint.state === "failed") {
     process.stderr.write(
       "没换成 " + newDomain + "。原来用的是 " + current + "，没动。\n" +
       describeDomainFailure(constraint) + "\n",
     );
-    printAvailable();
+    printAvailable(host);
     return 1;
   }
   if (constraint.state === "established") {

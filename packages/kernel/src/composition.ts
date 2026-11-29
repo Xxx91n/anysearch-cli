@@ -262,12 +262,9 @@ export interface CompositionResult {
   // exposed so cross-round merged attribution can reuse the same
   // immutable active head instead of silently falling back to the legacy floor.
   calibration?: AttributionCalibration;
-  // Fail-open named degradation (T7 ruling): search provider id -> construction
-  // failure message, empty when every enabled arm built. Page-read construction
-  // failures are a stderr line only; they never enter this search-facing record.
-  // Consumers pair this with the engine's runtime providersFailed to audit the
-  // full chain. Like credentialSources, this is the STARTUP generation; a
-  // per-search build record rides envelope metadata.
+  // Construction-time absence per search provider id; empty when every enabled
+  // arm built. Page-read failures go to stderr only. This is the startup
+  // generation; a per-search record rides envelope metadata.
   providerBuildErrors: Record<string, string>;
   // T2 #177: the per-call budget ledger bound to `store`'s connection. Exposed so
   // the PiAgentRuntime wiring (#178) passes this same instance — one budget row
@@ -285,15 +282,11 @@ export interface CompositionResult {
   // so a base TOML in a host-specific dir stays resolvable on a live re-read.
   domainsDirs?: string[];
   ledger?: BudgetLedgerPort;
-  // #301/#715: the key record of the generation this engine STARTED on (env vs
-  // user credential file), so a degraded arm can say "no key" instead of only
-  // "construction failed". Never carries a secret value. A refresh does not
-  // rewrite these fields: per-search results carry their own generation in
-  // envelope metadata, and a long-running host must not read a field another
-  // request may have swapped. A one-shot CLI engine uses the startup record
-  // because it runs one search on the same generation. UNDEFINED when no seam
-  // was passed, so `if (engine.credentialSources)` keeps meaning "resolution
-  // was asked for".
+  // Key record of the generation this engine started on (env vs user credential
+  // file), so a degraded arm can say "no key" instead of only "construction
+  // failed". Never carries a secret value. A refresh does not rewrite this
+  // field; per-search results carry their own generation in envelope metadata.
+  // Undefined when no seam was passed.
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
   // and `ans chat` (#654), or raised by `--deadline` / eval. Optional so
@@ -420,7 +413,7 @@ interface CredentialArm {
  * anysearch) the endpoint still travels.
  */
 function credentialArm(id: "tavily" | "exa" | "anysearch", creds: CredentialSource): CredentialArm {
-  const entry = id === "tavily" ? creds?.tavily : id === "exa" ? creds?.exa : creds?.anysearch;
+  const entry = { tavily: creds?.tavily, exa: creds?.exa, anysearch: creds?.anysearch }[id];
   const hasKey = Boolean(entry?.apiKey);
   return {
     label: hasKey && entry ? entry.source : "none",
@@ -429,16 +422,20 @@ function credentialArm(id: "tavily" | "exa" | "anysearch", creds: CredentialSour
   };
 }
 
+function credentialArms(creds: CredentialSource): Record<"tavily" | "exa" | "anysearch", CredentialArm> {
+  return {
+    tavily: credentialArm("tavily", creds),
+    exa: credentialArm("exa", creds),
+    anysearch: credentialArm("anysearch", creds),
+  };
+}
+
 function credentialFingerprint(
   status: "resolved" | "failed",
   creds: CredentialSource,
   failure?: string,
 ): string {
-  const arms = {
-    tavily: credentialArm("tavily", creds),
-    exa: credentialArm("exa", creds),
-    anysearch: credentialArm("anysearch", creds),
-  };
+  const arms = credentialArms(creds);
   return createHash("sha256").update(JSON.stringify({
     status,
     ...(failure ? { failure } : {}),
@@ -454,11 +451,12 @@ function credentialFingerprint(
 function describeResolvedCredentials(
   creds: CredentialSource,
 ): Extract<CredentialSources, { status: "resolved" }> {
+  const arms = credentialArms(creds);
   return {
     status: "resolved",
-    tavily: credentialArm("tavily", creds).label,
-    exa: credentialArm("exa", creds).label,
-    anysearch: credentialArm("anysearch", creds).label,
+    tavily: arms.tavily.label,
+    exa: arms.exa.label,
+    anysearch: arms.anysearch.label,
     // Design: omit the field rather than write null — a seam that never read
     // a file must not claim the file is healthy.
     ...(creds?.credentialFileFault
@@ -609,7 +607,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // and never carries a key value. The resolution is fail-open like every other
   // arm of this build: a throwing resolver (an unreadable file, a permission
   // fault) degrades to "the environment decides", never kills the MCP process.
-  const searchCredentials = opts?.searchCredentials;
+  const searchCredentials = opts.searchCredentials;
   const initialResolution = searchCredentials
     ? resolveCredentials(searchCredentials, env, 1)
     : noCredentialSeam();
@@ -635,7 +633,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // the name is its convention default (see `domainDeclared`); read once so the
   // build and the request-time re-read cannot disagree. No name at all means
   // nobody declared one, whatever the caller passed.
-  const domainDeclared = Boolean(domain) && opts?.domainDeclared !== false;
+  const domainDeclared = Boolean(domain) && opts.domainDeclared !== false;
   if (domain) {
     // #306: one three-state answer instead of a try/catch that turns every
     // absence into a full fanout. `declared: false` is the caller saying "this
@@ -661,7 +659,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
       // (env -> CWD -> caller-supplied dirs), then hand the engine a reloader that
       // reports a failed re-read instead of hiding it behind "unchanged".
       const tomlPath = domainTomlPath(host.cwd, domain, domainsDirs, host.env);
-      const reload = createDomainReloader(tomlPath, domainsDirs, undefined, host.env, host.cwd);
+      const reload = createDomainReloader(tomlPath, domainsDirs, { env: host.env, cwd: host.cwd });
       let liveSchema = schema;
       // #306: a failed re-read becomes the same three-state failure the build
       // used, with the reloader's own `fault` kept intact — a declared name that
@@ -707,7 +705,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   const attributionCalibration = opts.attributionCalibration ?? resolveActiveAttributionCalibration(host.env);
   // ponytail: share one SessionStore across CLI + MCP. In-memory DB by default;
   // opts.dbPath enables durable store for maintenance commands.
-  const dbPath = opts?.dbPath ?? ":memory:";
+  const dbPath = opts.dbPath ?? ":memory:";
   const store = new SqliteSessionStore(dbPath);
   // T2 #177: the per-call ledger shares the store's connection. Budget rows are
   // created/cleared by #187's session-registration point (initBudget /
@@ -727,8 +725,8 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
       return undefined;
     }
   })();
-  // #715: the generation this engine starts on. The same builder runs on a
-  // change, so the first build and every refresh share one rule.
+  // The generation this engine starts on; the same builder runs on every
+  // credential refresh.
   let currentGeneration = buildGeneration(providerIds, fetchProviderIds, initialResolution);
   // One array for the lifetime of the engine: ans_chat sessions hold this
   // reference, so a refresh replaces its contents instead of the array itself.
@@ -767,7 +765,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
 
   // One number, resolved once — the engine runs on it and the eval report
   // stamps it, so a measurement can never lose the clock it was taken under.
-  const requestTimeoutMs = resolveRequestTimeoutMs(opts?.requestTimeoutMs, opts?.requestTimeoutCapMs);
+  const requestTimeoutMs = resolveRequestTimeoutMs(opts.requestTimeoutMs, opts.requestTimeoutCapMs);
   const engineOpts: ConstructorParameters<typeof RetroaererdEngine>[1] = {
     requestTimeoutMs,
     ...(sourceWeights ? { sourceWeights } : {}),
@@ -798,7 +796,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   const observation = new SqliteObservationStore(dbPath);
   const result: CompositionResult = {
     retriever,
-    host: opts.host,
+    host,
     config,
     store,
     fetchProviders,

@@ -378,6 +378,19 @@ export function retryAfterSeconds(errText: string): number | null {
 }
 
 // Fused envelope: the output of RRF consensus fusion across N providers.
+// The narrow shape a host may read without casting. Kernel's
+// `CredentialSources` union is assignable to it: a resolved record fills the
+// three labels, a failed one fills `error`.
+export type EnvelopeCredentialSource = "env" | "user" | "none";
+export interface EnvelopeCredentialSources {
+  status: "resolved" | "failed";
+  tavily?: EnvelopeCredentialSource;
+  exa?: EnvelopeCredentialSource;
+  anysearch?: EnvelopeCredentialSource;
+  credentialFileFault?: unknown;
+  error?: string;
+}
+
 export interface FusedEnvelope {
   results: NormalizedResult[];
   answers: string[];
@@ -418,12 +431,11 @@ export interface FusedEnvelope {
       webProviderLedger?: WebProviderLedger;
     };
     // The credential generation this fanout used. `credentialSources` is the
-    // resolution record (status, per-arm source labels, optional
-    // credentialFileFault) or `null` when no credential seam was configured;
+    // resolution record or `null` when no credential seam was configured;
     // `providerBuildErrors` maps a provider id to the safe reason its arm never
     // built. Both are written once per fanout, so a later swap cannot relabel
     // this result.
-    credentialSources?: unknown;
+    credentialSources?: EnvelopeCredentialSources | null;
     providerBuildErrors?: Record<string, string>;
     // five-value search outcome, written by the kernel on every search it
     // assembles; how each value is decided lives in outcome.ts and nowhere else

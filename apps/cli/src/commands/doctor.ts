@@ -811,7 +811,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     });
   }
   {
-    const dirs = domainSearchDirs(process.env, process.cwd());
+    const dirs = domainSearchDirs(process.env, cwd);
     const found = listDomainTomls(dirs);
     const parsedDomains = new Map<string, { dir: string; schema?: ReturnType<typeof loadDomainByNameIn>; error?: unknown }>();
     for (const [file, dir] of found) {

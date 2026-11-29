@@ -29,13 +29,13 @@ export function createChatEngine(
   domain: string | undefined,
   opts: { host?: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
 ): CompositionResult {
+  // Both branches hand the caller's startup parse to the engine; a
+  // credential-file edit takes effect on the next `ans chat`, not mid-session.
   const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
   const host = opts.host ?? captureHostEnv();
   if (mode === "memory") {
     return createEngine(domain, {
       host,
-      // Design: chat keeps the one parse its caller already reported; a
-      // credential-file edit takes effect on the next `ans chat`, not mid-session.
       searchCredentials: searchCredentialSeam(opts.credentialsFile),
       ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
       ...timeout,
@@ -163,7 +163,7 @@ export async function runChat(argv: string[]): Promise<number> {
       console.log(root ? "项目：" + root : "未归属会话（没有可靠的项目记录）");
       // A damaged row is still listed, with what is wrong with it: the user may
       // want to inspect or repair that file by hand.
-      const readRecord = chatRecordReader(resolvePiSessionDir());
+      const readRecord = chatRecordReader(resolvePiSessionDir(host.env));
       for (const line of formatChatList(readRecord, store.listChatSessions(root))) {
         console.log(line);
       }
@@ -171,7 +171,7 @@ export async function runChat(argv: string[]): Promise<number> {
     }
     // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。
     requestedSessionId = selectChatSession(store, options, project.root,
-      printOnly ? undefined : chatRecordReader(resolvePiSessionDir()));
+      printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
   } catch (error: any) { process.stderr.write(error.message + "\n"); return 1; }
 
@@ -187,7 +187,7 @@ export async function runChat(argv: string[]): Promise<number> {
     if (gap) process.stderr.write(gap + "\n");
     if (needsLlmSetupHint(cfg)) {
       process.stderr.write("LLM provider not configured.\n");
-      process.stderr.write("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath() + ")\n");
+      process.stderr.write("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath(host.home) + ")\n");
       process.stderr.write("Or:       export ANS_LLM_PROVIDER=anthropic ANS_LLM_MODEL=claude-sonnet-4-6\n");
     }
     return 3;
@@ -285,7 +285,7 @@ export async function runChat(argv: string[]): Promise<number> {
       store: durableStore ? store : undefined,
       sessionId: memory.sessionId,
       projectRoot: attemptProject,
-      piSessionDir: durableStore && memory.sessionId ? resolvePiSessionDir() : undefined,
+      piSessionDir: durableStore && memory.sessionId ? resolvePiSessionDir(host.env) : undefined,
       // Same windows the run lock reads, so a shortened stale window applies to
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,

@@ -8,7 +8,7 @@
 - **引擎只换 provider，不换 engine**（`packages/kernel/src/engine.ts`）：新增不在 `RetrieverPort` 上的 `replaceProviders()`；`search()` 最前面调刷新钩子，并把这一跑要用的整代快照交给 fanout，在途请求继续用旧代。`FusedEnvelope.metadata` 新增 `credentialSources` / `providerBuildErrors`，`search_web` / `research_web` 报的是这一跑那一代（`research_web` 报最后一轮），不再搜索完去读可能已经被别的请求换掉的全局字段。
 - **失败语义**（同文件）：解析抛错同一次刷新重试一次，还失败就走 env-only 兜底并记 `status: "failed"`，不保留旧文件 key；文件坏了用解析器的故障结果建新代，修好后下一次搜索自动恢复；新 key 构造失败的那臂在新代里缺席，旧臂不保留；上游拒绝按现有 `permanent-auth` 报错，不在同请求里重试。env key 仍是启动快照，改了要重启。
 - **HostEnv 入参**（`packages/kernel/src/host-env.ts`，#710）：`createEngine` 的 `env` 选项换成必填 `host: HostEnv`（`env` / `cwd` / `home` 的冻结快照）。刷新、默认 domains 链、领域 TOML 路径、URL 策略和 attribution 根都读这份快照，装配里不再额外读 `process.env` / `process.cwd()`；CLI/MCP 在边界各捕一次，`CompositionResult` 带上 `host`。env 里的 allowlist / domains / attribution 变量因此也是启动快照，改了要重启；凭据文件仍是每次搜索前重读。
-- **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「the next search rereads this file, so no restart is needed (an `ans chat` session keeps the snapshot it started with)」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。`ans chat` 仍是启动快照，提示不再把会话内热更说成事实。
+- **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「the next search rereads this file, so no restart is needed; an ans chat session keeps the snapshot it started with」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。`ans chat` 仍是启动快照，提示不再把会话内热更说成事实。
 - **自定义宿主兼容**：实现 `RetrieverPort` 的宿主没写 `credentialSources` / `providerBuildErrors` 时，`search_web` / `research_web` 退回引擎自己的记录（对不刷新宿主就是启动代次），并在文档里写明这是兜底，不是本代快照。
 
 ### Tests

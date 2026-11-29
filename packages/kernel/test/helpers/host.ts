@@ -22,15 +22,15 @@ process.on("exit", () => {
   if (fallbackHome) rmSync(fallbackHome, { recursive: true, force: true });
 });
 
-function testHost(env: NodeJS.ProcessEnv = {}, opts: { home?: string; cwd?: string } = {}): HostEnv {
+function testHost(env: NodeJS.ProcessEnv = {}): HostEnv {
   return makeHostEnv({
     env,
-    cwd: opts.cwd ?? process.cwd(),
-    home: (opts.home ?? "").trim() || (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || testHome(),
+    cwd: process.cwd(),
+    home: (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || testHome(),
   });
 }
 
-export type TestEngineOptions = Omit<CreateEngineOptions, "host"> & { env?: NodeJS.ProcessEnv };
+type TestEngineOptions = Omit<CreateEngineOptions, "host"> & { env?: NodeJS.ProcessEnv };
 
 /**
  * Existing tests pass the old `env` option or drive process.env. Freeze either

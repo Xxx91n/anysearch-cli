@@ -221,8 +221,12 @@ export function walkDomainChain(
 // The chain's versions at one moment, for the materialized-policy envelope.
 // Recording them is what lets a later reader answer "is this cached policy still
 // the one the declaration says?" without parsing TOML in a dependency-free hook.
-export function domainSourceVersions(tomlPath: string, domainsDirs?: string[]): PolicySourceVersion[] {
-  const walk = walkDomainChain(tomlPath, domainsDirs);
+export function domainSourceVersions(
+  tomlPath: string,
+  domainsDirs?: string[],
+  opts?: { env?: NodeJS.ProcessEnv; cwd?: string },
+): PolicySourceVersion[] {
+  const walk = walkDomainChain(tomlPath, domainsDirs, opts?.env, opts?.cwd);
   // Probed-but-absent candidates belong in the envelope too: a `base` that
   // appears in a higher-priority dir later shadows the one recorded here, and
   // without its "-1" the recorded files would all still match while the policy
@@ -368,10 +372,10 @@ export type DomainReloadResult =
 export function createDomainReloader(
   tomlPath: string,
   domainsDirs?: string[],
-  opts?: { forceFirst?: boolean },
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  opts?: { forceFirst?: boolean; env?: NodeJS.ProcessEnv; cwd?: string },
 ): () => DomainReloadResult {
+  const env = opts?.env ?? process.env;
+  const cwd = opts?.cwd ?? process.cwd();
   const getSearchDirs = (): string[] => (domainsDirs ? domainsDirs : defaultChainDirs(tomlPath, env, cwd));
   // Single shared dir order — collectChain and lookupFor must agree so the
   // watched files are exactly the files that would be loaded (grandparent in a

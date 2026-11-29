@@ -6,6 +6,7 @@
 // Embedding arm is peer-optional: without the package the engine degrades to FTS-only.
 
 import { join } from "node:path";
+import { captureHostEnv } from "@anysearch-cli/kernel";
 import { listDomainTomls, loadDomain, recommendDomains, type DomainMeta } from "@anysearch-cli/store";
 import { domainSearchDirs } from "../db";
 import { formatRecommendText, formatRecommendJson, recommendExitCode } from "./recommend-format";
@@ -24,8 +25,9 @@ export async function runRecommend(args: string[]): Promise<number> {
   // so `ans recommend` never suggests a domain that `ans domain <id>` would persist
   // and then resolve to silent full-fanout. Domains failing load are skipped
   // fail-open — a broken domain must not veto recommendations for the rest.
+  const host = captureHostEnv();
   const metas: DomainMeta[] = [];
-  for (const [file, dir] of listDomainTomls(domainSearchDirs(process.env, process.cwd()))) {
+  for (const [file, dir] of listDomainTomls(domainSearchDirs(host.env, host.cwd))) {
     const id = file.replace(/\.toml$/, "");
     try {
       const schema = loadDomain(join(dir, file));

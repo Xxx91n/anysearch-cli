@@ -141,5 +141,5 @@ export async function httpStateless(makeServer: () => McpServer): Promise<HttpHa
       // Drop any keep-alive sockets so the test process exits promptly.
       httpServer.closeAllConnections?.();
     });
-  return { base, post, close };
+  return { post, close };
 }

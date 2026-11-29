@@ -81,7 +81,7 @@ function allowHost(host: string): boolean {
   // D5: structured atomic write (tmp + rename); round-trip verify below.
   atomicWriteFile(tomlPath, next.join("\n"));
   // Verify: the written TOML must still parse and expose the host.
-  const schema = loadDomainByNameIn(domainName, domainSearchDirs(process.env, process.cwd()));
+  const schema = loadDomainByNameIn(domainName, dirs);
   if (!(schema.sources.urlAllowlist ?? []).includes(host)) {
     throw new Error("allowlist write did not round-trip for host" + host);
   }

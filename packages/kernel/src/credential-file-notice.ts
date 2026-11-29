@@ -30,7 +30,7 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
  * `ans chat` is the exception: it hands its startup parse to the engine and
  * keeps that snapshot for the life of the session.
  */
-const NEXT_SEARCH = "the next search rereads this file, so no restart is needed (an `ans chat` session keeps the snapshot it started with)";
+const NEXT_SEARCH = "the next search rereads this file, so no restart is needed; an ans chat session keeps the snapshot it started with";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`

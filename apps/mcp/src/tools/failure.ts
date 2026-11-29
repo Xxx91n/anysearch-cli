@@ -6,8 +6,9 @@
 // the output schema stay separate. A partial search (at least one arm answered)
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import type { ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
+import type { EnvelopeCredentialSources, FusedEnvelope, ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
 import { providerErrorHints } from "@anysearch-cli/kernel";
+import type { CompositionResult } from "@anysearch-cli/kernel";
 
 /** Execution-failure result: isError true, text content, no structuredContent. */
 export function toolFailure(text: string): CallToolResult {
@@ -37,14 +38,32 @@ export interface ProviderFailureMetadata {
 }
 
 /**
+ * The credential generation this fanout used, read from its envelope. A custom
+ * RetrieverPort may omit both fields; fall back to the engine's own record
+ * (the startup generation for a host that never refreshes). Always returns a
+ * present `credentialSources` so the result shape cannot lose the key.
+ */
+export function envelopeGeneration(
+  envelope: FusedEnvelope,
+  engine: Pick<CompositionResult, "credentialSources" | "providerBuildErrors">,
+): { credentialSources: EnvelopeCredentialSources | null; providerBuildErrors: Record<string, string> } {
+  return {
+    credentialSources: envelope.metadata?.credentialSources === undefined
+      ? engine.credentialSources ?? null
+      : envelope.metadata.credentialSources,
+    providerBuildErrors: envelope.metadata?.providerBuildErrors ?? engine.providerBuildErrors,
+  };
+}
+
+/**
  * Failure metadata for a result that is still a success (at least one arm
  * answered). Runtime failures and construction-time build faults travel
  * together so a host can audit the whole chain. Undefined when every arm is
  * healthy, which keeps the output shape of a clean search unchanged.
  */
 export function providerFailureMetadata(
-  // #715: the generation's own record, read from the envelope. The engine's
-  // live field may belong to a newer generation by the time a tool formats this.
+  // The generation's own record, read from the envelope. The engine's own
+  // field may belong to a newer generation by the time a tool formats this.
   providerBuildErrors: Record<string, string> | undefined,
   providersFailed: string[],
   providerErrorClasses?: Record<string, ProviderErrorClass>,
