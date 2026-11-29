@@ -1,11 +1,12 @@
-// 判一条 live 语料是不是「没测到」（#664）。
+import type { SearchOutcome } from "@anysearch-cli/retriever";
+
+// 判一条 live 语料是不是「没测到」。
 //
 // 没测到 = 这一轮没有一个问过的源回来：全失败、全被时间掐断，或者引擎在发
 // 请求前就因为没 key / 一个源都没启用抛了 "No providers registered"。abstain
 // 题碰上臂被掐、池子不完整，也判不了「这个域里没有」，同样算没测到。
 //
-// 返回 null = 测到了，交给检索期望判；返回原因 = UNMEASURED。
-// providersQueried 整个缺失不算没测到：那是 --json 契约破了，执行器另有断言判红。
+// 返回 null = 测到了（或者信封本身坏了），交给检索期望和契约断言判。
 
 export interface LiveSearchJson {
   __error?: string;
@@ -13,7 +14,7 @@ export interface LiveSearchJson {
   providersFailed?: string[];
   providersCancelled?: string[];
   providerErrorClasses?: Record<string, string>;
-  outcome?: string;
+  outcome?: SearchOutcome;
 }
 
 export interface LiveRoundCounts {
@@ -30,7 +31,15 @@ export function unmeasuredReason(j: LiveSearchJson, abstain: boolean): string | 
     return "no source available (" + firstLine(j.__error) + ")";
   }
   const asked = j.providersQueried;
-  if (!Array.isArray(asked)) return null;
+  // 正常输出至少问过一个源，元素都是非空字符串；空数组或坏元素只可能是信封
+  // 坏了，交给执行器的契约断言判红。
+  if (
+    !Array.isArray(asked) ||
+    asked.length === 0 ||
+    asked.some((p: unknown) => typeof p !== "string" || p === "")
+  ) {
+    return null;
+  }
   const failed = j.providersFailed ?? [];
   const cancelled = j.providersCancelled ?? [];
   const down = new Set<string>([...failed, ...cancelled]);
@@ -40,15 +49,13 @@ export function unmeasuredReason(j: LiveSearchJson, abstain: boolean): string | 
       : null;
   }
   const classes = j.providerErrorClasses ?? {};
-  const detail = asked.length
-    ? asked
-        .map((p: string) => {
-          const why = cancelled.includes(p) ? "cancelled" : "failed";
-          const cls = typeof classes[p] === "string" ? "/" + classes[p] : "";
-          return p + ":" + why + cls;
-        })
-        .join(", ")
-    : "no source was queried";
+  const detail = asked
+    .map((p: string) => {
+      const why = cancelled.includes(p) ? "cancelled" : "failed";
+      const cls = typeof classes[p] === "string" ? "/" + classes[p] : "";
+      return p + ":" + why + cls;
+    })
+    .join(", ");
   return "every queried source was unavailable (" + detail + ")";
 }
 

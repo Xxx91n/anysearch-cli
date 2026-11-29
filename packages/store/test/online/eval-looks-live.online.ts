@@ -8,16 +8,11 @@
 // Skip policy: the bundled bin must exist and at least one provider key must be
 // set — a silent zero-provider run would fake a pass, so we skip loudly instead.
 //
-// Two kinds of red, never mixed (#664):
-// - UNMEASURED — this round no queried source came back (failed / cut off by the
-//   deadline / no key / quota or auth error). The reason is printed, and the
-//   entry counts as neither pass nor fail; it never enters "ran" coverage.
-// - FAIL — at least one source answered, and the page we wanted is missing, a
-//   page that must not appear showed up, or there are too few results.
-// A control entry that fails lands in FAIL too, but it only walks the degraded
-// list and never the red gate — the same soft treatment as before.
-// A round where more than half the entries are UNMEASURED prints INCONCLUSIVE
-// and exits non-zero: nothing came back, so the numbers prove nothing.
+// Two outcomes besides a normal pass/fail:
+// - UNMEASURED — no queried source came back (all failed, all cut off by the
+//   deadline, or no key). The reason is printed; the entry is neither a pass
+//   nor a fail.
+// - A round with more than half UNMEASURED prints INCONCLUSIVE and exits 1.
 //
 // Behavior notes:
 // - Quarantine classification uses the ledger's single implementation
@@ -226,9 +221,14 @@ function main() {
       // Anything else is a real break (spawn failure, unreadable stdout).
       assert(false, e.id + " ran (" + j.__error + ")");
     } else {
-      // The --json contract always carries providersQueried; if it is gone, this
-      // lane and the CLI disagree about the shape — red, not "unmeasured".
-      assert(Array.isArray(j.providersQueried), e.id + " providersQueried present (" + JSON.stringify(j.providersQueried) + ")");
+      // The --json contract always carries providersQueried, a list of non-empty
+      // provider ids. Anything else means this lane and the CLI disagree about
+      // the shape — red, not "unmeasured".
+      assert(
+        Array.isArray(j.providersQueried) &&
+          j.providersQueried.every((p: unknown) => typeof p === "string" && p.length > 0),
+        e.id + " providersQueried is a list of provider ids (" + JSON.stringify(j.providersQueried) + ")",
+      );
       if (e.expected.verdict === "abstain") {
         assert(j.abstain?.abstain === true, e.id + " abstain marker (got " + JSON.stringify(j.abstain) + ")");
         assert(j.abstain?.reason === "domain_filter_empty", e.id + " reason domain_filter_empty (got " + j.abstain?.reason + ")");
@@ -252,7 +252,7 @@ function main() {
         for (const n of e.expected.mustNotHitPaths ?? [])
           assert(pathMiss(j.results, n, hosts), e.id + " mustNotHitPath " + n + " absent from results");
       }
-      // expected.vertical is not asserted here (#664): the marker belongs to
+      // expected.vertical is not asserted here: the marker belongs to
       // eval-looks-vertical.online.ts on a longer budget. Retrieval expectations
       // above stay.
     }

@@ -74,6 +74,12 @@ test("providersQueried 缺失不算没测到，交给执行器的契约断言判
   assert.equal(unmeasuredReason({ providersQueried: "exa" }, false), null);
 });
 
+test("空数组或坏元素是信封坏了，也不判没测到", () => {
+  assert.equal(unmeasuredReason({ providersQueried: [] }, false), null);
+  assert.equal(unmeasuredReason({ providersQueried: [null] }, false), null);
+  assert.equal(unmeasuredReason({ providersQueried: [""] }, false), null);
+});
+
 test("引擎没源就抛的那句记没测到，并把 stderr 第一行带出来", () => {
   const why = unmeasuredReason(
     {
