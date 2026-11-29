@@ -69,16 +69,9 @@ const runRef = process.env.ANS_EVAL_RUN_URL ?? "local:" + new Date().toISOString
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
 
 // Machine-readable summary for the weekly workflow's step summary + artifact.
-//
-// Design: opt-in via ANS_EVAL_SUMMARY_OUT — a local run prints its lines and
-// writes nothing, and `test-online` never sets the variable, so the pinned lane
-// behaves exactly as before.
-//
-// Design: the document is typed with DocsRunSummary (entries only) so a field
-// drift fails here, not as a "没有产物" in the report. `requestTimeoutMs` is the
-// budget the engine reported on its own --json response (never recomputed from
-// the environment) — that is how the report stamps a round instead of guessing
-// which clock it ran on.
+// Opt-in: `test-online` never sets ANS_EVAL_SUMMARY_OUT, so that lane is
+// unchanged. `requestTimeoutMs` is what the engine reported on its own --json
+// response, never a value recomputed from the environment.
 const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
 let reportedTimeoutMs: number | null = null;
 let skippedReason: string | null = null;
