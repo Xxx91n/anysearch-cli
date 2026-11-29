@@ -5,9 +5,9 @@
 ### Changed
 
 - **64 条只动两个字段**：`provenance.ref` 换新路径、`refStatus` 删掉；`harvestedAt` / `type` / `reviewer` / `audit` 和其它字段一个没动。映射：round-61 两条 → `round-61-domain-abstain-2026-09-14.md`；`ctrl-0001` / `ctrl-0002` + `vert-f0001`–`vert-f0003` → `vertical-domain-contract-2026-09-25.md`；`vert-f1101`–`vert-f1106` + `vert-{a,c,h}1101`–`1105`（21 条）→ `sub-domains-vocab-2026-09-26.json`；`vert-{f,a,c,h}1201`–`1205` + `ctrl-{f,a,c,h}101`–`104`（36 条）→ `vertical-corpus-rationale-2026-09-26.md`。`docs-g0012` 指 round-61 那张卡，不改指配置文件——它记的是「为什么加这道题」，不是答案材料。
-- **墓碑指针能点了**：`vert-f1105` 的 `decided_by` 原来指向一份已经拆掉的治理记录，现在改成三处文件 + 章节/符号——`CHANGELOG.md` 的 `Unreleased — r95` 段、`docs/research/upstream-unblock-registry.md` 的 `#27`、`docs/limitations.md` 的 `Upstream finance.fundamental validator over-requires cn_code`，不写行号。字段注释也从「ADR id」改成「这决定写在哪」。
+- **墓碑指针能点了**：`vert-f1105` 的 `decided_by` 原来指向一份已经拆掉的治理记录，现在改成三处文件 + 章节/符号——`CHANGELOG.md` 的 `Unreleased — r95` 段、`docs/research/upstream-unblock-registry.md` 的 `#27`、`docs/limitations.md` 的 `Upstream \`finance.fundamental\` validator over-requires \`cn_code\``（照原文抄，含反引号，grep 得到），不写行号。字段注释也从「ADR id」改成「这决定写在哪」。
 - **机制退役**（`packages/store/src/eval/docs-golden.ts`）：`DOCS_GOLDEN_REF_STATUSES` / `DocsGoldenRefStatus` / `isWellFormedScratchRef` 和 `provenance.refStatus` 字段一起删；validator 只留一条——`isScratchRef(ref)` 为真就报错，没有标记能让它过关。`isScratchRef` 留着，它是判「这是不是 `.scratch`」的唯一实现。
-- **规矩写进 `AGENTS.md`**：一批证据一个文件，命名 `<主题>-<YYYY-MM-DD>.md`，抬头一句 + 五块（Trigger / Method / Raw / Evidence table / Scope），永不 `.scratch`；目录里已有的三份不是证据批次，条目里点名了。不新建 `docs/eval/README.md`。
+- **规矩写进 `AGENTS.md`**：一批证据一个文件，命名 `<主题>-<YYYY-MM-DD>.md`，抬头一句 + 五块（Trigger / Method / Raw / Evidence table / Scope），永不 `.scratch`；目录里已有的三份不在这个形状里，条目里点名了。不新建 `docs/eval/README.md`。
 
 ### Tests
 
