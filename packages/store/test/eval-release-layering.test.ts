@@ -410,7 +410,7 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes("maxBuffer:"), "the peek's long output does not hit spawnSync's default buffer cap");
   assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");
   assert(cliSrc.includes("[eval] ledger row "), "the CLI prints the row it appended under a fixed prefix");
-  assert(script.includes("may be an earlier peek's, or this run's unverified one"), "a failure that wrote nothing says the row shown may be an earlier peek's");
+  assert(script.includes("STALE_ROW_NOTE"), "both failure messages share one uncertain note about the file's last row");
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");

@@ -37,16 +37,19 @@ function logRow(row, stream = process.stdout) {
   stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
 }
 
+// Said wherever a failure shows a row from the file instead of one this run
+// verified. It never claims the row belongs to an earlier peek: a write whose
+// log line could not be parsed leaves this run's own row in the file.
+const STALE_ROW_NOTE = "the last row for this key in eval-looks.json may not be this run's — do not copy it by hand";
+
 // Print the row a failing check found, then fail. `written` is the row this run
 // actually appended, read from the child's own log line; `fallback` is whatever
-// row already sat in the file for this key, which may belong to an earlier peek.
-// They are never mixed silently: a person copying the fallback by hand would
-// duplicate that peek's look number.
+// row already sat in the file for this key.
 function failWithRow(msg, written, fallback) {
   if (written) {
     logRow(written, process.stderr);
   } else if (fallback) {
-    process.stderr.write("release-gate: no verifiable row was written by this run; the last row for this key in " + LEDGER_LABEL + " may be an earlier peek's, or this run's unverified one\n");
+    process.stderr.write("release-gate: no verifiable row from this run; " + STALE_ROW_NOTE + "\n");
     logRow(fallback, process.stderr);
   }
   fail(msg);
@@ -132,7 +135,7 @@ function preTag() {
   if (code !== 0) {
     failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
   }
-  if (!written) fail("decision-grade eval exited 0 but wrote no ledger row for " + key + (stale ? " (the file's newest row is an earlier peek's)" : ""));
+  if (!written) fail("decision-grade eval exited 0 but wrote no ledger row for " + key + (stale ? " (" + STALE_ROW_NOTE + ")" : ""));
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
