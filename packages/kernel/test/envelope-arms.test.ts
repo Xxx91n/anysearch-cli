@@ -37,7 +37,7 @@ test("a null list is malformed, not missing", () => {
   for (const field of ["providersQueried", "providersCancelled", "providersFailed"]) {
     assert.throws(
       () => envelopeArmLists({ ...full, [field]: null }),
-      new RegExp("retriever envelope metadata malformed: " + field + " must be a string\[\] of provider ids"),
+      (e: Error) => e.message.includes("malformed: " + field + " must be a string[] of provider ids"),
       field + " written as null must read as malformed",
     );
   }
