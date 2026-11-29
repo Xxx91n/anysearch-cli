@@ -561,9 +561,7 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
-  // The run writes the two ledgers and nothing else: the directory listing is
-  // the one fixture files held before the run, so a coverage file, a stray .tmp
-  // from an interrupted atomic write, or any other new name shows up here.
+  // No new name may appear: a coverage file, or a stray .tmp from an interrupted atomic write.
   assert.deepEqual(readdirSync(dir).sort(), listing, "the run writes the two ledgers and nothing else");
   // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
   const { docsGoldenCoverage } = await import(VALIDATOR);
