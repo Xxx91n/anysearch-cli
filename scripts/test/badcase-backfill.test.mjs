@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -560,7 +560,15 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
-  assert.equal(existsSync(join(dir, "eval-looks.coverage.json")), false, "no coverage file is written");
+  // The run writes the two ledgers and nothing else. The temp tree starts with
+  // domains/docs.toml plus those two files, so any other name is a write the
+  // script should not make — a coverage file, or a .tmp left by a half-finished
+  // atomic write.
+  assert.deepEqual(
+    readdirSync(dir).sort(),
+    ["domains", GOLDEN_FILE, "eval-badcases.json"].sort(),
+    "the run writes the two ledgers and nothing else",
+  );
   // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
   const { docsGoldenCoverage } = await import(VALIDATOR);
   const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
@@ -661,13 +669,14 @@ test("--into and --new together are a usage error", (t) => {
 
 test("a validator that reports problems stops the write", (t) => {
   const dir = tree(t);
+  // Plain .mjs so this case also runs on nodes that cannot import the .ts
+  // validator, and a coverage report shaped like the real one: every promised
+  // dimension, all eight covered.
   writeFileSync(
     join(dir, "forced-validator.mjs"),
-    "export const DOCS_GOLDEN_DEFERRED = {};\n" +
-      "export function docsGoldenCoverage(entries) {\n" +
-      "  const dims = new Set();\n" +
-      "  for (const e of entries) for (const tag of e.dimensions ?? []) dims.add(String(tag).split(':')[0]);\n" +
-      "  return { suite: [], dimensions: [...dims].map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
+    "const DIMENSIONS = ['intent', 'source-tier', 'freshness', 'lang', 'attribution', 'hops', 'negative', 'adversarial'];\n" +
+      "export function docsGoldenCoverage() {\n" +
+      "  return { suite: ['docs', 'cold'], dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
       "}\n" +
       "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",

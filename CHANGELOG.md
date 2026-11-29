@@ -14,8 +14,8 @@
 
 ### Tests
 
-- `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；deferred 的 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉两条：`cold` 域那条的标签要算进报告；`status` 三态（空语料里承诺的那维 deferred、其余 unclaimed，补一行翻 covered，`entryTrigger` 只跟着承诺走）。
-- `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；新增断言 `--new` 跑完不生成 coverage 文件；回灌成功后直接从写下的语料现算一遍，intent 计数 1→2、`classes.howto` 是 2。REJECTS 表支持 `skip`：只有 store 校验器才报得出来的用例（answer 的两个标签）在老 node 上标 skip，不再整片变红。
+- `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；没行的维（deferred / unclaimed）都是 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉三条：`cold` 域那条的标签要算进报告；`status` 三态（空语料里承诺的那维 deferred、其余 unclaimed，补一行翻 covered，`entryTrigger` 只跟着承诺走）；承诺表里的维在语料里不许有行——扫到一行就红，提醒把那条承诺删掉（报告这头照样报 covered，别处不会响）。
+- `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；`--new` 跑完断言临时目录里还是那三样（`domains` 和两个账本），多出一个文件就红；强制报错的 validator stub 只留 `docsGoldenCoverage`（八个维都报 covered，跟真报告同形）和 `validateDocsGoldenEntry`；回灌成功后直接从写下的语料现算一遍，intent 计数 1→2、`classes.howto` 是 2。REJECTS 表支持 `skip`：只有 store 校验器才报得出来的用例（answer 的两个标签）在老 node 上标 skip，不再整片变红。
 
 ## Unreleased — #661: 两条过期语料改期望：g0003 缩负向钉子、g0010 删 URL 钉子
 

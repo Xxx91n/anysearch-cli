@@ -312,8 +312,8 @@ assert(provTypes.has("external-community"), "at least one external-community ent
 // The invariants replace the hand-copied numbers: a count typed into a test is
 // just someone else's transcription. What has to hold is that the report answers
 // the eight promised dimensions, every class of a covered dimension has a row, a
-// deferred dimension has none, vertical rows carry no docs tags, and an answer
-// row names both a source tier and an attribution surface.
+// dimension with no row carries no classes, vertical rows carry no docs tags, and
+// an answer row names both a source tier and an attribution surface.
 const PROMISED_DIMENSIONS = [
   "adversarial",
   "attribution",
@@ -343,10 +343,21 @@ assert(
   JSON.stringify([...coverage.suite].sort()) === JSON.stringify(["cold", "docs"]),
   "the report names the suite it counted (docs + cold, not the entry domain)",
 );
+// A promise says the dimension is still waiting for its first row. Once the
+// corpus has one, the report reads covered and the backfill gate only refuses
+// deferred, so a promise left behind goes unnoticed by everything else; this is
+// the assertion that turns "forgot to drop it" red.
+for (const [dim, promise] of Object.entries(DOCS_GOLDEN_DEFERRED)) {
+  const report = coverage.dimensions.find((d) => d.dimension === dim);
+  assert(
+    report !== undefined && report.count === 0,
+    dim + " is promised in DOCS_GOLDEN_DEFERRED but the corpus has " + String(report?.count) + " row(s); drop the promise (entryTrigger: " + promise.entryTrigger + ")",
+  );
+}
 for (const d of coverage.dimensions) {
-  if (d.status === "deferred") {
-    assert(!!d.entryTrigger && !!d.owner, "deferred " + d.dimension + " names entryTrigger + owner");
-    assert(d.count === 0, "deferred " + d.dimension + " has no entries (got " + d.count + ")");
+  if (d.status !== "covered") {
+    assert(d.count === 0, d.status + " " + d.dimension + " has no entries (got " + d.count + ")");
+    if (d.status === "deferred") assert(!!d.entryTrigger && !!d.owner, "deferred " + d.dimension + " names entryTrigger + owner");
     continue;
   }
   for (const cls of DOCS_GOLDEN_DIMENSION_VALUES[d.dimension] ?? []) {
