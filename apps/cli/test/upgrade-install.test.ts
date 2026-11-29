@@ -87,7 +87,17 @@ async function main(): Promise<void> {
         JSON.stringify(byName("ans-mcp")));
       const removal = inspection.steps.find((step) => step.kind === "remove");
       check("1: 方案里给出要卸的两个旧包",
-        removal?.command === "npm rm -g @anysearch-cli/mcp @anysearch-cli/plugin", removal?.command);
+        removal?.command?.includes("@anysearch-cli/mcp") === true &&
+        removal?.command?.includes("@anysearch-cli/plugin") === true, removal?.command);
+      // #704 review：预览里这两条命令也钉同一个前缀。不写 --prefix 就落到 npm 的
+      // 默认全局根，用 --prefix 的人照抄会把删的和装的都做在别的目录。
+      check("1: 删除命令钉住同一个前缀",
+        removal?.command?.includes("--prefix ") === true &&
+        removal?.command?.includes(prefix) === true, removal?.command);
+      const installStep = inspection.steps.find((step) => step.kind === "install");
+      check("1: 安装命令钉住同一个前缀",
+        installStep?.command?.includes("--prefix ") === true &&
+        installStep?.command?.includes(prefix) === true, installStep?.command);
       check("1: 方案里提醒要重开终端和宿主",
         inspection.steps.some((step) => step.text.includes("重开终端和宿主")));
     }
@@ -212,8 +222,15 @@ async function main(): Promise<void> {
       const inspection = inspectInstall(prefix, "测试");
       check("5: 空前缀判成 absent", inspection.verdict === "absent", inspection.verdict);
       check("5: 给出安装命令但不自己装",
-        inspection.steps.length === 1 && inspection.steps[0]!.kind === "install" &&
-        inspection.steps[0]!.command === "npm i -g @anysearch-cli/cli@latest");
+      const step = inspection.steps[0]!;
+      check("5: 给出安装命令但不自己装，且钉住这个前缀",
+        inspection.steps.length === 1 && step.kind === "install" &&
+        step.command?.includes("npm i -g") === true &&
+        step.command?.includes("@anysearch-cli/cli@latest") === true &&
+        // 前缀本身带 @，所以这里断言的是 `--prefix ` 这个开关连着路径。
+        step.command?.includes("--prefix ") === true &&
+        step.command?.includes(prefix) === true,
+        step.command);
     }
 
     // ---- 6. 前缀从哪来：环境变量优先，问不出来就说问不出来 ----------------

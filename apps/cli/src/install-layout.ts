@@ -348,7 +348,7 @@ export function inspectInstall(prefix: string, prefixSource = "调用方指定")
     commands,
     removals,
     verdict,
-    steps: planSteps(verdict, packages, commands, removals),
+    steps: planSteps(verdict, packages, commands, removals, prefix),
     prefixSource,
   };
 }
@@ -446,12 +446,16 @@ function planSteps(
   packages: InstalledProductPackage[],
   commands: CommandOwnership[],
   removals: string[],
+  prefix: string,
 ): InstallStep[] {
   const steps: InstallStep[] = [];
+  // 这两条是给人照着敲的，所以也得钉住同一个前缀：不写 `--prefix` 就落到 npm 的
+  // 默认全局根，用 `--prefix D:\other` 的人照预览抄一遍，删的和装的都在别的目录。
+  const prefixArg = "--prefix " + shellArg(prefix);
   const installStep = (text: string): InstallStep => ({
     kind: "install",
     text,
-    command: "npm i -g " + PRODUCT_PACKAGE + "@latest",
+    command: "npm i -g " + prefixArg + " " + PRODUCT_PACKAGE + "@latest",
   });
   const conflicts = commands.filter((c) => c.state === "unknown" || c.state === "conflict");
 
@@ -476,7 +480,7 @@ function planSteps(
       kind: "remove",
       text: "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
         "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序",
-      command: "npm rm -g " + removals.join(" "),
+      command: "npm rm -g " + prefixArg + " " + removals.join(" "),
     });
   }
   // 三种情况都要再装一次产品，而且都要在预览里说清：只写"删"的话，用户照预览
