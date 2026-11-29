@@ -241,3 +241,28 @@ never turn the gate off to get a green.
 Registry manifest check (versions / dist-tags.latest / access / repository):
 
     npm view @anysearch-cli/cli@0.0.3 --json | jq '{version,license,repository}'
+
+## Dependency updates (dependabot)
+
+`.github/dependabot.yml` has both channels: `github-actions` and `npm` (root
+`directory: "/"`). The npm channel is weekly, groups minor/patch into one PR,
+keeps at most five PRs open, and has no auto-merge. Its `cooldown.default-days:
+3` sits one day above `minimumReleaseAge` (2 days), so a PR that arrives is
+already installable instead of stalling on the age gate. Majors open one at a
+time for a human to read.
+
+A dependabot lockfile PR is not trusted because it is a bot: it must pass
+`pnpm gate` like any other change. If a lockfile PR is broken, close the
+channel for that ecosystem and keep the age gate; do not merge a red lockfile
+to keep the bot quiet.
+
+`pnpm-workspace.yaml` also pins two supply-chain policies. `blockExoticSubdeps:
+true` is pnpm 11's default, written out so a future default change cannot
+silently let `file:`/`git+`/`tarball:` subdependencies in. `trustPolicy:
+no-downgrade` rejects a version that drops provenance/trusted-publisher
+evidence that an earlier version of the same package had. Two historical
+entries are excluded by exact version
+(`trustPolicyExclude`): `chokidar@4.0.3` and `undici-types@6.21.0`. Both are
+older releases with no attestation while a sibling release has one; replacing
+them is a dependency-upgrade ticket, not a policy change. New versions of
+either package are checked again.

@@ -1,7 +1,6 @@
 version: 2
 updates:
-  # Only manage GitHub Actions here — npm/pnpm dependencies follow the repo's
-  # own lockfile and minimumReleaseAge discipline.
+  # GitHub Actions: weekly, one grouped PR for minor/patch.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -15,3 +14,22 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # npm: weekly, grouped minor/patch, majors one at a time for a human to read.
+  # The 3-day cooldown sits one day above minimumReleaseAge (2 days), so a PR
+  # arriving here is installable without a fresh-resolution stall.
+  # No auto-merge: every lockfile PR goes through `pnpm gate` like any other.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    open-pull-requests-limit: 5

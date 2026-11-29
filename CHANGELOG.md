@@ -1,3 +1,21 @@
+## Unreleased — #722: 审计剩下五条低危：模型钉 commit、npm 进 lockfile、会话权限、领域名校验、依赖加固
+
+一句话说清：**嵌入模型下载钉到固定 commit；发布 job 用的 npm 从 lockfile 来；新建 `pi-sessions` 目录 0700、记录文件 0600；领域名在 store 里统一校验，env/config/`base` 再也拼不出 domains 外面的路径；pnpm 打开外来子依赖和信任降级策略，dependabot 开始管 npm。**
+
+### Changed
+
+- **嵌入模型钉 revision**（`packages/embedding/src/index.ts`）：`pipeline(...)` 传 `revision: EMBEDDING_MODEL_REVISION`（`761b726…`），不再跟 Hugging Face 的默认分支走；注释记下 `onnx/model_quantized.onnx` 在该 revision 的 sha256 供人工核对。缓存按 revision 分目录，升级后第一次会重新下载。
+- **发布 job 的 npm 从 lockfile 来**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/release.yml`）：`npm@11.6.1` 进 devDependencies（带 `integrity`），删掉 `npm i -g npm@11.6.1`，`npm view` / `npm publish` 改走 `pnpm exec npm`。
+- **本机边界**（`packages/kernel/src/pi-runtime.ts`、`packages/kernel/src/chat-attempt.ts`、`packages/store/src/credentials.ts`、`docs/limitations.md`）：新建会话目录 0700（租约先建目录也不抢占默认 umask），记录文件创建/打开后 best-effort chmod 0600；`systemRootDir` 只接受 `^[A-Za-z]:\\` 且不含 `..`，否则回退 `C:\\Windows`；密钥守卫的三种能挡、三种挡不住写进文档。
+- **领域名统一校验**（`packages/store/src/domain-name.ts` 等）：`assertDomainName` / `InvalidDomainNameError` 下沉到 store，`loadDomainByName`、`loadDomainByNameIn`、`domainTomlPath` 和父域 `base` 查找在拼路径前调用；`resolveDomainConstraint` 新增 `fault: "invalid"`（只认被点名的那个名字；坏 `base`——包括非字符串——仍算 broken 并带出元凶），CLI/MCP/plugin 说"名字不合法"，CLI 原有中文文案不变。
+- **依赖加固**（`pnpm-workspace.yaml`、`.github/dependabot.yml`）：显式 `blockExoticSubdeps: true`、`trustPolicy: no-downgrade`，历史包里 `chokidar@4.0.3` 和 `undici-types@6.21.0` 按版本记名排除并写明理由；dependabot 加 npm 通道（weekly、3 天 cooldown、minor/patch 分组、最多 5 个 PR、不自动合）。
+
+### Tests
+
+- `packages/store/test/credentials.test.ts`、`packages/store/test/domain-loader.test.ts`、`packages/store/test/url-policy.test.ts`：System32 根路径回退、非法名字在加载器和 `domainTomlPath` 前被挡、父域 `base` 带路径直接拒绝。
+- `packages/kernel/test/domain-constraint.test.ts`、`apps/cli/test/domain-constraint.test.ts`、`apps/mcp/test/server.test.ts`、`apps/plugin/test/project-scope.test.ts`：`fault: "invalid"` 与"名字不合法"文案在 CLI、MCP、plugin 三个入口都成立；坏 `base`（含非字符串）算 broken。
+- `packages/kernel/test/pi-session-resume.test.ts`、`packages/kernel/test/chat-attempt.test.ts`：新建会话目录 0700、记录文件 0600，旧文件 resume 时补到 0600；租约先建目录的路径也断言 0700（POSIX）。
+
 ## Unreleased — #711: Windows 上用户根、数据库与安装令牌真的只有本人能读
 
 一句话说清：**Windows 上 `chmod 0600` 只是写了个没人看的位；现在用户根（`~/.ans` 和还在的旧根）做一次可继承的 owner-only ACL（本人 + SYSTEM + Administrators），数据库和 SQLite 的 `-wal`/`-shm`/`-journal` 跟着继承，凭据继续 fail-closed，数据库和令牌 best-effort + 每进程只告警一次；`ans doctor` 的数据层读这次 pass 的结果，`--fix-permissions` 可重跑。**
