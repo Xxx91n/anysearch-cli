@@ -340,7 +340,6 @@ export async function runChat(argv: string[]): Promise<number> {
         // uses so an explicit continuation restores the full conversation.
         // A store-less run has no resumable handle, so it stays in memory.
         ...piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey, host.env, host.cwd),
-        env: host.env,
         ...(printOnly ? { sessionLock: { ...sessionWiring.sessionLock, waitMs: 0 } } : {}),
         requirePiSessionRecord: !!requestedSessionId,
         // #299: the runtime names the exact moment the provider is reached. The

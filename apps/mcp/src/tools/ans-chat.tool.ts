@@ -232,7 +232,7 @@ export function registerAnsChat(
       const configWarnings: string[] = [];
       let cfg: ResolvedLlmConfig;
       try {
-        cfg = resolveConfig({ warn: (m) => {
+        cfg = resolveConfig({ ...host, warn: (m) => {
           configWarnings.push(m);
           // The observation records only this warning's count. The resolver's
           // texts are already sanitized at the source (`tomlParseDetail`; the
@@ -656,7 +656,6 @@ export function registerAnsChat(
             // PI's own session record resumes the conversation; the same handle
             // keys both the record and the SQLite anchors (#258).
             ...sessionWiring,
-            env: host.env,
             requirePiSessionRecord: mustResume,
             // #299: record the attempt from the moment the provider is reached,
             // not from the first token. A request cancelled before its first

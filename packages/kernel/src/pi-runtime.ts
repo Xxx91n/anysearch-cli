@@ -795,7 +795,7 @@ export class PiAgentRuntime {
       : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
-    parseEnvOverrideSwitch(process.env[ENV_ALLOW_OVERRIDE]);
+    parseEnvOverrideSwitch((opts.env ?? process.env)[ENV_ALLOW_OVERRIDE]);
     this.opts = opts;
     // T2 #177: one scoped retriever for the whole runtime. `store && sessionId`
     // is the same gate MemoryPipeline uses — the handle is only trusted when the
