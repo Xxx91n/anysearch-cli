@@ -77,6 +77,16 @@ const noUsageBlock = costOf(
 assert(noUsageBlock.basis === "unknown", "missing usage with rates: unpriced, not $0.0000");
 assert(noUsageBlock.usd === null, "missing usage with rates: null");
 
+// Only some calls went unpriced but the store still billed the rest: that money is
+// real, so the gap must not throw it away.
+const partlyPriced = costOf(
+  usage({ calls: 3, costBasis: "mixed", costUsd: 0.004, missing: [MISSING_CONSOLIDATION_USAGE] }),
+  1,
+  2,
+);
+assert(partlyPriced.basis === "mixed", "mixed with a usage gap: the store's own price wins");
+assert(partlyPriced.usd === 0.004, "mixed with a usage gap: real money is kept");
+
 // --- the published usage block agrees with its own price ------------------
 const gap = usage({ missing: [MISSING_CONSOLIDATION_COST] });
 const pricedUsage = paidUsage(gap, { usd: 0.02, basis: "operator-rate" });
@@ -89,11 +99,18 @@ assert(unpricedUsage.costUsd === null, "unpriced usage: null, not the store's 0"
 assert(unpricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "unpriced usage: the gap label stays when it is true");
 
 const noUsage = paidUsage(
-  usage({ calls: 2, inputTokens: 0, outputTokens: 0, missing: [MISSING_CONSOLIDATION_USAGE] }),
-  { usd: 0, basis: "operator-rate" },
+  usage({
+    calls: 2,
+    inputTokens: 0,
+    outputTokens: 0,
+    missing: [MISSING_CONSOLIDATION_USAGE, MISSING_CONSOLIDATION_COST],
+  }),
+  { usd: null, basis: "unknown" },
 );
-assert(noUsage.missing.includes(MISSING_CONSOLIDATION_USAGE), "no usage block: never claims a price beside a missing usage gap");
-assert(noUsage.missing.includes(MISSING_CONSOLIDATION_COST), "no usage block: the price-unknown label is there too");
+assert(noUsage.costUsd === null, "no usage block: no price on the block");
+assert(noUsage.costBasis === "unknown", "no usage block: the basis says so");
+assert(noUsage.missing.includes(MISSING_CONSOLIDATION_USAGE), "no usage block: the usage gap stays");
+assert(noUsage.missing.includes(MISSING_CONSOLIDATION_COST), "no usage block: the price-unknown label stays");
 
 console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

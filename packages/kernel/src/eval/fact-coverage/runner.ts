@@ -235,13 +235,9 @@ export function costOf(
   usdIn: number | undefined,
   usdOut: number | undefined,
 ): FactCoverageCost {
-  // A run with no calls never ran, and a call that came back without a usage block
-  // reports zero tokens for work that did happen. Either way a rate would print
-  // "$0.0000" and call it priced, so neither is priced from a rate.
-  if (usage.calls === 0) return { usd: null, basis: "not-called" };
-  if (usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) return { usd: null, basis: "unknown" };
-  // Any price already attached to the run wins over an estimate: the provider's own
-  // bill, a mix of both, or the model's catalogue rate the store priced itself.
+  // A price the run already carries wins over both an estimate and a gap: the
+  // provider's own bill, a mix of both, or the catalogue rate the store priced
+  // itself. Reading it first keeps real money when only some calls went unpriced.
   if (
     usage.costBasis === "provider-reported" ||
     usage.costBasis === "mixed" ||
@@ -249,6 +245,11 @@ export function costOf(
   ) {
     return { usd: usage.costUsd, basis: usage.costBasis };
   }
+  // A run with no calls never ran, and a call that came back without a usage block
+  // reports zero tokens for work that did happen. Neither has a bill to rate, so
+  // neither is priced from one; "$0.0000, priced" would be a lie in both cases.
+  if (usage.calls === 0) return { usd: null, basis: "not-called" };
+  if (usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) return { usd: null, basis: "unknown" };
   if (usdIn !== undefined || usdOut !== undefined) {
     // Price the whole prompt, cache reads and writes included: they are prompt
     // tokens the provider counted. Cache reads are usually billed below fresh
@@ -266,16 +267,12 @@ export function costOf(
  * gap must not describe the same block: whichever is true, the other goes.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
-  const priced = cost.usd !== null && !usage.missing.includes(MISSING_CONSOLIDATION_USAGE);
+  const priced = cost.usd !== null;
   return {
     ...usage,
-    costUsd: cost.usd,
-    costBasis: cost.basis,
-    missing: priced
-      ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST)
-      : cost.usd === null
-        ? usage.missing
-        : [...new Set([...usage.missing, MISSING_CONSOLIDATION_COST])],
+    costUsd: priced ? cost.usd : null,
+    costBasis: priced ? cost.basis : "unknown",
+    missing: priced ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
   };
 }
 
@@ -562,7 +559,7 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
   const extraTokens = content.promptTokens - snippet.promptTokens;
   const outDelta = content.usage.outputTokens - snippet.usage.outputTokens;
   const tokenDelta = extraTokens + outDelta;
-  const extraUsd = usdComparable ? contentUsd - snippetUsd : null;
+  const extraUsd = usdComparable ? Math.round((contentUsd - snippetUsd) * 1e6) / 1e6 : null;
 
   return {
     schema: FACT_COVERAGE_SCHEMA,
