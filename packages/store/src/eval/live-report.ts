@@ -180,7 +180,7 @@ export function readVerticalDelta(file: string | null): ArtifactRead<VerticalRun
 // One truncation rule for every id list in the report: at most MAX_IDS, the
 // separator matches the sentence the list sits in (、 by default, ； for the
 // quarantine list), and a cut list says how many it left out.
-function idList(entries: DocsRunEntry[], options: { withReason?: boolean; separator?: string } = {}): string {
+function idList(entries: readonly { id: string; reason?: string }[], options: { withReason?: boolean; separator?: string } = {}): string {
   const { withReason = false, separator = "、" } = options;
   const shown = entries
     .slice(0, MAX_IDS)
@@ -303,8 +303,7 @@ export function renderLiveReport(input: LiveRunReportInput): string {
     );
   }
   if (excluded.length > 0) {
-    const rows = excluded.map((e) => ({ id: e.id, reason: e.reason }));
-    lines.push("", "- 隔离（quarantine，每周那趟跳过）：" + idList(rows, { withReason: true, separator: "；" }));
+    lines.push("", "- 隔离（quarantine，每周那趟跳过）：" + idList(excluded, { withReason: true, separator: "；" }));
   }
   // A dimension whose rows are all held by the ledger reads quarantined, not
   // local-only; say which, so the fourth column is not mistaken for "no lane".
