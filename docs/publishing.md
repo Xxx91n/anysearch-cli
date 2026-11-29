@@ -7,6 +7,12 @@
 OIDC handshake itself and emits sigstore provenance. **No `NPM_TOKEN` exists
 anywhere.**
 
+The npm CLI itself comes from the lockfile: the root `package.json` has
+`npm@11.6.1` as a devDependency, and the publish job runs it as
+`pnpm exec npm ...`. The registry-installed `npm i -g npm@...` step is gone, so
+the job that holds `id-token: write` runs an executable whose `integrity` hash
+comes from `pnpm-lock.yaml`, not whatever the registry serves at publish time.
+
 ### Maintainer setup (one time, fill it in exactly)
 
 Do this for each current publishable package (`@anysearch-cli/cli`,

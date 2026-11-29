@@ -221,8 +221,8 @@ jobs:
         with:
           detect-changes: false
 
-      - name: npm CLI >= 11.5.1 (required for trusted publishing)
-        run: npm i -g npm@11.6.1
+      - name: npm CLI comes from the lockfile (trusted publishing needs >= 11.5.1)
+        run: pnpm exec npm --version
 
       - name: build
         run: pnpm build
@@ -250,12 +250,12 @@ jobs:
           publish_one() {
             local tgz="$1" spec out
             spec="$(spec_of "$tgz")"
-            if npm view "$spec" version >/dev/null 2>&1; then
+            if pnpm exec npm view "$spec" version >/dev/null 2>&1; then
               echo "::notice::skip $spec — already published"
               return 0
             fi
             echo "==> npm publish $tgz ($spec)"
-            if ! out="$(npm publish "$tgz" --provenance --access public 2>&1)"; then
+            if ! out="$(pnpm exec npm publish "$tgz" --provenance --access public 2>&1)"; then
               if printf '%s' "$out" | grep -qiE 'cannot publish over|EPUBLISHCONFLICT|already published'; then
                 echo "::notice::skip $spec — registry reports already published"
                 return 0
