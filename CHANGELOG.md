@@ -9,6 +9,7 @@
 - **只留承诺**：`DOCS_GOLDEN_DEFERRED` 只写 `adversarial` 一条，触发条件是原文「docs 域真实流量里第一次出现注入尝试」，负责人从内部批次号 `B4` 换成 `@Xxx91n`；`recordedAt` 删掉，现算的结果没有「生成日期」。
 - **`crossCheckDocsGolden` 改名 `checkDocsGoldenAllowlist`**：只留「mustHit 的主机在 docs 域白名单里」这一半，不再接 manifest。
 - **回灌脚本**（`scripts/badcase-backfill.mjs`）：不读、不算、不写 coverage，日志里那句 "coverage recounted" 没了；`--new` 仍然拒 deferred 维度，判断从读文件改成读代码里的 `DOCS_GOLDEN_DEFERRED`。
+- **answer 的标签要求进了校验器**：`validateDocsGoldenEntry` 现在拒「answer 行没有 `source-tier` 或 `attribution`」，`scripts/golden-shape.mjs` 收同一条，字段级 parity 用例和回灌的两条拒绝用例跟着加；`abstain` 仍然可以两个都没有，垂直/墓碑条目不受影响。
 - **根文件表三处删行**：`ROOT_READERS`、`scripts/test/preflight-root-readers.mjs`、`scripts/test/preflight-plan.test.mjs`。
 
 ### Tests

@@ -129,7 +129,7 @@ export function goldenShapeProblems(doc) {
       // Same rule as the store validator: a docs answer row names a source tier
       // and an attribution surface; the vertical family states its expectations
       // in expected.vertical instead and is exempt.
-      const isVerticalRow = e.vertical !== undefined || (expected && typeof expected === "object" && expected.vertical !== undefined);
+      const isVerticalRow = e.vertical !== undefined || expected?.vertical !== undefined;
       if (!isVerticalRow && verdict === "answer") {
         const tags = Array.isArray(e.dimensions) ? e.dimensions : [];
         if (!tags.some((t) => typeof t === "string" && t.startsWith("source-tier:"))) problems.push("entry " + e.id + " answer row must carry a source-tier tag");

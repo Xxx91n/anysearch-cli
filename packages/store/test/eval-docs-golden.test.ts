@@ -371,7 +371,9 @@ for (const e of golden.entries) {
 }
 // A refusal names no source tier and no attribution surface because it
 // attributes nothing; an answer row that skipped either would be promising less
-// than the corpus means by "answer".
+// than the corpus means by "answer". The entry validator refuses the same pair,
+// so this loop is the second layer: it still catches a bad row if the validator
+// rule is ever dropped (the spec asks for the invariant here by name).
 for (const e of golden.entries) {
   if (!DOCS_GOLDEN_SUITE_MEMBERS.includes(e.domain as (typeof DOCS_GOLDEN_SUITE_MEMBERS)[number])) continue;
   if (e.tombstone !== undefined || e.expected.verdict !== "answer") continue;
