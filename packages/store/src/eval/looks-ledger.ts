@@ -6,11 +6,18 @@
 // - merge-gate / CI runs set ANS_EVAL_NO_LOOK=1 -> read-only, never spend a look;
 // - only a release-grade peek sets ANS_EVAL_LOOKS_WRITE=1 -> appends exactly one row.
 // Reading always happens, so the caller computes the next look number from committed state.
+// Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
+// block a pre-split checkout left behind, and writes one stderr line when it does.
 //
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { writeStderr } from "../stderr";
+import { canonicalize } from "@anysearch-cli/retriever";
+import { GOLDEN_FILE } from "./corpus-files";
+import { readGoldenFile } from "./golden-file";
 
 export const LOOKS_LEDGER_SCHEMA = "anysearch/eval-looks@2";
 export const LOOKS_LEDGER_LEGACY_SCHEMA = "anysearch/eval-looks@1";
@@ -36,9 +43,6 @@ export interface LooksLedger {
   schema: string;
   looks: LooksLedgerEntry[];
   compaction?: LooksLedgerCompaction;
-  // the docs-domain golden batch shares this file as a top-level
-  // collection. Writers must round-trip it — dropping it is silent data loss.
-  golden?: import("./docs-golden").DocsGoldenSet;
   // Tolerant Reader — unknown root fields ride on the object
   // verbatim so a read->modify->write cycle never strips fields the writer does
   // not model (the schema_version:1 sentinel was lost exactly this way).
@@ -47,6 +51,45 @@ export interface LooksLedger {
 
 export function emptyLooksLedger(): LooksLedger {
   return { schema: LOOKS_LEDGER_SCHEMA, looks: [] };
+}
+
+type CorpusCheck =
+  | { ok: true; rows: Map<string, unknown> }
+  | { ok: false; reason: string };
+
+// The corpus's rows by id when readGoldenFile accepts the file, else its reason.
+function checkCorpus(file: string): CorpusCheck {
+  try {
+    return { ok: true, rows: new Map(readGoldenFile(file).entries.map((e) => [e.id, e])) };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+// The row ids a ledger's `golden` block still claims. Anything the corpus beside
+// the ledger lacks would be lost when that block is dropped.
+function goldenBlockIds(value: unknown): string[] {
+  const entries = (value as { entries?: unknown } | undefined)?.entries;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry) => {
+    const id = (entry as { id?: unknown } | undefined)?.id;
+    return typeof id === "string" ? [id] : [];
+  });
+}
+
+// The rows a ledger's `golden` block and the corpus both claim but describe
+// differently — every field compared, so a changed tombstone or provenance
+// counts as a disagreement too.
+function goldenBlockDrift(value: unknown, rows: Map<string, unknown>): string[] {
+  const entries = (value as { entries?: unknown } | undefined)?.entries;
+  if (!Array.isArray(entries)) return [];
+  const drifted: string[] = [];
+  for (const entry of entries) {
+    const id = (entry as { id?: unknown } | undefined)?.id;
+    if (typeof id !== "string" || !rows.has(id)) continue;
+    if (canonicalize(entry) !== canonicalize(rows.get(id))) drifted.push(id);
+  }
+  return drifted;
 }
 
 function hashRows(rows: LooksLedgerEntry[]): string {
@@ -62,8 +105,32 @@ export function readLooksLedger(file: string): LooksLedger {
   } catch {
     return emptyLooksLedger();
   }
-  const j = parsed as Record<string, unknown>;
-  if (!j || typeof j !== "object" || !Array.isArray(j.looks)) return emptyLooksLedger();
+  const parsedRoot = parsed as Record<string, unknown>;
+  if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
+  // Transitional: no writer produces a `golden` block any more, so this only
+  // cleans a checkout made before the split — delete it once none can exist. The
+  // corpus wins: drop the block, naming the rows that disagree on stderr. The
+  // parsed object is copied, never mutated.
+  let j = parsedRoot;
+  if (parsedRoot.golden !== undefined) {
+    const corpus = join(dirname(file), GOLDEN_FILE);
+    const check = checkCorpus(corpus);
+    if (!check.ok) {
+      writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
+    } else {
+      const known = check.rows;
+      const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
+      if (lost.length > 0) {
+        writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
+      } else {
+        const drifted = goldenBlockDrift(parsedRoot.golden, known);
+        const { golden: _stale, ...rest } = parsedRoot;
+        j = rest;
+        writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
+          + (drifted.length > 0 ? "; rows that disagree: " + drifted.join(", ") : "") + "\n");
+      }
+    }
+  }
   const looks: LooksLedgerEntry[] = [];
   for (const raw of j.looks as Array<Record<string, unknown>>) {
     if (!raw || typeof raw.key !== "string" || typeof raw.at !== "string") continue;
@@ -85,7 +152,6 @@ export function readLooksLedger(file: string): LooksLedger {
     schema: typeof j.schema === "string" ? j.schema : LOOKS_LEDGER_LEGACY_SCHEMA,
     looks,
     ...(j.compaction && typeof j.compaction === "object" ? { compaction: j.compaction as LooksLedgerCompaction } : {}),
-    ...(j.golden && typeof j.golden === "object" ? { golden: j.golden as import("./docs-golden").DocsGoldenSet } : {}),
   } as LooksLedger;
 }
 
@@ -96,9 +162,9 @@ export function nextLook(ledger: LooksLedger, key: string): number {
 // Append one peek row; compact when the cap is exceeded, preserving the pre-compaction hash.
 export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: string): LooksLedger {
   const rows = [...ledger.looks, entry];
-  // +: the spread carries the golden batch AND every
-  // unknown root field through the write — rebuilding the object field-by-field
-  // is how the schema_version:1 sentinel got stripped.
+  // The spread carries every unknown root field through the write —
+  // rebuilding the object field-by-field is how the schema_version:1 sentinel
+  // got stripped.
   if (rows.length <= LOOKS_LEDGER_MAX_ROWS) {
     return { ...ledger, schema: LOOKS_LEDGER_SCHEMA, looks: rows };
   }

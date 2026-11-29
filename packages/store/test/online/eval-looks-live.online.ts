@@ -8,20 +8,17 @@
 // Skip policy: the bundled bin must exist and at least one provider key must be
 // set — a silent zero-provider run would fake a pass, so we skip loudly instead.
 //
-// additions:
-// - Quarantine classification consumes the ledger's single implementation
-// (readQuarantine + activeIds) — the previous inline copy ignored the
-// longterm flag (second-predicate drift).
-// - Evidence mode (ANS_EVAL_EVIDENCE=1): quarantined entries actually execute
-// (quarantined-but-runnable — a skipped case can never emit a gone-green
-// signal), each executed entry appends an EVIDENCE quadruple
-// (id / verdict / ISO timestamp / run ref) to ANS_EVAL_EVIDENCE_LOG
-// (default .scratch/eval-evidence.log), a run whose only failures are
-// quarantined exits 0, and an entry all-red in consecutive evidence runs
-// prints RETIRE_CANDIDATE for reviewDue().
-// -: mustHitPaths/mustNotHitPaths page-family layer — pathname
-// substring match, host-scoped to the entry's mustHitHosts when declared.
-// -: watch:true entries announce their post-promote observation mark.
+// Behavior notes:
+// - Quarantine classification uses the ledger's single implementation
+//   (readQuarantine + activeIds).
+// - Evidence mode (ANS_EVAL_EVIDENCE=1) executes quarantined entries instead of
+//   skipping them. Each executed entry appends id / verdict / ISO timestamp /
+//   run ref to ANS_EVAL_EVIDENCE_LOG (default .scratch/eval-evidence.log).
+//   A run whose only failures are quarantined exits 0. A quarantined entry that is
+//   red in two consecutive evidence runs prints RETIRE_CANDIDATE for reviewDue().
+// - mustHitPaths/mustNotHitPaths add a page-family check: pathname substring
+//   match, limited to the entry's mustHitHosts when declared.
+// - watch:true entries print their post-promote observation mark.
 //
 // NOTE for evidence runs: invoke this file directly
 // (`node --import tsx test/online/eval-looks-live.online.ts`) — under
@@ -33,6 +30,8 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
+import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
+import { readGoldenFile } from "../../src/eval/golden-file";
 
 let passed = 0, failed = 0, skipped = 0;
 function assert(cond: boolean, msg: string) {
@@ -42,7 +41,6 @@ function assert(cond: boolean, msg: string) {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const dist = join(root, "apps", "cli", "dist", "index.js");
-const looks = JSON.parse(readFileSync(join(root, "eval-looks.json"), "utf8"));
 
 const keyed = ["EXA_API_KEY", "TAVILY_API_KEY", "ANYSEARCH_API_KEY"].some((k) => !!process.env[k]);
 
@@ -52,8 +50,8 @@ const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", 
 
 function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domain: string; subDomain?: string; params?: Record<string, unknown> }): any {
   const args = [dist, "search", question, "--json"];
-  // draft: vertical entries ride the real --vertical-* flags —
-  // the live leg exercises the same config boundary a user types at.
+  // Vertical entries ride the real --vertical-* flags, so the live leg exercises
+  // the same config boundary a user types at.
   if (vertical) {
     args.push("--vertical-domain", vertical.domain);
     if (vertical.subDomain) args.push("--vertical-sub-domain", vertical.subDomain);
@@ -139,13 +137,16 @@ function main() {
     return;
   }
 
-  const scopes: Record<string, string> = looks.golden.scopes ?? {};
-  const entries: any[] = looks.golden.entries.filter((e: any) => scopes[e.id] === "live" || scopes[e.id] === "both");
+  // Read the corpus only after both SKIP branches: a broken or missing
+  // eval-golden.json must not turn a lane that should skip into a red run.
+  const golden = readGoldenFile(join(root, GOLDEN_FILE));
+  const scopes = golden.scopes;
+  const entries = golden.entries.filter((e) => isLiveScope(scopes[e.id]));
   assert(entries.length > 0, "live slice non-empty (got " + entries.length + ")");
   // Baseline asserts can never be quarantine-attributable.
   let nonQuarFailed = failed;
 
-  // +: active-quarantined entries are reported, not
+  // active-quarantined entries are reported, not
   // silently skipped — the quarantine mark is policy, the TTL clock lives in
   // eval-quarantine.json. Classification = the ledger's single implementation.
   const qPath = join(root, "packages", "store", "eval-quarantine.json");
@@ -162,7 +163,7 @@ function main() {
   // (packages/kernel/test/eval-looks-stub.test.ts).
   const coldDir = mkdtempSync(join(tmpdir(), "ans-looks-cold-"));
   writeFileSync(join(coldDir, "cold.toml"), [
-    'name = "cold"', 'description = "eval-looks live cold fixture (r61 narrow domain)"',
+    'name = "cold"', 'description = "eval-looks live cold fixture (narrow domain)"',
     '[settings]', 'language = "TypeScript"', 'depth = "docs"',
     '[skills]', 'active = ["search"]',
     '[sources]', 'enabled = ["anysearch"]', 'urlAllowlist = ["nonexistent.invalid"]',
@@ -223,7 +224,7 @@ function main() {
         for (const n of e.expected.mustNotHitPaths ?? [])
           assert(pathMiss(j.results, n, hosts), e.id + " mustNotHitPath " + n + " absent from results");
       }
-      // draft: expected.vertical assertion surface (live leg).
+      // expected.vertical assertion surface (live leg).
       // hit rides on the fused results' extra.vertical marker; control entries
       // pin the silent-fallback surface — see degraded handling below.
       const vexp = e.expected?.vertical;
@@ -242,7 +243,7 @@ function main() {
         }
         if (vexp.degraded === "general-fallback") {
           // The vertical arm produced no marked results; the general fanout
-          // still answers. Existence is the assertion (iii).
+          // still answers, and that the results exist is the whole assertion.
           assert(j.results.length >= 1, e.id + " general-fallback: results exist");
         }
       }

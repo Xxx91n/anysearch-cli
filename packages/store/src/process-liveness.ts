@@ -13,14 +13,18 @@
  * not route it through this module; scripts/probe-process.mjs and
  * scripts/preflight-test.mjs own that question.
  *
- * This module imports nothing, so the config write path can ask about a pid
- * without loading the database binding.
+ * Only leaf modules with no dependencies of their own may be imported here: the
+ * config write path and the hook bundle both load this file, so anything that
+ * pulls the package root (typebox) or the database binding in would ride along.
+ * `@anysearch-cli/retriever/num` is the one import for that reason.
  */
+import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
+
 export type PidLiveness = "alive" | "dead" | "unknown";
 
 export function probePid(pid: number): PidLiveness {
   // Only one positive pid can be answered; anything else is unknown, not a guess.
-  if (!Number.isInteger(pid) || pid <= 0) return "unknown";
+  if (!isPositiveWholeInt(pid)) return "unknown";
   try {
     process.kill(pid, 0);
     return "alive";

@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { canonicalize } from "@anysearch-cli/retriever";
 
 export const ATTRIBUTION_GOLD_LINE = "attribution-gold";
 export const ATTRIBUTION_GOLD_LABEL_SCHEMA = "anysearch/attribution-gold-label@1";
@@ -78,13 +79,6 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
-function jcs(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(jcs).join(",") + "]";
-  const record = value as Record<string, unknown>;
-  return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + jcs(record[key])).join(",") + "}";
-}
-
 // effective instance with the @2 default applied.
 export function sampleInstance(sample: AttributionGoldSample): "web" | "memory" {
   return sample.instance ?? "web";
@@ -111,15 +105,15 @@ function canonicalLabel(label: AttributionGoldLabel): Record<string, unknown> {
 }
 
 export function sampleFingerprint(samples: AttributionGoldSample[]): string {
-  return sha1(jcs([...samples].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalSample)));
+  return sha1(canonicalize([...samples].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalSample)));
 }
 
 export function labelsFingerprint(labels: AttributionGoldLabel[]): string {
-  return sha1(jcs([...labels].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalLabel)));
+  return sha1(canonicalize([...labels].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalLabel)));
 }
 
 export function attributionGoldDigest(labels: AttributionGoldLabel[]): string {
-  return "sha256:" + sha256(jcs([...labels].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalLabel)));
+  return "sha256:" + sha256(canonicalize([...labels].sort((a, b) => a.claimId.localeCompare(b.claimId)).map(canonicalLabel)));
 }
 
 // One JSONL parse shape for every record kind on the line: trim -> JSON.parse

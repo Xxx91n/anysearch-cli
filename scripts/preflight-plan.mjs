@@ -211,10 +211,10 @@ export function codeOwnership(files, packages) {
  * Root files with known readers: for each, the workspace packages a change to
  * the file can break, because a test of theirs reads it.
  *
- * Design: the table is hand-written and deliberately short (#489) — a root file
- * that is not here belongs to no package, so the push gate skips it and CI's
- * check-build lane runs everything for it, which beats guessing a reader from a
- * directory name. `ext` narrows a row to the files a loader reads
+ * The table is hand-written and deliberately short: a root file that is not here
+ * belongs to no package, so the push gate skips it and CI's check-build lane runs
+ * everything for it, which beats guessing a reader from a directory name. `ext`
+ * narrows a row to the files a loader reads
  * (`domains/*.toml`), so a file dropped beside them is unowned too. Readers do
  * not bring their dependents: an app that depends on store never opens the file
  * through store's tests, so a dependent that does read it is named in its own
@@ -239,8 +239,9 @@ export const ROOT_READERS = [
   },
   { path: "AGENTS.md", readers: ["@anysearch-cli/store"] },
   { path: "eval-badcases.json", readers: ["@anysearch-cli/kernel", "@anysearch-cli/store"] },
+  { path: "eval-golden.json", readers: ["@anysearch-cli/kernel", "@anysearch-cli/store"] },
   { path: "eval-looks.coverage.json", readers: ["@anysearch-cli/store"] },
-  { path: "eval-looks.json", readers: ["@anysearch-cli/kernel", "@anysearch-cli/store"] },
+  { path: "eval-looks.json", readers: ["@anysearch-cli/store"] },
 ];
 
 /** The readers the table names for a root file, or null when it names none. */

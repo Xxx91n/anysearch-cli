@@ -3,6 +3,7 @@
 // --calibrate only (50-run hard floor; CI never rewrites). The one-round --write-baseline alias was removed.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { ansDurableDbPath } from "../ans-paths.js";
 import { fileURLToPath } from "node:url";
 import { GOLDEN_CASES, assertInjectSuite, OFFLINE_EXCLUDED_GROUPS } from "./golden-cases";
@@ -193,7 +194,9 @@ async function main(): Promise<number> {
     // 50-run hard floor. Any run with passRate < 1 aborts calibration (exit 2):
     // a flaky-case floor is a quarantine signal, not a baseline. Idempotent; safe to re-run.
     const nArg = args[calibrateIdx + 1];
-    const runs = nArg && /^\d+$/.test(nArg) ? Number(nArg) : 50;
+    // A plain decimal or the default: Number() alone would turn a 25-digit
+    // argument into 1e24 and loop on it.
+    const runs = (nArg ? parseDecimalInt(nArg) : undefined) ?? 50;
     console.log(`[eval:calibrate] running ${runs} seeded runs...`);
     let worstSupFails = 0;
     let worstFp = 0;
@@ -239,12 +242,10 @@ async function main(): Promise<number> {
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
     // calibration flips the fingerprint pair, so the pre-registered OF look ledger
     // resets. The ledger is the git-committed repo-root file; commit the reset with the baseline.
-    // the reset must not destroy the docs-domain golden batch that
-    // shares this file — read-then-write preserves the golden collection.
     const priorLooks = readLooksLedger(LOOKS_LEDGER_PATH);
     // the reset drops `looks` and the now-orphaned `compaction`
-    // only — every other root field (golden, schema_version, future unknowns)
-    // rides through the spread instead of being rebuilt away.
+    // only — every other root field (schema_version, future unknowns) rides
+    // through the spread instead of being rebuilt away.
     const { looks: _droppedRows, compaction: _droppedCompaction, ...preserved } = priorLooks;
     writeLooksLedger(LOOKS_LEDGER_PATH, { ...preserved, ...emptyLooksLedger() });
     console.log(`[eval:calibrate] baseline written: fingerprint=${next.fingerprint} allowance sup<=${next.allowance.supersessionFails} qfp<=${next.allowance.quarantineFp} relationGain sigmaDU=${next.relationGain!.sigmaDU} lockedN=${next.relationGain!.lockedN} (rawN=${next.relationGain!.rawN}, pilot n=${pilotDeltas.length})`);
@@ -260,7 +261,7 @@ async function main(): Promise<number> {
   let baseline: EvalBaseline | null = null;
   if (existsSync(baselinePath)) baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as EvalBaseline;
 
-  // +: per-fingerprint OF look ledger — the git-committed repo-root
+  // per-fingerprint OF look ledger — the git-committed repo-root
   // eval-looks.json. Reading always happens so the next look number comes from committed state;
   // the append happens AFTER evaluateGate (below) so each row can carry its verdict.
   const looksPath = LOOKS_LEDGER_PATH;

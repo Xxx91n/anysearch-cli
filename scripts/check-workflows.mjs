@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// - workflow YAML gate, promoted from .scratch/check-workflows.mjs (backlog B-2).
+// - workflow YAML gate for .github/workflows and the local actions they use.
 //
-// Round-57: a workflow file that does not parse makes GitHub Actions report a run with zero
-// jobs ("likely failed because of a workflow file issue"), invisible in a normal green/red read.
-// The old checker lived in .scratch/ (never shipped) and FAILED OPEN when no YAML parser was
-// present. This version is fail-closed by construction:
+// A workflow file that does not parse makes GitHub Actions report a run with zero jobs
+// ("likely failed because of a workflow file issue"), invisible in a normal green/red read.
+// Structural checks always run and need no dependency; the full parse runs only when a
+// YAML parser resolves. A parser that resolves but does not load is a failure, never a skip.
 // - auto-discovers .github/workflows/*.yml|*.yaml, .github/actions/**/action.yml|*.yaml,
 // and any local directory action referenced by workflows or actions;
 // - ALWAYS runs dependency-free structural checks (tabs, top-level key syntax, duplicates,
@@ -236,19 +236,37 @@ export function structuralCheck(text) {
   return { problems, topKeys };
 }
 
-export function resolveYaml(rootDir = ROOT) {
-  try {
-    return createRequire(path.join(rootDir, "package.json"))("yaml");
-  } catch { /* not a direct dep */ }
+// Resolve one dependency from the workspace: a direct dep first, else the pnpm
+// store's per-package dir, since a parser can arrive as a transitive dep.
+// resolve() and require() are separate on purpose: a package that resolves but
+// does not load is broken, and only a resolve miss means "not installed".
+// Loading a broken package throws MODULE_NOT_FOUND too, which would read as
+// "run pnpm install" and send the reader the wrong way.
+export function resolveInstalled(rootDir, name) {
+  const dirs = [rootDir];
   const store = path.join(rootDir, "node_modules", ".pnpm");
   if (fs.existsSync(store)) {
-    for (const d of fs.readdirSync(store).filter((x) => /^yaml@/.test(x))) {
-      try {
-        return createRequire(path.join(store, d, "package.json"))("yaml");
-      } catch { /* keep looking */ }
+    // pnpm spells a scoped dir with "+" where the name has "/".
+    const prefix = new RegExp("^" + name.replace("/", "+").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "@");
+    dirs.push(...fs.readdirSync(store).filter((x) => prefix.test(x)).map((d) => path.join(store, d)));
+  }
+  for (const dir of dirs) {
+    const req = createRequire(path.join(dir, "package.json"));
+    try {
+      req.resolve(name);
+    } catch (err) {
+      if (err?.code !== "MODULE_NOT_FOUND") throw err;
+      // Installed but broken: throw instead of reading it as "not installed".
+      if (fs.existsSync(path.join(dir, "node_modules", ...name.split("/")))) throw err;
+      continue;
     }
+    return req(name);
   }
   return null;
+}
+
+export function resolveYaml(rootDir = ROOT) {
+  return resolveInstalled(rootDir, "yaml");
 }
 
 function main() {
@@ -257,7 +275,14 @@ function main() {
     process.stderr.write("check-workflows: no .github/workflows/*.yml|*.yaml found - refusing to pass vacuously\n");
     process.exit(1);
   }
-  const YAML = resolveYaml();
+  let YAML;
+  try {
+    YAML = resolveYaml();
+  } catch (err) {
+    // One line instead of a stack trace under "gate failed".
+    process.stderr.write("check-workflows: yaml resolves but does not load: " + String(err?.message ?? err) + "\n");
+    process.exit(1);
+  }
   const actions = discoverAllLocalActions(ROOT, YAML);
   const targets = [
     ...files.map((f) => ({ label: f, full: path.join(WF_DIR, f), requiredKeys: ["name", "on", "jobs"] })),

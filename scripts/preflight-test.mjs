@@ -49,11 +49,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveYaml } from "./check-workflows.mjs";
+import { resolveInstalled, resolveYaml } from "./check-workflows.mjs";
 import { flushStreams } from "./preflight-flush.mjs";
 import { localFiles, pushedFiles, PUSH_UNKNOWN } from "./preflight-change.mjs";
 import { commandArgs } from "./preflight-command.mjs";
 import { gitEnv } from "./preflight-git.mjs";
+import { nodeTooOldToStripTypes } from "./preflight-node.mjs";
 import { reportRunOutput } from "./preflight-output.mjs";
 import { CLOSE_CAP_MS, DUMP_FLUSH_MS } from "./preflight-timings.mjs";
 import { broken, planPreflight, strictPushGate } from "./preflight-plan.mjs";
@@ -72,8 +73,9 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // failed, instead of parsed out of a reporter.
 //
 // Design: a full run covers the shared judgments too — the gate is the only
-// mechanical stop before a push, so a broken change policy or workflow checker
-// should not wait for CI to notice. Incremental pushes skip all of it.
+// mechanical stop before a push, so a broken change policy, workflow checker or
+// backfill fixture check should not wait for CI to notice. Incremental pushes
+// skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.
@@ -84,6 +86,7 @@ function gateGroups() {
     { name: "push gate", files: ["scripts/test/preflight-*.test.mjs"] },
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
+    { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },
   ];
 }
 
@@ -225,15 +228,45 @@ for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
 // that drives the script with a fake pnpm; PREFLIGHT_GATE_TESTS replaces the
 // group list so that test does not re-enter the whole suite.
 if (selfTest) {
-  // Design: the shared judgment that needs a YAML parser is asked for here, by
-  // resolving the parser the same way check-workflows does — an uninstalled or
-  // half-installed tree would otherwise report a broken judgment. Name the
-  // command instead. PREFLIGHT_GATE_TESTS means a test supplied its own files.
-  if (!process.env.PREFLIGHT_GATE_TESTS && !resolveYaml(root)) {
-    removeTestHome(testHome);
-    writeStderr("[preflight] blocked: no YAML parser under node_modules — run `pnpm install --ignore-scripts` first; the shared judgments and the suite both need the workspace dependencies");
-    // Design: no parser means no answer, so this is exit 2, not 1.
-    process.exit(2);
+  // Design: the shared judgments need two parsers. The backfill group runs
+  // scripts/badcase-backfill.mjs, which imports smol-toml at the top, so that
+  // parser is asked for here too — an uninstalled or half-installed tree would
+  // otherwise report a broken judgment. Name the command instead.
+  // PREFLIGHT_GATE_TESTS means a test supplied its own files.
+  if (!process.env.PREFLIGHT_GATE_TESTS) {
+    const parserChecks = [
+      ["YAML parser", () => resolveYaml(root)],
+      ["TOML parser (smol-toml)", () => resolveInstalled(root, "smol-toml")],
+    ];
+    const missing = [];
+    for (const [label, resolve] of parserChecks) {
+      try {
+        if (!resolve()) missing.push(label);
+      } catch (err) {
+        // A parser that resolves but does not load leaves the gate unable to
+        // read its own answer, so it takes the same exit 2 as a missing one.
+        removeTestHome(testHome);
+        writeStderr("[preflight] blocked: " + label + " is installed but does not load — " + String(err?.message ?? err));
+        process.exit(2);
+      }
+    }
+    if (missing.length > 0) {
+      removeTestHome(testHome);
+      writeStderr("[preflight] blocked: no " + missing.join(" and no ") + " under node_modules — run `pnpm install --ignore-scripts` first; the shared judgments and the suite both need the workspace dependencies");
+      // Design: no parser means no answer, so this is exit 2, not 1.
+      process.exit(2);
+    }
+    // The backfill group's writing cases import a .ts validator, which node only
+    // strips types for by default from 22.18 on the 22 line and 23.6 on the 23
+    // line; versions without it would skip those cases and the gate would report
+    // green over the part that matters most. PREFLIGHT_NODE_VERSION exists so the
+    // gate's own tests can drive this branch on a supported node.
+    const nodeVersion = process.env.PREFLIGHT_NODE_VERSION || process.versions.node;
+    if (nodeTooOldToStripTypes(nodeVersion)) {
+      removeTestHome(testHome);
+      writeStderr("[preflight] blocked: node " + nodeVersion + " cannot import the .ts validator the backfill checks need — run node >= 22.18 on the 22 line (>= 23.6 on the 23 line); those cases would skip and the gate would still report green");
+      process.exit(2);
+    }
   }
   let result;
   try {

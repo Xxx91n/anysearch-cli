@@ -8,6 +8,8 @@ import {
   classifyLocalUsesRef,
   discoverAllLocalActions,
   findLocalActionRefs,
+  resolveInstalled,
+  resolveYaml,
   structuralCheck,
 } from "../check-workflows.mjs";
 
@@ -160,5 +162,31 @@ test("discoverAllLocalActions and checkLocalActionRefs cover nested cycles and A
     );
     assert.equal(astProblems.length, 1);
     assert.match(astProblems[0], /\.\/missing-flow/);
+  });
+});
+
+// Design: a parser that resolves but cannot load its entry is broken, and only a
+// resolve miss means "not installed" — the two must not collapse into one answer.
+test("resolveInstalled loads a parser from the pnpm store layout", () => {
+  withTempRepo((root) => {
+    const dir = "node_modules/.pnpm/yaml@1.2.3/node_modules/yaml";
+    writeFile(root, dir + "/package.json", JSON.stringify({ name: "yaml", version: "1.2.3", main: "index.js" }));
+    writeFile(root, dir + "/index.js", "module.exports = { parsed: true };\n");
+    assert.equal(resolveInstalled(root, "yaml").parsed, true);
+    assert.equal(resolveYaml(root).parsed, true);
+  });
+});
+
+test("resolveInstalled throws when the package directory exists but its entry does not resolve", () => {
+  withTempRepo((root) => {
+    writeFile(root, "node_modules/yaml/package.json", JSON.stringify({ name: "yaml", version: "0.0.0", main: "missing.js" }));
+    assert.throws(() => resolveInstalled(root, "yaml"), (err) => err.code === "MODULE_NOT_FOUND");
+  });
+});
+
+test("resolveInstalled returns null when the package is not installed at all", () => {
+  withTempRepo((root) => {
+    assert.equal(resolveInstalled(root, "yaml"), null);
+    assert.equal(resolveYaml(root), null);
   });
 });

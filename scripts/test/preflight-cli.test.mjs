@@ -17,6 +17,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { flushStreams } from "../preflight-flush.mjs";
 import { gitIn } from "../preflight-git.mjs";
+import { nodeTooOldToStripTypes } from "../preflight-node.mjs";
 import { outputLabel, reportRunOutput } from "../preflight-output.mjs";
 import { CLOSE_CAP_MS, DUMP_FLUSH_MS, FLUSH_MS } from "../preflight-timings.mjs";
 import { RETRY_LIMIT, writeStderr } from "../preflight-stderr.mjs";
@@ -52,7 +53,7 @@ const FAILING_GATE_TEST = PASSING_GATE_TEST.replace("assert.equal(1, 1);", "asse
 
 // The group names the gate must print. One copy, so a wording change lands in
 // one place instead of leaving two assertions to drift apart.
-const GATE_GROUP_NAMES = "push gate, plus the shared judgments (CI change policy, workflow checks)";
+const GATE_GROUP_NAMES = "push gate, plus the shared judgments (CI change policy, workflow checks, backfill checks)";
 
 test("a red run exits non-zero and names the failed task", () => {
   withFakePnpm({ code: 1, lines: [" Tasks:    1 successful, 1 failed", "\u001b[31mFailed:\u001b[0m @anysearch-cli/kernel#test"] }, (bin) => {
@@ -480,9 +481,9 @@ test("a full run runs the gate's own tests first", () => {
   });
 });
 
-// The two shared judgments are the ones the gate and CI both read: a broken
-// change policy or workflow checker used to pass every local push and show up
-// only in the CI run the gate exists to spare.
+// The shared judgments are the ones the gate and CI both read: a broken
+// change policy, workflow checker or backfill fixture check used to pass every
+// local push and show up only in the CI run the gate exists to spare.
 test("a full run also runs the shared judgments and reports how many tests ran", async () => {
   const files = gateTestFiles();
   await withWorkspace({ pnpm: passingPnpm, files }, ({ root, bin }) => {
@@ -491,9 +492,9 @@ test("a full run also runs the shared judgments and reports how many tests ran",
     assert.ok(result.stdout.includes(`running the gate's own tests: ${GATE_GROUP_NAMES}`), result.stdout);
     // The files line names the shared judgment, whatever else it lists.
     assert.match(result.stdout, /\[preflight\] gate self-test files: .*scripts\/test\/ci-changes\.test\.mjs/);
-    // Four stand-in tests across three groups, so the group count cannot stand
+    // Five stand-in tests across four groups, so the group count cannot stand
     // in for the total and still pass.
-    assert.ok(result.stdout.includes("gate self-test green: 4 tests in 3 groups"), result.stdout);
+    assert.ok(result.stdout.includes("gate self-test green: 5 tests in 4 groups"), result.stdout);
     // The suite still runs after the self-test.
     assert.match(result.stdout, /pnpm ran/);
   });
@@ -532,17 +533,78 @@ test("a red push gate names its own group", async () => {
   });
 });
 
-// Design: the guard asks for a parser, not for a node_modules directory — a tree
+// Design: the guard asks for parsers, not for a node_modules directory — a tree
 // with the directory but no parser cannot answer either, and calling that a
-// broken judgment sends the operator to the wrong place.
+// broken judgment sends the operator to the wrong place. Both parsers the shared
+// judgments need are named, so the message says which one is missing.
 test("a full run without a resolvable parser says which command to run", async () => {
   await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
     rmSync(join(root, "node_modules", ".pnpm"), { recursive: true, force: true });
     const result = runCliIn(root, bin, ["--full"], { selfTest: true });
     assert.equal(result.status, 2);
-    assert.match(result.stderr, /no YAML parser under node_modules — run `pnpm install --ignore-scripts` first/);
+    assert.match(result.stderr, /no YAML parser and no TOML parser \(smol-toml\) under node_modules — run `pnpm install --ignore-scripts` first/);
     assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
     assert.equal(result.stdout.includes("pnpm ran"), false);
+  });
+});
+
+// The real half-installed tree installs one parser and not the other, so the
+// single-missing branch is the one that has to name the right parser.
+test("a run missing only the TOML parser names that one", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    rmSync(join(root, "node_modules", ".pnpm", "smol-toml@0.0.0"), { recursive: true, force: true });
+    const result = runCliIn(root, bin, ["--full"], { selfTest: true });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /no TOML parser \(smol-toml\) under node_modules — run `pnpm install --ignore-scripts` first/);
+    assert.equal(result.stderr.includes("YAML"), false, result.stderr);
+    assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
+  });
+});
+
+// A parser that resolves but throws when loaded is broken, not missing: the gate
+// must say so and name the parser instead of sending the operator to pnpm install.
+test("a parser that resolves but does not load says so", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    write(join(root, "node_modules", ".pnpm", "yaml@0.0.0", "node_modules", "yaml", "index.js"), 'throw new Error("boom");\n');
+    const result = runCliIn(root, bin, ["--full"], { selfTest: true });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /YAML parser is installed but does not load — boom/);
+    assert.equal(result.stderr.includes("run `pnpm install --ignore-scripts` first"), false, result.stderr);
+    assert.equal(result.stdout.includes("pnpm ran"), false);
+  });
+});
+
+// The version gate decides whether a full run is blocked or proceeds, and its
+// real branch only fires on an old node. Pin the threshold here: type stripping
+// is on by default from 22.18 on the 22 line and 23.6 on the 23 line, so 22.17
+// and 23.0-23.5 block while 22.18 and 23.6 do not.
+test("the node version gate blocks versions without default type stripping", () => {
+  assert.equal(nodeTooOldToStripTypes("21.9.0"), true);
+  assert.equal(nodeTooOldToStripTypes("22.17.0"), true);
+  assert.equal(nodeTooOldToStripTypes("22.18.0"), false);
+  assert.equal(nodeTooOldToStripTypes("23.0.0"), true);
+  assert.equal(nodeTooOldToStripTypes("23.5.9"), true);
+  assert.equal(nodeTooOldToStripTypes("23.6.0"), false);
+  assert.equal(nodeTooOldToStripTypes("24.0.0"), false);
+  // A bare major parses to a minor of 0, so it is judged by the 22.0 rule
+  // rather than slipping through as NaN.
+  assert.equal(nodeTooOldToStripTypes("22"), true);
+});
+
+// The predicate alone would not prove the gate consults it: on a supported node
+// the real branch never fires. PREFLIGHT_NODE_VERSION drives it, so an old
+// version must block before the suite runs and name the backfill group.
+test("an old node blocks the full run and names the backfill checks", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    const result = runCliIn(root, bin, ["--full"], {
+      selfTest: true,
+      overrides: { PREFLIGHT_NODE_VERSION: "22.17.0" },
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /blocked: node 22\.17\.0 cannot import the \.ts validator the backfill checks need/);
+    assert.match(result.stderr, /run node >= 22\.18 on the 22 line \(>= 23\.6 on the 23 line\)/);
+    assert.equal(result.stdout.includes("pnpm ran"), false);
+    assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
   });
 });
 
@@ -994,6 +1056,9 @@ function gateEnv(bin, overrides) {
   // every incremental case here into a full run; the case that wants it passes
   // it through overrides.
   delete env.ANS_PUSH_GATE;
+  // A developer who exported a version override would steer the node gate in
+  // every case here; the case that wants it passes it through overrides.
+  delete env.PREFLIGHT_NODE_VERSION;
   if (overrides) Object.assign(env, overrides);
   return env;
 }
@@ -1042,6 +1107,7 @@ function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPa
     "preflight-git.mjs",
     "preflight-plan.mjs",
     "preflight-command.mjs",
+    "preflight-node.mjs",
     "preflight-output.mjs",
     "preflight-stderr.mjs",
     "preflight-timings.mjs",
@@ -1049,11 +1115,15 @@ function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPa
     copyFileSync(join(scripts, name), join(root, "scripts", name));
   }
   for (const [name, content] of Object.entries(files ?? {})) write(join(root, name), content);
-  // The gate refuses a full run without the YAML parser a shared judgment
-  // resolves, so the fixture ships one in the layout pnpm uses.
+  // The gate refuses a full run without the parsers its shared judgments
+  // resolve, so the fixture ships both in the layout pnpm uses.
   const yaml = join(root, "node_modules", ".pnpm", "yaml@0.0.0", "node_modules", "yaml");
   write(join(yaml, "package.json"), JSON.stringify({ name: "yaml", version: "0.0.0", main: "index.js" }));
   write(join(yaml, "index.js"), "module.exports = {};\n");
+  // The backfill group's script imports smol-toml, so the guard asks for it too.
+  const toml = join(root, "node_modules", ".pnpm", "smol-toml@0.0.0", "node_modules", "smol-toml");
+  write(join(toml, "package.json"), JSON.stringify({ name: "smol-toml", version: "0.0.0", main: "index.js" }));
+  write(join(toml, "index.js"), "module.exports = { parse: () => ({}) };\n");
   if (workspace) write(join(root, "pnpm-workspace.yaml"), 'packages:\n  - "apps/*"\n');
   write(join(root, "apps", "dsh-plugin", "package.json"), JSON.stringify({ name: "@anysearch-cli/dsh-plugin" }));
   for (const [dir, manifest] of Object.entries(extraPackages ?? {})) {
@@ -1226,6 +1296,7 @@ function gateTestFiles(overrides = {}) {
     "scripts/test/preflight-plan.test.mjs": TWO_TEST_GATE_TEST,
     "scripts/test/ci-changes.test.mjs": PASSING_GATE_TEST,
     "scripts/test/check-workflows.test.mjs": PASSING_GATE_TEST,
+    "scripts/test/badcase-backfill.test.mjs": PASSING_GATE_TEST,
     ...overrides,
   };
 }

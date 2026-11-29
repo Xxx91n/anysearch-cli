@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { SqliteSessionStore } from "../src/session-store";
+import { signedRowIdRef } from "../src/summary-sources";
 
 const TASK = "Find out when Acme support is reachable. Keep the answer short.";
 const OLD = "Acme support runs weekdays 9:00-17:00.";
@@ -136,4 +137,35 @@ test("a stale recovery cannot insert a summary or clear a newer evidence claim",
       { evidence_key: second.evidenceKey, outcome: "attempted" },
     ]);
   } finally { f.store.close(); f.db.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+// Both arms of the old payload read a row id through signedRowIdRef: results
+// name one material, internal hits name a material or a knowledge row by sign.
+// The id arrives as a number or as the digits a JSON producer left.
+test("a recall payload's row id is read the same way in both arms", async () => {
+  const f = await fixture();
+  try {
+    const cases: Array<[unknown, unknown[]]> = [
+      [{ results: [{ archiveRowId: String(f.sourceId) }] }, [{ kind: "material", id: f.sourceId }]],
+      [{ results: [{ archiveRowId: "-7" }] }, []],
+      [{ internal: [{ rowid: "-7" }] }, [{ kind: "knowledge", id: 7 }]],
+      [{ internal: [{ rowid: 0 }] }, []],
+      [{ internal: [{ rowid: "0x10" }] }, []],
+      [{ internal: [{ rowid: " 9 " }] }, []],
+    ];
+    for (const [payload, want] of cases) {
+      f.db.prepare("UPDATE messages SET content = ? WHERE session_id = ? AND role = 'tool'")
+        .run(JSON.stringify(payload), f.sessionId);
+      const state = f.store.prepareLegacySummary(f.sessionId, f.anchorId)!;
+      assert.deepEqual(state.sources, want, JSON.stringify(payload));
+    }
+  } finally { f.store.close(); f.db.close(); rmSync(f.root, { recursive: true, force: true }); }
+});
+
+test("a row id written as a string is read only as decimal digits", () => {
+  assert.deepEqual(signedRowIdRef("9"), { kind: "material", id: 9 });
+  assert.deepEqual(signedRowIdRef("-7"), { kind: "knowledge", id: 7 });
+  for (const bad of ["0x10", " 9 ", "1e3", "9.0", "9007199254740993", "", "0", "NaN", true, null, undefined]) {
+    assert.equal(signedRowIdRef(bad), undefined, JSON.stringify(bad) + " is no row id");
+  }
 });

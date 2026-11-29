@@ -28,6 +28,7 @@ import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
 import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity-contract.mjs";
+import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
 import { LANES } from "./ci-changes.mjs";
@@ -143,6 +144,17 @@ function failUnverifiable(msg) {
   flushReportEntries("unverifiable");
   report("fail", msg);
   process.exit(2);
+}
+
+// A YAML parser that resolves but does not load is "cannot verify" (exit 2), not
+// a red gate: resolveYaml throws for a broken package, and the throw would land
+// in the top-level catch and read as exit 1.
+function requireYaml() {
+  try {
+    return resolveYaml(ROOT);
+  } catch (err) {
+    failUnverifiable("YAML parser resolves but does not load — " + String(err?.message ?? err));
+  }
 }
 
 // (supersedes 's raw spawn): layered verification object.
@@ -502,10 +514,10 @@ function stepStaticAssertions() {
   }
 
   // 1n.: domain filter + abstain marker must exist
-  // as source-level contracts, and the eval-looks golden ledger must carry
-  // the three anchors this block asserts (c1 must-abstain / c2 paired must-
-  // hit / c4 cold-domain zero-result); c3 stub-provider degradation lives in
-  // packages/store/test/eval-docs-golden.test.ts.
+  // as source-level contracts, and the golden corpus (eval-golden.json) must
+  // carry the three anchors this block asserts (c1 must-abstain / c2 paired
+  // must-hit / c4 cold-domain zero-result); c3 stub-provider degradation lives
+  // in packages/store/test/eval-docs-golden.test.ts.
   {
     const contractSrc = fs.readFileSync(path.join(ROOT, "packages/retriever/src/contract.ts"), "utf8");
     for (const tok of ["includeDomains", "domainFilterSupported", "domain_filter_empty"])
@@ -518,8 +530,29 @@ function stepStaticAssertions() {
       if (!cliSrc.includes(tok)) fail("CLI abstain surface missing" + tok);
     const mcpSrc = fs.readFileSync(path.join(ROOT, "apps/mcp/src/tools/search-web.tool.ts"), "utf8");
     if (!mcpSrc.includes("abstain")) fail("MCP search_web missing abstain structuredContent");
-    const evalLooks = JSON.parse(fs.readFileSync(path.join(ROOT, "eval-looks.json"), "utf8"));
-    const ge = evalLooks.golden?.entries ?? [];
+    let evalGoldenText;
+    try {
+      evalGoldenText = fs.readFileSync(path.join(ROOT, GOLDEN_FILE), "utf8");
+    } catch (err) {
+      fail(GOLDEN_FILE + ": cannot read: " + (err.code ?? err.message));
+    }
+    let evalGolden;
+    try {
+      evalGolden = JSON.parse(evalGoldenText);
+    } catch (err) {
+      fail(GOLDEN_FILE + ": invalid JSON: " + err.message);
+    }
+    // Shape checks live in scripts/golden-shape.mjs, shared with the backfill.
+    // fail() exits, so report every problem in one call instead of stopping at
+    // the first one.
+    const shapeProblems = goldenShapeProblems(evalGolden);
+    if (shapeProblems.length > 0) fail(GOLDEN_FILE + " " + shapeProblems.join("; "));
+    // Vocabulary mirroring is pinned by value in
+    // packages/store/test/eval-golden-vocab-parity.test.ts, which runs in step 3;
+    // --quick skips that step, so a quick gate does not check it.
+    // Anchor lookup covers every entry, not only the live slice: the c1 abstain
+    // anchor lives in the stub lane.
+    const ge = evalGolden.entries;
     if (!ge.some((e) => e.domain === "docs" && e.expected?.verdict === "abstain"))
       fail("c1: no docs-domain abstain golden entry");
     if (!ge.some((e) => e.domain === "docs" && e.expected?.verdict === "answer" && (e.expected?.mustHitHosts?.length ?? 0) > 0))
@@ -539,7 +572,7 @@ function stepStaticAssertions() {
     // (d) every migrated case keeps its migration provenance block
     // (promote physically deletes ledger entries — the golden entry is
     // the only durable carrier).
-    const liveIds = new Set(Object.entries(evalLooks.golden?.scopes ?? {}).filter(([, sc]) => sc === "live" || sc === "both").map(([id]) => id));
+    const liveIds = new Set(Object.entries(evalGolden.scopes).filter(([, sc]) => isLiveScope(sc)).map(([id]) => id));
     const liveEntries = ge.filter((e) => liveIds.has(e.id));
     const exactHolders = liveEntries.filter((e) => (e.expected?.mustHitUrls?.length ?? 0) > 0);
     if (exactHolders.length < 2)
@@ -624,7 +657,7 @@ function stepStaticAssertions() {
     // (CodeRabbit #73 review round 2). Parser unavailable -> fail closed,
     // never pass on unverified text matches.
     const ciSrc = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-    const YAML = resolveYaml(ROOT);
+    const YAML = requireYaml();
     if (!YAML) failUnverifiable("ci.yml test-online lane unverifiable: no YAML parser resolvable (root dep nor .pnpm store)");
     let ciDoc = null;
     try { ciDoc = YAML.parse(ciSrc); } catch (e) { fail("ci.yml does not parse: " + String(e.message).split("\n")[0]); }
@@ -802,7 +835,7 @@ function stepStaticAssertions() {
     // would be a permanent bypass that outlives its reason, so it is refused here.
     {
       // Design: scan workflows plus all local composite actions from check-workflows.mjs so both gates guard the same set.
-      const YAML = resolveYaml(ROOT);
+      const YAML = requireYaml();
       if (!YAML) failUnverifiable("E6: cannot verify release.yml dep-age-override contract: no YAML parser resolvable");
       const ciYamlFiles = [];
       const wfDir = path.join(ROOT, ".github/workflows");
@@ -932,10 +965,16 @@ function stepDocClaims() {
   // Strip line and block comments before matching, so prose can never satisfy a guard.
   const code = eng.replace(/^\s*\/\/[^\n]*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
   if (!/const DEFAULT_REQUEST_TIMEOUT_MS = 4000;/.test(code)) fail("engine request deadline drifted from 4000ms - update docs/limitations.md and this assertion");
+  if (!/const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;/.test(code)) fail("engine timeout ceiling drifted from 2^31-1 - setTimeout clamps anything above it to an immediate fire");
   if (!/Promise\.race\([\s\S]{0,200}?\bdeadline\b[\s\S]{0,80}?\bcallerAborted\b/.test(code)) fail("engine fanout race no longer waits on the deadline and the caller abort");
   if (!/const abortAllUnsettled = \([\s\S]{0,120}=>\s*\{[\s\S]{0,120}for \([^)]*<\s*controllers\.length\s*;[^)]*i\+\+[^)]*\)[\s\S]{0,200}abortArm\([^)]*reason/.test(code)) fail("engine.ts helper must abort every unsettled arm and pass the reason");
   if (!/setTimeout\(\(\) => \{[\s\S]{0,80}abortAllUnsettled\([\s\S]{0,40}?\)[\s\S]{0,40}deadlineResolve\(\)[\s\S]{0,40}\}, this\.requestTimeoutMs\)/.test(code)) fail("engine deadline no longer aborts unsettled arms with this.requestTimeoutMs");
-  if (!/this\.requestTimeoutMs = opts\?\.requestTimeoutMs \?\? DEFAULT_REQUEST_TIMEOUT_MS;/.test(code)) fail("engine request deadline no longer defaults from DEFAULT_REQUEST_TIMEOUT_MS");
+  // The value has to come from the opts read, so an assignment that defaults the
+  // constant onto itself does not read as "still wired".
+  if (!/const ([A-Za-z_$][\w$]*) = opts\?\.requestTimeoutMs;[\s\S]{0,600}?this\.requestTimeoutMs = \1 \?\? DEFAULT_REQUEST_TIMEOUT_MS;/.test(code)) fail("engine request deadline no longer takes opts.requestTimeoutMs and defaults it from DEFAULT_REQUEST_TIMEOUT_MS");
+  // One identifier, three places: the undefined check, the predicate and the
+  // bound all name the same variable, so a half-renamed check cannot pass.
+  if (!/if \(([A-Za-z_$][\w$]*) !== undefined[\s\S]{0,120}!isPositiveWholeInt\(\1\)[\s\S]{0,60}\1 > MAX_REQUEST_TIMEOUT_MS[\s\S]{0,200}throw new RangeError\(/.test(code)) fail("engine requestTimeoutMs range check (whole positive + upper bound) is gone");
   if ((code.match(/abortedArms\.has\(i\)\)\s*return;/g) ?? []).length < 2) fail("engine.ts lost the cancelled-vs-failed guard in one of its settle handlers");
   const limits = fs.readFileSync(path.join(ROOT, "docs", "limitations.md"), "utf8");
   if (!/request-level deadline \(4s counted\s+from the moment the request fans out\)/.test(limits)) fail("docs/limitations.md no longer states the 4s deadline and its start point");

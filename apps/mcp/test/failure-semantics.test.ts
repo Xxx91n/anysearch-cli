@@ -363,6 +363,46 @@ async function main() {
       assert(res?.structuredContent === undefined, "search_web all providers failed: no structuredContent");
     }
 
+    // ---- 4b. search_web: an absent arm list fails the call and names the field ----
+    {
+      const h = captureHandlers(makeEngine(async () => {
+        const env = partialEnvelope();
+        delete (env.metadata as any).providersFailed;
+        return env;
+      }));
+      const res = await h.search_web({ query: "x" });
+      assert(res?.isError === true, "search_web missing arm list: isError true");
+      const text = String(res?.content?.[0]?.text);
+      assert(
+        text.includes("retriever envelope metadata missing providersFailed"),
+        "search_web missing arm list: names the absent field",
+      );
+      assert(text.includes("(search_web)"), "search_web missing arm list: names the caller");
+      assert(res?.structuredContent === undefined, "search_web missing arm list: no structuredContent");
+    }
+
+    // ---- 4c. search_web: a list present but unusable is malformed, not absent ----
+    {
+      const h = captureHandlers(makeEngine(async () => {
+        const env = partialEnvelope();
+        (env.metadata as any).providersFailed = [1];
+        return env;
+      }));
+      const res = await h.search_web({ query: "x" });
+      assert(res?.isError === true, "search_web malformed arm list: isError true");
+      const text = String(res?.content?.[0]?.text);
+      assert(
+        text.includes("retriever envelope metadata malformed: providersFailed"),
+        "search_web malformed arm list: names the field",
+      );
+      assert(
+        text.includes("must be a string[] of provider ids"),
+        "search_web malformed arm list: states the shape it wants",
+      );
+      assert(text.includes("(search_web)"), "search_web malformed arm list: names the caller");
+      assert(res?.structuredContent === undefined, "search_web malformed arm list: no structuredContent");
+    }
+
     // ---- 5. research_web: all-arm outage across rounds is an error ----
     {
       const h = captureHandlers(makeEngine(async () => allFailedEnvelope(["exa", "tavily"])));
@@ -371,6 +411,50 @@ async function main() {
       const text = String(res?.content?.[0]?.text);
       assert(text.includes("providersFailed: exa, tavily"), "research_web all providers failed: names providersFailed");
       assert(res?.structuredContent === undefined, "research_web all providers failed: no structuredContent");
+    }
+
+    // ---- 5b. research_web: one round's arm lists unreadable keeps the results ----
+    {
+      let call = 0;
+      const h = captureHandlers(makeEngine(async () => {
+        call++;
+        const env = partialEnvelope();
+        if (call === 2) {
+          // A host that forgot the field on its second round: the round's own
+          // results are real, only its arm accounting is unreadable.
+          env.results = [{ url: "https://example.com/b", title: "B", snippet: "s", source: "exa" } as any];
+          delete (env.metadata as any).providersFailed;
+        }
+        return env;
+      }));
+      const res = await h.research_web({ question: "x", depth: "standard" });
+      assert(res?.isError !== true, "research_web unreadable round: stays a success");
+      const doc = JSON.parse(String(res?.content?.[0]?.text));
+      assert(doc.totalResults === 2, "research_web unreadable round: keeps both rounds' results");
+      assert(doc.armStateUnknown?.round === 2, "research_web unreadable round: names the round");
+      assert(
+        String(doc.armStateUnknown?.message).includes("missing providersFailed"),
+        "research_web unreadable round: keeps the reason",
+      );
+      const sc = res?.structuredContent;
+      assert(sc?.armStateUnknown?.round === 2, "research_web unreadable round: structuredContent names it too");
+      assert(call === 2, "research_web unreadable round: stops spending after the broken round");
+    }
+
+    // ---- 5c. research_web: nothing merged and the arm state unreadable fails closed ----
+    {
+      const h = captureHandlers(makeEngine(async () => {
+        const env = partialEnvelope();
+        env.results = [];
+        delete (env.metadata as any).providersFailed;
+        return env;
+      }));
+      const res = await h.research_web({ question: "x", depth: "brief" });
+      assert(res?.isError === true, "research_web unreadable round without results: isError true");
+      const text = String(res?.content?.[0]?.text);
+      assert(text.includes("missing providersFailed"), "research_web unreadable round without results: names the reason");
+      assert(text.includes("failing closed"), "research_web unreadable round without results: says it failed closed");
+      assert(res?.structuredContent === undefined, "research_web unreadable round without results: no structuredContent");
     }
 
     // ---- 6. Partial failure with results stays a success + metadata ----

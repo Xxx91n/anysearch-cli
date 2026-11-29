@@ -53,10 +53,10 @@ import { rewriteQuery, classifyQdf } from "./query-rewrite";
 // place this file renders a summary block goes through `renderSummaryBlock`, which
 // applies the cap itself.
 import {
-  isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS,
+  isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS, signedRowIdRef,
   type LegacySummaryState, type CompactionConfig,
 } from "@anysearch-cli/store"; // no inline regex copies
-import { assertJudgmentInput, combineLabels, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
+import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { LlmRewriteFn } from "./query-rewrite";
 
 export interface TaggedGapResult {
@@ -178,7 +178,7 @@ export function readSummarySourcesForWrite(
   const inheritIds = [
     ...(req.previousAnchorIds ?? []),
     ...(req.previousAnchorId !== undefined ? [req.previousAnchorId] : []),
-  ].filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0);
+  ].filter(isPositiveWholeInt);
   if (!hasResolve && !hasReads && !(hasInherit && inheritIds.length > 0)) {
     return { ok: true, sources: [] };
   }
@@ -200,10 +200,10 @@ export function readSummarySourcesForWrite(
     for (const r of req.gapReads ?? []) {
       if (!r) continue;
       const rowId = (r as { rowId?: unknown }).rowId;
-      const hasRowId = typeof rowId === "number" && Number.isInteger(rowId) && rowId > 0;
+      const hasRowId = isPositiveWholeInt(rowId);
       const url = typeof r.url === "string" ? r.url : "";
       if (!hasRowId && url.length === 0) continue;
-      reads.push({ url, rowId: hasRowId ? (rowId as number) : null });
+      reads.push({ url, rowId: hasRowId ? rowId : null });
     }
     if (hasReads && reads.length > 0) {
       sources.push(...((s.resolveSummarySourcesFromReads!(reads) ?? []) as typeof sources));
@@ -257,11 +257,8 @@ export function collectRecallSourceRefs(
     const internal = parsed?.internal;
     if (!Array.isArray(internal)) continue;
     for (const hit of internal) {
-      const rowid = Number(hit?.rowid);
-      if (!Number.isInteger(rowid) || rowid === 0) continue;
-      const ref = rowid > 0
-        ? { kind: "material" as const, id: rowid }
-        : { kind: "knowledge" as const, id: Math.abs(rowid) };
+      const ref = signedRowIdRef(hit?.rowid);
+      if (!ref) continue;
       const key = ref.kind + ":" + ref.id;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -392,7 +389,7 @@ export function summaryAnchorsToInherit(
 ): number[] {
   const ids: number[] = [];
   const add = (id: unknown): void => {
-    if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) return;
+    if (!isPositiveWholeInt(id)) return;
     if (!ids.includes(id)) ids.push(id);
   };
   add(previousSummaryAnchorId);
@@ -437,7 +434,7 @@ export function distillGap(messages: any[], fromIdx: number): TaggedGap {
           : "retrieved",
         traceId,
       });
-      const rowId = Number(item?.archiveRowId);
+      const archiveRef = signedRowIdRef(item?.archiveRowId);
       results.push({
         url: typeof item?.url === "string" ? item.url : "",
         title: typeof item?.title === "string" ? item.title : "",
@@ -447,7 +444,7 @@ export function distillGap(messages: any[], fromIdx: number): TaggedGap {
         // #263: carried through when the search path recorded it. Absent on an
         // older transcript or a store without the seam — the URL bridge then
         // applies, which is why this stays optional rather than defaulted.
-        ...(Number.isInteger(rowId) && rowId > 0 ? { archiveRowId: rowId } : {}),
+        ...(archiveRef?.kind === "material" ? { archiveRowId: archiveRef.id } : {}),
       });
       label = combineLabels(label, itemLabel);
     }
@@ -1753,14 +1750,9 @@ export class MemoryPipeline {
                   if (!include) break;
                   parts.push(include);
                   used += sep + include.length;
-                  // The hit id encoding already carries the kind: a positive
-                  // rowid is an archived material, a negative one a knowledge
-                  // row (see SessionStore's semantic arm).
-                  const rowid = Number(h?.rowid);
-                  if (!Number.isInteger(rowid) || rowid === 0) continue;
-                  const ref = rowid > 0
-                    ? { kind: "material" as const, id: rowid }
-                    : { kind: "knowledge" as const, id: Math.abs(rowid) };
+                  // The hit id encoding carries the kind; signedRowIdRef owns it.
+                  const ref = signedRowIdRef(h?.rowid);
+                  if (!ref) continue;
                   const key = ref.kind + ":" + ref.id;
                   if (seen.has(key)) continue;
                   seen.add(key);

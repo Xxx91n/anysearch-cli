@@ -1,12 +1,12 @@
 // Best-effort removal of work files a killed run left next to a file it was
-// publishing.
-//
-// Design: no database binding — node:fs/node:path plus the dependency-free pid
-// check, kept out of migration-backup.ts so config writes never load
-// better-sqlite3.
+// publishing. It only touches leaves — node:fs/node:path, process-liveness'
+// pidIsAlive and the retriever's `./num` — and no database binding.
+// It sits outside migration-backup.ts so a config write never loads
+// better-sqlite3 (config-llm-write.test.ts pins that).
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { pidIsAlive } from "./process-liveness.js";
 
 /** How old a work file must be before it cannot belong to a live run. */
@@ -62,8 +62,10 @@ export function sweepStaleWorkFiles(
 export function workFileOwnerIsLive(suffix: string): (name: string) => boolean {
   return (name) => {
     if (!name.endsWith(suffix)) return false;
-    const pid = Number(name.slice(0, -suffix.length).split(".").pop());
-    return Number.isInteger(pid) && pid > 0 && pid !== process.pid && pidIsAlive(pid);
+    // "1e3" and "0x10" are Number()-readable but are not pids, and reading them
+    // as 1000 / 16 can land on a live process and keep the file forever.
+    const pid = parseDecimalInt(name.slice(0, -suffix.length).split(".").pop() ?? "");
+    return pid !== undefined && pid > 0 && pid !== process.pid && pidIsAlive(pid);
   };
 }
 

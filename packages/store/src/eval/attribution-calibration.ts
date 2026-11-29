@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { canonicalize } from "@anysearch-cli/retriever";
 
 export const ATTRIBUTION_CALIBRATION_BUNDLE_SCHEMA = "anysearch/attribution-calibration-bundle@1";
 export const ATTRIBUTION_CALIBRATION_DIR = "calibrations";
@@ -30,15 +31,8 @@ export const AttributionCalibrationBundleSchema = Type.Object(
 
 export type AttributionCalibrationBundle = Static<typeof AttributionCalibrationBundleSchema>;
 
-function jcs(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(jcs).join(",") + "]";
-  const record = value as Record<string, unknown>;
-  return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + jcs(record[key])).join(",") + "}";
-}
-
 export function calibrationBundleDigest(bundle: AttributionCalibrationBundle): string {
-  return createHash("sha256").update(jcs(bundle)).digest("hex");
+  return createHash("sha256").update(canonicalize(bundle)).digest("hex");
 }
 
 function atomicWriteJson(file: string, value: unknown): void {

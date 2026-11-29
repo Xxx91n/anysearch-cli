@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { unwrapRetrieved } from "@anysearch-cli/retriever";
 import { collectTaskRecords, planSummaryRebuild, readStoredMessageText } from "./summary-rebuild.js";
-import { parseSummarySourceRefs, type SummarySourceRef } from "./summary-sources.js";
+import { parseSummarySourceRefs, signedRowIdRef, type SummarySourceRef } from "./summary-sources.js";
 
 export interface LegacySummaryState {
   anchorId: number;
@@ -65,16 +65,15 @@ function transcriptSources(db: Database.Database, sessionId: string, createdAt: 
     }
     if (Array.isArray(payload?.results)) {
       for (const item of payload.results) {
-        const id: unknown = item?.archiveRowId;
-        if (typeof id === "number" && Number.isInteger(id) && id > 0) sources.push({ kind: "material", id });
+        const ref = signedRowIdRef(item?.archiveRowId);
+        if (ref?.kind === "material") sources.push(ref);
         else reasons.push("tool record " + record.id + " does not name the exact material version it read");
       }
     } else if (Array.isArray(payload?.internal)) {
       for (const hit of payload.internal) {
-        const id: unknown = hit?.rowid;
-        if (typeof id === "number" && Number.isInteger(id) && id !== 0) {
-          sources.push({ kind: id > 0 ? "material" : "knowledge", id: Math.abs(id) });
-        } else reasons.push("tool record " + record.id + " has a recall hit without an exact source id");
+        const ref = signedRowIdRef(hit?.rowid);
+        if (ref) sources.push(ref);
+        else reasons.push("tool record " + record.id + " has a recall hit without an exact source id");
       }
     } else {
       reasons.push("tool record " + record.id + " has no supported source record");
