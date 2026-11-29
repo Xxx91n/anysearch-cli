@@ -231,6 +231,14 @@ export function promptTokensOf(usage: ConsolidationUsage): number {
   return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
+/**
+ * Six decimals, applied to every basis: the arms, their usage blocks and the delta
+ * carry one figure, and a store's float accumulation carries the same tail.
+ */
+function round6(x: number): number {
+  return Math.round(x * 1e6) / 1e6;
+}
+
 /** Tokens plus a dollar figure that never pretends to know a price it was not given. */
 export function costOf(
   usage: ConsolidationUsage,
@@ -242,23 +250,20 @@ export function costOf(
   // money when only some calls went unpriced. An estimate does not qualify — for a
   // run with calls that reported nothing it would understate the bill.
   if (usage.costBasis === "provider-reported" || usage.costBasis === "mixed") {
-    return { usd: usage.costUsd, basis: usage.costBasis };
+    return { usd: round6(usage.costUsd), basis: usage.costBasis };
   }
   // A run with no calls never ran, and a call that came back without a usage block
   // reports zero tokens for work that did happen. Neither has a bill to rate, so
   // neither is priced from one; "$0.0000, priced" would be a lie in both cases.
   if (usage.calls === 0) return { usd: null, basis: "not-called" };
   if (usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) return { usd: null, basis: "unknown" };
-  if (usage.costBasis === "price-estimate") return { usd: usage.costUsd, basis: usage.costBasis };
+  if (usage.costBasis === "price-estimate") return { usd: round6(usage.costUsd), basis: usage.costBasis };
   if (usdIn !== undefined || usdOut !== undefined) {
     // Price the whole prompt, cache reads and writes included: they are prompt
     // tokens the provider counted. Cache reads are usually billed below fresh
     // input, so one --usd-in for all of them is an upper bound, never a made-up
     // saving. A missing rate is not a zero: the figure is then partial and says so.
-    const raw = (promptTokensOf(usage) * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
-    // Six decimals on the way out: the arms, their usage blocks and the delta all
-    // carry this same figure, so rounding one of them only would leave two prices.
-    const usd = Math.round(raw * 1e6) / 1e6;
+    const usd = round6((promptTokensOf(usage) * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000);
     const partial = usdIn === undefined || usdOut === undefined;
     return { usd, basis: partial ? "operator-rate-partial" : "operator-rate" };
   }
@@ -272,10 +277,11 @@ export function costOf(
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
   const priced = cost.usd !== null;
-  // `mixed` is the one basis whose figure can be short: the store mixes a reported
-  // bill with an estimate, and a call that reported usage without a price leaves the
-  // gap this label names. So the label stays, and the note says the money is short.
-  const complete = priced && cost.basis !== "mixed";
+  // A store price can be short — a reported bill plus an estimate, or an estimate
+  // that never covered a call which came back without one — and `missing` already
+  // names that gap. So the label is the test, not the basis: it stays while the
+  // money is short, and the note says so.
+  const complete = priced && !usage.missing.includes(MISSING_CONSOLIDATION_COST);
   return {
     ...usage,
     costUsd: priced ? cost.usd : null,
@@ -600,17 +606,17 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
  * cannot ship without a note, and `mixed` splits by which half is short.
  */
 export function costNoteOf(cost: FactCoverageCost, missing: readonly string[]): string {
-  if (cost.basis !== "mixed") return COST_NOTES[cost.basis];
+  if (cost.usd === null) return COST_NOTES[cost.basis];
   if (missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
   if (missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
-  return "（供应商报的和按价目表估的混在一起）";
+  return COST_NOTES[cost.basis];
 }
 
 const COST_NOTES: Record<CostBasis, string> = {
   "provider-reported": "",
   "operator-rate": "（按你给的单价估）",
   "operator-rate-partial": "（只给了输入或输出一边的价，另一边按 0 算，偏少）",
-  "mixed": "",
+  "mixed": "（供应商报的和按价目表估的混在一起）",
   "price-estimate": "（按模型价目表估）",
   "unknown": "",
   "not-called": "",

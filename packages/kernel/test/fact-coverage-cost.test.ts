@@ -104,7 +104,12 @@ const gap = usage({ missing: [MISSING_CONSOLIDATION_COST] });
 const pricedUsage = paidUsage(gap, { usd: 0.02, basis: "operator-rate" });
 assert(pricedUsage.costUsd === 0.02, "paid usage: the price is on the block");
 assert(pricedUsage.costBasis === "operator-rate", "paid usage: the basis is the report's, not the store's");
-assert(!pricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "paid usage: no 'price unknown' left beside a price");
+assert(
+  pricedUsage.missing.includes(MISSING_CONSOLIDATION_COST),
+  "the label means the money is short, so a price does not delete it",
+);
+const wholeUsage = paidUsage(usage({}), { usd: 0.02, basis: "operator-rate" });
+assert(!wholeUsage.missing.includes(MISSING_CONSOLIDATION_COST), "a whole price leaves no gap label");
 
 const unpricedUsage = paidUsage(gap, { usd: null, basis: "unknown" });
 assert(unpricedUsage.costUsd === null, "unpriced usage: null, not the store's 0");
@@ -157,6 +162,24 @@ assert(
   "mixed with nothing missing: the mix is all there is to say",
 );
 assert(costNoteOf({ usd: 0.03, basis: "operator-rate" }, []).includes("单价"), "operator rate keeps its note");
+
+// --- 9. a store price carries the same six decimals as the rate path ---
+const storeFloat = costOf(
+  usage({ costBasis: "provider-reported", costUsd: 0.024410099999999997 }),
+  undefined,
+  undefined,
+);
+assert(storeFloat.usd === 0.02441, "provider-reported: rounded at the same exit as the rate path");
+const storeEstimate = costOf(usage({ costBasis: "price-estimate", costUsd: 0.0020000000000000005 }), undefined, undefined);
+assert(storeEstimate.usd === 0.002, "price-estimate: rounded too");
+
+// --- 10. an estimate that never covered one call is short, and the label survives ---
+const shortEstimate = usage({ calls: 3, costBasis: "price-estimate", costUsd: 0.002, missing: [MISSING_CONSOLIDATION_COST] });
+const shortEstimateCost = costOf(shortEstimate, 1, 2);
+assert(shortEstimateCost.basis === "price-estimate", "estimate keeps its basis while the money is short");
+const shortEstimatePaid = paidUsage(shortEstimate, shortEstimateCost);
+assert(shortEstimatePaid.missing.includes(MISSING_CONSOLIDATION_COST), "the price-unknown label stays beside a short estimate");
+assert(costNoteOf(shortEstimateCost, shortEstimate.missing).includes("没报价"), "the note says a call never priced");
 
 console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);
