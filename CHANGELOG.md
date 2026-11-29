@@ -7,7 +7,7 @@
 - **每搜索重解析 + 内容指纹换代**（`packages/kernel/src/composition.ts`）：`createEngine` 保留凭据 seam、启动环境、启用 id 和两张构造表；`ensureFreshCredentials()` 先解析，按每臂 key 哈希、source、anysearch endpoint、文件故障 kind/errno 和失败状态算指纹。没变直接复用；变了才重建 3 个搜索 provider + 3 个读页 provider，并一起换 `credentialSources` / `providerBuildErrors`。`fetchProviders` 原地 splice，已缓存的 `ans_chat` 会话继续拿同一个数组。并发刷新 single-flight，只建一次；日志只在换代时打，key 值和原始构造错误不出现。
 - **引擎只换 provider，不换 engine**（`packages/kernel/src/engine.ts`）：新增不在 `RetrieverPort` 上的 `replaceProviders()`；`search()` 最前面调刷新钩子，并把这一跑要用的整代快照交给 fanout，在途请求继续用旧代。`FusedEnvelope.metadata` 新增 `credentialSources` / `providerBuildErrors`，`search_web` / `research_web` 报的是这一跑那一代（`research_web` 报最后一轮），不再搜索完去读可能已经被别的请求换掉的全局字段。
 - **失败语义**（同文件）：解析抛错同一次刷新重试一次，还失败就走 env-only 兜底并记 `status: "failed"`，不保留旧文件 key；文件坏了用解析器的故障结果建新代，修好后下一次搜索自动恢复；新 key 构造失败的那臂在新代里缺席，旧臂不保留；上游拒绝按现有 `permanent-auth` 报错，不在同请求里重试。env key 仍是启动快照，改了要重启。
-- **HostEnv 入参**（`packages/kernel/src/host-env.ts`，#710）：`createEngine` 的 `env` 选项换成必填 `host: HostEnv`（`env` / `cwd` / `home` 的冻结快照）；刷新只用 `host.env`，CLI/MCP 在边界各捕一次。`CompositionResult` 带上 `host`。
+- **HostEnv 入参**（`packages/kernel/src/host-env.ts`，#710）：`createEngine` 的 `env` 选项换成必填 `host: HostEnv`（`env` / `cwd` / `home` 的冻结快照）。刷新、默认 domains 链、领域 TOML 路径、URL 策略和 attribution 根都读这份快照，装配里不再额外读 `process.env` / `process.cwd()`；CLI/MCP 在边界各捕一次，`CompositionResult` 带上 `host`。env 里的 allowlist / domains / attribution 变量因此也是启动快照，改了要重启；凭据文件仍是每次搜索前重读。
 - **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「a running MCP server rereads the file on its next search」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。
 
 ### Tests

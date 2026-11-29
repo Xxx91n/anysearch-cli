@@ -64,7 +64,7 @@ export function createDefaultEngine(): CompositionResult {
   // Shared CLI/MCP chain: a source checkout reads the committed repo-root
   // TOMLs; an installed ans-mcp uses the copy shipped inside its own package.
   const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
-  const domainsDirs = hostDomainsDirs(self, host.env);
+  const domainsDirs = hostDomainsDirs(self, host.env, host.cwd);
   // #301: the same user credential file the CLI reads, so a GUI host that
   // starts this server without a shell env still authenticates its search arms.
   // #654: MCP tools use the shared 8s program budget.

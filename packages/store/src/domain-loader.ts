@@ -163,10 +163,13 @@ export function loadDomainByNameIn(
 // directly), then the CWD convention dir. Callers with package-shipped or
 // repo-root fallback dirs append them after this list (see hostDomainsDirs) —
 // the env → cwd head order is the single shared contract.
-export function defaultDomainsDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+export function defaultDomainsDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
-  dirs.push(ansProjectDomainsDir());
+  dirs.push(ansProjectDomainsDir(cwd));
   return dirs;
 }
 
@@ -176,14 +179,17 @@ export function defaultDomainsDirs(env: NodeJS.ProcessEnv = process.env): string
 // rebuild. An installed package has no repo markers and uses its own copy.
 // The walk-up handles the bundled `ans mcp` entry (<repo>/apps/cli/mcp/dist) as
 // well as apps/*/src and apps/*/dist.
-export function hostDomainsDirs(self: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  const dirs = defaultDomainsDirs(env);
+export function hostDomainsDirs(
+  self: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string[] {
+  const dirs = defaultDomainsDirs(env, cwd);
   const repoRoot = findRepoCheckoutRoot(self);
   if (repoRoot) {
     // Only the two package build copies are generated. A user project created
     // inside the checkout keeps its own <cwd>/domains; remove just apps/cli or
     // apps/mcp. Leave <cwd>/.ans/domains alone either way.
-    const cwd = process.cwd();
     const cwdDomains = ansProjectDomainsDir(cwd);
     const rel = isPathInside(cwd, repoRoot) ? relative(repoRoot, cwd) : undefined;
     const isBuildCopyCwd = rel === join("apps", "cli") || rel === join("apps", "mcp");

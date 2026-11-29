@@ -8,11 +8,14 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // The CLI's domains-dir chain. The tail (repo-root vs package copy, and the
 // source-checkout guard) lives in store's hostDomainsDirs.
-export function domainSearchDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+export function domainSearchDirs(
+  env: NodeJS.ProcessEnv = process.env,
+  cwd: string = process.cwd(),
+): string[] {
   // dev runs under tsx and the published bundle is ESM, so import.meta.url is
   // the only source; keep the __dirname branch for a CJS-inline build.
   const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
-  return hostDomainsDirs(self, env);
+  return hostDomainsDirs(self, env, cwd);
 }
 
 // Teardown registry lives in ./teardown (pure leaf).
@@ -85,7 +88,7 @@ export function createPersistentEngine(
   const result = createEngine(domain, {
     host,
     dbPath,
-    domainsDirs: domainSearchDirs(host.env),
+    domainsDirs: domainSearchDirs(host.env, host.cwd),
     searchCredentials: searchCredentialSeam(credentialsFile),
     ...(opts?.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
     ...(opts?.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),

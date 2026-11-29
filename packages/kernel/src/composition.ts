@@ -28,7 +28,7 @@ import {
 import * as path from "node:path";
 import type { AttributionCalibration } from "./calibrate";
 import { credentialFileNotice } from "./credential-file-notice";
-import type { CredentialSources } from "./credential-sources";
+import type { CredentialSourceLabel, CredentialSources } from "./credential-sources";
 export type { CredentialSources, CredentialSourceLabel } from "./credential-sources";
 import type { HostEnv } from "./host-env";
 import {
@@ -266,7 +266,8 @@ export interface CompositionResult {
   // failure message, empty when every enabled arm built. Page-read construction
   // failures are a stderr line only; they never enter this search-facing record.
   // Consumers pair this with the engine's runtime providersFailed to audit the
-  // full chain.
+  // full chain. Like credentialSources, this is the STARTUP generation; a
+  // per-search build record rides envelope metadata.
   providerBuildErrors: Record<string, string>;
   // T2 #177: the per-call budget ledger bound to `store`'s connection. Exposed so
   // the PiAgentRuntime wiring (#178) passes this same instance — one budget row
@@ -284,10 +285,15 @@ export interface CompositionResult {
   // so a base TOML in a host-specific dir stays resolvable on a live re-read.
   domainsDirs?: string[];
   ledger?: BudgetLedgerPort;
-  // #301: which key each search arm was built with (env vs user credential
-  // file), so a degraded arm can say "no key" instead of only "construction
-  // failed". Never carries a secret value. UNDEFINED when no seam was passed, so
-  // `if (engine.credentialSources)` keeps meaning "resolution was asked for".
+  // #301/#715: the key record of the generation this engine STARTED on (env vs
+  // user credential file), so a degraded arm can say "no key" instead of only
+  // "construction failed". Never carries a secret value. A refresh does not
+  // rewrite these fields: per-search results carry their own generation in
+  // envelope metadata, and a long-running host must not read a field another
+  // request may have swapped. A one-shot CLI engine uses the startup record
+  // because it runs one search on the same generation. UNDEFINED when no seam
+  // was passed, so `if (engine.credentialSources)` keeps meaning "resolution
+  // was asked for".
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
   // and `ans chat` (#654), or raised by `--deadline` / eval. Optional so
@@ -402,25 +408,43 @@ function hashKey(value: string | undefined): string {
   return key ? createHash("sha256").update(key).digest("hex") : "-";
 }
 
+interface CredentialArm {
+  label: CredentialSourceLabel;
+  keyHash: string;
+  endpoint: string;
+}
+
+/**
+ * The one rule for what a resolved arm contributes: a trimmed key means the
+ * source label wins; no key means `none`, a `-` fingerprint slot, and (for
+ * anysearch) the endpoint still travels.
+ */
+function credentialArm(id: "tavily" | "exa" | "anysearch", creds: CredentialSource): CredentialArm {
+  const entry = id === "tavily" ? creds?.tavily : id === "exa" ? creds?.exa : creds?.anysearch;
+  const hasKey = Boolean(entry?.apiKey);
+  return {
+    label: hasKey && entry ? entry.source : "none",
+    keyHash: hashKey(entry?.apiKey),
+    endpoint: id === "anysearch" ? (creds?.anysearch?.endpoint?.trim() || "-") : "-",
+  };
+}
+
 function credentialFingerprint(
   status: "resolved" | "failed",
   creds: CredentialSource,
   failure?: string,
 ): string {
-  const arm = (id: "tavily" | "exa" | "anysearch"): [string, string, string] => {
-    const entry = creds?.[id];
-    return [
-      hashKey(entry?.apiKey),
-      entry?.apiKey ? entry.source : "-",
-      id === "anysearch" ? ((entry as { endpoint?: string } | undefined)?.endpoint?.trim() || "-") : "-",
-    ];
+  const arms = {
+    tavily: credentialArm("tavily", creds),
+    exa: credentialArm("exa", creds),
+    anysearch: credentialArm("anysearch", creds),
   };
   return createHash("sha256").update(JSON.stringify({
     status,
     ...(failure ? { failure } : {}),
-    tavily: arm("tavily"),
-    exa: arm("exa"),
-    anysearch: arm("anysearch"),
+    tavily: [arms.tavily.keyHash, arms.tavily.label === "none" ? "-" : arms.tavily.label, arms.tavily.endpoint],
+    exa: [arms.exa.keyHash, arms.exa.label === "none" ? "-" : arms.exa.label, arms.exa.endpoint],
+    anysearch: [arms.anysearch.keyHash, arms.anysearch.label === "none" ? "-" : arms.anysearch.label, arms.anysearch.endpoint],
     fault: creds?.credentialFileFault
       ? { kind: creds.credentialFileFault.kind, errno: creds.credentialFileFault.errno ?? null }
       : null,
@@ -432,9 +456,9 @@ function describeResolvedCredentials(
 ): Extract<CredentialSources, { status: "resolved" }> {
   return {
     status: "resolved",
-    tavily: creds?.tavily?.apiKey ? creds.tavily.source : "none",
-    exa: creds?.exa?.apiKey ? creds.exa.source : "none",
-    anysearch: creds?.anysearch?.apiKey ? creds.anysearch.source : "none",
+    tavily: credentialArm("tavily", creds).label,
+    exa: credentialArm("exa", creds).label,
+    anysearch: credentialArm("anysearch", creds).label,
     // Design: omit the field rather than write null — a seam that never read
     // a file must not claim the file is healthy.
     ...(creds?.credentialFileFault
@@ -571,8 +595,9 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // #188 (CodeRabbit): keep the exact dirs the loader used (including the
   // default env/cwd chain), so a later reload still finds inherited bases even
   // if ANS_DOMAINS_DIR changes after construction.
-  const domainsDirs = opts.domainsDirs ?? defaultDomainsDirs(opts.host.env);
-  const env = opts.host.env;
+  const host = opts.host;
+  const domainsDirs = opts.domainsDirs ?? defaultDomainsDirs(host.env, host.cwd);
+  const env = host.env;
   // The two constructor tables are the only things a generation rebuild needs;
   // keep the ids fixed for the process (domain / sources.enabled stay snapshots,
   // #112) so a credential change swaps arms, never the configured set.
@@ -635,7 +660,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
       // resolve the TOML path through the same chain the loader used
       // (env -> CWD -> caller-supplied dirs), then hand the engine a reloader that
       // reports a failed re-read instead of hiding it behind "unchanged".
-      const tomlPath = domainTomlPath(process.cwd(), domain, domainsDirs);
+      const tomlPath = domainTomlPath(host.cwd, domain, domainsDirs, host.env);
       const reload = createDomainReloader(tomlPath, domainsDirs);
       let liveSchema = schema;
       // #306: a failed re-read becomes the same three-state failure the build
@@ -668,7 +693,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
         }
         return liveSchema;
       };
-      urlPolicy = () => resolvePolicyFromSchema(live());
+      urlPolicy = () => resolvePolicyFromSchema(live(), host.env);
       // Internal field is sub_domain in TOML (wire-adjacent declaration);
       // mapped to subDomain at this boundary so the kernel stays vertical*.
       repoVertical = () => {
@@ -679,7 +704,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   }
 
   // explicit override wins; otherwise resolve the active head on disk.
-  const attributionCalibration = opts?.attributionCalibration ?? resolveActiveAttributionCalibration();
+  const attributionCalibration = opts.attributionCalibration ?? resolveActiveAttributionCalibration(host.env);
   // ponytail: share one SessionStore across CLI + MCP. In-memory DB by default;
   // opts.dbPath enables durable store for maintenance commands.
   const dbPath = opts?.dbPath ?? ":memory:";
@@ -713,10 +738,11 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // searches that both notice a change wait on the same promise, so provider
   // constructors and the one stderr report run once.
   let refreshing: Promise<BuiltGeneration> | undefined;
-  let liveResult: CompositionResult | undefined;
   let engine: RetroaererdEngine | undefined;
-  const ensureFreshCredentials = (): Promise<BuiltGeneration> => {
-    if (!searchCredentials) return Promise.resolve(currentGeneration);
+  const ensureFreshCredentials = (): Promise<BuiltGeneration> | undefined => {
+    // No seam means there is nothing to reread; the engine keeps whatever
+    // generation it currently holds (including explicitly registered arms).
+    if (!searchCredentials) return undefined;
     if (refreshing) return refreshing;
     refreshing = Promise.resolve()
       .then(() => {
@@ -730,16 +756,9 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
         // Old providers are only dropped here. A failed refresh never falls back
         // to the previous generation: a retired secret may be the leaked value
         // this whole path exists to stop sending.
-        engine?.replaceProviders(next.providers);
+        engine?.replaceProviders(next);
         fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
         currentGeneration = next;
-        if (liveResult) {
-          // Live diagnostics mirror the current generation. Per-search results
-          // carry their own snapshot (envelope metadata) instead of reading
-          // these fields after a search that another request may have moved on.
-          liveResult.credentialSources = next.credentialSources;
-          liveResult.providerBuildErrors = next.providerBuildErrors;
-        }
         return next;
       })
       .finally(() => { refreshing = undefined; });
@@ -769,6 +788,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   };
   engine = new RetroaererdEngine(currentGeneration.providers, {
     ...engineOpts,
+    generation: currentGeneration,
     beforeSearch: ensureFreshCredentials,
   });
   const retriever: RetrieverPort = engine;
@@ -789,6 +809,5 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
     credentialSources: currentGeneration.credentialSources,
     requestTimeoutMs,
   };
-  liveResult = result;
   return result;
 }

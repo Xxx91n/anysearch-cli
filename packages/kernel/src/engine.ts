@@ -213,10 +213,9 @@ function adjudicateUrlPolicy(
 }
 
 export class RetroaererdEngine {
-  private providers: Map<string, SearchProvider> = new Map();
-  // Arms added explicitly after construction are not part of a credential
-  // generation; they survive a swap and join every fanout.
-  private extraProviders: Map<string, SearchProvider> = new Map();
+  // One object holds both the arms and the credential record of that
+  // generation. A fanout keeps the object it took; a swap installs a new one.
+  private currentGeneration: ProviderGeneration;
   private ledger?: BudgetLedgerPort;
   private sessionId?: string;
   // Design: the resume-anchor sink arrives as an injected port, never a store
@@ -252,11 +251,12 @@ export class RetroaererdEngine {
   // #715: off-port refresh hook. It runs before a fanout snapshots providers
   // and returns the generation that fanout must use, so a swap during the call
   // cannot relabel the result. Absent on directly constructed engines.
-  private beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration>;
+  private beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined;
 
   // decision 1C: constructor accepts providers array.
   // decision 2A: optional BudgetLedger + sessionId for per-call billing.
-  constructor(providers: SearchProvider[] = [], opts?: { ledger?: BudgetLedgerPort; sessionId?: string; anchors?: ResumeAnchorsPort; attributionJudge?: JudgeFn; sourceWeights?: Record<string, number>; attributionCalibration?: AttributionCalibration; urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string }; domainName?: string; repoVertical?: () => SearchRequest["vertical"]; gate?: Partial<SufficiencyGate>; requestTimeoutMs?: number; beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> }) {
+  constructor(providers: SearchProvider[] = [], opts?: { generation?: ProviderGeneration; ledger?: BudgetLedgerPort; sessionId?: string; anchors?: ResumeAnchorsPort; attributionJudge?: JudgeFn; sourceWeights?: Record<string, number>; attributionCalibration?: AttributionCalibration; urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string }; domainName?: string; repoVertical?: () => SearchRequest["vertical"]; gate?: Partial<SufficiencyGate>; requestTimeoutMs?: number; beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined }) {
+    this.currentGeneration = opts?.generation ?? { providers: [...providers], providerBuildErrors: {} };
     this.ledger = opts?.ledger;
     this.sessionId = opts?.sessionId;
     this.anchors = opts?.anchors;
@@ -280,26 +280,24 @@ export class RetroaererdEngine {
     this.domainName = opts?.domainName;
     this.repoVertical = opts?.repoVertical;
     this.beforeSearch = opts?.beforeSearch;
-    for (const p of providers) {
-      this.providers.set(p.id, p);
-    }
   }
 
-  // Internal convenience, not on RetrieverPort.
+  // Internal convenience, not on RetrieverPort. A manually added arm belongs to
+  // the current generation until the next credential swap replaces the set.
   private registerProvider(provider: SearchProvider): void {
-    this.extraProviders.set(provider.id, provider);
+    const without = this.currentGeneration.providers.filter((p) => p.id !== provider.id);
+    this.currentGeneration = { ...this.currentGeneration, providers: [...without, provider] };
   }
 
   /**
-   * #715: swap the whole provider set at once. Not on RetrieverPort — the
-   * composition root is the only caller, and an embedder that never asked for
-   * refresh never needs it. An in-flight search already snapshotted its own
-   * generation, so this only changes what later searches see.
+   * #715: swap the whole generation at once — arms plus the credential record
+   * they were built from. Not on RetrieverPort: the composition root is the only
+   * caller, and an embedder that never asked for refresh never needs it. An in-flight
+   * search already holds its own generation object, so this only changes what
+   * later searches take.
    */
-  replaceProviders(providers: SearchProvider[]): void {
-    const next = new Map<string, SearchProvider>();
-    for (const provider of providers) next.set(provider.id, provider);
-    this.providers = next;
+  replaceProviders(generation: ProviderGeneration): void {
+    this.currentGeneration = { ...generation, providers: [...generation.providers] };
   }
 
   // Fanout search: parallel provider queries, one request-level deadline, RRF fusion.
@@ -309,18 +307,16 @@ export class RetroaererdEngine {
     // #715: reread credentials before every fanout, and take the generation this
     // call must use. The hook returns the whole snapshot, so a concurrent swap
     // between the reread and the provider snapshot cannot pair new providers
-    // with the previous credential record.
-    const generation = this.beforeSearch ? await this.beforeSearch() : undefined;
+    // with the previous credential record. `undefined` means no credential seam
+    // was configured, so the engine's own current generation is the answer.
+    const generation = (this.beforeSearch ? await this.beforeSearch() : undefined) ?? this.currentGeneration;
     const start = Date.now();
     const gate = this.gate;
     const retrievalTraceId = randomUUID().replace(/-/g, "");
 
-    // Select providers: this call's generation, or the registered set when no
-    // refresh hook was configured. Explicitly registered arms join both, so a
-    // deterministic test/custom arm is not lost when a generation is swapped.
-    const generationProviders = generation ? generation.providers : [...this.providers.values()];
-    const extras = [...this.extraProviders.values()].filter((p) => !generationProviders.some((g) => g.id === p.id));
-    let allProviders = [...generationProviders, ...extras];
+    // Select providers from this call's generation (the registered set when no
+    // refresh hook was configured); subset via Query.providers filter.
+    let allProviders = [...generation.providers];
     if (q.providers && q.providers.length > 0) {
       const allowed = new Set(q.providers);
       allProviders = allProviders.filter((p) => allowed.has(p.id));
@@ -810,8 +806,8 @@ export class RetroaererdEngine {
         // #715: the generation this fanout used. A tool reports these two, not
         // the engine's live fields, because another request may have swapped the
         // generation while this search was running.
-        credentialSources: generation?.credentialSources ?? null,
-        providerBuildErrors: { ...(generation?.providerBuildErrors ?? {}) },
+        credentialSources: generation.credentialSources ?? null,
+        providerBuildErrors: { ...generation.providerBuildErrors },
         // abstain marker — written only when shouldAbstain says the domain
         // policy is the evidence-backed reason (see contract.ts metadata.abstain).
         // All-failed and all-cancelled searches never abstain. Never an error.

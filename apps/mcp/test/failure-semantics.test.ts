@@ -438,6 +438,9 @@ async function main() {
           // results are real, only its arm accounting is unreadable.
           env.results = [{ url: "https://example.com/b", title: "B", snippet: "s", source: "exa" } as any];
           delete (env.metadata as any).providersFailed;
+          // #715: credentials still describe the LAST round that ran, even when
+          // that round's arm lists are the part that broke.
+          env.metadata.credentialSources = { status: "resolved", tavily: "none", exa: "user", anysearch: "none" };
         }
         return env;
       }));
@@ -450,6 +453,8 @@ async function main() {
         String(doc.armStateUnknown?.message).includes("missing providersFailed"),
         "research_web unreadable round: keeps the reason",
       );
+      assert(doc.credentialSources?.exa === "user",
+        "research_web unreadable round: still reports the last round's credential generation");
       const sc = res?.structuredContent;
       assert(sc?.armStateUnknown?.round === 2, "research_web unreadable round: structuredContent names it too");
       assert(call === 2, "research_web unreadable round: stops spending after the broken round");

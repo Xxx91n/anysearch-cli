@@ -62,6 +62,12 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // before this assignment), so the table can still be an earlier round's.
         let lastRoundProviderElapsedMs: Record<string, number> = {};
         let lastEnvelope: any = null;
+        // #715: the credential generation the last round actually used. It is
+        // tracked separately from lastEnvelope because an earlier round can be
+        // the last one whose arm lists were readable; credentials must follow
+        // the last round, not that earlier envelope.
+        let lastCredentialSources: unknown = null;
+        let lastProviderBuildErrors: Record<string, string> = {};
         // Any completed round that was cut short means the merged pool is
         // missing results, even when the last round came back whole. The arm
         // list stays last-round only; this flag is the call-level fact.
@@ -97,6 +103,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               signal,
             });
             rounds++;
+            lastCredentialSources = envelope.metadata?.credentialSources ?? null;
+            lastProviderBuildErrors = envelope.metadata?.providerBuildErrors ?? {};
             // #209: a cancelled research call stops after the aborted round —
             // no further provider quota, no post-cancellation work.
             if (signal?.aborted) break;
@@ -162,10 +170,11 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             return toolFailure(allProvidersFailedText("research_web", failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds));
           }
           // Partial success: at least one arm answered in some round.
-          // #715: build errors and credential labels travel with the last
-          // completed round's generation, the same round the arm lists describe.
-          const providerFailures = providerFailureMetadata(lastEnvelope?.metadata?.providerBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
-          const credentialSources = lastEnvelope?.metadata?.credentialSources ?? null;
+          // #715: build errors and credential labels travel with the last round
+          // that actually ran, even when its arm lists were unreadable or the
+          // caller aborted it.
+          const providerFailures = providerFailureMetadata(lastProviderBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          const credentialSources = lastCredentialSources;
 
           // Re-derive attribution over the MERGED result set so claim
           // evidence sourceKeys point into the same results array this tool returns.

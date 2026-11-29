@@ -316,7 +316,7 @@ export async function runChat(argv: string[]): Promise<number> {
         // the real `ans chat` path instead of being silently skipped.
         ...memory,
         // lazy mtime re-read lets `ans hitl --allow-url` write-back take effect live.
-        domainTomlPath: domainTomlPath(undefined, engine.domainName ?? "default", engine.domainsDirs),
+        domainTomlPath: domainTomlPath(host.cwd, engine.domainName ?? "default", engine.domainsDirs, host.env),
         // Only a domain the engine actually loaded makes a missing TOML a fault.
         domainDeclared: engine.domainName !== undefined && engine.domainDeclared === true,
         // #188: same dirs the engine loaded the domain from, so the run-boundary

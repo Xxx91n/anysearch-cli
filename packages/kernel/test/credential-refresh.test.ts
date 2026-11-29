@@ -175,6 +175,13 @@ test("a changed key is used on the next search, with the envelope carrying that 
       searchCredentials: (e) => resolveSearchCredentials(e),
     }));
     try {
+      // ans_chat sessions hold this array; a refresh must rebuild its contents
+      // without replacing the array object.
+      const cachedFetchProviders = engine.fetchProviders;
+      assert.ok(cachedFetchProviders, "createEngine supplies the fetch array");
+      const firstAnysearchFetch = cachedFetchProviders.find((p) => p.id === "anysearch");
+      assert.ok(firstAnysearchFetch, "the anysearch page-read arm was built");
+
       const first = await engine.retriever.search({ query: "first", mode: "fast" });
       assert.ok(stub.seenAuth.every((h) => h === "Bearer " + keyA),
         "the first generation used key A on the wire: " + JSON.stringify(stub.seenAuth));
@@ -192,10 +199,13 @@ test("a changed key is used on the next search, with the envelope carrying that 
       const secondSources = reportedCredentials(second.metadata);
       assert.equal(secondSources?.status, "resolved");
       assert.equal(secondSources?.anysearch, "user");
-      assert.equal(engine.credentialSources?.status, "resolved");
-      assert.equal(engine.credentialSources?.status === "resolved" ? engine.credentialSources.anysearch : "unset", "user");
       assert.ok(!JSON.stringify(second.metadata).includes(keyA), "the old key is not in the result record");
       assert.ok(!JSON.stringify(second.metadata).includes(keyB), "the new key is not in the result record either");
+      assert.equal(engine.fetchProviders, cachedFetchProviders,
+        "the fetch array object is reused, so a cached ans_chat session sees the swap");
+      const rebuiltAnysearchFetch = cachedFetchProviders.find((p) => p.id === "anysearch");
+      assert.ok(rebuiltAnysearchFetch && rebuiltAnysearchFetch !== firstAnysearchFetch,
+        "the page-read arm was rebuilt inside the same array");
     } finally {
       closeEngine(engine);
     }
@@ -244,8 +254,6 @@ test("a broken file reports its fault, then a repair is picked up on the next se
       const fixedSources = reportedCredentials(fixed.metadata);
       assert.equal(fixedSources && "credentialFileFault" in fixedSources, false,
         "the fault is gone from the new generation");
-      assert.equal(engine.credentialSources?.status === "resolved" && "credentialFileFault" in engine.credentialSources, false,
-        "the live record follows the repair too");
     } finally {
       closeEngine(engine);
     }
@@ -332,7 +340,6 @@ test("a throwing resolver is retried once, then falls back to env-only without c
       const sources = reportedCredentials(failed.metadata);
       assert.equal(sources?.status, "failed", "the failure is its own state");
       assert.match(sources?.error ?? "", /could not be read/, "the classified reason travels");
-      assert.equal(engine.credentialSources?.status, "failed");
 
       throwing = false;
       const recovered = await engine.retriever.search({ query: "recovered", mode: "fast" });
@@ -387,8 +394,6 @@ test("a key that cannot build is absent from the new generation, with the old ar
         "permanent: missing/invalid credential — set the provider's API key env");
       const sources = reportedCredentials(envelope.metadata);
       assert.equal(sources?.exa, "user", "the label names where the unusable key came from");
-      assert.equal(engine.providerBuildErrors.exa,
-        "permanent: missing/invalid credential — set the provider's API key env");
       assert.ok(!stderr.read().includes(unusableExa), "the key-shaped value never reaches stderr");
     } finally {
       closeEngine(engine);
@@ -482,7 +487,7 @@ test("an in-flight search keeps its old generation while a new one takes over", 
     credentialSources: { status: "resolved", tavily: "none", exa: "none", anysearch: "none" },
     providerBuildErrors: { old: "unexpected construction fault" },
   };
-  engine.replaceProviders([newProvider]);
+  engine.replaceProviders(current);
   const second = engine.search({ query: "new", mode: "fast" });
   release.resolve();
 

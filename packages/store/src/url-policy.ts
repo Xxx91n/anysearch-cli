@@ -112,22 +112,24 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // callers that pass no chain. First existing file wins.
 export function domainTomlPath(
   cwd: string = process.cwd(),
-  name: string = process.env.ANS_DOMAIN || "default",
+  name?: string,
   extraDomainsDirs: string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): string {
+  const effectiveName = name ?? (env.ANS_DOMAIN || "default");
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
-  const envDir = process.env.ANS_DOMAINS_DIR?.trim();
+  const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
-    const envPath = join(envDir, name + ".toml");
+    const envPath = join(envDir, effectiveName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
   for (const dir of extraDomainsDirs) {
     if (!dir) continue;
-    const candidate = join(dir, name + ".toml");
+    const candidate = join(dir, effectiveName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  return join(ansProjectDomainsDir(cwd), name + ".toml");
+  return join(ansProjectDomainsDir(cwd), effectiveName + ".toml");
 }
 
 // D4/D5 structured atomic write: tmp + rename.

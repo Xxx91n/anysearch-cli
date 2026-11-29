@@ -633,7 +633,7 @@ export function registerAnsChat(
             domain,
             fetchProviders: eng.fetchProviders,
             ...memory,
-            domainTomlPath: domainTomlPath(undefined, eng.domainName ?? "default", eng.domainsDirs),
+            domainTomlPath: domainTomlPath(eng.host?.cwd, eng.domainName ?? "default", eng.domainsDirs, eng.host?.env),
             // The flag and the path both come from the engine: an engine built
             // with no domain name never declared one, so a missing TOML is the
             // legal fallback even if the host sets ANS_DOMAIN after startup.
