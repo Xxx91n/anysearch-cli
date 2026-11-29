@@ -164,6 +164,11 @@ fs.rmSync(tmp, { force: true });
   badCase("look not a number", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", look: "3" }] });
   badCase("verdict not a string", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", verdict: 1 }] });
   badCase("exitCode not a number", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", exitCode: "0" }] });
+  // 8. a compaction's per-key high-water marks must be a plain object of finite numbers
+  const compaction = { at: "2026-01-01T00:00:00.000Z", droppedRows: 1, preCompactionHash: "0".repeat(64), cap: 50 };
+  badCase("keyMaxLook not an object", { schema: LOOKS_LEDGER_SCHEMA, looks: [], compaction: { ...compaction, keyMaxLook: [] } });
+  badCase("keyMaxLook is a string", { schema: LOOKS_LEDGER_SCHEMA, looks: [], compaction: { ...compaction, keyMaxLook: "x" } });
+  badCase("keyMaxLook value not a number", { schema: LOOKS_LEDGER_SCHEMA, looks: [], compaction: { ...compaction, keyMaxLook: { "k:h": "3" } } });
 
   // A well-formed ledger still reads, and unknown root and row fields ride through.
   fs.rmSync(file, { force: true });
@@ -397,6 +402,8 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes("function failWithRow("), "every refusal path goes through one helper");
   assert(script.includes("function writtenRow("), "release-gate picks out the row this run wrote");
   assert(/stdio: \["ignore", "pipe", "pipe"\]/.test(script), "release-gate pipes the child so the row line is readable");
+  assert(script.includes("if (res.error) fail("), "a child that never ran is not reported as a red verdict");
+  assert(script.includes("maxBuffer:"), "the peek's long output does not hit spawnSync's default buffer cap");
   assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");
   assert(cliSrc.includes("[eval] ledger row "), "the CLI prints the row it appended under a fixed prefix");
   assert(script.includes("this run wrote no row"), "a failure that wrote nothing says the row shown is an earlier peek's");

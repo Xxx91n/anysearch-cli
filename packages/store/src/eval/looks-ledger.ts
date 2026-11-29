@@ -235,14 +235,35 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
       exitCode: typeof row.exitCode === "number" ? row.exitCode : -1,
     } as LooksLedgerEntry);
   }
+  // A compaction's per-key high-water marks, validated. A non-object map or a
+  // value that is not a finite number is corrupt: used unchecked, it makes
+  // Math.max return NaN, the key falls back to its row count (zero once its rows
+  // were dropped) and the next append reuses a spent look number.
+  function checkKeyMaxLook(value: unknown, file: string): Record<string, number> | undefined {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("eval-looks: compaction.keyMaxLook must be an object in " + file);
+    }
+    const map: Record<string, number> = {};
+    for (const [key, look] of Object.entries(value)) {
+      if (typeof look !== "number" || !Number.isFinite(look)) {
+        throw new Error("eval-looks: compaction.keyMaxLook[" + JSON.stringify(key) + "] must be a finite number in " + file);
+      }
+      map[key] = look;
+    }
+    return map;
+  }
+
   // Spread the parsed object first so every unknown root field keeps its
   // original position, then override the managed keys with normalized values.
   // A legacy @1 read comes back as @2, so the next write persists the upgrade.
+  const compaction = j.compaction && typeof j.compaction === "object" ? j.compaction as LooksLedgerCompaction : undefined;
+  const keyMaxLook = compaction ? checkKeyMaxLook(compaction.keyMaxLook, file) : undefined;
   return {
     ...j,
     schema: LOOKS_LEDGER_SCHEMA,
     looks,
-    ...(j.compaction && typeof j.compaction === "object" ? { compaction: j.compaction as LooksLedgerCompaction } : {}),
+    ...(compaction ? { compaction: { ...compaction, ...(keyMaxLook ? { keyMaxLook } : {}) } } : {}),
   } as LooksLedger;
 }
 

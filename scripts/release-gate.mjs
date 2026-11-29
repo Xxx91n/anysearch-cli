@@ -105,6 +105,9 @@ function preTag() {
       // Piped so the appended-row line can be picked out; the rest of the
       // child's output is forwarded below once it exits.
       stdio: ["ignore", "pipe", "pipe"],
+      // The peek prints hundreds of lines; the default 1 MB cap would kill it
+      // with a truncated buffer and look like a failed child.
+      maxBuffer: 16 * 1024 * 1024,
       // this is the release peek, so it is the ONE run allowed to append a look row.
       env: { ...process.env, ANS_EVAL_NO_LOOK: "0", ANS_EVAL_LOOKS_WRITE: "1" },
     }
@@ -113,18 +116,22 @@ function preTag() {
   const errText = res.stderr ? res.stderr.toString("utf8") : "";
   if (out) process.stdout.write(withoutRowLine(out));
   if (errText) process.stderr.write(errText);
+  // A child that never ran (no tsx, a signal, a full buffer) has a null status,
+  // which would otherwise read as exit -1 and get reported as a red verdict.
+  if (res.error) fail("could not run the decision-grade eval: " + res.error.message);
   const code = res.status ?? -1;
   const key = fingerprintPair();
   const row = latestRow(key);
   const written = writtenRow(out);
   if (code !== 0) {
-    failWithRow("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), written, row);
+    failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), written, row);
   }
   if (!row) fail("decision-grade eval exited 0 but no ledger row was appended for " + key);
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
-  // recorded observation); only publish-red (exit 1) / unverifiable (2) / mismatch (12) block a tag.
+  // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
+  // and none of those may ship.
   if (row.exitCode !== 0) {
-    failWithRow("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode, written, row);
+    failWithRow("pre-tag verdict cannot ship: verdict=" + row.verdict + " exit=" + row.exitCode, written, row);
   }
   if (row.integrity !== "pass") {
     failWithRow("pre-tag integrity verdict is not pass: " + row.integrity, written, row);
