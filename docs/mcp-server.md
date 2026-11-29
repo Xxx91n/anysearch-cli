@@ -136,9 +136,13 @@ instead of writing `false`, because `false` would read as a complete pool and
 the unreadable round is exactly the one that could not say. Only the last round
 whose arm lists were readable supplies `sufficiency`, `abstain`, `attribution`,
 `outcome`, `providersQueried`, `providersCancelled` and `providerElapsedMs`, so
-every one of them describes the same round. When nothing was merged at all, the
-call fails closed and the error text names the round. The credential record (`credentialSources`) is
-deliberately written into both halves, because hosts split on
+every one of them describes the same round. `credentialSources` and
+`providerBuildErrors` instead follow the last round that actually ran — even
+when its arm lists were unreadable or the caller aborted it — because those two
+describe the keys the round used, not its arm accounting. When nothing was
+merged at all, the call fails closed and the error text names the round. The
+credential record (`credentialSources`) is deliberately written into both
+halves, because hosts split on
 which half reaches the model — a fact placed in only one of them is invisible to
 the other (see "Credential sources travel with every successful result — in both
 halves" below). When a
