@@ -1,22 +1,21 @@
 # Weekly live corpus run — the 82 network-backed entries on real providers,
 # once a week, never a required check.
 #
-# Why this exists as its own workflow: `test-online` is pinned by the release
-# smoke gate (it may not be disabled or made continue-on-error), it has no build
-# step, and a missing `apps/cli/dist` makes both online executors SKIP with exit
-# 0. That combination is how "the 82 live entries ran in CI" used to be a
-# fiction. This workflow builds the real CLI first, then runs the same two
-# executors `test-online` never could.
+# Design: a separate workflow, not an extension of `test-online` — that job is
+# pinned by the release smoke gate (no disable, no continue-on-error), has no
+# build step, and a missing `apps/cli/dist` makes both online executors SKIP with
+# exit 0. That combination is how "the 82 live entries ran in CI" used to be a
+# fiction. This workflow builds the real CLI first, then runs those executors.
 #
-# Failure policy: `continue-on-error` at the job level, so a red round is a
-# measurement, not a release blocker. The counts, the four coverage columns and
-# the artifacts are the output; more than half UNMEASURED prints INCONCLUSIVE
-# and exits 1, which is a hole in the measurement, never a pass.
+# Design: `continue-on-error` at the job level — a red round is a measurement,
+# not a release blocker. The counts, the four coverage columns and the artifacts
+# are the output; more than half UNMEASURED prints INCONCLUSIVE and exits 1, a
+# hole in the measurement, never a pass.
 #
-# Budget: the user clock. This workflow does NOT set
-# ANS_EVAL_REQUEST_TIMEOUT_MS; the extended-budget calibration runs elsewhere
-# (docs/eval/request-timeout-budget.md). Extended numbers never enter the
-# coverage columns, which are computed from eval-golden.json's labels alone.
+# Design: the user clock — this workflow does NOT set
+# ANS_EVAL_REQUEST_TIMEOUT_MS (the extended-budget calibration runs elsewhere,
+# docs/eval/request-timeout-budget.md), and the coverage columns are computed
+# from eval-golden.json's labels alone, so extended numbers cannot enter them.
 
 name: eval-live-weekly
 

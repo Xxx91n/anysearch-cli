@@ -75,6 +75,19 @@ const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", 
 const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
 let reportedTimeoutMs: number | null = null;
 let skippedReason: string | null = null;
+// Per-provider tallies: one dead arm must stay visible even when another arm
+// answers the entry ("一家没回来只记这一家").
+const providerTally: Record<string, { queried: number; failed: number; cancelled: number }> = {};
+function tallyProviders(j: any): void {
+  const bump = (name: unknown, kind: "queried" | "failed" | "cancelled"): void => {
+    if (typeof name !== "string" || name.length === 0) return;
+    const row = providerTally[name] ?? (providerTally[name] = { queried: 0, failed: 0, cancelled: 0 });
+    row[kind] += 1;
+  };
+  for (const p of Array.isArray(j?.providersQueried) ? j.providersQueried : []) bump(p, "queried");
+  for (const p of Array.isArray(j?.providersFailed) ? j.providersFailed : []) bump(p, "failed");
+  for (const p of Array.isArray(j?.providersCancelled) ? j.providersCancelled : []) bump(p, "cancelled");
+}
 const entryRecords: Array<{ id: string; outcome: string; reason?: string; assertions?: { passed: number; failed: number } }> = [];
 function writeSummary(): void {
   if (!summaryOut) return;
@@ -92,6 +105,7 @@ function writeSummary(): void {
       unmeasured,
       quarantined: quarantinedSkipped,
     },
+    providers: providerTally,
     controlDegraded,
     assertions: { passed, failed },
     entries: entryRecords,
@@ -206,13 +220,13 @@ function lastEvidenceVerdicts(file: string): Map<string, EvidenceRecord> {
 
 function main() {
   if (!existsSync(dist)) {
-    skippedReason = "apps/cli/dist/index.js missing (the CLI was not built)";
-    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)");
+    skippedReason = "apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)";
+    console.log("SKIP eval-looks live: " + skippedReason);
     return;
   }
   if (!keyed) {
     skippedReason = "no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)";
-    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)");
+    console.log("SKIP eval-looks live: " + skippedReason);
     return;
   }
 
@@ -272,6 +286,7 @@ function main() {
       env.ANS_ALLOW_ENV_OVERRIDE = "0";
     }
     const j = searchJson(e.question, env, e.vertical);
+    tallyProviders(j);
     // Ask first whether anything came back: with no answering source, the
     // expectations below would measure the environment, not the corpus.
     const why = unmeasuredReason(j, e.expected.verdict === "abstain");

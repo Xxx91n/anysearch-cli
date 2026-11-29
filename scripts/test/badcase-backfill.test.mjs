@@ -568,7 +568,7 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const after = readJson(dir, GOLDEN_FILE);
   const intent = docsGoldenCoverage(after.entries, after.scopes).dimensions.find((d) => d.dimension === "intent");
   assert(intent !== undefined, "the coverage report still has an intent dimension");
-  assert.equal(intent.count, 2, "the backfilled row is counted in the coverage view");
+  assert.equal(intent.columns.total, 2, "the backfilled row is counted in the coverage view");
   assert.equal(intent.classes.howto, 2, "both rows are howto");
 });
 

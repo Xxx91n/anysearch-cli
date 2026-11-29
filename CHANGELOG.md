@@ -1,18 +1,18 @@
 ## Unreleased — #666: 每周跑一次 82 条真联网语料，失败不挡发布
 
-一句话说清：**以前 `test-online` 不建 CLI，82 条 live 语料到了执行器门口就 SKIP 退出 0，"跑过"其实是没跑。现在另起一条 `eval-live-weekly`：周一凌晨 + 手动按钮，先 turbo build 再跑两个 online 执行器，job 级 `continue-on-error`，永远不当必需检查；结果写 step summary 并上传 artifact。覆盖报告同时从语料标签算四栏——总共 / 每次提交 / 每周 / 只本机或没跑过，这轮跑成什么样都不改这四栏。**
+一句话说清：**以前 `test-online` 不建 CLI，82 条 live 语料到了执行器门口就 SKIP 退出 0，"跑过"其实是没跑。现在另起一条 `eval-live-weekly`：周一凌晨 + 手动按钮，先 turbo build 再跑两个 online 执行器，job 级 `continue-on-error`，永远不当必需检查；结果写 step summary 并上传 artifact。覆盖报告同时从语料标签算四栏——总共 / 每次提交 / 每周 / 只本机或没跑过，被隔离的题落第四栏并写明原因；这轮跑成什么样都不改这四栏。**
 
 ### Changed
 
-- **新工作流**（`.github/workflows/eval-live-weekly.yml`）：周一 04:00 UTC（排在 conformance 02:00、tld 03:00 后面）加 `workflow_dispatch`；job `timeout-minutes: 20`、`continue-on-error: true`。步骤是 `pnpm turbo run build` → `eval-looks-live.online.ts`（82 条，4 秒用户钟）→ `eval-looks-vertical.online.ts`（专线测量矩阵，同一个钟）→ 报告 → artifact。用仓库现有的 `ANYSEARCH_API_KEY` + `TAVILY_API_KEY`，EXA 走免费额度，不加新 secret。`test-online` 一个字节没改——它被发版总检查钉死，不许禁用、不许 continue-on-error。
-- **`docsGoldenCoverage(entries, scopes)`**（`packages/store/src/eval/docs-golden.ts`）：报告多了 `lanes: { total, perCommit, weekly, localOnly }`，每个维度一份、整份语料一份。lane 从 `eval-golden.json` 的 `scopes` 现算：stub → 每次提交，live → 每周，both → 两档都算，没有 lane 的落 `localOnly`。`status` 多一态 `local-only`：有题但哪条自动化都不跑，就不许读 covered。`scopes` 是必填参数——忘了传会等于把每一行都报成「只本机」，那正是这张表要防的谎。跑出来的任何数（包括放宽时限那批）都不参与这四栏。
-- **live 执行器写机器可读结果**（`packages/store/test/online/eval-looks-live.online.ts`）：`ANS_EVAL_SUMMARY_OUT` 设了才写，内容是本轮每条的 PASS / FAIL / UNMEASURED / QUARANTINED、断言数、控制组降级数，外加引擎自己在 `--json` 里报的 `requestTimeoutMs`——报告拿它盖章，不按环境变量再算一遍。没设这个变量时行为一字不变。
-- **报告渲染**（`packages/store/src/eval/live-report.ts` + `packages/store/scripts/eval-live-report.ts`）：`pnpm -C packages/store eval:live-report` 输出 Markdown，覆盖表 + 这一轮的计数、FAIL 名单、UNMEASURED 名单、垂直矩阵的成对/缺臂/结论分布。产物缺失时写「没有产物」，不当成通过；只有语料读不了才退出 1。
+- **新工作流**（`.github/workflows/eval-live-weekly.yml`）：周一 04:00 UTC（排在 conformance 02:00、tld 03:00 后面）加 `workflow_dispatch`；job `timeout-minutes: 20`、`continue-on-error: true`。步骤是 `pnpm turbo run build` → `eval-looks-live.online.ts`（82 条，4 秒用户钟）→ `eval-looks-vertical.online.ts`（专线测量矩阵，同一个钟）→ 报告 → artifact。用仓库现有的 `ANYSEARCH_API_KEY` + `TAVILY_API_KEY`，EXA 走免费额度，不加新 secret。`test-online` 的 job 一个字节没改——它被发版总检查钉死，不许禁用、不许 continue-on-error。
+- **`docsGoldenCoverage(entries, scopes, excluded?)`**（`packages/store/src/eval/docs-golden.ts`）：报告多了 `columns: { total, perCommit, weekly, localOnly }`——每个维度一份、整份语料一份，就是「总共 / 每次提交 / 每周 / 只本机」四栏。栏从 `eval-golden.json` 的 `scopes` 现算：stub → 每次提交，live → 每周，both → 两档都算；`count` 由 `columns.total` 取代，一个数不抄两遍。`excluded` 是隔离台账里的生效条目（id → 原因）：隔离只管 live 那条路，所以这种行从「每周」挪到「只本机或没跑过」，`both` 行还留着「每次提交」。`status` 多一态 `local-only`：有题但一条自动化都不跑，就不许读 covered。`scopes` 是必填参数——忘了传会等于把每一行都报成「只本机」，那正是这张表要防的谎。跑出来的任何数（包括放宽时限那批）都不参与这四栏。
+- **live 执行器写机器可读结果**（`packages/store/test/online/eval-looks-live.online.ts`）：`ANS_EVAL_SUMMARY_OUT` 设了才写，内容是本轮每条的 PASS / FAIL / UNMEASURED / QUARANTINED、断言数、控制组降级数、每家源问了多少条 / 失败几条 / 掐断几条，外加引擎自己在 `--json` 里报的 `requestTimeoutMs`——报告拿它盖章，不按环境变量再算一遍。没设这个变量时行为一字不变。
+- **报告渲染**（`packages/store/src/eval/live-report.ts` + `packages/store/scripts/eval-live-report.ts`）：`pnpm -C packages/store eval:live-report` 输出 Markdown：覆盖表（按维度四栏；「两档都跑」的题数单独说明，避免 8 + 82 看着像 91）+ 隔离名单与原因 + 这一轮的计数（「执行」不含隔离跳过的行）、FAIL 名单、UNMEASURED 名单、每家源的回来情况、垂直矩阵的成对/缺臂/结论分布。产物缺失时写「没有产物」，不当成通过；只有语料读不了才退出 1。
 
 ### Tests
 
-- `packages/store/test/eval-docs-golden.test.ts`：四栏按 `scopes` 独立重算一遍，逐维比对——总数等于标签数、每次提交 / 每周 / 只本机三栏与 `scopes` 一致、真实语料的 localOnly 为 0；合成一行没 scope 的语料必须读 `local-only` 而不是 drifted covered，补一个 scope 就翻 covered。
-- `packages/store/test/eval-live-report.test.ts`：覆盖四栏只吃语料标签（同一次跑里塞进 15000ms 预算和别的条数，四栏一个数都不动）；FAIL 与 UNMEASURED 分开点名；垂直缺臂算没测到、不算打平；产物缺失与 SKIP 原因都能读出来。
+- `packages/store/test/eval-docs-golden.test.ts`：四栏按 `scopes` 独立重算一遍，逐维比对——总数等于标签数、每次提交 / 每周 / 只本机三栏与 `scopes` 一致、真实语料的 localOnly 为 0；合成一行没 scope 的语料必须读 `local-only` 而不是 drifted covered，补一个 scope 就翻 covered；隔离的 live 行离开每周栏、both 行保留每次提交那档。
+- `packages/store/test/eval-live-report.test.ts`：覆盖四栏只吃语料标签和隔离名单（同一次跑里塞进 15000ms 预算和别的条数，四栏一个数都不动）；隔离原因点名；单家源失败在报告里看得见；垂直缺臂算没测到、不算打平；产物缺失与 SKIP 原因都能读出来。
 - `scripts/badcase-backfill.mjs` 和它的测试跟着新签名传 `golden.scopes`。
 
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
