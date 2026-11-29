@@ -193,7 +193,7 @@ export async function runUpgradeInstall(
   // 命令都不剩——那时说"换好了"是最糟的谎：用户以为装好了，其实 `ans` 已经没了。
   const productLeft = after?.packages.some((pkg) => pkg.name === PRODUCT_PACKAGE) ?? false;
   if (!productLeft) {
-    err("[安装] 这个前缀里现在没有完整产品：旧包卸了，命令也跟着没了。" + installAdvice(result.record.prefix) + "\n");
+    err("[安装] 这个前缀里现在没有完整产品：旧包卸了，命令也跟着没了" + installAdvice(result.record.prefix) + "\n");
     return 1;
   }
   const stillLegacy = after?.commands.filter((c) => c.state === "legacy") ?? [];

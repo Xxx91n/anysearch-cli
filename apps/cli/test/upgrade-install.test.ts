@@ -548,6 +548,8 @@ async function main(): Promise<void> {
       check("13c: 产品不在时退 1", orphanCode === 1, String(orphanCode));
       check("13c: 报错里不给可抄的命令", !/npm i -g/.test(orphanText), orphanText);
       check("13c: 报错里说明了别照抄", orphanText.includes("别照抄"), orphanText);
+      // installAdvice 自带前导句号，调用处再写一个就成了「。。」。
+      check("13c: 报错里没有连着的两个句号", !orphanText.includes("。。"), orphanText);
     } else {
       // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
       check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);
