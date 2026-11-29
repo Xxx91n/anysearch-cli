@@ -69,6 +69,7 @@ import { currentMcpTask, withMcpTask } from "../mcp-task.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import { createMcpToolState, type AnsChatCacheEntry, type McpToolState } from "../tool-state.js";
 import { observeTool } from "./observation.js";
+import { hostSnapshot } from "./host-snapshot.js";
 import { requestSignal } from "./signal.js";
 import { toolError, toolFailure } from "./failure.js";
 import { formatModelFailure, modelFailureLabel, redactForHost } from "./llm-failure.js";
@@ -95,6 +96,7 @@ export function registerAnsChat(
   eng: CompositionResult,
   state: McpToolState = createMcpToolState(),
 ): void {
+  const host = hostSnapshot(eng);
   // Design: cache key = provider+model+baseUrl+api+contextWindow (all wire-affecting config);
   // key material never enters the key. The window participates because it affects request
   // budgeting and the L0 watermark, not only the constructor call (#210).
@@ -148,7 +150,7 @@ export function registerAnsChat(
     const api = cfg.api;
     // #113: custom endpoints carry no catalog window; the MCP root reads the env
     // (kernel stays env-free). Malformed values fail the call, not silently 128000.
-    const contextWindow = parseContextWindow((eng.host?.env ?? process.env).ANS_LLM_CONTEXT_WINDOW);
+    const contextWindow = parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW);
     // F-A4 tiebreaker: keyHash detects credential rotation on a long-lived MCP
     // server. #300: it hashes the RESOLVED key, so rotation is seen whether the
     // secret came from ANS_LLM_API_KEY or from a user-file env_key indirection.
@@ -595,7 +597,7 @@ export function registerAnsChat(
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
           const recordLookup = isValidSessionHandle(requestedSessionId)
-            ? lookupPiSessionRecord(resolvePiSessionDir(), piSessionKey(requestedSessionId))
+            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), piSessionKey(requestedSessionId))
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);
           if (continuation.block) return toolFailure(hostFailure(continuation.block));
@@ -624,7 +626,7 @@ export function registerAnsChat(
           // The attempt's lease and the runtime's run lock guard the same
           // session, so they read the SAME windows: a shortened
           // ANS_PI_LOCK_STALE_MS applies to an abandoned lease too.
-          const sessionWiring = piSessionOptions(memory.sessionId, session.apiKey);
+          const sessionWiring = piSessionOptions(memory.sessionId, session.apiKey, host.env, host.cwd);
           // Filled in when the attempt starts; the runtime's onRunStart reads it.
           let startedAttempt: { markStarted(): void } | undefined;
           // ponytail: models undefined fix — pass session.models instead of undefined.
@@ -633,8 +635,7 @@ export function registerAnsChat(
             domain,
             fetchProviders: eng.fetchProviders,
             ...memory,
-            // Optional access only for hand-built test doubles; production host is required.
-            domainTomlPath: domainTomlPath(eng.host?.cwd, eng.domainName ?? "default", eng.domainsDirs, eng.host?.env),
+            domainTomlPath: domainTomlPath(host.cwd, eng.domainName ?? "default", eng.domainsDirs, host.env),
             // The flag and the path both come from the engine: an engine built
             // with no domain name never declared one, so a missing TOML is the
             // legal fallback even if the host sets ANS_DOMAIN after startup.
@@ -655,6 +656,7 @@ export function registerAnsChat(
             // PI's own session record resumes the conversation; the same handle
             // keys both the record and the SQLite anchors (#258).
             ...sessionWiring,
+            env: host.env,
             requirePiSessionRecord: mustResume,
             // #299: record the attempt from the moment the provider is reached,
             // not from the first token. A request cancelled before its first
@@ -704,7 +706,7 @@ export function registerAnsChat(
               store: memory.store,
               sessionId: memory.sessionId,
               projectRoot: attemptProject,
-              piSessionDir: memory.sessionId ? resolvePiSessionDir() : undefined,
+              piSessionDir: memory.sessionId ? resolvePiSessionDir(host.env) : undefined,
               // Same windows the run lock reads (#299 review).
               sessionLock: sessionWiring.sessionLock,
             }, async (attempt) => {

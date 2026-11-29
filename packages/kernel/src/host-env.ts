@@ -14,6 +14,11 @@ export interface HostEnv {
   readonly home: string;
 }
 
+/** The home name in env, trimmed; empty counts as absent. One rule for every caller. */
+export function envHome(env: NodeJS.ProcessEnv): string | undefined {
+  return (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || undefined;
+}
+
 /**
  * Pure constructor for tests and hosts that already parsed their environment.
  * It never reads process.env or the filesystem. An empty or whitespace-only
@@ -22,7 +27,7 @@ export interface HostEnv {
  */
 export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?: string }): HostEnv {
   const env: NodeJS.ProcessEnv = { ...input.env };
-  const home = (input.home ?? "").trim() || (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim();
+  const home = (input.home ?? "").trim() || envHome(env);
   if (!home) {
     throw new Error("HostEnv requires home: name HOME/USERPROFILE in env or pass home explicitly");
   }

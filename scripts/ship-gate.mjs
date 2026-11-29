@@ -416,7 +416,7 @@ function stepStaticAssertions() {
         const idx = fs.readFileSync(path.join(ROOT, "apps/cli/src/index.ts"), "utf8");
         if (!idx.includes("runConsolidate") || !idx.includes('"consolidate"')) fail("1o: index.ts missing consolidate registration");
         const comp = fs.readFileSync(path.join(ROOT, "packages/kernel/src/composition.ts"), "utf8");
-        if (!comp.includes("ANS_DB_PATH") || !comp.includes("opts.dbPath")) fail("1o: kernel composition missing dbPath wiring");
+        if (!comp.includes("ansDurableDbPath(env)") || !comp.includes('const dbPath = opts.dbPath ?? ":memory:";')) fail("1o: kernel composition missing dbPath wiring");
         report("pass", " Phase-3 CLI: consolidate + forget + durable DB path present");
       }
     }

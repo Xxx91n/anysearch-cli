@@ -473,6 +473,8 @@ export interface PiAgentRuntimeOptions {
   sessionLock?: SessionLockWindows;
   /** Working directory for the PI session and resource loader. Defaults to cwd. */
   cwd?: string;
+  /** Environment for the domain reloader; hosts pass their frozen snapshot. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
   /** PI auto-compaction thresholds (enabled unless explicitly disabled). */
   piCompaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
   tools?: AgentTool[]; // extra tools beyond search
@@ -789,7 +791,7 @@ export class PiAgentRuntime {
 
   constructor(opts: PiAgentRuntimeOptions) {
     this.domainReloader = opts.domainTomlPath
-      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env: process.env })
+      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env: opts.env })
       : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.

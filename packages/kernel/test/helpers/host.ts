@@ -5,7 +5,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { captureHostEnv, makeHostEnv, type HostEnv } from "../../src/host-env";
+import { captureHostEnv, envHome, makeHostEnv, type HostEnv } from "../../src/host-env";
 import type { CreateEngineOptions } from "../../src/composition";
 
 let fallbackHome: string | undefined;
@@ -23,7 +23,7 @@ process.on("exit", () => {
 });
 
 function testHost(env: NodeJS.ProcessEnv = {}): HostEnv {
-  const home = (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim();
+  const home = envHome(env);
   return makeHostEnv({
     env,
     cwd: process.cwd(),

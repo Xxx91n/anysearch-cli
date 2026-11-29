@@ -97,7 +97,7 @@ export async function recallProjectIndex(
 ): Promise<ProjectIndexRecall> {
   const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd);
   if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };
-  const token = readServerToken();
+  const token = readServerToken(env);
   if (!token) {
     return { hits: [], projects, note: "project index unavailable: the plugin server has not run for this installation" };
   }
@@ -108,7 +108,7 @@ export async function recallProjectIndex(
     const body: Record<string, unknown> = explicitScope
       ? { query, projects, limit }
       : { query, projectPath: projects[0], limit };
-    const response = await fetch(readPublishedServerUrl() + "/recall", {
+    const response = await fetch(readPublishedServerUrl(env) + "/recall", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: JSON.stringify(body),

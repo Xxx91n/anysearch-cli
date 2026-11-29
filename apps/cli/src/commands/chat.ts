@@ -238,7 +238,7 @@ export async function runChat(argv: string[]): Promise<number> {
   // they must read the SAME windows: an operator (or a test) shortening
   // ANS_PI_LOCK_STALE_MS expects an abandoned lease to clear on that shorter
   // window too.
-  const sessionWiring = piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey);
+  const sessionWiring = piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey, host.env, host.cwd);
   // Filled in when the attempt starts; the runtime's onRunStart reads it.
   let startedAttempt: { markStarted(): void } | undefined;
 
@@ -339,7 +339,8 @@ export async function runChat(argv: string[]): Promise<number> {
         // PI owns the session record; key it by the same stable handle the store
         // uses so an explicit continuation restores the full conversation.
         // A store-less run has no resumable handle, so it stays in memory.
-        ...piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey),
+        ...piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey, host.env, host.cwd),
+        env: host.env,
         ...(printOnly ? { sessionLock: { ...sessionWiring.sessionLock, waitMs: 0 } } : {}),
         requirePiSessionRecord: !!requestedSessionId,
         // #299: the runtime names the exact moment the provider is reached. The

@@ -122,9 +122,10 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   const domainName = resolveActiveDomain(process.env).name;
   const tomlPath = domainTomlPath(projectRoot, domainName, undefined, process.env);
   const cachePath = ansProjectPolicyPath(projectRoot);
+  const sourceOpts = { env: process.env, cwd: projectRoot };
   if (existsSync(tomlPath)) {
     try {
-      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, { env: process.env, cwd: projectRoot }), tomlExists: true };
+      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, sourceOpts), tomlExists: true };
     } catch (e) {
       const cached = readPolicyCacheEnvelope(cachePath);
       if (cached) {
@@ -141,7 +142,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // No TOML at all: nobody declared a URL policy for this project, which is a
   // legal state — an empty allowlist makes the hook ask about every URL rather
   // than inventing rules from a cache for a file that is gone.
-  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, { env: process.env, cwd: projectRoot }), tomlExists: false };
+  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project
 // whose rules changed.

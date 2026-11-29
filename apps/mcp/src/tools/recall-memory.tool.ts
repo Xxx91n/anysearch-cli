@@ -6,6 +6,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
+import { hostSnapshot } from "./host-snapshot.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
 import { recallProjectIndex } from "../project-index.js";
@@ -90,6 +91,7 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
           };
         }
         const lim = limit ?? 5;
+        const host = hostSnapshot(eng);
         // FTS5 memory recall with time decay.
         const { isTimeSensitive, isEvergreen } = await import("@anysearch-cli/store");
         // search the research archive (retrieval_results_fts), not messages.
@@ -127,8 +129,8 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             query,
             lim - hits.length,
             projectPaths ?? [],
-            eng.host?.env ?? process.env,
-            eng.host?.cwd ?? process.cwd(),
+            host.env,
+            host.cwd,
           );
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,

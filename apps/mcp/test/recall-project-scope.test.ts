@@ -78,6 +78,39 @@ test("recall fallback sends the current project and parses the hits", async () =
   }
 });
 
+test("recall fallback reads project and server identity from the explicit env snapshot", async () => {
+  const current = project("explicit-env");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-scope-env-home-"));
+  const server = await fakePluginServer([]);
+  const previous = { url: process.env.ANS_SERVER_URL, token: process.env.ANS_SERVER_TOKEN };
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    ANS_SERVER_URL: server.url,
+    ANS_SERVER_TOKEN: "explicit-env-token",
+  };
+  // A live process env that disagrees must not win over the snapshot.
+  process.env.ANS_SERVER_URL = "http://127.0.0.1:1";
+  process.env.ANS_SERVER_TOKEN = "stale-token";
+  try {
+    const resolved = resolveRecallProjects([], env, current);
+    assert.deepEqual(resolved.projects, [realpathSync(current)]);
+
+    const recall = await recallProjectIndex("anything", 3, [], env, current);
+    assert.equal(recall.note, undefined, "the snapshot's server answered");
+    assert.equal(server.bodies.length, 1);
+    assert.equal((server.bodies[0] as Record<string, unknown>).projectPath, realpathSync(current));
+    assert.deepEqual(recall.projects, [realpathSync(current)]);
+  } finally {
+    if (previous.url === undefined) delete process.env.ANS_SERVER_URL; else process.env.ANS_SERVER_URL = previous.url;
+    if (previous.token === undefined) delete process.env.ANS_SERVER_TOKEN; else process.env.ANS_SERVER_TOKEN = previous.token;
+    await server.close();
+    rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("recall fallback reports an unknown project instead of borrowing one", async () => {
   const plain = mkdtempSync(join(tmpdir(), "ans-mcp-scope-plain-"));
   const home = mkdtempSync(join(tmpdir(), "ans-mcp-scope-home-"));
