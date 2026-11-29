@@ -705,7 +705,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   const attributionCalibration = opts.attributionCalibration ?? resolveActiveAttributionCalibration(host.env);
   // ponytail: share one SessionStore across CLI + MCP. In-memory DB by default;
   // opts.dbPath enables durable store for maintenance commands.
-  const dbPath = opts.dbPath ?? ":memory:";
+  const dbPath = opts?.dbPath ?? ":memory:";
   const store = new SqliteSessionStore(dbPath);
   // T2 #177: the per-call ledger shares the store's connection. Budget rows are
   // created/cleared by #187's session-registration point (initBudget /
