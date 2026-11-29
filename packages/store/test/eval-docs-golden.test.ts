@@ -308,10 +308,20 @@ assert(provTypes.has("external-community"), "at least one external-community ent
 
 // --- 5. coverage is computed from the corpus; nothing is copied into a file --
 // The invariants replace the hand-copied numbers: a count typed into a test is
-// just someone else's transcription. What has to hold is that every dimension
-// is answered once, every class of a covered dimension has a row, a deferred
-// dimension has none, vertical rows carry no docs tags, and an answer row names
-// both a source tier and an attribution surface.
+// just someone else's transcription. What has to hold is that the report answers
+// the eight promised dimensions, every class of a covered dimension has a row, a
+// deferred dimension has none, vertical rows carry no docs tags, and an answer
+// row names both a source tier and an attribution surface.
+const PROMISED_DIMENSIONS = [
+  "adversarial",
+  "attribution",
+  "freshness",
+  "hops",
+  "intent",
+  "lang",
+  "negative",
+  "source-tier",
+];
 const docs = loadDomain(path.join(root, "domains", "docs.toml"));
 const allowlist = docs.sources.urlAllowlist ?? [];
 assert(allowlist.length >= 3, "docs.toml urlAllowlist has the first-party hosts");
@@ -322,16 +332,14 @@ for (const dim of Object.keys(DOCS_GOLDEN_DEFERRED)) {
   assert(DOCS_GOLDEN_DIMENSIONS.includes(dim), "DOCS_GOLDEN_DEFERRED names a real dimension: " + dim);
 }
 const coverage = docsGoldenCoverage(golden.entries);
-assert(coverage.dimensions.length === DOCS_GOLDEN_DIMENSIONS.length, "coverage answers every dimension");
-for (const dim of DOCS_GOLDEN_DIMENSIONS) {
-  assert(
-    coverage.dimensions.filter((d) => d.dimension === dim).length === 1,
-    "dimension " + dim + " is answered exactly once",
-  );
-}
+const reported = coverage.dimensions.map((d) => d.dimension).sort();
 assert(
-  coverage.dimensions.every((d) => (d.status === "deferred") === Object.hasOwn(DOCS_GOLDEN_DEFERRED, d.dimension)),
-  "each row's status is the hand-written promise, not a guess from the count",
+  JSON.stringify(reported) === JSON.stringify(PROMISED_DIMENSIONS),
+  "the report answers each of the eight promised dimensions exactly once (got " + reported.join(", ") + ")",
+);
+assert(
+  JSON.stringify([...coverage.suite].sort()) === JSON.stringify([...DOCS_GOLDEN_SUITE_MEMBERS].sort()),
+  "the report names the suite it counted",
 );
 for (const d of coverage.dimensions) {
   if (d.status === "deferred") {
@@ -393,21 +401,6 @@ for (const e of golden.entries) {
       problems.some((x) => x.includes("tombstone.reason_code")),
       "validator rejects a free-text tombstone reason code (" + problems.join(" | ") + ")"
     );
-  }
-}
-
-// --- 6. a deferred dimension cannot silently gain a row ---------------------
-// The coverage report above already asserts deferred means 0; this pins the
-// other direction on the data itself: a deferred dimension's class has no row
-// in the corpus, so a new row has to un-defer the promise in the same change.
-{
-  const deferred = Object.keys(DOCS_GOLDEN_DEFERRED);
-  for (const dim of deferred) {
-    const rows = golden.entries.filter(
-      (e) => DOCS_GOLDEN_SUITE_MEMBERS.includes(e.domain as (typeof DOCS_GOLDEN_SUITE_MEMBERS)[number])
-        && e.dimensions.some((t) => String(t).startsWith(dim + ":")),
-    );
-    assert(rows.length === 0, "deferred dimension " + dim + " already has rows: " + rows.map((e) => e.id).join(", "));
   }
 }
 

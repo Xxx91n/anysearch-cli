@@ -29,14 +29,14 @@ export const DOCS_GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]> = {
   adversarial: ["injection"],
 };
 export const DOCS_GOLDEN_DIMENSIONS = Object.keys(DOCS_GOLDEN_DIMENSION_VALUES);
-// Coverage is asked of the docs suite, not of one entry's `domain` field:
-// docs-g0014 is domain "cold" and still carries the same eight tags, so a
-// domain === "docs" filter would quietly drop its rows from the counts.
+// Design: coverage counts the docs suite (["docs", "cold"]), not the entry's
+// own `domain` — docs-g0014 is domain "cold" and carries the same eight tags, so
+// a domain === "docs" filter would quietly drop its rows from the counts.
 export const DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"] as const;
-// The only coverage promises kept by hand: a dimension nobody has written a
-// row for yet, what entry would end that, and who owes it. Everything else —
-// counts, class histograms, which dimensions have rows — is computed from the
-// corpus by docsGoldenCoverage.
+// Design: only the human promise lives in code (which dimension has no row yet,
+// what entry would end that, who owes it); counts, class histograms and "which
+// dimensions have rows" are computed by docsGoldenCoverage — a coverage file, or
+// a script that writes one, just moves the transcription somewhere else.
 export const DOCS_GOLDEN_DEFERRED: Record<string, { entryTrigger: string; owner: string }> = {
   adversarial: {
     entryTrigger: "docs 域真实流量里第一次出现注入尝试",
@@ -218,8 +218,10 @@ export interface CoverageDimensionReport {
   dimension: string;
   status: "covered" | "deferred";
   count: number;
-  // Every class in the dimension's vocabulary, zeros included: a class with no
-  // row has to show up as 0, not vanish from the report.
+  // The dimension's vocabulary classes start at 0, so a class with no row shows
+  // up instead of vanishing. A tag outside the vocabulary (only reachable from a
+  // file the validator never saw) rides along under its own key rather than
+  // being dropped: the report shows what the corpus has, not what it should.
   classes: Record<string, number>;
   entryTrigger?: string;
   owner?: string;
@@ -505,11 +507,12 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
   for (const entry of entries) {
     if (!suite.has(entry.domain)) continue;
     for (const tag of entry.dimensions ?? []) {
-      const sep = String(tag).indexOf(":");
+      const text = String(tag);
+      const sep = text.indexOf(":");
       if (sep === -1) continue;
-      const hist = classes.get(String(tag).slice(0, sep));
+      const hist = classes.get(text.slice(0, sep));
       if (!hist) continue;
-      const value = String(tag).slice(sep + 1);
+      const value = text.slice(sep + 1);
       hist[value] = (hist[value] ?? 0) + 1;
     }
   }
