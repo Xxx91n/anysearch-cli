@@ -138,7 +138,7 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   // corpus wins: drop the block, naming the rows that disagree on stderr. The
   // parsed object is copied, never mutated.
   let j = parsedRoot;
-  const note: (message: string) => void = options.quiet ? () => {} : writeStderr;
+  const note = options.quiet ? () => {} : writeStderr;
   if (parsedRoot.golden !== undefined) {
     const corpus = join(dirname(file), GOLDEN_FILE);
     const check = checkCorpus(corpus);
@@ -202,10 +202,12 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   } as LooksLedger;
 }
 
-// The look number already spent for this key: the newest row's, or — for a legacy
-// @1 row that never carried one — the row count. nextLook and isLookStale both
-// read this, so the number a run computes and the number it later checks against
-// can never disagree.
+// The look number already spent for this key: the newest row's, or — when that row
+// carries no positive look number (a legacy @1 row, or a hand-edited 0) — the row
+// count. nextLook and isLookStale both read this, so the number a run computes and
+// the number it later checks against share one basis and cannot deadlock over a
+// compaction or a legacy row. The ledger can still move between the two reads of
+// cli.ts; that is what isLookStale is for.
 function spentLook(ledger: LooksLedger, key: string): number {
   const known = latestLook(ledger, key)?.look ?? 0;
   if (known > 0) return known;
@@ -218,9 +220,12 @@ export function nextLook(ledger: LooksLedger, key: string): number {
 
 // True when the ledger moved while the run was evaluating, so the look number
 // computed before the run is stale. Writing it would overwrite another writer's
-// row and spend the same look number twice. "Moved" covers a row appended, the
-// row dropped by compaction, and a calibrate reset — the newest row's look number
-// shows all three, where the row count would not.
+// row and spend the same look number twice. The newest row's look number is the
+// basis, not the row count: a compaction drops a row and another writer adds one,
+// so the count stays the same while the look number changes. An appended row and a
+// calibrate reset change both, and the newest look number catches them too. A
+// compaction that drops only an older row leaves the newest look number alone, and
+// that is not stale — this key's newest row is still the one the run computed from.
 export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
   return spentLook(ledger, key) !== look - 1;
 }
