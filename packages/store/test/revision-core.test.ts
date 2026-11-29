@@ -1,6 +1,7 @@
 // -D13: table-driven pure-core coverage for immutable revisions,
 // score bridge, L2 gate, prune reachability, and expand-contract migration plan.
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import {
   canonicalLabelsPayload,
   diffLabels,
@@ -17,6 +18,15 @@ import {
 } from "../src/eval/revision-core";
 import { CALIBRATION_CASES } from "../src/eval/calibration-cases";
 import { buildManifest } from "../src/eval/calibration-labels";
+
+// scripts/eval-revisions.mjs and the calibrate fixture load this module directly
+// with tsx, for a graph without typebox or a provider SDK in it: the canonical
+// JSON has to come from the retriever's leaf subpath, never its barrel.
+assert.doesNotMatch(
+  readFileSync(new URL("../src/eval/revision-core.ts", import.meta.url), "utf8"),
+  /from "@anysearch-cli\/retriever"/,
+  "revision-core imports the retriever barrel",
+);
 
 function recordsFor(cases = CALIBRATION_CASES, flip = 0): CalibrationLabelRecord[] {
   return cases.map((item, index) => ({
