@@ -77,6 +77,18 @@ const noUsageBlock = costOf(
 assert(noUsageBlock.basis === "unknown", "missing usage with rates: unpriced, not $0.0000");
 assert(noUsageBlock.usd === null, "missing usage with rates: null");
 
+// A catalogue estimate for a run with calls that reported nothing is not a bill:
+// it understates, so the gap wins over the estimate.
+const estimateWithGap = costOf(
+  usage({ calls: 3, costBasis: "price-estimate", costUsd: 0.002, missing: [MISSING_CONSOLIDATION_USAGE] }),
+  1,
+  2,
+);
+assert(estimateWithGap.basis === "unknown", "price estimate plus a usage gap: not priced");
+assert(estimateWithGap.usd === null, "price estimate plus a usage gap: null");
+const estimateWhole = costOf(usage({ calls: 3, costBasis: "price-estimate", costUsd: 0.002 }), 1, 2);
+assert(estimateWhole.basis === "price-estimate", "price estimate with every call reported: kept");
+
 // Only some calls went unpriced but the store still billed the rest: that money is
 // real, so the gap must not throw it away.
 const partlyPriced = costOf(
@@ -109,6 +121,12 @@ const noUsage = paidUsage(
 );
 assert(noUsage.costUsd === null, "no usage block: no price on the block");
 assert(noUsage.costBasis === "unknown", "no usage block: the basis says so");
+
+// The basis is `costOf`'s own word, so a run that never called the model keeps
+// "not-called" instead of being flattened into "unknown".
+const neverCalledReport = paidUsage(usage({ calls: 0 }), costOf(usage({ calls: 0 }), 1, 2));
+assert(neverCalledReport.costBasis === "not-called", "not-called survives the report's usage block");
+assert(neverCalledReport.costUsd === null, "not-called keeps no price");
 assert(noUsage.missing.includes(MISSING_CONSOLIDATION_USAGE), "no usage block: the usage gap stays");
 assert(noUsage.missing.includes(MISSING_CONSOLIDATION_COST), "no usage block: the price-unknown label stays");
 

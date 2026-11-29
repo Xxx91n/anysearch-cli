@@ -190,6 +190,8 @@ export interface FactCoverageReport {
   judgeModel: string;
   judgeRubricHash: string;
   snippetChars: number;
+  /** The rates behind every dollar figure, so a reader can redo the arithmetic. */
+  rates: { usdPerMTokIn: number | null; usdPerMTokOut: number | null };
   /** How many items ran. The arms carry their own `items` array, so the count needs its own name. */
   itemCount: number;
   factsTotal: number;
@@ -235,14 +237,11 @@ export function costOf(
   usdIn: number | undefined,
   usdOut: number | undefined,
 ): FactCoverageCost {
-  // A price the run already carries wins over both an estimate and a gap: the
-  // provider's own bill, a mix of both, or the catalogue rate the store priced
-  // itself. Reading it first keeps real money when only some calls went unpriced.
-  if (
-    usage.costBasis === "provider-reported" ||
-    usage.costBasis === "mixed" ||
-    usage.costBasis === "price-estimate"
-  ) {
+  // A bill someone else already paid outranks a gap: the provider's own figure, or
+  // the mix of its figure and the catalogue rate. Reading those first keeps real
+  // money when only some calls went unpriced. An estimate does not qualify — for a
+  // run with calls that reported nothing it would understate the bill.
+  if (usage.costBasis === "provider-reported" || usage.costBasis === "mixed") {
     return { usd: usage.costUsd, basis: usage.costBasis };
   }
   // A run with no calls never ran, and a call that came back without a usage block
@@ -250,6 +249,7 @@ export function costOf(
   // neither is priced from one; "$0.0000, priced" would be a lie in both cases.
   if (usage.calls === 0) return { usd: null, basis: "not-called" };
   if (usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) return { usd: null, basis: "unknown" };
+  if (usage.costBasis === "price-estimate") return { usd: usage.costUsd, basis: usage.costBasis };
   if (usdIn !== undefined || usdOut !== undefined) {
     // Price the whole prompt, cache reads and writes included: they are prompt
     // tokens the provider counted. Cache reads are usually billed below fresh
@@ -264,14 +264,15 @@ export function costOf(
 
 /**
  * The store's counters as the report publishes them. A price and a "price unknown"
- * gap must not describe the same block: whichever is true, the other goes.
+ * gap must not describe the same block: whichever is true, the other goes. The basis
+ * comes straight from `costOf`, so `not-called` and `unknown` keep their own names.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
   const priced = cost.usd !== null;
   return {
     ...usage,
     costUsd: priced ? cost.usd : null,
-    costBasis: priced ? cost.basis : "unknown",
+    costBasis: cost.basis,
     missing: priced ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
   };
 }
@@ -568,6 +569,7 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
     judgeModel: opts.judgeModel ?? opts.llm.model,
     judgeRubricHash: factJudgeRubricHash(),
     snippetChars,
+    rates: { usdPerMTokIn: opts.usdPerMTokIn ?? null, usdPerMTokOut: opts.usdPerMTokOut ?? null },
     itemCount: items.length,
     factsTotal: snippet.factsTotal,
     arms: { snippet, content },
@@ -593,16 +595,27 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   const COST_NOTES: Record<string, string> = {
     "operator-rate": "（按你给的单价估）",
     "operator-rate-partial": "（只给了输入或输出一边的价，另一边按 0 算，偏少）",
-    "mixed": "（其中一部分是估的）",
+    "mixed": "（供应商报的和按价目表估的混在一起）",
     "price-estimate": "（按模型价目表估）",
   };
-  const costNote = (basis: string): string => COST_NOTES[basis] ?? "";
+  const costNote = (arm: FactCoverageArmResult): string => {
+    if (arm.cost.basis === "mixed" && arm.usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) {
+      return "（供应商报的和估的混在一起，还有调用没回用量，偏少）";
+    }
+    return COST_NOTES[arm.cost.basis] ?? "";
+  };
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
   lines.push("- 生成时间：" + report.generatedAt);
   lines.push("- 摘要模型：" + report.llm.provider + "/" + report.llm.model + " @ " + report.llm.endpoint);
   lines.push("- 判官模型：" + (report.judgeModel || "(同摘要模型)") + "，判据 " + report.judgeRubricHash);
+  if (report.rates.usdPerMTokIn !== null || report.rates.usdPerMTokOut !== null) {
+    lines.push(
+      "- 单价：" + (report.rates.usdPerMTokIn ?? "未给") + " / " + (report.rates.usdPerMTokOut ?? "未给") +
+      " 美元每百万 token（输入/输出）",
+    );
+  }
   lines.push("- 条目 " + report.itemCount + "，事实 " + report.factsTotal + " 条");
   lines.push("");
   lines.push("| 喂法 | 覆盖 | 漏检 | 片段窗口内 | 窗口外 | 存进库的条目 | 输入 token（含缓存） | 输出 token | 成本 |");
@@ -617,7 +630,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
       " | " + arm.itemsStored + "/" + arm.items.length +
       " | " + arm.promptTokens +
       " | " + arm.usage.outputTokens +
-      " | " + usd(arm.cost.usd) + costNote(arm.cost.basis) +
+      " | " + usd(arm.cost.usd) + costNote(arm) +
       " |",
     );
   }
