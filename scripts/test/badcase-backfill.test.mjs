@@ -3,11 +3,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -39,7 +39,7 @@ const validatorSkip = validatorProbe.status === 3
   : false;
 const QUESTION = "How do I install the widget?";
 // The fixture host appears in the badcase, its docs.toml allowlist, the anchor
-// URLs and the crossCheck call below; one constant keeps them in step.
+// URLs and the allowlist call below; one constant keeps them in step.
 const DOCS_HOST = "docs.example.com";
 const DOCS_URL = "https://" + DOCS_HOST + "/install";
 
@@ -73,7 +73,7 @@ function badcase() {
     expected: expected(),
     intent: "howto",
     questionLang: "en",
-    dimensions: ["intent:howto", "lang:en"],
+    dimensions: ["intent:howto", "lang:en", "source-tier:reference", "attribution:claim"],
     stability_class: "controlled",
     provenance: { type: "internal-dogfood" },
   };
@@ -87,7 +87,7 @@ function liveRow(id, question) {
     questionLang: "en",
     intent: "howto",
     expected: expected(),
-    dimensions: ["intent:howto", "lang:en"],
+    dimensions: ["intent:howto", "lang:en", "source-tier:reference", "attribution:claim"],
     provenance: { type: "internal-dogfood", ref: "eval-badcases.json", harvestedAt: "2026-01-01" },
   };
 }
@@ -97,26 +97,6 @@ function golden(question = "How do I configure the widget?") {
     schema: GOLDEN_SCHEMA,
     scopes: { "docs-g0001": "live" },
     entries: [liveRow("docs-g0001", question)],
-  };
-}
-
-function coverage() {
-  return {
-    schema: GOLDEN_COVERAGE_SCHEMA,
-    domain: "docs",
-    recordedAt: "2026-11-27",
-    // Only the two dimensions the one live row tags count as covered; the rest
-    // are deferred with an owner, so the manifest agrees with the entries.
-    dimensions: [
-      { dimension: "intent", status: "covered", count: 1, classes: { howto: 1 } },
-      { dimension: "lang", status: "covered", count: 1, classes: { en: 1 } },
-      { dimension: "source-tier", status: "deferred", entryTrigger: "first spec-tier row", owner: "B1" },
-      { dimension: "freshness", status: "deferred", entryTrigger: "first active-page row", owner: "B1" },
-      { dimension: "attribution", status: "deferred", entryTrigger: "first claim-level row", owner: "B2" },
-      { dimension: "hops", status: "deferred", entryTrigger: "first multi-hop row", owner: "B2" },
-      { dimension: "negative", status: "deferred", entryTrigger: "first abstain row", owner: "B3" },
-      { dimension: "adversarial", status: "deferred", entryTrigger: "first injection attempt", owner: "B4" },
-    ],
   };
 }
 
@@ -140,7 +120,6 @@ function tree(t, options = {}) {
   writeFileSync(join(dir, "domains", "docs.toml"), "[sources]\nurlAllowlist = [\"" + DOCS_HOST + "\"]\n", "utf8");
   writeJson(join(dir, "eval-badcases.json"), { badcases: [badcase()] });
   writeJson(join(dir, GOLDEN_FILE), golden(options.goldenQuestion));
-  writeJson(join(dir, "eval-looks.coverage.json"), coverage());
   return dir;
 }
 
@@ -160,7 +139,7 @@ function run(dir, args, nodeArgs = [], env = {}) {
   return r;
 }
 
-const LEDGERS = [GOLDEN_FILE, "eval-badcases.json", "eval-looks.coverage.json"];
+const LEDGERS = [GOLDEN_FILE, "eval-badcases.json"];
 
 function ledgerText(dir, file) {
   try {
@@ -216,6 +195,20 @@ const REJECTS = [
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].question = "short"; },
     pattern: /at least 8 characters/,
+  },
+  {
+    name: "--new rejects an answer row without a source tier",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("source-tier:")); },
+    pattern: /answer entry must carry a source-tier tag/,
+    skip: validatorSkip,
+  },
+  {
+    name: "--new rejects an answer row without an attribution surface",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("attribution:")); },
+    pattern: /answer entry must carry an attribution tag/,
+    skip: validatorSkip,
   },
   {
     name: "--new rejects a dimension tag outside the vocabulary",
@@ -413,18 +406,6 @@ const REJECTS = [
     pattern: /scope for unknown entry docs-g9999/,
   },
   {
-    name: "coverage dimensions that are not an array are rejected",
-    file: "eval-looks.coverage.json",
-    edit: (c) => { c.dimensions = {}; },
-    pattern: /dimensions must be an array/,
-  },
-  {
-    name: "coverage dimensions holding a non-object are rejected",
-    file: "eval-looks.coverage.json",
-    edit: (c) => { c.dimensions.push(null); },
-    pattern: /dimensions must contain objects/,
-  },
-  {
     name: "--new rejects a dimension tag that is not dimension:value",
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].dimensions = ["howto"]; },
@@ -558,14 +539,15 @@ const REJECTS = [
   },
 ];
 
-for (const { name, file, edit, pattern } of REJECTS) {
-  test(name, (t) => {
+for (const { name, file, edit, pattern, skip } of REJECTS) {
+  test(name, { skip }, (t) => {
     expectFail(t, (dir) => { editJson(join(dir, file), edit); }, pattern);
   });
 }
 
-test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, (t) => {
+test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, async (t) => {
   const dir = tree(t);
+  const listing = readdirSync(dir).sort();
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
   const g = readJson(dir, GOLDEN_FILE);
@@ -579,30 +561,14 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
-  const cov = readJson(dir, "eval-looks.coverage.json");
-  const count = (dim) => cov.dimensions.find((d) => d.dimension === dim)?.count;
-  assert.equal(count("intent"), 2);
-  assert.equal(count("lang"), 2);
-  const classes = (dim) => cov.dimensions.find((d) => d.dimension === dim)?.classes;
-  assert.deepEqual(classes("intent"), { howto: 2 });
-  assert.deepEqual(classes("lang"), { en: 2 });
-});
-
-test("--new refuses a coverage manifest that disagrees with the corpus", { skip: validatorSkip }, (t) => {
-  const dir = tree(t);
-  editJson(join(dir, "eval-looks.coverage.json"), (c) => {
-    // A covered dimension no golden row carries: only the pre-write cross-check
-    // sees it.
-    const hops = c.dimensions.find((d) => d.dimension === "hops");
-    hops.status = "covered";
-    hops.count = 1;
-    delete hops.entryTrigger;
-    delete hops.owner;
-  });
-  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /hops: declared covered but no golden entry carries the tag/);
-  assert.equal(readJson(dir, "eval-badcases.json").badcases[0].status, "open", "nothing was written");
+  // No new name may appear: a coverage file, or a stray .tmp from an interrupted atomic write.
+  assert.deepEqual(readdirSync(dir).sort(), listing, "the run writes the two ledgers and nothing else");
+  // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
+  const { docsGoldenCoverage } = await import(VALIDATOR);
+  const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
+  assert(intent !== undefined, "the coverage report still has an intent dimension");
+  assert.equal(intent.count, 2, "the backfilled row is counted in the coverage view");
+  assert.equal(intent.classes.howto, 2, "both rows are howto");
 });
 
 test("--new persists a URL anchor with its stability_class", { skip: validatorSkip }, (t) => {
@@ -619,8 +585,6 @@ test("--new persists a URL anchor with its stability_class", { skip: validatorSk
   const entry = g.entries.at(-1);
   assert.deepEqual(entry.expected.mustHitUrls, [DOCS_URL]);
   assert.equal(entry.stability_class, "frozen-spec");
-  const cov = readJson(dir, "eval-looks.coverage.json");
-  assert.equal(cov.dimensions.find((d) => d.dimension === "intent")?.classes?.howto, 2);
 });
 
 test("a mustHitPaths-only answer row still auto-scopes live", { skip: validatorSkip }, (t) => {
@@ -663,20 +627,18 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   assert.equal(r.status, 0, r.stderr);
   // The refusal path must not have fired: this run loaded the validator.
   assert.doesNotMatch(r.stderr, /cannot load the store validator/, "the real validator must have run, not been refused");
-  const { crossCheckDocsGolden, validateCoverageManifest, validateDocsGoldenEntry } = docs;
+  const { checkDocsGoldenAllowlist, validateDocsGoldenEntry } = docs;
   const written = readJson(dir, GOLDEN_FILE);
-  const manifest = readJson(dir, "eval-looks.coverage.json");
   assert.deepEqual(validateDocsGoldenEntry(written.entries.at(-1)), [], "the written row passes the real entry validator");
-  assert.deepEqual(validateCoverageManifest(manifest), [], "the recount leaves a valid manifest");
   assert.deepEqual(
-    crossCheckDocsGolden(written, manifest, [DOCS_HOST]),
+    checkDocsGoldenAllowlist(written, [DOCS_HOST]),
     [],
-    "the recounted manifest still agrees with the entries it counts",
+    "the written corpus still sits inside the docs allowlist",
   );
 });
 
 test("--new rejects a question already in the golden corpus", (t) => {
-  // expectFail also asserts the three ledgers are byte-identical after the refusal.
+  // expectFail also asserts both ledgers are byte-identical after the refusal.
   expectFail(t, () => {}, /use --into/, ["--id", "docs-bc0001", "--new"], { goldenQuestion: QUESTION });
 });
 
@@ -701,9 +663,16 @@ test("--into and --new together are a usage error", (t) => {
 
 test("a validator that reports problems stops the write", (t) => {
   const dir = tree(t);
+  // Plain .mjs so this case also runs on nodes that cannot import the .ts
+  // validator. The dimension list is the shared one, so a ninth dimension
+  // reaches the stub too; the gate reads only dimensions and status.
   writeFileSync(
     join(dir, "forced-validator.mjs"),
-    "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
+    "const DIMENSIONS = " + JSON.stringify(Object.keys(GOLDEN_DIMENSION_VALUES)) + ";\n" +
+      "export function docsGoldenCoverage() {\n" +
+      "  return { dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
+      "}\n" +
+      "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",
   );
   const before = LEDGERS.map((file) => ledgerText(dir, file));
@@ -715,6 +684,24 @@ test("a validator that reports problems stops the write", (t) => {
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /would fail the store validator: forced problem/);
   expectLedgersUnchanged(dir, before, "despite the validator refusal");
+});
+
+test("a validator without docsGoldenCoverage stops the run", (t) => {
+  const dir = tree(t);
+  // The gate reads the coverage report, so a validator that only validates is
+  // not enough: without the report it cannot tell deferred from covered.
+  writeFileSync(
+    join(dir, "half-validator.mjs"),
+    "export function validateDocsGoldenEntry() { return []; }\n",
+    "utf8",
+  );
+  const before = LEDGERS.map((file) => ledgerText(dir, file));
+  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
+    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "half-validator.mjs")).href,
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /the store validator does not export docsGoldenCoverage/);
+  expectLedgersUnchanged(dir, before, "despite the missing export");
 });
 
 test("a validator that cannot load stops the run before anything is written", (t) => {
@@ -739,17 +726,6 @@ test("--into attaches to the same-question row", (t) => {
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0001");
-  // --into annotates two records; the coverage manifest is not one of them.
-  assert.equal(readJson(dir, "eval-looks.coverage.json").recordedAt, "2026-11-27");
-});
-
-test("--into runs with the coverage manifest gone", (t) => {
-  const dir = tree(t, { goldenQuestion: QUESTION });
-  rmSync(join(dir, "eval-looks.coverage.json"));
-  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(readJson(dir, "eval-badcases.json").badcases[0].promotedTo, "docs-g0001");
-  assert.equal(existsSync(join(dir, "eval-looks.coverage.json")), false, "attach must not recreate the manifest");
 });
 
 test("--new numbers docs rows from docs-g ids only", { skip: validatorSkip }, (t) => {
@@ -783,13 +759,32 @@ test("--new skips a tombstoned row with the same question", { skip: validatorSki
   assert.equal(b.badcases[0].status, "promoted");
 });
 
-test("--new rejects a deferred dimension", (t) => {
-  // The fixture manifest defers adversarial exactly like the real one.
+test("--new rejects a promised dimension that still has no row", { skip: validatorSkip }, (t) => {
+  // adversarial is promised in DOCS_GOLDEN_DEFERRED and the corpus has no row
+  // for it, so the first row is a hand write.
   expectFail(t, (dir) => {
     editJson(join(dir, "eval-badcases.json"), (b) => {
       b.badcases[0].dimensions.push("adversarial:injection");
     });
-  }, /deferred/);
+  }, /dimension 'adversarial' is deferred/);
+});
+
+test("--new fills a promised dimension that already has a row", { skip: validatorSkip }, (t) => {
+  const dir = tree(t);
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    const seeded = liveRow("docs-g0002", "How do I rotate the widget key?");
+    seeded.dimensions.push("adversarial:injection");
+    g.entries.push(seeded);
+    g.scopes["docs-g0002"] = "live";
+  });
+  editJson(join(dir, "eval-badcases.json"), (b) => {
+    b.badcases[0].dimensions.push("adversarial:injection");
+  });
+  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(r.status, 0, r.stderr);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.equal(g.entries.at(-1).id, "docs-g0003", "the new row follows the seeded one");
+  assert.equal(g.scopes["docs-g0003"], "live");
 });
 
 test("--into rejects a tombstone target", (t) => {
@@ -822,12 +817,6 @@ test("a broken eval-golden.json reports invalid JSON", (t) => {
   expectFail(t, (dir) => {
     writeFileSync(join(dir, GOLDEN_FILE), "{", "utf8");
   }, /invalid JSON in eval-golden\.json/);
-});
-
-test("a missing coverage file reports cannot read", (t) => {
-  expectFail(t, (dir) => {
-    rmSync(join(dir, "eval-looks.coverage.json"));
-  }, /cannot read eval-looks\.coverage\.json/);
 });
 
 test("--into rejects a domain mismatch", (t) => {
@@ -886,12 +875,6 @@ test("a null eval-badcases.json root is reported, not a TypeError", (t) => {
   }, /eval-badcases\.json root must be an object/);
 });
 
-test("a null eval-looks.coverage.json root is reported, not a TypeError", (t) => {
-  expectFail(t, (dir) => {
-    writeJson(join(dir, "eval-looks.coverage.json"), null);
-  }, /eval-looks\.coverage\.json root must be an object/);
-});
-
 test("an --id naming no badcase reports it", (t) => {
   expectFail(t, () => {}, /badcase not found: docs-bc9999/, ["--id", "docs-bc9999", "--new"]);
 });
@@ -906,20 +889,6 @@ test("an unparseable eval-badcases.json reports invalid JSON", (t) => {
   expectFail(t, (dir) => {
     writeFileSync(join(dir, "eval-badcases.json"), "{", "utf8");
   }, /invalid JSON in eval-badcases\.json/);
-});
-
-test("an unparseable eval-looks.coverage.json reports invalid JSON", (t) => {
-  expectFail(t, (dir) => {
-    writeFileSync(join(dir, "eval-looks.coverage.json"), "{", "utf8");
-  }, /invalid JSON in eval-looks\.coverage\.json/);
-});
-
-test("a dimension the manifest does not carry is named, not called deferred", (t) => {
-  expectFail(t, (dir) => {
-    editJson(join(dir, "eval-looks.coverage.json"), (c) => {
-      c.dimensions = c.dimensions.filter((d) => d.dimension !== "lang");
-    });
-  }, /dimension 'lang' is not in eval-looks\.coverage\.json/);
 });
 
 test("an --into naming no golden target reports it", (t) => {
@@ -940,13 +909,4 @@ test("a null eval-golden.json root is reported as a root problem", (t) => {
   expectFail(t, (dir) => {
     writeJson(join(dir, GOLDEN_FILE), null);
   }, /eval-golden\.json root must be an object/);
-});
-
-test("the coverage fixture lists exactly the dimensions the mirror knows", () => {
-  // The manifest is fixture prose (status, trigger, owner per dimension), but its
-  // dimension names come from the one vocabulary a ninth slice would change.
-  assert.deepEqual(
-    coverage().dimensions.map((d) => d.dimension).sort(),
-    Object.keys(GOLDEN_DIMENSION_VALUES).sort(),
-  );
 });

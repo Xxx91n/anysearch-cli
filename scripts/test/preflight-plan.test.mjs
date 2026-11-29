@@ -130,9 +130,6 @@ test("windows separators name the same package", () => {
 
 test("a root file runs the packages whose tests read it, and stops there", () => {
   for (const [files, readers] of [
-    // Store is the one reader here; kernel depends on store but its tests do
-    // not read this file, so the dependent does not run.
-    [["eval-looks.coverage.json"], EXPECTED_ROOT_READERS["eval-looks.coverage.json"]],
     [["domains/docs.toml"], DOMAIN_READERS],
     [["domains/research.toml", "domains/default.toml"], DOMAIN_READERS],
     [["eval-looks.json"], EXPECTED_ROOT_READERS["eval-looks.json"]],

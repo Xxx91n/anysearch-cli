@@ -1,9 +1,9 @@
-// B1/D5: docs-domain golden corpus + coverage manifest contract.
+// B1/D5: docs-domain golden corpus + the coverage view computed from it.
 // The corpus lives in eval-golden.json, its own file, so a broken write to the
 // look ledger (eval-looks.json) can no longer take it down. This test is the
 // mechanical honesty loop: entry schema, provenance anchor honesty, allowlist
-// subset, manifest covered|deferred consistency, the fail-closed reader, and
-// ledger writer round-trip preservation of unknown fields.
+// subset, the coverage invariants, the fail-closed reader, and ledger writer
+// round-trip preservation of unknown fields.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -17,16 +17,18 @@ import {
 import { GOLDEN_FILE, isLiveScope, isStubScope } from "../src/eval/corpus-files";
 import { readGoldenFile } from "../src/eval/golden-file";
 import {
+  DOCS_GOLDEN_DEFERRED,
   DOCS_GOLDEN_DIMENSIONS,
+  DOCS_GOLDEN_DIMENSION_VALUES,
+  DOCS_GOLDEN_SUITE_MEMBERS,
   GOLDEN_SCOPE_VALUES,
   TOMBSTONE_REASON_CODES,
-  validateCoverageManifest,
+  checkDocsGoldenAllowlist,
+  docsGoldenCoverage,
   validateDocsGoldenEntry,
   validateDocsGoldenSet,
-  crossCheckDocsGolden,
   isScratchRef,
   isWellFormedScratchRef,
-  type CoverageManifest,
 } from "../src/eval/docs-golden";
 import { loadDomain, loadDomainByNameIn } from "../src/domain-loader";
 import { goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
@@ -172,6 +174,8 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
       ["a stability_class outside the vocabulary", onlyRow({ stability_class: "stable" })],
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
+      ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
+      ["an answer row without an attribution tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("attribution:")) })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
@@ -304,16 +308,115 @@ const provTypes = new Set(golden.entries.map((e) => e.provenance.type));
 assert(provTypes.has("internal-dogfood"), "at least one internal-dogfood entry");
 assert(provTypes.has("external-community"), "at least one external-community entry");
 
-// --- 5. the manifest declares every dimension and stays consistent ----------
-const manifest = JSON.parse(fs.readFileSync(path.join(root, "eval-looks.coverage.json"), "utf8")) as CoverageManifest;
-const manifestProblems = validateCoverageManifest(manifest);
-assert(manifestProblems.length === 0, "coverage manifest valid: " + manifestProblems.join(" | "));
-
+// --- 5. coverage is computed from the corpus; nothing is copied into a file --
+// The invariants replace the hand-copied numbers: a count typed into a test is
+// just someone else's transcription. What has to hold is that the report answers
+// the eight promised dimensions, every class of a covered dimension has a row, a
+// dimension with no row carries no classes, vertical rows carry no docs tags, and
+// an answer row names both a source tier and an attribution surface.
+const PROMISED_DIMENSIONS = [
+  "adversarial",
+  "attribution",
+  "freshness",
+  "hops",
+  "intent",
+  "lang",
+  "negative",
+  "source-tier",
+];
 const docs = loadDomain(path.join(root, "domains", "docs.toml"));
 const allowlist = docs.sources.urlAllowlist ?? [];
 assert(allowlist.length >= 3, "docs.toml urlAllowlist has the first-party hosts");
-const crossProblems = crossCheckDocsGolden(golden, manifest, allowlist);
-assert(crossProblems.length === 0, "entries vs manifest vs allowlist consistent: " + crossProblems.join(" | "));
+const crossProblems = checkDocsGoldenAllowlist(golden, allowlist);
+assert(crossProblems.length === 0, "entries vs allowlist consistent: " + crossProblems.join(" | "));
+
+for (const dim of Object.keys(DOCS_GOLDEN_DEFERRED)) {
+  assert(DOCS_GOLDEN_DIMENSIONS.includes(dim), "DOCS_GOLDEN_DEFERRED names a real dimension: " + dim);
+}
+const coverage = docsGoldenCoverage(golden.entries);
+const reported = coverage.dimensions.map((d) => d.dimension).sort();
+assert(
+  JSON.stringify(reported) === JSON.stringify(PROMISED_DIMENSIONS),
+  "the report answers each of the eight promised dimensions exactly once (got " + reported.join(", ") + ")",
+);
+assert(
+  JSON.stringify([...coverage.suite].sort()) === JSON.stringify(["cold", "docs"]),
+  "the report names the suite it counted (docs + cold, not the entry domain)",
+);
+// A promise says the dimension is still waiting for its first row. Once the
+// corpus has one, the report reads covered and the backfill gate only refuses
+// deferred, so a promise left behind goes unnoticed by everything else; this is
+// the assertion that turns "forgot to drop it" red.
+for (const [dim, promise] of Object.entries(DOCS_GOLDEN_DEFERRED)) {
+  const report = coverage.dimensions.find((d) => d.dimension === dim);
+  assert(
+    report !== undefined && report.count === 0,
+    dim + " is promised in DOCS_GOLDEN_DEFERRED but the corpus has " + String(report?.count) + " row(s); drop the promise (entryTrigger: " + promise.entryTrigger + ")",
+  );
+}
+for (const d of coverage.dimensions) {
+  if (d.status !== "covered") {
+    assert(d.count === 0, d.status + " " + d.dimension + " has no entries (got " + d.count + ")");
+    if (d.status === "deferred") assert(!!d.entryTrigger && !!d.owner, "deferred " + d.dimension + " names entryTrigger + owner");
+    continue;
+  }
+  for (const cls of DOCS_GOLDEN_DIMENSION_VALUES[d.dimension] ?? []) {
+    assert((d.classes[cls] ?? 0) >= 1, d.dimension + " class " + cls + " has at least one entry");
+  }
+}
+// Status is a function of the rows and the promise: a row reads covered, no
+// row with a promise reads deferred, no row without one reads unclaimed.
+{
+  const empty = docsGoldenCoverage([]).dimensions;
+  assert(
+    empty.every((d) => d.count === 0),
+    "an empty corpus counts nothing"
+  );
+  const promised = empty.filter((d) => d.status === "deferred");
+  assert(
+    promised.length === Object.keys(DOCS_GOLDEN_DEFERRED).length && promised.every((d) => !!d.entryTrigger && !!d.owner),
+    "every promised dimension reads deferred with a trigger and an owner"
+  );
+  assert(
+    empty.filter((d) => d.status === "unclaimed").length === empty.length - promised.length,
+    "a dimension with no row and no promise reads unclaimed"
+  );
+  const dim = Object.keys(DOCS_GOLDEN_DEFERRED)[0] ?? "";
+  const value = (DOCS_GOLDEN_DIMENSION_VALUES[dim] ?? [])[0] ?? "";
+  const row = { domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const filled = docsGoldenCoverage([row]).dimensions.find((d) => d.dimension === dim);
+  assert(
+    filled?.status === "covered" && filled.count === 1 && filled.entryTrigger === undefined,
+    "a row in a deferred dimension reads covered (no deferral fields beside a count)"
+  );
+}
+// Counts come from the suite, not from `domain === "docs"`: the cold-domain row
+// (docs-g0014) rides the same eight tags, and filtering on the entry's own
+// domain would quietly shrink the report.
+const docsOnlyCounts = new Map<string, number>(
+  docsGoldenCoverage(golden.entries.filter((e) => e.domain === "docs")).dimensions.map((d) => [d.dimension, d.count] as const),
+);
+assert(
+  coverage.dimensions.some((d) => d.count > (docsOnlyCounts.get(d.dimension) ?? 0)),
+  "the cold-domain suite member's tags are counted (coverage is by suite, not by entry domain)",
+);
+// The two slice vocabularies stay apart, so neither report counts the other's rows.
+for (const e of golden.entries) {
+  if (!e.dimensions.some((t) => String(t).startsWith("stratum:") || String(t).startsWith("vdomain:"))) continue;
+  const docsTag = e.dimensions.find((t) => Object.hasOwn(DOCS_GOLDEN_DIMENSION_VALUES, String(t).slice(0, String(t).indexOf(":"))));
+  assert(docsTag === undefined, e.id + ": vertical row carries no docs tag (found " + String(docsTag) + ")");
+}
+// A refusal names no source tier and no attribution surface because it
+// attributes nothing; an answer row that skipped either would be promising less
+// than the corpus means by "answer". The entry validator refuses the same pair,
+// so this loop is the second layer: it still catches a bad row if the validator
+// rule is ever dropped (the spec asks for the invariant here by name).
+for (const e of golden.entries) {
+  if (!DOCS_GOLDEN_SUITE_MEMBERS.includes(e.domain as (typeof DOCS_GOLDEN_SUITE_MEMBERS)[number])) continue;
+  if (e.tombstone !== undefined || e.expected.verdict !== "answer") continue;
+  assert(e.dimensions.some((t) => t.startsWith("source-tier:")), e.id + ": answer row names a source tier");
+  assert(e.dimensions.some((t) => t.startsWith("attribution:")), e.id + ": answer row names an attribution surface");
+}
 
 // --- 5b. /: cell tombstones are explicit + machine-checked ---
 // A demoted cell leaves the measurable set by design: it holds no scope, no
@@ -341,16 +444,6 @@ assert(crossProblems.length === 0, "entries vs manifest vs allowlist consistent:
     );
   }
 }
-
-// --- 6. deferred dimensions carry named entry triggers -----------------------
-const deferred = manifest.dimensions.filter((d) => d.status === "deferred");
-for (const d of deferred) {
-  assert(!!d.entryTrigger && !!d.owner, "deferred dimension " + d.dimension + " names trigger + owner");
-}
-assert(
-  manifest.dimensions.some((d) => d.status === "deferred") || golden.entries.length >= 8,
-  "manifest declares deferred dims honestly or the batch stands alone"
-);
 
 // --- 7. the ledger no longer carries the corpus; unknown fields survive ------
 const ledger = readLooksLedger(path.join(root, "eval-looks.json"));

@@ -4,7 +4,6 @@
 // validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
-export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
 // What every live-only reader filters on; the same equality corpus-files.ts
@@ -127,6 +126,17 @@ export function goldenShapeProblems(doc) {
         continue;
       }
       if (!scoped) problems.push("entry " + e.id + " has no scope");
+      // Same rule as the store validator: every non-vertical answer row names
+      // a source tier and an attribution surface. This vertical test is a
+      // hand-copied mirror of the validator's `isVerticalEntry` (tombstones
+      // were continued above), so a new vertical marker has to be added here
+      // too.
+      const isVerticalRow = e.vertical !== undefined || expected?.vertical !== undefined;
+      if (!isVerticalRow && verdict === "answer") {
+        const tags = Array.isArray(e.dimensions) ? e.dimensions : [];
+        if (!tags.some((t) => typeof t === "string" && t.startsWith("source-tier:"))) problems.push("entry " + e.id + " answer row must carry a source-tier tag");
+        if (!tags.some((t) => typeof t === "string" && t.startsWith("attribution:"))) problems.push("entry " + e.id + " answer row must carry an attribution tag");
+      }
     }
     for (const id of Object.keys(scopes)) {
       if (!ids.has(id)) problems.push("scope for unknown entry " + id);

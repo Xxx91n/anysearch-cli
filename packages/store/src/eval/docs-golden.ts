@@ -1,13 +1,13 @@
 // The docs-domain golden corpus lives in its own repo-root file,
 // eval-golden.json. This module owns the entry schema, the eight-dimension
-// slice vocabulary, the scope values, and the eval-looks.coverage.json contract.
+// slice vocabulary, the scope values, and the coverage view computed from the
+// corpus.
 //
 // It takes no runtime imports: scripts/badcase-backfill.mjs loads this file with
 // plain node, and a runtime import without a file extension fails to resolve
 // there. `import type` is erased by the type stripping and stays fine.
 
 export const DOCS_GOLDEN_SCHEMA = "anysearch/docs-golden@1";
-export const DOCS_GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
 
 // The only values `scopes` may use; readGoldenFile rejects anything else.
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"] as const;
@@ -29,6 +29,17 @@ export const DOCS_GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]> = {
   adversarial: ["injection"],
 };
 export const DOCS_GOLDEN_DIMENSIONS = Object.keys(DOCS_GOLDEN_DIMENSION_VALUES);
+// Coverage counts the docs suite. docs-g0014 is domain "cold" and carries the
+// same eight tags, so filtering on domain === "docs" would drop its rows.
+export const DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"] as const;
+// Dimensions with no row yet: what entry would end the wait, and who owes it.
+// Counts and histograms are computed by docsGoldenCoverage.
+export const DOCS_GOLDEN_DEFERRED: Record<string, { entryTrigger: string; owner: string }> = {
+  adversarial: {
+    entryTrigger: "docs 域真实流量里第一次出现注入尝试",
+    owner: "@Xxx91n",
+  },
+};
 export const DOCS_GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"] as const;
 // controlled vocabulary for provenance.refStatus — the list is closed so free text
 // cannot drift, same guard as TOMBSTONE_REASON_CODES.
@@ -37,9 +48,9 @@ export type DocsGoldenRefStatus = (typeof DOCS_GOLDEN_REF_STATUSES)[number];
 export const DOCS_GOLDEN_VERDICTS = ["answer", "abstain"] as const;
 
 // draft: vertical-eval strata vocabulary. Kept in a SEPARATE
-// map from DOCS_GOLDEN_DIMENSION_VALUES — the coverage manifest asserts exact
-// tag-count equality for the eight docs dimensions, so vertical entries must
-// never carry docs-dimension tags; their slice accounting rides on these two.
+// map from DOCS_GOLDEN_DIMENSION_VALUES — coverage counts only the eight docs
+// dimensions, so vertical entries must never carry docs-dimension tags; their
+// slice accounting rides on these two.
 export const VERTICAL_DIMENSION_VALUES: Record<string, readonly string[]> = {
   stratum: ["parameterized", "semantic", "control"],
   // "ip" entered the vocabulary when the upstream get_sub_domains(domain="ip")
@@ -214,19 +225,22 @@ export interface DocsGoldenSet {
   schema: string;
   entries: DocsGoldenEntry[];
 }
-export interface CoverageDimension {
+export interface CoverageDimensionReport {
   dimension: string;
-  status: "covered" | "deferred";
-  count?: number;
-  classes?: Record<string, number>;
+  status: "covered" | "deferred" | "unclaimed"; // deferred: promised but empty; unclaimed: empty with no promise
+  count: number;
+  // Every vocabulary class is listed, zero counts included. A tag outside the
+  // vocabulary has two shapes: an unknown class under a known dimension keeps
+  // its own key and is counted, an unknown dimension prefix is dropped and
+  // counts nowhere.
+  classes: Record<string, number>;
   entryTrigger?: string;
   owner?: string;
 }
-export interface CoverageManifest {
-  schema: string;
-  domain: string;
-  recordedAt: string;
-  dimensions: CoverageDimension[];
+export interface CoverageReport {
+  // The domains the counts were taken from: docs and cold.
+  suite: string[];
+  dimensions: CoverageDimensionReport[];
 }
 
 // draft: id families — docs-gNNNN (docs batch),
@@ -369,9 +383,8 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
   if (tags.length === 0) {
     p.push("dimensions must be a non-empty string[]");
   } else if (isVerticalEntry) {
-    // vertical-family entries use the vertical slice vocabulary ONLY —
-    // the coverage manifest asserts exact tag-count equality on the eight
-    // docs dimensions, so vertical entries must not carry docs-dim tags.
+    // Vertical entries carry the vertical vocabulary only: the two tag sets
+    // stay apart, so the docs report reads docs rows and only docs rows.
     for (const d of tags) {
       const [dim, val] = String(d).split(":");
       const allowed = VERTICAL_DIMENSION_VALUES[dim ?? ""];
@@ -390,6 +403,12 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     }
     if (!tags.includes("intent:" + e.intent)) p.push("missing intent tag consistent with intent field");
     if (!tags.includes("lang:" + e.questionLang)) p.push("missing lang tag consistent with questionLang");
+    // An answer row names a source tier and an attribution surface; an abstain
+    // row attributes nothing and carries neither.
+    if (exp?.verdict === "answer") {
+      if (!tags.some((d) => String(d).startsWith("source-tier:"))) p.push("answer entry must carry a source-tier tag");
+      if (!tags.some((d) => String(d).startsWith("attribution:"))) p.push("answer entry must carry an attribution tag");
+    }
   }
   if (e.stability_class !== undefined && !DOCS_GOLDEN_STABILITY_CLASSES.includes(e.stability_class as DocsGoldenStabilityClass)) p.push("stability_class outside controlled|frozen-spec|external");
   if (e.failure_class !== undefined && (typeof e.failure_class !== "string" || e.failure_class.length === 0)) p.push("failure_class must be a non-empty string");
@@ -486,32 +505,46 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
   return p;
 }
 
-export function validateCoverageManifest(raw: unknown): string[] {
-  const p: string[] = [];
-  const m = raw as Partial<CoverageManifest> | undefined;
-  if (!m || typeof m !== "object") return ["manifest is not an object"];
-  if (m.schema !== DOCS_GOLDEN_COVERAGE_SCHEMA) p.push("schema must be " + DOCS_GOLDEN_COVERAGE_SCHEMA);
-  if (m.domain !== "docs") p.push('domain must be "docs"');
-  if (typeof m.recordedAt !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(m.recordedAt)) p.push("recordedAt ISO date required");
-  if (!Array.isArray(m.dimensions)) return [...p, "dimensions must be an array"];
-  const seen = new Set<string>();
-  for (const d of m.dimensions) {
-    const dim = d?.dimension;
-    if (typeof dim !== "string" || !(dim in DOCS_GOLDEN_DIMENSION_VALUES)) p.push("unknown dimension: " + String(dim));
-    if (typeof dim === "string") {
-      if (seen.has(dim)) p.push("duplicate dimension: " + dim);
-      seen.add(dim);
-      if (d.status !== "covered" && d.status !== "deferred") p.push(dim + ": status must be covered|deferred");
-      if (d.status === "deferred" && (!d.entryTrigger || !d.owner)) p.push(dim + ": deferred requires entryTrigger + owner");
-      if (d.status === "covered" && typeof d.count !== "number") p.push(dim + ": covered requires count");
+// Coverage is computed from the entries on every call, tombstones excluded.
+// A dimension with rows reads covered; a dimension with no row and a
+// DOCS_GOLDEN_DEFERRED promise reads deferred; with no row and no promise,
+// unclaimed.
+export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
+  const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
+  const classes = new Map<string, Map<string, number>>();
+  for (const dimension of DOCS_GOLDEN_DIMENSIONS) {
+    const hist = new Map<string, number>();
+    for (const value of DOCS_GOLDEN_DIMENSION_VALUES[dimension] ?? []) hist.set(value, 0);
+    classes.set(dimension, hist);
+  }
+  for (const entry of entries) {
+    if (entry.tombstone !== undefined) continue;
+    if (!suite.has(entry.domain)) continue;
+    for (const tag of entry.dimensions ?? []) {
+      const text = String(tag);
+      const sep = text.indexOf(":");
+      if (sep === -1) continue;
+      const hist = classes.get(text.slice(0, sep));
+      if (!hist) continue;
+      const value = text.slice(sep + 1);
+      hist.set(value, (hist.get(value) ?? 0) + 1);
     }
   }
-  for (const dim of DOCS_GOLDEN_DIMENSIONS) if (!seen.has(dim)) p.push("manifest missing dimension: " + dim);
-  return p;
+  return {
+    suite: [...DOCS_GOLDEN_SUITE_MEMBERS],
+    dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
+      const hist = classes.get(dimension) ?? new Map<string, number>();
+      const count = [...hist.values()].reduce((sum, n) => sum + n, 0);
+      const report = { dimension, count, classes: Object.fromEntries(hist) };
+      if (count > 0) return { ...report, status: "covered" as const };
+      const promise: { entryTrigger: string; owner: string } | undefined = DOCS_GOLDEN_DEFERRED[dimension];
+      return promise ? { ...report, status: "deferred" as const, ...promise } : { ...report, status: "unclaimed" as const };
+    }),
+  };
 }
 
-// Honesty contract: entries vs manifest vs the domain urlAllowlist.
-export function crossCheckDocsGolden(set: DocsGoldenSet, manifest: CoverageManifest, allowlist: string[]): string[] {
+// Entries against the domain urlAllowlist.
+export function checkDocsGoldenAllowlist(set: DocsGoldenSet, allowlist: string[]): string[] {
   const p: string[] = [];
   const allow = new Set(allowlist);
   for (const e of set.entries) {
@@ -528,35 +561,6 @@ export function crossCheckDocsGolden(set: DocsGoldenSet, manifest: CoverageManif
         if (!allow.has(host)) p.push(e.id + ": mustHitUrl host " + host + " outside allowlist");
       } catch {
         p.push(e.id + ": mustHitUrl unparseable: " + u);
-      }
-    }
-  }
-  const counts = new Map<string, number>();
-  const classHist = new Map<string, Map<string, number>>();
-  for (const e of set.entries) {
-    for (const t of e.dimensions) {
-      const sep = t.indexOf(":");
-      const dim = t.slice(0, sep);
-      const cls = t.slice(sep + 1);
-      counts.set(dim, (counts.get(dim) ?? 0) + 1);
-      const h = classHist.get(dim) ?? new Map<string, number>();
-      h.set(cls, (h.get(cls) ?? 0) + 1);
-      classHist.set(dim, h);
-    }
-  }
-  for (const d of manifest.dimensions) {
-    const n = counts.get(d.dimension) ?? 0;
-    if (d.status === "covered" && n === 0) p.push(d.dimension + ": declared covered but no golden entry carries the tag");
-    if (d.status === "covered" && d.count !== n) p.push(d.dimension + ": manifest count " + d.count + " != actual " + n);
-    if (d.status === "deferred" && n > 0) p.push(d.dimension + ": declared deferred but " + n + " golden entries carry the tag");
-    // declared class breakdown must match the actual tag histogram —
-    // count alone staying right is not enough for an honesty artifact.
-    if (d.status === "covered" && d.classes) {
-      const h = classHist.get(d.dimension) ?? new Map<string, number>();
-      for (const k of new Set([...Object.keys(d.classes), ...h.keys()])) {
-        const declared = d.classes[k] ?? 0;
-        const actual = h.get(k) ?? 0;
-        if (declared !== actual) p.push(d.dimension + ": class '" + k + "' manifest " + declared + " != actual " + actual);
       }
     }
   }

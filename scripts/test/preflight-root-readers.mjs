@@ -7,7 +7,6 @@ const ANSWERS = {
   "AGENTS.md": ["@anysearch-cli/store"],
   "eval-badcases.json": ["@anysearch-cli/kernel", "@anysearch-cli/store"],
   "eval-golden.json": ["@anysearch-cli/kernel", "@anysearch-cli/store"],
-  "eval-looks.coverage.json": ["@anysearch-cli/store"],
   "eval-looks.json": ["@anysearch-cli/store"],
 };
 
