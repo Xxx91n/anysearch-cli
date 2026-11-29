@@ -93,6 +93,8 @@ test("MCP default engine uses 8000ms and search_web / research_web report struct
     "ANS_DB_PATH",
     "ANS_DOMAINS_DIR",
     "ANS_DOMAIN",
+    "ANS_ALLOW_ENV_OVERRIDE",
+    "ANS_URL_ALLOWLIST",
     "HOME",
     "USERPROFILE",
     "ANYSEARCH_ENDPOINT",
@@ -112,6 +114,8 @@ test("MCP default engine uses 8000ms and search_web / research_web report struct
     process.env.ANS_DB_PATH = dbPath;
     process.env.ANS_DOMAINS_DIR = domainsDir;
     process.env.ANS_DOMAIN = "mcpdeadline";
+    process.env.ANS_ALLOW_ENV_OVERRIDE = "0";
+    delete process.env.ANS_URL_ALLOWLIST;
     process.env.HOME = dir;
     process.env.USERPROFILE = dir;
     process.env.ANYSEARCH_ENDPOINT = stub.endpoint;
