@@ -194,7 +194,7 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
     // The gate is a mirror; the validator is the rule. A "#fragment" ref needs
     // both sides, and that copy must refuse on its own rather than only through
     // the mirror above.
-    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 ", "eval-badcases.json #docs-bc0001", "eval-badcases.json# docs-bc0001", "eval-badcases.json#./docs-bc0001", "./eval-badcases.json#docs-bc0001", "/eval-badcases.json#docs-bc0001", "docs//eval/x.md", "../outside.md") {
+    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 ", "eval-badcases.json #docs-bc0001", "eval-badcases.json# docs-bc0001", "eval-badcases.json#./docs-bc0001", "./eval-badcases.json#docs-bc0001", "/eval-badcases.json#docs-bc0001", "docs//eval/x.md", "../outside.md"]) {
       const problems = validateDocsGoldenEntry(
         Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } }),
       );
