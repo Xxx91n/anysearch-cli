@@ -79,7 +79,7 @@ ans auth repair                # 文件坏了：能读的都留下，只丢掉�
 - 环境变量仍然优先：`ANS_LLM_API_KEY`、或该 provider 自己的 `*_API_KEY`。
 - 每条绑定到具体的 provider；模型用的 key 还会绑定到当时的端点。换了端点或 provider 就不会发出去，要重新录。
 - 文件坏了（不是 JSON、结构不对、某条读不了）时，`set` 和 `remove` 都不会去改写它，只报错并点名文件；`ans auth` 把看不见的 provider 标成 `[BROKEN]` 而不是 `not set`，退出码 1。要修就 `ans auth repair`，能读的条目留下，只丢读不了的那几条。
-- 写之前按平台自己的方式建访问保护并核对：POSIX 看 600，Windows 看解析出来的 ACL（不是拿 POSIX mode 冒充）。建不起来就明确失败，不会宽松落盘。
+- 写之前按平台自己的方式建访问保护并核对：POSIX 看 600，Windows 看解析出来的 ACL（不是拿 POSIX mode 冒充）。建不起来就明确失败，不会宽松落盘。用户根（`~/.ans`）在 Windows 上还会做一次可继承的 owner-only 边界，数据库和它的 SQLite 附属文件跟着继承；数据库和安装令牌是能做就做——失败只告警一次并记进 `ans doctor`，不挡命令。
 
 ## 域名与拒答
 

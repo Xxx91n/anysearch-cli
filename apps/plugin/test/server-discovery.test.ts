@@ -6,6 +6,7 @@
 // the dead-process guard.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,9 +38,9 @@ test("token: one file per installation, shared by every project's hook", () => {
     assert.equal(second.generated, false);
     assert.equal(second.token, first.token, "a second caller reads the same token instead of minting one");
     assert.deepEqual(
-      readdirSync(join(home, ".ans")),
-      ["server-token"],
-      "publishing the token leaves no temp file behind",
+      readdirSync(join(home, ".ans")).sort(),
+      [".permissions.json", "server-token"],
+      "publishing the token leaves no temp file behind (the permission record is the only extra)",
     );
 
     // A first-run file that is empty (crashed writer) is replaced, not trusted.
@@ -52,6 +53,26 @@ test("token: one file per installation, shared by every project's hook", () => {
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test(
+  "token: Windows gives the published file an owner-only DACL",
+  { skip: process.platform !== "win32" ? "Windows ACLs are only real on Windows" : false },
+  () => {
+    const { home, env } = homeEnv("token-acl");
+    try {
+      const resolved = resolveServerToken(env);
+      const icacls = join(process.env.SystemRoot || "C:\\Windows", "System32", "icacls.exe");
+      const listed = execFileSync(icacls, [resolved.path], { encoding: "utf8", windowsHide: true });
+      assert.doesNotMatch(listed, /\(I\)/, "the token must not inherit an ACE: " + listed);
+      assert.doesNotMatch(listed, /BUILTIN\\Users|Authenticated Users|Everyone/i, listed);
+      assert.match(listed, /\(F\)/, "the token grants full control: " + listed);
+      assert.match(listed, /SYSTEM/i, listed);
+      assert.match(listed, /Administrators/i, listed);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
 
 test("endpoint: explicit env, then the published address, then the default", () => {
   const { home, env } = homeEnv("endpoint");

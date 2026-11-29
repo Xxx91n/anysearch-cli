@@ -20,11 +20,15 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, 
 import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
+  ansHomeDir,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
   ansServerTokenPath,
+  isPathInside,
 } from "./ans-paths.js";
+import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
+import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -129,6 +133,65 @@ export function readPublishedServerUrl(env: NodeJS.ProcessEnv = process.env): st
   return DEFAULT_SERVER_URL;
 }
 
+function tokenProtectionWarning(path: string, reason: string): void {
+  warnOwnerOnlyOnce("token:" + path,
+    "[anysearch] 安装令牌 " + path + " 没能收紧权限（" + reason + "）；同机其他账户可能读得到它。" +
+    "设 ANS_SERVER_TOKEN 可以绕过这个文件，或删掉它让下次运行重新生成。");
+}
+
+/** Apply and verify owner-only on a token file; best-effort, never throws. */
+function protectTokenFile(path: string, displayPath: string = path): void {
+  const applied = applyOwnerOnly(path, "file");
+  if (!applied.ok) {
+    tokenProtectionWarning(displayPath, applied.reason);
+    return;
+  }
+  let subject = "";
+  if (process.platform === "win32") {
+    try {
+      subject = currentUserSid();
+    } catch (error) {
+      tokenProtectionWarning(displayPath, errorText(error));
+      return;
+    }
+  }
+  const verified = verifyOwnerOnly(path, subject);
+  if (!verified.ok) tokenProtectionWarning(displayPath, verified.reason);
+}
+
+/**
+ * A healthy, fresh record written by this account means the token inherits a
+ * verified boundary, so a hook process does not spawn whoami/icacls per event.
+ */
+function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolean {
+  const record = readPermissionsRecord(ansHomeDir(env));
+  if (!record || !record.ok || !permissionsRecordUsable(record)) return false;
+  return record.roots.some((root) => isPathInside(path, root));
+}
+
+/**
+ * Verify an existing token without changing it. A token written before the ACL
+ * pass must not be rejected - refusing would break every hook on a FAT or a
+ * roaming home. It is reported once, with the rotation route.
+ */
+function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
+  if (tokenInheritsVerifiedRoot(path, env)) return;
+  if (process.platform === "win32") {
+    let subject: string;
+    try {
+      subject = currentUserSid();
+    } catch (error) {
+      tokenProtectionWarning(path, errorText(error));
+      return;
+    }
+    const result = verifyOwnerOnly(path, subject);
+    if (!result.ok) tokenProtectionWarning(path, result.reason);
+    return;
+  }
+  const result = verifyOwnerOnly(path, "");
+  if (!result.ok) tokenProtectionWarning(path, result.reason);
+}
+
 export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): ResolvedToken {
   const path = serverTokenPath(env);
   const fromEnv = env.ANS_SERVER_TOKEN;
@@ -138,34 +201,60 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
   // second one the running server would reject.
   if (existsSync(path)) {
     const existing = readFileSync(path, "utf8").trim();
-    if (existing) return { token: existing, generated: false, path };
+    if (existing) {
+      verifyExistingToken(path, env);
+      return { token: existing, generated: false, path };
+    }
   }
   const token = randomBytes(32).toString("hex"); // 256-bit
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // First token creation is the cold path: make sure the root pass has run (a
+  // healthy record is a cheap read), so the root boundary exists before a
+  // database can live here.
+  ensureUserRootProtected(env);
   // Design: publish the first token with an exclusive hard link — two first-run
   // processes must not each mint a token and overwrite the other, or the losing
   // server keeps a token the shared file no longer matches (401 until restart).
   // The loser reads the winner's file.
+  //
+  // On the hard-link path the empty temp file is protected and verified BEFORE the
+  // token goes in, so no unprotected copy of the secret ever lands on disk. A
+  // filesystem without hard links falls back to writing the target directly and
+  // tightening it afterwards, so that path has a short unprotected window.
   const tmp = join(dirname(path), ".server-token." + process.pid + "." + randomBytes(6).toString("hex"));
-  writeFileSync(tmp, token + "\n", { encoding: "utf8", mode: 0o600 });
   try {
-    linkSync(tmp, path);
-    return { token, generated: true, path };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
-      // Hard links unsupported on some filesystems: fall back to exclusive create.
-      try {
-        writeFileSync(path, token + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
-        return { token, generated: true, path };
-      } catch (fallbackError) {
-        if ((fallbackError as NodeJS.ErrnoException)?.code !== "EEXIST") throw fallbackError;
+    writeFileSync(tmp, "", { encoding: "utf8", flag: "wx", mode: 0o600 });
+    protectTokenFile(tmp, path);
+    writeFileSync(tmp, token + "\n", { encoding: "utf8" });
+    try {
+      linkSync(tmp, path);
+      verifyExistingToken(path, env);
+      return { token, generated: true, path };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
+        // Hard links unsupported on some filesystems: fall back to exclusive create.
+        try {
+          // Publish content atomically first; an empty file would look like a
+          // crashed first write to another process.
+          writeFileSync(path, token + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
+          protectTokenFile(path);
+          verifyExistingToken(path, env);
+          return { token, generated: true, path };
+        } catch (fallbackError) {
+          if ((fallbackError as NodeJS.ErrnoException)?.code !== "EEXIST") throw fallbackError;
+        }
       }
+      const existing = readFileSync(path, "utf8").trim();
+      if (existing) {
+        verifyExistingToken(path, env);
+        return { token: existing, generated: false, path };
+      }
+      // An empty file is a crashed first write; protect it, then replace it.
+      protectTokenFile(path);
+      writeFileSync(path, token + "\n", { encoding: "utf8" });
+      verifyExistingToken(path, env);
+      return { token, generated: true, path };
     }
-    const existing = readFileSync(path, "utf8").trim();
-    if (existing) return { token: existing, generated: false, path };
-    // An empty file is a crashed first write; replace it with this token.
-    writeFileSync(path, token + "\n", { encoding: "utf8", mode: 0o600 });
-    return { token, generated: true, path };
   } finally {
     try { unlinkSync(tmp); } catch { /* already gone */ }
   }

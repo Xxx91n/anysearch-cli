@@ -323,6 +323,8 @@ async function doctorInHome(
     projectToml?: string;
     projectAsDir?: boolean;
     env: Record<string, string | undefined>;
+    /** Raw `.permissions.json` to pre-write into the temp `~/.ans`. */
+    permissionsRecord?: string;
   },
   args: string[],
 ): Promise<DoctorRun> {
@@ -344,6 +346,9 @@ async function doctorInHome(
       mkdirSync(join(home, ".ans", "config.toml"), { recursive: true });
     } else if (config.configToml !== undefined) {
       writeFileSync(join(home, ".ans", "config.toml"), config.configToml, "utf8");
+    }
+    if (config.permissionsRecord !== undefined) {
+      writeFileSync(join(home, ".ans", ".permissions.json"), config.permissionsRecord, "utf8");
     }
     if (config.projectAsDir || config.projectToml !== undefined) {
       mkdirSync(join(projectDir, ".ans"), { recursive: true });
@@ -390,6 +395,7 @@ async function runInHome(config: {
   projectToml?: string;
   projectAsDir?: boolean;
   env: Record<string, string | undefined>;
+  permissionsRecord?: string;
 }): Promise<DoctorRun & { payload: DiagJson }> {
   const run = await doctorInHome(config, ["--json"]);
   return { ...run, payload: run.payload! };
@@ -1306,4 +1312,38 @@ test("ans doctor：正文块向量的补齐进度与积压看得见（#609）", 
     }
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("ans doctor --fix-permissions：POSIX 上重跑后数据层报 ready", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("Windows 的 icacls 路径由 store 的 SDDL 单测覆盖，这里只跑 POSIX 的 chmod 路径");
+    return;
+  }
+  const { entries } = await doctorInHome({ env: {} }, ["--fix-permissions", "--json"]);
+  const row = entries.find((entry) => entry.name === "数据访问保护");
+  assert.ok(row, "数据层要有一条「数据访问保护」");
+  assert.equal(row.state, "ready", row.detail);
+});
+
+test("ans doctor：权限记录平台不符时落到 unchecked，不冒充 ready", async (t) => {
+  if (process.platform === "win32") {
+    // On Windows a DB open runs the root pass and would overwrite the planted
+    // record before doctor reads it; the cache rule itself is platform-neutral
+    // and covered on POSIX (same as the user-root-permissions tests).
+    t.skip("record cache path is exercised on POSIX");
+    return;
+  }
+  const record = JSON.stringify({
+    version: 2,
+    platform: "aix",
+    user: "someone",
+    host: "elsewhere",
+    roots: [],
+    ok: true,
+    at: new Date().toISOString(),
+  });
+  const { entries } = await doctorInHome({ env: {}, permissionsRecord: record }, ["--json"]);
+  const row = entries.find((entry) => entry.name === "数据访问保护");
+  assert.ok(row, "数据层要有一条「数据访问保护」");
+  assert.equal(row.state, "unchecked", row.detail);
 });

@@ -1,3 +1,22 @@
+## Unreleased — #711: Windows 上用户根、数据库与安装令牌真的只有本人能读
+
+一句话说清：**Windows 上 `chmod 0600` 只是写了个没人看的位；现在用户根（`~/.ans` 和还在的旧根）做一次可继承的 owner-only ACL（本人 + SYSTEM + Administrators），数据库和 SQLite 的 `-wal`/`-shm`/`-journal` 跟着继承，凭据继续 fail-closed，数据库和令牌 best-effort + 每进程只告警一次；`ans doctor` 的数据层读这次 pass 的结果，`--fix-permissions` 可重跑。**
+
+### Changed
+
+- **一份共用原语**（`packages/store/src/file-protection.ts`）：`applyOwnerOnly(path, "file" | "directory")`、`verifyOwnerOnly(path, subject, { allowInherited })`、`currentUserSid()`；`SystemRoot` 只认盘符绝对路径（UNC / `..` 退回 `C:\Windows`），SDDL 的 ACE flags 按两字母 token 解析（`OICI` 不是继承，`ID` 才是），文件 `(F)`、目录 `(OI)(CI)(F)`。凭据的 fail-closed 外壳留在 `credentials.ts`。
+- **用户根 pass**（`packages/store/src/user-root-permissions.ts`）：每个还在的用户根做一次 `/inheritance:r` + 按字面 SID `/remove:g` everyone/authenticated/users + `/grant:r` 本人/SYSTEM/Administrators；结果写 `<root>/.permissions.json`，热启动只读这个文件，不再起 `whoami`/`icacls`。
+- **数据库**（`db-perms.ts`）：根内靠继承，不逐条命令跑 ACL；根外（自定义 `ANS_DB_PATH`）只在主库新建时补一次文件 ACL，并把已存在的 `-wal`/`-shm`/`-journal` 一起补上。POSIX 的 0600/0700 不变，`-journal` 也补上了。
+- **安装令牌**（`local-service.ts`）：建空临时文件 → 设 ACL → 核对 → 写 token → 发布 → 再核对；读到旧 token 只核对不拒绝，问题只告警一次并提示 `ANS_SERVER_TOKEN` / 轮换。
+- **`ans doctor`**：数据层新增「数据访问保护」，读 `.permissions.json`；非 owner-only / 未跑过算“未检查”，`--strict` 失败，`--fix-permissions` 强制重跑（POSIX 上顺手把根设回 0700）。
+- **文档**：`docs/limitations.md`、`docs/rag-adapters.md`、各集成文档的「0600 token」说法、README 的访问保护段，以及 `docs/research/windows-acl-owner-only.md` 的成熟项目对照。
+
+### Tests
+
+- 新增 `packages/store/test/file-protection.test.ts`：System32 路径拒绝 UNC/`..`，SDDL 的 OICI/ID/OI+CI/文件继承位/宽受托人/非 allow/不给自己授权。
+- 新增 `packages/store/test/db-perms.test.ts`：POSIX 目录/文件/`-journal`，Windows 根 DACL 与子文件继承、预置 Everyone 被清掉、>260 字符长路径、健康记录不跑子进程。
+- `apps/plugin/test/server-discovery.test.ts` 加 Windows 令牌 DACL；`scripts/installed-acceptance.mjs` 把凭据 ACL 检查扩到根、数据库与令牌。
+
 ## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描
 
 一句话说清：**模型回复里塞满没闭合的 `<quotes>` 时，`withoutQuotesBlock` 的懒量词正则会把每个开头都扫到字符串末尾再失败，最坏 O(K·N)；现在改成一次遍历配对标签，结果逐字节不变，5,000 个开头从约 90–100ms 降到 1ms 上下。**

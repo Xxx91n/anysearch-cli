@@ -16,13 +16,19 @@ import {
   SEARCH_PROVIDER_IDS,
   type SearchProviderId,
   SqliteSessionStore,
+  ansHomeDir,
   domainTomlPath,
+  ensureUserRootProtected,
+  existingUserRoots,
   listDomainTomls,
   loadDomainByNameIn,
   loadDomainFromString,
   preMigrationBackupPath,
   preMigrationRecordPath,
   readChunkVectorBacklogFile,
+  readPermissionsRecord,
+  permissionsRecordUsable,
+  permissionsRecordCovers,
   embeddingModelId,
   EMBEDDING_MODEL_UNAVAILABLE,
   readMigrationStatus,
@@ -74,7 +80,7 @@ declare const __PACKAGE_VERSION__: string | undefined;
 const PKG_VERSION: string =
   typeof __PACKAGE_VERSION__ === "string" && __PACKAGE_VERSION__ ? __PACKAGE_VERSION__ : "0.0.0";
 
-const HELP = `ans doctor [--json] [--strict] [--live]
+const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
 
 分层诊断：安装 / 能力 / 宿主 / 数据。每条结果只取四种状态之一：
   可用     查过，是好的
@@ -86,6 +92,8 @@ const HELP = `ans doctor [--json] [--strict] [--live]
 --live 才联网：只打有 key 的那几家信息源的免费面，给每把 key 一个 auth 结论，一次
 真搜索都不跑、不花额度。没配 key 的源跳过不探——免费额度这条路能不能用不在这里验。
 模型那几家不验（真调一次要花钱，--live 不替它花）。
+--fix-permissions 现在就重跑一遍用户根权限：Windows 上是 owner-only 的 ACL，
+POSIX 上把根设回 0700 并核对。数据层「数据访问保护」读的就是这一步记下的结果。
 --json 输出结构化结果。退出码：有失败是 1；加了 --strict 又有未检查是 5；
 其余是 0。`;
 
@@ -362,9 +370,21 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   const strict = args.includes("--strict");
   // 默认一个字都不联网：CI 的 install-smoke 会跑 ans doctor，默认联网就变成有外部依赖的检查。
   const live = args.includes("--live");
+  const fixPermissions = args.includes("--fix-permissions");
   if (args.includes("--help") || args.includes("-h")) {
     write(HELP);
     return 0;
+  }
+  let fixFailure: string | undefined;
+  if (fixPermissions) {
+    // 显式修复：忽略缓存的那条记录，现在就重跑一遍用户根权限 pass。
+    const result = ensureUserRootProtected(process.env, (message) => process.stderr.write(message), { force: true });
+    if (!result.ok && !result.missingRoot) {
+      // 根还不存在不是失败：第一次建库/写令牌时才会创建并收紧。
+      fixFailure = result.reason ?? "未知原因";
+      // 走 stderr：--json 的第一行必须是 JSON。
+      process.stderr.write("权限收紧没有成功：" + fixFailure + "\n");
+    }
   }
 
   const report = new DiagReport("ans", PKG_VERSION);
@@ -1196,6 +1216,68 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
           state: "failed",
           mode: "offline",
           detail: errorText(error).slice(0, 160),
+        });
+      }
+    }
+    // 用户根的访问边界：读的是权限 pass 写下的记录，不跑子进程。
+    // 非 owner-only 或还没跑过都算“未检查”：默认不挡命令，--strict 才失败。
+    const home = ansHomeDir();
+    const permissions = readPermissionsRecord(home);
+    if (fixFailure !== undefined) {
+      report.add({
+        layer: "data",
+        name: "数据访问保护",
+        state: "failed",
+        mode: "offline",
+        detail: "权限收紧失败：" + fixFailure,
+      });
+    } else if (!permissions) {
+      if (!existsSync(home)) {
+        report.add({
+          layer: "data",
+          name: "数据访问保护",
+          state: "unconfigured",
+          mode: "offline",
+          detail: "还没有用户根（~/.ans）；第一次建库或写令牌时会收紧",
+        });
+      } else {
+        report.add({
+          layer: "data",
+          name: "数据访问保护",
+          state: "unchecked",
+          mode: "offline",
+          detail: "还没核对过用户根的权限（Windows 上是 ACL，POSIX 上是 0700）；运行 ans doctor --fix-permissions 收紧",
+        });
+      }
+    } else {
+      // POSIX 的记录只写当前根；Windows 上还要核对记录确实属于这台机器/这个账户，
+      // 并且不能太旧（宽限期后自动重验）。
+      const currentRoots = process.platform === "win32" ? existingUserRoots() : [home];
+      const covered = permissions.ok && permissionsRecordUsable(permissions) &&
+        permissionsRecordCovers(permissions, currentRoots);
+      if (covered) {
+        report.add({
+          layer: "data",
+          name: "数据访问保护",
+          state: "ready",
+          mode: "offline",
+          detail: `${permissions.platform} 上已收紧；根：${permissions.roots.join("、")}`,
+        });
+      } else if (permissions.ok) {
+        report.add({
+          layer: "data",
+          name: "数据访问保护",
+          state: "unchecked",
+          mode: "offline",
+          detail: "权限记录过期、不是当前账户写的，或没覆盖当前所有的根；运行 ans doctor --fix-permissions 重跑",
+        });
+      } else {
+        report.add({
+          layer: "data",
+          name: "数据访问保护",
+          state: "unchecked",
+          mode: "offline",
+          detail: `${permissions.reason ?? "不是 owner-only"}；--strict 下不算通过；运行 ans doctor --fix-permissions 重试`,
         });
       }
     }

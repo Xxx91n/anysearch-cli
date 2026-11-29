@@ -41,6 +41,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { ansCredentialsPathFor, resolveConfigHome } from "./ans-paths.js";
+import { applyOwnerOnly, fileProtectionSeam, verifyOwnerOnly } from "./file-protection.js";
 
 export { resolveConfigHome };
 
@@ -760,21 +761,11 @@ function sleepMs(ms: number): void {
 // ---------------------------------------------------------------------------
 
 /**
- * Test seam for two failure modes that cannot be produced deterministically on
- * every host, and whose branches must still be covered:
- *
- * - `run`: a Windows host where the ACL tools are unusable (icacls missing, the
- *   filesystem has no ACL support, the account lacks the right). The write has
- *   to fail closed rather than publish a readable file.
- * - `verify`: another process widening the file between publish and the final
- *   check - a real race (someone chmods the file) with no deterministic trigger.
- *
- * Production leaves both unset and every write goes through the real tools.
+ * The credential file keeps its own fail-closed shell; the ACL primitives and
+ * their seam live in `file-protection.ts`. This is the same object, not a copy,
+ * so existing callers and tests that mutate the seam keep working.
  */
-export const credentialProtectionSeam: {
-  run?: (file: string, args: string[]) => string;
-  verify?: (path: string, platform: NodeJS.Platform) => void;
-} = {};
+export const credentialProtectionSeam = fileProtectionSeam;
 
 /** Run a System32 tool by absolute path - a PATH entry must never impersonate icacls. */
 function system32Tool(name: string): string {
@@ -785,10 +776,6 @@ function system32Tool(name: string): string {
 function runTool(file: string, args: string[]): string {
   if (credentialProtectionSeam.run) return credentialProtectionSeam.run(file, args);
   return execFileSync(file, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 });
-}
-
-function activePlatform(): NodeJS.Platform {
-  return process.platform;
 }
 
 let cachedSid: string | undefined;
@@ -807,107 +794,28 @@ export function currentUserSid(): string {
   return sid;
 }
 
-/** Trustees an owner-only DACL may name: this account, Administrators, SYSTEM. */
-function allowedWindowsTrustees(sid: string): Set<string> {
-  return new Set([sid.toUpperCase(), "LA", "BA", "SY"]);
-}
-
 /** Lock the file to the current account. Windows: replace the DACL; POSIX: 0600. */
 function applyProtection(path: string, platform: NodeJS.Platform): void {
-  if (platform === "win32") {
-    const sid = currentUserSid();
-    runTool(system32Tool("icacls.exe"), [path, "/inheritance:r", "/grant:r", "*" + sid + ":(F)"]);
-    return;
-  }
-  chmodSync(path, 0o600);
-}
-
-/** Read the file's DACL as SDDL text via `icacls /save` (writes UTF-16LE). */
-function readWindowsSddl(path: string): string {
-  const tmp = join(
-    // /save writes next to the file it is given; a unique name in the temp dir
-    // keeps the read side effect away from the credential directory.
-    process.env.TEMP || process.env.TMP || ".",
-    "ans-acl-" + process.pid + "-" + randomBytes(6).toString("hex") + ".acl",
-  );
-  try {
-    runTool(system32Tool("icacls.exe"), [path, "/save", tmp]);
-    if (!existsSync(tmp)) throw new Error("icacls /save produced no output");
-    const text = readFileSync(tmp).toString("utf16le");
-    const line = text
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith("D:"))
-      .pop();
-    if (!line) throw new Error("icacls /save reported no DACL");
-    return line;
-  } finally {
-    try { unlinkSync(tmp); } catch { /* temp cleanup only */ }
-  }
-}
-
-function parseAces(sddl: string): { flags: string; aces: { type: string; flags: string; trustee: string }[] } {
-  const body = sddl.slice(2); // drop "D:"
-  const firstParen = body.indexOf("(");
-  const flags = firstParen < 0 ? body : body.slice(0, firstParen);
-  const aces: { type: string; flags: string; trustee: string }[] = [];
-  for (const match of body.matchAll(/\(([^)]*)\)/g)) {
-    // SDDL ACE field order: type;flags;rights;object_guid;inherit_object_guid;trustee
-    const parts = match[1]!.split(";");
-    aces.push({
-      type: (parts[0] ?? "").toUpperCase(),
-      flags: (parts[1] ?? "").toUpperCase(),
-      trustee: (parts[5] ?? "").toUpperCase(),
-    });
-  }
-  return { flags: flags.toUpperCase(), aces };
+  const result = applyOwnerOnly(path, "file", platform);
+  if (!result.ok) throw new Error(result.reason);
 }
 
 /**
  * Verify the file is readable only by this account, using the platform's own
  * notion of access control. Throws with a plain reason when it is not.
  */
-export function verifyFileProtection(path: string, platform: NodeJS.Platform = activePlatform()): void {
-  if (credentialProtectionSeam.verify) {
-    credentialProtectionSeam.verify(path, platform);
+export function verifyFileProtection(path: string, platform: NodeJS.Platform = process.platform): void {
+  // A credential is a regular file: a directory at this path is not protected.
+  if (platform !== "win32" && !lstatSync(path).isFile()) throw new Error("it is not a regular file");
+  if (fileProtectionSeam.verify) {
+    // Keep the seam a full substitution: check the shape first, then let a stub
+    // stand in for the platform ACL read without a real whoami/icacls call.
+    fileProtectionSeam.verify(path, platform);
     return;
   }
-  if (platform === "win32") {
-    const sid = currentUserSid();
-    const sddl = readWindowsSddl(path);
-    const { flags, aces } = parseAces(sddl);
-    if (!flags.includes("P")) {
-      throw new Error("its Windows DACL still inherits permissions from the parent folder (" + sddl + ")");
-    }
-    const allowed = allowedWindowsTrustees(sid);
-    if (aces.length === 0) throw new Error("its Windows DACL allows nobody (" + sddl + ")");
-    for (const ace of aces) {
-      if (ace.flags.includes("I")) {
-        throw new Error("its Windows DACL contains an inherited entry for " + ace.trustee + " (" + sddl + ")");
-      }
-      if (ace.type !== "A") {
-        throw new Error("its Windows DACL contains a non-allow entry (" + ace.type + ") for " + ace.trustee + " (" + sddl + ")");
-      }
-      if (!allowed.has(ace.trustee)) {
-        throw new Error("its Windows DACL still allows " + ace.trustee + " (" + sddl + ")");
-      }
-    }
-    // Keep the owner able to use the file at all.
-    if (!aces.some((a) => a.trustee === sid.toUpperCase() || a.trustee === "LA")) {
-      throw new Error("its Windows DACL does not grant this account access (" + sddl + ")");
-    }
-    return;
-  }
-  const st = lstatSync(path);
-  if (!st.isFile()) throw new Error("it is not a regular file");
-  const mode = st.mode & 0o777;
-  if (mode !== 0o600) {
-    throw new Error("its POSIX mode is " + mode.toString(8) + ", expected 600");
-  }
-  if (typeof process.getuid === "function" && process.getuid() !== undefined) {
-    // Only meaningful on POSIX; a file owned by another uid is already a fault.
-    if (st.uid !== process.getuid()) throw new Error("it is owned by another account (uid " + st.uid + ")");
-  }
+  const subject = platform === "win32" ? currentUserSid() : "";
+  const result = verifyOwnerOnly(path, subject, {}, platform);
+  if (!result.ok) throw new Error(result.reason);
 }
 
 /**
@@ -1061,7 +969,7 @@ export function writeUserCredential(
     }
     const kept = existing.bindings.filter((b) => !(b.provider === info.id && b.endpoint === endpoint));
     kept.push({ provider: info.id, endpoint, apiKey });
-    writeProtectedFile(path, serialize(kept), activePlatform(), WRITE_ADVICE);
+    writeProtectedFile(path, serialize(kept), process.platform, WRITE_ADVICE);
     return path;
   // Only storing a key has a way around a held lock; removing one does not.
   }, WRITE_ADVICE, ENV_ADVICE);
@@ -1092,7 +1000,7 @@ export function removeUserCredential(
       try { unlinkSync(path); } catch { /* already gone */ }
       return true;
     }
-    writeProtectedFile(path, serialize(kept), activePlatform(), FILE_ADVICE);
+    writeProtectedFile(path, serialize(kept), process.platform, FILE_ADVICE);
     return true;
   }, FILE_ADVICE);
 }
@@ -1137,7 +1045,7 @@ export function repairUserCredentials(
     }
     if (bytes.problems.length === 0) return { kind: "healthy", path, kept: bytes.bindings.length };
     try {
-      writeProtectedFile(path, serialize(bytes.bindings), activePlatform(), FILE_ADVICE);
+      writeProtectedFile(path, serialize(bytes.bindings), process.platform, FILE_ADVICE);
     } catch (e) {
       if (e instanceof CredentialWriteRefusal) {
         return { kind: "write-failed", error: e.message, published: e.published };

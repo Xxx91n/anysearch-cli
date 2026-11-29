@@ -40,7 +40,7 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { existsSync, chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { printAcceptanceHeader } from "./acceptance-header.mjs";
 
@@ -2380,11 +2380,65 @@ async function main() {
           "文件自己写明是明文、不是加密、不是系统钥匙串", raw.slice(0, 160));
         // 访问保护按平台自己的口径查，不拿 POSIX mode 冒充。
         if (process.platform === "win32") {
-          const listed = sh("icacls", [credPath]);
-          check(listed.code === 0 && !/\(I\)/.test(listed.out),
-            "Windows 上凭据文件没有继承来的 ACE", listed.out.slice(0, 300));
-          check(!/BUILTIN\\Users|Authenticated Users|Everyone/i.test(listed.out),
-            "Windows 上除本账户外没有其他主体能读", listed.out.slice(0, 300));
+          // SDDL + SID：icacls 的输出在非英文 Windows 上是本地化的，不能按名字比。
+          const who = sh("whoami", ["/user", "/fo", "csv", "/nh"]);
+          const currentSid = ((who.out.trim().split('","')[1] || "").replace(/^"|"$/g, "")).toUpperCase();
+          check(/^S-1-5-/.test(currentSid), "能读出当前账户的 SID", who.out.slice(0, 200));
+          const allowed = new Set([currentSid, "LA", "BA", "SY"]);
+          const aclSddl = (target) => {
+            const tmp = join(tmpdir(), "ans-acc-acl-" + Date.now() + "-" + Math.random().toString(16).slice(2) + ".acl");
+            try {
+              const r = sh("icacls", [target, "/save", tmp]);
+              if (r.code !== 0) return "";
+              let text;
+              try { text = readFileSync(tmp).toString("utf16le"); } catch { return ""; }
+              // /save writes the path first, then the SDDL; a path containing
+              // parentheses also matches "D:" + "(", so take the last line.
+              const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("D:") && l.includes("("));
+              return lines.pop() || "";
+            } finally {
+              try { rmSync(tmp, { force: true }); } catch { /* best effort */ }
+            }
+          };
+          const trusteesOf = (sddl) => Array.from(sddl.matchAll(/\((?:[^)]*;){5}([^)]*)\)/g)).map((m) => m[1].toUpperCase());
+          const ownerSystemAdmins = (sddl, requireSystemAdmins = false) => {
+            const trustees = trusteesOf(sddl);
+            if (trustees.length === 0) return false;
+            if (!trustees.every((t) => allowed.has(t))) return false;
+            // Built-in Administrator shows as LA, not its SID.
+            if (!(trustees.includes(currentSid) || trustees.includes("LA"))) return false;
+            if (requireSystemAdmins && !(trustees.includes("SY") && trustees.includes("BA"))) return false;
+            return true;
+          };
+
+          const credentialSddl = aclSddl(credPath);
+          check(ownerSystemAdmins(credentialSddl),
+            "Windows 上凭据文件只有本人/SYSTEM/Administrators（按 SID）", credentialSddl.slice(0, 300));
+
+          // The database, its sidecars and the install token all rely on the root's
+          // inheritable ACL. This lane points ANS_DB_PATH outside ~/.ans and never
+          // starts the plugin server, so create the files here; they inherit the
+          // root's boundary exactly as SQLite/the server would.
+          const ansRoot = dirname(credPath);
+          const fixed = runAns(["doctor", "--fix-permissions"], { cwd: prefix, env: baseEnv });
+          check(fixed.code === 0, "doctor --fix-permissions 成功", fixed.out.slice(0, 300));
+          const rootSddl = aclSddl(ansRoot);
+          check(/^D:[A-Z]*P/.test(rootSddl) && rootSddl.includes("OI") && rootSddl.includes("CI") && ownerSystemAdmins(rootSddl, true),
+            "Windows 上用户根是可继承的 owner-only DACL", rootSddl.slice(0, 300));
+          const dbFile = join(ansRoot, "anysearch.db");
+          writeFileSync(dbFile, "");
+          for (const suffix of ["-wal", "-shm", "-journal"]) writeFileSync(dbFile + suffix, "");
+          writeFileSync(join(ansRoot, "project-index.db"), "");
+          writeFileSync(join(ansRoot, "server-token"), "acceptance-token\n");
+          const targets = [
+            dbFile, dbFile + "-wal", dbFile + "-shm", dbFile + "-journal",
+            join(ansRoot, "project-index.db"), join(ansRoot, "server-token"),
+          ];
+          for (const p of targets) {
+            const childSddl = aclSddl(p);
+            check(ownerSystemAdmins(childSddl),
+              "Windows 上 " + basename(p) + " 只有本人/SYSTEM/Administrators（按 SID）", childSddl.slice(0, 300));
+          }
         } else {
           const mode = statSync(credPath).mode & 0o777;
           check(mode === 0o600, "POSIX 上凭据文件是 600", mode.toString(8));

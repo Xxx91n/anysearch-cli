@@ -176,6 +176,9 @@
 - **配置根**:用户级一个 `~/.ans`，项目级一个 `<项目>/.ans`，所有配置、数据、缓存、技能、日志都住在这两个目录里；位置只在 `packages/store/src/ans-paths.ts` 定义一次（代码里叫 ansHomeDir / ansProjectDir；发布脚本和嵌入包的默认值两处例外，见 `docs/ans-layout.md`）。
   _Avoid_: 数据目录、配置目录、`.anysearch`、`.anysearch-cli`
 
+- **用户根**:配置根里用户级的那一个（`~/.ans`），和项目根 `<项目>/.ans` 相对。权限 pass 和 `.permissions.json` 说的就是它；绑定旧布局时也包括还在的 `~/.anysearch` / `~/.anysearch-cli`。代码里叫 `ansHomeDir`，新模块的标识符用 `UserRoot`。
+  _Avoid_: 家目录、home 目录（用户根只指 `~/.ans`，不指 `USERPROFILE` 本身）
+
 - **目录搬迁记录**:用户级目录从旧名字搬到 `~/.ans` 之后留下的那份记录，写明搬了什么、从哪来、用什么方式、哪些没搬成和为什么；项目级不记，因为项目级要搬的都是纯改名，可以每次重试（代码里叫 AnsLayoutRecord，落盘为 `~/.ans/.layout.json`）。
   _Avoid_: 迁移日志、布局清单
 

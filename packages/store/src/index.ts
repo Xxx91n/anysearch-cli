@@ -84,6 +84,13 @@ export * from "./session-id";
 
 // owner-only DB permission helper (CWE-732 mitigation, shared by CLI/MCP/plugin).
 export * from "./db-perms";
+export {
+  ensureUserRootProtected,
+  existingUserRoots,
+  permissionsRecordCovers,
+  permissionsRecordUsable,
+  readPermissionsRecord,
+} from "./user-root-permissions";
 
 // #183: store-side exit teardown — the fd249d41 registry promoted out of the CLI
 // the wiring, plus the tracked opener every store handle goes through, so

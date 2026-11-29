@@ -57,6 +57,7 @@ import {
   SQLITE_SIDECAR_SUFFIXES,
 } from "./migration-backup.js";
 import { sweepStaleWorkFiles, workFileOwnerIsLive } from "./stale-work-files.js";
+import { ensureUserRootProtected } from "./user-root-permissions.js";
 
 /** Marker file inside the user root; its presence means "the rename ran". */
 export const ANS_LAYOUT_MARKER = ".layout.json";
@@ -342,6 +343,10 @@ export function ensureAnsLayout(
     // module should not silently undo.
     mkdirSync(home, { recursive: true, mode: 0o700 });
     if (createdHome) { try { chmodSync(home, 0o700); } catch { /* Windows ACL path */ } }
+    // Windows: set an inheritable ACL on each existing user root in order,
+    // stopping at the first failure. POSIX: verify only the current root. A
+    // fresh install is covered by ensureOwnerOnlyDb or the first token write.
+    ensureUserRootProtected(env, warn);
   } catch (error) {
     throw new Error(
       "无法创建配置根 " + home + "：" + errorText(error) +
