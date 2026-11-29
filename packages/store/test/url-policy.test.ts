@@ -18,7 +18,9 @@ import {
   atomicWriteFile,
   createDomainReloader,
   domainTomlPath,
+  walkDomainChain,
 } from "../src/url-policy";
+import { InvalidDomainNameError } from "../src/domain-name";
 
 let passed = 0;
 let failed = 0;
@@ -169,6 +171,26 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
     domainTomlPath(cwdDir, "default") === join(copyDir, "default.toml"));
   if (savedEnv === undefined) delete process.env.ANS_DOMAINS_DIR;
   else process.env.ANS_DOMAINS_DIR = savedEnv;
+}
+
+// --- #722: a domain name is validated before it reaches a path join ---
+{
+  const savedDomain = process.env.ANS_DOMAIN;
+  process.env.ANS_DOMAIN = "a/../../x";
+  let thrown = "";
+  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
+  if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
+  else process.env.ANS_DOMAIN = savedDomain;
+  assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",
+    thrown === "InvalidDomainNameError");
+}
+{
+  const dir = join(tmpDir, "base-chain");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
+  let invalid = false;
+  try { walkDomainChain(join(dir, "child.toml"), [dir]); } catch (e) { invalid = e instanceof InvalidDomainNameError; }
+  assert("a base with a path separator is refused before the join", invalid);
 }
 rmSync(tmpDir, { recursive: true, force: true });
 

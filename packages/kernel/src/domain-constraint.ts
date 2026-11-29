@@ -15,7 +15,7 @@
 // bare `undefined` or a reload that returns null for two different things. They
 // ask here, and the answer carries its own reason.
 
-import { isDomainNotFoundError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
+import { isDomainNotFoundError, isInvalidDomainNameError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
 
 export interface DomainConstraintInput {
   /** The name to resolve: the operator's declaration, or the convention default. */
@@ -39,8 +39,9 @@ export interface DomainConstraintFailure {
   state: "failed";
   name: string;
   declared: boolean;
-  /** `missing` = no TOML on the chain; `broken` = a TOML exists but is unusable. */
-  fault: "missing" | "broken";
+  /** `missing` = no TOML on the chain; `broken` = a TOML exists but is unusable;
+   * `invalid` = the name itself is not a domain name (path-shaped or empty). */
+  fault: "missing" | "broken" | "invalid";
   /** The underlying message, verbatim, for the operator. */
   reason: string;
   /** True when this failure must stop new controlled work. */
@@ -56,7 +57,7 @@ export interface DomainConstraintFailure {
 export function domainConstraintFailure(input: {
   name: string;
   declared: boolean;
-  fault: "missing" | "broken";
+  fault: "missing" | "broken" | "invalid";
   reason: string;
 }): DomainConstraintFailure {
   return { state: "failed", ...input, fatal: input.fault === "broken" || input.declared };
@@ -76,7 +77,15 @@ export function resolveDomainConstraint(input: DomainConstraintInput): DomainCon
     return domainConstraintFailure({
       name,
       declared,
-      fault: isDomainNotFoundError(e) ? "missing" : "broken",
+      // A bad `base` also raises InvalidDomainNameError, but it is the child's
+      // config that cannot be used, not the name the operator asked for. Only
+      // the requested name earns `invalid`; otherwise the reason (which quotes
+      // the offending base) goes through the broken branch.
+      fault: isDomainNotFoundError(e)
+        ? "missing"
+        : isInvalidDomainNameError(e) && e.wasString && e.domainName.trim() === name
+          ? "invalid"
+          : "broken",
       reason: errText(e),
     });
   }
@@ -99,9 +108,13 @@ export function isDomainConstraintError(e: unknown): e is DomainConstraintError 
 
 /** What exactly is wrong, in one clause — shared by both messages below. */
 function failureDetail(constraint: DomainConstraintFailure): string {
-  return constraint.fault === "missing"
-    ? "在领域目录里没找到 " + constraint.name + ".toml"
-    : "它的配置读不出来（" + constraint.reason + "）";
+  if (constraint.fault === "missing") {
+    return "在领域目录里没找到 " + constraint.name + ".toml";
+  }
+  if (constraint.fault === "invalid") {
+    return "名字不合法（要写成不带路径的单名，不能是 . 或 ..，不能含 / 或 \\）";
+  }
+  return "它的配置读不出来（" + constraint.reason + "）";
 }
 
 /** One plain sentence for the operator: what is wrong and what to do next. */

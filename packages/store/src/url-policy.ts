@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSyn
 import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
+import { assertDomainName } from "./domain-name";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -115,19 +116,22 @@ export function domainTomlPath(
   name: string = process.env.ANS_DOMAIN || "default",
   extraDomainsDirs: string[] = [],
 ): string {
+  // The name comes from env/config here, not just argv; validate before any
+  // join so a bad declaration cannot point the loader outside the domains dir.
+  const domainName = assertDomainName(name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
   const envDir = process.env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
-    const envPath = join(envDir, name + ".toml");
+    const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
   for (const dir of extraDomainsDirs) {
     if (!dir) continue;
-    const candidate = join(dir, name + ".toml");
+    const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  return join(ansProjectDomainsDir(cwd), name + ".toml");
+  return join(ansProjectDomainsDir(cwd), domainName + ".toml");
 }
 
 // D4/D5 structured atomic write: tmp + rename.
@@ -194,11 +198,12 @@ export function walkDomainChain(tomlPath: string, domainsDirs?: string[]): Domai
   try { cur = loadRawDomain(tomlPath); } catch { cur = undefined; }
   const seen = new Set<string>();
   while (cur?.base) {
-    if (seen.has(cur.base)) break;
-    seen.add(cur.base);
+    const baseName = assertDomainName(cur.base);
+    if (seen.has(baseName)) break;
+    seen.add(baseName);
     let found: { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined;
     for (const d of dirs) {
-      const candidate = join(d, cur.base + ".toml");
+      const candidate = join(d, baseName + ".toml");
       probed.push(candidate);
       let raw: ReturnType<typeof loadRawDomain> | undefined;
       try { raw = tryLoadRawDomain(candidate); } catch { raw = {} as ReturnType<typeof loadRawDomain>; }
@@ -365,8 +370,9 @@ export function createDomainReloader(tomlPath: string, domainsDirs?: string[], o
   // different dir would otherwise be missed). Reuse tryLoadRawDomain for the
   // ENOENT-vs-fail-fast distinction.
   const tryResolveParent = (base: string, searchDirs: string[]): { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined => {
+    const baseName = assertDomainName(base);
     for (const d of searchDirs) {
-      const cand = join(d, base + ".toml");
+      const cand = join(d, baseName + ".toml");
       const raw = tryLoadRawDomain(cand);
       if (raw) return { path: cand, raw };
     }

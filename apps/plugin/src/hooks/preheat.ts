@@ -130,7 +130,14 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
       }
     } else {
       // Audit M3: a reachable-but-failing server is a distinct signal, not silent cache reuse.
-      process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + "; falling back to cached policy\n");
+      // #722: the server's JSON body carries the reason (for an invalid domain:
+      // "名字不合法"); printing only the status hides the actionable part.
+      let detail = "";
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body.error === "string" && body.error) detail = ": " + body.error;
+      } catch { /* non-JSON error body */ }
+      process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + detail + "; falling back to cached policy\n");
     }
   } catch { /* server unreachable -> cache fallback */ }
   let cached: PolicyCache | null = null;
