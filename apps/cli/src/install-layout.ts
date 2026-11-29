@@ -149,30 +149,35 @@ export function resolveNpmPrefix(opts: {
 }
 
 /**
- * 默认执行器是不是让 shell 再解释一遍参数。
+ * 在 cmd.exe 下把一个参数包成字面量。
  *
- * 只有 Windows 上 npm 是 .cmd、必须经 cmd.exe；那时 spawnSync 把 args 只按空格
- * 拼成一整行，所以调用方自己带上引号。别的平台 shell: false，加引号反而会变成
- * 参数的一部分。
+ * 末尾是反斜杠时要写成 `\\`：`"D:\"` 里的反斜杠会把收尾引号吃掉，参数就和下一个
+ * 粘在一起了（盘根前缀正好是这种情况）。内部引号按 cmd 的规则重复成两个。
  */
-const defaultRunQuotesArgs = process.platform === "win32";
-
-/** 在 cmd.exe 下把一个参数包成字面量：双引号包裹，内部引号按 cmd 的规则重复。 */
 function quoteForCmd(value: string): string {
-  return '"' + value.replace(/"/g, '""') + '"';
+  const escaped = value.replace(/"/g, '""');
+  const tail = escaped.endsWith("\\") ? "\\" : "";
+  return '"' + escaped + tail + '"';
 }
 
 function defaultRun(command: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(command, args, {
+  // Windows 上 npm 是个 .cmd，node 不能直接执行它，只能经 cmd.exe；而 spawnSync
+  // 把 args 只按空格拼成一行，所以在这里统一加引号——调用方传干净参数就行。
+  // 别的平台 shell: false，参数原样交给进程，不加引号。
+  const shell = process.platform === "win32";
+  const finalArgs = shell ? args.map(quoteForCmd) : args;
+  const result = spawnSync(command, finalArgs, {
     encoding: "utf8",
-    // Windows 上 npm 是个 .cmd，node 不能直接执行它；别的平台不要 shell，
-    // 免得参数被再解释一遍。
-    shell: process.platform === "win32",
+    shell,
     timeout: 60_000,
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
+/** 一条给人复制粘贴的命令里的单个参数：只在需要时加引号，风格跟 cmd 一致。 */
+function shellArg(value: string): string {
+  return /[\s"&|^]/.test(value) || value.endsWith("\\") ? quoteForCmd(value) : value;
+}
 /**
  * 能被本命令管理的包名形状。
  *
@@ -596,12 +601,11 @@ export function applyInstallPlan(
   if (removals.length > 0) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
     // 用检查出来的前缀，不用 npm 的默认值：否则检查 D:\other、删的却是默认全局目录。
-    // Windows 上 args 只按空格拼、再交给 cmd.exe，所以带空格的前缀必须自己加引号。
-    const quotedPrefix = defaultRunQuotesArgs ? quoteForCmd(inspection.prefix) : inspection.prefix;
-    const result = run(npm, ["rm", "-g", "--prefix", quotedPrefix, ...removals]);
+    // 引号由 defaultRun 统一加（它知道会不会经 shell），这里传干净参数。
+    const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
     record.executed.push({
-      // 记录里写不带引号的原值：这是一条给人复制粘贴的行，引号由 shell 自己需要时加。
-      command: "npm rm -g --prefix " + inspection.prefix + " " + removals.join(" "),
+      // 这一行是给人复制粘贴的，所以要写成能直接跑的样子：带空格或带盘根时自己加引号。
+      command: "npm rm -g --prefix " + shellArg(inspection.prefix) + " " + removals.join(" "),
       status: result.status,
       stderr: result.stderr ?? "",
     });

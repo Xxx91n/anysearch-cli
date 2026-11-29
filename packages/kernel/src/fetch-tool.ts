@@ -245,7 +245,7 @@ function modelPage(url: string, title: string | undefined, provider: string, bod
 
 function reportDenial(
   span: RetrievalObservationSink | undefined,
-  record: { handle: string; source?: FetchTicketSource; reason: FetchRejectReason; host?: string; port?: string },
+  record: { handle: string; source?: FetchTicketSource; reason: FetchRejectReason; host?: string },
 ): void {
   const safeHandle = redactSecrets(record.handle, { keepPaths: false });
   const attributes = {
@@ -254,7 +254,6 @@ function reportDenial(
     "fetch.verdict": "deny",
     "fetch.reason": record.reason,
     "fetch.host": record.host ?? "",
-    ...(record.port ? { "fetch.port": record.port } : {}),
     "fetch.finalUrlKnown": false,
     "fetch.credentialRuleHit": record.reason === "credential",
   };
@@ -347,7 +346,7 @@ function resolveTicket(
       }
       if (!hasTofuTrust(store, sessionId, address.host)) {
         reportDenial(span, {
-          handle: raw, reason: "no_ticket", host: address.host, port: address.port,
+          handle: raw, reason: "no_ticket", host: address.host,
         });
         return {
           ok: false,
@@ -371,12 +370,12 @@ function resolveTicket(
   // Domain gate: deny first; an active allowlist is a hard cap for every source.
   const domain = checkFetchDomain(address.host, policy);
   if (!domain.ok) {
-    reportDenial(span, { handle: raw, source, reason: domain.reason, host: address.host, port: address.port });
+    reportDenial(span, { handle: raw, source, reason: domain.reason, host: address.host });
     return { ok: false, rejection: { handle, reason: domain.reason, message: fetchRejectMessage(domain.reason) } };
   }
   // Credential gate: a URL carrying a secret never reaches a provider.
   if (fetchCredentialHit(raw, identity)) {
-    reportDenial(span, { handle: raw, source, reason: "credential", host: address.host, port: address.port });
+    reportDenial(span, { handle: raw, source, reason: "credential", host: address.host });
     return { ok: false, rejection: { handle, reason: "credential", message: fetchRejectMessage("credential") } };
   }
 
@@ -385,7 +384,6 @@ function resolveTicket(
     "fetch.source": source,
     "fetch.verdict": "allow",
     "fetch.host": address.host,
-    ...(address.port ? { "fetch.port": address.port } : {}),
   });
   return { ok: true, target: { identity, requestUrl, ...(title ? { title } : {}) } };
 }
@@ -406,9 +404,8 @@ function rejectTrust(
   reason: FetchRejectReason,
   handle: string,
   host?: string,
-  port?: string,
 ): ReturnType<typeof textResult> {
-  reportDenial(options.span, { handle, source: "tofu", reason, ...(host ? { host } : {}), ...(port ? { port } : {}) });
+  reportDenial(options.span, { handle, source: "tofu", reason, ...(host ? { host } : {}) });
   if (kind === "page-gate") {
     const stoppedNow = state.noteRejectedBatch();
     return textResult(stoppedNow ? message + "\n" + REJECTED_STOP_MESSAGE : message, {
@@ -494,7 +491,7 @@ async function handleTrustRequest(
     const address = checkFetchAddress(requestUrl, identity);
     if (!address.ok) return rejectTrust(options, state, "page-gate", fetchRejectMessage(address.reason), address.reason, handle);
     if (fetchCredentialHit(handle, identity)) {
-      return rejectTrust(options, state, "page-gate", fetchRejectMessage("credential"), "credential", handle, address.host, address.port);
+      return rejectTrust(options, state, "page-gate", fetchRejectMessage("credential"), "credential", handle, address.host);
     }
     if (address.host !== domain) {
       return rejectTrust(options, state, "spin", invalidTrustMessage(handle), "trust_request_invalid", handle);
@@ -507,7 +504,7 @@ async function handleTrustRequest(
   if (!address.ok) return rejectTrust(options, state, "page-gate", fetchRejectMessage(address.reason), address.reason, domain);
   const gate = checkFetchDomain(address.host, options.policy());
   if (!gate.ok) {
-    return rejectTrust(options, state, "page-gate", fetchRejectMessage(gate.reason), gate.reason, domain, address.host, address.port);
+    return rejectTrust(options, state, "page-gate", fetchRejectMessage(gate.reason), gate.reason, domain, address.host);
   }
   if (hasTofuTrust(options.store, options.sessionId, address.host)) return undefined;
   if (!options.confirmTrust) {

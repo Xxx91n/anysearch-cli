@@ -152,13 +152,11 @@ async function main(): Promise<void> {
             // 假 npm：只删 argv 里 --prefix 指的那个目录，模拟 npm rm -g 的效果。
             // 不认 --prefix 的假 npm 会让「漏传 --prefix」这种 bug 测不出来——
             // 以前它无视 argv、直接删闭包里的 prefix（#701）。
-            // Windows 上真实调用是 shell 再解释一遍，所以源码会给前缀加引号；
-            // 假 npm 照着剥掉，才和真 npm 看到的值一致。
+            // 引号由 defaultRun 在进程边界统一加，走到这里的 args 是干净值。
             run: (command: string, args: string[]) => {
               calls.push(command + " " + args.join(" "));
               const at = args.indexOf("--prefix");
-              const raw = at >= 0 ? args[at + 1]! : prefix;
-              const target = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+              const target = at >= 0 ? args[at + 1]! : prefix;
               rmSync(join(target, "node_modules", "@anysearch-cli", "mcp"), { recursive: true, force: true });
               rmSync(globalBinDir(target) + (process.platform === "win32" ? "\\ans-mcp.cmd" : "/ans-mcp"), { force: true });
               return { status: 0, stdout: "", stderr: "" };
@@ -184,11 +182,9 @@ async function main(): Promise<void> {
       // default global root, while the record still names the custom one.
       check("4: npm rm 带上了检查用的那个 prefix",
         calls[0]!.includes("--prefix") && calls[0]!.includes(prefix), calls[0]!);
-      // Windows 上 defaultRun 开 shell，args 只按空格拼；带空格的 prefix 必须
-      // 自己带引号，否则会被劈成两个参数，npm 删的是另一个目录。
-      if (process.platform === "win32" && /\s/.test(prefix)) {
-        check("4: 带空格的前缀被引号包住", calls[0]!.includes('"' + prefix + '"'), calls[0]!);
-      }
+      // 引号是 defaultRun 在进程边界加的，调用点和测试都只看到干净值；
+      // 这里反而要断言它没被提前加引号，否则真执行时会变成两层引号。
+      check("4: argv 里的前缀不带引号", !calls[0]!.includes('"' + prefix + '"'), calls[0]!);
 
       const recordsDir = join(root, ".ans", ".install-migrations");
       const records = existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f.endsWith(".json")) : [];

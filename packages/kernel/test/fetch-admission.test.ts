@@ -77,12 +77,13 @@ assert(addressRejects("https://example.com:80/"), "https on 80 is rejected");
 assert(checkFetchAddress("http://example.com:80/a", "example.com/a").ok, "port 80 is admitted");
 assert(checkFetchAddress("https://example.com:443/a", "example.com/a").ok, "port 443 is admitted");
 // The refusal text must name the port rule, or the model just retries another
-// spelling of the same URL.
-assert(fetchRejectMessage("bad_address").includes("80"), "the refusal names the port rule");
-assert(fetchRejectMessage("bad_address").includes("443"), "the refusal names both ports");
+// spelling of the same URL. It has to name the pairing too: `http://host:443`
+// is refused, so a sentence saying "ports 80 and 443" would mislead.
+assert(/http 只能用 80/.test(fetchRejectMessage("bad_address")), "the refusal pairs http with 80");
+assert(/https 只能用 443/.test(fetchRejectMessage("bad_address")), "the refusal pairs https with 443");
 {
   const address = checkFetchAddress("https://example.com/page", "example.com/page");
-  assert(address.ok && address.port === undefined, "a default port is not recorded");
+  assert(address.ok && !("port" in address), "the admitted result carries no port field");
 }
 {
   const address = checkFetchAddress("http://example.com:80/a", "example.com/a");

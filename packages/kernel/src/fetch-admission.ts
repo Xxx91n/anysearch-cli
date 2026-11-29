@@ -71,7 +71,7 @@ export function fetchRejectMessage(reason: FetchRejectReason, context: FetchReje
     case "invalid_handle":
       return "这个句柄既不是 m:<行号>，也不是一个网址，抓不了。只能用搜索结果里的 m: 句柄，或用户贴过的网址。";
     case "bad_address":
-      return "这个地址不能抓：只接受公网 http/https 网页，端口只放 80 和 443；本机、内网 IP、无点主机名、带用户名密码的链接和带其他端口的网址都不行。域名不做 DNS 解析，只按字面量判断。";
+      return "这个地址不能抓：只接受公网网页；http 只能用 80 端口，https 只能用 443 端口，写别的端口都不行。本机、内网 IP、无点主机名、带用户名密码的链接也不行。域名不做 DNS 解析，只按字面量判断。";
     case "denied":
       return "这个域名在禁止列表里，抓不了。用已有材料回答，或者先做站点搜索。";
     case "not_allowlisted":
@@ -147,8 +147,8 @@ function blockedHost(host: string): boolean {
   return !host.includes(".");
 }
 
-/** Address gate: public web only, no credentials in the authority. */
-export function checkFetchAddress(rawHandle: string, identity: string): { ok: true; host: string; port?: string } | { ok: false; reason: "bad_address" } {
+/** Address gate: public web only, no credentials in the authority, web ports only. */
+export function checkFetchAddress(rawHandle: string, identity: string): { ok: true; host: string } | { ok: false; reason: "bad_address" } {
   const parsed = parseWebUrl(rawHandle) ?? parseWebUrl(identity);
   if (!parsed) return { ok: false, reason: "bad_address" };
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false, reason: "bad_address" };
@@ -159,12 +159,12 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
   // Web-page ports only, and matched to the scheme: a model picks the URLs it
   // asks about and the provider behind this gate dials them, so an odd port
-  // turns a fetch ticket into a port probe. `https://host:80` and
-  // `http://host:443` are not web-page URLs either, and admitting them would
-  // keep the recorded `port` field alive for no reason.
+  // turns a fetch ticket into a port probe of the provider's network.
+  // Nothing else needs reporting: WHATWG URL drops the scheme's default port,
+  // so an admitted URL never carries one, and no caller records it.
   const portFor = parsed.protocol === "https:" ? "443" : "80";
   if (parsed.port && parsed.port !== portFor) return { ok: false, reason: "bad_address" };
-  return { ok: true, host, ...(parsed.port ? { port: parsed.port } : {}) };
+  return { ok: true, host };
 }
 
 /**
