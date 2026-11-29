@@ -24,7 +24,6 @@ export default defineConfig({
     "@anysearch-cli/kernel",
     "@anysearch-cli/plugin",
     "@anysearch-cli/retriever",
-    "@anysearch-cli/retriever/num",
     "@anysearch-cli/store",
     "@sinclair/typebox",
   ],

@@ -23,7 +23,6 @@ export const pluginBuildOptions: Options = {
   noExternal: [
     "@anysearch-cli/kernel",
     "@anysearch-cli/retriever",
-    "@anysearch-cli/retriever/num",
     "@anysearch-cli/store",
     "@earendil-works/pi-agent-core",
     "@earendil-works/pi-ai",
