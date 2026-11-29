@@ -134,8 +134,17 @@ function verticalScenarioFor(e: any): Scenario | null {
 function scenarioFor(e: any): Scenario | null {
   const bc = badcases.badcases.find((b: any) => b.promotedTo === e.id);
   if (e.id === "docs-g0007") {
-    // docs-bc0001 observed: 10 results, allowlistHits 0, topHost tencent-cloud.
-    const n = bc?.observed?.results ?? 10;
+    // docs-bc0001 observed: 10 results, topHost tencent-cloud. The count is the
+    // record's own number: a fallback here would let the badcase file rot while
+    // this fixture kept replaying a scene nobody observed.
+    const n = bc?.observed?.results;
+    assert(
+      typeof n === "number",
+      "docs-g0007 fixture reads observed.results from its badcase (" +
+        (bc ? bc.id + " has " + String(bc.observed?.results) : "no badcase names docs-g0007") +
+        ")"
+    );
+    if (typeof n !== "number") return null;
     const urls = Array.from({ length: n }, (_, i) =>
       i === 0 && bc?.observed?.topHost
         ? "https://" + bc.observed.topHost + "/tokio-joinset-observed"
@@ -191,6 +200,22 @@ async function main() {
   for (const e of entries) {
     if (e.expected?.verdict === "answer" && mustHit(e))
       assert(isLiveScope(scopes[e.id]), e.id + " answer+mustHit* needs live-capable scope (explicit, not defaulted)");
+  }
+
+  // A badcase is a row where what happened differs from what was expected. One
+  // whose observed verdict matches the corpus expectation is decoration: both
+  // sides must be present, or the comparison is between nothing and nothing.
+  for (const e of entries) {
+    const bc = badcases.badcases.find((b: any) => b.promotedTo === e.id);
+    if (!bc) continue;
+    assert(
+      bc.observed?.verdict === "answer" || bc.observed?.verdict === "abstain",
+      bc.id + " observed.verdict is answer|abstain (got " + String(bc.observed?.verdict) + ")"
+    );
+    assert(
+      bc.observed.verdict !== e.expected?.verdict,
+      bc.id + " observed " + bc.observed.verdict + " must differ from " + e.id + "'s expected " + String(e.expected?.verdict)
+    );
   }
 
   // Execute the stub slice.
