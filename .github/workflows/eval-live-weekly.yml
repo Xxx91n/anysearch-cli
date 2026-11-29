@@ -13,9 +13,9 @@
 # extended-budget calibration is a separate run (docs/eval/request-timeout-budget.md),
 # and the coverage columns come from eval-golden.json's labels alone.
 #
-# Credentials: ANYSEARCH_API_KEY and TAVILY_API_KEY are the secrets this repo
-# has; EXA_API_KEY is wired but unset, so EXA runs its keyless free-quota arm.
-# Adding the secret aligns this lane with test-online's provider mix.
+# Credentials: without a key EXA runs its keyless free-quota arm, so this lane's
+# provider mix can differ from test-online's even though both wire the same
+# variables. Which secrets the repo actually has: `gh secret list`.
 
 name: eval-live-weekly
 
@@ -90,21 +90,19 @@ jobs:
           set -o pipefail
           pnpm -C packages/store eval:live-report | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/eval-live-report.md"
 
-      # Neither artifact written means this round measured nothing, which must
-      # not look like a completed round in the run list. The job is non-blocking,
-      # so a red run costs nothing but is the one signal that shows up outside
-      # the step summary.
-      - name: flag an empty round
+      # A live summary that was never written means the lane measured nothing,
+      # and the step summary above can only say so in prose. Be exact about what
+      # this buys: the job is continue-on-error, so failing here colors THIS JOB,
+      # not the run's conclusion — the run still reads as success. It is the one
+      # machine-visible mark, so it is worth having, but it is not a gate.
+      - name: flag a round that measured nothing
         if: always()
         run: |
-          missing=0
-          for f in "$RUNNER_TEMP/eval-live-summary.json" "$RUNNER_TEMP/vertical-delta.json"; do
-            [ -f "$f" ] || missing=$((missing + 1))
-          done
-          if [ "$missing" -eq 2 ]; then
-            echo "::error::neither artifact was written — this round measured nothing"
+          if [ ! -f "$RUNNER_TEMP/eval-live-summary.json" ]; then
+            echo "::error::no live summary was written — this round measured nothing"
             exit 1
           fi
+          [ -f "$RUNNER_TEMP/vertical-delta.json" ] || echo "::warning::no vertical delta — the matrix did not finish"
 
       - name: upload results
         if: always()
