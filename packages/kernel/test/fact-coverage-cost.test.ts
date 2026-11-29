@@ -7,7 +7,7 @@
 
 import type { ConsolidationUsage } from "../src/consolidation";
 import { MISSING_CONSOLIDATION_COST, MISSING_CONSOLIDATION_USAGE } from "../src/consolidation";
-import { costOf, paidUsage, promptTokensOf } from "../src/eval/fact-coverage/runner";
+import { costNoteOf, costOf, paidUsage, promptTokensOf } from "../src/eval/fact-coverage/runner";
 
 let passed = 0;
 let failed = 0;
@@ -129,6 +129,34 @@ assert(neverCalledReport.costBasis === "not-called", "not-called survives the re
 assert(neverCalledReport.costUsd === null, "not-called keeps no price");
 assert(noUsage.missing.includes(MISSING_CONSOLIDATION_USAGE), "no usage block: the usage gap stays");
 assert(noUsage.missing.includes(MISSING_CONSOLIDATION_COST), "no usage block: the price-unknown label stays");
+
+// --- 7. a rate figure lands on six decimals, the same one the delta reads ---
+const longTail = costOf(usage({ calls: 1, inputTokens: 123457, outputTokens: 76543 }), 0.3, 1.2);
+assert(
+  longTail.usd === Math.round((longTail.usd as number) * 1e6) / 1e6,
+  "operator rate: rounded where it is computed, not only in the delta",
+);
+
+// --- 8. mixed: the label names a gap the money does not cover ---
+const mixedPriced = paidUsage(
+  usage({ calls: 2, costBasis: "mixed", costUsd: 0.3, missing: [MISSING_CONSOLIDATION_COST] }),
+  costOf(usage({ calls: 2, costBasis: "mixed", costUsd: 0.3, missing: [MISSING_CONSOLIDATION_COST] }), 1, 2),
+);
+assert(mixedPriced.costUsd === 0.3, "mixed: the reported bill is kept");
+assert(mixedPriced.missing.includes(MISSING_CONSOLIDATION_COST), "mixed with a call that never priced: the label stays");
+assert(
+  costNoteOf({ usd: 0.3, basis: "mixed" }, [MISSING_CONSOLIDATION_COST]).includes("没报价"),
+  "mixed note says a call never priced, not that anything was estimated",
+);
+assert(
+  costNoteOf({ usd: 0.3, basis: "mixed" }, [MISSING_CONSOLIDATION_USAGE]).includes("没回用量"),
+  "mixed note names the missing usage block",
+);
+assert(
+  costNoteOf({ usd: 0.3, basis: "mixed" }, []).includes("混在一起"),
+  "mixed with nothing missing: the mix is all there is to say",
+);
+assert(costNoteOf({ usd: 0.03, basis: "operator-rate" }, []).includes("单价"), "operator rate keeps its note");
 
 console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

@@ -39,7 +39,7 @@ import {
   type FactCoverageItem,
 } from "./fixtures";
 
-export const FACT_COVERAGE_SCHEMA = "anysearch/fact-coverage@1";
+export const FACT_COVERAGE_SCHEMA = "anysearch/fact-coverage@2";
 
 /** Fixed judge instruction. Recorded by hash in every report. */
 export const FACT_JUDGE_RUBRIC = [
@@ -255,7 +255,10 @@ export function costOf(
     // tokens the provider counted. Cache reads are usually billed below fresh
     // input, so one --usd-in for all of them is an upper bound, never a made-up
     // saving. A missing rate is not a zero: the figure is then partial and says so.
-    const usd = (promptTokensOf(usage) * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
+    const raw = (promptTokensOf(usage) * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
+    // Six decimals on the way out: the arms, their usage blocks and the delta all
+    // carry this same figure, so rounding one of them only would leave two prices.
+    const usd = Math.round(raw * 1e6) / 1e6;
     const partial = usdIn === undefined || usdOut === undefined;
     return { usd, basis: partial ? "operator-rate-partial" : "operator-rate" };
   }
@@ -269,11 +272,15 @@ export function costOf(
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
   const priced = cost.usd !== null;
+  // `mixed` is the one basis whose figure can be short: the store mixes a reported
+  // bill with an estimate, and a call that reported usage without a price leaves the
+  // gap this label names. So the label stays, and the note says the money is short.
+  const complete = priced && cost.basis !== "mixed";
   return {
     ...usage,
     costUsd: priced ? cost.usd : null,
     costBasis: cost.basis,
-    missing: priced ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
+    missing: complete ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
   };
 }
 
@@ -588,22 +595,33 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
   };
 }
 
+/**
+ * What the dollar figure on one arm does not cover. Keyed by basis so a new basis
+ * cannot ship without a note, and `mixed` splits by which half is short.
+ */
+export function costNoteOf(cost: FactCoverageCost, missing: readonly string[]): string {
+  if (cost.basis !== "mixed") return COST_NOTES[cost.basis];
+  if (missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
+  if (missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
+  return "（供应商报的和按价目表估的混在一起）";
+}
+
+const COST_NOTES: Record<CostBasis, string> = {
+  "provider-reported": "",
+  "operator-rate": "（按你给的单价估）",
+  "operator-rate-partial": "（只给了输入或输出一边的价，另一边按 0 算，偏少）",
+  "mixed": "",
+  "price-estimate": "（按模型价目表估）",
+  "unknown": "",
+  "not-called": "",
+};
+
 /** The operator-facing summary: the comparison tables, then the delta in one sentence. */
 export function formatFactCoverageReport(report: FactCoverageReport): string {
   const pct = (x: number): string => (x * 100).toFixed(1) + "%";
   const usd = (x: number | null): string => (x === null ? "未知" : "$" + x.toFixed(4));
-  const COST_NOTES: Record<string, string> = {
-    "operator-rate": "（按你给的单价估）",
-    "operator-rate-partial": "（只给了输入或输出一边的价，另一边按 0 算，偏少）",
-    "mixed": "（供应商报的和按价目表估的混在一起）",
-    "price-estimate": "（按模型价目表估）",
-  };
-  const costNote = (arm: FactCoverageArmResult): string => {
-    if (arm.cost.basis === "mixed" && arm.usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) {
-      return "（供应商报的和估的混在一起，还有调用没回用量，偏少）";
-    }
-    return COST_NOTES[arm.cost.basis] ?? "";
-  };
+  const costNote = (cost: FactCoverageCost, missing: readonly string[]): string =>
+    costNoteOf(cost, missing);
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
@@ -630,7 +648,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
       " | " + arm.itemsStored + "/" + arm.items.length +
       " | " + arm.promptTokens +
       " | " + arm.usage.outputTokens +
-      " | " + usd(arm.cost.usd) + costNote(arm) +
+      " | " + usd(arm.cost.usd) + costNote(arm.cost, arm.usage.missing) +
       " |",
     );
   }
