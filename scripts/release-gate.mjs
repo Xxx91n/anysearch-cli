@@ -40,7 +40,7 @@ function logRow(row, stream = process.stdout) {
 // Said wherever a failure shows a row from the file instead of one this run
 // verified. It never claims the row belongs to an earlier peek: a write whose
 // log line could not be parsed leaves this run's own row in the file.
-const STALE_ROW_NOTE = "the last row for this key in eval-looks.json may not be this run's — do not copy it by hand";
+const STALE_ROW_NOTE = "the last row for this key in " + LEDGER_LABEL + " may not be this run's — do not copy it by hand";
 
 // Print the row a failing check found, then fail. `written` is the row this run
 // actually appended, read from the child's own log line; `fallback` is whatever
@@ -135,7 +135,9 @@ function preTag() {
   if (code !== 0) {
     failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
   }
-  if (!written) fail("decision-grade eval exited 0 but wrote no ledger row for " + key + (stale ? " (" + STALE_ROW_NOTE + ")" : ""));
+  // No row line was readable from the child, so the row shown (if any) comes from
+  // the file. failWithRow prints it, together with the note not to copy it.
+  if (!written) failWithRow("decision-grade eval exited 0 but no ledger row line was readable for " + key, written, stale);
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
