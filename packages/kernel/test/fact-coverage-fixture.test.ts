@@ -61,8 +61,16 @@ for (const item of FACT_COVERAGE_ITEMS) {
   }
 
   const factsPerMaterial = new Map<string, number>();
+  const texts = new Set<string>();
+  const quotes = new Set<string>();
   let beyondWindow = 0;
   for (const fact of item.facts) {
+    // Two facts resting on the same sentence score twice from one remembered
+    // sentence, so the item's denominator is smaller than it says.
+    assert(!texts.has(fact.text), item.id + ": two facts have the same text: " + fact.text);
+    texts.add(fact.text);
+    assert(!quotes.has(fact.quote), item.id + ": two facts share a quote: " + fact.quote);
+    quotes.add(fact.quote);
     const material = item.materials.find((m) => m.url === fact.sourceUrl);
     assert(material !== undefined, item.id + ": fact names an unknown page: " + fact.sourceUrl);
     if (!material) continue;

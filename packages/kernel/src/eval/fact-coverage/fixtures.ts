@@ -350,9 +350,9 @@ const MULTIPART_UPLOAD: FactCoverageItem = {
       sourceUrl: "https://docs.example.com/oss/multipart-upload",
     },
     {
-      text: "分片之间没有顺序要求，可以并发上传。",
-      quote: "分片之间没有顺序要求，可以并发上传。",
-      sourceUrl: "https://docs.example.com/oss/multipart-upload",
+      text: "UploadId 过期就只能重新发起一次分片上传。",
+      quote: "如果 UploadId 过期，只能重新发起一次分片上传。",
+      sourceUrl: "https://docs.example.com/oss/multipart-faq",
     },
     {
       text: "同一个分片号重传是覆盖，不会产生重复分片。",

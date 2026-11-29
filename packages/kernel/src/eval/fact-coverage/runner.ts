@@ -116,14 +116,18 @@ export interface FactCoverageItemResult {
   total: number;
 }
 
-/**
- * The store's usage counters with the dollar figure made honest: a run that could
- * not price itself carries `null`, not the store's untouched 0.
- */
-export type FactCoverageUsage = Omit<ConsolidationUsage, "costUsd"> & { costUsd: number | null };
-
 /** Every basis `costOf` can return: the store's own, plus the two the operator rates add. */
 type CostBasis = ConsolidationCostBasis | "operator-rate" | "operator-rate-partial";
+
+/**
+ * The store's usage counters with the dollar figure made honest: a run that could
+ * not price itself carries `null`, not the store's untouched 0. The basis is the
+ * report's own, so `costUsd` and `costBasis` always describe the same money.
+ */
+export type FactCoverageUsage = Omit<ConsolidationUsage, "costUsd" | "costBasis"> & {
+  costUsd: number | null;
+  costBasis: CostBasis;
+};
 
 export interface FactCoverageArmResult {
   arm: FactCoverageArm;
@@ -136,7 +140,10 @@ export interface FactCoverageArmResult {
   inWindow: { total: number; covered: number };
   /** Facts past the snippet window: the depth the whole-page feed buys. */
   beyondWindow: { total: number; covered: number };
-  knowledgeChars: number;
+  /** Characters in the rows the store actually kept; a gate-refused item adds none. */
+  storedKnowledgeChars: number;
+  /** Characters the judge read, refused summaries included — the cost side of the comparison. */
+  judgedChars: number;
   /** Items whose knowledge row was actually written (the rest were gate-refused). */
   itemsStored: number;
   /**
@@ -210,12 +217,12 @@ function ratio(part: number, whole: number): number {
 }
 
 /** Everything the provider counted on the prompt side, cache included. */
-function promptTokensOf(usage: ConsolidationUsage): number {
+export function promptTokensOf(usage: ConsolidationUsage): number {
   return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
 /** Tokens plus a dollar figure that never pretends to know a price it was not given. */
-function costOf(
+export function costOf(
   usage: ConsolidationUsage,
   usdIn: number | undefined,
   usdOut: number | undefined,
@@ -398,7 +405,6 @@ async function runArm(
       }
       return result;
     };
-    const cost = costOf(seams.usage, opts.usdPerMTokIn, opts.usdPerMTokOut);
     const run = await seeded.store.consolidateMemory(
       {},
       {
@@ -409,6 +415,7 @@ async function runArm(
         judgeEntityAlias: seams.judgeEntityAlias,
       },
     );
+    const cost = costOf(seams.usage, opts.usdPerMTokIn, opts.usdPerMTokOut);
 
     const itemResults: FactCoverageItemResult[] = [];
     let factsTotal = 0;
@@ -417,7 +424,8 @@ async function runArm(
     let inWindowCovered = 0;
     let beyondWindowTotal = 0;
     let beyondWindowCovered = 0;
-    let knowledgeChars = 0;
+    let storedKnowledgeChars = 0;
+    let judgedChars = 0;
     let storedFactsCovered = 0;
     let judgeErrors = 0;
 
@@ -427,10 +435,11 @@ async function runArm(
         if (itemId === item.id) materialIds.add(id);
       }
       const { knowledge, rows } = knowledgeForItem(seeded.store, materialIds);
-      knowledgeChars += knowledge.length;
+      storedKnowledgeChars += knowledge.length;
       const stored = knowledge.trim().length > 0;
       const refused = stored ? "" : produced.get(item.id) ?? "";
       const judged = stored ? knowledge : refused;
+      judgedChars += judged.length;
       const facts: FactCoverageFactResult[] = [];
       let covered = 0;
       for (const fact of item.facts) {
@@ -485,12 +494,13 @@ async function runArm(
       missRate: 1 - ratio(factsCovered, factsTotal),
       inWindow: { total: inWindowTotal, covered: inWindowCovered },
       beyondWindow: { total: beyondWindowTotal, covered: beyondWindowCovered },
-      knowledgeChars,
+      storedKnowledgeChars,
+      judgedChars,
       itemsStored: itemResults.filter((i) => i.stored).length,
       storedCoverage: ratio(storedFactsCovered, factsTotal),
       judgeErrors,
       promptTokens: promptTokensOf(seams.usage),
-      usage: { ...seams.usage, costUsd: cost.usd },
+      usage: { ...seams.usage, costUsd: cost.usd, costBasis: cost.basis },
       cost,
       run: summarizeRun(run),
     };
@@ -586,7 +596,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   lines.push("## 每条明细");
   lines.push("");
-  lines.push("| 条目 | 片段 | 整页 | 知识字数（片段/整页） |");
+  lines.push("| 条目 | 片段 | 整页 | 被判字数（片段/整页） |");
   lines.push("|---|---|---|---|");
   for (let i = 0; i < report.arms.snippet.items.length; i++) {
     const s = report.arms.snippet.items[i]!;

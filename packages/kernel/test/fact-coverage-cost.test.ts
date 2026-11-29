@@ -1,0 +1,66 @@
+// #614 — the cost block is the part of the report that once lied: `costOf` was
+// read before the run populated `usage`, so every arm came out "unknown" while
+// the store had already priced the run, and the JSON dropped the real figure.
+// These assertions pin what the report may claim about money.
+//
+// Run: pnpm --filter @anysearch-cli/kernel run test
+
+import type { ConsolidationUsage } from "../src/consolidation";
+import { costOf, promptTokensOf } from "../src/eval/fact-coverage/runner";
+
+let passed = 0;
+let failed = 0;
+function assert(cond: boolean, msg: string): void {
+  if (cond) passed++;
+  else { failed++; console.error("FAIL: " + msg); }
+}
+
+function usage(part: Partial<ConsolidationUsage>): ConsolidationUsage {
+  return {
+    calls: 2,
+    inputTokens: 1000,
+    outputTokens: 200,
+    cacheReadTokens: 300,
+    cacheWriteTokens: 100,
+    totalTokens: 1600,
+    costUsd: 0,
+    costBasis: "unknown",
+    missing: [],
+    ...part,
+  };
+}
+
+// --- prompt side ----------------------------------------------------------
+assert(promptTokensOf(usage({})) === 1400, "prompt: input plus cache reads plus cache writes");
+
+// --- a price the run already carries wins ---------------------------------
+const priced = costOf(usage({ costBasis: "price-estimate", costUsd: 0.0123 }), undefined, undefined);
+assert(priced.basis === "price-estimate", "price-estimate: the store's catalogue price is kept, not thrown away");
+assert(priced.usd === 0.0123, "price-estimate: the dollar figure survives");
+
+const reported = costOf(usage({ costBasis: "provider-reported", costUsd: 0.5 }), 1, 2);
+assert(reported.basis === "provider-reported", "provider-reported: the provider's bill beats the operator rates");
+assert(reported.usd === 0.5, "provider-reported: figure unchanged");
+
+const mixed = costOf(usage({ costBasis: "mixed", costUsd: 0.2 }), undefined, undefined);
+assert(mixed.basis === "mixed" && mixed.usd === 0.2, "mixed: kept as reported");
+
+// --- operator rates price the whole prompt --------------------------------
+const rated = costOf(usage({}), 1, 2);
+assert(rated.basis === "operator-rate", "operator-rate: both rates given");
+assert(rated.usd === (1400 * 1 + 200 * 2) / 1_000_000, "operator-rate: cache tokens are prompt tokens and are priced");
+
+const partial = costOf(usage({}), 1, undefined);
+assert(partial.basis === "operator-rate-partial", "operator-rate-partial: a missing rate is named, not treated as zero");
+assert(partial.usd === (1400 * 1) / 1_000_000, "operator-rate-partial: only the half it was given");
+
+// --- nothing to go on -----------------------------------------------------
+const unknown = costOf(usage({}), undefined, undefined);
+assert(unknown.basis === "unknown", "unknown: no price anywhere");
+assert(unknown.usd === null, "unknown: null, never a fake 0");
+
+const neverCalled = costOf(usage({ calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), undefined, undefined);
+assert(neverCalled.basis === "unknown", "not-called: a run that never reached the model has no price");
+
+console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
+if (failed > 0) process.exit(1);

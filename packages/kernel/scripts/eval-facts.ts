@@ -183,7 +183,7 @@ async function main(): Promise<number> {
   const baseUrl = process.env.ANS_LLM_BASE_URL?.trim() ?? "";
   const api = (process.env.ANS_LLM_API?.trim() ?? "") as LlmEndpointKind | "";
   const apiKey = process.env.ANS_LLM_API_KEY?.trim();
-  const judgeModel = args.judgeModel ?? (process.env.JUDGE_MODEL?.trim() || model);
+  const judgeModel = (args.judgeModel?.trim() || process.env.JUDGE_MODEL?.trim()) || model;
 
   if (!provider || !model || !baseUrl) {
     process.stderr.write(
