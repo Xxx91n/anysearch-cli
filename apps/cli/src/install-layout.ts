@@ -148,16 +148,65 @@ export function resolveNpmPrefix(opts: {
   return { prefix: resolve(text.split(/\r?\n/).pop()!.trim()), source: "npm prefix -g" };
 }
 
+/**
+ * 在 cmd.exe 下把一个参数包成字面量。
+ *
+ * 末尾是反斜杠时要写成 `\\`：`"D:\"` 里的反斜杠会把收尾引号吃掉，参数就和下一个
+ * 粘在一起了（盘根前缀正好是这种情况）。内部引号按 cmd 的规则重复成两个。
+ */
+function quoteForCmd(value: string): string {
+  const escaped = value.replace(/"/g, '""');
+  const tail = escaped.endsWith("\\") ? "\\" : "";
+  return '"' + escaped + tail + '"';
+}
+
 function defaultRun(command: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync(command, args, {
+  // Windows 上 npm 是个 .cmd，node 不能直接执行它，只能经 cmd.exe；而 spawnSync
+  // 把 args 只按空格拼成一行，所以在这里统一加引号——调用方传干净参数就行。
+  // 别的平台 shell: false，参数原样交给进程，不加引号。
+  const shell = process.platform === "win32";
+  const finalArgs = shell ? args.map(quoteForCmd) : args;
+  const result = spawnSync(command, finalArgs, {
     encoding: "utf8",
-    // Windows 上 npm 是个 .cmd，node 不能直接执行它；别的平台不要 shell，
-    // 免得参数被再解释一遍。
-    shell: process.platform === "win32",
+    shell,
     timeout: 60_000,
   });
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
+
+/**
+ * 一条给人复制粘贴的命令里的单个参数，按当前平台的 shell 规则加引号。
+ *
+ * 特意不叫 `shellArg`：store 里那个同名函数按 PowerShell 的规矩转义，安全字符集
+ * 也不一样。两个同名、规矩不同，改错了不会报错。
+ * `%` 在 cmd 里加引号也拦不住展开，那种前缀根本不给命令，见 planSteps。
+ */
+function quoteForTargetShell(value: string): string {
+  if (process.platform === "win32") return quoteForCmd(value);
+  if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value;
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+/** 写进记录和预览的同一条删除命令，两处共用一份格式。 */
+function rmCommand(prefix: string, names: string[]): string {
+  return "npm rm -g --prefix " + quoteForTargetShell(prefix) + " " + names.join(" ");
+}
+
+/** 装完整产品的那条命令，也钉住同一个前缀。 */
+export function installCommand(prefix: string): string {
+  return "npm i -g --prefix " + quoteForTargetShell(prefix) + " " + PRODUCT_PACKAGE + "@latest";
+}
+
+/**
+ * 这个前缀在 Windows 上不能用 `%` 拼进命令行：cmd 加引号也照样展开 `%VAR%`，
+ * 展开后的路径可能是别的目录。能拼的只有 POSIX（`%` 在那里是普通字符）。
+ */
+export function unsafePrefixForShell(prefix: string): boolean {
+  return process.platform === "win32" && prefix.includes("%");
+}
+
+/** 撞上那种前缀时统一的一句话，预览和报错都用它。 */
+export const PERCENT_PREFIX_NOTE = "这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径";
 
 /**
  * 能被本命令管理的包名形状。
@@ -321,7 +370,7 @@ export function inspectInstall(prefix: string, prefixSource = "调用方指定")
     commands,
     removals,
     verdict,
-    steps: planSteps(verdict, packages, commands, removals),
+    steps: planSteps(verdict, packages, commands, removals, prefix),
     prefixSource,
   };
 }
@@ -419,13 +468,22 @@ function planSteps(
   packages: InstalledProductPackage[],
   commands: CommandOwnership[],
   removals: string[],
+  prefix: string,
 ): InstallStep[] {
   const steps: InstallStep[] = [];
-  const installStep = (text: string): InstallStep => ({
-    kind: "install",
-    text,
-    command: "npm i -g " + PRODUCT_PACKAGE + "@latest",
-  });
+  // `%VAR%` 在 cmd 里加引号也照样展开，展开后可能是别人家目录。这种前缀不给人
+  // 可抄的命令：预览就说明白，别等人照抄一遍才发现删错了地方。
+  const unsafePrefix = unsafePrefixForShell(prefix);
+  // 这两条是给人照着敲的，所以也得钉住同一个前缀：不写 `--prefix` 就落到 npm 的
+  // 默认全局根，用 `--prefix D:\other` 的人照预览抄一遍，删的和装的都在别的目录。
+  const installStep = (text: string): InstallStep => {
+    if (unsafePrefix) return { kind: "note", text: text + "（" + PERCENT_PREFIX_NOTE + "）" };
+    return {
+      kind: "install",
+      text,
+      command: installCommand(prefix),
+    };
+  };
   const conflicts = commands.filter((c) => c.state === "unknown" || c.state === "conflict");
 
   if (verdict === "blocked") {
@@ -445,12 +503,11 @@ function planSteps(
   }
 
   if (removals.length > 0) {
-    steps.push({
-      kind: "remove",
-      text: "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
-        "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序",
-      command: "npm rm -g " + removals.join(" "),
-    });
+    const text = "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
+      "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序";
+    steps.push(unsafePrefix
+      ? { kind: "note", text: text + "（" + PERCENT_PREFIX_NOTE + "）" }
+      : { kind: "remove", text, command: rmCommand(prefix, removals) });
   }
   // 三种情况都要再装一次产品，而且都要在预览里说清：只写"删"的话，用户照预览
   // 做完就掉命令。
@@ -561,6 +618,10 @@ export function applyInstallPlan(
     );
   }
   const removals = inspection.removals;
+  // 没有要删的包就不必拦；有的话这条命令真要经 cmd.exe 走一遍。
+  if (removals.length > 0 && unsafePrefixForShell(inspection.prefix)) {
+    throw new Error("这个全局前缀是 " + inspection.prefix + "。" + PERCENT_PREFIX_NOTE + "。一个包都没删。");
+  }
   const record: InstallMigrationRecord = {
     version: 1,
     at,
@@ -581,9 +642,12 @@ export function applyInstallPlan(
   const run = opts.run ?? defaultRun;
   if (removals.length > 0) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    const result = run(npm, ["rm", "-g", ...removals]);
+    // 用检查出来的前缀，不用 npm 的默认值：否则检查 D:\other、删的却是默认全局目录。
+    // 引号由 defaultRun 统一加（它知道会不会经 shell），这里传干净参数。
+    const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
     record.executed.push({
-      command: "npm rm -g " + removals.join(" "),
+      // 和预览里那条用同一个函数生成，省得两处格式慢慢分叉。
+      command: rmCommand(inspection.prefix, removals),
       status: result.status,
       stderr: result.stderr ?? "",
     });

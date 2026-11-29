@@ -182,7 +182,9 @@ runs:
       with:
         install: false
 
-    - uses: actions/setup-node@v5
+    # 钉 SHA：发布 job 拿 id-token 发 npm 包，tag 被挪走就能换掉发出去的包。
+    # 版本跟 CI 用的一致（v7），同一个 action 全仓只留一个大版本。
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       if: ${{ steps.changes.outputs.docs-only != 'true' }}
       with:
         node-version: ${{ inputs.node-version }}

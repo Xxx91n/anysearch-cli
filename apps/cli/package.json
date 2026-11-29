@@ -37,12 +37,12 @@
     "eventsource-parser": "^4.1.1",
     "exa-js": "^2.26.0",
     "express": "^4.21.0",
-    "smol-toml": "^1.8.0",
+    "smol-toml": "^1.9.1",
     "yaml": "2.9.0",
     "@earendil-works/pi-coding-agent": "1.5.1",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
-    "zod": "^4.2.0"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@anysearch-cli/kernel": "workspace:*",

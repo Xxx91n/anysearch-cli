@@ -37,7 +37,9 @@ jobs:
       statuses: write  # red ledger commit gets a release-gate/failed status
       issues: write    # red gate auto-opens an issue
     steps:
-      - uses: actions/checkout@v7
+      # 钉 SHA：这行 checkout 出来的代码会用 GITHUB_TOKEN 写 eval-looks 账本并推临时 ref，
+      # tag 被挪走就可能写出不是你想写的提交。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup
         with:
@@ -211,7 +213,9 @@ jobs:
       id-token: write # npm OIDC trusted publishing
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      # 钉 SHA：这是真正 npm publish --provenance 的那个 job，拿到的是 OIDC 身份。
+      # tag 被挪走就会发出一个 provenance 有效、内容却不是这里的包。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: ./.github/actions/setup
         with:

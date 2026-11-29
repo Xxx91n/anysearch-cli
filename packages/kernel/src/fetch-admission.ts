@@ -71,7 +71,7 @@ export function fetchRejectMessage(reason: FetchRejectReason, context: FetchReje
     case "invalid_handle":
       return "这个句柄既不是 m:<行号>，也不是一个网址，抓不了。只能用搜索结果里的 m: 句柄，或用户贴过的网址。";
     case "bad_address":
-      return "这个地址不能抓：只接受公网 http/https 网页；本机、内网 IP、无点主机名和带用户名密码的链接都不行。域名不做 DNS 解析，只按字面量判断。";
+      return "这个地址不能抓：只接受公网网页；http 只能用 80 端口，https 只能用 443 端口，写别的端口都不行。本机、内网 IP、无点主机名、带用户名密码的链接也不行。域名不做 DNS 解析，只按字面量判断。";
     case "denied":
       return "这个域名在禁止列表里，抓不了。用已有材料回答，或者先做站点搜索。";
     case "not_allowlisted":
@@ -105,11 +105,17 @@ function blockedIpv4(host: string): boolean {
   return a === 0
     || a === 10
     || a === 127
-    || (a === 100 && b >= 64 && b <= 127)
-    || (a === 169 && b === 254)
-    || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168)
-    || a >= 224;
+    || (a === 100 && b >= 64 && b <= 127)      // 100.64/10 CGNAT
+    || (a === 169 && b === 254)                // 169.254/16 link local
+    || (a === 172 && b >= 16 && b <= 31)       // 172.16/12
+    || (a === 192 && b === 0 && octets[2] === 0)   // 192.0.0/24 IETF protocol
+    || (a === 192 && b === 0 && octets[2] === 2)   // 192.0.2/24 TEST-NET-1
+    || (a === 192 && b === 88 && octets[2] === 99) // 192.88.99/24 6to4 relay anycast
+    || (a === 192 && b === 168)                // 192.168/16
+    || (a === 198 && (b === 18 || b === 19))   // 198.18/15 benchmarking
+    || (a === 198 && b === 51 && octets[2] === 100) // 198.51.100/24 TEST-NET-2
+    || (a === 203 && b === 0 && octets[2] === 113)  // 203.0.113/24 TEST-NET-3
+    || a >= 224;                               // multicast + reserved + broadcast
 }
 
 function blockedIpv6(rawHost: string): boolean {
@@ -122,9 +128,16 @@ function blockedIpv6(rawHost: string): boolean {
   if (groups.slice(0, -1).every((part) => part === "" || part === "0")) return true;
   const first = Number.parseInt(groups[0] || "", 16);
   if (!Number.isFinite(first)) return true;
+  // Embedded-IPv4 transitions: 6to4 (2002::/16) and NAT64 (64:ff9b::/96,
+  // 64:ff9b:1::/48) each carry a whole IPv4 address in the literal, so
+  // `http://[2002:7f00:1::]/` reaches 127.0.0.1 on any host with the gateway.
+  // This gate does not decode the embedded address; it refuses the form.
+  const second = Number.parseInt(groups[1] || "", 16);
   return (first & 0xfe00) === 0xfc00       // fc00::/7 unique local
     || (first & 0xffc0) === 0xfe80         // fe80::/10 link local
-    || (first & 0xff00) === 0xff00;        // ff00::/8 multicast
+    || (first & 0xff00) === 0xff00         // ff00::/8 multicast
+    || first === 0x2002                    // 2002::/16 6to4
+    || (first === 0x0064 && second === 0xff9b); // 64:ff9b::/96 + 64:ff9b:1::/48 NAT64
 }
 
 function blockedHost(host: string): boolean {
@@ -134,8 +147,8 @@ function blockedHost(host: string): boolean {
   return !host.includes(".");
 }
 
-/** Address gate: public web only, no credentials in the authority. */
-export function checkFetchAddress(rawHandle: string, identity: string): { ok: true; host: string; port?: string } | { ok: false; reason: "bad_address" } {
+/** Address gate: public web only, no credentials in the authority, no port. */
+export function checkFetchAddress(rawHandle: string, identity: string): { ok: true; host: string } | { ok: false; reason: "bad_address" } {
   const parsed = parseWebUrl(rawHandle) ?? parseWebUrl(identity);
   if (!parsed) return { ok: false, reason: "bad_address" };
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false, reason: "bad_address" };
@@ -144,7 +157,11 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
-  return { ok: true, host, ...(parsed.port ? { port: parsed.port } : {}) };
+  // 端口只放本协议的默认值：模型自己挑 URL，供应商拿着它真去拨，所以多留一个
+  // 端口就等于替人扫他的网段。URL 规范化会吃掉本协议的默认端口，因此
+  // `parsed.port` 非空就是真会去拨的那个端口，一律拒。
+  if (parsed.port) return { ok: false, reason: "bad_address" };
+  return { ok: true, host };
 }
 
 /**

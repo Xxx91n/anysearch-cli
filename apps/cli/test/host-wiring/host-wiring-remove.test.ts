@@ -13,6 +13,7 @@ import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { wiringRoot, appendEntry } from "../../src/host-wiring/journal.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
+import { shapeOf } from "../helpers/toml-shape.js";
 
 async function connectedClaude(f: ReturnType<typeof fixture>): Promise<void> {
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
@@ -44,7 +45,7 @@ test("移除：只摘自家条目，别人家的东西、资料、对话、账�
   const mp = parseJsonc(mcp);
   assert.ok(mp.ok);
   assert.equal((mp.value as any).mcpServers.anysearch, undefined);
-  assert.deepEqual((mp.value as any).mcpServers.context7, {
+  assert.deepEqual(shapeOf((mp.value as any).mcpServers.context7), {
     command: "npx", args: ["-y", "@upstash/context7-mcp"],
   });
   // settings.json：我们的三个事件没了；别人的 hook 和 permissions 还在。
@@ -163,7 +164,7 @@ test("中断可诊断：journal 落了 planned 没写文件 → status 报中断
   assert.ok(linesRepair.join("\n").includes("没做完"), "interruption acknowledged");
   const mp = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(mp.ok);
-  assert.deepEqual((mp.value as any).mcpServers.anysearch, { command: "ans-mcp", args: [], env: {} });
+  assert.deepEqual(shapeOf((mp.value as any).mcpServers.anysearch), { command: "ans-mcp", args: [], env: {} });
   assert.ok(readFileSync(join(f.projectRoot, "mcp.json"), "utf8").includes("// Upstash context7"), "other tool's comment survives the resumed repair");
   // journal 收尾为 done。
   const journal = readFileSync(join(root, "journal.jsonl"), "utf8");
@@ -202,7 +203,7 @@ test("中断在半个文件（partial）：repair 只补没写的，已写的不
   assert.ok(sp.ok);
   const hooks = (sp.value as any).hooks;
   assert.equal(hooks.PreToolUse.length, 2);
-  assert.deepEqual(hooks.SessionStart, [
+  assert.deepEqual(shapeOf(hooks.SessionStart), [
     { matcher: "startup", hooks: [{ type: "command", command: "ans-hook-session-start --envelope", timeout: 5 }] },
   ]);
   // 续收完的 done 行记全单元基线（含本次没动的 mcp:anysearch）。
@@ -252,7 +253,7 @@ test("移除手写的同名条目（没有我们写入记录）：照样按归�
   const after = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(after.ok);
   assert.equal((after.value as any).mcpServers.anysearch, undefined);
-  assert.deepEqual((after.value as any).mcpServers.context7, { command: "npx", args: ["-y", "@upstash/context7-mcp"] });
+  assert.deepEqual(shapeOf((after.value as any).mcpServers.context7), { command: "npx", args: ["-y", "@upstash/context7-mcp"] });
 });
 
 test("status 能力层：模型能力独立标未配置（只看设没设，不显示值）", () => {

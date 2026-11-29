@@ -352,7 +352,11 @@ test("a TOML parse failure never quotes the offending line", () => {
     const warnings: string[] = [];
     resolveLlmConfig({ home, cwd: home, env: {}, warn: (m) => warnings.push(m) });
     assert.ok(warnings.some((w) => w.includes("TOML parse failed")), "the fault is still reported");
-    assert.ok(warnings.some((w) => /at line 1, column 2/.test(w)), "line and column survive: " + warnings.join("\n"));
+    // The exact column belongs to the parser, not to this rule: smol-toml 1.8
+    // reports `[llm` as an incomplete key-value at column 2, 1.9 as an illegal
+    // character at column 5. What this test guards is that the position reaches
+    // the user at all — so pin the shape, not the number.
+    assert.ok(warnings.some((w) => /at line \d+, column \d+/.test(w)), "line and column survive: " + warnings.join("\n"));
     assert.ok(!warnings.join("\n").includes("SECRET"), "the warning must not quote the line: " + warnings.join("\n"));
     assert.ok(!warnings.join("\n").includes("sk-live"), "not even the key prefix");
 
