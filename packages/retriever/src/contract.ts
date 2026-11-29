@@ -377,20 +377,30 @@ export function retryAfterSeconds(errText: string): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
-// Fused envelope: the output of RRF consensus fusion across N providers.
-// The narrow shape a host may read without casting. Kernel's
-// `CredentialSources` union is assignable to it: a resolved record fills the
-// three labels, a failed one fills `error`.
+/** Where one arm's key came from in a credential generation. */
 export type EnvelopeCredentialSource = "env" | "user" | "none";
-export interface EnvelopeCredentialSources {
-  status: "resolved" | "failed";
-  tavily?: EnvelopeCredentialSource;
-  exa?: EnvelopeCredentialSource;
-  anysearch?: EnvelopeCredentialSource;
-  credentialFileFault?: unknown;
-  error?: string;
+/** The human-readable file fault a resolved generation may carry. */
+export interface EnvelopeCredentialFileFault {
+  kind: string;
+  notice: string;
+  errno?: string | null;
 }
+/** A completed resolution: all three arms are labelled. */
+export interface EnvelopeResolvedCredentialSources {
+  status: "resolved";
+  tavily: EnvelopeCredentialSource;
+  exa: EnvelopeCredentialSource;
+  anysearch: EnvelopeCredentialSource;
+  credentialFileFault?: EnvelopeCredentialFileFault;
+}
+/** A resolution that threw; the arms fell back to their own env. */
+export interface EnvelopeFailedCredentialSources {
+  status: "failed";
+  error: string;
+}
+export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
 
+// Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
   results: NormalizedResult[];
   answers: string[];

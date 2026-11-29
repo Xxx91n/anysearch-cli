@@ -587,10 +587,6 @@ async function runProviders(
   options: FetchToolOptions,
   signal: AbortSignal | undefined,
 ): Promise<FetchBatch> {
-  // Snapshot the arms for this run: a credential swap splices the shared
-  // `fetchProviders` array in place, and an in-flight read must finish on the
-  // generation it started with.
-  const arms = [...providers];
   const pending = new Map<string, ProviderWork>(
     urls.map((url) => [url.identity, { url: url.url, attempts: [], lastClass: "unknown" }]),
   );
@@ -603,7 +599,7 @@ async function runProviders(
     try { options.ledger.settleCalls(options.budgetId, 1, 1); } catch (e) { reportBudgetFault("fetch settlement", e); }
   };
 
-  providerLoop: for (const provider of arms) {
+  providerLoop: for (const provider of providers) {
     if (pending.size === 0) break;
     // 这家本轮别再叫了：已经坏到不可能在同一次 run 里恢复，再叫只会计一次 calls。
     // 状态只在这一次 run 内存活——工具实例是每轮 run 新建的。
@@ -846,6 +842,9 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       }
       state.resetRejectedStreak();
 
+      // One arms snapshot per tool call: a credential swap splices the shared
+      // array, but this read must finish on the generation it started with.
+      const providersForRun = [...options.providers];
       // A repeated spelling of the same page is one read, not two.
       const byIdentity = new Map<string, Target>();
       for (const target of admitted) if (!byIdentity.has(target.identity)) byIdentity.set(target.identity, target);
@@ -892,7 +891,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       let batch: FetchBatch = { pages: [], failures: [], budgetStopped: false, gotAnyResponse: true, unread: [] };
       if (toRead.length > 0) {
-        if (options.providers.length === 0) {
+        if (providersForRun.length === 0) {
           const cls: ProviderErrorClass = "permanent-protocol";
           batch.failures = toRead.map((target) => ({
             url: target.requestUrl,
@@ -902,7 +901,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           }));
         } else {
           batch = await runProviders(
-            options.providers,
+            providersForRun,
             toRead.map((target) => ({ identity: target.identity, url: target.requestUrl })),
             state,
             options,
@@ -989,7 +988,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       // A cached page, an exhausted quota and a missing source are not failed
       // reads, so none of them advances the empty streak.
       const pageBudgetBlocked = toRead.length === 0 && newTargets.length > 0;
-      const noProviders = toRead.length > 0 && options.providers.length === 0;
+      const noProviders = toRead.length > 0 && providersForRun.length === 0;
       const cacheOnly = toRead.length === 0 && newTargets.length === 0 && pages.length > 0
         && failures.length === 0 && rejected.length === 0;
       const skippedRead = batch.budgetStopped || pageBudgetBlocked || noProviders || cacheOnly;
@@ -1003,8 +1002,8 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       // 跑完这一批再看是不是全军覆没：最后一家正好在这次退场时，当次就告诉模型别再试，
       // 不然给一句「稍后再试」，模型只会白跑一次不发请求的空调用。
-      const allArmsRetired = options.providers.length > 0
-        && options.providers.every((provider) => state.deadProviders.has(provider.id));
+      const allArmsRetired = providersForRun.length > 0
+        && providersForRun.every((provider) => state.deadProviders.has(provider.id));
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;
@@ -1021,7 +1020,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           reason: rejection.reason,
           message: rejection.message,
         })),
-        providers: options.providers
+        providers: providersForRun
           .map((provider) => ({
             id: provider.id,
             calls: state.calls.get(provider.id) ?? 0,

@@ -41,6 +41,11 @@ test("project identity: the user root is not a project, even with ~/.ans/config.
     const child = join(home, "scratch");
     mkdirSync(child, { recursive: true });
     assert.equal(resolveProjectContext(child).root, null, "a directory below it");
+    const explicitEnv = { HOME: home, USERPROFILE: home };
+    assert.equal(resolveProjectContext(home, explicitEnv).root, null,
+      "an explicit env snapshot is used instead of process.env");
+    assert.equal(resolveProjectContext(child, explicitEnv).root, null,
+      "the explicit snapshot also covers directories below it");
   } finally {
     if (previous.USERPROFILE === undefined) delete process.env.USERPROFILE;
     else process.env.USERPROFILE = previous.USERPROFILE;

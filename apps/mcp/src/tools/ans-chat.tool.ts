@@ -148,7 +148,7 @@ export function registerAnsChat(
     const api = cfg.api;
     // #113: custom endpoints carry no catalog window; the MCP root reads the env
     // (kernel stays env-free). Malformed values fail the call, not silently 128000.
-    const contextWindow = parseContextWindow(process.env.ANS_LLM_CONTEXT_WINDOW);
+    const contextWindow = parseContextWindow((eng.host?.env ?? process.env).ANS_LLM_CONTEXT_WINDOW);
     // F-A4 tiebreaker: keyHash detects credential rotation on a long-lived MCP
     // server. #300: it hashes the RESOLVED key, so rotation is seen whether the
     // secret came from ANS_LLM_API_KEY or from a user-file env_key indirection.
@@ -633,9 +633,7 @@ export function registerAnsChat(
             domain,
             fetchProviders: eng.fetchProviders,
             ...memory,
-            // Production always has `host`; hand-built test doubles cast a
-            // partial CompositionResult, so the optional access keeps them
-            // working without changing the required production type.
+            // Optional access only for hand-built test doubles; production host is required.
             domainTomlPath: domainTomlPath(eng.host?.cwd, eng.domainName ?? "default", eng.domainsDirs, eng.host?.env),
             // The flag and the path both come from the engine: an engine built
             // with no domain name never declared one, so a missing TOML is the

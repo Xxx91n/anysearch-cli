@@ -100,8 +100,8 @@ export async function runDomain(args: string[]): Promise<number> {
   }
   if (constraint.state === "established") {
     // The file loads; now it has to be writable. A write fault is a failed
-    // switch too — the in-process env must not claim a selection that would
-    // disappear on the next command.
+    // switch too: only the saved config counts, so a failed write changes
+    // nothing.
     try {
       writeConfig("ANS_DOMAIN", newDomain);
     } catch (e) {
@@ -111,7 +111,6 @@ export async function runDomain(args: string[]): Promise<number> {
       );
       return 1;
     }
-    process.env.ANS_DOMAIN = newDomain;
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath() + " 里，下次也用它");
     printResolved(constraint);

@@ -788,7 +788,9 @@ export class PiAgentRuntime {
   private readonly billingScope: TaskBudgetScope | undefined;
 
   constructor(opts: PiAgentRuntimeOptions) {
-    this.domainReloader = opts.domainTomlPath ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true }) : null;
+    this.domainReloader = opts.domainTomlPath
+      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env: process.env })
+      : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
     parseEnvOverrideSwitch(process.env[ENV_ALLOW_OVERRIDE]);

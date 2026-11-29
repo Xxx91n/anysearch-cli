@@ -123,7 +123,13 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
         if (hits.length < lim) {
-          const projectRecall = await recallProjectIndex(query, lim - hits.length, projectPaths ?? []);
+          const projectRecall = await recallProjectIndex(
+            query,
+            lim - hits.length,
+            projectPaths ?? [],
+            eng.host?.env ?? process.env,
+            eng.host?.cwd ?? process.cwd(),
+          );
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,
             url: hit.url,

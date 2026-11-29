@@ -119,12 +119,12 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // The persisted selection counts: `ans domain research` must reach this
   // long-lived process too, or the URL gate keeps enforcing the domain the user
   // left while the cache check compares "default" to "default" and passes.
-  const domainName = resolveActiveDomain().name;
-  const tomlPath = domainTomlPath(projectRoot, domainName);
+  const domainName = resolveActiveDomain(process.env).name;
+  const tomlPath = domainTomlPath(projectRoot, domainName, undefined, process.env);
   const cachePath = ansProjectPolicyPath(projectRoot);
   if (existsSync(tomlPath)) {
     try {
-      return { policy: loadPolicyFromToml(tomlPath), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath), tomlExists: true };
+      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, { env: process.env, cwd: projectRoot }), tomlExists: true };
     } catch (e) {
       const cached = readPolicyCacheEnvelope(cachePath);
       if (cached) {
@@ -141,7 +141,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // No TOML at all: nobody declared a URL policy for this project, which is a
   // legal state — an empty allowlist makes the hook ask about every URL rather
   // than inventing rules from a cache for a file that is gone.
-  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath), tomlExists: false };
+  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, { env: process.env, cwd: projectRoot }), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project
 // whose rules changed.
@@ -219,7 +219,9 @@ function resolveProject(raw: unknown): ProjectResolution {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return { ok: false, error: "project identity required" };
   if (!isAbsolute(value)) return { ok: false, error: "project path must be absolute: " + value };
-  const context = resolveProjectContext(value);
+  // The plugin server has no HostEnv snapshot of its own; pass the process
+  // boundary explicitly instead of relying on the store's defaults.
+  const context = resolveProjectContext(value, process.env);
   if ("reason" in context) return { ok: false, error: "project identity unavailable: " + context.reason };
   return { ok: true, root: context.root };
 }

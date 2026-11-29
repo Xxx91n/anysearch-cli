@@ -7,8 +7,7 @@
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { EnvelopeCredentialSources, FusedEnvelope, ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
-import { providerErrorHints } from "@anysearch-cli/kernel";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { providerErrorHints, type CompositionResult } from "@anysearch-cli/kernel";
 
 /** Execution-failure result: isError true, text content, no structuredContent. */
 export function toolFailure(text: string): CallToolResult {

@@ -23,10 +23,11 @@ process.on("exit", () => {
 });
 
 function testHost(env: NodeJS.ProcessEnv = {}): HostEnv {
+  const home = (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim();
   return makeHostEnv({
     env,
     cwd: process.cwd(),
-    home: (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || testHome(),
+    ...(home ? {} : { home: testHome() }),
   });
 }
 
