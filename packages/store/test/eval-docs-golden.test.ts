@@ -243,8 +243,11 @@ for (const e of golden.entries) {
     );
   } else {
     assert(e.provenance.refStatus === undefined, e.id + ": live provenance carries no historical-local marker");
+    // A ref may name a row inside a committed file ("eval-badcases.json#docs-bc0001");
+    // the file before the "#" is what has to be on disk.
+    const refFile = e.provenance.ref.split("#")[0];
     assert(
-      fs.existsSync(path.join(root, e.provenance.ref)),
+      fs.existsSync(path.join(root, refFile)),
       e.id + ": internal provenance ref resolves: " + e.provenance.ref
     );
   }
@@ -582,6 +585,8 @@ const badcases = Array.isArray(badcasesRaw.badcases) ? badcasesRaw.badcases : []
 const goldenIds = new Set(golden.entries.map((e) => e.id));
 for (const b of badcases) {
   assert(/^docs-bc\d{4}$/.test(b.id), "badcase id shape: " + b.id);
+  // Two states, one vocabulary: "retired" and "reopened" are not alternatives.
+  assert(b.status === "open" || b.status === "promoted", b.id + " status is open|promoted (got " + String(b.status) + ")");
   // 禁合成: every badcase must carry a real observation + a rerunnable command.
   assert(b.observed && typeof b.observed === "object", b.id + " carries an observed block");
   assert(typeof b.evidence?.command === "string" && b.evidence.command.length > 0, b.id + " carries a rerunnable evidence.command");
@@ -591,8 +596,10 @@ for (const b of badcases) {
     assert(target!.question.trim() === b.question.trim(), b.id + " promoted question matches " + b.promotedTo + " verbatim");
   }
   if (b.status === "open") {
+    // The backfill stamps this ref before it writes the badcase side, so an open
+    // badcase that already has a row is a run that died in between.
     assert(
-      !golden.entries.some((e) => e.provenance.ref === "eval-badcases.json" && typeof e.notes === "string" && e.notes.includes("from badcase " + b.id)),
+      !golden.entries.some((e) => e.provenance.ref === "eval-badcases.json#" + b.id),
       b.id + " open badcase must not already be backfilled"
     );
   }

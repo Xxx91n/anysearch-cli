@@ -158,7 +158,10 @@ export interface DocsGoldenExpected {
 // marker cannot become an escape hatch for an unresolvable live ref.
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
-  ref: string;         // repo path / .scratch path (requires refStatus) / external URL
+  // repo path / .scratch path (requires refStatus) / external URL. A committed
+  // file may name the row inside it with "#" ("eval-badcases.json#docs-bc0001"),
+  // which is how the backfill recognises a rerun of the row it already wrote.
+  ref: string;
   refStatus?: DocsGoldenRefStatus; // absent = live/revisitable anchor; "historical-local" = untracked .scratch evidence
   harvestedAt: string; // ISO date (YYYY-MM-DD)
   // (vi): constructed/llm-assisted entries carry the reviewer and

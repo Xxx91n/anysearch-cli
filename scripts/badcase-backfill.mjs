@@ -6,7 +6,9 @@
 // node scripts/badcase-backfill.mjs --id docs-bc0001 --new
 // create 模式：为新提问生成下一条 docs-gNNNN golden 条目。只接 docs 域的 answer+mustHit* 提问（写
 // live）；维度落在 DOCS_GOLDEN_DEFERRED 里、而那一维在语料里还没有行的，拒收（补第一条得先
-// 手工把承诺改掉）。
+// 手工把承诺改掉）。写完 golden 再写 badcase；同一个 --id 再跑一次不会重复建行——新条目带着
+// provenance.ref = eval-badcases.json#<id>，找到这条 ref 就只把坏例标成 promoted（上次跑到一半
+// 崩了也走这条）。
 // abstain 等需要 stub lane 的条目要有 kernel scenario fixture，本脚本不造，也一并拒绝。
 //
 // 禁合成护栏：badcase 必须带 observed + evidence.command，否则拒绝回灌。
@@ -87,6 +89,9 @@ const into = arg("into");
 const create = process.argv.includes("--new");
 if (!id || (!into && !create)) fail("usage: --id <docs-bcNNNN> (--into <docs-gNNNN> | --new)");
 if (into && create) fail("usage: --into and --new are exclusive — pick one");
+// The badcase vocabulary is one shape and two states; a typo would otherwise
+// read as "not found" or "not open" instead of naming the rule.
+if (!/^docs-bc\d{4}$/.test(id)) fail("badcase id must be docs-bcNNNN, got " + id);
 
 const badcases = readJson(BADCASES, "eval-badcases.json");
 // JSON.parse("null") hands back null; name that instead of a bare TypeError.
@@ -111,11 +116,15 @@ let allowlist;
 const shapeProblems = goldenShapeProblems(golden);
 if (shapeProblems.length > 0) fail(GOLDEN_FILE + " " + shapeProblems.join("; "));
 
-if (into) {
-  const target = golden.entries.find((e) => e.id === into);
-  if (!target) fail("golden target not found: " + into);
-  if (target.tombstone) fail("golden target " + into + " is a tombstone — pick a live row");
-  if (target.domain !== bc.domain) fail("domain mismatch — badcase " + id + " is " + bc.domain + ", target " + into + " is " + target.domain);
+// attach marks a badcase promoted against an existing golden row: --into names
+// the row, and a rerun of --new reaches it through the provenance.ref the first
+// run stamped. Both walk the same checks, so a rerun cannot attach a row the
+// first run would have refused.
+function attach(targetId, why) {
+  const target = golden.entries.find((e) => e.id === targetId);
+  if (!target) fail("golden target not found: " + targetId);
+  if (target.tombstone) fail("golden target " + targetId + " is a tombstone — pick a live row");
+  if (target.domain !== bc.domain) fail("domain mismatch — badcase " + id + " is " + bc.domain + ", target " + targetId + " is " + target.domain);
   if (target.question.trim() !== bc.question.trim()) fail("question mismatch — attach requires the same verbatim question");
   // Verdict first: two absent verdicts compare equal, so the mismatch below
   // would pass with nothing attached.
@@ -123,12 +132,27 @@ if (into) {
     fail(id + " expected.verdict must be answer|abstain (got " + String(bc.expected.verdict) + ")");
   }
   if (target.expected?.verdict !== bc.expected.verdict) {
-    fail("verdict mismatch — badcase " + id + " expects " + bc.expected.verdict + ", target " + into + " expects " + String(target.expected?.verdict));
+    fail("verdict mismatch — badcase " + id + " expects " + bc.expected.verdict + ", target " + targetId + " expects " + String(target.expected?.verdict));
   }
   target.notes = (target.notes ? target.notes + " | " : "") + "badcase " + id + " observed " + bc.observed.results + " results (expected " + bc.expected.verdict + ")";
   bc.status = "promoted";
-  bc.promotedTo = into;
-  console.log("attached " + id + " -> " + into + " (same-question regression evidence)");
+  bc.promotedTo = targetId;
+  console.log("attached " + id + " -> " + targetId + " (" + why + ")");
+}
+
+// A --new row carries the badcase it came from in provenance.ref. Finding that
+// ref again means an earlier run already built the row — it may have died before
+// writing the badcase side — so the rerun attaches instead of duplicating.
+const BADREF = "eval-badcases.json#" + id;
+const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === BADREF) : undefined;
+
+if (into) {
+  attach(into, "same-question regression evidence");
+} else if (alreadyBackfilled) {
+  if (alreadyBackfilled.tombstone) {
+    fail("the row backfilled from " + id + " (" + alreadyBackfilled.id + ") is a tombstone — record a new badcase instead of reviving a retired row");
+  }
+  attach(alreadyBackfilled.id, "already backfilled from this badcase");
 } else {
   // 禁分类编造：--new 不回填默认 intent/lang/dimensions——badcase 记录须自带
   // 八维切片归类，缺了就是不够格入 golden。
@@ -185,10 +209,10 @@ if (into) {
     expected: Object.fromEntries(EXPECTED_KEYS.filter((k) => bc.expected[k] !== undefined).map((k) => [k, bc.expected[k]])),
     dimensions: tags,
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
-    provenance: { type: "internal-dogfood", ref: "eval-badcases.json", harvestedAt },
-    // store's eval-docs-golden test tells a backfilled row from a hand-written
-    // one by "from badcase <id>" in these notes (ref is the shared file name);
-    // changing this wording means changing that assertion.
+    provenance: { type: "internal-dogfood", ref: BADREF, harvestedAt },
+    // store's eval-docs-golden test reads provenance.ref to tell a backfilled
+    // row from a hand-written one (and to catch an open badcase that a crashed
+    // run already backfilled); changing the ref shape means changing that check.
     notes: "backfilled from badcase " + id + "; observed " + bc.observed.results + " results via '" + bc.evidence.command + "'",
   };
   const expected = entry.expected;

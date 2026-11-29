@@ -554,7 +554,9 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const entry = g.entries.at(-1);
   assert.equal(entry.id, "docs-g0002");
   assert.equal(g.scopes["docs-g0002"], "live");
-  assert.equal(entry.provenance.ref, "eval-badcases.json");
+  // The ref names the row this badcase came from; a rerun of --new finds it and
+  // attaches instead of writing a second row.
+  assert.equal(entry.provenance.ref, "eval-badcases.json#docs-bc0001");
   // The pass-through proof: a row whose harvestedAt became `new Date()` would
   // still satisfy every other assertion here.
   assert.equal(entry.provenance.harvestedAt, "2026-11-27");
@@ -637,6 +639,37 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   );
 });
 
+test("--new run twice keeps one row and refuses the finished badcase", { skip: validatorSkip }, (t) => {
+  const dir = tree(t);
+  const first = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(first.status, 0, first.stderr);
+  const afterFirst = LEDGERS.map((file) => ledgerText(dir, file));
+  const second = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(second.status, 2, second.stdout + second.stderr);
+  assert.match(second.stderr, /is not open \(status=promoted\)/);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.equal(g.entries.length, 2, "the rerun adds no second row");
+  assert.equal(g.entries.filter((e) => e.provenance.ref === "eval-badcases.json#docs-bc0001").length, 1);
+  assert.equal(g.scopes["docs-g0003"], undefined, "no third id was minted");
+  expectLedgersUnchanged(dir, afterFirst, "on the refused rerun");
+});
+
+test("--new attaches when a half-finished run already wrote the row", { skip: validatorSkip }, (t) => {
+  // The crash window: the golden side landed, the badcase is still open. The
+  // rerun must finish the job, not fail on "question already exists".
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = "eval-badcases.json#docs-bc0001";
+  });
+  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /attached docs-bc0001 -> docs-g0001/);
+  assert.equal(readJson(dir, GOLDEN_FILE).entries.length, 1, "the row is reused, not rebuilt");
+  const b = readJson(dir, "eval-badcases.json");
+  assert.equal(b.badcases[0].status, "promoted");
+  assert.equal(b.badcases[0].promotedTo, "docs-g0001");
+});
+
 test("--new rejects a question already in the golden corpus", (t) => {
   // expectFail also asserts both ledgers are byte-identical after the refusal.
   expectFail(t, () => {}, /use --into/, ["--id", "docs-bc0001", "--new"], { goldenQuestion: QUESTION });
@@ -659,6 +692,13 @@ test("--new starts at docs-g0001 when the corpus has no docs rows", { skip: vali
 
 test("--into and --new together are a usage error", (t) => {
   expectFail(t, () => {}, /--into and --new are exclusive/, ["--id", "docs-bc0001", "--into", "docs-g0001", "--new"]);
+});
+
+test("an --id outside docs-bcNNNN names the rule", (t) => {
+  const dir = tree(t);
+  const r = run(dir, ["--id", "docs-bc1", "--new"]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /badcase id must be docs-bcNNNN, got docs-bc1/);
 });
 
 test("a validator that reports problems stops the write", (t) => {

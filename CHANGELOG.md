@@ -1,3 +1,25 @@
+## Unreleased — #663: 坏例闭环证明自己转得动
+
+一句话说清：**坏例账本以前只有一条记录，出生就是 promoted，回灌脚本要 open 的行，所以这个环一次都没转过。现在它能转了：`eval-badcases.json` 删掉四个没人读的字段，kernel 的离线夹具不再拿 `?? 10` 兜底、真的去读记录里的 `observed.results`，并钉住「观测到的结论必须和期望不一样」；回灌脚本的 `--new` 先看 `provenance.ref`，同一个坏例再跑一次只把坏例标成 promoted，不重复建行。**
+
+### Changed
+
+- **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。
+- **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
+- **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。
+- **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的航上。
+- **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref` 注释 + 同包契约测试）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。
+
+### Tests
+
+- `scripts/test/badcase-backfill.test.mjs` 新增三条：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则。
+- `packages/kernel/test/eval-looks-stub.test.ts` 的坏例断言跑在每次 `pnpm -C packages/kernel test` 里，CI 的 `check-build` 覆盖它。
+
+### Not done
+
+- 脚本没加 `--root`：它从 `ANS_BACKFILL_ROOT` 拿根目录（#655 拆文件时加的），900 行的夹具测试全靠它跑临时目录，「能测」这件事已经成立；再加一个同义开关只会多一个「谁优先」的问题。
+
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 
 一句话说清：**`eval-looks.coverage.json` 原来是人照着语料抄的一份覆盖表，改一条语料就得再抄一遍。现在文件没了：`docsGoldenCoverage(entries)` 直接从语料算每维的条数和分类，代码里只留人做的承诺——哪 8 维、哪一维还没题（`DOCS_GOLDEN_DEFERRED`）、什么时候算有题、谁负责。数字还是 14 / 11 / 14 / 14 / 11 / 14 / 3，但测试不再抄数字，改成查不变量。**
