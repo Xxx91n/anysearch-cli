@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// - workflow YAML gate, promoted from .scratch/check-workflows.mjs (backlog B-2).
+// - workflow YAML gate for .github/workflows and the local actions they use.
 //
-// Round-57: a workflow file that does not parse makes GitHub Actions report a run with zero
-// jobs ("likely failed because of a workflow file issue"), invisible in a normal green/red read.
-// The old checker lived in .scratch/ (never shipped) and FAILED OPEN when no YAML parser was
-// present. This version is fail-closed by construction:
+// A workflow file that does not parse makes GitHub Actions report a run with zero jobs
+// ("likely failed because of a workflow file issue"), invisible in a normal green/red read.
+// The gate fails closed: a missing parser or an unreadable workflow is a failure, never a skip.
 // - auto-discovers .github/workflows/*.yml|*.yaml, .github/actions/**/action.yml|*.yaml,
 // and any local directory action referenced by workflows or actions;
 // - ALWAYS runs dependency-free structural checks (tabs, top-level key syntax, duplicates,
@@ -256,8 +255,7 @@ export function resolveInstalled(rootDir, name) {
       req.resolve(name);
     } catch (err) {
       if (err?.code !== "MODULE_NOT_FOUND") throw err;
-      // A package directory that exists but cannot resolve its entry is broken,
-      // not missing: only an absent directory means "not installed".
+      // Installed but broken: throw instead of reading it as "not installed".
       if (fs.existsSync(path.join(dir, "node_modules", ...name.split("/")))) throw err;
       continue;
     }
@@ -280,8 +278,7 @@ function main() {
   try {
     YAML = resolveYaml();
   } catch (err) {
-    // A parser that resolves but does not load is broken, not missing: name it
-    // instead of letting ship-gate report a stack trace as "gate failed".
+    // One line instead of a stack trace under "gate failed".
     process.stderr.write("check-workflows: yaml resolves but does not load: " + String(err?.message ?? err) + "\n");
     process.exit(1);
   }

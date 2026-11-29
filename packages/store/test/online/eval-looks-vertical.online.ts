@@ -130,9 +130,8 @@ async function pool<T>(items: T[], n: number, fn: (x: T, i: number) => Promise<v
   if (all.length === 0) { console.error("FAIL: the corpus has no live-scoped vertical entries — restore one (scope live|both with expected.vertical) or the runner has nothing to measure"); process.exit(1); }
   const entries = limitNum > 0 ? all.slice(0, limitNum) : all;
 
-  // + (1): instrument-health ordering, no sampling-
-  // protocol change — same entries, same legs per entry, only the schedule
-  // differs. Control stratum runs first as the instrument-health probe (a
+  // Instrument-health ordering, no sampling-protocol change — same entries,
+  // same legs per entry, only the schedule differs. Control stratum runs first as the instrument-health probe (a
   // raised flag early-stops the batch before subject quota is spent); subject
   // entries interleave round-robin across vdomain×stratum buckets so quota
   // truncation leaves null cells evenly spread (MAR approximation; unfinished

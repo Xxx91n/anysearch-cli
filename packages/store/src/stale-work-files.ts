@@ -1,7 +1,8 @@
 // Best-effort removal of work files a killed run left next to a file it was
-// publishing. No database binding: node:fs/node:path, process-liveness' pidIsAlive
-// and the retriever's `./num` leaf, kept out of migration-backup.ts so config
-// writes never load better-sqlite3 (config-llm-write.test.ts pins that).
+// publishing. It only touches leaves — node:fs/node:path, process-liveness'
+// pidIsAlive and the retriever's `./num` — and no database binding.
+// It sits outside migration-backup.ts so a config write never loads
+// better-sqlite3 (config-llm-write.test.ts pins that).
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

@@ -1,5 +1,7 @@
 // The shape checks ship-gate and the backfill run on eval-golden.json before a
-// reader opens it. Field-level rules live in the store validator, not here.
+// reader opens it. Only the checks these two scripts need in order to fail with
+// one plain sentence live here; the rest of a row's rules belong to the store
+// validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
