@@ -168,6 +168,13 @@ function assert(cond: boolean, msg: string): void {
   assert(orphaned.quotesMalformed === true, "many unclosed <quotes>: still flagged as malformed");
   assert(elapsedMs < 100,
     "many unclosed <quotes>: linear scan, not quadratic (" + elapsedMs.toFixed(1) + " ms)");
+  // 5,000 openings sit close to the old path's ~90–100 ms, so on a fast machine
+  // that timing alone could pass after a regression. 20,000 makes the quadratic
+  // cost obvious (old ≈ 1.4 s) while a linear pass stays in single digits.
+  const t1 = performance.now();
+  splitConsolidateSummary("<quotes>".repeat(20000));
+  const bigMs = performance.now() - t1;
+  assert(bigMs < 100, "20,000 unclosed <quotes>: still linear (" + bigMs.toFixed(1) + " ms)");
 }
 
 console.log("consolidate-summary-shape: " + passed + " passed, " + failed + " failed");

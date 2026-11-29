@@ -259,13 +259,12 @@ function stripSummaryTags(text: string): string {
  * forgets `</quotes>` is common — so everything from that tag on is dropped.
  */
 function withoutQuotesBlock(text: string): string {
-  // One pass over the tags. The lazy regex this replaces scanned to the end of
-  // the string for every opening tag when nothing was closed, so K orphan
-  // openings cost O(K * length) (#716). Pair the tags by hand instead, with the
-  // same rules: a closed block is dropped and leaves a line break, a nested
-  // opening inside a block is page text and goes with it, a closing tag with no
-  // block becomes a line break, and everything from a still-open block on is
-  // dropped.
+  // Design: pair the tags by hand in one linear pass — the lazy regex this
+  // replaces rescanned to the end of the string for every unclosed opening, so
+  // K orphans cost O(K * length) (#716). Rules unchanged: a closed block is
+  // dropped and leaves a line break, a nested opening inside a block is page
+  // text and goes with it, a closing tag with no block becomes a line break,
+  // and everything from a still-open block on is dropped.
   let kept = "";
   let pendingStart = 0;
   let inBlock = false;
