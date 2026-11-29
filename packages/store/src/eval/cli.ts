@@ -13,7 +13,7 @@ import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
 import { appendLook, emptyLooksLedger, isLookStale, lookRowError, nextLook, readLooksLedger, verifyAppendedLook, writeLooksLedger, type LooksLedger, type LooksLedgerEntry } from "./looks-ledger";
-import { activeIds, expiredEntries, readQuarantine, QUARANTINE_FILE_REL } from "./quarantine-ledger";
+import { activeIds, BASELINE_FILE_REL, expiredEntries, readQuarantine, QUARANTINE_FILE_REL } from "./quarantine-ledger";
 import { repoRoot } from "./repo-root";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -209,8 +209,7 @@ async function main(): Promise<number> {
   // clone (no .ship-gate/) still carries the preregistration state.
   const LOOKS_LEDGER_PATH = join(root, "eval-looks.json");
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]!) : join(root, ".ship-gate");
-  // 基线和台账在同一个目录（packages/store），一个路径事实拼一处。
-  const baselinePath = join(root, dirname(QUARANTINE_FILE_REL), "eval-baseline.json");
+  const baselinePath = join(root, BASELINE_FILE_REL);
   // flaky-case quarantine ledger (policy layer, next to the baseline).
   const quarantinePath = join(root, QUARANTINE_FILE_REL);
   const quarantine = readQuarantine(quarantinePath);

@@ -3,11 +3,10 @@
 // its weekly review, which turns the test job red (turbo test runs in ci and in ship-gate step 3).
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { expiredEntries, readQuarantine, reviewDue } from "../src/eval/quarantine-ledger";
+import { expiredEntries, QUARANTINE_FILE_REL, readQuarantine, reviewDue } from "../src/eval/quarantine-ledger";
+import { repoRoot } from "../src/eval/repo-root";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ledgerPath = path.join(__dirname, "..", "eval-quarantine.json");
+const ledgerPath = path.join(repoRoot(), QUARANTINE_FILE_REL);
 if (!fs.existsSync(ledgerPath)) {
   console.error("FAIL: eval-quarantine.json is missing ");
   process.exit(1);

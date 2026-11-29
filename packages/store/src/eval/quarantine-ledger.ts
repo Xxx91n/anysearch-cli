@@ -12,11 +12,17 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const QUARANTINE_SCHEMA = "anysearch/eval-quarantine@1";
-// Where the ledger lives, relative to the repo root: the live executor, the
-// store CLI, the report script and the quarantine tests all read it from here.
-// `scripts/ship-gate.mjs` still spells it out — a .mjs smoke script cannot
-// import this module — so moving the ledger means editing that one too.
-export const QUARANTINE_FILE_REL = "packages/store/eval-quarantine.json";
+// The store package, relative to the repo root. Files below build their own
+// path from it, so one file moving does not silently relocate another.
+export const STORE_DIR_REL = "packages/store";
+// Value and readers: the live executor, the store CLI, the report script and
+// the quarantine tests. `scripts/ship-gate.mjs` still spells the ledger out — a
+// .mjs smoke script cannot import this module — so moving it means editing that
+// one too.
+export const QUARANTINE_FILE_REL = STORE_DIR_REL + "/eval-quarantine.json";
+// The gate's baseline sits next to the ledger; its own constant, not derived
+// from the ledger's path.
+export const BASELINE_FILE_REL = STORE_DIR_REL + "/eval-baseline.json";
 export const QUARANTINE_TTL_DAYS = 30;
 export const QUARANTINE_REVIEW_INTERVAL_DAYS = 7;
 export const QUARANTINE_MAX_RENEWALS = 2;
@@ -71,11 +77,11 @@ export function readQuarantine(file: string): QuarantineLedger {
   }
 }
 
-// readQuarantine is deliberately tolerant — a missing or damaged ledger must
-// not stop a search run. The report cannot afford that: an unreadable ledger
-// reads as "nobody is quarantined", and the weekly column would then count rows
-// the ledger is holding. This returns why a ledger that EXISTS could not be
-// read, and null when it is absent (absent really does mean empty) or valid.
+// Why a ledger that EXISTS could not be read; null when it is absent (absent
+// really does mean empty) or fully valid. readQuarantine treats both "absent"
+// and "unreadable" as an empty ledger, which a search run can live with — a
+// report cannot, because the rows it drops would be counted in the weekly
+// column. Every entry readQuarantine would filter out is reported here too.
 export function quarantineLedgerProblem(file: string): string | null {
   if (!existsSync(file)) return null;
   let raw: string;
@@ -94,7 +100,10 @@ export function quarantineLedgerProblem(file: string): string | null {
   const doc = j as Partial<QuarantineLedger>;
   if (doc.schema !== QUARANTINE_SCHEMA) return "schema 对不上：要 " + QUARANTINE_SCHEMA;
   if (!Array.isArray(doc.entries)) return "entries 不是数组";
-  return null;
+  const unreadable = doc.entries.filter(
+    (e) => typeof e !== "object" || e === null || typeof (e as { id?: unknown }).id !== "string",
+  ).length;
+  return unreadable === 0 ? null : "有 " + unreadable + " 条条目读不出来（缺 id 或不是对象）";
 }
 
 export function writeQuarantine(file: string, q: QuarantineLedger): void {
