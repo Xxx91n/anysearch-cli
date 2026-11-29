@@ -231,10 +231,7 @@ export function promptTokensOf(usage: ConsolidationUsage): number {
   return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
-/**
- * Six decimals, applied to every basis: the arms, their usage blocks and the delta
- * carry one figure, and a store's float accumulation carries the same tail.
- */
+/** Six decimals for every money figure: arms, usage blocks and the delta share one number. */
 function round6(x: number): number {
   return Math.round(x * 1e6) / 1e6;
 }
@@ -271,22 +268,17 @@ export function costOf(
 }
 
 /**
- * The store's counters as the report publishes them. A price and a "price unknown"
- * gap must not describe the same block: whichever is true, the other goes. The basis
- * comes straight from `costOf`, so `not-called` and `unknown` keep their own names.
+ * The store's counters as the report publishes them. The basis comes straight from
+ * `costOf`, so `not-called` and `unknown` keep their own names. A `missing` label
+ * that survives means the money is short, and it stays beside the price: the note in
+ * `costNoteOf` says which part is short, so the label never has to carry that alone.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
-  const priced = cost.usd !== null;
-  // A store price can be short — a reported bill plus an estimate, or an estimate
-  // that never covered a call which came back without one — and `missing` already
-  // names that gap. So the label is the test, not the basis: it stays while the
-  // money is short, and the note says so.
-  const complete = priced && !usage.missing.includes(MISSING_CONSOLIDATION_COST);
   return {
     ...usage,
-    costUsd: priced ? cost.usd : null,
+    costUsd: cost.usd,
     costBasis: cost.basis,
-    missing: complete ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
+    missing: usage.missing,
   };
 }
 
@@ -573,7 +565,7 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
   const extraTokens = content.promptTokens - snippet.promptTokens;
   const outDelta = content.usage.outputTokens - snippet.usage.outputTokens;
   const tokenDelta = extraTokens + outDelta;
-  const extraUsd = usdComparable ? Math.round((contentUsd - snippetUsd) * 1e6) / 1e6 : null;
+  const extraUsd = usdComparable ? round6(contentUsd - snippetUsd) : null;
 
   return {
     schema: FACT_COVERAGE_SCHEMA,
@@ -596,14 +588,14 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
       tokensPerExtraFact: extraFacts > 0 ? Math.round(extraTokens / extraFacts) : null,
       tokenDelta,
       totalTokensPerExtraFact: extraFacts > 0 ? Math.round(tokenDelta / extraFacts) : null,
-      usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? Math.round((extraUsd / extraFacts) * 1e6) / 1e6 : null,
+      usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? round6(extraUsd / extraFacts) : null,
     },
   };
 }
 
 /**
- * What the dollar figure on one arm does not cover. Keyed by basis so a new basis
- * cannot ship without a note, and `mixed` splits by which half is short.
+ * What the dollar figure on one arm does not cover: the gap first, then the basis's
+ * own wording. Keyed by basis so a new basis cannot ship without a note.
  */
 export function costNoteOf(cost: FactCoverageCost, missing: readonly string[]): string {
   if (cost.usd === null) return COST_NOTES[cost.basis];
@@ -626,8 +618,6 @@ const COST_NOTES: Record<CostBasis, string> = {
 export function formatFactCoverageReport(report: FactCoverageReport): string {
   const pct = (x: number): string => (x * 100).toFixed(1) + "%";
   const usd = (x: number | null): string => (x === null ? "未知" : "$" + x.toFixed(4));
-  const costNote = (cost: FactCoverageCost, missing: readonly string[]): string =>
-    costNoteOf(cost, missing);
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
@@ -654,7 +644,7 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
       " | " + arm.itemsStored + "/" + arm.items.length +
       " | " + arm.promptTokens +
       " | " + arm.usage.outputTokens +
-      " | " + usd(arm.cost.usd) + costNote(arm.cost, arm.usage.missing) +
+      " | " + usd(arm.cost.usd) + costNoteOf(arm.cost, arm.usage.missing) +
       " |",
     );
   }
