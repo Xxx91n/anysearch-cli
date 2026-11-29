@@ -6,14 +6,14 @@
 
 - **每行补三个来路字段**（`packages/store/src/eval/looks-ledger.ts`、`cli.ts`）：`commit` 是这次 peek 跑的提交（`GITHUB_SHA`，不是后来机器人交账本的那个提交），`runUrl` 是 `GITHUB_SERVER_URL/GITHUB_REPOSITORY/actions/runs/GITHUB_RUN_ID`，`kMax` 是当时生效的 `gainConclusion.kMax`，没有就 `OF_K_MAX`。本地跑拿不到 GitHub 的值，字段整个省略，不写空串。三个环境变量只在 `cli.ts` 的 `githubRunRef` 里读，账本模块不认识 GitHub。
 - **写前先对号**（`lookRowError`）：`exitCode` 0 只配 `pass` / `warn`，1 和 2 只配 `fail`，12 只配 `fail` / `fingerprint_mismatch`，别的约定一律拒；`integrity` 必须是 `pass` 或 `failed`。对不上就不写、这次跑退 2，不落一行模棱两可的记录。
-- **look 编号按最大值加一**（`nextLook`）：同一个 key 里找最大的 `look` 再 +1，没有行就是 1。以前看的是最新一行，压缩之后号会倒回去跟历史撞上；现在按最大值走，压缩过也不回退。`isLookStale` 用同一个底数，两处不会互相卡死。
-- **写完读回核对**（`verifyAppendedLook`）：写完把文件读回来，找这个 key 的最后一行，跟刚追加的那行逐字段比；少字段、多字段、值变了都算不一致，抛错并把文件留在原地，这次跑退 2。
-- **`--pre-tag` 两条路都打整行 JSON**（`scripts/release-gate.mjs`）：成功和失败都把整行打成一行 JSON，并写清是 `eval-looks.json`。判定条件（`exitCode === 0` + `integrity === "pass"`）没动。GH006 挡住机器人提交账本时，人照着日志那行开 PR 手工补。
-- **历史第 1 行没动**：`verdict: "warn"` / `exitCode: 0` / `integrity: "failed"` 那行是真的——那次 peek 花掉了 look，进程死在写行之前，人手工补的。读法就是「门觉得能发，但那次证据不可信」。字节原样保留，解释写在 `looks-ledger.ts` 的模块头注释里。
+- **look 编号按最大值加一**（`nextLook`）：同一个 key 里找最大的 `look` 再 +1，没有行就是 1。以前看的是最新一行，压缩之后号会倒回去跟历史撞上；现在按最大值走。压缩时把被丢掉每一行的 key 和它的最大 `look` 记到 `compaction.keyMaxLook`，所以一个 key 的行整个被挤出 50 行上限，下次也从它的历史最大号接着数，不会从 1 重来。`isLookStale` 用同一个底数，两处不会互相卡死。
+- **写完读回核对**（`verifyAppendedLook`）：写完把文件读回来，按 key + `look` 找到刚追加那行，跟它逐字段比；少字段、多字段、值变了都算不一致，抛错并把文件留在原地，这次跑退 2。按 `look` 定位是为了中间有人插了行也不会把别人的行当成自己的。
+- **`--pre-tag` 两条路都打整行 JSON**（`scripts/release-gate.mjs`）：成功和失败都把整行打成一行 JSON，并写清是 `eval-looks.json`。打的是**这次跑真正写下的行**——CLI 写成功后用固定前缀打一行，gate 从子进程输出里读回来；如果这次根本没写成（校验拒了、号被判过期、写盘失败），就明说"这次没写行，下面这行是账本里更早那次 peek 的，不是这次的"，免得有人照着旧行开 PR 补出重复号。判定条件（`exitCode === 0` + `integrity === "pass"`）没动。
+- **最老那行没动**：`verdict: "warn"` / `exitCode: 0` / `integrity: "failed"` 那行是真的——那次 peek 花掉了 look，进程死在写行之前，人手工补的。读法就是「门觉得能发，但那次证据不可信」。字节原样保留，解释写在 `looks-ledger.ts` 的模块头注释里（不点名第几行，压缩会把它挤走）。
 
 ### Tests
 
-- `packages/store/test/eval-release-layering.test.ts`：配对表逐组过（合法 6 组、该拒的 8 组，另加缺 `integrity` 和乱填值的两拒）；`nextLook` 钉乱序行（5、3 → 6）、单行 7 → 8、别的 key 不抬号；写完读回核对钉四种情况——原样写入通过，改值能报出 `verdict` / `look`，少字段能报出 `runUrl`，整行没了也报错；再钉源码边界——账本模块不出现 `GITHUB_`，`githubRunRef` / `lookRowError` / `verifyAppendedLook` 都在 CLI 侧，`release-gate.mjs` 打整行。
+- `packages/store/test/eval-release-layering.test.ts`：配对表逐组过（合法 6 组、该拒的 8 组，另加缺 `integrity` 和乱填值的两拒）；`nextLook` 钉乱序行（5、3 → 6）、单行 7 → 8、别的 key 不抬号，再钉一个 key 的行全被 50 行上限挤掉以后从历史最大号接着数（`keyMaxLook`）；写完读回核对钉五种情况——原样写入通过，改值能报出字段，换号不会被当成自己的行，少字段能报出 `runUrl`，整行没了也报错；再钉源码边界——账本模块不读 GitHub 环境，`githubRunRef` / `lookRowError` / `verifyAppendedLook` 都在 CLI 侧，CLI 用固定前缀打本次写下的行，`release-gate.mjs` 用管道读回那行、并在没写下时明说是旧行。
 
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 

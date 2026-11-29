@@ -37,11 +37,37 @@ function logRow(row, stream = process.stdout) {
   stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
 }
 
-// Print the row a failing check found, then fail. Every refusal goes through
-// here so no path can forget the row a person may have to add by hand.
-function failWithRow(msg, row) {
-  logRow(row, process.stderr);
+// Print the row a failing check found, then fail. `written` is the row this run
+// actually appended, read from the child's own log line; `fallback` is whatever
+// row already sat in the file for this key, which may belong to an earlier peek.
+// They are never mixed silently: a person copying the fallback by hand would
+// duplicate that peek's look number.
+function failWithRow(msg, written, fallback) {
+  if (written) {
+    logRow(written, process.stderr);
+  } else if (fallback) {
+    process.stderr.write("release-gate: this run wrote no row; the newest row in " + LEDGER_LABEL + " is an earlier peek's, not this one's\n");
+    logRow(fallback, process.stderr);
+  }
   fail(msg);
+}
+
+// The child prints its appended row as one fixed-prefix line. Taking the last
+// match keeps the newest if it ever prints more than one. A malformed line is
+// treated as "no row written", never as a row.
+const WRITTEN_ROW_PREFIX = "[eval] ledger row ";
+function writtenRow(stdout) {
+  let found;
+  for (const line of stdout.split("\n")) {
+    const at = line.indexOf(WRITTEN_ROW_PREFIX);
+    if (at < 0) continue;
+    try {
+      found = JSON.parse(line.slice(at + WRITTEN_ROW_PREFIX.length));
+    } catch {
+      // not ours; keep looking
+    }
+  }
+  return found;
 }
 
 function fingerprintPair() {
@@ -70,28 +96,39 @@ function preTag() {
     ["--import", "tsx", path.join("src", "eval", "cli.ts"), "--out", path.join(ROOT, ".ship-gate"), "--decision"],
     {
       cwd: path.join(ROOT, "packages", "store"),
-      stdio: ["ignore", "inherit", "inherit"],
+      // Piped so the appended-row line can be picked out and echoed; the child's
+      // output is forwarded verbatim below, in order.
+      stdio: ["ignore", "pipe", "pipe"],
       // this is the release peek, so it is the ONE run allowed to append a look row.
       env: { ...process.env, ANS_EVAL_NO_LOOK: "0", ANS_EVAL_LOOKS_WRITE: "1" },
     }
   );
+  const out = res.stdout ? res.stdout.toString("utf8") : "";
+  const errText = res.stderr ? res.stderr.toString("utf8") : "";
+  if (out) process.stdout.write(out);
+  if (errText) process.stderr.write(errText);
   const code = res.status ?? -1;
   const key = fingerprintPair();
   const row = latestRow(key);
+  const written = writtenRow(out);
   if (code !== 0) {
-    failWithRow("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), row);
+    failWithRow("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), written, row);
   }
   if (!row) fail("decision-grade eval exited 0 but no ledger row was appended for " + key);
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); only publish-red (exit 1) / unverifiable (2) / mismatch (12) block a tag.
   if (row.exitCode !== 0) {
-    failWithRow("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode, row);
+    failWithRow("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode, written, row);
   }
   if (row.integrity !== "pass") {
-    failWithRow("pre-tag integrity verdict is not pass: " + row.integrity, row);
+    failWithRow("pre-tag integrity verdict is not pass: " + row.integrity, written, row);
   }
   ok("pre-tag verdict " + String(row.verdict).toUpperCase() + " (exit 0, integrity pass, look " + row.look + " at " + row.at + "); commit eval-looks.json, then push the tag");
-  logRow(row);
+  if (written) logRow(written);
+  else {
+    process.stderr.write("release-gate: this run printed no row; the newest row in " + LEDGER_LABEL + " is shown below and may belong to an earlier peek\n");
+    logRow(row);
+  }
 }
 
 function postTag() {

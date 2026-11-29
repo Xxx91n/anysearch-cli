@@ -21,12 +21,11 @@
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
 //
-// Row 1 of the committed eval-looks.json (verdict "warn", exitCode 0,
-// integrity "failed") is real, not a bug: that peek spent its look, the process
-// died before the row was written, and a person added it by hand afterwards.
-// Read it as "the gate thought this could ship, but that run's evidence is not
-// trustworthy". The bytes are left exactly as they were; this note is the
-// explanation that sits beside them.
+// One row in the committed eval-looks.json reads verdict "warn", exitCode 0 and
+// integrity "failed", and carries no commit. That is a real record, not corrupt
+// data: the peek spent its look, the process died before the row was written,
+// and a person added it afterwards. Read it as "the gate thought this could
+// ship, but that run's evidence is not trustworthy". Its bytes are left alone.
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -90,6 +89,11 @@ export interface LooksLedgerCompaction {
   droppedRows: number;
   preCompactionHash: string; // sha256 of the pre-compaction rows (canonical JSON)
   cap: number;
+  // The largest look each key had spent before its rows were dropped. Without
+  // this, a key whose rows all fall off the cap would start again at look 1 and
+  // reuse numbers the history already spent. Optional: ledgers compacted before
+  // it existed carry no map, and their keys fall back to the rows still present.
+  keyMaxLook?: Record<string, number>;
 }
 
 export interface LooksLedger {
@@ -247,17 +251,15 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
 }
 
 // The look number already spent for this key: the largest one any row for it
-// carries, or — when none carries a positive look number (a legacy @1 row, or a
-// hand-edited 0) — the row count. The maximum, not the newest row and not the
-// count: a compaction drops the oldest rows but the numbers in the file are the
-// truth, so a later append must continue from the highest one and never reuse a
-// number the history already spent. nextLook and isLookStale both read this, so
-// the number a run computes and the number it later checks against share one
-// basis. The ledger can still move between the two reads of cli.ts; that is what
-// isLookStale is for.
+// still in the file carries, or the largest one `compaction.keyMaxLook` kept
+// after that key's rows were dropped, whichever is higher. A key with no
+// positive number anywhere falls back to its row count (a legacy @1 row, or a
+// hand-edited 0). nextLook and isLookStale both read this, so the number a run
+// computes and the number it later checks against share one basis.
 function spentLook(ledger: LooksLedger, key: string): number {
   const rows = ledger.looks.filter((l) => l.key === key);
-  const known = rows.reduce((max, row) => Math.max(max, row.look), 0);
+  const inFile = rows.reduce((max, row) => Math.max(max, row.look), 0);
+  const known = Math.max(inFile, ledger.compaction?.keyMaxLook?.[key] ?? 0);
   if (known > 0) return known;
   return rows.length;
 }
@@ -268,12 +270,13 @@ export function nextLook(ledger: LooksLedger, key: string): number {
 
 // True when the ledger moved while the run was evaluating, so the look number
 // computed before the run is stale. Writing it would overwrite another writer's
-// row and spend the same look number twice. The newest row's look number is the
-// basis, not the row count: a compaction drops a row and another writer adds one,
-// so the count stays the same while the look number changes. An appended row and a
-// calibrate reset change both, and the newest look number catches them too. A
-// compaction that drops only an older row leaves the newest look number alone, and
-// that is not stale — this key's newest row is still the one the run computed from.
+// row and spend the same look number twice. The basis is spentLook's number —
+// the largest this key spent, kept across compaction — not the row count: a
+// compaction drops a row and another writer adds one, so the count stays the
+// same while the look number changes. An appended row and a calibrate reset
+// change the number too. A compaction that drops only older rows of this key
+// leaves its highest number alone, and that is not stale — the run computed from
+// that same number.
 export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
   return spentLook(ledger, key) !== look - 1;
 }
@@ -288,12 +291,18 @@ export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: st
     return { ...ledger, schema: LOOKS_LEDGER_SCHEMA, looks: rows };
   }
   const preCompactionHash = hashRows(rows);
-  const dropped = rows.length - LOOKS_LEDGER_MAX_ROWS;
+  const droppedRows = rows.slice(0, rows.length - LOOKS_LEDGER_MAX_ROWS);
+  // Keep each dropped key's highest look so it cannot be spent twice after its
+  // rows are gone; an earlier compaction's map rides along.
+  const keyMaxLook: Record<string, number> = { ...(ledger.compaction?.keyMaxLook ?? {}) };
+  for (const row of droppedRows) {
+    keyMaxLook[row.key] = Math.max(keyMaxLook[row.key] ?? 0, row.look);
+  }
   return {
     ...ledger,
     schema: LOOKS_LEDGER_SCHEMA,
     looks: rows.slice(-LOOKS_LEDGER_MAX_ROWS),
-    compaction: { at: now, droppedRows: dropped, preCompactionHash, cap: LOOKS_LEDGER_MAX_ROWS },
+    compaction: { at: now, droppedRows: droppedRows.length, preCompactionHash, cap: LOOKS_LEDGER_MAX_ROWS, keyMaxLook },
   };
 }
 
@@ -347,13 +356,4 @@ export function verifyAppendedLook(file: string, key: string, entry: LooksLedger
     throw new Error("eval-looks: the row for " + key + " did not read back as written (" + drift.join(", ")
       + " differ) in " + file + "; the file is left as it is for a human to inspect");
   }
-}
-
-// Latest row for a fingerprint pair; used by the release post-tag assertion.
-export function latestLook(ledger: LooksLedger, key: string): LooksLedgerEntry | undefined {
-  for (let i = ledger.looks.length - 1; i >= 0; i--) {
-    const row = ledger.looks[i]!;
-    if (row.key === key) return row;
-  }
-  return undefined;
 }

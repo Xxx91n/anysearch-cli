@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import {
   appendLook,
   emptyLooksLedger,
-  latestLook,
   LOOKS_LEDGER_MAX_ROWS,
   LOOKS_LEDGER_SCHEMA,
   isLookStale,
@@ -75,22 +74,37 @@ assert(nextLook(ledger, "a:b") === 1, "empty ledger starts at look 1");
 const first: LooksLedgerEntry = { key: "a:b", at: "2026-09-12T00:00:00.000Z", look: 1, verdict: "pass", exitCode: 0, integrity: "pass" };
 ledger = appendLook(ledger, first, first.at);
 assert(nextLook(ledger, "a:b") === 2, "one row advances the look counter");
-const newest = latestLook(ledger, "a:b");
-assert(newest !== undefined && newest.verdict === "pass" && newest.integrity === "pass", "latestLook returns the newest row for the pair");
-assert(latestLook(ledger, "z:z") === undefined, "unknown pair has no row");
+const newest = ledger.looks[ledger.looks.length - 1]!;
+assert(newest.verdict === "pass" && newest.integrity === "pass", "the newest row for the pair is the one appended");
 for (let i = 0; i < LOOKS_LEDGER_MAX_ROWS + 5; i++) {
   ledger = appendLook(ledger, { key: "a:b", at: "2026-09-12T00:00:00.000Z", look: i + 2, verdict: "warn", exitCode: 0 }, "2026-09-12T00:00:00.000Z");
 }
 assert(ledger.looks.length === LOOKS_LEDGER_MAX_ROWS, "row cap enforced (" + ledger.looks.length + ")");
 assert(ledger.compaction !== undefined && /^[0-9a-f]{64}$/.test(ledger.compaction.preCompactionHash), "compaction preserves the pre-compaction sha256");
 assert(ledger.compaction !== undefined && ledger.compaction.droppedRows > 0, "compaction records dropped rows");
-const last = latestLook(ledger, "a:b");
-assert(last !== undefined && last.look === LOOKS_LEDGER_MAX_ROWS + 6, "compaction keeps the newest rows");
+const last = ledger.looks[ledger.looks.length - 1]!;
+assert(last.look === LOOKS_LEDGER_MAX_ROWS + 6, "compaction keeps the newest rows");
 // Regression: a row-count basis for the next look collides with the number the
 // compaction kept, so the append would be judged stale forever and the ledger
 // could never be written again.
-assert(nextLook(ledger, "a:b") === last!.look + 1, "the next look follows the newest row, not the row count a compaction shrank");
+assert(nextLook(ledger, "a:b") === last.look + 1, "the next look continues the number a compaction kept, not the row count it shrank");
 assert(!isLookStale(ledger, "a:b", nextLook(ledger, "a:b")), "a compacted key's next look is not stale");
+// A key whose rows all fell off the cap must not restart at 1: the highest
+// number it spent is recorded in compaction, so nextLook reads it back.
+{
+  const at = "2026-09-12T00:00:00.000Z";
+  const rows: LooksLedgerEntry[] = [{ key: "gone:k", at, look: 7, verdict: "pass", exitCode: 0, integrity: "pass" }];
+  for (let i = 0; i < LOOKS_LEDGER_MAX_ROWS - 1; i++) {
+    rows.push({ key: "busy:k", at, look: i + 1, verdict: "pass", exitCode: 0, integrity: "pass" });
+  }
+  const compacted = appendLook({ schema: LOOKS_LEDGER_SCHEMA, looks: rows }, {
+    key: "busy:k", at, look: LOOKS_LEDGER_MAX_ROWS, verdict: "pass", exitCode: 0, integrity: "pass",
+  }, at);
+  assert(!compacted.looks.some((r) => r.key === "gone:k"), "the oldest key's rows are dropped at the cap");
+  assert(compacted.compaction?.keyMaxLook?.["gone:k"] === 7, "the dropped key's highest look is kept in compaction");
+  assert(nextLook(compacted, "gone:k") === 8, "a key whose rows all fell off the cap continues from its highest number");
+  assert(!isLookStale(compacted, "gone:k", 8), "that continued number is not stale");
+}
 
 // --- 6. legacy @1 ledger upcasts without crashing -------------------------
 const tmp = path.join(os.tmpdir(), "ans-t1-legacy-looks-" + process.pid + ".json");
@@ -381,7 +395,10 @@ fs.rmSync(tmp, { force: true });
   assert(/JSON\.stringify\(row\)/.test(script), "release-gate prints the whole row as JSON");
   assert(script.includes("LEDGER_LABEL"), "release-gate names the ledger file it prints");
   assert(script.includes("function failWithRow("), "every refusal path goes through one helper");
-  assert(script.includes("logRow(row);"), "the success path prints the row");
+  assert(script.includes("function writtenRow("), "release-gate picks out the row this run wrote");
+  assert(/stdio: \["ignore", "pipe", "pipe"\]/.test(script), "release-gate pipes the child so the row line is readable");
+  assert(cliSrc.includes("[eval] ledger row "), "the CLI prints the row it appended under a fixed prefix");
+  assert(script.includes("this run wrote no row"), "a failure that wrote nothing says the row shown is an earlier peek's");
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");
