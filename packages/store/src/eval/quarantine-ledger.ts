@@ -12,6 +12,19 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const QUARANTINE_SCHEMA = "anysearch/eval-quarantine@1";
+// The store package, relative to the repo root. Files below build their own
+// path from it, so one file moving does not silently relocate another.
+export const STORE_DIR_REL = "packages/store";
+// Value and readers: the live executor, the store CLI, the report script and
+// the quarantine tests. `scripts/ship-gate.mjs` still spells the ledger out — a
+// .mjs smoke script cannot import this module — so moving it means editing that
+// one too.
+export const QUARANTINE_FILE_REL = STORE_DIR_REL + "/eval-quarantine.json";
+// The gate's baseline sits next to the ledger, with its own constant so neither
+// file's location decides the other's. `scripts/ship-gate.mjs` and
+// `scripts/release-gate.mjs` still spell this path out (a .mjs script cannot
+// import this module), so moving it means editing those too.
+export const BASELINE_FILE_REL = STORE_DIR_REL + "/eval-baseline.json";
 export const QUARANTINE_TTL_DAYS = 30;
 export const QUARANTINE_REVIEW_INTERVAL_DAYS = 7;
 export const QUARANTINE_MAX_RENEWALS = 2;
@@ -31,6 +44,9 @@ export interface QuarantineEntry {
   reason: string;
   quarantinedAt: string;
   ttlDays: number;
+  // Required on every row, longterm included: isActive and expiredEntries never
+  // read a longterm row's date, but the step summary's ratchet reds one it
+  // cannot parse, whatever the flag says.
   expiresAt: string;
   renewals: number;
   issueUrl?: string;
@@ -55,15 +71,81 @@ export function emptyQuarantine(): QuarantineLedger {
   return { schema: QUARANTINE_SCHEMA, entries: [] };
 }
 
+interface QuarantineParse {
+  // The rows a reader can use.
+  ledger: QuarantineLedger;
+  // What was dropped and why; empty for a clean file.
+  problems: string[];
+}
+
+// One parser, two readers: readQuarantine takes the ledger and ignores the
+// problems, quarantineLedgerProblem reports them and ignores the ledger. A
+// second hand-written parse is how the two answers start to differ.
+function parseQuarantine(raw: string): QuarantineParse {
+  const empty = emptyQuarantine();
+  let j: unknown;
+  try {
+    j = JSON.parse(raw);
+  } catch (err) {
+    return { ledger: empty, problems: ["不是完整 JSON（" + (err instanceof Error ? err.message : String(err)) + "）"] };
+  }
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return { ledger: empty, problems: ["顶层不是对象"] };
+  const doc = j as Partial<QuarantineLedger>;
+  if (doc.schema !== QUARANTINE_SCHEMA) return { ledger: empty, problems: ["schema 对不上：要 " + QUARANTINE_SCHEMA] };
+  if (!Array.isArray(doc.entries)) return { ledger: empty, problems: ["entries 不是数组"] };
+  const problems: string[] = [];
+  const entries: QuarantineEntry[] = [];
+  for (const e of doc.entries) {
+    const id = (e as { id?: unknown } | null)?.id;
+    if (typeof e !== "object" || e === null || typeof id !== "string") {
+      problems.push("有一条条目缺 id 或不是对象");
+      continue;
+    }
+    const row = e as QuarantineEntry;
+    // A row whose expiry does not parse is never active, so keeping it would
+    // read as "healthy ledger, nothing quarantined" while the row does nothing.
+    // longterm gets no exemption: rows are hand-edited, and
+    // scripts/quarantine-ratchet.mjs reds an unparseable or missing expiresAt
+    // whatever the flag says — accepting one here would give the same ledger
+    // two answers.
+    if (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt))) {
+      problems.push(id + ": expiresAt 不是可解析的日期");
+      continue;
+    }
+    entries.push(row);
+  }
+  return { ledger: { schema: QUARANTINE_SCHEMA, entries }, problems };
+}
+
 export function readQuarantine(file: string): QuarantineLedger {
   if (!existsSync(file)) return emptyQuarantine();
+  let raw: string;
   try {
-    const j = JSON.parse(readFileSync(file, "utf8")) as Partial<QuarantineLedger>;
-    if (!j || j.schema !== QUARANTINE_SCHEMA || !Array.isArray(j.entries)) return emptyQuarantine();
-    return { schema: QUARANTINE_SCHEMA, entries: j.entries.filter((e) => !!e && typeof e.id === "string") };
+    raw = readFileSync(file, "utf8");
   } catch {
     return emptyQuarantine();
   }
+  return parseQuarantine(raw).ledger;
+}
+
+// Why a ledger that EXISTS could not be read; null when it is absent (absent
+// means empty) or fully valid. readQuarantine treats "absent" and "unreadable"
+// the same, which a search run can live with; a report cannot, because the rows
+// it drops then read as rows nobody quarantined.
+export function quarantineLedgerProblem(file: string): string | null {
+  if (!existsSync(file)) return null;
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    return "读不出来（" + (err instanceof Error ? err.message : String(err)) + "）";
+  }
+  const { problems } = parseQuarantine(raw);
+  if (problems.length === 0) return null;
+  // A ledger that lost every row would otherwise print one clause per row on a
+  // single report line.
+  const head = problems.slice(0, 3).join("；");
+  return problems.length > 3 ? head + "；等 " + problems.length + " 条问题" : head;
 }
 
 export function writeQuarantine(file: string, q: QuarantineLedger): void {

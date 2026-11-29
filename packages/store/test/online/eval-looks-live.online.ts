@@ -42,10 +42,12 @@ import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
+import { readQuarantine, activeIds, QUARANTINE_FILE_REL } from "../../src/eval/quarantine-ledger";
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
-import { unmeasuredReason, roundInconclusive, roundEmpty } from "../../src/eval/live-verdict";
+import { unmeasuredReason, roundInconclusive, roundEmpty, type LiveSearchJson } from "../../src/eval/live-verdict";
+import { githubRunRef } from "../../src/eval/github-run";
+import { DOCS_SUMMARY_SCHEMA, type DocsRunEntry, type DocsRunSummary } from "../../src/eval/live-report";
 import { redactSecrets } from "@anysearch-cli/retriever";
 
 let passed = 0, failed = 0;
@@ -64,8 +66,53 @@ const dist = join(root, "apps", "cli", "dist", "index.js");
 const keyed = ["EXA_API_KEY", "TAVILY_API_KEY", "ANYSEARCH_API_KEY"].some((k) => !!process.env[k]);
 
 const evidenceMode = process.env.ANS_EVAL_EVIDENCE === "1";
-const runRef = process.env.ANS_EVAL_RUN_URL ?? "local:" + new Date().toISOString();
+const run = githubRunRef(process.env);
+const runRef = run.runUrl ?? "local:" + new Date().toISOString();
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
+
+// Machine-readable summary for the weekly workflow's step summary + artifact.
+// Opt-in: `test-online` never sets ANS_EVAL_SUMMARY_OUT, so that lane is
+// unchanged. `requestTimeoutMs` is what the engine reported on its own --json
+// response, never a value recomputed from the environment.
+const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
+let reportedTimeoutMs: number | null = null;
+let skippedReason: string | null = null;
+// Per-provider tallies: one dead arm must stay visible even when another arm
+// answers the entry.
+const providerTally: Record<string, { queried: number; failed: number; cancelled: number }> = {};
+function tallyProviders(j: LiveSearchJson): void {
+  const bump = (name: unknown, kind: "queried" | "failed" | "cancelled"): void => {
+    if (typeof name !== "string" || name.length === 0) return;
+    const row = providerTally[name] ?? (providerTally[name] = { queried: 0, failed: 0, cancelled: 0 });
+    row[kind] += 1;
+  };
+  for (const p of Array.isArray(j?.providersQueried) ? j.providersQueried : []) bump(p, "queried");
+  for (const p of Array.isArray(j?.providersFailed) ? j.providersFailed : []) bump(p, "failed");
+  for (const p of Array.isArray(j?.providersCancelled) ? j.providersCancelled : []) bump(p, "cancelled");
+}
+const entryRecords: DocsRunEntry[] = [];
+function writeSummary(): void {
+  if (!summaryOut) return;
+  const doc: DocsRunSummary = {
+    schema: DOCS_SUMMARY_SCHEMA,
+    generatedAt: new Date().toISOString(),
+    runRef,
+    commit: run.commit ?? null,
+    requestTimeoutMs: reportedTimeoutMs,
+    skipped: skippedReason,
+    providers: providerTally,
+    assertions: { passed, failed },
+    entries: entryRecords,
+  };
+  try {
+    mkdirSync(dirname(summaryOut), { recursive: true });
+    writeFileSync(summaryOut, JSON.stringify(doc, null, 2) + "\n", "utf8");
+  } catch (err) {
+    // A summary that cannot be written must not turn a measured run into a
+    // crash: the step summary will say the artifact is missing.
+    console.error("summary write failed (" + summaryOut + "): " + String(err));
+  }
+}
 
 function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domain: string; subDomain?: string; params?: Record<string, unknown> }): any {
   const args = [dist, "search", question, "--json"];
@@ -87,7 +134,13 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
       __timeoutMs: CLI_TIMEOUT_MS,
     };
   }
-  try { return JSON.parse(r.stdout); } catch {
+  try {
+    const parsed = JSON.parse(r.stdout);
+    // The engine's own answer, so the report stamps the budget it actually
+    // used instead of re-deriving one from the environment.
+    if (typeof parsed?.requestTimeoutMs === "number") reportedTimeoutMs = parsed.requestTimeoutMs;
+    return parsed;
+  } catch {
     // stderr 会进 CI 日志：先按仓库的规矩脱敏，再留最后一段够读的上下文。
     const detail = redactSecrets(String(r.stderr ?? ""), { keepPaths: false }).replace(/\s+/g, " ").trim().slice(-300);
     return { __error: "unparseable stdout exit=" + r.status + " stderr=" + detail, __raw: (r.stdout ?? "").slice(-300), __code: r.status };
@@ -161,11 +214,13 @@ function lastEvidenceVerdicts(file: string): Map<string, EvidenceRecord> {
 
 function main() {
   if (!existsSync(dist)) {
-    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)");
+    skippedReason = "apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)";
+    console.log("SKIP eval-looks live: " + skippedReason);
     return;
   }
   if (!keyed) {
-    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)");
+    skippedReason = "no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)";
+    console.log("SKIP eval-looks live: " + skippedReason);
     return;
   }
 
@@ -181,7 +236,7 @@ function main() {
   // active-quarantined entries are reported, not
   // silently skipped — the quarantine mark is policy, the TTL clock lives in
   // eval-quarantine.json. Classification = the ledger's single implementation.
-  const qPath = join(root, "packages", "store", "eval-quarantine.json");
+  const qPath = join(root, QUARANTINE_FILE_REL);
   const quarantined = new Set<string>(activeIds(readQuarantine(qPath), new Date().toISOString()));
   const priorVerdicts = evidenceMode ? lastEvidenceVerdicts(evidenceLog) : new Map<string, EvidenceRecord>();
 
@@ -204,7 +259,12 @@ function main() {
 
   for (const e of entries) {
     const isQuar = quarantined.has(e.id);
-    if (isQuar && !evidenceMode) { quarantinedSkipped++; console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)"); continue; }
+    if (isQuar && !evidenceMode) {
+      quarantinedSkipped++;
+      entryRecords.push({ id: e.id, outcome: "quarantined" });
+      console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)");
+      continue;
+    }
     if (isQuar) console.log("EVIDENCE-RUN " + e.id + " (quarantined — executing for evidence)");
     if (e.watch === true) console.log("WATCH " + e.id + " (post-promote watch — a CI flip re-enters quarantine via the ratchet)");
     const p0 = passed, f0 = failed;
@@ -220,11 +280,13 @@ function main() {
       env.ANS_ALLOW_ENV_OVERRIDE = "0";
     }
     const j = searchJson(e.question, env, e.vertical);
+    tallyProviders(j);
     // Ask first whether anything came back: with no answering source, the
     // expectations below would measure the environment, not the corpus.
     const why = unmeasuredReason(j, e.expected.verdict === "abstain");
     if (why !== null) {
       unmeasured++;
+      entryRecords.push({ id: e.id, outcome: "unmeasured", reason: why });
       console.log("UNMEASURED " + e.id + " (" + why + ")");
       continue;
     }
@@ -298,6 +360,7 @@ function main() {
     // One line per entry, always saying which bucket it landed in. A control
     // arm that failed is still a measured FAIL; it just walks the degraded list
     // instead of the red gate (failed was already rolled back above).
+    entryRecords.push({ id: e.id, outcome: eFail > 0 ? "fail" : "pass", control: isControl, assertions: { passed: ePass, failed: eFail } });
     if (eFail > 0) {
       entryFail++;
       console.log("FAIL " + e.id + " (" + eFail + " assertion" + (eFail === 1 ? "" : "s") + " failed" + (isControl ? ", control arm -> degraded list" : "") + ")");
@@ -319,6 +382,7 @@ function main() {
   );
   if (roundEmpty(counts)) {
     console.log("INCONCLUSIVE: nothing was measured this round (every live entry was quarantined or skipped) — not a pass.");
+    writeSummary();
     process.exit(1);
   }
   if (roundInconclusive(counts)) {
@@ -327,6 +391,7 @@ function main() {
         "this round says nothing about the corpus and does not count as a pass. " +
         "Run providers/anysearch/probe-anysearch-provider.ts to tell an outage from a code break.",
     );
+    writeSummary();
     process.exit(1);
   }
   if (failed > 0) {
@@ -334,7 +399,16 @@ function main() {
       console.log("EVIDENCE-ONLY-FAILURES: every red assertion belongs to a quarantined entry — exit overridden to 0");
       return;
     }
+    writeSummary();
     process.exit(1);
   }
 }
-main();
+
+// A run that throws still leaves the half it measured; a partial summary beats
+// a missing artifact. The explicit calls above cover process.exit, which skips
+// this block.
+try {
+  main();
+} finally {
+  writeSummary();
+}

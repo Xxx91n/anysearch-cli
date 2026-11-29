@@ -384,14 +384,16 @@ fs.rmSync(tmp, { force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// --- 15. the trace fields are assembled in the CLI, not the ledger module ---
+// --- 15. one module assembles the trace fields, and the ledger reads none ---
 {
   const ledgerSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "looks-ledger.ts"), "utf8");
   const cliSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "cli.ts"), "utf8");
+  const runSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "github-run.ts"), "utf8");
   assert(!/process\.env\.GITHUB_/.test(ledgerSrc), "the ledger module never reads GitHub's environment");
-  assert(cliSrc.includes("function githubRunRef("), "the CLI assembles the GitHub run trace");
-  assert(cliSrc.includes("GITHUB_SHA") && cliSrc.includes("GITHUB_RUN_ID"), "the CLI reads the commit and the run id");
-  assert(/actions\/runs\//.test(cliSrc), "the CLI builds the run URL from server, repo and run id");
+  assert(cliSrc.includes("githubRunRef("), "the CLI takes the trace from that one module");
+  assert(runSrc.includes("export function githubRunRef("), "github-run.ts assembles the GitHub run trace");
+  assert(runSrc.includes("GITHUB_SHA") && runSrc.includes("GITHUB_RUN_ID"), "it reads the commit and the run id");
+  assert(/actions\/runs\//.test(runSrc), "it builds the run URL from server, repo and run id");
   assert(cliSrc.includes("lookRowError("), "the CLI refuses a row that does not pair before writing it");
   assert(cliSrc.includes("verifyAppendedLook("), "the CLI reads the row back after writing it");
   assert(cliSrc.includes("kMax: g.gainConclusion?.kMax ?? OF_K_MAX"), "the row records the k_max in force");
