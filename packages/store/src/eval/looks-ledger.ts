@@ -9,10 +9,19 @@
 // Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
 // block a pre-split checkout left behind, and writes one stderr line when it does.
 //
+// Design: reads are fail-closed — a missing or unreadable file, bad JSON, a root
+// that is not a plain object (an array or null included), a `looks` that is not
+// an array, an unknown `schema`, or a row that is not an object or lacks string
+// `key`/`at` throws, because the next append would otherwise erase committed rows.
+// Design: writes are atomic — the bytes go to `<file>.<pid>.tmp` beside the
+// ledger and are renamed over it, so a failed write leaves the old file as it
+// was; no .bak and no fsync, because git is the backup and the commit is the
+// commit point.
+//
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeStderr } from "../stderr";
 import { canonicalize } from "@anysearch-cli/retriever";
@@ -96,67 +105,129 @@ function hashRows(rows: LooksLedgerEntry[]): string {
   return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 }
 
-// Accepts both the legacy @1 shape ({key, at}) and @2; corrupt/unknown input degrades to empty.
-export function readLooksLedger(file: string): LooksLedger {
-  if (!existsSync(file)) return emptyLooksLedger();
+// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2. `quiet` skips
+// the transitional golden-block line, for a second read of the same file.
+export function readLooksLedger(file: string, options: { quiet?: boolean } = {}): LooksLedger {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    throw new Error("eval-looks: cannot read " + file + ": " + (e.code ?? e.message));
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return emptyLooksLedger();
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new Error("eval-looks: invalid JSON in " + file + ": " + (err as Error).message);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("eval-looks: root must be an object in " + file);
   }
   const parsedRoot = parsed as Record<string, unknown>;
-  if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
+  const schema = parsedRoot.schema;
+  if (schema !== LOOKS_LEDGER_SCHEMA && schema !== LOOKS_LEDGER_LEGACY_SCHEMA) {
+    throw new Error("eval-looks: unknown schema " + JSON.stringify(schema) + " in " + file
+      + " (expected " + LOOKS_LEDGER_SCHEMA + " or " + LOOKS_LEDGER_LEGACY_SCHEMA + ")");
+  }
+  if (!Array.isArray(parsedRoot.looks)) {
+    throw new Error("eval-looks: looks must be an array in " + file);
+  }
   // Transitional: no writer produces a `golden` block any more, so this only
   // cleans a checkout made before the split — delete it once none can exist. The
   // corpus wins: drop the block, naming the rows that disagree on stderr. The
   // parsed object is copied, never mutated.
   let j = parsedRoot;
+  const note = options.quiet ? () => {} : writeStderr;
   if (parsedRoot.golden !== undefined) {
     const corpus = join(dirname(file), GOLDEN_FILE);
     const check = checkCorpus(corpus);
     if (!check.ok) {
-      writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
+      note("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
     } else {
       const known = check.rows;
       const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
       if (lost.length > 0) {
-        writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
+        note("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
       } else {
         const drifted = goldenBlockDrift(parsedRoot.golden, known);
         const { golden: _stale, ...rest } = parsedRoot;
         j = rest;
-        writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
+        note("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
           + (drifted.length > 0 ? "; rows that disagree: " + drifted.join(", ") : "") + "\n");
       }
     }
   }
+  const rows = j.looks as unknown[];
   const looks: LooksLedgerEntry[] = [];
-  for (const raw of j.looks as Array<Record<string, unknown>>) {
-    if (!raw || typeof raw.key !== "string" || typeof raw.at !== "string") continue;
+  for (let i = 0; i < rows.length; i++) {
+    const raw = rows[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("eval-looks: row " + (i + 1) + " must be an object in " + file);
+    }
+    const row = raw as Record<string, unknown>;
+    if (typeof row.key !== "string" || typeof row.at !== "string") {
+      throw new Error("eval-looks: row " + (i + 1) + " needs string key and at in " + file);
+    }
+    // A field that is there but of the wrong type is corrupt, not absent: the
+    // defaults below are only for the legacy @1 row that never carried them.
+    if (row.look !== undefined && typeof row.look !== "number") {
+      throw new Error("eval-looks: row " + (i + 1) + " look must be a number in " + file);
+    }
+    if (row.verdict !== undefined && typeof row.verdict !== "string") {
+      throw new Error("eval-looks: row " + (i + 1) + " verdict must be a string in " + file);
+    }
+    if (row.exitCode !== undefined && typeof row.exitCode !== "number") {
+      throw new Error("eval-looks: row " + (i + 1) + " exitCode must be a number in " + file);
+    }
     // Row-level Tolerant Reader: fields the normalizer does not model ride
     // through the spread instead of being rebuilt away.
     looks.push({
-      ...raw,
-      key: raw.key,
-      at: raw.at,
-      look: typeof raw.look === "number" ? raw.look : 0,
-      verdict: typeof raw.verdict === "string" ? raw.verdict : "unknown",
-      exitCode: typeof raw.exitCode === "number" ? raw.exitCode : -1,
+      ...row,
+      key: row.key,
+      at: row.at,
+      look: typeof row.look === "number" ? row.look : 0,
+      verdict: typeof row.verdict === "string" ? row.verdict : "unknown",
+      exitCode: typeof row.exitCode === "number" ? row.exitCode : -1,
     } as LooksLedgerEntry);
   }
   // Spread the parsed object first so every unknown root field keeps its
   // original position, then override the managed keys with normalized values.
+  // A legacy @1 read comes back as @2, so the next write persists the upgrade.
   return {
     ...j,
-    schema: typeof j.schema === "string" ? j.schema : LOOKS_LEDGER_LEGACY_SCHEMA,
+    schema: LOOKS_LEDGER_SCHEMA,
     looks,
     ...(j.compaction && typeof j.compaction === "object" ? { compaction: j.compaction as LooksLedgerCompaction } : {}),
   } as LooksLedger;
 }
 
+// The look number already spent for this key: the newest row's, or — when that row
+// carries no positive look number (a legacy @1 row, or a hand-edited 0) — the row
+// count. nextLook and isLookStale both read this, so the number a run computes and
+// the number it later checks against share one basis and cannot deadlock over a
+// compaction or a legacy row. The ledger can still move between the two reads of
+// cli.ts; that is what isLookStale is for.
+function spentLook(ledger: LooksLedger, key: string): number {
+  const known = latestLook(ledger, key)?.look ?? 0;
+  if (known > 0) return known;
+  return ledger.looks.filter((l) => l.key === key).length;
+}
+
 export function nextLook(ledger: LooksLedger, key: string): number {
-  return ledger.looks.filter((l) => l.key === key).length + 1;
+  return spentLook(ledger, key) + 1;
+}
+
+// True when the ledger moved while the run was evaluating, so the look number
+// computed before the run is stale. Writing it would overwrite another writer's
+// row and spend the same look number twice. The newest row's look number is the
+// basis, not the row count: a compaction drops a row and another writer adds one,
+// so the count stays the same while the look number changes. An appended row and a
+// calibrate reset change both, and the newest look number catches them too. A
+// compaction that drops only an older row leaves the newest look number alone, and
+// that is not stale — this key's newest row is still the one the run computed from.
+export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
+  return spentLook(ledger, key) !== look - 1;
 }
 
 // Append one peek row; compact when the cap is exceeded, preserving the pre-compaction hash.
@@ -178,8 +249,23 @@ export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: st
   };
 }
 
+// Atomic: write the whole document to a temp file beside the ledger, then
+// rename it over. A failure at either step removes the temp file and throws
+// with the old file untouched.
 export function writeLooksLedger(file: string, ledger: LooksLedger): void {
-  writeFileSync(file, JSON.stringify(ledger, null, 2) + "\n", "utf8");
+  const tmp = file + "." + process.pid + ".tmp";
+  try {
+    writeFileSync(tmp, JSON.stringify(ledger, null, 2) + "\n", "utf8");
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // could not remove it (a directory sits there, permissions, already gone);
+      // the write failure is what matters
+    }
+    throw err;
+  }
 }
 
 // Latest row for a fingerprint pair; used by the release post-tag assertion.

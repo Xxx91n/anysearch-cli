@@ -1,3 +1,18 @@
+## Unreleased — #660: 账本不丢数据：坏读报错 + 原子写
+
+一句话说清：**以前 `eval-looks.json` 读到坏文件就当空账本，下一次发版追加一行，10 行历史就跟着没了。现在读坏一律报错——文件不在、读不了、JSON 坏、根不是对象、`looks` 不是数组、`schema` 不认识、某行不是对象或 `key`/`at` 不是字符串，全都当场红；写改成同目录临时文件加改名覆盖，哪一步失败，原文件一个字节都不动。**
+
+### Changed
+
+- **读坏就报错**（`packages/store/src/eval/looks-ledger.ts` 的 `readLooksLedger`）：上面那些坏输入全部抛错，不再返回空账本；文件不在也算坏——账本是提交进仓库的，干净 checkout 一定有一份。`@1` 老格式照旧认，读回来升级成 `@2`；字段在但类型不对（`look` 不是数字、`verdict` 不是字符串、`exitCode` 不是数字）也抛错，只有 @1 老行缺字段才补默认值。不认识的根字段和行字段照旧原样带过去（`schema_version:1` 就是靠这个活下来的）。报错都带文件名，CI 里一眼看出是哪个文件坏了。
+- **写改成原子写**（同文件的 `writeLooksLedger`）：先把整份文档写到同目录的 `<file>.<pid>.tmp`，再改名盖过去；临时文件写失败或改名失败，都尽力删掉临时文件、把错抛出去，旧文件保持原样。不加 `.bak`、不 fsync、不重试——git 就是备份，提交就是落盘点。发版 peek 和人工 `--calibrate` 都走这一个写函数。临时文件模式 `eval-looks.json.*.tmp` 也进了 `.gitignore`：进程被强杀时留下的残留不会弄脏 ship-gate 的干净树检查。
+- **`--calibrate` 不再静默重置**（`packages/store/src/eval/cli.ts`）：进分支先读账本，读坏就打印原因、退出 2，不白跑 50 轮，也不会先把 baseline 写了再说；只有读得动的账本才允许被重置。
+- **坏账本不再白跑**（同文件的 `readLedgerOrExit` / `writeLedgerOrExit` / `ledgerFailure`）：普通和发版路径也在 `runAll` 之前读账本，读坏就一行原因、退 2，不再等整轮评测跑完才报；写账本失败同样一行原因退 2，不再吐 `internal error` 加堆栈。写回之前会再读一次：这轮评测跑的几分钟里同一个 fingerprint 的最新 look 号变了，就带着这次的 verdict 和退出码报错重跑，不拿旧快照盖掉别人写的行；这一遍读不重复打 golden 块那条提示。算下一轮 look 号和判断「账本动了没」现在用同一个口径——最新一行的 look 号，`@1` 老行没带正数 look 号就按行数算——所以行被压缩挤掉、或者老账本头一次写，都不会被误判成 stale 卡死。
+
+### Tests
+
+- `packages/store/test/eval-release-layering.test.ts`：七种坏输入各一条用例（缺文件、读不了、坏 JSON、根不是对象、`looks` 不是数组、`schema` 不认识、坏行），外加「好文件照读、未知字段照传」和「`@1` 读回来是 `@2`」；原子写两个失败面各一条——临时文件写不进去时旧文件字节不变，改名失败时临时文件被清掉；「写回前重读」的判断抽成 `isLookStale`，直接传账本对象断言真/假；源码断言钉住「`writeLooksLedger` 只有 `writeLedgerOrExit` 一个调用点」「账本在评测跑之前读」；两条回归钉住「压缩挤掉行以后下一轮 look 号还接得上」「`@1` 老行没有号不算已经花掉」。
+
 ## Unreleased — #654: 程序在等的入口打开 8 秒
 
 一句话说清：**以前所有入口共用 4 秒总时限，慢一点的专线常常刚到门口就被切掉。现在按「谁在等」分开：MCP 的 `search_web` / `research_web` / `ans_chat` 和 `ans chat` 的内部检索是程序/模型在等，改用共享的 8 秒上限；终端里人直接跑的 `ans search`（不传 `--deadline` 时）以及 `entity` / `memory` / `relation` 这些命令原样保持 4 秒，想单次多等照旧用 `ans search --deadline`。删掉 MCP 和 `ans chat` 两处透传就能直接退回 4 秒。**

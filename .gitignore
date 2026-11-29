@@ -69,3 +69,6 @@ apps/cli/.build-stamp.json
 # Complete product outputs (#298), built from the existing module sources.
 /apps/cli/mcp/
 /apps/cli/plugin/
+
+# eval 账本原子写的临时文件（<file>.<pid>.tmp）：进程被强杀会留下，别让它进仓库。
+eval-looks.json.*.tmp

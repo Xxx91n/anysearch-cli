@@ -13,7 +13,7 @@ import { runWithSkipLedgerRecovery } from "./skip-ledger";
 import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
-import { appendLook, emptyLooksLedger, nextLook, readLooksLedger, writeLooksLedger } from "./looks-ledger";
+import { appendLook, emptyLooksLedger, isLookStale, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
 import { activeIds, expiredEntries, readQuarantine } from "./quarantine-ledger";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -30,6 +30,33 @@ function repoRoot(): string {
     const p = dirname(d);
     if (p === d) throw new Error("turbo.json not found walking up from " + d);
     d = p;
+  }
+}
+
+// A bad ledger read or write ends the run with one line naming the file and the
+// reason; the message already carries both, so a stack adds nothing.
+function ledgerFailure(tag: string, err: unknown): void {
+  console.error(tag + " " + (err instanceof Error ? err.message : String(err)));
+}
+
+// null means the failure was already reported; the caller exits 2.
+function readLedgerOrExit(path: string, tag: string, options: { quiet?: boolean } = {}): LooksLedger | null {
+  try {
+    return readLooksLedger(path, options);
+  } catch (err) {
+    ledgerFailure(tag, err);
+    return null;
+  }
+}
+
+// false means the failure was already reported; the caller exits 2.
+function writeLedgerOrExit(path: string, ledger: LooksLedger, tag: string): boolean {
+  try {
+    writeLooksLedger(path, ledger);
+    return true;
+  } catch (err) {
+    ledgerFailure(tag, err);
+    return false;
   }
 }
 
@@ -191,6 +218,10 @@ async function main(): Promise<number> {
   }
 
   if (calibrateIdx >= 0) {
+    // Design: the ledger is read before the 50 runs and before the baseline is
+    // written — a corrupt ledger is a hard stop, not a signal to reset it.
+    const priorLooks = readLedgerOrExit(LOOKS_LEDGER_PATH, "[eval:calibrate]");
+    if (!priorLooks) return 2;
     // 50-run hard floor. Any run with passRate < 1 aborts calibration (exit 2):
     // a flaky-case floor is a quarantine signal, not a baseline. Idempotent; safe to re-run.
     const nArg = args[calibrateIdx + 1];
@@ -242,18 +273,24 @@ async function main(): Promise<number> {
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
     // calibration flips the fingerprint pair, so the pre-registered OF look ledger
     // resets. The ledger is the git-committed repo-root file; commit the reset with the baseline.
-    const priorLooks = readLooksLedger(LOOKS_LEDGER_PATH);
     // the reset drops `looks` and the now-orphaned `compaction`
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.
     const { looks: _droppedRows, compaction: _droppedCompaction, ...preserved } = priorLooks;
-    writeLooksLedger(LOOKS_LEDGER_PATH, { ...preserved, ...emptyLooksLedger() });
+    if (!writeLedgerOrExit(LOOKS_LEDGER_PATH, { ...preserved, ...emptyLooksLedger() }, "[eval:calibrate]")) return 2;
     console.log(`[eval:calibrate] baseline written: fingerprint=${next.fingerprint} allowance sup<=${next.allowance.supersessionFails} qfp<=${next.allowance.quarantineFp} relationGain sigmaDU=${next.relationGain!.sigmaDU} lockedN=${next.relationGain!.lockedN} (rawN=${next.relationGain!.rawN}, pilot n=${pilotDeltas.length})`);
     return 0;
   }
 
   // test hook: synthetic delay so the watchdog has something to kill.
   if (process.env.EVAL_SLOW_MS) await new Promise((r) => setTimeout(r, Number(process.env.EVAL_SLOW_MS)));
+  // per-fingerprint OF look ledger — the git-committed repo-root eval-looks.json.
+  // The read happens before the run, so a corrupt ledger costs nothing; the append
+  // happens AFTER evaluateGate (below) so each row carries its verdict.
+  const looksPath = LOOKS_LEDGER_PATH;
+  const ledger = readLedgerOrExit(looksPath, "[eval]");
+  if (!ledger) return 2;
+  let looks: LooksLedger = ledger;
   const report = await runAll(GOLDEN_CASES, offline ? { excludeGroups: OFFLINE_EXCLUDED_GROUPS } : undefined);
   if (offline) console.error("[eval] OFFLINE: vector-arm group excluded (" + OFFLINE_EXCLUDED_GROUPS.join(",") + ") - degraded run; full coverage lives behind test:online ");
   mkdirSync(outDir, { recursive: true });
@@ -261,13 +298,8 @@ async function main(): Promise<number> {
   let baseline: EvalBaseline | null = null;
   if (existsSync(baselinePath)) baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as EvalBaseline;
 
-  // per-fingerprint OF look ledger — the git-committed repo-root
-  // eval-looks.json. Reading always happens so the next look number comes from committed state;
-  // the append happens AFTER evaluateGate (below) so each row can carry its verdict.
-  const looksPath = LOOKS_LEDGER_PATH;
   const lookKey = report.datasetFingerprint + ":" + report.holdoutFingerprint;
   mkdirSync(outDir, { recursive: true });
-  let looks = readLooksLedger(looksPath);
   const look = nextLook(looks, lookKey);
   const g = evaluateGate(report, baseline, { look, quarantineActiveIds: quarantineActive });
   const exitCode = g.exitCode;
@@ -364,7 +396,16 @@ async function main(): Promise<number> {
   // set ANS_EVAL_NO_LOOK=1; ordinary runs read the ledger but never append (ANS_EVAL_LOOKS_WRITE unset).
   if (process.env.ANS_EVAL_NO_LOOK !== "1" && process.env.ANS_EVAL_LOOKS_WRITE === "1") {
     const at = new Date().toISOString();
-    looks = appendLook(looks, {
+    // Re-read right before the write: the eval ran for minutes since the first
+    // read, so if another writer added a row for this key meanwhile, this run's
+    // look number is stale — fail and rerun instead of overwriting that row.
+    const current = readLedgerOrExit(looksPath, "[eval]", { quiet: true });
+    if (!current) return 2;
+    if (isLookStale(current, lookKey, look)) {
+      console.error("[eval] the look ledger moved for " + lookKey + " while this run was evaluating (verdict " + g.verdict + ", exit " + exitCode + ") — rerun instead of writing a stale look");
+      return 2;
+    }
+    looks = appendLook(current, {
       key: lookKey,
       at,
       look,
@@ -372,7 +413,7 @@ async function main(): Promise<number> {
       exitCode,
       ...(report.integrity ? { integrity: report.integrity.verdict } : {}),
     }, at);
-    writeLooksLedger(looksPath, looks);
+    if (!writeLedgerOrExit(looksPath, looks, "[eval]")) return 2;
   }
   const enriched = {
     ...report,
