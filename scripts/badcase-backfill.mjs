@@ -134,25 +134,32 @@ function attach(targetId, why) {
   if (target.expected?.verdict !== bc.expected.verdict) {
     fail("verdict mismatch — badcase " + id + " expects " + bc.expected.verdict + ", target " + targetId + " expects " + String(target.expected?.verdict));
   }
-  target.notes = (target.notes ? target.notes + " | " : "") + "badcase " + id + " observed " + bc.observed.results + " results (expected " + bc.expected.verdict + ")";
+  // The crash-recovery path lands on a row this script already wrote, whose
+  // notes already carry the observation; a second stamp would only repeat it.
+  const stamp = "badcase " + id + " observed " + bc.observed.results + " results (expected " + bc.expected.verdict + ")";
+  if (!(target.notes ?? "").includes("badcase " + id)) {
+    target.notes = (target.notes ? target.notes + " | " : "") + stamp;
+  }
   bc.status = "promoted";
   bc.promotedTo = targetId;
   console.log("attached " + id + " -> " + targetId + " (" + why + ")");
+  return "attach";
 }
 
-// A --new row carries the badcase it came from in provenance.ref. Finding that
-// ref again means an earlier run already built the row — it may have died before
-// writing the badcase side — so the rerun attaches instead of duplicating.
-const BADREF = "eval-badcases.json#" + id;
-const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === BADREF) : undefined;
+// Design: a --new row carries the badcase it came from in provenance.ref, and a
+// rerun matches on that ref instead of on the question — an earlier run can die
+// between the two writes, and the ref is the only thing that survives it.
+const backfillRef = "eval-badcases.json#" + id;
+const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === backfillRef) : undefined;
 
+let mode;
 if (into) {
-  attach(into, "same-question regression evidence");
+  mode = attach(into, "same-question regression evidence");
 } else if (alreadyBackfilled) {
   if (alreadyBackfilled.tombstone) {
     fail("the row backfilled from " + id + " (" + alreadyBackfilled.id + ") is a tombstone — record a new badcase instead of reviving a retired row");
   }
-  attach(alreadyBackfilled.id, "already backfilled from this badcase");
+  mode = attach(alreadyBackfilled.id, "already backfilled from this badcase");
 } else {
   // 禁分类编造：--new 不回填默认 intent/lang/dimensions——badcase 记录须自带
   // 八维切片归类，缺了就是不够格入 golden。
@@ -312,6 +319,7 @@ if (into) {
   bc.status = "promoted";
   bc.promotedTo = next;
   console.log("created " + next + " from " + id);
+  mode = "create";
 }
 
 async function loadValidator() {
@@ -349,4 +357,4 @@ function atomicWrite(path, content) {
 }
 atomicWrite(GOLDEN, JSON.stringify(golden, null, 2) + "\n");
 atomicWrite(BADCASES, JSON.stringify(badcases, null, 2) + "\n");
-console.log("badcase-backfill: " + id + " promoted (" + (into ? "attach" : "create") + ") under " + ROOT + "; run packages/store/test/eval-docs-golden.test.ts to verify");
+console.log("badcase-backfill: " + id + " promoted (" + mode + ") under " + ROOT + "; run packages/store/test/eval-docs-golden.test.ts to verify");

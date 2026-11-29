@@ -655,16 +655,21 @@ test("--new run twice keeps one row and refuses the finished badcase", { skip: v
 });
 
 test("--new attaches when a half-finished run already wrote the row", { skip: validatorSkip }, (t) => {
-  // The crash window: the golden side landed, the badcase is still open. The
-  // rerun must finish the job, not fail on "question already exists".
+  // The crash window: the golden side landed (ref stamped, notes written), the
+  // badcase is still open. The rerun must finish the job, not fail on "question
+  // already exists" — and must not stamp the observation a second time.
   const dir = tree(t, { goldenQuestion: QUESTION });
+  const crashedNotes = "backfilled from badcase docs-bc0001; observed 3 results via 'ans search --domain docs'";
   editJson(join(dir, GOLDEN_FILE), (g) => {
     g.entries[0].provenance.ref = "eval-badcases.json#docs-bc0001";
+    g.entries[0].notes = crashedNotes;
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /attached docs-bc0001 -> docs-g0001/);
+  assert.match(r.stdout, /promoted \(attach\)/, "the closing line names the branch that ran");
   assert.equal(readJson(dir, GOLDEN_FILE).entries.length, 1, "the row is reused, not rebuilt");
+  assert.equal(readJson(dir, GOLDEN_FILE).entries[0].notes, crashedNotes, "the observation is stamped once");
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0001");

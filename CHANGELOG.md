@@ -9,16 +9,17 @@
 - **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。
 - **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的航上。
 - **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
-- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref` 注释 + 同包契约测试）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——`#` 前面和后面都不能是空的，否则 `#docs-bc0001` 这种写法会解析成仓库根目录、照样通过落盘检查。
 
 ### Tests
 
 - `scripts/test/badcase-backfill.test.mjs` 新增三条：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则。
 - `packages/kernel/test/eval-looks-stub.test.ts` 的坏例断言跑在每次 `pnpm -C packages/kernel test` 里，CI 的 `check-build` 覆盖它。
 
-### Not done
+### Deferred
 
 - 脚本没加 `--root`：它从 `ANS_BACKFILL_ROOT` 拿根目录（#655 拆文件时加的），900 行的夹具测试全靠它跑临时目录，「能测」这件事已经成立；再加一个同义开关只会多一个「谁优先」的问题。
+- 跑完的坏例再跑一次 `--new` 会按 `is not open (status=promoted)` 退出 2，不会写任何文件。真正幂等的是「状态」——行只有一条、坏例只被标一次；命令本身不做「无事可做，退 0」，因为那会把「已经关掉的环」和「刚跑完」说成同一件事。
 
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 

@@ -131,12 +131,17 @@ function verticalScenarioFor(e: any): Scenario | null {
 // Build the observed-scene fixture for one entry. Badcase-anchored entries replay
 // observed.results count with observed.topHost first; scene-documented entries
 // use their recorded provider topology.
+function badcaseFor(entryId: string): any {
+  return badcases.badcases.find((b: any) => b.promotedTo === entryId);
+}
+
 function scenarioFor(e: any): Scenario | null {
-  const bc = badcases.badcases.find((b: any) => b.promotedTo === e.id);
+  const bc = badcaseFor(e.id);
   if (e.id === "docs-g0007") {
-    // docs-bc0001 observed: 10 results, topHost tencent-cloud. The count is the
-    // record's own number: a fallback here would let the badcase file rot while
-    // this fixture kept replaying a scene nobody observed.
+    // docs-bc0001 observed: 10 results, topHost tencent-cloud.
+    // Design: the count comes from the record, never a default — a `?? 10`
+    // fallback let the badcase file rot while this fixture kept replaying a
+    // scene nobody had observed.
     const n = bc?.observed?.results;
     assert(
       typeof n === "number",
@@ -202,19 +207,18 @@ async function main() {
       assert(isLiveScope(scopes[e.id]), e.id + " answer+mustHit* needs live-capable scope (explicit, not defaulted)");
   }
 
-  // A badcase is a row where what happened differs from what was expected. One
-  // whose observed verdict matches the corpus expectation is decoration: both
-  // sides must be present, or the comparison is between nothing and nothing.
-  for (const e of entries) {
-    const bc = badcases.badcases.find((b: any) => b.promotedTo === e.id);
-    if (!bc) continue;
+  // A badcase is a row where what happened differs from what was expected. Every
+  // record has to say what happened; the ones anchored to a corpus row must also
+  // disagree with that row, or they are decoration rather than evidence.
+  for (const bc of badcases.badcases) {
+    const observed = bc.observed?.verdict;
+    assert(observed === "answer" || observed === "abstain", bc.id + " observed.verdict is answer|abstain (got " + String(observed) + ")");
+    if (observed !== "answer" && observed !== "abstain") continue;
+    const anchored = entries.find((x: any) => x.id === bc.promotedTo);
+    if (!anchored) continue;
     assert(
-      bc.observed?.verdict === "answer" || bc.observed?.verdict === "abstain",
-      bc.id + " observed.verdict is answer|abstain (got " + String(bc.observed?.verdict) + ")"
-    );
-    assert(
-      bc.observed.verdict !== e.expected?.verdict,
-      bc.id + " observed " + bc.observed.verdict + " must differ from " + e.id + "'s expected " + String(e.expected?.verdict)
+      observed !== anchored.expected?.verdict,
+      bc.id + " observed " + observed + " must differ from " + anchored.id + "'s expected " + String(anchored.expected?.verdict)
     );
   }
 

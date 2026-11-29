@@ -169,6 +169,8 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a missing provenance block", onlyRow({ provenance: undefined })],
       ["a provenance type outside the vocabulary", onlyRow({ provenance: { type: "external", ref: "x.json" } })],
       ["a provenance block without ref", onlyRow({ provenance: { type: "internal-dogfood" } })],
+      ["a provenance ref that is only a row fragment", onlyRow({ provenance: { type: "internal-dogfood", ref: "#docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref ending in a bare '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#", harvestedAt: "2026-01-01" } })],
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
