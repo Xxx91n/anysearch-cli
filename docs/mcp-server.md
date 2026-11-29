@@ -317,8 +317,9 @@ Rules behind the table:
   `research_web` reads it off the whole call — any completed round that was cut
   makes the merged pool short, so `partial` is true even when the last round
   came back whole — and it is false when no round completed. `deadlineMs` is a
-  per-round budget, not a cap on the call: a multi-round `research_web` call can
-  wait up to the round count times that long. Zero queried
+  per-round budget (8s by default on MCP), not a cap on the call: a multi-round
+  `research_web` call can wait up to the round count times that long (up to 24s
+  for 3-round `deep`). Zero queried
   providers is not an outage, and a cancelled provider never counts as an
   answered one, so a search with any cancelled arm cannot abstain: when nothing
   came back the verdict is `cancelled` — or `failed` when every queried arm failed — never a
