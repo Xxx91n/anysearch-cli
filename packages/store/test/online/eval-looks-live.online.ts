@@ -76,7 +76,7 @@ const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
 let reportedTimeoutMs: number | null = null;
 let skippedReason: string | null = null;
 // Per-provider tallies: one dead arm must stay visible even when another arm
-// answers the entry ("一家没回来只记这一家").
+// answers the entry.
 const providerTally: Record<string, { queried: number; failed: number; cancelled: number }> = {};
 function tallyProviders(j: LiveSearchJson): void {
   const bump = (name: unknown, kind: "queried" | "failed" | "cancelled"): void => {

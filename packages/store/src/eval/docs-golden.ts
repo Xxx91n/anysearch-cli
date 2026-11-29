@@ -540,15 +540,9 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 // local-only. A dimension with no row and a DOCS_GOLDEN_DEFERRED promise reads
 // deferred; with no row and no promise, unclaimed.
 //
-// Design: `scopes` is required, not defaulted — a caller that forgets it would
-// report every row as local-only, which is the exact lie this report exists to
-// stop.
-//
-// `excluded` is the quarantine ledger's active rows. It defaults to empty
-// because the stub lane never reads that ledger and most callers have no
-// business with it; the report script is the one caller that passes it. A row
-// excluded here leaves the weekly column and, when the per-commit lane does not
-// also run it, lands in localOnly with its reason.
+// `scopes` is required, not defaulted: a caller that forgets it reports every
+// row as local-only. `excluded` is the ledger's active rows, and only the
+// report script passes it.
 export function docsGoldenCoverage(
   entries: readonly DocsGoldenEntry[],
   scopes: Record<string, GoldenScope>,
