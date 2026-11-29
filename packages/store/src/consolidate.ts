@@ -302,9 +302,8 @@ export function splitConsolidateSummary(text: string): ConsolidateSummaryText {
   // quoted page as the conclusion. A regex gives the offset in the original
   // string, which lower-casing the reply first would not (some scripts change
   // length when folded).
-  // Design: findTag stays a `new RegExp` per call — the pattern is pure
-  // literal text, and a per-call regexp is the only way to start a
-  // case-insensitive search at `from` without shared `lastIndex` state.
+  // A per-call regexp: the search starts at `from` and stays
+  // case-insensitive without shared `lastIndex` state to manage.
   const findTag = (name: "quotes" | "conclusion", closing: boolean, from = 0): { start: number; end: number } | null => {
     const re = new RegExp("<" + (closing ? "/" : "") + name + ">", "gi");
     re.lastIndex = from;

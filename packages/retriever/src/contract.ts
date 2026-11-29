@@ -304,7 +304,9 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // count (providerErrorText writes `status=<n>`, and real statuses are three
 // digits). The separator must stay `\s*(?:[:=]\s*)?`: written as
 // `\s*[:=]?\s*`, both `\s*` claim the same run of spaces, and an input with
-// no separator backtracks quadratically.
+// no separator backtracks quadratically. This constant is shared; matchAll
+// copies its lastIndex into the internal clone, so never exec/test it
+// elsewhere — the clone would start mid-string and status codes go missing.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
 // Classifies the String(err) seam form — Error names ride inside the string
@@ -320,9 +322,6 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   const http = (code: string) => t.includes("HTTP " + code);
   // An SDK keeps the status on the error object, so providerErrorText writes it
   // into the text as `status=<n>`; read that form too, not just "HTTP 403".
-  // matchAll copies this constant's lastIndex into its internal clone — do
-  // not exec/test the shared regexp elsewhere, or the clone starts mid-string
-  // and status codes go missing.
   const codes = new Set<string>();
   for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
   const statusOf = (code: string) => http(code) || codes.has(code);
@@ -383,7 +382,7 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// The separator shape must change in lockstep with STATUS_CODE_RE.
+// Do not write the separator back as `\s*[:=]?\s*` — see STATUS_CODE_RE.
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
