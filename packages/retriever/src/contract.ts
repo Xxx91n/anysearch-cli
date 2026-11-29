@@ -302,10 +302,10 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // Design: one static scan collects every `status`/`statusCode` + code in the
 // text, instead of a `new RegExp` per lookup (#717) — only 3-digit HTTP
 // status codes count; providerErrorText writes `status=<n>` and real
-// statuses are always three digits. Do not rewrite `\s*(?:[:=]\s*)?` back
-// into `\s*[:=]?\s*`: with no separator, both `\s*` can claim the same run
-// of spaces, so N spaces backtrack N+1 ways — O(N²) on a hostile body
-// (#706 measured >20 s at 100k spaces; this shape stays linear).
+// statuses are always three digits. The separator must stay
+// `\s*(?:[:=]\s*)?`: written as `\s*[:=]?\s*`, both `\s*` claim the same
+// run of spaces and a hostile body backtracks quadratically (#706: >20 s at
+// 100k spaces).
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
 // Classifies the String(err) seam form — Error names ride inside the string
@@ -321,8 +321,9 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   const http = (code: string) => t.includes("HTTP " + code);
   // An SDK keeps the status on the error object, so providerErrorText writes it
   // into the text as `status=<n>`; read that form too, not just "HTTP 403".
-  // matchAll runs on a clone of the global regexp, so the module-level
-  // STATUS_CODE_RE keeps a clean lastIndex across calls.
+  // matchAll throws on a global regexp whose lastIndex it did not set, and a
+  // clone it makes copies lastIndex — so nothing else may exec/test this
+  // shared constant, or the copy starts mid-string and codes drift.
   const codes = new Set<string>();
   for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
   const statusOf = (code: string) => http(code) || codes.has(code);
@@ -383,8 +384,9 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// Design: same separator shape as STATUS_CODE_RE (#717) — `\s*(?:[:=]\s*)?`,
-// never `\s*[:=]?\s*`, which is quadratic when the separator is missing.
+// Design: the separator shape is the load-bearing part (`\s*(?:[:=]\s*)?`);
+// it must change in lockstep with STATUS_CODE_RE, never back to
+// `\s*[:=]?\s*` (#717).
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 

@@ -283,15 +283,13 @@ export function splitConsolidateSummary(text: string): ConsolidateSummaryText {
   // quoted page as the conclusion. A regex gives the offset in the original
   // string, which lower-casing the reply first would not (some scripts change
   // length when folded).
-  // Design: findTag stays a `new RegExp` per call (#717) — `name` is only
-  // ever "quotes" / "conclusion" (the four call sites below) and `closing`
-  // only adds a "/", so the pattern is pure literal text: no metacharacters,
-  // no quantifiers, a linear scan rather than a ReDoS shape. The dynamic
-  // construction is the only way to carry the `from` offset into a
-  // case-insensitive search; replacing it with shared global regexps would
-  // trade a phantom risk for real `lastIndex` state. Never pass caller- or
-  // model-controlled text as `name` — that would be pattern injection.
-  const findTag = (name: string, closing: boolean, from = 0): { start: number; end: number } | null => {
+  // Design: findTag stays a `new RegExp` per call (#717) — the pattern is
+  // pure literal text (no metacharacters, no quantifiers), so it is a linear
+  // scan, and a per-call regexp is the only way to start a case-insensitive
+  // search at the `from` offset without shared `lastIndex` state. `name` is
+  // a fixed tag, never caller- or model-controlled text — the union type
+  // keeps that compiler-enforced.
+  const findTag = (name: "quotes" | "conclusion", closing: boolean, from = 0): { start: number; end: number } | null => {
     const re = new RegExp("<" + (closing ? "/" : "") + name + ">", "gi");
     re.lastIndex = from;
     const m = re.exec(raw);
