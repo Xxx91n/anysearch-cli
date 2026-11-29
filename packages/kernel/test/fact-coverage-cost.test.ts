@@ -114,9 +114,13 @@ assert(!wholeUsage.missing.includes(MISSING_CONSOLIDATION_COST), "a whole price 
 // The store stamps its own "price unknown" on every call it cannot price. When the
 // report prices every token itself, that label is stale, not a short bill.
 const storeLabel = usage({ calls: 2, missing: [MISSING_CONSOLIDATION_COST] });
-const ownRate = paidUsage(storeLabel, costOf(storeLabel, 0.3, 1.2));
+const ownRateCost = costOf(storeLabel, 0.3, 1.2);
+const ownRate = paidUsage(storeLabel, ownRateCost);
 assert(!ownRate.missing.includes(MISSING_CONSOLIDATION_COST), "operator-rate: the store's own gap label goes");
-assert(costNoteOf({ usd: 0.02, basis: "operator-rate" }, storeLabel.missing).includes("单价"), "operator-rate: the note is the rate, not a short bill");
+assert(
+  costNoteOf(ownRateCost, ownRate.missing).includes("单价"),
+  "operator-rate: the note the report gets is the rate, not a short bill",
+);
 const storePriced = paidUsage(
   usage({ calls: 2, costBasis: "price-estimate", costUsd: 0.02, missing: [MISSING_CONSOLIDATION_COST] }),
   costOf(usage({ calls: 2, costBasis: "price-estimate", costUsd: 0.02, missing: [MISSING_CONSOLIDATION_COST] }), 0.3, 1.2),

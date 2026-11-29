@@ -267,23 +267,27 @@ export function costOf(
   return { usd: null, basis: "unknown" };
 }
 
+/** True when the report priced every token from `--usd-in/--usd-out`, not the store. */
+function pricedFromOperatorRates(basis: CostBasis): boolean {
+  return basis === "operator-rate" || basis === "operator-rate-partial";
+}
+
 /**
  * The store's counters as the report publishes them. The basis comes straight from
- * `costOf`, so `not-called` and `unknown` keep their own names.
- *
- * The store stamps `consolidation cost (price unknown)` whenever *it* could not price
- * a call, and the report then prices every token itself from `--usd-in/--usd-out`.
- * For those two rates the label is stale, so it goes. On a basis the store priced —
- * reported, mixed, estimated — the label survives a price, because it means part of
- * the money is missing; `costNoteOf` says which part.
+ * `costOf`, so `not-called` and `unknown` keep their own names. The store's
+ * `consolidation cost (price unknown)` label is its own admission that it could not
+ * price a call: when the report prices every token itself that label is stale and
+ * goes, and on `mixed` or `price-estimate` it stays because part of the money is
+ * missing. `costNoteOf` then only reads what survives here.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
-  const ownRate = cost.basis === "operator-rate" || cost.basis === "operator-rate-partial";
   return {
     ...usage,
     costUsd: cost.usd,
     costBasis: cost.basis,
-    missing: ownRate ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
+    missing: pricedFromOperatorRates(cost.basis)
+      ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST)
+      : usage.missing,
   };
 }
 
@@ -604,9 +608,8 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
  */
 export function costNoteOf(cost: FactCoverageCost, missing: readonly string[]): string {
   if (cost.usd === null) return COST_NOTES[cost.basis];
-  const ownRate = cost.basis === "operator-rate" || cost.basis === "operator-rate-partial";
-  if (!ownRate && missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
-  if (!ownRate && missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
+  if (missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
+  if (missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
   return COST_NOTES[cost.basis];
 }
 
