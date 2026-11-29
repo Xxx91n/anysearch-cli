@@ -11,7 +11,7 @@
 
 ### Tests
 
-- `packages/store/test/eval-release-layering.test.ts`：七种坏输入各一条用例（缺文件、读不了、坏 JSON、根不是对象、`looks` 不是数组、`schema` 不认识、坏行），外加「好文件照读、未知字段照传」和「`@1` 读回来是 `@2`」；原子写两个失败面各一条——临时文件写不进去时旧文件字节不变，改名失败时临时文件被清掉；最后用源码断言钉住「`writeLooksLedger` 只有 `writeLedgerOrExit` 一个调用点」「账本在评测跑之前读」「写回前重读，同 key 的 look 号变了就报错重跑」。
+- `packages/store/test/eval-release-layering.test.ts`：七种坏输入各一条用例（缺文件、读不了、坏 JSON、根不是对象、`looks` 不是数组、`schema` 不认识、坏行），外加「好文件照读、未知字段照传」和「`@1` 读回来是 `@2`」；原子写两个失败面各一条——临时文件写不进去时旧文件字节不变，改名失败时临时文件被清掉；「写回前重读」的判断抽成 `isLookStale`，直接传账本对象断言真/假；源码断言钉住「`writeLooksLedger` 只有 `writeLedgerOrExit` 一个调用点」「账本在评测跑之前读」。
 
 ## Unreleased — #654: 程序在等的入口打开 8 秒
 

@@ -193,6 +193,13 @@ export function nextLook(ledger: LooksLedger, key: string): number {
   return ledger.looks.filter((l) => l.key === key).length + 1;
 }
 
+// True when another writer added a row for this key while the run was evaluating,
+// so the look number computed before the run is stale. Writing it would overwrite
+// that row and spend the same look number twice.
+export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
+  return nextLook(ledger, key) !== look;
+}
+
 // Append one peek row; compact when the cap is exceeded, preserving the pre-compaction hash.
 export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: string): LooksLedger {
   const rows = [...ledger.looks, entry];

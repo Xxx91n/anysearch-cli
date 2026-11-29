@@ -13,7 +13,7 @@ import { runWithSkipLedgerRecovery } from "./skip-ledger";
 import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
-import { appendLook, emptyLooksLedger, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
+import { appendLook, emptyLooksLedger, isLookStale, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
 import { activeIds, expiredEntries, readQuarantine } from "./quarantine-ledger";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -401,7 +401,7 @@ async function main(): Promise<number> {
     // look number is stale — fail and rerun instead of overwriting that row.
     const current = readLedgerOrExit(looksPath, "[eval]");
     if (!current) return 2;
-    if (nextLook(current, lookKey) !== look) {
+    if (isLookStale(current, lookKey, look)) {
       console.error("[eval] the look ledger gained a row for " + lookKey + " while this run was evaluating — rerun instead of writing a stale look");
       return 2;
     }

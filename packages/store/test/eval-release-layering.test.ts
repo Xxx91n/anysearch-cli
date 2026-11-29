@@ -11,6 +11,7 @@ import {
   latestLook,
   LOOKS_LEDGER_MAX_ROWS,
   LOOKS_LEDGER_SCHEMA,
+  isLookStale,
   nextLook,
   readLooksLedger,
   writeLooksLedger,
@@ -203,12 +204,25 @@ fs.rmSync(tmp, { force: true });
   assert(cliSrc.includes("writeLedgerOrExit(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLedgerOrExit");
   assert(cliSrc.includes("writeLedgerOrExit(looksPath"), "the release append writes through writeLedgerOrExit");
   assert(cliSrc.includes("function readLedgerOrExit(") && cliSrc.includes("function ledgerFailure("), "one helper reports a bad ledger read as a single line");
-  assert(cliSrc.includes("nextLook(current, lookKey) !== look"), "the append refuses to overwrite a row another writer added during the eval");
+  assert(cliSrc.includes("isLookStale(current, lookKey, look)"), "the append refuses to overwrite a row another writer added during the eval");
   assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("const report = await runAll"), "the ledger is read before the eval spends its minutes");
   assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
   const calibrate = cliSrc.slice(cliSrc.indexOf("if (calibrateIdx >= 0)"), cliSrc.indexOf("const report = await runAll"));
   assert(calibrate.includes("readLedgerOrExit(LOOKS_LEDGER_PATH"), "calibrate reads through the same helper");
   assert(calibrate.indexOf("readLedgerOrExit(LOOKS_LEDGER_PATH") < calibrate.indexOf("runAll(GOLDEN_CASES)"), "calibrate fails on a corrupt ledger before spending the 50 runs");
+}
+
+// --- 10. a stale look is refused before it overwrites another writer's row --
+{
+  const base: LooksLedger = {
+    schema: LOOKS_LEDGER_SCHEMA,
+    looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", look: 1, verdict: "pass", exitCode: 0 }],
+  };
+  assert(!isLookStale(base, "k:h", 2), "the next look for an unchanged key is not stale");
+  assert(isLookStale(base, "k:h", 1), "a look number that already has a row is stale");
+  assert(!isLookStale(base, "other:key", 1), "another key's rows do not make this look stale");
+  const moved = appendLook(base, { key: "k:h", at: "2026-01-02T00:00:00.000Z", look: 2, verdict: "pass", exitCode: 0 }, "2026-01-02T00:00:00.000Z");
+  assert(isLookStale(moved, "k:h", 2), "a row another writer added during the run makes the look stale");
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");
