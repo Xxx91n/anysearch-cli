@@ -49,6 +49,17 @@ function readLedgerOrExit(path: string, tag: string): LooksLedger | null {
   }
 }
 
+// false means the failure was already reported; the caller exits 2.
+function writeLedgerOrExit(path: string, ledger: LooksLedger, tag: string): boolean {
+  try {
+    writeLooksLedger(path, ledger);
+    return true;
+  } catch (err) {
+    ledgerFailure(tag, err);
+    return false;
+  }
+}
+
 function toMarkdown(report: EvalReport, baseline: EvalBaseline | null, failures: string[], warnings: string[], gain?: GainConclusion): string {
   const m = report.metrics;
   const verdict = failures.length ? "FAIL" : warnings.length ? "WARN" : "PASS";
@@ -266,12 +277,7 @@ async function main(): Promise<number> {
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.
     const { looks: _droppedRows, compaction: _droppedCompaction, ...preserved } = priorLooks;
-    try {
-      writeLooksLedger(LOOKS_LEDGER_PATH, { ...preserved, ...emptyLooksLedger() });
-    } catch (err) {
-      ledgerFailure("[eval:calibrate]", err);
-      return 2;
-    }
+    if (!writeLedgerOrExit(LOOKS_LEDGER_PATH, { ...preserved, ...emptyLooksLedger() }, "[eval:calibrate]")) return 2;
     console.log(`[eval:calibrate] baseline written: fingerprint=${next.fingerprint} allowance sup<=${next.allowance.supersessionFails} qfp<=${next.allowance.quarantineFp} relationGain sigmaDU=${next.relationGain!.sigmaDU} lockedN=${next.relationGain!.lockedN} (rawN=${next.relationGain!.rawN}, pilot n=${pilotDeltas.length})`);
     return 0;
   }
@@ -390,7 +396,16 @@ async function main(): Promise<number> {
   // set ANS_EVAL_NO_LOOK=1; ordinary runs read the ledger but never append (ANS_EVAL_LOOKS_WRITE unset).
   if (process.env.ANS_EVAL_NO_LOOK !== "1" && process.env.ANS_EVAL_LOOKS_WRITE === "1") {
     const at = new Date().toISOString();
-    looks = appendLook(looks, {
+    // Re-read right before the write: the eval ran for minutes since the first
+    // read, so if another writer added a row for this key meanwhile, this run's
+    // look number is stale — fail and rerun instead of overwriting that row.
+    const current = readLedgerOrExit(looksPath, "[eval]");
+    if (!current) return 2;
+    if (nextLook(current, lookKey) !== look) {
+      console.error("[eval] the look ledger gained a row for " + lookKey + " while this run was evaluating — rerun instead of writing a stale look");
+      return 2;
+    }
+    looks = appendLook(current, {
       key: lookKey,
       at,
       look,
@@ -398,12 +413,7 @@ async function main(): Promise<number> {
       exitCode,
       ...(report.integrity ? { integrity: report.integrity.verdict } : {}),
     }, at);
-    try {
-      writeLooksLedger(looksPath, looks);
-    } catch (err) {
-      ledgerFailure("[eval]", err);
-      return 2;
-    }
+    if (!writeLedgerOrExit(looksPath, looks, "[eval]")) return 2;
   }
   const enriched = {
     ...report,

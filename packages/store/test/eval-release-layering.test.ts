@@ -198,10 +198,12 @@ fs.rmSync(tmp, { force: true });
 {
   const cliSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "cli.ts"), "utf8");
   assert(!cliSrc.includes("writeFileSync(LOOKS_LEDGER_PATH"), "the ledger is never written directly");
-  assert(cliSrc.includes("writeLooksLedger(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLooksLedger");
-  assert(cliSrc.includes("writeLooksLedger(looksPath"), "the release append writes through writeLooksLedger");
-  assert(cliSrc.includes("function readLedgerOrExit(") && cliSrc.includes("function ledgerFailure("), "one helper reports a bad ledger read or write as a single line");
-  assert(/try \{\s*writeLooksLedger\(looksPath, looks\);/.test(cliSrc), "a failed ledger write reports one line, not a stack");
+  assert((cliSrc.match(/writeLooksLedger\(/g) ?? []).length === 1, "only writeLedgerOrExit calls writeLooksLedger");
+  assert(cliSrc.includes("function writeLedgerOrExit("), "a failed ledger write reports one line, not a stack");
+  assert(cliSrc.includes("writeLedgerOrExit(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLedgerOrExit");
+  assert(cliSrc.includes("writeLedgerOrExit(looksPath"), "the release append writes through writeLedgerOrExit");
+  assert(cliSrc.includes("function readLedgerOrExit(") && cliSrc.includes("function ledgerFailure("), "one helper reports a bad ledger read as a single line");
+  assert(cliSrc.includes("nextLook(current, lookKey) !== look"), "the append refuses to overwrite a row another writer added during the eval");
   assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("const report = await runAll"), "the ledger is read before the eval spends its minutes");
   assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
   const calibrate = cliSrc.slice(cliSrc.indexOf("if (calibrateIdx >= 0)"), cliSrc.indexOf("const report = await runAll"));
