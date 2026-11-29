@@ -454,6 +454,19 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
       if (!tags.some((d) => String(d).startsWith("attribution:"))) p.push("answer entry must carry an attribution tag");
     }
   }
+  // 一维一值：覆盖表按「行 × 维度」只算一次，同一个维度出现第二个 tag 时，
+  // 少算一题而没人知道。校验器直接拒，别让读取路径替它兜底。
+  if (tags.length > 0) {
+    const seenDims = new Set<string>();
+    for (const d of tags) {
+      const text = String(d);
+      const sep = text.indexOf(":");
+      if (sep === -1) continue;
+      const dim = text.slice(0, sep);
+      if (seenDims.has(dim)) p.push("duplicate dimension tag (one value per dimension): " + text);
+      seenDims.add(dim);
+    }
+  }
   if (e.stability_class !== undefined && !DOCS_GOLDEN_STABILITY_CLASSES.includes(e.stability_class as DocsGoldenStabilityClass)) p.push("stability_class outside controlled|frozen-spec|external");
   if (e.failure_class !== undefined && (typeof e.failure_class !== "string" || e.failure_class.length === 0)) p.push("failure_class must be a non-empty string");
   if (e.watch !== undefined && e.watch !== true) p.push("watch must be true when present");

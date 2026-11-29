@@ -211,6 +211,17 @@ assert(
   !isLiveScope("sometimes") && !isStubScope("sometimes"),
   "a value outside the scope vocabulary is claimed by neither predicate"
 );
+// 一维一值：同维度两个 tag 会让覆盖表少算一题（表按「行 × 维度」只算一次），
+// 所以校验器直接拒，不靠读表那头去重。
+{
+  const base = golden.entries[0];
+  const firstDim = String(base.dimensions?.[0] ?? "intent:factoid").split(":")[0] ?? "";
+  const dupRow = { ...base, dimensions: [...(base.dimensions ?? []), firstDim + ":factoid"] };
+  assert(
+    validateDocsGoldenEntry(dupRow).some((msg) => msg.includes("duplicate dimension tag")),
+    "a row with two values in one dimension is refused, not silently counted once",
+  );
+}
 
 // --- 1d. the closed vocabularies reject a value outside them ----------------
 // The governance comment on DOCS_GOLDEN_STABILITY_CLASSES points here: without
