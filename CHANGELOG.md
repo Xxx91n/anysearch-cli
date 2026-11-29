@@ -9,7 +9,7 @@
 - **look 编号按最大值加一**（`nextLook`）：同一个 key 里找最大的 `look` 再 +1，没有行就是 1。以前看的是最新一行，压缩之后号会倒回去跟历史撞上；现在按最大值走，压缩过也不回退。`isLookStale` 用同一个底数，两处不会互相卡死。
 - **写完读回核对**（`verifyAppendedLook`）：写完把文件读回来，找这个 key 的最后一行，跟刚追加的那行逐字段比；少字段、多字段、值变了都算不一致，抛错并把文件留在原地，这次跑退 2。
 - **`--pre-tag` 两条路都打整行 JSON**（`scripts/release-gate.mjs`）：成功和失败都把整行打成一行 JSON，并写清是 `eval-looks.json`。判定条件（`exitCode === 0` + `integrity === "pass"`）没动。GH006 挡住机器人提交账本时，人照着日志那行开 PR 手工补。
-- **历史第 1 行没动**：`verdict: "warn"` / `exitCode: 0` / `integrity: "failed"` 那行是真的——那次 peek 花掉了 look，进程死在写行之前，人手工补的。读法就是「门觉得能发，但那次证据不可信」。字节原样保留，解释写在 `looks-ledger.ts` 顶部。
+- **历史第 1 行没动**：`verdict: "warn"` / `exitCode: 0` / `integrity: "failed"` 那行是真的——那次 peek 花掉了 look，进程死在写行之前，人手工补的。读法就是「门觉得能发，但那次证据不可信」。字节原样保留，解释写在 `looks-ledger.ts` 的模块头注释里。
 
 ### Tests
 

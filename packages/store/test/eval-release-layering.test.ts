@@ -341,10 +341,17 @@ fs.rmSync(tmp, { force: true });
   // A field changed on disk after the write is caught and named.
   const onDisk = JSON.parse(fs.readFileSync(file, "utf8"));
   onDisk.looks[0].verdict = "warn";
-  onDisk.looks[0].look = 9;
   fs.writeFileSync(file, JSON.stringify(onDisk), "utf8");
-  const drift = threw(() => verifyAppendedLook(file, "k:h", entry));
-  assert(drift.includes("verdict") && drift.includes("look"), "the read-back check names the fields that differ");
+  assert(threw(() => verifyAppendedLook(file, "k:h", entry)).includes("verdict"), "the read-back check names the field that differs");
+
+  // A row renumbered under our feet is not mistaken for ours.
+  const renumbered = JSON.parse(fs.readFileSync(file, "utf8"));
+  renumbered.looks[0].verdict = "pass";
+  renumbered.looks[0].look = 9;
+  fs.writeFileSync(file, JSON.stringify(renumbered), "utf8");
+  const missing = threw(() => verifyAppendedLook(file, "k:h", entry));
+  assert(missing.includes("look 1") && missing.includes("not in"), "the read-back check looks the row up by its look number");
+  fs.writeFileSync(file, JSON.stringify(onDisk), "utf8");
 
   // A field the row was written with but the file no longer has is caught too.
   const trimmed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -362,18 +369,18 @@ fs.rmSync(tmp, { force: true });
 {
   const ledgerSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "looks-ledger.ts"), "utf8");
   const cliSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "cli.ts"), "utf8");
-  assert(!ledgerSrc.includes("GITHUB_"), "the ledger module never reads GitHub's environment");
+  assert(!/process\.env\.GITHUB_/.test(ledgerSrc), "the ledger module never reads GitHub's environment");
   assert(cliSrc.includes("function githubRunRef("), "the CLI assembles the GitHub run trace");
   assert(cliSrc.includes("GITHUB_SHA") && cliSrc.includes("GITHUB_RUN_ID"), "the CLI reads the commit and the run id");
   assert(/actions\/runs\//.test(cliSrc), "the CLI builds the run URL from server, repo and run id");
-  assert(cliSrc.includes("lookRowError(row)") || cliSrc.includes("lookRowError("), "the CLI refuses a row that does not pair before writing it");
+  assert(cliSrc.includes("lookRowError("), "the CLI refuses a row that does not pair before writing it");
   assert(cliSrc.includes("verifyAppendedLook("), "the CLI reads the row back after writing it");
-  assert(cliSrc.includes("gainConclusion?.kMax ?? OF_K_MAX"), "the row records the k_max in force");
+  assert(cliSrc.includes("kMax: g.gainConclusion?.kMax ?? OF_K_MAX"), "the row records the k_max in force");
 
   const script = fs.readFileSync(path.join(root, "scripts", "release-gate.mjs"), "utf8");
   assert(/JSON\.stringify\(row\)/.test(script), "release-gate prints the whole row as JSON");
   assert(script.includes("LEDGER_LABEL"), "release-gate names the ledger file it prints");
-  assert(script.includes("logRow(row, process.stderr)"), "the failure paths print the row too");
+  assert(script.includes("function failWithRow("), "every refusal path goes through one helper");
   assert(script.includes("logRow(row);"), "the success path prints the row");
 }
 

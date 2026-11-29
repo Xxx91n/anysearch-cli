@@ -43,10 +43,10 @@ export interface LooksLedgerEntry {
   key: string; // datasetFingerprint + ":" + holdoutFingerprint
   at: string; // ISO timestamp of the peek
   look: number; // the OF look number this row spent
-  verdict: string; // gate verdict at that look (pass | warn | fail | fingerprint_mismatch)
+  verdict: string; // gate verdict at that look; which one pairs with which exitCode is in LOOK_PAIRINGS
   exitCode: number; // gate exit code (0 pass/warn, 1 publish-red, 2 unverifiable, 12 mismatch)
   integrity?: string; // run-level integrity verdict (pass | failed); every new row must carry one
-  commit?: string; // GITHUB_SHA — the commit this peek ran on, not the commit that lands the row
+  commit?: string; // the CI commit this peek ran on, not the commit that lands the row
   runUrl?: string; // the Actions run that produced the verdict
   kMax?: number; // the OF k_max in force when the look was spent
 }
@@ -54,7 +54,8 @@ export interface LooksLedgerEntry {
 // Which verdict may sit beside which exit code. A row that does not pair would
 // record a state the gate cannot produce, so the writer refuses it outright:
 // exit 0 is pass or warn, 1 and 2 are fail, 12 is fail or fingerprint_mismatch.
-export const LOOK_PAIRINGS: Readonly<Record<number, readonly string[]>> = {
+// This table is the one copy of the rule; the row comments point here.
+const LOOK_PAIRINGS: Readonly<Record<number, readonly string[]>> = {
   0: ["pass", "warn"],
   1: ["fail"],
   2: ["fail"],
@@ -62,7 +63,7 @@ export const LOOK_PAIRINGS: Readonly<Record<number, readonly string[]>> = {
 };
 
 // null when the pair is one the gate can actually return, else the reason it is not.
-export function pairingError(exitCode: number, verdict: string): string | null {
+function pairingError(exitCode: number, verdict: string): string | null {
   const allowed = LOOK_PAIRINGS[exitCode];
   if (!allowed) {
     return "eval-looks: exit code " + exitCode + " has no pairing (expected 0, 1, 2 or 12)";
@@ -330,13 +331,15 @@ function rowDrift(expected: LooksLedgerEntry, actual: LooksLedgerEntry): string[
 // Read the file back and compare the row just appended, field by field. A
 // write that reports success but lands something else (a truncated document, a
 // concurrent writer, a wrong serializer) would otherwise sit in the ledger as
-// evidence nobody checks. Throwing leaves the file exactly as written, for a
-// human to look at.
+// evidence nobody checks. The row is found by this key and this look number, so
+// a row another writer slipped in between the write and the read is never
+// mistaken for ours. Throwing leaves the file exactly as written, for a human to
+// look at.
 export function verifyAppendedLook(file: string, key: string, entry: LooksLedgerEntry): void {
   const readBack = readLooksLedger(file, { quiet: true });
-  const row = latestLook(readBack, key);
+  const row = readBack.looks.filter((l) => l.key === key && l.look === entry.look).pop();
   if (!row) {
-    throw new Error("eval-looks: the row for " + key + " is not in " + file + " after the write"
+    throw new Error("eval-looks: the row for " + key + " at look " + entry.look + " is not in " + file + " after the write"
       + "; the file is left as it is for a human to inspect");
   }
   const drift = rowDrift(entry, row);

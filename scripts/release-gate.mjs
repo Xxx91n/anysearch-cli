@@ -37,6 +37,13 @@ function logRow(row, stream = process.stdout) {
   stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
 }
 
+// Print the row a failing check found, then fail. Every refusal goes through
+// here so no path can forget the row a person may have to add by hand.
+function failWithRow(msg, row) {
+  logRow(row, process.stderr);
+  fail(msg);
+}
+
 function fingerprintPair() {
   const b = readJson(BASELINE);
   return b.fingerprint + ":" + b.holdoutFingerprint;
@@ -72,19 +79,16 @@ function preTag() {
   const key = fingerprintPair();
   const row = latestRow(key);
   if (code !== 0) {
-    logRow(row, process.stderr);
-    fail("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""));
+    failWithRow("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), row);
   }
   if (!row) fail("decision-grade eval exited 0 but no ledger row was appended for " + key);
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); only publish-red (exit 1) / unverifiable (2) / mismatch (12) block a tag.
   if (row.exitCode !== 0) {
-    logRow(row, process.stderr);
-    fail("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode);
+    failWithRow("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode, row);
   }
   if (row.integrity !== "pass") {
-    logRow(row, process.stderr);
-    fail("pre-tag integrity verdict is not pass: " + row.integrity);
+    failWithRow("pre-tag integrity verdict is not pass: " + row.integrity, row);
   }
   ok("pre-tag verdict " + String(row.verdict).toUpperCase() + " (exit 0, integrity pass, look " + row.look + " at " + row.at + "); commit eval-looks.json, then push the tag");
   logRow(row);
