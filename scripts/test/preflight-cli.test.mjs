@@ -561,14 +561,34 @@ test("a run missing only the TOML parser names that one", async () => {
   });
 });
 
+// A parser that resolves but throws when loaded is broken, not missing: the gate
+// must say so and name the parser instead of sending the operator to pnpm install.
+test("a parser that resolves but does not load says so", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    write(join(root, "node_modules", ".pnpm", "yaml@0.0.0", "node_modules", "yaml", "index.js"), 'throw new Error("boom");\n');
+    const result = runCliIn(root, bin, ["--full"], { selfTest: true });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /YAML parser is installed but does not load — boom/);
+    assert.equal(result.stderr.includes("run `pnpm install --ignore-scripts` first"), false, result.stderr);
+    assert.equal(result.stdout.includes("pnpm ran"), false);
+  });
+});
+
 // The version gate decides whether a full run is blocked or proceeds, and its
-// real branch only fires on an old node. Pin the threshold here: 22.18 is the
-// first version that strips types, so 22.17 blocks and 22.18 does not.
-test("the node version gate blocks below 22.18", () => {
-  assert.equal(nodeTooOldToStripTypes("22.17.0"), true);
+// real branch only fires on an old node. Pin the threshold here: type stripping
+// is on by default from 22.18 on the 22 line and 23.6 on the 23 line, so 22.17
+// and 23.0-23.5 block while 22.18 and 23.6 do not.
+test("the node version gate blocks versions without default type stripping", () => {
   assert.equal(nodeTooOldToStripTypes("21.9.0"), true);
+  assert.equal(nodeTooOldToStripTypes("22.17.0"), true);
   assert.equal(nodeTooOldToStripTypes("22.18.0"), false);
-  assert.equal(nodeTooOldToStripTypes("23.0.0"), false);
+  assert.equal(nodeTooOldToStripTypes("23.0.0"), true);
+  assert.equal(nodeTooOldToStripTypes("23.5.9"), true);
+  assert.equal(nodeTooOldToStripTypes("23.6.0"), false);
+  assert.equal(nodeTooOldToStripTypes("24.0.0"), false);
+  // A bare major parses to a minor of 0, so it is judged by the 22.0 rule
+  // rather than slipping through as NaN.
+  assert.equal(nodeTooOldToStripTypes("22"), true);
 });
 
 test("an incremental push does not pay for the gate's own tests", async () => {

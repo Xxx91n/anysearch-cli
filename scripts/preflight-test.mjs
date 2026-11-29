@@ -256,12 +256,13 @@ if (selfTest) {
       // Design: no parser means no answer, so this is exit 2, not 1.
       process.exit(2);
     }
-    // The backfill group's writing cases import a .ts validator, which node can
-    // only strip types for from 22.18 on; older nodes would skip them and the
-    // gate would report green over the part that matters most.
+    // The backfill group's writing cases import a .ts validator, which node only
+    // strips types for by default from 22.18 on the 22 line and 23.6 on the 23
+    // line; versions without it would skip those cases and the gate would report
+    // green over the part that matters most.
     if (nodeTooOldToStripTypes(process.versions.node)) {
       removeTestHome(testHome);
-      writeStderr("[preflight] blocked: node " + process.versions.node + " cannot import the .ts validator the backfill checks need — run node >= 22.18; those cases would skip and the gate would still report green");
+      writeStderr("[preflight] blocked: node " + process.versions.node + " cannot import the .ts validator the backfill checks need — run node >= 22.19 (>= 23.6 on the 23 line); those cases would skip and the gate would still report green");
       process.exit(2);
     }
   }

@@ -276,7 +276,15 @@ function main() {
     process.stderr.write("check-workflows: no .github/workflows/*.yml|*.yaml found - refusing to pass vacuously\n");
     process.exit(1);
   }
-  const YAML = resolveYaml();
+  let YAML;
+  try {
+    YAML = resolveYaml();
+  } catch (err) {
+    // A parser that resolves but does not load is broken, not missing: name it
+    // instead of letting ship-gate report a stack trace as "gate failed".
+    process.stderr.write("check-workflows: yaml resolves but does not load: " + String(err?.message ?? err) + "\n");
+    process.exit(1);
+  }
   const actions = discoverAllLocalActions(ROOT, YAML);
   const targets = [
     ...files.map((f) => ({ label: f, full: path.join(WF_DIR, f), requiredKeys: ["name", "on", "jobs"] })),
