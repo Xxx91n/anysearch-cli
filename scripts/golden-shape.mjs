@@ -102,11 +102,13 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
-        // Same rule as validateDocsGoldenEntry: a "#fragment" needs a file
-        // before it and a row after it.
+        // Same rule as validateDocsGoldenEntry: a "#fragment" needs exactly one
+        // separator, a file before it and a row after it.
         if (typeof prov.ref === "string") {
           const cut = prov.ref.indexOf("#");
-          if (cut === 0 || cut === prov.ref.length - 1) problems.push("entry " + e.id + " provenance.ref '#' needs a file before it and a row after it");
+          if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+            problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
+          }
         }
         // The reviewer and audit trails are only owed by the two types that
         // claim a human or a model wrote the row; the rest owe the date.

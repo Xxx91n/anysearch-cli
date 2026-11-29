@@ -472,12 +472,15 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
   } else {
     if (!DOCS_GOLDEN_PROVENANCE_TYPES.includes(prov.type as "internal-dogfood")) p.push("provenance.type must be internal-dogfood|external-community|constructed|llm-assisted");
     if (typeof prov.ref !== "string" || prov.ref.length < 4) p.push("provenance.ref required");
-    // A "#fragment" names a row inside the file (see the ref Design note); an
-    // empty side of it is not a path anyone can resolve, and a bare "#row"
-    // would otherwise pass the on-disk check by resolving to the repo root.
+    // A "#fragment" names a row inside the file (see the ref Design note); it
+    // needs a file before it and a row after it, and only one "#" — a second
+    // one keeps the ref from ever matching the row the backfill wrote, which is
+    // what the open-badcase guard keys on.
     if (typeof prov.ref === "string") {
       const cut = prov.ref.indexOf("#");
-      if (cut === 0 || cut === prov.ref.length - 1) p.push("provenance.ref '#' needs a file before it and a row after it: " + prov.ref);
+      if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+        p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
+      }
     }
     if (prov.type === "external-community" && !DOCS_GOLDEN_URL_RE.test(prov.ref ?? "")) p.push("external-community ref must be a URL");
     if (prov.refStatus !== undefined && !DOCS_GOLDEN_REF_STATUSES.includes(prov.refStatus)) p.push("provenance.refStatus outside the controlled vocabulary: " + String(prov.refStatus));

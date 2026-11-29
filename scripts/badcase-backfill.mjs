@@ -116,10 +116,8 @@ let allowlist;
 const shapeProblems = goldenShapeProblems(golden);
 if (shapeProblems.length > 0) fail(GOLDEN_FILE + " " + shapeProblems.join("; "));
 
-// attach marks a badcase promoted against an existing golden row: --into names
-// the row, and a rerun of --new reaches it through the provenance.ref the first
-// run stamped. Both walk the same checks, so a rerun cannot attach a row the
-// first run would have refused.
+// attach marks a badcase promoted against an existing golden row. --into names
+// the row; the ref-matched rerun passes the row it found. Same checks either way.
 function attach(targetId, why) {
   const target = golden.entries.find((e) => e.id === targetId);
   if (!target) fail("golden target not found: " + targetId);
@@ -218,8 +216,7 @@ if (into) {
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
     provenance: { type: "internal-dogfood", ref: backfillRef, harvestedAt },
     // store's eval-docs-golden test reads provenance.ref to tell a backfilled
-    // row from a hand-written one (and to catch an open badcase that a crashed
-    // run already backfilled); changing the ref shape means changing that check.
+    // row from a hand-written one; changing the ref shape changes that check.
     notes: "backfilled from badcase " + id + "; observed " + bc.observed.results + " results via '" + bc.evidence.command + "'",
   };
   const expected = entry.expected;

@@ -639,6 +639,30 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   );
 });
 
+test("--new refuses a ref-matched row that was retired", (t) => {
+  // The row this badcase was backfilled into got tombstoned afterwards; reviving
+  // it would silently re-open a retired cell, so the rerun stops and says so.
+  expectFail(
+    t,
+    (dir) => {
+      editJson(join(dir, GOLDEN_FILE), (g) => {
+        g.entries[0].provenance.ref = "eval-badcases.json#docs-bc0001";
+        g.entries[0].tombstone = tombstone();
+        // A tombstoned row keeps only verdict|minResults; the lane-only anchors
+        // go away with the scope.
+        g.entries[0].expected = { verdict: "answer" };
+        delete g.scopes["docs-g0001"];
+        // The corpus keeps one live row: an all-tombstone file is a different
+        // refusal (empty scopes), which would hide this one.
+        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+        g.scopes["docs-g0002"] = "live";
+      });
+    },
+    /is a tombstone — record a new badcase/,
+    ["--id", "docs-bc0001", "--new"],
+  );
+});
+
 test("--new run twice keeps one row and refuses the finished badcase", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   const first = run(dir, ["--id", "docs-bc0001", "--new"]);
@@ -654,7 +678,9 @@ test("--new run twice keeps one row and refuses the finished badcase", { skip: v
   expectLedgersUnchanged(dir, afterFirst, "on the refused rerun");
 });
 
-test("--new attaches when a half-finished run already wrote the row", { skip: validatorSkip }, (t) => {
+// No validatorSkip here: the attach path never loads the store validator, so
+// this case runs on every node, not just the ones that can strip types.
+test("--new attaches when a half-finished run already wrote the row", (t) => {
   // The crash window: the golden side landed (ref stamped, notes written), the
   // badcase is still open. The rerun must finish the job, not fail on "question
   // already exists" — and must not stamp the observation a second time.
