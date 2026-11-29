@@ -15,7 +15,38 @@
 ### Tests
 
 - `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；deferred 的 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉两条：`cold` 域那条的标签要算进报告；`status` 随行数翻面（空语料全 deferred、补一行翻 covered、`entryTrigger` 只跟着承诺走）。
-- `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；新增断言 `--new` 跑完不生成 coverage 文件、输出里没有 "coverage recounted"。REJECTS 表支持 `skip`：只有 store 校验器才报得出来的用例（answer 的两个标签）在老 node 上标 skip，不再整片变红。
+- `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；新增断言 `--new` 跑完不生成 coverage 文件；回灌成功后直接从写下的语料现算一遍，intent 计数 1→2、`classes.howto` 是 2。REJECTS 表支持 `skip`：只有 store 校验器才报得出来的用例（answer 的两个标签）在老 node 上标 skip，不再整片变红。
+
+## Unreleased — #661: 两条过期语料改期望：g0003 缩负向钉子、g0010 删 URL 钉子
+
+一句话说清：**2026-11-26 整跑里红的两条语料不是产品坏了，是期望写死了错的东西——pnpm 那条的负向钉子把官方发布博客里正面回答的正文一起挡了，MCP 那条逐字节钉的页面只说「你看的是旧版本」，压根不回答「是否已弃用」。两条都改期望，题留着，变更记在各自的 `migration` 里。**
+
+### Changed
+
+- **`docs-g0003` 负向钉子缩到 `/blog/tags/`**（`eval-golden.json`）：官方发布博客正文正面回答了这道题（`allowBuilds` 取代旧设置），禁整个 `/blog/` 等于把正确答案筛掉；标签页是导航，永远不是答案。钉子带尾斜杠，只挡 `/blog/tags/<tag>` 详情页；索引页 `/blog/tags` 的 pathname 没有尾斜杠，不在范围内——要不要收成整族，等一次真联网跑出「索引页会不会进结果」再定。`mustHitPaths` 的 `/settings`、`dimensions`、`provenance` 都不动。
+- **`docs-g0010` 删掉字节精确 `mustHitUrls`**：原来钉 `specification/2024-11-05/basic/transports`，那页还在，但只写「你看的是旧版本」，钉它等于测「网页还在不在」。`/deprecated`（`tolerate: dated`）和 `mustNotHitPaths: /quickstart` 保留，题不删——它和 `docs-g0005` 是同一事实的中英对照。`stability_class` 从 `frozen-spec` 改成 `external`：冻住的快照退休以后，钉的是一个会带日期版本漂的页族，ship-gate 只在条目还带 `mustHitUrls` 时才看这个字段，别处不会替它把关。
+- **负向钉子的规矩写成注释**（`packages/store/src/eval/docs-golden.ts`，`mustNotHitPaths` 的 schema 注释旁）：每题单独写；绑意图不绑页面类型；范围写到最小；下笔前先问「这条规则会误伤哪个正确答案」，官方文档和官方发布说明算合法答案。
+- **`docs/limitations.md`**：字节精确 URL 的 live 条目从 3 条改成 2 条（`docs-g0001`、`docs-g0005`），退休的那条写明原因。
+
+### Tests
+
+- 这次只改数据和注释，schema 没动，所以没有新增测试：语料形状由 `scripts/golden-shape.mjs`（ship-gate 1n 段和回灌脚本共用）和 store 的 `validateDocsGoldenSet` 把关，ship-gate 1n 段照旧要求 live 里至少 2 条字节精确 URL 且只许 `controlled|frozen-spec`，这批剩 2 条。
+- 真联网重跑这两条（每周 live 任务）应为：`/settings` 在结果里、博客正文不再触发红；`/deprecated` 在结果里、`/quickstart` 不出现。
+
+## Unreleased — #660: 账本不丢数据：坏读报错 + 原子写
+
+一句话说清：**以前 `eval-looks.json` 读到坏文件就当空账本，下一次发版追加一行，10 行历史就跟着没了。现在读坏一律报错——文件不在、读不了、JSON 坏、根不是对象、`looks` 不是数组、`schema` 不认识、某行不是对象或 `key`/`at` 不是字符串，全都当场红；写改成同目录临时文件加改名覆盖，哪一步失败，原文件一个字节都不动。**
+
+### Changed
+
+- **读坏就报错**（`packages/store/src/eval/looks-ledger.ts` 的 `readLooksLedger`）：上面那些坏输入全部抛错，不再返回空账本；文件不在也算坏——账本是提交进仓库的，干净 checkout 一定有一份。`@1` 老格式照旧认，读回来升级成 `@2`；字段在但类型不对（`look` 不是数字、`verdict` 不是字符串、`exitCode` 不是数字）也抛错，只有 @1 老行缺字段才补默认值。不认识的根字段和行字段照旧原样带过去（`schema_version:1` 就是靠这个活下来的）。报错都带文件名，CI 里一眼看出是哪个文件坏了。
+- **写改成原子写**（同文件的 `writeLooksLedger`）：先把整份文档写到同目录的 `<file>.<pid>.tmp`，再改名盖过去；临时文件写失败或改名失败，都尽力删掉临时文件、把错抛出去，旧文件保持原样。不加 `.bak`、不 fsync、不重试——git 就是备份，提交就是落盘点。发版 peek 和人工 `--calibrate` 都走这一个写函数。临时文件模式 `eval-looks.json.*.tmp` 也进了 `.gitignore`：进程被强杀时留下的残留不会弄脏 ship-gate 的干净树检查。
+- **`--calibrate` 不再静默重置**（`packages/store/src/eval/cli.ts`）：进分支先读账本，读坏就打印原因、退出 2，不白跑 50 轮，也不会先把 baseline 写了再说；只有读得动的账本才允许被重置。
+- **坏账本不再白跑**（同文件的 `readLedgerOrExit` / `writeLedgerOrExit` / `ledgerFailure`）：普通和发版路径也在 `runAll` 之前读账本，读坏就一行原因、退 2，不再等整轮评测跑完才报；写账本失败同样一行原因退 2，不再吐 `internal error` 加堆栈。写回之前会再读一次：这轮评测跑的几分钟里同一个 fingerprint 的最新 look 号变了，就带着这次的 verdict 和退出码报错重跑，不拿旧快照盖掉别人写的行；这一遍读不重复打 golden 块那条提示。算下一轮 look 号和判断「账本动了没」现在用同一个口径——最新一行的 look 号，`@1` 老行没带正数 look 号就按行数算——所以行被压缩挤掉、或者老账本头一次写，都不会被误判成 stale 卡死。
+
+### Tests
+
+- `packages/store/test/eval-release-layering.test.ts`：七种坏输入各一条用例（缺文件、读不了、坏 JSON、根不是对象、`looks` 不是数组、`schema` 不认识、坏行），外加「好文件照读、未知字段照传」和「`@1` 读回来是 `@2`」；原子写两个失败面各一条——临时文件写不进去时旧文件字节不变，改名失败时临时文件被清掉；「写回前重读」的判断抽成 `isLookStale`，直接传账本对象断言真/假；源码断言钉住「`writeLooksLedger` 只有 `writeLedgerOrExit` 一个调用点」「账本在评测跑之前读」；两条回归钉住「压缩挤掉行以后下一轮 look 号还接得上」「`@1` 老行没有号不算已经花掉」。
 
 ## Unreleased — #654: 程序在等的入口打开 8 秒
 
