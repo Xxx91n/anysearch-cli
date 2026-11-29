@@ -363,6 +363,46 @@ async function main() {
       assert(res?.structuredContent === undefined, "search_web all providers failed: no structuredContent");
     }
 
+    // ---- 4b. search_web: an absent arm list fails the call and names the field ----
+    {
+      const h = captureHandlers(makeEngine(async () => {
+        const env = partialEnvelope();
+        delete (env.metadata as any).providersFailed;
+        return env;
+      }));
+      const res = await h.search_web({ query: "x" });
+      assert(res?.isError === true, "search_web missing arm list: isError true");
+      const text = String(res?.content?.[0]?.text);
+      assert(
+        text.includes("retriever envelope metadata missing providersFailed"),
+        "search_web missing arm list: names the absent field",
+      );
+      assert(text.includes("(search_web)"), "search_web missing arm list: names the caller");
+      assert(res?.structuredContent === undefined, "search_web missing arm list: no structuredContent");
+    }
+
+    // ---- 4c. search_web: a list present but unusable is malformed, not absent ----
+    {
+      const h = captureHandlers(makeEngine(async () => {
+        const env = partialEnvelope();
+        (env.metadata as any).providersFailed = [1];
+        return env;
+      }));
+      const res = await h.search_web({ query: "x" });
+      assert(res?.isError === true, "search_web malformed arm list: isError true");
+      const text = String(res?.content?.[0]?.text);
+      assert(
+        text.includes("retriever envelope metadata malformed: providersFailed"),
+        "search_web malformed arm list: names the field",
+      );
+      assert(
+        text.includes("must be a string[] of provider ids"),
+        "search_web malformed arm list: states the shape it wants",
+      );
+      assert(text.includes("(search_web)"), "search_web malformed arm list: names the caller");
+      assert(res?.structuredContent === undefined, "search_web malformed arm list: no structuredContent");
+    }
+
     // ---- 5. research_web: all-arm outage across rounds is an error ----
     {
       const h = captureHandlers(makeEngine(async () => allFailedEnvelope(["exa", "tavily"])));

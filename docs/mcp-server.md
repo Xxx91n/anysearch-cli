@@ -116,8 +116,13 @@ and `providersCancelled` is what sets `partial`. `research_web` reads the lists
 once per round: a round whose lists cannot be read is not read as "no arm" and
 does not throw the call away — its own results are merged, the call stops there,
 and both halves carry `armStateUnknown: { round, message }` beside the earlier
-rounds' results. When nothing was merged at all, the call fails closed and the
-error text names the round. The credential record (`credentialSources`) is
+rounds' results. A call in that state leaves `partial` out of both halves
+instead of writing `false`, because `false` would read as a complete pool and
+the unreadable round is exactly the one that could not say. Only the last round
+whose arm lists were readable supplies `sufficiency`, `abstain`, `attribution`,
+`outcome`, `providersQueried`, `providersCancelled` and `providerElapsedMs`, so
+every one of them describes the same round. When nothing was merged at all, the
+call fails closed and the error text names the round. The credential record (`credentialSources`) is
 deliberately written into both halves, because hosts split on
 which half reaches the model — a fact placed in only one of them is invisible to
 the other (see "Credential sources travel with every successful result — in both
@@ -304,9 +309,11 @@ Rules behind the table:
   both search tools report it: the content JSON and `structuredContent` carry
   `providersCancelled` beside `providersQueried`, so an arm that was asked and
   then cut off cannot be read as an arm that never ran. The same two halves
-  carry `partial` and `deadlineMs` (the budget each fanout runs with), always
-  present, so a host can tell a shortened pool from a complete one without
-  matching on text. `search_web` reads `partial` off its one fanout;
+  carry `partial` and `deadlineMs` (the budget each fanout runs with), so a host
+  can tell a shortened pool from a complete one without matching on text. One
+  case leaves `partial` out on purpose: a `research_web` call whose
+  `armStateUnknown` is set (see above) — `false` there would claim a pool nobody
+  read. `search_web` reads `partial` off its one fanout;
   `research_web` reads it off the whole call — any completed round that was cut
   makes the merged pool short, so `partial` is true even when the last round
   came back whole — and it is false when no round completed. `deadlineMs` is a
