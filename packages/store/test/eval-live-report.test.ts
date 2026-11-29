@@ -212,6 +212,9 @@ const ledgerCases: Array<[string, unknown, string | null]> = [
   ["a truncated ledger", '{"schema": "anysearch/eval-quarantine@1", "entries": [', "不是完整 JSON"],
   ["a schema bump", { schema: "anysearch/eval-quarantine@2", entries: [] }, "schema 对不上"],
   ["entries that are not an array", { schema: "anysearch/eval-quarantine@1", entries: {} }, "entries 不是数组"],
+  // readQuarantine filters an entry without a string id; if this reader stayed
+  // quiet, the report would count that row as running every week.
+  ["an entry without an id", { schema: "anysearch/eval-quarantine@1", entries: [{ reason: "flaky" }] }, "1 条条目读不出来"],
 ];
 for (const [label, body, expected] of ledgerCases) {
   const file = writeFile("ledger-" + label.replace(/\W+/g, "-") + ".json", body);

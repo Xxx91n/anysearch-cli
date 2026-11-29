@@ -1,6 +1,7 @@
-// The weekly live run as Markdown, and the readers for the two artifacts.
-// scripts/eval-live-report.ts resolves the corpus, the ledger and the paths;
-// everything here is pure given those inputs.
+// The weekly live run as Markdown, plus the readers for the two artifacts.
+// renderLiveReport is pure; readDocsSummary / readVerticalDelta do the file I/O
+// and shape checks themselves. scripts/eval-live-report.ts resolves the corpus,
+// the ledger and the paths and hands those in.
 //
 // Coverage comes from eval-golden.json's labels plus the quarantine ledger; run
 // results come from the artifacts. Neither borrows from the other, so a red
@@ -74,8 +75,8 @@ export interface LiveRunReportInput {
   // dying on stderr where the step summary never shows it.
   docsProblem?: string | null;
   verticalProblem?: string | null;
-  // Same for a ledger that exists but does not parse: the fourth column would
-  // then count rows the ledger is holding, so the number has to carry the doubt.
+  // Same for a ledger that exists but does not parse: the fourth column then
+  // counts rows the ledger is holding, so the report has to say so.
   quarantineProblem?: string | null;
 }
 
