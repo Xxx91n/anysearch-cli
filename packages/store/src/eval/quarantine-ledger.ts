@@ -68,7 +68,7 @@ export function emptyQuarantine(): QuarantineLedger {
   return { schema: QUARANTINE_SCHEMA, entries: [] };
 }
 
-export interface QuarantineParse {
+interface QuarantineParse {
   // The rows a reader can use.
   ledger: QuarantineLedger;
   // What was dropped and why; empty for a clean file.
@@ -78,7 +78,7 @@ export interface QuarantineParse {
 // One parser, two readers: readQuarantine takes the ledger and ignores the
 // problems, quarantineLedgerProblem reports them and ignores the ledger. A
 // second hand-written parse is how the two answers start to differ.
-export function parseQuarantine(raw: string): QuarantineParse {
+function parseQuarantine(raw: string): QuarantineParse {
   const empty = emptyQuarantine();
   let j: unknown;
   try {
@@ -101,7 +101,9 @@ export function parseQuarantine(raw: string): QuarantineParse {
     const row = e as QuarantineEntry;
     // A row whose expiry does not parse is never active, so keeping it would
     // read as "healthy ledger, nothing quarantined" while the row does nothing.
-    if (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt))) {
+    // A longterm row never expires and is never read against a date, so it owes
+    // no expiry at all.
+    if (row.longterm !== true && (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt)))) {
       problems.push(id + ": expiresAt 不是可解析的日期");
       continue;
     }
