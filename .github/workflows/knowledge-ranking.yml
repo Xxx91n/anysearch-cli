@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: candidate
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: baseline
           # #283 starting point; do not move this to the latest main.
@@ -39,7 +39,7 @@ jobs:
           cache-dependency-path: |
             candidate/pnpm-lock.yaml
             baseline/pnpm-lock.yaml
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Install both revisions without build scripts

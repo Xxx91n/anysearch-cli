@@ -21,7 +21,7 @@ jobs:
     env:
       CODECOV_HAS_TOKEN: ${{ secrets.CODECOV_TOKEN != '' && 'true' || 'false' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Design: use the shared setup template while keeping --frozen-lockfile.
       - uses: ./.github/actions/setup
         id: setup

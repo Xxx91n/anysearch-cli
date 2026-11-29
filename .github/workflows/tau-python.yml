@@ -42,7 +42,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           # Design: pin 3.11 rather than 3.12 — pandas 2.0.3 predates cp312 wheels,
