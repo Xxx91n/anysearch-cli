@@ -9,15 +9,14 @@
 // Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
 // block a pre-split checkout left behind, and writes one stderr line when it does.
 //
-// Reads are fail-closed: a missing or unreadable file, bad JSON, a root that is
-// not an object, a `looks` that is not an array, an unknown `schema`, or a row
-// that is not an object or lacks string `key`/`at` throws. Returning an empty
-// ledger instead is how the next append erased ten committed rows.
-//
-// Writes are atomic: the bytes land in `<file>.<pid>.tmp` in the same directory
-// and are renamed over the ledger, so a failed write leaves the old file
-// untouched. No .bak, no fsync, no retry — git is the backup, the commit is the
-// commit point, and a retry would spend the same look number twice.
+// Design: reads are fail-closed — a missing or unreadable file, bad JSON, a
+// non-object root, a `looks` that is not an array, an unknown `schema`, or a row
+// that is not an object or lacks string `key`/`at` throws; an empty read plus the
+// next append is how ten committed rows got erased.
+// Design: writes are atomic — the bytes land in `<file>.<pid>.tmp` in the same
+// directory and are renamed over the ledger, so a failed write leaves the old
+// file untouched; no .bak, no fsync, no retry, because git is the backup, the
+// commit is the commit point, and a retry would spend the same look number twice.
 //
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.

@@ -191,9 +191,8 @@ async function main(): Promise<number> {
   }
 
   if (calibrateIdx >= 0) {
-    // Read the ledger BEFORE spending 50 runs or writing the baseline: a corrupt
-    // ledger is a hard stop, not a signal to reset it. The reset below is the one
-    // deliberate write, and it needs a ledger this reader can vouch for.
+    // Design: the ledger is read before the 50 runs and before the baseline is
+    // written — a corrupt ledger is a hard stop, not a signal to reset it.
     let priorLooks: LooksLedger;
     try {
       priorLooks = readLooksLedger(LOOKS_LEDGER_PATH);
