@@ -3,7 +3,8 @@
 //
 // A workflow file that does not parse makes GitHub Actions report a run with zero jobs
 // ("likely failed because of a workflow file issue"), invisible in a normal green/red read.
-// The gate fails closed: a missing parser or an unreadable workflow is a failure, never a skip.
+// Structural checks always run and need no dependency; the full parse runs only when a
+// YAML parser resolves. A parser that resolves but does not load is a failure, never a skip.
 // - auto-discovers .github/workflows/*.yml|*.yaml, .github/actions/**/action.yml|*.yaml,
 // and any local directory action referenced by workflows or actions;
 // - ALWAYS runs dependency-free structural checks (tabs, top-level key syntax, duplicates,

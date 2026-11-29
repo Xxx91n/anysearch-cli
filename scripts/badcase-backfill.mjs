@@ -231,6 +231,11 @@ if (into) {
   const mustHitUrls = expected.mustHitUrls ?? [];
   const mustHitHosts = expected.mustHitHosts ?? [];
   const mustHitPaths = expected.mustHitPaths ?? [];
+  // Verdict first, the same order --into uses: a missing or misspelled verdict
+  // would otherwise read as "needs the stub lane", which is the wrong hunt.
+  if (expected.verdict !== "answer" && expected.verdict !== "abstain") {
+    fail(id + " expected.verdict must be answer|abstain (got " + String(expected.verdict) + ")");
+  }
   // Element types first: a null URL must be reported as a bad element, not as a
   // missing stability_class.
   if (mustHitHosts.some((h) => typeof h !== "string")) fail(id + " mustHitHosts must be string[]");

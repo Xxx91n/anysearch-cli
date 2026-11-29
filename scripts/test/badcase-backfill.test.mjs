@@ -22,16 +22,17 @@ const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "
 const validatorProbe = spawnSync(
   process.execPath,
   ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => process.exit(0), (e) => { process.stderr.write(String(e?.code ?? e?.message)); process.exit(e?.code === \"ERR_UNKNOWN_FILE_EXTENSION\" ? 3 : 4); })"],
-  { encoding: "utf8" },
+  { encoding: "utf8", timeout: 30_000 },
 );
 const probeCode = (validatorProbe.stderr ?? "").trim();
-// The probe answers by exit code: 3 means this node cannot strip types, 4 means
-// the validator itself failed. stderr is only the message, so a warning printed
-// by node or a dependency cannot turn "too old" into "broken". Only "too old"
-// skips; a real failure has to be red, or every --new case would hide a broken
-// validator behind a green CI.
+// The probe answers by exit code: 3 = this node cannot strip types (skip),
+// 4 or anything else = the validator itself is broken (red).
 if (validatorProbe.status !== 0 && validatorProbe.status !== 3) {
-  throw new Error("the store validator does not import (" + (probeCode || "exit " + validatorProbe.status) + ")");
+  throw new Error(
+    "the store validator does not import (" +
+      (validatorProbe.error ? String(validatorProbe.error) : probeCode || "exit " + validatorProbe.status) +
+      ")",
+  );
 }
 const validatorSkip = validatorProbe.status === 3
   ? "node " + process.version + " cannot import the store validator (.ts)"
@@ -152,8 +153,8 @@ function run(dir, args, nodeArgs = [], env = {}) {
     encoding: "utf8",
     timeout: 30_000,
   });
-  // A timeout, a missing node or a killed child all leave status null; assert the
-  // cause so the case reports that instead of looking like a logic mismatch.
+  // A timeout, a missing node or a killed child leaves status null; the two
+  // assertions below say which, instead of reporting a logic mismatch.
   assert.equal(r.error, undefined, String(r.error));
   assert.equal(r.signal, null, "badcase-backfill killed by " + r.signal);
   return r;
@@ -170,8 +171,8 @@ function ledgerText(dir, file) {
   }
 }
 
-// A refused run leaves every ledger byte-identical: the script writes only after
-// its last check, and even then through tmp+rename.
+// A refused run leaves every ledger byte-identical (the script writes last, via
+// tmp+rename).
 function expectLedgersUnchanged(dir, before, why) {
   LEDGERS.forEach((file, i) => {
     assert.equal(ledgerText(dir, file), before[i], file + " changed " + why);
@@ -590,8 +591,8 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
 test("--new refuses a coverage manifest that disagrees with the corpus", { skip: validatorSkip }, (t) => {
   const dir = tree(t);
   editJson(join(dir, "eval-looks.coverage.json"), (c) => {
-    // A covered dimension no golden row carries — the state a wrong recount
-    // leaves behind, and the one only the pre-write cross-check sees.
+    // A covered dimension no golden row carries: only the pre-write cross-check
+    // sees it.
     const hops = c.dimensions.find((d) => d.dimension === "hops");
     hops.status = "covered";
     hops.count = 1;
