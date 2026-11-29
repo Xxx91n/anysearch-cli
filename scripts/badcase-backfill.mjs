@@ -165,6 +165,11 @@ if (backfilledRows.length > 1) {
   fail("more than one row carries " + refFor + " (" + backfilledRows.map((e) => e.id).join(", ") + ") — clear the duplicate before rerunning");
 }
 const alreadyBackfilled = backfilledRows[0];
+// A retired row cannot take the evidence either way, and the recovery advice for
+// a leftover ref must not point back at one — attach() would refuse that too.
+if (alreadyBackfilled?.tombstone) {
+  fail("the row backfilled from " + id + " (" + alreadyBackfilled.id + ") is a tombstone — record a new badcase instead of reviving a retired row");
+}
 
 let mode;
 if (into) {
@@ -175,9 +180,6 @@ if (into) {
   }
   mode = attach(into, "same-question regression evidence");
 } else if (alreadyBackfilled) {
-  if (alreadyBackfilled.tombstone) {
-    fail("the row backfilled from " + id + " (" + alreadyBackfilled.id + ") is a tombstone — record a new badcase instead of reviving a retired row");
-  }
   mode = attach(alreadyBackfilled.id, "already backfilled from this badcase");
 } else {
   // 禁分类编造：--new 不回填默认 intent/lang/dimensions——badcase 记录须自带

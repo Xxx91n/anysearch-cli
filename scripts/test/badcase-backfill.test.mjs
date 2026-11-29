@@ -682,6 +682,22 @@ function duplicateRefCorpus(dir) {
   });
 }
 
+// The row a badcase was backfilled into got tombstoned afterwards. A live row
+// stays so the scope map is not empty — an all-tombstone file is a different
+// refusal (empty scopes), which would hide this one.
+function retiredRefCorpus(dir) {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    // A tombstoned row keeps only verdict|minResults; the lane-only anchors go
+    // away with the scope.
+    g.entries[0].tombstone = tombstone();
+    g.entries[0].expected = { verdict: "answer" };
+    delete g.scopes["docs-g0001"];
+    g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+    g.scopes["docs-g0002"] = "live";
+  });
+}
+
 test("two rows carrying the same ref stop the rerun", (t) => {
   expectFail(
     t,
@@ -720,27 +736,35 @@ test("--into refuses a row that would leave another row claiming the ref", (t) =
 });
 
 test("--new refuses a ref-matched row that was retired", (t) => {
-  // The row this badcase was backfilled into got tombstoned afterwards; reviving
-  // it would silently re-open a retired cell, so the rerun stops and says so.
+  // Reviving a retired cell would silently re-open it, so the rerun stops and
+  // says so.
+  expectFail(t, retiredRefCorpus, /is a tombstone — record a new badcase/, ["--id", "docs-bc0001", "--new"]);
+});
+
+test("--into never points at the retired row that carries the ref", (t) => {
+  // The leftover-ref guard used to answer "attach to docs-g0001 instead", and
+  // attach() refuses that same row — two messages pointing at each other with no
+  // way out.
   expectFail(
     t,
-    (dir) => {
-      editJson(join(dir, GOLDEN_FILE), (g) => {
-        g.entries[0].provenance.ref = backfillRef("docs-bc0001");
-        g.entries[0].tombstone = tombstone();
-        // A tombstoned row keeps only verdict|minResults; the lane-only anchors
-        // go away with the scope.
-        g.entries[0].expected = { verdict: "answer" };
-        delete g.scopes["docs-g0001"];
-        // The corpus keeps one live row: an all-tombstone file is a different
-        // refusal (empty scopes), which would hide this one.
-        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
-        g.scopes["docs-g0002"] = "live";
-      });
-    },
-    /is a tombstone — record a new badcase/,
-    ["--id", "docs-bc0001", "--new"],
+    retiredRefCorpus,
+    /\(docs-g0001\) is a tombstone — record a new badcase/,
+    ["--id", "docs-bc0001", "--into", "docs-g0002"],
   );
+});
+
+test("--into accepts the row that already carries the ref", (t) => {
+  // The crash window: the row landed, the badcase is still open. Naming that row
+  // is the recovery, so the leftover-ref guard has to let it through.
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].provenance.ref = backfillRef("docs-bc0001"); });
+  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
+  assert.equal(r.status, 0, r.stderr);
+  const b = readJson(dir, "eval-badcases.json");
+  assert.equal(b.badcases[0].status, "promoted");
+  assert.equal(b.badcases[0].promotedTo, "docs-g0001");
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.match(g.entries[0].notes, /badcase docs-bc0001 observed 3 results \(expected answer\)/);
 });
 
 test("--new run twice keeps one row and refuses the finished badcase", { skip: validatorSkip }, (t) => {
