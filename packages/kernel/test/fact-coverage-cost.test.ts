@@ -6,7 +6,8 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import type { ConsolidationUsage } from "../src/consolidation";
-import { costOf, promptTokensOf } from "../src/eval/fact-coverage/runner";
+import { MISSING_CONSOLIDATION_COST } from "../src/consolidation";
+import { costOf, paidUsage, promptTokensOf } from "../src/eval/fact-coverage/runner";
 
 let passed = 0;
 let failed = 0;
@@ -61,6 +62,21 @@ assert(unknown.usd === null, "unknown: null, never a fake 0");
 
 const neverCalled = costOf(usage({ calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), undefined, undefined);
 assert(neverCalled.basis === "unknown", "not-called: a run that never reached the model has no price");
+
+const neverCalledPriced = costOf(usage({ calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), 1, 2);
+assert(neverCalledPriced.basis === "unknown", "not-called with rates: still unknown, not a free run");
+assert(neverCalledPriced.usd === null, "not-called with rates: null, never $0.0000");
+
+// --- the published usage block agrees with its own price ------------------
+const gap = usage({ missing: [MISSING_CONSOLIDATION_COST] });
+const pricedUsage = paidUsage(gap, { usd: 0.02, basis: "operator-rate" });
+assert(pricedUsage.costUsd === 0.02, "paid usage: the price is on the block");
+assert(pricedUsage.costBasis === "operator-rate", "paid usage: the basis is the report's, not the store's");
+assert(!pricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "paid usage: no 'price unknown' left beside a price");
+
+const unpricedUsage = paidUsage(gap, { usd: null, basis: "unknown" });
+assert(unpricedUsage.costUsd === null, "unpriced usage: null, not the store's 0");
+assert(unpricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "unpriced usage: the gap label stays when it is true");
 
 console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

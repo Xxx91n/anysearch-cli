@@ -25,6 +25,7 @@ import {
 } from "@anysearch-cli/store";
 import {
   createConsolidationSeams,
+  MISSING_CONSOLIDATION_COST,
   type ConsolidationCostBasis,
   type ConsolidationUsage,
 } from "../../consolidation";
@@ -227,6 +228,9 @@ export function costOf(
   usdIn: number | undefined,
   usdOut: number | undefined,
 ): { usd: number | null; basis: CostBasis } {
+  // No call, no bill: pricing zero tokens at the operator's rate would print
+  // "$0.0000" and claim the run was free, when the truth is it never ran.
+  if (usage.calls === 0) return { usd: null, basis: "unknown" };
   // Any price already attached to the run wins over an estimate: the provider's own
   // bill, a mix of both, or the model's catalogue rate the store priced itself.
   if (
@@ -246,6 +250,24 @@ export function costOf(
     return { usd, basis: partial ? "operator-rate-partial" : "operator-rate" };
   }
   return { usd: null, basis: "unknown" };
+}
+
+/**
+ * The store's counters as the report publishes them: the price and its basis, and
+ * no "price unknown" gap once a price is there. Leaving that label behind made the
+ * JSON say both "$0.0229, operator-rate" and "cost unknown" in one block.
+ */
+export function paidUsage(
+  usage: ConsolidationUsage,
+  cost: { usd: number | null; basis: CostBasis },
+): FactCoverageUsage {
+  const priced = cost.usd !== null;
+  return {
+    ...usage,
+    costUsd: cost.usd,
+    costBasis: cost.basis,
+    missing: priced ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
+  };
 }
 
 /**
@@ -500,7 +522,7 @@ async function runArm(
       storedCoverage: ratio(storedFactsCovered, factsTotal),
       judgeErrors,
       promptTokens: promptTokensOf(seams.usage),
-      usage: { ...seams.usage, costUsd: cost.usd, costBasis: cost.basis },
+      usage: paidUsage(seams.usage, cost),
       cost,
       run: summarizeRun(run),
     };
