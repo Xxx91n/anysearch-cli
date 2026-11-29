@@ -275,10 +275,8 @@ function pricedFromOperatorRates(basis: CostBasis): boolean {
 /**
  * The store's counters as the report publishes them. The basis comes straight from
  * `costOf`, so `not-called` and `unknown` keep their own names. The store's
- * `consolidation cost (price unknown)` label is its own admission that it could not
- * price a call: under the operator's rates that label is stale and goes, whether the
- * rates covered every token or only one side of them — `costNoteOf` says which. On
- * `mixed` or `price-estimate` it stays, because part of the money is missing.
+ * `consolidation cost (price unknown)` label goes when the report prices from the
+ * operator's rates; otherwise it stays, because the money is short.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
   return {
