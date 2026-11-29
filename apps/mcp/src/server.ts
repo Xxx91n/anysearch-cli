@@ -63,8 +63,7 @@ export function createDefaultEngine(): CompositionResult {
   const domainsDirs = hostDomainsDirs(self);
   // #301: the same user credential file the CLI reads, so a GUI host that
   // starts this server without a shell env still authenticates its search arms.
-  // #654: MCP 门口等的是宿主/agent 不是盯着屏幕的人，用共享的 8 秒预算；
-  // 删掉这一行就退回默认 4 秒。
+  // #654: MCP tools use the shared 8s program budget.
   return createEngine(active.declaredName, {
     dbPath,
     domainsDirs,

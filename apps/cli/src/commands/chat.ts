@@ -14,12 +14,33 @@ import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel"
 import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
 import { createEngine } from "../composition";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
-import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveConfigHome, resolveProjectContext, type BudgetBalance } from "@anysearch-cli/store";
+import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveConfigHome, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { wireChatMemory } from "./chat-memory";
 import { wireChatTaskBudget } from "./chat-task-budget";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
+
+/**
+ * 给 `ans chat` 建检索引擎：主路径和两条兜底共用同一份 8 秒预算。
+ */
+export function createChatEngine(
+  mode: "persistent" | "memory",
+  domain: string | undefined,
+  opts: { domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
+): CompositionResult {
+  const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
+  if (mode === "memory") {
+    return createEngine(domain, {
+      searchCredentials: searchCredentialSeam(opts.credentialsFile),
+      ...timeout,
+    });
+  }
+  return createPersistentEngine(domain, {
+    ...opts,
+    ...timeout,
+  });
+}
 
 export async function runChat(argv: string[]): Promise<number> {
   let flags, options;
@@ -66,12 +87,10 @@ export async function runChat(argv: string[]): Promise<number> {
   // False only when the durable DB could not be opened at all; an in-memory
   // store must not be registered as a resumable session.
   let durableStore = true;
-  // #654: chat 的内部检索是模型在等，统一用 8 秒；删掉这个透传就退回默认 4 秒。
   try {
-    engine = createPersistentEngine(domainName, {
+    engine = createChatEngine("persistent", domainName, {
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
-      requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
     });
     domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs()) as DomainConfigPort;
   } catch (e: any) {
@@ -98,9 +117,8 @@ export async function runChat(argv: string[]): Promise<number> {
     // trade; the warning says exactly what was lost.
     let persistentOk = true;
     try {
-      engine = createPersistentEngine(undefined, {
+      engine = createChatEngine("persistent", undefined, {
         credentialsFile: credentialFile,
-        requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
       });
     } catch (e2: any) {
       persistentOk = false;
@@ -109,9 +127,8 @@ export async function runChat(argv: string[]): Promise<number> {
       // Design: 这条兜底也把解析好的 key 递给引擎 — exa 的工厂只按传进来的值分岔
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
       // 那一份解析结果，不再读第二次。
-      engine = createEngine(undefined, {
-        searchCredentials: searchCredentialSeam(credentialFile),
-        requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
+      engine = createChatEngine("memory", undefined, {
+        credentialsFile: credentialFile,
       });
     }
     durableStore = persistentOk;

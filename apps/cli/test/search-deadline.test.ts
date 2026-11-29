@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
+import { createChatEngine } from "../src/commands/chat.js";
 import { createEngineForActiveDomain } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
@@ -224,6 +225,19 @@ test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () 
   } finally {
     (engine.store as { close?: () => void }).close?.();
     engine.observation.close();
+  }
+});
+
+test("createChatEngine uses 8000ms on both persistent and memory paths", () => {
+  for (const mode of ["persistent", "memory"] as const) {
+    const engine = createChatEngine(mode, undefined);
+    try {
+      assert.equal(engine.requestTimeoutMs, 8000, "ans chat (" + mode + ") 用 8000ms");
+      assert.equal(engine.retriever.requestTimeoutMs, 8000, "ans chat (" + mode + ") 底层引擎也用 8000ms");
+    } finally {
+      (engine.store as { close?: () => void }).close?.();
+      engine.observation.close();
+    }
   }
 });
 

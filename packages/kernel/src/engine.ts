@@ -30,9 +30,9 @@ export const DEFAULT_GATE: SufficiencyGate = {
   crossEngineVerify: true,
 };
 
-// 默认 4 秒给在终端里等的人，从发给各源的那一刻起算；8 秒给程序在等的入口
-// （MCP 三个工具和 `ans chat` 内部检索），两处都从这一个常量取。
-// setTimeout 上限是 2^31-1；构造函数拦住非整数、<=0 和超上限，给直接构造引擎的人兜底。
+// Default 4s per-request deadline counted from fan-out; 8s is the shared
+// budget used by MCP tools and `ans chat`. setTimeout caps at 2^31-1, so the
+// constructor rejects non-integers, <=0, and values above that ceiling.
 const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
 const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
 const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
@@ -227,8 +227,9 @@ export class RetroaererdEngine {
   private repoVertical?: () => SearchRequest["vertical"];
   // The sufficiency gate is fixed at construction and consulted per request.
   private readonly gate: SufficiencyGate;
-  // The per-fanout budget the caller picked: tests shrink it, eval raises it,
-  // and `ans search --deadline` passes the terminal's choice; absent is 4s.
+  // The per-fanout budget the caller picked: MCP tools and `ans chat` pass
+  // PROGRAM_REQUEST_TIMEOUT_MS (8s), `ans search --deadline` passes the
+  // terminal's choice, eval raises it, tests shrink it; absent is 4s.
   // Public and readonly only because RetrieverPort declares the same field.
   readonly requestTimeoutMs: number;
 
