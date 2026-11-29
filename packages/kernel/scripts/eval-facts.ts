@@ -1,5 +1,10 @@
 // `pnpm -C packages/kernel eval:facts` — the fact-coverage evaluation (#614).
 //
+// Lives outside `src/` on purpose: `ship-gate` step 1d forbids `process.stdout.*`
+// anywhere in `packages/kernel/src`, because that tree ships inside the MCP
+// server where stdout is the JSON-RPC stream. This file is the printing shell;
+// everything that measures stays in `src/eval/fact-coverage/`.
+//
 // Reads the endpoint from the same env the product uses (ANS_LLM_*), runs both
 // feed methods over the fixed set, prints the comparison, and optionally writes
 // the JSON + Markdown record. Needs a real model: there is no offline mode, and
@@ -15,7 +20,7 @@ import {
   FACT_COVERAGE_ITEMS,
   FACT_COVERAGE_SNIPPET_CHARS,
   type FactCoverageItem,
-} from "./fixtures";
+} from "../src/eval/fact-coverage/fixtures";
 import {
   FACT_JUDGE_RUBRIC,
   armLabel,
@@ -24,8 +29,8 @@ import {
   type FactCoverageReport,
   type FactJudge,
   type FactJudgeResult,
-} from "./runner";
-import type { LlmEndpointKind } from "../../llm-init";
+} from "../src/eval/fact-coverage/runner";
+import type { LlmEndpointKind } from "../src/llm-init";
 
 interface Args {
   json?: string;

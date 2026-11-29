@@ -1,7 +1,8 @@
 # 事实覆盖率评测：整页 vs 500 字片段（#614）
 
 这张票问一件事：整理时把整页喂进去，真的比只喂搜索给的 500 字片段多记住事实吗？
-这个文件是评测的说明书，外加最近一次跑出来的数字。脚本在 `packages/kernel/src/eval/fact-coverage/`，
+这个文件是评测的说明书，外加最近一次跑出来的数字。量测在 `packages/kernel/src/eval/fact-coverage/`，
+打印和命令行在 `packages/kernel/scripts/eval-facts.ts`（`src/` 里不许写 stdout，那是 MCP 的流），
 原始报告（每条事实、每条判官回复）在 `docs/eval/fact-coverage-2026-11-29.json`。
 
 ## 一条命令复跑
