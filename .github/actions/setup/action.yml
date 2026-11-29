@@ -182,7 +182,10 @@ runs:
       with:
         install: false
 
-    - uses: actions/setup-node@v5
+    # SHA-pinned: the release jobs run this composite, and one of them holds
+    # `id-token: write` for npm OIDC publishing (#704). A moved tag on the
+    # toolchain step would be enough to change what gets published.
+    - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
       if: ${{ steps.changes.outputs.docs-only != 'true' }}
       with:
         node-version: ${{ inputs.node-version }}
