@@ -33,6 +33,13 @@ function isScratchRef(ref) {
   if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
+// Mirrors pathSpellingWrong: "./", "..", "//" and a leading "/" all name a file
+// the exact-match guard cannot recognise, on either side of a "#".
+function pathSpellingWrong(ref) {
+  const [file, rowInFile] = ref.split("#");
+  const dirty = (part) => part.split("/").some((s) => s === "" || s === "." || s === "..");
+  return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
+}
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
 // Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
@@ -120,13 +127,16 @@ export function goldenShapeProblems(doc) {
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         // Same rules as validateDocsGoldenEntry: "file#row" for a file ref, no
-        // whitespace anywhere in any ref.
+        // whitespace anywhere, and one normalized spelling of the path.
         if (typeof prov.ref === "string") {
           if (/\s/.test(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
           if (!GOLDEN_URL_RE.test(prov.ref)) {
             const cut = prov.ref.indexOf("#");
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
               problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
+            }
+            if (prov.ref.startsWith("/") || pathSpellingWrong(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
             }
           }
         }

@@ -259,6 +259,16 @@ export function isScratchRef(ref: unknown): boolean {
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
 
+// A file ref has to spell its path the way the file exists on disk: "./", "..",
+// "//" and a leading "/" resolve somewhere else than the string the backfill
+// writes, so the exact-match guard would never recognise its own row. Both
+// sides of a "#" are checked — "file#./row" is the same hole one segment later.
+function pathSpellingWrong(ref: string): boolean {
+  const [file, rowInFile] = ref.split("#");
+  const dirty = (part: string) => part.split("/").some((s) => s === "" || s === "." || s === "..");
+  return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
+}
+
 export function validateDocsGoldenEntry(raw: unknown): string[] {
   const p: string[] = [];
   const e = raw as Partial<DocsGoldenEntry> | undefined;
@@ -446,14 +456,19 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     if (typeof prov.ref !== "string" || prov.ref.length < 4) p.push("provenance.ref required");
     // A row-inside-a-file ref is written "file#row": one "#", nothing empty on
     // either side. A URL keeps its "#" (a fragment is part of the URL, and no
-    // URL is compared to the backfill's ref). No ref may hold whitespace — the
-    // guard compares the whole string.
+    // URL is compared to the backfill's ref). No ref may hold whitespace, and a
+    // file ref must be spelled the one way on disk — "./", "..", "//" and a
+    // leading "/" would resolve to the same file yet never equal the string the
+    // backfill writes.
     if (typeof prov.ref === "string") {
       if (/\s/.test(prov.ref)) p.push("provenance.ref must not contain whitespace: '" + prov.ref + "'");
       if (!DOCS_GOLDEN_URL_RE.test(prov.ref)) {
         const cut = prov.ref.indexOf("#");
         if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
           p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
+        }
+        if (prov.ref.startsWith("/") || pathSpellingWrong(prov.ref)) {
+          p.push("provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
         }
       }
     }
