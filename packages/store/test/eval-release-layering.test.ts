@@ -84,6 +84,11 @@ assert(ledger.compaction !== undefined && /^[0-9a-f]{64}$/.test(ledger.compactio
 assert(ledger.compaction !== undefined && ledger.compaction.droppedRows > 0, "compaction records dropped rows");
 const last = latestLook(ledger, "a:b");
 assert(last !== undefined && last.look === LOOKS_LEDGER_MAX_ROWS + 6, "compaction keeps the newest rows");
+// Regression: a row-count basis for the next look collides with the number the
+// compaction kept, so the append would be judged stale forever and the ledger
+// could never be written again.
+assert(nextLook(ledger, "a:b") === last!.look + 1, "the next look follows the newest row, not the row count a compaction shrank");
+assert(!isLookStale(ledger, "a:b", nextLook(ledger, "a:b")), "a compacted key's next look is not stale");
 
 // --- 6. legacy @1 ledger upcasts without crashing -------------------------
 const tmp = path.join(os.tmpdir(), "ans-t1-legacy-looks-" + process.pid + ".json");
@@ -91,6 +96,10 @@ fs.writeFileSync(tmp, JSON.stringify({ schema: "anysearch/eval-looks@1", looks: 
 const up = readLooksLedger(tmp);
 assert(up.looks.length === 1 && up.looks[0] !== undefined && up.looks[0].verdict === "unknown", "legacy @1 rows upcast without crashing");
 assert(up.schema === LOOKS_LEDGER_SCHEMA, "a legacy @1 read comes back upgraded to @2");
+// Regression: a legacy row carries no look number (read back as 0), so treating 0
+// as "spent" would make the very first append stale and no write could land.
+assert(nextLook(up, "k:h") === 2, "a legacy row's next look continues the row count");
+assert(!isLookStale(up, "k:h", nextLook(up, "k:h")), "a legacy row's look number is unknown, not spent");
 fs.rmSync(tmp, { force: true });
 
 // --- 7. fail-closed read: every broken input throws, none comes back empty --

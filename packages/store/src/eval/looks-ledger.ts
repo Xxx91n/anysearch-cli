@@ -138,21 +138,22 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   // corpus wins: drop the block, naming the rows that disagree on stderr. The
   // parsed object is copied, never mutated.
   let j = parsedRoot;
+  const note: (message: string) => void = options.quiet ? () => {} : writeStderr;
   if (parsedRoot.golden !== undefined) {
     const corpus = join(dirname(file), GOLDEN_FILE);
     const check = checkCorpus(corpus);
     if (!check.ok) {
-      if (!options.quiet) writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
+      note("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
     } else {
       const known = check.rows;
       const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
       if (lost.length > 0) {
-        if (!options.quiet) writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
+        note("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
       } else {
         const drifted = goldenBlockDrift(parsedRoot.golden, known);
         const { golden: _stale, ...rest } = parsedRoot;
         j = rest;
-        if (!options.quiet) writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
+        note("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
           + (drifted.length > 0 ? "; rows that disagree: " + drifted.join(", ") : "") + "\n");
       }
     }
@@ -201,17 +202,27 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   } as LooksLedger;
 }
 
-export function nextLook(ledger: LooksLedger, key: string): number {
-  return ledger.looks.filter((l) => l.key === key).length + 1;
+// The look number already spent for this key: the newest row's, or — for a legacy
+// @1 row that never carried one — the row count. nextLook and isLookStale both
+// read this, so the number a run computes and the number it later checks against
+// can never disagree.
+function spentLook(ledger: LooksLedger, key: string): number {
+  const known = latestLook(ledger, key)?.look ?? 0;
+  if (known > 0) return known;
+  return ledger.looks.filter((l) => l.key === key).length;
 }
 
-// True when another writer added a row for this key while the run was evaluating,
-// so the look number computed before the run is stale. Writing it would overwrite
-// that row and spend the same look number twice.
+export function nextLook(ledger: LooksLedger, key: string): number {
+  return spentLook(ledger, key) + 1;
+}
+
+// True when the ledger moved while the run was evaluating, so the look number
+// computed before the run is stale. Writing it would overwrite another writer's
+// row and spend the same look number twice. "Moved" covers a row appended, the
+// row dropped by compaction, and a calibrate reset — the newest row's look number
+// shows all three, where the row count would not.
 export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
-  // Compare the newest row's look number, not the row count: a compaction can
-  // drop one row while another writer adds one, leaving the count unchanged.
-  return (latestLook(ledger, key)?.look ?? 0) !== look - 1;
+  return spentLook(ledger, key) !== look - 1;
 }
 
 // Append one peek row; compact when the cap is exceeded, preserving the pre-compaction hash.
