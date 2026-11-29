@@ -299,12 +299,12 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
   return cls === "permanent-auth" || cls === "session-expired";
 }
 
-// #717: one static scan collects every `status`/`statusCode` + code in the
-// text, instead of a `new RegExp` per lookup. Only 3-digit HTTP status codes
-// are recognized — providerErrorText writes `status=<n>` and real statuses are
-// always three digits. Do not rewrite `\s*(?:[:=]\s*)?` back into
-// `\s*[:=]?\s*`: with no separator, both `\s*` can claim the same run of
-// spaces, so N spaces backtrack N+1 ways — O(N²) on a hostile body
+// Design: one static scan collects every `status`/`statusCode` + code in the
+// text, instead of a `new RegExp` per lookup (#717) — only 3-digit HTTP
+// status codes count; providerErrorText writes `status=<n>` and real
+// statuses are always three digits. Do not rewrite `\s*(?:[:=]\s*)?` back
+// into `\s*[:=]?\s*`: with no separator, both `\s*` can claim the same run
+// of spaces, so N spaces backtrack N+1 ways — O(N²) on a hostile body
 // (#706 measured >20 s at 100k spaces; this shape stays linear).
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
@@ -383,8 +383,8 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// Same separator shape as STATUS_CODE_RE: `\s*(?:[:=]\s*)?`, never
-// `\s*[:=]?\s*` — the latter is quadratic when the separator is missing.
+// Design: same separator shape as STATUS_CODE_RE (#717) — `\s*(?:[:=]\s*)?`,
+// never `\s*[:=]?\s*`, which is quadratic when the separator is missing.
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
