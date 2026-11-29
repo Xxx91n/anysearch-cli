@@ -671,19 +671,21 @@ test("--new refuses a corpus that reaches outside the docs allowlist", { skip: v
   );
 });
 
+// A hand-copied row or a leftover from an earlier shape: two rows claiming the
+// same badcase make the corpus ambiguous for either mode.
+function duplicateRefCorpus(dir) {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+    g.entries[1].provenance.ref = backfillRef("docs-bc0001");
+    g.scopes["docs-g0002"] = "live";
+  });
+}
+
 test("two rows carrying the same ref stop the rerun", (t) => {
-  // A hand-copied row or a leftover from an earlier shape: picking one silently
-  // would leave the other claiming it is this backfill's product.
   expectFail(
     t,
-    (dir) => {
-      editJson(join(dir, GOLDEN_FILE), (g) => {
-        g.entries[0].provenance.ref = backfillRef("docs-bc0001");
-        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
-        g.entries[1].provenance.ref = backfillRef("docs-bc0001");
-        g.scopes["docs-g0002"] = "live";
-      });
-    },
+    duplicateRefCorpus,
     /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
     ["--id", "docs-bc0001", "--new"],
   );
@@ -694,16 +696,26 @@ test("--into refuses the same duplicated ref", (t) => {
   // the same two rows and would keep the duplicate alive.
   expectFail(
     t,
+    duplicateRefCorpus,
+    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
+    ["--id", "docs-bc0001", "--into", "docs-g0001"],
+  );
+});
+
+test("--into refuses a row that would leave another row claiming the ref", (t) => {
+  // The crash window: the ref row landed but the badcase is still open. Pointing
+  // --into at a different row would leave the ref on the old one.
+  expectFail(
+    t,
     (dir) => {
       editJson(join(dir, GOLDEN_FILE), (g) => {
         g.entries[0].provenance.ref = backfillRef("docs-bc0001");
-        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
-        g.entries[1].provenance.ref = backfillRef("docs-bc0001");
+        g.entries.push(liveRow("docs-g0002", QUESTION));
         g.scopes["docs-g0002"] = "live";
       });
     },
-    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
-    ["--id", "docs-bc0001", "--into", "docs-g0001"],
+    /--into docs-g0002 would leave docs-g0001 still claiming eval-badcases\.json#docs-bc0001 — attach to docs-g0001 instead/,
+    ["--id", "docs-bc0001", "--into", "docs-g0002"],
   );
 });
 
@@ -841,6 +853,53 @@ test("a validator without docsGoldenCoverage stops the run", (t) => {
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /the store validator does not export docsGoldenCoverage/);
   expectLedgersUnchanged(dir, before, "despite the missing export");
+});
+
+test("a coverage report missing a dimension stops the run", (t) => {
+  const dir = tree(t);
+  // The report drives the deferred check; a dimension the report does not list
+  // cannot be judged, so the run refuses instead of guessing.
+  writeFileSync(
+    join(dir, "partial-coverage.mjs"),
+    "export function docsGoldenCoverage() {\n" +
+      "  return { dimensions: ['intent', 'lang'].map((dimension) => ({ dimension, status: 'covered' })) };\n" +
+      "}\n" +
+      "export function validateDocsGoldenEntry() { return []; }\n",
+    "utf8",
+  );
+  const before = LEDGERS.map((file) => ledgerText(dir, file));
+  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
+    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "partial-coverage.mjs")).href,
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /the coverage report has no dimension 'source-tier'/);
+  expectLedgersUnchanged(dir, before, "despite the missing dimension");
+});
+
+test("a deferred dimension without an owner stops the run", (t) => {
+  const dir = tree(t);
+  // A deferred dimension promises a row; without a trigger and an owner the
+  // promise names nobody, so the run refuses rather than writing into it.
+  writeFileSync(
+    join(dir, "ownerless-deferred.mjs"),
+    "export function docsGoldenCoverage() {\n" +
+      "  return { dimensions: [\n" +
+      "    { dimension: 'intent', status: 'covered' },\n" +
+      "    { dimension: 'lang', status: 'covered' },\n" +
+      "    { dimension: 'source-tier', status: 'deferred' },\n" +
+      "    { dimension: 'attribution', status: 'covered' },\n" +
+      "  ] };\n" +
+      "}\n" +
+      "export function validateDocsGoldenEntry() { return []; }\n",
+    "utf8",
+  );
+  const before = LEDGERS.map((file) => ledgerText(dir, file));
+  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
+    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "ownerless-deferred.mjs")).href,
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /dimension 'source-tier' is deferred without an entryTrigger\/owner/);
+  expectLedgersUnchanged(dir, before, "despite the ownerless promise");
 });
 
 test("a validator that cannot load stops the run before anything is written", (t) => {

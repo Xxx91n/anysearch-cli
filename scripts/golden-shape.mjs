@@ -4,10 +4,9 @@
 // validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
-// The provenance.ref a backfilled row carries, pointing at the badcase it came
-// from. Written once here: the backfill script, its tests and store's contract
-// test all match on this exact string, and a shape change that misses one of
-// them silently disables the "an open badcase must not be backfilled" guard.
+// The provenance.ref a backfilled row carries. Written once here: the backfill
+// script, its tests and store's contract test all match on this exact string, so
+// changing its shape means updating all three.
 export function backfillRef(badcaseId) {
   return "eval-badcases.json#" + badcaseId;
 }
@@ -33,11 +32,9 @@ function isScratchRef(ref) {
   if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
-// Mirrors DOCS_GOLDEN_REF_CHARSET_RE: a ref is compared with === against the
-// string the backfill writes, so a non-URL ref may only hold path characters.
+// Mirrors DOCS_GOLDEN_REF_CHARSET_RE in the store validator.
 const GOLDEN_REF_CHARSET_RE = /^[A-Za-z0-9._/#-]+$/;
-// Mirrors pathSpellingWrong: "./", "..", "//" and a leading "/" name the same
-// file in a spelling the exact-match guard cannot recognise, on either side of a "#".
+// Mirrors pathSpellingWrong in the store validator.
 function pathSpellingWrong(ref) {
   const [file, rowInFile] = ref.split("#");
   const dirty = (part) => part.split("/").some((s) => s === "" || s === "." || s === "..");
@@ -129,13 +126,13 @@ export function goldenShapeProblems(doc) {
         if (prov.type === "external-community" && !(typeof prov.ref === "string" && GOLDEN_URL_RE.test(prov.ref))) problems.push("entry " + e.id + " external-community ref must be a URL");
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
-        // Same rules as validateDocsGoldenEntry: "file#row" for a file ref, no
-        // whitespace anywhere, path characters only, one normalized spelling.
+        // Same rules as validateDocsGoldenEntry's ref block.
         if (typeof prov.ref === "string") {
-          if (/\s/.test(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
+          const spaced = /\s/.test(prov.ref);
+          if (spaced) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
           if (!GOLDEN_URL_RE.test(prov.ref)) {
-            if (!GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
-              problems.push("entry " + e.id + " provenance.ref may only hold letters, digits, '.', '_', '-', '/' and one '#': '" + prov.ref + "'");
+            if (!spaced && !GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref may only hold letters, digits, '.', '_', '-', '/' and '#': '" + prov.ref + "'");
             }
             const cut = prov.ref.indexOf("#");
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {

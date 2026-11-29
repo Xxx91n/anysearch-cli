@@ -158,9 +158,8 @@ function attach(targetId, why) {
 // rerun matches on that ref instead of on the question — an earlier run can die
 // between the two writes, and the ref is the only thing that survives it.
 const refFor = backfillRef(id);
-// Two rows claiming the same badcase make the corpus ambiguous for any reader,
-// not just for the rerun that would pick one silently and leave the other
-// asserting it is the product of this backfill; name them on both paths.
+// Two rows claiming the same badcase make the corpus ambiguous, so both modes
+// check before attaching.
 const backfilledRows = golden.entries.filter((e) => e.provenance?.ref === refFor);
 if (backfilledRows.length > 1) {
   fail("more than one row carries " + refFor + " (" + backfilledRows.map((e) => e.id).join(", ") + ") — clear the duplicate before rerunning");
@@ -169,6 +168,11 @@ const alreadyBackfilled = backfilledRows[0];
 
 let mode;
 if (into) {
+  // --into names another row while a row already carries the ref: the badcase
+  // would point at one row and the ref at another. Attach to the ref's row.
+  if (alreadyBackfilled && alreadyBackfilled.id !== into) {
+    fail("--into " + into + " would leave " + alreadyBackfilled.id + " still claiming " + refFor + " — attach to " + alreadyBackfilled.id + " instead");
+  }
   mode = attach(into, "same-question regression evidence");
 } else if (alreadyBackfilled) {
   if (alreadyBackfilled.tombstone) {

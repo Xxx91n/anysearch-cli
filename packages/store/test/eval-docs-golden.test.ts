@@ -229,6 +229,26 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
         "the shape gate must accept a URL ref with '#'",
       );
     }
+    // The mirror only ever gets "must refuse" cases above; a mirror that is
+    // stricter than the validator would never go red. Both sides must accept
+    // every legal spelling.
+    for (const ref of ["eval-badcases.json#docs-bc0001", "docs/eval/example.md", "docs/eval/example.md#L12", "packages/store/test/a.test.ts"]) {
+      const legalRow = Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } });
+      const validatorProblems = validateDocsGoldenEntry(legalRow).filter((p) => p.includes("provenance.ref"));
+      assert(
+        validatorProblems.length === 0,
+        "the validator must accept the ref '" + ref + "' (got: " + validatorProblems.join(" | ") + ")",
+      );
+      const gateProblems = goldenShapeProblems({
+        ...good,
+        entries: [legalRow],
+        scopes: { [row.id]: good.scopes[row.id] ?? "live" },
+      }).filter((p) => p.includes("provenance.ref"));
+      assert(
+        gateProblems.length === 0,
+        "the shape gate must accept the ref '" + ref + "' (got: " + gateProblems.join(" | ") + ")",
+      );
+    }
     // The validator checks the one-value rule before its tombstone branch, so a
     // tombstoned row with two values in one dimension is refused there. The
     // gate has to judge it too, and the row on its own has to be clean or the
