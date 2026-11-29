@@ -77,6 +77,20 @@ function configureEnv(mod: TransformersModule): void {
 export type EmbedRole = "query" | "passage";
 
 export const EMBEDDING_MODEL_ID = "Xenova/multilingual-e5-small";
+// Pin the weights to a commit: a branch name would let an upstream force-push
+// change what this process downloads and executes, outside the domain
+// allowlist (that gate covers page reads, not model pulls). transformers.js
+// keys its FS cache by revision, so the first run after a pin change needs the
+// network; until then the vector arm stays empty and search is keyword-only.
+export const EMBEDDING_MODEL_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
+// The identity recorded per vector row (memory_embeddings.model,
+// retrieval_chunk_vectors.model): id + revision. A pin change therefore reads
+// as a new model everywhere, which turns a weights change into one
+// `ans memory backfill-vectors` instead of silently mixing two embeddings.
+export function embeddingModelIdentity(): string {
+  return EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION;
+}
+
 const CB_THRESHOLD = 3;
 
 type ExtractorFn = (input: string, opts: { pooling: string; normalize: boolean }) => Promise<{ data: Float32Array }>;
@@ -106,7 +120,7 @@ async function getExtractor(): Promise<ExtractorFn> {
     loads++;
     extractorPromise = loadTransformers().then((mod) => {
       configureEnv(mod);
-      return mod.pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8" });
+      return mod.pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
     });
   }
   return (await extractorPromise) as unknown as ExtractorFn;
