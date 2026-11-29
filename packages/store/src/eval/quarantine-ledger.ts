@@ -44,6 +44,9 @@ export interface QuarantineEntry {
   reason: string;
   quarantinedAt: string;
   ttlDays: number;
+  // Required on every row, longterm included: isActive and expiredEntries never
+  // read a longterm row's date, but the step summary's ratchet reds one it
+  // cannot parse, whatever the flag says.
   expiresAt: string;
   renewals: number;
   issueUrl?: string;
@@ -101,10 +104,10 @@ function parseQuarantine(raw: string): QuarantineParse {
     const row = e as QuarantineEntry;
     // A row whose expiry does not parse is never active, so keeping it would
     // read as "healthy ledger, nothing quarantined" while the row does nothing.
-    // longterm gets no exemption: the API writes expiresAt on every row it
-    // creates, and scripts/quarantine-ratchet.mjs fail-closes on an unparseable
-    // date whatever the flag says — accepting one here would give the same
-    // ledger two answers.
+    // longterm gets no exemption: rows are hand-edited, and
+    // scripts/quarantine-ratchet.mjs reds an unparseable or missing expiresAt
+    // whatever the flag says — accepting one here would give the same ledger
+    // two answers.
     if (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt))) {
       problems.push(id + ": expiresAt 不是可解析的日期");
       continue;
