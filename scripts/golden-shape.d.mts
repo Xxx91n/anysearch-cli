@@ -9,3 +9,4 @@ export declare const GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]>;
 export declare const GOLDEN_PROVENANCE_TYPES: readonly string[];
 export declare function goldenShapeProblems(doc: unknown): string[];
 export declare function isLiveScope(scope: unknown): scope is "live" | "both";
+export declare function backfillRef(badcaseId: string): string;
