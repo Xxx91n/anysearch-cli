@@ -4,7 +4,6 @@
 // validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
-export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
 // What every live-only reader filters on; the same equality corpus-files.ts

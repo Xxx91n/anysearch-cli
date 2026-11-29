@@ -1,3 +1,21 @@
+## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
+
+一句话说清：**`eval-looks.coverage.json` 原来是人照着语料抄的一份覆盖表，改一条语料就得再抄一遍。现在文件没了：`docsGoldenCoverage(entries)` 直接从语料算每维的条数和分类，代码里只留人做的承诺——哪 8 维、哪一维还没题（`DOCS_GOLDEN_DEFERRED`）、什么时候算有题、谁负责。数字还是 14 / 11 / 14 / 14 / 11 / 14 / 3，但测试不再抄数字，改成查不变量。**
+
+### Changed
+
+- **根文件删掉**：`eval-looks.coverage.json` 和它的 manifest 契约（`CoverageManifest` / `CoverageDimension` 接口、`validateCoverageManifest`、`DOCS_GOLDEN_COVERAGE_SCHEMA`）一起删；`scripts/golden-shape.mjs` 里那个没人读的镜像常量也删了。
+- **现算函数**（`packages/store/src/eval/docs-golden.ts`）：`docsGoldenCoverage(entries)` 按套件数——`DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"]`。看条目的 `domain` 不看套件就会数错：`docs-g0014` 是 `cold` 域，但同属这批 8 维语料。每维返回 `status` / `count` / `classes`，deferred 的连 `entryTrigger` 和 `owner` 一起返回。`classes` 把词表里每个类都列出来，没题的就是 0，不会从表里消失。
+- **只留承诺**：`DOCS_GOLDEN_DEFERRED` 只写 `adversarial` 一条，触发条件是原文「docs 域真实流量里第一次出现注入尝试」，负责人从内部批次号 `B4` 换成 `@Xxx91n`；`recordedAt` 删掉，现算的结果没有「生成日期」。
+- **`crossCheckDocsGolden` 改名 `checkDocsGoldenAllowlist`**：只留「mustHit 的主机在 docs 域白名单里」这一半，不再接 manifest。
+- **回灌脚本**（`scripts/badcase-backfill.mjs`）：不读、不算、不写 coverage，日志里那句 "coverage recounted" 没了；`--new` 仍然拒 deferred 维度，判断从读文件改成读代码里的 `DOCS_GOLDEN_DEFERRED`。
+- **根文件表三处删行**：`ROOT_READERS`、`scripts/test/preflight-root-readers.mjs`、`scripts/test/preflight-plan.test.mjs`。
+
+### Tests
+
+- `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；deferred 的 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉一条：`cold` 域那条的标签要算进报告。
+- `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；新增断言 `--new` 跑完不生成 coverage 文件、输出里没有 "coverage recounted"。
+
 ## Unreleased — #614: 最小事实评测集：整页 vs 500 字，跑出覆盖率/漏检/成本
 
 一句话说清：**以前没人量过「整理时喂整页」到底多记住几条事实。现在有一份固定的小评测集（3 条知识 × 3 个材料页 × 10 条该记的事实），一条命令把同一批材料分别按「搜索给的 500 字片段」和「整页」喂进真正的整理流程，同一个判官逐条判「摘要里说没说这条事实」，输出覆盖率、漏检率和成本。跑下来（deepseek-v4.1-flash，同一个模型十四遍）：整页 13–23/30，片段 10–16/30，十四遍里十一遍为正、三遍打平，净多 0–10 条、中位数 +5；窗口外那一列每遍都是整页更高（多 2–10 条），这才是喂整页买到的深度。代价是每遍 +1279 个输入 token、+5.6k–25.6k 个输出 token，按 $0.30/$1.20 估整轮多花 $0.007–$0.017、平均多记一条 $0.0012–$0.0034；端点不报价时美元写「未知」，不写 0。十四遍里有五遍用的评测集后来被审掉两轮（拆了一条共用同一句引文的事实、把三条 text 砍到引文范围、再把一条和另一条说重了的事实换掉），所以分三组记在 `docs/eval/fact-coverage.md` 里，组和组之间不直接比。**

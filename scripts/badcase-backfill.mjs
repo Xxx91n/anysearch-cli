@@ -4,11 +4,10 @@
 // attach 模式：把已观测 badcase 标记为 promoted，回指既有 golden 条目
 // （同一真实提问的回归证据，不制造重复条目）。
 // node scripts/badcase-backfill.mjs --id docs-bc0001 --new
-// create 模式：为新提问生成下一条 docs-gNNNN golden 条目，并自动重算
-// eval-looks.coverage.json 的 covered 维度计数。只接 docs 域的 answer+mustHit* 提问（写
-// live），而且这条提问带的每个维度都得在 eval-looks.coverage.json 里标成 covered，落在
-// deferred 维度上会被直接拒：先去补覆盖。abstain 等需要 stub lane 的条目要有 kernel
-// scenario fixture，本脚本不造，也一并拒绝。
+// create 模式：为新提问生成下一条 docs-gNNNN golden 条目。只接 docs 域的 answer+mustHit* 提问（写
+// live），而且这条提问带的每个维度都不能落在 DOCS_GOLDEN_DEFERRED 里（deferred 的意思是
+// 还没有一条语料，补一条得先手工把承诺改掉）。coverage 不再有文件要写：它是从语料现算的。
+// abstain 等需要 stub lane 的条目要有 kernel scenario fixture，本脚本不造，也一并拒绝。
 //
 // 禁合成护栏：badcase 必须带 observed + evidence.command，否则拒绝回灌。
 // 写盘前先挡掉 schema、词表、domain、expected、mustHit* 配对、runAt 这些坏输入，
@@ -32,7 +31,6 @@ const ROOT = process.env.ANS_BACKFILL_ROOT
   : resolve(fileURLToPath(new URL("..", import.meta.url)));
 const BADCASES = join(ROOT, "eval-badcases.json");
 const GOLDEN = join(ROOT, GOLDEN_FILE);
-const COVERAGE = join(ROOT, "eval-looks.coverage.json");
 const DOCS_TOML = join(ROOT, "domains", "docs.toml");
 // The store validator the own-checks defer to; a test points this at a path that
 // cannot load to prove the run stops instead of writing an unvalidated row.
@@ -79,19 +77,6 @@ function readJson(file, label) {
     fail("invalid JSON in " + label + ": " + err.message);
   }
 }
-// Only the --new path reads the manifest: --into annotates two existing records
-// and rewrites neither the coverage counts nor anything else in it.
-function readCoverageManifest() {
-  const cov = readJson(COVERAGE, "eval-looks.coverage.json");
-  if (!cov || typeof cov !== "object" || Array.isArray(cov)) fail("eval-looks.coverage.json root must be an object");
-  if (!Array.isArray(cov.dimensions)) fail("eval-looks.coverage.json: dimensions must be an array");
-  // A row that is not an object cannot be covered or deferred; rejecting it here
-  // keeps the script from writing a manifest the store validator would refuse.
-  if (!cov.dimensions.every((d) => d && typeof d === "object" && !Array.isArray(d))) {
-    fail("eval-looks.coverage.json: dimensions must contain objects");
-  }
-  return cov;
-}
 function arg(name) {
   const i = process.argv.indexOf("--" + name);
   return i === -1 ? null : process.argv[i + 1];
@@ -123,7 +108,6 @@ const golden = readJson(GOLDEN, GOLDEN_FILE);
 // fail() for all of them: the first call exits, so a loop shows only one.
 const shapeProblems = goldenShapeProblems(golden);
 if (shapeProblems.length > 0) fail(GOLDEN_FILE + " " + shapeProblems.join("; "));
-const cov = create ? readCoverageManifest() : null;
 
 if (into) {
   const target = golden.entries.find((e) => e.id === into);
@@ -161,17 +145,19 @@ if (into) {
   for (const tag of ["intent:" + bc.intent, "lang:" + bc.questionLang]) {
     if (!tags.includes(tag)) fail(id + " dimensions lack '" + tag + "' — --new would write a row the validator rejects");
   }
-  const coveredDims = new Set(cov.dimensions.filter((d) => d && d.status === "covered").map((d) => d.dimension));
+  // 承诺只在代码里：DOCS_GOLDEN_DEFERRED 说哪一维还没有语料。往那一维补一条，就得
+  // 先把承诺改掉，否则 coverage 的“deferred 是 0 条”当场不成立。
+  const { DOCS_GOLDEN_DEFERRED } = await loadValidator();
   for (const tag of tags) {
     const sep = tag.indexOf(":");
     const dim = tag.slice(0, sep);
     const val = tag.slice(sep + 1);
     const allowed = Object.hasOwn(GOLDEN_DIMENSION_VALUES, dim) ? GOLDEN_DIMENSION_VALUES[dim] : undefined;
     if (!allowed || !allowed.includes(val)) fail(id + " dimension tag outside the eight-dimension vocabulary: " + tag);
-    if (!cov.dimensions.some((d) => d && d.dimension === dim)) {
-      fail(id + " dimension '" + dim + "' is not in eval-looks.coverage.json — add its row there before backfilling it");
+    const deferred = DOCS_GOLDEN_DEFERRED?.[dim];
+    if (deferred) {
+      fail(id + " dimension '" + dim + "' is deferred (first entry: " + deferred.entryTrigger + "); write that row by hand and drop the declaration before backfilling here");
     }
-    if (!coveredDims.has(dim)) fail(id + " dimension '" + dim + "' is deferred in eval-looks.coverage.json; backfill cannot carry it until coverage marks it covered");
   }
   const provType = bc.provenance?.type ?? "internal-dogfood";
   if (provType !== "internal-dogfood") fail("--new only writes internal-dogfood provenance; " + id + " is " + provType);
@@ -266,7 +252,7 @@ if (into) {
   }
   // Element types and shapes were checked above; these loops add only what is
   // not yet known: the scheme, the path form and the tolerate vocabulary.
-  // Hostname only, like crossCheckDocsGolden; URL() lowercases but keeps "www.".
+  // Hostname only, like checkDocsGoldenAllowlist; URL() lowercases but keeps "www.".
   for (const url of mustHitUrls) {
     if (!/^https?:\/\//.test(url)) fail(id + " mustHitUrl must be http(s): " + url);
     let host;
@@ -312,43 +298,13 @@ async function realValidatorProblems(entry) {
   return validateDocsGoldenEntry(entry);
 }
 
-// --new adds a row, so the manifest beside it is recounted and checked against
-// the corpus before anything is written; --into rewrites neither.
+// --new adds a row to a corpus whose hosts are promised to the docs allowlist;
+// the whole file faces that check before anything is written, so a new row
+// cannot smuggle a host in behind the per-field checks above. --into adds none.
 if (create) {
-  // Recount counts and class histograms together: a count-only recount let the
-  // histograms drift.
-  const counts = new Map();
-  const classHist = new Map();
-  for (const e of golden.entries) {
-    for (const t of e.dimensions ?? []) {
-      const s = String(t);
-      const sep = s.indexOf(":");
-      const d = s.slice(0, sep);
-      counts.set(d, (counts.get(d) ?? 0) + 1);
-      const h = classHist.get(d) ?? new Map();
-      h.set(s.slice(sep + 1), (h.get(s.slice(sep + 1)) ?? 0) + 1);
-      classHist.set(d, h);
-    }
-  }
-  for (const d of cov.dimensions) {
-    if (d?.status === "covered") {
-      const n = counts.get(d.dimension) ?? 0;
-      if (n > 0) {
-        d.count = n;
-        if (d.classes) d.classes = Object.fromEntries(classHist.get(d.dimension) ?? []);
-      }
-    }
-  }
-  cov.recordedAt = new Date().toISOString().slice(0, 10);
-
-  // The recounted manifest faces the same validator and cross-check the entry
-  // did, so a wrong recount cannot reach disk.
-  const { validateCoverageManifest, crossCheckDocsGolden } = await loadValidator();
-  const manifestProblems = [
-    ...validateCoverageManifest(cov),
-    ...crossCheckDocsGolden(golden, cov, docsAllowlist()),
-  ];
-  if (manifestProblems.length > 0) fail(id + " would write a coverage manifest that disagrees with the corpus: " + manifestProblems.join("; "));
+  const { checkDocsGoldenAllowlist } = await loadValidator();
+  const allowlistProblems = checkDocsGoldenAllowlist(golden, docsAllowlist());
+  if (allowlistProblems.length > 0) fail(id + " would write a corpus outside the docs allowlist: " + allowlistProblems.join("; "));
 }
 
 // Repo convention: committed ledgers write atomically (tmp + rename).
@@ -359,5 +315,4 @@ function atomicWrite(path, content) {
 }
 atomicWrite(GOLDEN, JSON.stringify(golden, null, 2) + "\n");
 atomicWrite(BADCASES, JSON.stringify(badcases, null, 2) + "\n");
-if (create) atomicWrite(COVERAGE, JSON.stringify(cov, null, 2) + "\n");
-console.log("badcase-backfill: " + id + " promoted (" + (into ? "attach" : "create") + ") under " + ROOT + (create ? "; coverage recounted" : "") + "; run packages/store/test/eval-docs-golden.test.ts to verify");
+console.log("badcase-backfill: " + id + " promoted (" + (into ? "attach" : "create") + ") under " + ROOT + "; run packages/store/test/eval-docs-golden.test.ts to verify");

@@ -240,7 +240,6 @@ export const ROOT_READERS = [
   { path: "AGENTS.md", readers: ["@anysearch-cli/store"] },
   { path: "eval-badcases.json", readers: ["@anysearch-cli/kernel", "@anysearch-cli/store"] },
   { path: "eval-golden.json", readers: ["@anysearch-cli/kernel", "@anysearch-cli/store"] },
-  { path: "eval-looks.coverage.json", readers: ["@anysearch-cli/store"] },
   { path: "eval-looks.json", readers: ["@anysearch-cli/store"] },
 ];
 
