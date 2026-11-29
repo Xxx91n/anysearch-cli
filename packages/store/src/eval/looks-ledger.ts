@@ -20,6 +20,13 @@
 //
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
+//
+// Row 1 of the committed eval-looks.json (verdict "warn", exitCode 0,
+// integrity "failed") is real, not a bug: that peek spent its look, the process
+// died before the row was written, and a person added it by hand afterwards.
+// Read it as "the gate thought this could ship, but that run's evidence is not
+// trustworthy". The bytes are left exactly as they were; this note is the
+// explanation that sits beside them.
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -38,7 +45,43 @@ export interface LooksLedgerEntry {
   look: number; // the OF look number this row spent
   verdict: string; // gate verdict at that look (pass | warn | fail | fingerprint_mismatch)
   exitCode: number; // gate exit code (0 pass/warn, 1 publish-red, 2 unverifiable, 12 mismatch)
-  integrity?: string; // run-level integrity verdict (pass | failed) when available
+  integrity?: string; // run-level integrity verdict (pass | failed); every new row must carry one
+  commit?: string; // GITHUB_SHA — the commit this peek ran on, not the commit that lands the row
+  runUrl?: string; // the Actions run that produced the verdict
+  kMax?: number; // the OF k_max in force when the look was spent
+}
+
+// Which verdict may sit beside which exit code. A row that does not pair would
+// record a state the gate cannot produce, so the writer refuses it outright:
+// exit 0 is pass or warn, 1 and 2 are fail, 12 is fail or fingerprint_mismatch.
+export const LOOK_PAIRINGS: Readonly<Record<number, readonly string[]>> = {
+  0: ["pass", "warn"],
+  1: ["fail"],
+  2: ["fail"],
+  12: ["fail", "fingerprint_mismatch"],
+};
+
+// null when the pair is one the gate can actually return, else the reason it is not.
+export function pairingError(exitCode: number, verdict: string): string | null {
+  const allowed = LOOK_PAIRINGS[exitCode];
+  if (!allowed) {
+    return "eval-looks: exit code " + exitCode + " has no pairing (expected 0, 1, 2 or 12)";
+  }
+  if (!allowed.includes(verdict)) {
+    return "eval-looks: verdict " + JSON.stringify(verdict) + " does not pair with exit code " + exitCode
+      + " (allowed: " + allowed.join(" | ") + ")";
+  }
+  return null;
+}
+
+// Why a new row may not be written: it has no integrity verdict, or its verdict
+// does not pair with its exit code. null means the row is writable. Reads stay
+// tolerant (a legacy @1 row never had the field); this check guards the writer.
+export function lookRowError(row: Pick<LooksLedgerEntry, "exitCode" | "verdict" | "integrity">): string | null {
+  if (row.integrity !== "pass" && row.integrity !== "failed") {
+    return "eval-looks: a row needs integrity \"pass\" or \"failed\", got " + JSON.stringify(row.integrity ?? null);
+  }
+  return pairingError(row.exitCode, row.verdict);
 }
 
 export interface LooksLedgerCompaction {
@@ -202,16 +245,20 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   } as LooksLedger;
 }
 
-// The look number already spent for this key: the newest row's, or — when that row
-// carries no positive look number (a legacy @1 row, or a hand-edited 0) — the row
-// count. nextLook and isLookStale both read this, so the number a run computes and
-// the number it later checks against share one basis and cannot deadlock over a
-// compaction or a legacy row. The ledger can still move between the two reads of
-// cli.ts; that is what isLookStale is for.
+// The look number already spent for this key: the largest one any row for it
+// carries, or — when none carries a positive look number (a legacy @1 row, or a
+// hand-edited 0) — the row count. The maximum, not the newest row and not the
+// count: a compaction drops the oldest rows but the numbers in the file are the
+// truth, so a later append must continue from the highest one and never reuse a
+// number the history already spent. nextLook and isLookStale both read this, so
+// the number a run computes and the number it later checks against share one
+// basis. The ledger can still move between the two reads of cli.ts; that is what
+// isLookStale is for.
 function spentLook(ledger: LooksLedger, key: string): number {
-  const known = latestLook(ledger, key)?.look ?? 0;
+  const rows = ledger.looks.filter((l) => l.key === key);
+  const known = rows.reduce((max, row) => Math.max(max, row.look), 0);
   if (known > 0) return known;
-  return ledger.looks.filter((l) => l.key === key).length;
+  return rows.length;
 }
 
 export function nextLook(ledger: LooksLedger, key: string): number {
@@ -265,6 +312,37 @@ export function writeLooksLedger(file: string, ledger: LooksLedger): void {
       // the write failure is what matters
     }
     throw err;
+  }
+}
+
+// Every field the row was written with, compared one by one against the row that
+// reads back. `absent` stands in for a missing or undefined value: canonicalize
+// refuses undefined, and a key JSON.stringify dropped is a difference.
+function rowDrift(expected: LooksLedgerEntry, actual: LooksLedgerEntry): string[] {
+  const e = expected as unknown as Record<string, unknown>;
+  const a = actual as unknown as Record<string, unknown>;
+  const keys = new Set([...Object.keys(e), ...Object.keys(a)]);
+  const form = (obj: Record<string, unknown>, key: string): string =>
+    Object.hasOwn(obj, key) && obj[key] !== undefined ? canonicalize(obj[key]) : "absent";
+  return [...keys].filter((key) => form(e, key) !== form(a, key));
+}
+
+// Read the file back and compare the row just appended, field by field. A
+// write that reports success but lands something else (a truncated document, a
+// concurrent writer, a wrong serializer) would otherwise sit in the ledger as
+// evidence nobody checks. Throwing leaves the file exactly as written, for a
+// human to look at.
+export function verifyAppendedLook(file: string, key: string, entry: LooksLedgerEntry): void {
+  const readBack = readLooksLedger(file, { quiet: true });
+  const row = latestLook(readBack, key);
+  if (!row) {
+    throw new Error("eval-looks: the row for " + key + " is not in " + file + " after the write"
+      + "; the file is left as it is for a human to inspect");
+  }
+  const drift = rowDrift(entry, row);
+  if (drift.length > 0) {
+    throw new Error("eval-looks: the row for " + key + " did not read back as written (" + drift.join(", ")
+      + " differ) in " + file + "; the file is left as it is for a human to inspect");
   }
 }
 

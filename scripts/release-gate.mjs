@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER = path.join(ROOT, "eval-looks.json");
+const LEDGER_LABEL = path.relative(ROOT, LEDGER);
 const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
 // A pre-tag verdict is a snapshot of the frozen golden set; it stays valid for this many days.
 const VERDICT_TTL_DAYS = 30;
@@ -27,6 +28,14 @@ const VERDICT_TTL_DAYS = 30;
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
+
+// The whole row as one JSON line, plus the file it belongs to. Both the success
+// and the failure path print it: when the ledger commit is blocked (GH006), a
+// person opens a PR and adds this row by hand, so they need it verbatim.
+function logRow(row, stream = process.stdout) {
+  if (!row) return;
+  stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
+}
 
 function fingerprintPair() {
   const b = readJson(BASELINE);
@@ -62,13 +71,23 @@ function preTag() {
   const code = res.status ?? -1;
   const key = fingerprintPair();
   const row = latestRow(key);
-  if (code !== 0) fail("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""));
+  if (code !== 0) {
+    logRow(row, process.stderr);
+    fail("decision-grade eval exited " + code + " — publish-red, tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""));
+  }
   if (!row) fail("decision-grade eval exited 0 but no ledger row was appended for " + key);
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); only publish-red (exit 1) / unverifiable (2) / mismatch (12) block a tag.
-  if (row.exitCode !== 0) fail("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode);
-  if (row.integrity !== "pass") fail("pre-tag integrity verdict is not pass: " + row.integrity);
+  if (row.exitCode !== 0) {
+    logRow(row, process.stderr);
+    fail("pre-tag verdict is publish-red: verdict=" + row.verdict + " exit=" + row.exitCode);
+  }
+  if (row.integrity !== "pass") {
+    logRow(row, process.stderr);
+    fail("pre-tag integrity verdict is not pass: " + row.integrity);
+  }
   ok("pre-tag verdict " + String(row.verdict).toUpperCase() + " (exit 0, integrity pass, look " + row.look + " at " + row.at + "); commit eval-looks.json, then push the tag");
+  logRow(row);
 }
 
 function postTag() {
