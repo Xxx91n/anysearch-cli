@@ -194,17 +194,19 @@ fs.rmSync(tmp, { force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// --- 9. one writer, and a bad read never spends a look ---------------------
+// --- 9. one writer, and a bad ledger never spends minutes of eval -----------
 {
   const cliSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "cli.ts"), "utf8");
   assert(!cliSrc.includes("writeFileSync(LOOKS_LEDGER_PATH"), "the ledger is never written directly");
   assert(cliSrc.includes("writeLooksLedger(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLooksLedger");
   assert(cliSrc.includes("writeLooksLedger(looksPath"), "the release append writes through writeLooksLedger");
-  assert(cliSrc.indexOf("readLooksLedger(looksPath)") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
-  assert(/try \{\s*looks = readLooksLedger\(looksPath\);/.test(cliSrc), "the ordinary eval path reports a corrupt ledger as one line, not a stack");
+  assert(cliSrc.includes("function readLedgerOrExit(") && cliSrc.includes("function ledgerFailure("), "one helper reports a bad ledger read or write as a single line");
+  assert(/try \{\s*writeLooksLedger\(looksPath, looks\);/.test(cliSrc), "a failed ledger write reports one line, not a stack");
+  assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("const report = await runAll"), "the ledger is read before the eval spends its minutes");
+  assert(cliSrc.indexOf("readLedgerOrExit(looksPath") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
   const calibrate = cliSrc.slice(cliSrc.indexOf("if (calibrateIdx >= 0)"), cliSrc.indexOf("const report = await runAll"));
-  assert(calibrate.includes("readLooksLedger(LOOKS_LEDGER_PATH)"), "calibrate reads the ledger");
-  assert(calibrate.indexOf("readLooksLedger(LOOKS_LEDGER_PATH)") < calibrate.indexOf("runAll(GOLDEN_CASES)"), "calibrate fails on a corrupt ledger before spending the 50 runs");
+  assert(calibrate.includes("readLedgerOrExit(LOOKS_LEDGER_PATH"), "calibrate reads through the same helper");
+  assert(calibrate.indexOf("readLedgerOrExit(LOOKS_LEDGER_PATH") < calibrate.indexOf("runAll(GOLDEN_CASES)"), "calibrate fails on a corrupt ledger before spending the 50 runs");
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");

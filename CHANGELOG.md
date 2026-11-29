@@ -7,6 +7,7 @@
 - **读坏就报错**（`packages/store/src/eval/looks-ledger.ts` 的 `readLooksLedger`）：上面那些坏输入全部抛错，不再返回空账本；文件不在也算坏——账本是提交进仓库的，干净 checkout 一定有一份。`@1` 老格式照旧认，读回来升级成 `@2`；不认识的根字段和行字段照旧原样带过去（`schema_version:1` 就是靠这个活下来的）。报错都带文件名，CI 里一眼看出是哪个文件坏了。
 - **写改成原子写**（同文件的 `writeLooksLedger`）：先把整份文档写到同目录的 `<file>.<pid>.tmp`，再改名盖过去；临时文件写失败或改名失败，都尽力删掉临时文件、把错抛出去，旧文件保持原样。不加 `.bak`、不 fsync、不重试——git 就是备份，提交就是落盘点。发版 peek 和人工 `--calibrate` 都走这一个写函数。临时文件模式 `eval-looks.json.*.tmp` 也进了 `.gitignore`：进程被强杀时留下的残留不会弄脏 ship-gate 的干净树检查。
 - **`--calibrate` 不再静默重置**（`packages/store/src/eval/cli.ts`）：进分支先读账本，读坏就打印原因、退出 2，不白跑 50 轮，也不会先把 baseline 写了再说；只有读得动的账本才允许被重置。
+- **坏账本不再白跑**（同文件的 `readLedgerOrExit` / `ledgerFailure`）：普通和发版路径也在 `runAll` 之前读账本，读坏就一行原因、退 2，不再等整轮评测跑完才报；写账本失败同样一行原因退 2，不再吐 `internal error` 加堆栈。
 
 ### Tests
 
