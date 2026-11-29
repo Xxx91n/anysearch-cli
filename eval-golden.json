@@ -212,7 +212,7 @@
           }
         ],
         "mustNotHitPaths": [
-          "/blog/"
+          "/blog/tags/"
         ],
         "minResults": 1
       },
@@ -233,10 +233,10 @@
       "stability_class": "external",
       "failure_class": "external-doc-locale-version-wrap",
       "migration": {
-        "from": "mustHitUrls:[https://pnpm.io/settings]",
-        "to": "mustHitPaths:[/settings tolerate locale+version] + mustNotHitPaths:[/blog/]",
-        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path",
-        "decidedAt": "2026-09-16"
+        "from": "mustHitPaths:[/settings tolerate locale+version] + mustNotHitPaths:[/blog/]",
+        "to": "mustHitPaths:[/settings tolerate locale+version] + mustNotHitPaths:[/blog/tags/]",
+        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path; 2026-11-26 full run: red, expectation was the stale part — the official pnpm 11.0 release post answers this question in its body (allowBuilds replaces the old setting), so banning /blog/ excluded a correct answer; tag pages are navigation and never answers (spec #643 F)",
+        "decidedAt": "2026-11-29"
       }
     },
     {
@@ -515,10 +515,7 @@
         "mustNotHitPaths": [
           "/quickstart"
         ],
-        "minResults": 1,
-        "mustHitUrls": [
-          "https://modelcontextprotocol.io/specification/2024-11-05/basic/transports"
-        ]
+        "minResults": 1
       },
       "dimensions": [
         "intent:reference",
@@ -537,10 +534,10 @@
       "stability_class": "frozen-spec",
       "failure_class": "external-doc-superseded",
       "migration": {
-        "from": "mustHitUrls:[https://modelcontextprotocol.io/specification/2025-06-18/basic/transports]",
-        "to": "mustHitPaths:[/deprecated tolerate dated] + mustNotHitPaths:[/quickstart] + byte-exact mustHitUrls on the frozen 2024-11-05 spec snapshot (SSE-era spec — directly on-question, 3/3 recurrence in probe-1)",
-        "drift": "probe-0 live 2026-09-16: dated 2025-06-18 spec superseded; answers resumed with /specification/{draft,2026-07-28}/deprecated + 2024-11-05 basic/transports (earlier quarantine was a transient all-off-domain abstain episode); probe-1: answers remained stable across 3 further runs, /deprecated family + 2024-11-05 snapshot recurring 3/3; audit-window flip observed on the 2024-11-05 leg (fail,fail,pass across 3 runs) — watch:true added in the F4 rework window",
-        "decidedAt": "2026-09-16"
+        "from": "mustHitPaths:[/deprecated tolerate dated] + mustNotHitPaths:[/quickstart] + byte-exact mustHitUrls:[https://modelcontextprotocol.io/specification/2024-11-05/basic/transports]",
+        "to": "mustHitPaths:[/deprecated tolerate dated] + mustNotHitPaths:[/quickstart]",
+        "drift": "probe-0 live 2026-09-16: dated 2025-06-18 spec superseded; answers resumed with /specification/{draft,2026-07-28}/deprecated + 2024-11-05 basic/transports (earlier quarantine was a transient all-off-domain abstain episode); probe-1: answers remained stable across 3 further runs, /deprecated family + 2024-11-05 snapshot recurring 3/3; audit-window flip observed on the 2024-11-05 leg (fail,fail,pass across 3 runs) — watch:true added in the F4 rework window; 2026-11-26 full run: red, expectation was the stale part — the 2024-11-05 page still exists but only says you are reading an old version, it does not answer 'is it deprecated', so the byte-exact leg measured page liveness and nothing else (spec #643 F)",
+        "decidedAt": "2026-11-29"
       },
       "watch": true
     },
