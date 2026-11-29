@@ -28,9 +28,12 @@ function usableArmList(value: unknown): value is string[] {
 // sites throw the same sentence, and a host reading one of them needs to know
 // which surface asked before it can find the round that wrote a bad envelope.
 export function envelopeArmLists(metadata: unknown, where?: string): EnvelopeArmLists {
-  const probe = metadata as Partial<ArmMeta> | undefined;
+  const probe = (metadata ?? {}) as Partial<ArmMeta>;
   const at = where ? " (" + where + ")" : "";
-  const absent = ARM_FIELDS.filter((field) => probe?.[field] === undefined);
+  // Presence, not `=== undefined`: a host that wrote `providersCancelled: null`
+  // wrote the field, and calling it missing sends that host looking for a key it
+  // already has. A present value that is not a provider-id list is malformed.
+  const absent = ARM_FIELDS.filter((field) => !Object.prototype.hasOwnProperty.call(probe, field));
   if (absent.length > 0) throw new Error("retriever envelope metadata missing " + absent.join(", ") + at);
   const malformed = ARM_FIELDS.filter((field) => !usableArmList(probe?.[field]));
   if (malformed.length > 0) {

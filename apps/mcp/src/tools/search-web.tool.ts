@@ -66,11 +66,14 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             signal,
           });
 
+          // Arm lists first: outcomeOf reads metadata.outcome, so a host that
+          // sent no metadata at all would get a TypeError about `outcome`
+          // instead of the message naming the fields it has to write.
+          const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
           // Only `failed` is an error: every queried arm died. The other four
           // verdicts are successes with their value named in the output; the
           // engine decides which, this surface never re-judges.
           const outcome = outcomeOf(envelope);
-          const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
           const providerElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
           const providerErrorClasses = envelope.metadata?.providerErrorClasses;
           const providerErrorRetryAfter = envelope.metadata?.providerErrorRetryAfterSeconds;

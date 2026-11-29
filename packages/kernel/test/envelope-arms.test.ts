@@ -31,6 +31,18 @@ test("absent metadata names all three", () => {
   assert.throws(() => envelopeArmLists(null), /missing providersQueried, providersCancelled, providersFailed$/);
 });
 
+// Writing the field with a null value is not the same as not writing it: the
+// host has the key and must be told the value is unusable.
+test("a null list is malformed, not missing", () => {
+  for (const field of ["providersQueried", "providersCancelled", "providersFailed"]) {
+    assert.throws(
+      () => envelopeArmLists({ ...full, [field]: null }),
+      new RegExp("retriever envelope metadata malformed: " + field + " must be a string\[\] of provider ids"),
+      field + " written as null must read as malformed",
+    );
+  }
+});
+
 test("a list holding a non-string or empty id is refused as malformed", () => {
   for (const bad of [[null], [{ id: "exa" }], [""], [7]]) {
     assert.throws(
