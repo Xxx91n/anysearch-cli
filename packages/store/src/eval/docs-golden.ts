@@ -395,6 +395,14 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     }
     if (!tags.includes("intent:" + e.intent)) p.push("missing intent tag consistent with intent field");
     if (!tags.includes("lang:" + e.questionLang)) p.push("missing lang tag consistent with questionLang");
+    // Design: an answer row names a source tier and an attribution surface; an
+    // abstain row names neither because it attributes nothing — the coverage
+    // test pins the same pair, and this stops a hand-written or backfilled row
+    // from reaching the corpus without it.
+    if (exp?.verdict === "answer") {
+      if (!tags.some((d) => String(d).startsWith("source-tier:"))) p.push("answer entry must carry a source-tier tag");
+      if (!tags.some((d) => String(d).startsWith("attribution:"))) p.push("answer entry must carry an attribution tag");
+    }
   }
   if (e.stability_class !== undefined && !DOCS_GOLDEN_STABILITY_CLASSES.includes(e.stability_class as DocsGoldenStabilityClass)) p.push("stability_class outside controlled|frozen-spec|external");
   if (e.failure_class !== undefined && (typeof e.failure_class !== "string" || e.failure_class.length === 0)) p.push("failure_class must be a non-empty string");
@@ -492,10 +500,10 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 }
 
 // The one place coverage is answered: a question asked of the corpus, computed
-// fresh every time it is asked. Covered dimensions come from the vocabulary;
-// the status and the promise behind a deferred one come from
-// DOCS_GOLDEN_DEFERRED, so nothing here can claim a dimension is covered when
-// no row carries it.
+// fresh every time it is asked. Every vocabulary dimension is reported, and its
+// status is the hand-written promise in DOCS_GOLDEN_DEFERRED — a dimension
+// promised covered but with no row keeps that status and shows count 0, so the
+// gap is visible instead of quietly turning the promise into "deferred".
 export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
   const classes = new Map<string, Record<string, number>>();

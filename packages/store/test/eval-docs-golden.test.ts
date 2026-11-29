@@ -174,6 +174,8 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
       ["a stability_class outside the vocabulary", onlyRow({ stability_class: "stable" })],
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
+      ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
+      ["an answer row without an attribution tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("attribution:")) })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
@@ -338,8 +340,8 @@ assert(
   "the report answers each of the eight promised dimensions exactly once (got " + reported.join(", ") + ")",
 );
 assert(
-  JSON.stringify([...coverage.suite].sort()) === JSON.stringify([...DOCS_GOLDEN_SUITE_MEMBERS].sort()),
-  "the report names the suite it counted",
+  JSON.stringify([...coverage.suite].sort()) === JSON.stringify(["cold", "docs"]),
+  "the report names the suite it counted (docs + cold, not the entry domain)",
 );
 for (const d of coverage.dimensions) {
   if (d.status === "deferred") {

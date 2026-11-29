@@ -126,6 +126,15 @@ export function goldenShapeProblems(doc) {
         continue;
       }
       if (!scoped) problems.push("entry " + e.id + " has no scope");
+      // Same rule as the store validator: a docs answer row names a source tier
+      // and an attribution surface; the vertical family states its expectations
+      // in expected.vertical instead and is exempt.
+      const isVerticalRow = e.vertical !== undefined || (expected && typeof expected === "object" && expected.vertical !== undefined);
+      if (!isVerticalRow && verdict === "answer") {
+        const tags = Array.isArray(e.dimensions) ? e.dimensions : [];
+        if (!tags.some((t) => typeof t === "string" && t.startsWith("source-tier:"))) problems.push("entry " + e.id + " answer row must carry a source-tier tag");
+        if (!tags.some((t) => typeof t === "string" && t.startsWith("attribution:"))) problems.push("entry " + e.id + " answer row must carry an attribution tag");
+      }
     }
     for (const id of Object.keys(scopes)) {
       if (!ids.has(id)) problems.push("scope for unknown entry " + id);

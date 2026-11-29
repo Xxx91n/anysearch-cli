@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -73,7 +73,7 @@ function badcase() {
     expected: expected(),
     intent: "howto",
     questionLang: "en",
-    dimensions: ["intent:howto", "lang:en"],
+    dimensions: ["intent:howto", "lang:en", "source-tier:reference", "attribution:claim"],
     stability_class: "controlled",
     provenance: { type: "internal-dogfood" },
   };
@@ -87,7 +87,7 @@ function liveRow(id, question) {
     questionLang: "en",
     intent: "howto",
     expected: expected(),
-    dimensions: ["intent:howto", "lang:en"],
+    dimensions: ["intent:howto", "lang:en", "source-tier:reference", "attribution:claim"],
     provenance: { type: "internal-dogfood", ref: "eval-badcases.json", harvestedAt: "2026-01-01" },
   };
 }
@@ -195,6 +195,18 @@ const REJECTS = [
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].question = "short"; },
     pattern: /at least 8 characters/,
+  },
+  {
+    name: "--new rejects an answer row without a source tier",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("source-tier:")); },
+    pattern: /answer entry must carry a source-tier tag/,
+  },
+  {
+    name: "--new rejects an answer row without an attribution surface",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("attribution:")); },
+    pattern: /answer entry must carry an attribution tag/,
   },
   {
     name: "--new rejects a dimension tag outside the vocabulary",
