@@ -12,6 +12,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const QUARANTINE_SCHEMA = "anysearch/eval-quarantine@1";
+// Where the ledger lives, relative to the repo root. One place knows; the live
+// executor and the report script both read it from here instead of spelling the
+// path out again.
+export const QUARANTINE_FILE_REL = "packages/store/eval-quarantine.json";
 export const QUARANTINE_TTL_DAYS = 30;
 export const QUARANTINE_REVIEW_INTERVAL_DAYS = 7;
 export const QUARANTINE_MAX_RENEWALS = 2;

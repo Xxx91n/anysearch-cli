@@ -42,10 +42,10 @@ import { spawnSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
+import { readQuarantine, activeIds, QUARANTINE_FILE_REL } from "../../src/eval/quarantine-ledger";
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
-import { unmeasuredReason, roundInconclusive, roundEmpty } from "../../src/eval/live-verdict";
+import { unmeasuredReason, roundInconclusive, roundEmpty, type LiveSearchJson } from "../../src/eval/live-verdict";
 import { DOCS_SUMMARY_SCHEMA, type DocsRunEntry, type DocsRunSummary } from "../../src/eval/live-report";
 import { redactSecrets } from "@anysearch-cli/retriever";
 
@@ -85,7 +85,7 @@ let skippedReason: string | null = null;
 // Per-provider tallies: one dead arm must stay visible even when another arm
 // answers the entry ("一家没回来只记这一家").
 const providerTally: Record<string, { queried: number; failed: number; cancelled: number }> = {};
-function tallyProviders(j: any): void {
+function tallyProviders(j: LiveSearchJson): void {
   const bump = (name: unknown, kind: "queried" | "failed" | "cancelled"): void => {
     if (typeof name !== "string" || name.length === 0) return;
     const row = providerTally[name] ?? (providerTally[name] = { queried: 0, failed: 0, cancelled: 0 });
@@ -241,7 +241,7 @@ function main() {
   // active-quarantined entries are reported, not
   // silently skipped — the quarantine mark is policy, the TTL clock lives in
   // eval-quarantine.json. Classification = the ledger's single implementation.
-  const qPath = join(root, "packages", "store", "eval-quarantine.json");
+  const qPath = join(root, QUARANTINE_FILE_REL);
   const quarantined = new Set<string>(activeIds(readQuarantine(qPath), new Date().toISOString()));
   const priorVerdicts = evidenceMode ? lastEvidenceVerdicts(evidenceLog) : new Map<string, EvidenceRecord>();
 

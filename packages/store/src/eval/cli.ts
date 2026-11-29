@@ -14,23 +14,14 @@ import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
 import { appendLook, emptyLooksLedger, isLookStale, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
-import { activeIds, expiredEntries, readQuarantine } from "./quarantine-ledger";
+import { activeIds, expiredEntries, readQuarantine, QUARANTINE_FILE_REL } from "./quarantine-ledger";
+import { repoRoot } from "./repo-root";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
 
 /** The database this run writes to, by the product's own rule. */
 function durableDbPath(): string {
   return ansDurableDbPath();
-}
-
-function repoRoot(): string {
-  let d = dirname(fileURLToPath(import.meta.url));
-  for (; ;) {
-    if (existsSync(join(d, "turbo.json"))) return d;
-    const p = dirname(d);
-    if (p === d) throw new Error("turbo.json not found walking up from " + d);
-    d = p;
-  }
 }
 
 // A bad ledger read or write ends the run with one line naming the file and the
@@ -207,7 +198,7 @@ async function main(): Promise<number> {
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]!) : join(root, ".ship-gate");
   const baselinePath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "eval-baseline.json");
   // flaky-case quarantine ledger (policy layer, next to the baseline).
-  const quarantinePath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "eval-quarantine.json");
+  const quarantinePath = join(repoRoot(), QUARANTINE_FILE_REL);
   const quarantine = readQuarantine(quarantinePath);
   const quarantineActive = activeIds(quarantine, new Date().toISOString());
   const quarantineExpired = expiredEntries(quarantine, new Date().toISOString()).map((e) => e.id);
