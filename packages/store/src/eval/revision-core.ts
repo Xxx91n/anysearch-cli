@@ -1,6 +1,8 @@
-// -D13: pure calibration revision lifecycle core. No runtime dependency.
+// -D13: pure calibration revision lifecycle core. Node builtins plus the one
+// canonical-JSON leaf.
 // Immutable semantic payloads, JCS fingerprints, L0/L1/L2 gates, retire/prune/migrate plans.
 import { createHash } from "node:crypto";
+import { canonicalize } from "@anysearch-cli/retriever";
 import type { CalibrationCase } from "./calibration-cases";
 import { CALIBRATION_CASES } from "./calibration-cases";
 import { labelsFingerprint, parseLabelLines, type CalibrationLabelRecord } from "./calibration-labels";
@@ -64,14 +66,8 @@ export interface CaseRetireTombstone {
   supersededBy?: string;
 }
 
-// RFC 8785 JCS-like canonicalization. The semantic payload intentionally excludes schema,
-// so fingerprints do not change merely because the transport schema is bumped.
-function jcs(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(jcs).join(",") + "]";
-  const record = value as Record<string, unknown>;
-  return "{" + Object.keys(record).sort().map((key) => JSON.stringify(key) + ":" + jcs(record[key])).join(",") + "}";
-}
+// The semantic payload intentionally excludes schema, so fingerprints do not
+// change merely because the transport schema is bumped.
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -90,7 +86,7 @@ export function canonicalLabelRecord(record: CalibrationLabelRecord): Record<str
 
 export function canonicalLabelsPayload(records: CalibrationLabelRecord[]): string {
   const sorted = [...records].sort((a, b) => a.caseId.localeCompare(b.caseId));
-  return jcs(sorted.map(canonicalLabelRecord));
+  return canonicalize(sorted.map(canonicalLabelRecord));
 }
 
 export function labelsDigest(records: CalibrationLabelRecord[]): string {
@@ -103,7 +99,7 @@ export function revisionDigest(records: CalibrationLabelRecord[]): string {
 
 export function canonicalSeedPayload(cases: CalibrationCase[]): string {
   const sorted = [...cases].sort((a, b) => a.id.localeCompare(b.id));
-  return jcs(sorted.map((c) => ({
+  return canonicalize(sorted.map((c) => ({
     id: c.id,
     group: c.group,
     query: c.query,

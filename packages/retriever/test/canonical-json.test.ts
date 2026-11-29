@@ -24,6 +24,11 @@ test("key order in the input does not change the output", () => {
   assert.equal(canonicalize({ a: 1, b: 2 }), canonicalize({ b: 2, a: 1 }));
 });
 
+test("a value with no JSON form is refused, not stringified away", () => {
+  for (const bad of [undefined, () => 1, Symbol("x")]) assert.throws(() => canonicalize(bad), /has no JSON form/);
+  assert.throws(() => canonicalize({ a: undefined }), /has no JSON form/);
+});
+
 // Two callers hash the result and compare it across runs, so the leaf must not
 // start importing anything: a dependency here would land in their graph too.
 test("the leaf imports nothing", () => {
