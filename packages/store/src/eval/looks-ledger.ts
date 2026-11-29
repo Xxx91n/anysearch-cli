@@ -9,10 +9,10 @@
 // Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
 // block a pre-split checkout left behind, and writes one stderr line when it does.
 //
-// Design: reads are fail-closed — a missing or unreadable file, bad JSON, a
-// non-object root, a `looks` that is not an array, an unknown `schema`, or a row
-// that is not an object or lacks string `key`/`at` throws instead of coming back
-// as an empty ledger, because the next append would then erase committed rows.
+// Design: reads are fail-closed — a missing or unreadable file, bad JSON, a root
+// that is not a plain object (an array or null included), a `looks` that is not
+// an array, an unknown `schema`, or a row that is not an object or lacks string
+// `key`/`at` throws, because the next append would otherwise erase committed rows.
 // Design: writes are atomic — the bytes go to `<file>.<pid>.tmp` beside the
 // ledger and are renamed over it, so a failed write leaves the old file as it
 // was; no .bak and no fsync, because git is the backup and the commit is the
@@ -105,8 +105,7 @@ function hashRows(rows: LooksLedgerEntry[]): string {
   return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 }
 
-// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2; anything this
-// reader cannot read throws instead of coming back as an empty ledger.
+// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2.
 export function readLooksLedger(file: string): LooksLedger {
   let text: string;
   try {
@@ -225,7 +224,8 @@ export function writeLooksLedger(file: string, ledger: LooksLedger): void {
     try {
       unlinkSync(tmp);
     } catch {
-      // the temp file may never have been written; the old file is what matters
+      // could not remove it (a directory sits there, permissions, already gone);
+      // the write failure is what matters
     }
     throw err;
   }

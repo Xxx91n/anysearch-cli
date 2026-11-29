@@ -70,7 +70,5 @@ apps/cli/.build-stamp.json
 /apps/cli/mcp/
 /apps/cli/plugin/
 
-# atomic-write temp for the eval look ledger (`<file>.<pid>.tmp`, #660).
-# A killed write can leave one at the repo root; it is never a repo artifact,
-# and an untracked file there breaks ship-gate's clean-tree invariant.
+# eval 账本原子写的临时文件（<file>.<pid>.tmp）：进程被强杀会留下，别让它进仓库。
 eval-looks.json.*.tmp
