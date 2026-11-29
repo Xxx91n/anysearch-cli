@@ -430,7 +430,9 @@ Rules behind the table:
   build record used to read exactly like "never configured". The record
   describes the credential generation that fanout used: a running MCP server
   rereads the file before every search, so a repair shows up on the next
-  search and the notice says so. The raw sentence for the same fault (path,
+  search and the notice says so. The CLI `ans chat` is the exception: it keeps
+  the parse it took at session start, so a file edit takes effect on the next
+  `ans chat`. The raw sentence for the same fault (path,
   line/column) is written to stderr when a generation is built; `stderr` is
   outside the protocol, and a client may capture, forward or drop it, so a host
   cannot be expected to read it — which is why the record carries the fact

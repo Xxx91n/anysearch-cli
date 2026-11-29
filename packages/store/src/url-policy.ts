@@ -164,11 +164,7 @@ export interface PolicySourceVersion {
 // watch exactly the same list — a `base` living only in ANS_DOMAINS_DIR was
 // invisible to the envelope while the reloader re-read it, which is the stale
 // cache this check exists to prevent.
-function defaultChainDirs(
-  tomlPath: string,
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
-): string[] {
+function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) dirs.push(envDir);
