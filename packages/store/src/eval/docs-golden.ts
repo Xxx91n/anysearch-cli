@@ -245,21 +245,9 @@ export const DOCS_GOLDEN_ID_RE = /^(docs-g\d{4}|vert-[a-z]\d{4}|ctrl-[a-z]?\d{3,
 // external-community rule and by the scratch trigger's local-only carve-out.
 const DOCS_GOLDEN_URL_RE = /^https?:\/\//;
 
-// Design: the scratch trigger names every LOCAL spelling of the untracked `.scratch`
-// workspace — any path position (`.gitignore` ignores it at every depth, so a
-// prefix-anchored trigger would let `./.scratch/x` dodge it), `\` normalized
-// to `/` (a Windows `.scratch\x` resolves on the author's host and never in CI), the
-// bare directory itself, and case-insensitively (on a `core.ignorecase` host
-// `.SCRATCH/x` IS the ignored directory — `git check-ignore` proves it — so an
-// uppercase spelling names an anchor whose existence depends on the contributor's
-// filesystem). It stays segment-bounded, so `.scratchpad` is still a live path.
-// Lowercase http(s) URLs are exempt: CI resolves them, so they are live anchors, not
-// history. Every other ref pointing into a `.scratch` segment is scratch — any other
-// scheme (`file://`, scheme-relative `//host/…`) and any other spelling of the scheme
-// too, since `DOCS_GOLDEN_URL_RE` is exactly the shape the external-community rule
-// already accepts. Consequence, recorded because it is not obvious: the spelling
-// side is broad, so `pkg/.scratch/x`, `.scratch\x`, `.SCRATCH/x` and a bare
-// `.scratch` are all classified as scratch, on purpose.
+// Every local spelling of the untracked `.scratch` workspace, at any depth:
+// either separator, any case, segment-bounded (so `.scratchpad` stays live), and
+// a bare `.scratch`. Lowercase http(s) URLs are live anchors, so they are exempt.
 export function isScratchRef(ref: unknown): boolean {
   if (typeof ref !== "string" || DOCS_GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
@@ -453,8 +441,9 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     if (prov.type === "external-community" && !DOCS_GOLDEN_URL_RE.test(prov.ref ?? "")) p.push("external-community ref must be a URL");
     // .scratch refs are untracked, so a clean checkout (CI) cannot resolve one.
     // Evidence goes into docs/eval/ and is committed; there is no marker that
-    // makes a .scratch ref legal (see Design note).
+    // makes a .scratch path legal (see Design note).
     if (isScratchRef(prov.ref)) p.push("provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
+    if (isScratchRef(prov.audit)) p.push("provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
     // (vi): built corpus carries reviewer + audit trail.
     // constructed = human-authored -> reviewer required (reviewer = author id).
     // llm-assisted = cross-family LLM draft, human-reviewed -> reviewer AND

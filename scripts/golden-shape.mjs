@@ -19,6 +19,13 @@ export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
 // field below; a rule added here without one there (or the reverse) is the drift
 // it exists to catch.
 const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
+// Mirrors isScratchRef in the store validator: every local spelling of the
+// untracked .scratch workspace, with lowercase http(s) URLs exempt.
+const GOLDEN_URL_RE = /^https?:\/\//;
+function isScratchRef(ref) {
+  if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
+  return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
+}
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
 // Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
@@ -102,6 +109,8 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
+        if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
+        if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         // The reviewer and audit trails are only owed by the two types that
         // claim a human or a model wrote the row; the rest owe the date.
         if ((prov.type === "constructed" || prov.type === "llm-assisted") && (typeof prov.reviewer !== "string" || prov.reviewer.length === 0)) {

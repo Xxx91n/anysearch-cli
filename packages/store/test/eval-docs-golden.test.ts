@@ -171,6 +171,8 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
+      ["a provenance ref inside .scratch/", onlyRow({ provenance: { type: "internal-dogfood", ref: ".scratch/grill-round-99/handoffs/next-round.md", harvestedAt: "2026-01-01" } })],
+      ["an audit trail inside .scratch/", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone", audit: ".scratch/grill-round-99/evidence/t1.md" } })],
       ["a stability_class outside the vocabulary", onlyRow({ stability_class: "stable" })],
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
       ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
