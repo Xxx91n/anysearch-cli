@@ -11,6 +11,7 @@ import { scanTomlSegments, appendTomlArrayTable } from "../../src/host-wiring/to
 import { wiringRoot, appendEntry } from "../../src/host-wiring/journal.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 import { runHost } from "../../src/commands/host.js";
+import { shapeOf } from "../helpers/toml-shape.js";
 
 test("混合钩子组（组里既有我们的也有别人的命令）：接入和移除都保留现场报冲突", async () => {
   const f = fixture();
@@ -239,8 +240,8 @@ test("移除后再接入：基线不被移除记录清零，不误报「没有�
   // 写完的文件里我们的条目在，别人家的还在。
   const mcp = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(mcp.ok);
-  assert.deepEqual((mcp.value as any).mcpServers.anysearch, { command: "ans-mcp", args: [], env: {} });
-  assert.deepEqual((mcp.value as any).mcpServers.context7, { command: "npx", args: ["-y", "@upstash/context7-mcp"] });
+  assert.deepEqual(shapeOf((mcp.value as any).mcpServers.anysearch), { command: "ans-mcp", args: [], env: {} });
+  assert.deepEqual(shapeOf((mcp.value as any).mcpServers.context7), { command: "npx", args: ["-y", "@upstash/context7-mcp"] });
 });
 
 test("幂等收尾前实际重验：文件被改得跟中断方向不符 → 不把没验证的记成 done", async () => {
@@ -284,5 +285,5 @@ test("幂等收尾前实际重验：文件被改得跟中断方向不符 → 不
   // 文件保持用户改过的现场。
   const kept = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(kept.ok);
-  assert.deepEqual((kept.value as any).mcpServers.anysearch, { command: "ans-mcp", args: ["--user-broke-it"], env: {} });
+  assert.deepEqual(shapeOf((kept.value as any).mcpServers.anysearch), { command: "ans-mcp", args: ["--user-broke-it"], env: {} });
 });

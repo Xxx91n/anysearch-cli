@@ -22,14 +22,16 @@ allowBuilds:
   sharp: false #: transitive via transformers.js; prebuilt @img/* optional deps used
 
 overrides:
-  # #100/#46: lock zod >=4.2 so the MCP SDK v2 never hits its zod 4.0-4.1
-  # bundled-fallback leg (which drops tool-schema `description`s on tools/list).
+  # #100/#46: lock zod >=4.6.6 so the MCP SDK v2 never hits its zod 4.0-4.1
+  # bundled-fallback leg (which drops tool-schema `description`s on tools/list),
+  # and never resolves a version still open to GHSA-mrhx-c7xc-m3w5 /
+  # CVE-2023-54404: an unconstrained array schema accumulates one issue object
+  # per failing element, so a large array exhausts memory. Fixed in 4.6.6.
   # apps/mcp registers TypeBox schemas via fromJsonSchema() (zod-free path), and
   # the SDK's own protocol schemas need zod >=4.2 for self-conversion with
-  # descriptions intact. Floor was >=3.25.28; raising it to >=4.2.0 keeps the
-  # whole tree on the already-resolved 4.x line (4.4.3) and removes the 4.0-4.1
-  # fallback leg from the reachable resolution set.
-  zod: ">=4.2.0"
+  # descriptions intact. Floor history: >=3.25.28, then >=4.2.0, now >=4.6.6 —
+  # the first release that is both SDK-compatible and clear of that advisory.
+  zod: ">=4.6.6"
   '@deepseek-ai/cordis': 'catalog:'
   '@deepseek-ai/dsh-agent': 'catalog:'
   '@deepseek-ai/dsh-brand': 'catalog:'

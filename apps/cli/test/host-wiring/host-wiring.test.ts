@@ -12,6 +12,7 @@ import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
 import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
+import { shapeOf } from "../helpers/toml-shape.js";
 
 // 材料：带注释 + context7 条目（其他工具）的 mcp.json。
 test("claude 接入：注释、别的工具条目原样保留，自家条目就位，写后验证过", async () => {
@@ -26,8 +27,8 @@ test("claude 接入：注释、别的工具条目原样保留，自家条目就�
   assert.ok(mcp.includes('"context7"'), "other tool survives");
   const mcpParsed = parseJsonc(mcp);
   assert.ok(mcpParsed.ok);
-  assert.deepEqual((mcpParsed.value as any).mcpServers.anysearch, { command: "ans-mcp", args: [], env: {} });
-  assert.deepEqual((mcpParsed.value as any).mcpServers.context7, {
+  assert.deepEqual(shapeOf((mcpParsed.value as any).mcpServers.anysearch), { command: "ans-mcp", args: [], env: {} });
+  assert.deepEqual(shapeOf((mcpParsed.value as any).mcpServers.context7), {
     command: "npx", args: ["-y", "@upstash/context7-mcp"],
   });
   // settings.json：别人的 hook 保留 + 我们三个事件就位 + permissions 保留。
@@ -37,16 +38,16 @@ test("claude 接入：注释、别的工具条目原样保留，自家条目就�
   assert.ok(sp.ok);
   const hooks = (sp.value as any).hooks;
   assert.equal(hooks.PreToolUse.length, 2);
-  assert.deepEqual(hooks.PreToolUse[0], {
+  assert.deepEqual(shapeOf(hooks.PreToolUse[0]), {
     matcher: "read_file", hooks: [{ type: "command", command: "lint-before", timeout: 30 }],
   });
-  assert.deepEqual(hooks.PreToolUse[1], {
+  assert.deepEqual(shapeOf(hooks.PreToolUse[1]), {
     matcher: ".*", hooks: [{ type: "command", command: "ans-hook-claude", timeout: 5 }],
   });
-  assert.deepEqual(hooks.PostToolUse, [
+  assert.deepEqual(shapeOf(hooks.PostToolUse), [
     { matcher: ".*", hooks: [{ type: "command", command: "ans-hook-claude", timeout: 10 }] },
   ]);
-  assert.deepEqual(hooks.SessionStart, [
+  assert.deepEqual(shapeOf(hooks.SessionStart), [
     { matcher: "startup", hooks: [{ type: "command", command: "ans-hook-session-start --envelope", timeout: 5 }] },
   ]);
   assert.deepEqual((sp.value as any).permissions, { allow: ["Bash(git:*)"] });
@@ -128,12 +129,12 @@ test("codex 接入（用户级 TOML）：别的 mcp_servers、别的 hooks 段�
   const parsed = parseTomlSafe(after);
   assert.ok(parsed.ok);
   const v = parsed.value as any;
-  assert.deepEqual(v.mcp_servers.context7, { command: "npx", args: ["-y", "@upstash/context7-mcp"], startup_timeout_sec: 30 });
-  assert.deepEqual(v.mcp_servers.anysearch, { command: "ans-mcp", startup_timeout_sec: 60 });
+  assert.deepEqual(shapeOf(v.mcp_servers.context7), { command: "npx", args: ["-y", "@upstash/context7-mcp"], startup_timeout_sec: 30 });
+  assert.deepEqual(shapeOf(v.mcp_servers.anysearch), { command: "ans-mcp", startup_timeout_sec: 60 });
   // SessionStart：别人 1 段 + 我们 1 段。
   assert.equal(v.hooks.SessionStart.length, 2);
   // PreToolUse/PostToolUse：我们的段。
-  assert.deepEqual(v.hooks.PreToolUse, [
+  assert.deepEqual(shapeOf(v.hooks.PreToolUse), [
     { matcher: ".*(search_web|research_web|recall_memory|query_knowledge|ans_chat)$",
       hooks: [{ type: "command", command: "ans-hook-codex", timeout: 5 }] },
   ]);
@@ -290,7 +291,7 @@ test("antigravity 接入（用户级 named-hook map）→ 顶层 anysearch 键�
   assert.ok(after.includes("// someone else's hook"), "comment survives");
   const parsed = parseJsonc(after);
   assert.ok(parsed.ok);
-  assert.deepEqual((parsed.value as any)["their-tool"], {
+  assert.deepEqual(shapeOf((parsed.value as any)["their-tool"]), {
     PreToolUse: [{ type: "command", command: "their-cmd", timeout: 5 }],
   });
   const ours = (parsed.value as any).anysearch;
