@@ -127,7 +127,11 @@ export interface DocsGoldenExpected {
   // per entry, bound to the intent and as narrow as the evidence allows — a
   // pin that keeps a correct answer out is a bug, not safety. Official docs
   // and release notes are legitimate answers, so when the reason is "this is
-  // tag navigation", pin the tag pages and not the whole blog.
+  // tag navigation", pin the tag pages and not the whole blog. The match is a
+  // plain substring of the result URL's pathname, limited to the entry's
+  // mustHitHosts, so a trailing slash is a different pin: `/blog/tags/` covers
+  // `/blog/tags/<tag>` and leaves the `/blog/tags` index page alone, while
+  // `/blog/tags` covers both.
   mustNotHitPaths?: string[];
   minResults?: number;
   // draft: vertical assertion block. Present only on entries
