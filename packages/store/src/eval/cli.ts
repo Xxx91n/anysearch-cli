@@ -14,6 +14,7 @@ import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
 import { appendLook, emptyLooksLedger, isLookStale, lookRowError, nextLook, readLooksLedger, verifyAppendedLook, writeLooksLedger, type LooksLedger, type LooksLedgerEntry } from "./looks-ledger";
 import { activeIds, BASELINE_FILE_REL, expiredEntries, readQuarantine, QUARANTINE_FILE_REL } from "./quarantine-ledger";
+import { githubRunRef } from "./github-run";
 import { repoRoot } from "./repo-root";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -55,15 +56,6 @@ function writeLedgerOrExit(path: string, ledger: LooksLedger, tag: string): bool
 // A local run has none of this, so each field is left out whole instead of
 // written as an empty string. GitHub's environment is read here, never in the
 // ledger module.
-function githubRunRef(env: NodeJS.ProcessEnv): { commit?: string; runUrl?: string } {
-  const commit = env.GITHUB_SHA?.trim();
-  const server = env.GITHUB_SERVER_URL?.trim();
-  const repo = env.GITHUB_REPOSITORY?.trim();
-  const runId = env.GITHUB_RUN_ID?.trim();
-  const runUrl = server && repo && runId ? server + "/" + repo + "/actions/runs/" + runId : undefined;
-  return { ...(commit ? { commit } : {}), ...(runUrl ? { runUrl } : {}) };
-}
-
 function toMarkdown(report: EvalReport, baseline: EvalBaseline | null, failures: string[], warnings: string[], gain?: GainConclusion): string {
   const m = report.metrics;
   const verdict = failures.length ? "FAIL" : warnings.length ? "WARN" : "PASS";
