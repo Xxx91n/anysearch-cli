@@ -26,10 +26,9 @@ const ledgerPath = join(root, QUARANTINE_FILE_REL);
 // that claims how many rows the weekly lane carries.
 const ledgerProblem = quarantineLedgerProblem(ledgerPath);
 const ledger = readQuarantine(ledgerPath);
-// The ledger governs the live lane only: keep its active rows that exist in the
-// corpus AND ride that lane. A quarantined stub row is not "skipped this week" —
-// it never ran on a week — and naming it as such would be a false statement in
-// the report even though the four columns stay right.
+// The ledger governs the live lane only: keep the active rows that exist in the
+// corpus and ride that lane, so a stub-scope row never reads as "skipped this
+// week".
 const corpusIds = new Set(golden.entries.map((entry) => entry.id));
 const excluded = activeIds(ledger, new Date().toISOString())
   .filter((id) => corpusIds.has(id) && isLiveScope(golden.scopes[id]))

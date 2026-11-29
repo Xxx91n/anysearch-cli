@@ -46,6 +46,7 @@ import { readQuarantine, activeIds, QUARANTINE_FILE_REL } from "../../src/eval/q
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
 import { unmeasuredReason, roundInconclusive, roundEmpty, type LiveSearchJson } from "../../src/eval/live-verdict";
+import { githubRunRef } from "../../src/eval/github-run";
 import { DOCS_SUMMARY_SCHEMA, type DocsRunEntry, type DocsRunSummary } from "../../src/eval/live-report";
 import { redactSecrets } from "@anysearch-cli/retriever";
 
@@ -65,7 +66,7 @@ const dist = join(root, "apps", "cli", "dist", "index.js");
 const keyed = ["EXA_API_KEY", "TAVILY_API_KEY", "ANYSEARCH_API_KEY"].some((k) => !!process.env[k]);
 
 const evidenceMode = process.env.ANS_EVAL_EVIDENCE === "1";
-const runRef = process.env.ANS_EVAL_RUN_URL ?? "local:" + new Date().toISOString();
+const runRef = githubRunRef(process.env).runUrl ?? "local:" + new Date().toISOString();
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
 
 // Machine-readable summary for the weekly workflow's step summary + artifact.

@@ -1,6 +1,10 @@
-// GitHub Actions provenance. The eval CLI and the weekly report both need to
-// say which run wrote a record; one implementation keeps them agreeing on what
-// "this run" means (and on trimming a variable GitHub leaves padded).
+// GitHub Actions provenance, in one place: the eval CLI stamps a ledger row,
+// the weekly report names the run it read, and the live executor records the
+// round in its artifact. The trace a CI runner can supply is the commit the
+// peek ran on (not the later commit that lands the row) and the run that
+// produced the verdict; a local run has neither, so each field is left out
+// whole instead of written as an empty string. GITHUB_SERVER_URL already
+// carries a GitHub Enterprise path prefix, so nothing here adds one.
 export function githubRunRef(env: NodeJS.ProcessEnv): { commit?: string; runUrl?: string } {
   const commit = env.GITHUB_SHA?.trim();
   const server = env.GITHUB_SERVER_URL?.trim();

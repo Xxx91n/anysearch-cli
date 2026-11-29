@@ -51,11 +51,6 @@ function writeLedgerOrExit(path: string, ledger: LooksLedger, tag: string): bool
   }
 }
 
-// The trace a CI runner can supply for a row: the commit the peek ran on, not
-// the later commit that lands the row, and the run that produced the verdict.
-// A local run has none of this, so each field is left out whole instead of
-// written as an empty string. GitHub's environment is read here, never in the
-// ledger module.
 function toMarkdown(report: EvalReport, baseline: EvalBaseline | null, failures: string[], warnings: string[], gain?: GainConclusion): string {
   const m = report.metrics;
   const verdict = failures.length ? "FAIL" : warnings.length ? "WARN" : "PASS";

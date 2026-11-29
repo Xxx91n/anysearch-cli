@@ -65,7 +65,6 @@ jobs:
           ANYSEARCH_API_KEY: ${{ secrets.ANYSEARCH_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
           EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
-          ANS_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ANS_EVAL_SUMMARY_OUT: ${{ runner.temp }}/eval-live-summary.json
         run: pnpm -C packages/store exec node --import tsx test/online/eval-looks-live.online.ts
 
