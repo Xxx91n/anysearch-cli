@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -547,6 +547,7 @@ for (const { name, file, edit, pattern, skip } of REJECTS) {
 
 test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, async (t) => {
   const dir = tree(t);
+  const listing = readdirSync(dir).sort();
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
   const g = readJson(dir, GOLDEN_FILE);
@@ -560,15 +561,10 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
-  // The run writes the two ledgers and nothing else. The temp tree starts with
-  // domains/docs.toml plus those two files, so any other name is a write the
-  // script should not make — a coverage file, or a .tmp left by a half-finished
-  // atomic write.
-  assert.deepEqual(
-    readdirSync(dir).sort(),
-    ["domains", GOLDEN_FILE, "eval-badcases.json"].sort(),
-    "the run writes the two ledgers and nothing else",
-  );
+  // The run writes the two ledgers and nothing else: the directory listing is
+  // the one fixture files held before the run, so a coverage file, a stray .tmp
+  // from an interrupted atomic write, or any other new name shows up here.
+  assert.deepEqual(readdirSync(dir).sort(), listing, "the run writes the two ledgers and nothing else");
   // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
   const { docsGoldenCoverage } = await import(VALIDATOR);
   const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
@@ -670,13 +666,13 @@ test("--into and --new together are a usage error", (t) => {
 test("a validator that reports problems stops the write", (t) => {
   const dir = tree(t);
   // Plain .mjs so this case also runs on nodes that cannot import the .ts
-  // validator, and a coverage report shaped like the real one: every promised
-  // dimension, all eight covered.
+  // validator. The dimension list is the shared one, so a ninth dimension
+  // reaches the stub too; the gate reads only dimensions and status.
   writeFileSync(
     join(dir, "forced-validator.mjs"),
-    "const DIMENSIONS = ['intent', 'source-tier', 'freshness', 'lang', 'attribution', 'hops', 'negative', 'adversarial'];\n" +
+    "const DIMENSIONS = " + JSON.stringify(Object.keys(GOLDEN_DIMENSION_VALUES)) + ";\n" +
       "export function docsGoldenCoverage() {\n" +
-      "  return { suite: ['docs', 'cold'], dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
+      "  return { dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
       "}\n" +
       "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",
@@ -690,6 +686,24 @@ test("a validator that reports problems stops the write", (t) => {
   assert.equal(r.status, 2, r.stdout + r.stderr);
   assert.match(r.stderr, /would fail the store validator: forced problem/);
   expectLedgersUnchanged(dir, before, "despite the validator refusal");
+});
+
+test("a validator without docsGoldenCoverage stops the run", (t) => {
+  const dir = tree(t);
+  // The gate reads the coverage report, so a validator that only validates is
+  // not enough: without the report it cannot tell deferred from covered.
+  writeFileSync(
+    join(dir, "half-validator.mjs"),
+    "export function validateDocsGoldenEntry() { return []; }\n",
+    "utf8",
+  );
+  const before = LEDGERS.map((file) => ledgerText(dir, file));
+  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
+    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "half-validator.mjs")).href,
+  });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /the store validator does not export docsGoldenCoverage/);
+  expectLedgersUnchanged(dir, before, "despite the missing export");
 });
 
 test("a validator that cannot load stops the run before anything is written", (t) => {
