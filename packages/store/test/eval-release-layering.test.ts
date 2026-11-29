@@ -402,14 +402,15 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes("function failWithRow("), "every refusal path goes through one helper");
   assert(script.includes("function writtenRow("), "release-gate picks out the row this run wrote");
   assert(/stdio: \["ignore", "pipe", "pipe"\]/.test(script), "release-gate pipes the child so the row line is readable");
-  assert(script.includes("if (res.error) fail("), "a child that never ran is not reported as a red verdict");
+  assert(script.includes('failWithRow("could not run'), "a child that never ran is not reported as a red verdict");
   assert(script.includes("res.signal"), "a child killed by a signal is named, not reported as a red verdict");
+  assert(script.indexOf("const written = writtenRow(out)") < script.indexOf("if (res.error)"), "the row is picked up before any early failure can drop it");
   assert(script.includes("written.exitCode !== 0") && script.includes('written.integrity !== "pass"'), "the verdict checks read this run's row, not the file's newest");
   assert(!script.includes("if (row.exitCode !== 0) {"), "no pre-tag check falls back to the row already in the file");
   assert(script.includes("maxBuffer:"), "the peek's long output does not hit spawnSync's default buffer cap");
   assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");
   assert(cliSrc.includes("[eval] ledger row "), "the CLI prints the row it appended under a fixed prefix");
-  assert(script.includes("this run wrote no row"), "a failure that wrote nothing says the row shown is an earlier peek's");
+  assert(script.includes("may be an earlier peek's, or this run's unverified one"), "a failure that wrote nothing says the row shown may be an earlier peek's");
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");

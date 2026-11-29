@@ -46,7 +46,7 @@ function failWithRow(msg, written, fallback) {
   if (written) {
     logRow(written, process.stderr);
   } else if (fallback) {
-    process.stderr.write("release-gate: this run wrote no row; the newest row in " + LEDGER_LABEL + " is an earlier peek's, not this one's\n");
+    process.stderr.write("release-gate: no verifiable row was written by this run; the last row for this key in " + LEDGER_LABEL + " may be an earlier peek's, or this run's unverified one\n");
     logRow(fallback, process.stderr);
   }
   fail(msg);
@@ -114,15 +114,18 @@ function preTag() {
   );
   const out = res.stdout ? res.stdout.toString("utf8") : "";
   const errText = res.stderr ? res.stderr.toString("utf8") : "";
+  // Read the row before any early failure: a peek that appended and verified its
+  // row can still be killed right after, and this log line is then the only
+  // place that row exists (the ledger commit never happens).
+  const written = writtenRow(out);
   if (out) process.stdout.write(withoutRowLine(out));
   if (errText) process.stderr.write(errText);
   // A child that never ran (no tsx, a signal, a full buffer) has a null status,
   // which would otherwise read as exit -1 and get reported as a red verdict.
-  if (res.error) fail("could not run the decision-grade eval: " + res.error.message);
-  if (res.status === null && res.signal) fail("the decision-grade eval was killed by " + res.signal);
+  if (res.error) failWithRow("could not run the decision-grade eval: " + res.error.message, written);
+  if (res.status === null && res.signal) failWithRow("the decision-grade eval was killed by " + res.signal, written);
   const code = res.status ?? -1;
   const key = fingerprintPair();
-  const written = writtenRow(out);
   // Every check reads the row this run wrote. The file's newest row may be an
   // earlier peek's, and passing or failing on it would grade someone else's run.
   const stale = written ? undefined : latestRow(key);
