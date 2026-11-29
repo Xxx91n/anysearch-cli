@@ -33,9 +33,10 @@ function isScratchRef(ref) {
   if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
-// Mirrors pathSpellingWrong: "./", "..", "//" and a leading "/" all name a file
-// the exact-match guard cannot recognise, on either side of a "#".
+// Mirrors pathSpellingWrong: "./", "..", "//", a leading "/" and a backslash
+// all name a file the exact-match guard cannot recognise, on either side of a "#".
 function pathSpellingWrong(ref) {
+  if (ref.includes("\\")) return true;
   const [file, rowInFile] = ref.split("#");
   const dirty = (part) => part.split("/").some((s) => s === "" || s === "." || s === "..");
   return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
@@ -135,8 +136,8 @@ export function goldenShapeProblems(doc) {
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
               problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
             }
-            if (prov.ref.startsWith("/") || pathSpellingWrong(prov.ref)) {
-              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
+            if (pathSpellingWrong(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//', leading '/' or '\\'): " + prov.ref);
             }
           }
         }
