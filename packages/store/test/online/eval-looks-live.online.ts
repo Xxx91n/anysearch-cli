@@ -66,7 +66,8 @@ const dist = join(root, "apps", "cli", "dist", "index.js");
 const keyed = ["EXA_API_KEY", "TAVILY_API_KEY", "ANYSEARCH_API_KEY"].some((k) => !!process.env[k]);
 
 const evidenceMode = process.env.ANS_EVAL_EVIDENCE === "1";
-const runRef = githubRunRef(process.env).runUrl ?? "local:" + new Date().toISOString();
+const run = githubRunRef(process.env);
+const runRef = run.runUrl ?? "local:" + new Date().toISOString();
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
 
 // Machine-readable summary for the weekly workflow's step summary + artifact.
@@ -96,7 +97,7 @@ function writeSummary(): void {
     schema: DOCS_SUMMARY_SCHEMA,
     generatedAt: new Date().toISOString(),
     runRef,
-    commit: process.env.GITHUB_SHA ?? null,
+    commit: run.commit ?? null,
     requestTimeoutMs: reportedTimeoutMs,
     skipped: skippedReason,
     providers: providerTally,
