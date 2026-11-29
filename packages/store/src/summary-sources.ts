@@ -21,7 +21,7 @@
 // recorded any (10/12). A summary with no recorded dependency is left alone —
 // "no record" is not "depends on everything".
 
-import { isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt, normalizeUrlIdentity, parseDecimalInt } from "@anysearch-cli/retriever";
 import type Database from "better-sqlite3";
 
 /** The two anchor types that carry a derived summary (see MemoryPipeline). */
@@ -93,17 +93,9 @@ export function signedRowIdRef(raw: unknown): SummarySourceRef | undefined {
   }
   if (typeof raw !== "string") return undefined;
   const negative = raw.startsWith("-");
-  const id = decimalRowId(negative ? raw.slice(1) : raw);
+  const id = parseDecimalInt(negative ? raw.slice(1) : raw);
   if (id === undefined || id === 0) return undefined;
   return negative ? { kind: "knowledge", id } : { kind: "material", id };
-}
-
-// A decimal row id: plain digits, and a safe integer once converted. Number()
-// alone reads "0x10" as 16 and rounds anything past 2^53 to a row nobody wrote.
-function decimalRowId(raw: string): number | undefined {
-  if (!/^\d+$/.test(raw)) return undefined;
-  const id = Number(raw);
-  return Number.isSafeInteger(id) ? id : undefined;
 }
 
 /** One resumed anchor that a set of source refs makes stale. */
@@ -451,7 +443,7 @@ export function resolveSummarySourcesFromReads(
     // A knowledge citation is recognized by its URL, so it needs one; its id
     // segment goes through the same safe-decimal read as signedRowIdRef.
     if (typeof url === "string" && url.startsWith(KNOWLEDGE_PREFIX)) {
-      const id = decimalRowId(url.slice(KNOWLEDGE_PREFIX.length));
+      const id = parseDecimalInt(url.slice(KNOWLEDGE_PREFIX.length));
       if (id === undefined) continue;
       if (!knowledgeStmt.get(id)) continue;
       push("knowledge", id);

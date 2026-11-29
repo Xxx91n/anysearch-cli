@@ -1,4 +1,5 @@
 // @anysearch-cli/retriever: search provider contract + RRF fusion
+export * from "./canonical-json";
 export * from "./contract";
 export * from "./fetch-contract";
 export * from "./http-headers";

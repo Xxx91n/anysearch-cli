@@ -7,6 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { closeSync, openSync, readFileSync, readSync, readdirSync, truncateSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
 import { ansPiSessionsDir, explicitDbPath } from "@anysearch-cli/store";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import type { SessionLockWindows } from "./session-lock";
 
 /**
@@ -472,9 +473,8 @@ export function sessionVerdictsForDir(dir: string): (key: string) => PiSessionRe
  * value stays undefined so the caller's default applies — never a silent 0.
  */
 function positiveIntFromEnv(raw: string | undefined): number | undefined {
-  if (raw === undefined || raw.trim() === "") return undefined;
-  const n = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
-  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  const n = raw === undefined ? undefined : parseDecimalInt(raw);
+  return n !== undefined && n > 0 ? n : undefined;
 }
 
 /**

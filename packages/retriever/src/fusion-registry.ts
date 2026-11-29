@@ -3,6 +3,7 @@
 // frozen hash in fusion-registry.test.ts in the same commit.
 
 import { createHash } from "node:crypto";
+import { canonicalize } from "./canonical-json";
 
 export const FUSION_REGISTRY_SCHEMA = "anysearch/fusion-registry@1";
 
@@ -42,15 +43,6 @@ export const FUSION_REGISTRY = Object.freeze({
 // Closed sets for fail-fast config validation (domain-schema sources.weights, unknown arm labels).
 export const REGISTERED_WEB_PROVIDERS: readonly string[] = Object.keys(FUSION_REGISTRY.weights.web);
 export const REGISTERED_MEMORY_ARMS: readonly string[] = Object.keys(FUSION_REGISTRY.weights.memory);
-
-// Canonical JSON with sorted keys: the pin hash here and the ledger's drift
-// check compare values through this one rule.
-export function canonicalize(v: unknown): string {
-  if (v === null || typeof v !== "object") return JSON.stringify(v)!;
-  if (Array.isArray(v)) return "[" + v.map(canonicalize).join(",") + "]";
-  const o = v as Record<string, unknown>;
-  return "{" + Object.keys(o).sort().map((k) => JSON.stringify(k) + ":" + canonicalize(o[k])).join(",") + "}";
-}
 
 // Full 64-hex SHA-256 over the canonical payload (registrationHash-style pinning).
 // The pinned expected value lives in packages/retriever/test/fusion-registry.test.ts — this
