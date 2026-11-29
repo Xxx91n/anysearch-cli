@@ -4,6 +4,13 @@
 // validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
+// The provenance.ref a backfilled row carries, pointing at the badcase it came
+// from. Written once here: the backfill script, its tests and store's contract
+// test all match on this exact string, and a shape change that misses one of
+// them silently disables the "an open badcase must not be backfilled" guard.
+export function backfillRef(badcaseId) {
+  return "eval-badcases.json#" + badcaseId;
+}
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
 // What every live-only reader filters on; the same equality corpus-files.ts
@@ -102,13 +109,15 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
-        // Same rule as validateDocsGoldenEntry: a "#fragment" needs exactly one
-        // separator, a file before it and a row after it.
+        // Same rules as validateDocsGoldenEntry: a "#fragment" needs exactly
+        // one separator, a file before it and a row after it, and no stray
+        // whitespace — the backfill matches this string exactly.
         if (typeof prov.ref === "string") {
           const cut = prov.ref.indexOf("#");
           if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
             problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
           }
+          if (prov.ref !== prov.ref.trim()) problems.push("entry " + e.id + " provenance.ref must not start or end with whitespace");
         }
         // The reviewer and audit trails are only owed by the two types that
         // claim a human or a model wrote the row; the rest owe the date.

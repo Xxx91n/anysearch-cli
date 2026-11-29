@@ -24,6 +24,7 @@ import {
   GOLDEN_FILE,
   GOLDEN_STABILITY_CLASSES,
   GOLDEN_TOLERATED_SEGMENTS,
+  backfillRef,
   goldenShapeProblems,
 } from "./golden-shape.mjs";
 
@@ -147,8 +148,8 @@ function attach(targetId, why) {
 // Design: a --new row carries the badcase it came from in provenance.ref, and a
 // rerun matches on that ref instead of on the question — an earlier run can die
 // between the two writes, and the ref is the only thing that survives it.
-const backfillRef = "eval-badcases.json#" + id;
-const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === backfillRef) : undefined;
+const refFor = backfillRef(id);
+const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === refFor) : undefined;
 
 let mode;
 if (into) {
@@ -214,9 +215,9 @@ if (into) {
     expected: Object.fromEntries(EXPECTED_KEYS.filter((k) => bc.expected[k] !== undefined).map((k) => [k, bc.expected[k]])),
     dimensions: tags,
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
-    provenance: { type: "internal-dogfood", ref: backfillRef, harvestedAt },
-    // store's eval-docs-golden test reads provenance.ref to tell a backfilled
-    // row from a hand-written one; changing the ref shape changes that check.
+    provenance: { type: "internal-dogfood", ref: refFor, harvestedAt },
+    // store's eval-docs-golden test matches this ref to catch an open badcase
+    // whose row already landed; change the shape and that guard goes quiet.
     notes: "backfilled from badcase " + id + "; observed " + bc.observed.results + " results via '" + bc.evidence.command + "'",
   };
   const expected = entry.expected;

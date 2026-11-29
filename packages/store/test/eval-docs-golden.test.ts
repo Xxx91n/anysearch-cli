@@ -31,7 +31,7 @@ import {
   isWellFormedScratchRef,
 } from "../src/eval/docs-golden";
 import { loadDomain, loadDomainByNameIn } from "../src/domain-loader";
-import { goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
+import { backfillRef, goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..", "..", "..");
@@ -172,6 +172,7 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a provenance ref that is only a row fragment", onlyRow({ provenance: { type: "internal-dogfood", ref: "#docs-bc0001", harvestedAt: "2026-01-01" } })],
       ["a provenance ref ending in a bare '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#", harvestedAt: "2026-01-01" } })],
       ["a provenance ref with two '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001#", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a trailing space", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001 ", harvestedAt: "2026-01-01" } })],
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
@@ -185,12 +186,12 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
     // The gate is a mirror; the validator is the rule. A "#fragment" ref needs
     // both sides, and that copy must refuse on its own rather than only through
     // the mirror above.
-    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#"]) {
+    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 "]) {
       const problems = validateDocsGoldenEntry(
         Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } }),
       );
       assert(
-        problems.some((p) => p.includes("provenance.ref '#'")),
+        problems.some((p) => p.includes("provenance.ref")),
         "the validator must refuse the ref '" + ref + "' (got: " + problems.join(" | ") + ")",
       );
     }
@@ -614,7 +615,7 @@ for (const b of badcases) {
     // The backfill stamps this ref before it writes the badcase side, so an open
     // badcase that already has a row is a run that died in between.
     assert(
-      !golden.entries.some((e) => e.provenance.ref === "eval-badcases.json#" + b.id),
+      !golden.entries.some((e) => e.provenance.ref === backfillRef(b.id)),
       b.id + " open badcase must not already be backfilled"
     );
   }

@@ -475,12 +475,14 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     // A "#fragment" names a row inside the file (see the ref Design note); it
     // needs a file before it and a row after it, and only one "#" — a second
     // one keeps the ref from ever matching the row the backfill wrote, which is
-    // what the open-badcase guard keys on.
+    // what the open-badcase guard keys on. Whitespace is refused for the same
+    // reason: the guard compares the whole string.
     if (typeof prov.ref === "string") {
       const cut = prov.ref.indexOf("#");
       if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
         p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
       }
+      if (prov.ref !== prov.ref.trim()) p.push("provenance.ref must not start or end with whitespace: '" + prov.ref + "'");
     }
     if (prov.type === "external-community" && !DOCS_GOLDEN_URL_RE.test(prov.ref ?? "")) p.push("external-community ref must be a URL");
     if (prov.refStatus !== undefined && !DOCS_GOLDEN_REF_STATUSES.includes(prov.refStatus)) p.push("provenance.refStatus outside the controlled vocabulary: " + String(prov.refStatus));

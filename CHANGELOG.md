@@ -9,7 +9,7 @@
 - **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。
 - **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的行上。
 - **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
-- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空，也不能带前后空白。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；尾巴多一格空白的 `...#docs-bc0001 ` 能过校验但整串比较永远匹配不上，护栏同样会哑；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。这个字符串现在只有 `scripts/golden-shape.mjs` 的 `backfillRef(id)` 一处拼，脚本和两份测试都从它取。
 
 ### Tests
 

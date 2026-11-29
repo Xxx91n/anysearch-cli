@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA, backfillRef } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -556,7 +556,7 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   assert.equal(g.scopes["docs-g0002"], "live");
   // The ref names the row this badcase came from; a rerun of --new finds it and
   // attaches instead of writing a second row.
-  assert.equal(entry.provenance.ref, "eval-badcases.json#docs-bc0001");
+  assert.equal(entry.provenance.ref, backfillRef("docs-bc0001"));
   // The pass-through proof: a row whose harvestedAt became `new Date()` would
   // still satisfy every other assertion here.
   assert.equal(entry.provenance.harvestedAt, "2026-11-27");
@@ -646,7 +646,7 @@ test("--new refuses a ref-matched row that was retired", (t) => {
     t,
     (dir) => {
       editJson(join(dir, GOLDEN_FILE), (g) => {
-        g.entries[0].provenance.ref = "eval-badcases.json#docs-bc0001";
+        g.entries[0].provenance.ref = backfillRef("docs-bc0001");
         g.entries[0].tombstone = tombstone();
         // A tombstoned row keeps only verdict|minResults; the lane-only anchors
         // go away with the scope.
@@ -673,7 +673,7 @@ test("--new run twice keeps one row and refuses the finished badcase", { skip: v
   assert.match(second.stderr, /is not open \(status=promoted\)/);
   const g = readJson(dir, GOLDEN_FILE);
   assert.equal(g.entries.length, 2, "the rerun adds no second row");
-  assert.equal(g.entries.filter((e) => e.provenance.ref === "eval-badcases.json#docs-bc0001").length, 1);
+  assert.equal(g.entries.filter((e) => e.provenance.ref === backfillRef("docs-bc0001")).length, 1);
   assert.equal(g.scopes["docs-g0003"], undefined, "no third id was minted");
   expectLedgersUnchanged(dir, afterFirst, "on the refused rerun");
 });
@@ -687,7 +687,7 @@ test("--new attaches when a half-finished run already wrote the row", (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
   const crashedNotes = "backfilled from badcase docs-bc0001; observed 3 results via 'ans search --domain docs'";
   editJson(join(dir, GOLDEN_FILE), (g) => {
-    g.entries[0].provenance.ref = "eval-badcases.json#docs-bc0001";
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
     g.entries[0].notes = crashedNotes;
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
