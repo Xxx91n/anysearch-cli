@@ -11,12 +11,12 @@
 //
 // Design: reads are fail-closed — a missing or unreadable file, bad JSON, a
 // non-object root, a `looks` that is not an array, an unknown `schema`, or a row
-// that is not an object or lacks string `key`/`at` throws; an empty read plus the
-// next append is how ten committed rows got erased.
-// Design: writes are atomic — the bytes land in `<file>.<pid>.tmp` in the same
-// directory and are renamed over the ledger, so a failed write leaves the old
-// file untouched; no .bak, no fsync, no retry, because git is the backup, the
-// commit is the commit point, and a retry would spend the same look number twice.
+// that is not an object or lacks string `key`/`at` throws instead of coming back
+// as an empty ledger, because the next append would then erase committed rows.
+// Design: writes are atomic — the bytes go to `<file>.<pid>.tmp` beside the
+// ledger and are renamed over it, so a failed write leaves the old file as it
+// was; no .bak and no fsync, because git is the backup and the commit is the
+// commit point.
 //
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
@@ -106,7 +106,7 @@ function hashRows(rows: LooksLedgerEntry[]): string {
 }
 
 // Accepts the legacy @1 shape ({key, at}) and upgrades it to @2; anything this
-// reader cannot vouch for throws instead of coming back as an empty ledger.
+// reader cannot read throws instead of coming back as an empty ledger.
 export function readLooksLedger(file: string): LooksLedger {
   let text: string;
   try {
@@ -225,7 +225,7 @@ export function writeLooksLedger(file: string, ledger: LooksLedger): void {
     try {
       unlinkSync(tmp);
     } catch {
-      // nothing landed (or the temp is not a plain file): the original file is what matters
+      // the temp file may never have been written; the old file is what matters
     }
     throw err;
   }

@@ -5,12 +5,13 @@
 ### Changed
 
 - **读坏就报错**（`packages/store/src/eval/looks-ledger.ts` 的 `readLooksLedger`）：上面那些坏输入全部抛错，不再返回空账本；文件不在也算坏——账本是提交进仓库的，干净 checkout 一定有一份。`@1` 老格式照旧认，读回来升级成 `@2`；不认识的根字段和行字段照旧原样带过去（`schema_version:1` 就是靠这个活下来的）。报错都带文件名，CI 里一眼看出是哪个文件坏了。
-- **写改成原子写**（同文件的 `writeLooksLedger`）：先把整份文档写到同目录的 `<file>.<pid>.tmp`，再改名盖过去；临时文件写失败或改名失败，都尽力删掉临时文件、把错抛出去，旧文件保持原样。不加 `.bak`、不 fsync、不重试——git 就是备份，提交就是落盘点，重试等于拿同一个 look 号再花一次。发版 peek 和人工 `--calibrate` 都走这一个写函数。
+- **写改成原子写**（同文件的 `writeLooksLedger`）：先把整份文档写到同目录的 `<file>.<pid>.tmp`，再改名盖过去；临时文件写失败或改名失败，都尽力删掉临时文件、把错抛出去，旧文件保持原样。不加 `.bak`、不 fsync、不重试——git 就是备份，提交就是落盘点。发版 peek 和人工 `--calibrate` 都走这一个写函数。临时文件模式 `eval-looks.json.*.tmp` 也进了 `.gitignore`：进程被强杀时留下的残留不会弄脏 ship-gate 的干净树检查。
 - **`--calibrate` 不再静默重置**（`packages/store/src/eval/cli.ts`）：进分支先读账本，读坏就打印原因、退出 2，不白跑 50 轮，也不会先把 baseline 写了再说；只有读得动的账本才允许被重置。
 
 ### Tests
 
 - `packages/store/test/eval-release-layering.test.ts`：七种坏输入各一条用例（缺文件、读不了、坏 JSON、根不是对象、`looks` 不是数组、`schema` 不认识、坏行），外加「好文件照读、未知字段照传」和「`@1` 读回来是 `@2`」；原子写两个失败面各一条——临时文件写不进去时旧文件字节不变，改名失败时临时文件被清掉；最后用源码断言钉住「只有 `writeLooksLedger` 能写账本」「账本在 `evaluateGate` 之前读」「`--calibrate` 在跑 50 轮之前读」。
+
 ## Unreleased — #658: 评测语料单放 `eval-golden.json`，和发版账本分家（#655 收尾）
 
 一句话说清：**以前评测语料和发版账本挤在同一个 `eval-looks.json` 里，发版机器人一写坏就可能把整份语料一起带走。现在语料单放根目录 `eval-golden.json`，账本 `eval-looks.json` 只留发版记录，两边各写各的，账本写坏也带不走语料；推送门的根文件表、相关测试和三处文档指路都已同步改指新文件。**
