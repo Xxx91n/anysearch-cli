@@ -618,15 +618,9 @@ export function applyInstallPlan(
     );
   }
   const removals = inspection.removals;
-  // Windows 上这条命令要经 cmd.exe，而 cmd 在双引号里照样展开 `%VAR%`：前缀里
-  // 有字面量 `%`（环境变量抄成了字面量、或配置里写的就是）时加引号也挡不住，
-  // 展开后的路径可能指向另一个目录，删的就是别人。没有要删的包就不必拦。
-  if (removals.length > 0 && process.platform === "win32" && inspection.prefix.includes("%")) {
-    throw new Error(
-      "这个全局前缀里有 %：" + inspection.prefix + "。" +
-      "Windows 的命令行会把 %…% 当环境变量展开，加引号也挡不住，" +
-      "展开后可能删到另一个目录。一个包都没删；装到不含 % 的前缀再试。",
-    );
+  // 没有要删的包就不必拦；有的话这条命令真要经 cmd.exe 走一遍。
+  if (removals.length > 0 && unsafePrefixForShell(inspection.prefix)) {
+    throw new Error("这个全局前缀是 " + inspection.prefix + "。" + PERCENT_PREFIX_NOTE + "。一个包都没删。");
   }
   const record: InstallMigrationRecord = {
     version: 1,

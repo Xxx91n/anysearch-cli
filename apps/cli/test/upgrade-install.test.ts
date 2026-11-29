@@ -535,6 +535,19 @@ async function main(): Promise<void> {
       check("13c: 那种情况预览也不给命令",
         orphanInspection.steps.every((step) => step.command === undefined),
         JSON.stringify(orphanInspection.steps.map((s) => s.command)));
+      // 报错那条路也要挡住：只剩死链接时 removals 为空，--apply 会跑到「产品不在」
+      // 的报错分支，那里原来直接拼 installCommand()。
+      const orphanRun = { out: [] as string[], err: [] as string[] };
+      const orphanCode = await runUpgradeInstall(["--prefix", orphan, "--apply"], {
+        stdout: (t: string) => { orphanRun.out.push(t); },
+        stderr: (t: string) => { orphanRun.err.push(t); },
+        env: { ...process.env, USERPROFILE: root, HOME: root },
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const orphanText = orphanRun.out.join("") + orphanRun.err.join("");
+      check("13c: 产品不在时退 1", orphanCode === 1, String(orphanCode));
+      check("13c: 报错里不给可抄的命令", !/npm i -g/.test(orphanText), orphanText);
+      check("13c: 报错里说明了别照抄", orphanText.includes("别照抄"), orphanText);
     } else {
       // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
       check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);
