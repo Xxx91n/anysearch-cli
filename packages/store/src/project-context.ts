@@ -7,7 +7,7 @@ export type ProjectContext =
   | { root: null; source: "unknown"; reason: string };
 
 /** Resolve a local entry's workspace. This does not authorize client-supplied paths. */
-export function resolveProjectContext(cwd: string = process.cwd()): ProjectContext {
+export function resolveProjectContext(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): ProjectContext {
   try {
     let root = realpathSync(cwd);
     if (!statSync(root).isDirectory()) throw new Error("not a directory");
@@ -24,7 +24,7 @@ export function resolveProjectContext(cwd: string = process.cwd()): ProjectConte
       // settings rather than a project marker. Without this, the walk up from any
       // unrooted directory ends at the home directory and calls it that
       // directory's project.
-      if (!samePath(join(root, ANS_DIR_NAME), ansHomeDir())) {
+      if (!samePath(join(root, ANS_DIR_NAME), ansHomeDir(env))) {
         try {
           if (statSync(ansProjectConfigPath(root)).isFile()) return { root, source: "config" };
         } catch (error) {

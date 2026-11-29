@@ -62,7 +62,7 @@ export async function runChat(argv: string[]): Promise<number> {
   // #710: one frozen environment for the whole chat run. Every env/home/cwd
   // read below comes from this snapshot, not from a later process.env write.
   const host = captureHostEnv();
-  const project = resolveProjectContext(host.cwd);
+  const project = resolveProjectContext(host.cwd, host.env);
 
   // Initialize retriever + domain over the DURABLE store (#129).
   // Design: use createPersistentEngine (ANS_DB_PATH, default
