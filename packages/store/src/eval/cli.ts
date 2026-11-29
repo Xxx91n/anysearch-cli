@@ -275,7 +275,13 @@ async function main(): Promise<number> {
   const looksPath = LOOKS_LEDGER_PATH;
   const lookKey = report.datasetFingerprint + ":" + report.holdoutFingerprint;
   mkdirSync(outDir, { recursive: true });
-  let looks = readLooksLedger(looksPath);
+  let looks: LooksLedger;
+  try {
+    looks = readLooksLedger(looksPath);
+  } catch (err) {
+    console.error("[eval] " + (err instanceof Error ? err.message : String(err)));
+    return 2;
+  }
   const look = nextLook(looks, lookKey);
   const g = evaluateGate(report, baseline, { look, quarantineActiveIds: quarantineActive });
   const exitCode = g.exitCode;

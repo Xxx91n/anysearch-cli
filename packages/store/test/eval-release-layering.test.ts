@@ -201,6 +201,7 @@ fs.rmSync(tmp, { force: true });
   assert(cliSrc.includes("writeLooksLedger(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLooksLedger");
   assert(cliSrc.includes("writeLooksLedger(looksPath"), "the release append writes through writeLooksLedger");
   assert(cliSrc.indexOf("readLooksLedger(looksPath)") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
+  assert(/try \{\s*looks = readLooksLedger\(looksPath\);/.test(cliSrc), "the ordinary eval path reports a corrupt ledger as one line, not a stack");
   const calibrate = cliSrc.slice(cliSrc.indexOf("if (calibrateIdx >= 0)"), cliSrc.indexOf("const report = await runAll"));
   assert(calibrate.includes("readLooksLedger(LOOKS_LEDGER_PATH)"), "calibrate reads the ledger");
   assert(calibrate.indexOf("readLooksLedger(LOOKS_LEDGER_PATH)") < calibrate.indexOf("runAll(GOLDEN_CASES)"), "calibrate fails on a corrupt ledger before spending the 50 runs");
