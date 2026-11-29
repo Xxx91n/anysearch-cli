@@ -176,7 +176,7 @@ export async function runChat(argv: string[]): Promise<number> {
   } catch (error: any) { process.stderr.write(error.message + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
-  const cfg = resolveLlmConfig({ home: host.home, flags, credentialsFile: credentialFile });
+  const cfg = resolveLlmConfig({ home: host.home, env: host.env, cwd: host.cwd, flags, credentialsFile: credentialFile });
   if (!cfg.provider || !cfg.model) {
     // #581: say what the files actually are, in one fixed order: broken file(s),
     // then the half-written one (file, env, or CLI layer), then the stored key
