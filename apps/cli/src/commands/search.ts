@@ -3,6 +3,7 @@
 
 import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, type CredentialSources, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine, domainSearchDirs } from "../db";
@@ -131,9 +132,8 @@ export async function runSearch(args: string[]): Promise<number> {
   });
   if (deadlineValues.length > 0) {
     for (const raw of deadlineValues) {
-      const wholeNumber = raw !== "" && !raw.startsWith("--") && /^\d+$/.test(raw);
-      const parsed = wholeNumber ? Number(raw) : NaN;
-      if (!wholeNumber || parsed < SEARCH_DEADLINE_MIN_MS || parsed > SEARCH_DEADLINE_MAX_MS) {
+      const parsed = parseDecimalInt(raw);
+      if (parsed === undefined || parsed < SEARCH_DEADLINE_MIN_MS || parsed > SEARCH_DEADLINE_MAX_MS) {
         process.stderr.write(
           "ans search: --deadline needs a whole number of milliseconds from " +
             SEARCH_DEADLINE_MIN_MS + " to " + SEARCH_DEADLINE_MAX_MS +

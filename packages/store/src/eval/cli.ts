@@ -3,6 +3,7 @@
 // --calibrate only (50-run hard floor; CI never rewrites). The one-round --write-baseline alias was removed.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { ansDurableDbPath } from "../ans-paths.js";
 import { fileURLToPath } from "node:url";
 import { GOLDEN_CASES, assertInjectSuite, OFFLINE_EXCLUDED_GROUPS } from "./golden-cases";
@@ -193,7 +194,9 @@ async function main(): Promise<number> {
     // 50-run hard floor. Any run with passRate < 1 aborts calibration (exit 2):
     // a flaky-case floor is a quarantine signal, not a baseline. Idempotent; safe to re-run.
     const nArg = args[calibrateIdx + 1];
-    const runs = nArg && /^\d+$/.test(nArg) ? Number(nArg) : 50;
+    // A plain decimal or the default: Number() alone would turn a 25-digit
+    // argument into 1e24 and loop on it.
+    const runs = (nArg ? parseDecimalInt(nArg) : undefined) ?? 50;
     console.log(`[eval:calibrate] running ${runs} seeded runs...`);
     let worstSupFails = 0;
     let worstFp = 0;

@@ -6,7 +6,7 @@
 
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { pidIsAlive } from "./process-liveness.js";
 
 /** How old a work file must be before it cannot belong to a live run. */
@@ -62,8 +62,10 @@ export function sweepStaleWorkFiles(
 export function workFileOwnerIsLive(suffix: string): (name: string) => boolean {
   return (name) => {
     if (!name.endsWith(suffix)) return false;
-    const pid = Number(name.slice(0, -suffix.length).split(".").pop());
-    return isPositiveWholeInt(pid) && pid !== process.pid && pidIsAlive(pid);
+    // "1e3" and "0x10" are Number()-readable but are not pids, and reading them
+    // as 1000 / 16 can land on a live process and keep the file forever.
+    const pid = parseDecimalInt(name.slice(0, -suffix.length).split(".").pop() ?? "");
+    return pid !== undefined && pid > 0 && pid !== process.pid && pidIsAlive(pid);
   };
 }
 
