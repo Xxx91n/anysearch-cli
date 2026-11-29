@@ -6,7 +6,7 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import type { ConsolidationUsage } from "../src/consolidation";
-import { MISSING_CONSOLIDATION_COST } from "../src/consolidation";
+import { MISSING_CONSOLIDATION_COST, MISSING_CONSOLIDATION_USAGE } from "../src/consolidation";
 import { costOf, paidUsage, promptTokensOf } from "../src/eval/fact-coverage/runner";
 
 let passed = 0;
@@ -61,11 +61,21 @@ assert(unknown.basis === "unknown", "unknown: no price anywhere");
 assert(unknown.usd === null, "unknown: null, never a fake 0");
 
 const neverCalled = costOf(usage({ calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), undefined, undefined);
-assert(neverCalled.basis === "unknown", "not-called: a run that never reached the model has no price");
+assert(neverCalled.basis === "not-called", "not-called: a run that never reached the model says so in the store's own words");
 
 const neverCalledPriced = costOf(usage({ calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }), 1, 2);
-assert(neverCalledPriced.basis === "unknown", "not-called with rates: still unknown, not a free run");
+assert(neverCalledPriced.basis === "not-called", "not-called with rates: still unpriced, not a free run");
 assert(neverCalledPriced.usd === null, "not-called with rates: null, never $0.0000");
+
+// A call that came back without a usage block reports zero tokens for work that
+// happened; a rate would turn that into "$0.0000, priced".
+const noUsageBlock = costOf(
+  usage({ calls: 2, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, missing: [MISSING_CONSOLIDATION_USAGE] }),
+  1,
+  2,
+);
+assert(noUsageBlock.basis === "unknown", "missing usage with rates: unpriced, not $0.0000");
+assert(noUsageBlock.usd === null, "missing usage with rates: null");
 
 // --- the published usage block agrees with its own price ------------------
 const gap = usage({ missing: [MISSING_CONSOLIDATION_COST] });
@@ -77,6 +87,13 @@ assert(!pricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "paid usage: n
 const unpricedUsage = paidUsage(gap, { usd: null, basis: "unknown" });
 assert(unpricedUsage.costUsd === null, "unpriced usage: null, not the store's 0");
 assert(unpricedUsage.missing.includes(MISSING_CONSOLIDATION_COST), "unpriced usage: the gap label stays when it is true");
+
+const noUsage = paidUsage(
+  usage({ calls: 2, inputTokens: 0, outputTokens: 0, missing: [MISSING_CONSOLIDATION_USAGE] }),
+  { usd: 0, basis: "operator-rate" },
+);
+assert(noUsage.missing.includes(MISSING_CONSOLIDATION_USAGE), "no usage block: never claims a price beside a missing usage gap");
+assert(noUsage.missing.includes(MISSING_CONSOLIDATION_COST), "no usage block: the price-unknown label is there too");
 
 console.log("fact-coverage-cost: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

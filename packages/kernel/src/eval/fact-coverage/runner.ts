@@ -26,6 +26,7 @@ import {
 import {
   createConsolidationSeams,
   MISSING_CONSOLIDATION_COST,
+  MISSING_CONSOLIDATION_USAGE,
   type ConsolidationCostBasis,
   type ConsolidationUsage,
 } from "../../consolidation";
@@ -120,6 +121,12 @@ export interface FactCoverageItemResult {
 /** Every basis `costOf` can return: the store's own, plus the two the operator rates add. */
 type CostBasis = ConsolidationCostBasis | "operator-rate" | "operator-rate-partial";
 
+/** What a run was billed, and how honestly that figure is known. */
+export interface FactCoverageCost {
+  usd: number | null;
+  basis: CostBasis;
+}
+
 /**
  * The store's usage counters with the dollar figure made honest: a run that could
  * not price itself carries `null`, not the store's untouched 0. The basis is the
@@ -158,7 +165,7 @@ export interface FactCoverageArmResult {
   promptTokens: number;
   /** The store's usage block; `costUsd` is null whenever no price is known, never a fake 0. */
   usage: FactCoverageUsage;
-  cost: { usd: number | null; basis: CostBasis };
+  cost: FactCoverageCost;
   /** The store's own counters, so a zero coverage can be explained, not guessed. */
   run: {
     clustersScanned: number;
@@ -227,10 +234,12 @@ export function costOf(
   usage: ConsolidationUsage,
   usdIn: number | undefined,
   usdOut: number | undefined,
-): { usd: number | null; basis: CostBasis } {
-  // No call, no bill: pricing zero tokens at the operator's rate would print
-  // "$0.0000" and claim the run was free, when the truth is it never ran.
-  if (usage.calls === 0) return { usd: null, basis: "unknown" };
+): FactCoverageCost {
+  // A run with no calls never ran, and a call that came back without a usage block
+  // reports zero tokens for work that did happen. Either way a rate would print
+  // "$0.0000" and call it priced, so neither is priced from a rate.
+  if (usage.calls === 0) return { usd: null, basis: "not-called" };
+  if (usage.missing.includes(MISSING_CONSOLIDATION_USAGE)) return { usd: null, basis: "unknown" };
   // Any price already attached to the run wins over an estimate: the provider's own
   // bill, a mix of both, or the model's catalogue rate the store priced itself.
   if (
@@ -253,20 +262,20 @@ export function costOf(
 }
 
 /**
- * The store's counters as the report publishes them: the price and its basis, and
- * no "price unknown" gap once a price is there. Leaving that label behind made the
- * JSON say both "$0.0229, operator-rate" and "cost unknown" in one block.
+ * The store's counters as the report publishes them. A price and a "price unknown"
+ * gap must not describe the same block: whichever is true, the other goes.
  */
-export function paidUsage(
-  usage: ConsolidationUsage,
-  cost: { usd: number | null; basis: CostBasis },
-): FactCoverageUsage {
-  const priced = cost.usd !== null;
+export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
+  const priced = cost.usd !== null && !usage.missing.includes(MISSING_CONSOLIDATION_USAGE);
   return {
     ...usage,
     costUsd: cost.usd,
     costBasis: cost.basis,
-    missing: priced ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
+    missing: priced
+      ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST)
+      : cost.usd === null
+        ? usage.missing
+        : [...new Set([...usage.missing, MISSING_CONSOLIDATION_COST])],
   };
 }
 
@@ -575,7 +584,7 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
       tokensPerExtraFact: extraFacts > 0 ? Math.round(extraTokens / extraFacts) : null,
       tokenDelta,
       totalTokensPerExtraFact: extraFacts > 0 ? Math.round(tokenDelta / extraFacts) : null,
-      usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? extraUsd / extraFacts : null,
+      usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? Math.round((extraUsd / extraFacts) * 1e6) / 1e6 : null,
     },
   };
 }
