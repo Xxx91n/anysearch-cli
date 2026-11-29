@@ -13,7 +13,7 @@ import { runWithSkipLedgerRecovery } from "./skip-ledger";
 import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
-import { appendLook, emptyLooksLedger, isLookStale, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
+import { appendLook, emptyLooksLedger, isLookStale, lookRowError, nextLook, readLooksLedger, verifyAppendedLook, writeLooksLedger, type LooksLedger, type LooksLedgerEntry } from "./looks-ledger";
 import { activeIds, expiredEntries, readQuarantine } from "./quarantine-ledger";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -58,6 +58,20 @@ function writeLedgerOrExit(path: string, ledger: LooksLedger, tag: string): bool
     ledgerFailure(tag, err);
     return false;
   }
+}
+
+// The trace a CI runner can supply for a row: the commit the peek ran on, not
+// the later commit that lands the row, and the run that produced the verdict.
+// A local run has none of this, so each field is left out whole instead of
+// written as an empty string. GitHub's environment is read here, never in the
+// ledger module.
+function githubRunRef(env: NodeJS.ProcessEnv): { commit?: string; runUrl?: string } {
+  const commit = env.GITHUB_SHA?.trim();
+  const server = env.GITHUB_SERVER_URL?.trim();
+  const repo = env.GITHUB_REPOSITORY?.trim();
+  const runId = env.GITHUB_RUN_ID?.trim();
+  const runUrl = server && repo && runId ? server + "/" + repo + "/actions/runs/" + runId : undefined;
+  return { ...(commit ? { commit } : {}), ...(runUrl ? { runUrl } : {}) };
 }
 
 function toMarkdown(report: EvalReport, baseline: EvalBaseline | null, failures: string[], warnings: string[], gain?: GainConclusion): string {
@@ -405,15 +419,38 @@ async function main(): Promise<number> {
       console.error("[eval] the look ledger moved for " + lookKey + " while this run was evaluating (verdict " + g.verdict + ", exit " + exitCode + ") — rerun instead of writing a stale look");
       return 2;
     }
-    looks = appendLook(current, {
+    const row: LooksLedgerEntry = {
       key: lookKey,
       at,
       look,
       verdict: g.verdict,
       exitCode,
       ...(report.integrity ? { integrity: report.integrity.verdict } : {}),
-    }, at);
+      ...githubRunRef(process.env),
+      kMax: g.gainConclusion?.kMax ?? OF_K_MAX,
+    };
+    // A row the gate could not have produced, or one with no integrity verdict,
+    // is refused: the run fails with nothing appended instead of recording a
+    // state that is ambiguous on its face.
+    const rowError = lookRowError(row);
+    if (rowError) {
+      console.error("[eval] refusing to append a look row: " + rowError);
+      return 2;
+    }
+    looks = appendLook(current, row, at);
     if (!writeLedgerOrExit(looksPath, looks, "[eval]")) return 2;
+    // Read the file back and compare the row: a write that reports success but
+    // lands something else leaves the file for a human, still exits 2.
+    try {
+      verifyAppendedLook(looksPath, lookKey, row);
+    } catch (err) {
+      ledgerFailure("[eval]", err);
+      return 2;
+    }
+    // Printed after the read-back check so the release gate can echo the row
+    // this run wrote: when the branch rules block the ledger commit, a person
+    // adds the row by hand and needs this one, not the row already in the file.
+    console.log("[eval] ledger row " + JSON.stringify(row));
   }
   const enriched = {
     ...report,

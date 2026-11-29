@@ -18,7 +18,7 @@
 // was; no .bak and no fsync, because git is the backup and the commit is the
 // commit point.
 //
-// Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
+// Compaction: a hard row cap keeps the row list bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -36,9 +36,46 @@ export interface LooksLedgerEntry {
   key: string; // datasetFingerprint + ":" + holdoutFingerprint
   at: string; // ISO timestamp of the peek
   look: number; // the OF look number this row spent
-  verdict: string; // gate verdict at that look (pass | warn | fail | fingerprint_mismatch)
+  verdict: string; // gate verdict at that look; which one pairs with which exitCode is in LOOK_PAIRINGS
   exitCode: number; // gate exit code (0 pass/warn, 1 publish-red, 2 unverifiable, 12 mismatch)
-  integrity?: string; // run-level integrity verdict (pass | failed) when available
+  integrity?: string; // pass | failed when written (lookRowError enforces it); a row from an older ledger may have none
+  commit?: string; // the CI commit this peek ran on, not the commit that lands the row
+  runUrl?: string; // the Actions run that produced the verdict
+  kMax?: number; // the OF k_max in force when the look was spent
+}
+
+// Which verdict may sit beside which exit code. A row that does not pair would
+// record a state the gate cannot produce, so the writer refuses it outright:
+// exit 0 is pass or warn, 1 and 2 are fail, 12 is fail or fingerprint_mismatch.
+// This table is the one copy of the rule; the row comments point here.
+const LOOK_PAIRINGS: Readonly<Record<number, readonly string[]>> = {
+  0: ["pass", "warn"],
+  1: ["fail"],
+  2: ["fail"],
+  12: ["fail", "fingerprint_mismatch"],
+};
+
+// null when the pair is one the gate can actually return, else the reason it is not.
+function pairingError(exitCode: number, verdict: string): string | null {
+  const allowed = LOOK_PAIRINGS[exitCode];
+  if (!allowed) {
+    return "eval-looks: exit code " + exitCode + " has no pairing (expected 0, 1, 2 or 12)";
+  }
+  if (!allowed.includes(verdict)) {
+    return "eval-looks: verdict " + JSON.stringify(verdict) + " does not pair with exit code " + exitCode
+      + " (allowed: " + allowed.join(" | ") + ")";
+  }
+  return null;
+}
+
+// Why a new row may not be written: it has no integrity verdict, or its verdict
+// does not pair with its exit code. null means the row is writable. Reads stay
+// tolerant (a legacy @1 row never had the field); this check guards the writer.
+export function lookRowError(row: Pick<LooksLedgerEntry, "exitCode" | "verdict" | "integrity">): string | null {
+  if (row.integrity !== "pass" && row.integrity !== "failed") {
+    return "eval-looks: a row needs integrity \"pass\" or \"failed\", got " + JSON.stringify(row.integrity ?? null);
+  }
+  return pairingError(row.exitCode, row.verdict);
 }
 
 export interface LooksLedgerCompaction {
@@ -46,6 +83,13 @@ export interface LooksLedgerCompaction {
   droppedRows: number;
   preCompactionHash: string; // sha256 of the pre-compaction rows (canonical JSON)
   cap: number;
+  // The largest look each key had spent before its rows were dropped. Without
+  // this, a key whose rows all fall off the cap would start again at look 1 and
+  // reuse numbers the history already spent. One entry per key, so it grows only
+  // when a fingerprint changes; the row cap does not trim it. Optional: ledgers
+  // compacted before it existed carry no map, and their keys fall back to the
+  // rows still present.
+  keyMaxLook?: Record<string, number>;
 }
 
 export interface LooksLedger {
@@ -191,27 +235,50 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
       exitCode: typeof row.exitCode === "number" ? row.exitCode : -1,
     } as LooksLedgerEntry);
   }
+  // A compaction's per-key high-water marks, validated. A non-object map or a
+  // value that is not a finite number is corrupt: used unchecked, it makes
+  // Math.max return NaN, the key falls back to its row count (zero once its rows
+  // were dropped) and the next append reuses a spent look number.
+  function checkKeyMaxLook(value: unknown): Record<string, number> | undefined {
+    if (value === undefined) return undefined;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("eval-looks: compaction.keyMaxLook must be an object in " + file);
+    }
+    const map: Record<string, number> = {};
+    for (const [key, look] of Object.entries(value)) {
+      if (typeof look !== "number" || !Number.isFinite(look)) {
+        throw new Error("eval-looks: compaction.keyMaxLook[" + JSON.stringify(key) + "] must be a finite number in " + file);
+      }
+      map[key] = look;
+    }
+    return map;
+  }
+
   // Spread the parsed object first so every unknown root field keeps its
   // original position, then override the managed keys with normalized values.
   // A legacy @1 read comes back as @2, so the next write persists the upgrade.
+  const compaction = j.compaction && typeof j.compaction === "object" ? j.compaction as LooksLedgerCompaction : undefined;
+  const keyMaxLook = compaction ? checkKeyMaxLook(compaction.keyMaxLook) : undefined;
   return {
     ...j,
     schema: LOOKS_LEDGER_SCHEMA,
     looks,
-    ...(j.compaction && typeof j.compaction === "object" ? { compaction: j.compaction as LooksLedgerCompaction } : {}),
+    ...(compaction ? { compaction: { ...compaction, ...(keyMaxLook ? { keyMaxLook } : {}) } } : {}),
   } as LooksLedger;
 }
 
-// The look number already spent for this key: the newest row's, or — when that row
-// carries no positive look number (a legacy @1 row, or a hand-edited 0) — the row
-// count. nextLook and isLookStale both read this, so the number a run computes and
-// the number it later checks against share one basis and cannot deadlock over a
-// compaction or a legacy row. The ledger can still move between the two reads of
-// cli.ts; that is what isLookStale is for.
+// The look number already spent for this key: the largest one any row for it
+// still in the file carries, or the largest one `compaction.keyMaxLook` kept
+// after that key's rows were dropped, whichever is higher. A key with no
+// positive number anywhere falls back to its row count (a legacy @1 row, or a
+// hand-edited 0). nextLook and isLookStale both read this, so the number a run
+// computes and the number it later checks against share one basis.
 function spentLook(ledger: LooksLedger, key: string): number {
-  const known = latestLook(ledger, key)?.look ?? 0;
+  const rows = ledger.looks.filter((l) => l.key === key);
+  const inFile = rows.reduce((max, row) => Math.max(max, row.look), 0);
+  const known = Math.max(inFile, ledger.compaction?.keyMaxLook?.[key] ?? 0);
   if (known > 0) return known;
-  return ledger.looks.filter((l) => l.key === key).length;
+  return rows.length;
 }
 
 export function nextLook(ledger: LooksLedger, key: string): number {
@@ -220,12 +287,13 @@ export function nextLook(ledger: LooksLedger, key: string): number {
 
 // True when the ledger moved while the run was evaluating, so the look number
 // computed before the run is stale. Writing it would overwrite another writer's
-// row and spend the same look number twice. The newest row's look number is the
-// basis, not the row count: a compaction drops a row and another writer adds one,
-// so the count stays the same while the look number changes. An appended row and a
-// calibrate reset change both, and the newest look number catches them too. A
-// compaction that drops only an older row leaves the newest look number alone, and
-// that is not stale — this key's newest row is still the one the run computed from.
+// row and spend the same look number twice. The basis is spentLook's number —
+// the largest this key spent, kept across compaction — not the row count: a
+// compaction drops a row and another writer adds one, so the count stays the
+// same while the look number changes. An appended row and a calibrate reset
+// change the number too. A compaction that drops only older rows of this key
+// leaves its highest number alone, and that is not stale — the run computed from
+// that same number.
 export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
   return spentLook(ledger, key) !== look - 1;
 }
@@ -240,12 +308,18 @@ export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: st
     return { ...ledger, schema: LOOKS_LEDGER_SCHEMA, looks: rows };
   }
   const preCompactionHash = hashRows(rows);
-  const dropped = rows.length - LOOKS_LEDGER_MAX_ROWS;
+  const droppedRows = rows.slice(0, rows.length - LOOKS_LEDGER_MAX_ROWS);
+  // Keep each dropped key's highest look so it cannot be spent twice after its
+  // rows are gone; an earlier compaction's map rides along.
+  const keyMaxLook: Record<string, number> = { ...(ledger.compaction?.keyMaxLook ?? {}) };
+  for (const row of droppedRows) {
+    keyMaxLook[row.key] = Math.max(keyMaxLook[row.key] ?? 0, row.look);
+  }
   return {
     ...ledger,
     schema: LOOKS_LEDGER_SCHEMA,
     looks: rows.slice(-LOOKS_LEDGER_MAX_ROWS),
-    compaction: { at: now, droppedRows: dropped, preCompactionHash, cap: LOOKS_LEDGER_MAX_ROWS },
+    compaction: { at: now, droppedRows: droppedRows.length, preCompactionHash, cap: LOOKS_LEDGER_MAX_ROWS, keyMaxLook },
   };
 }
 
@@ -268,11 +342,35 @@ export function writeLooksLedger(file: string, ledger: LooksLedger): void {
   }
 }
 
-// Latest row for a fingerprint pair; used by the release post-tag assertion.
-export function latestLook(ledger: LooksLedger, key: string): LooksLedgerEntry | undefined {
-  for (let i = ledger.looks.length - 1; i >= 0; i--) {
-    const row = ledger.looks[i]!;
-    if (row.key === key) return row;
+// Every field the row was written with, compared one by one against the row that
+// reads back. `absent` stands in for a missing or undefined value: canonicalize
+// refuses undefined, and a key JSON.stringify dropped is a difference.
+function rowDrift(expected: LooksLedgerEntry, actual: LooksLedgerEntry): string[] {
+  const e = expected as unknown as Record<string, unknown>;
+  const a = actual as unknown as Record<string, unknown>;
+  const keys = new Set([...Object.keys(e), ...Object.keys(a)]);
+  const form = (obj: Record<string, unknown>, key: string): string =>
+    Object.hasOwn(obj, key) && obj[key] !== undefined ? canonicalize(obj[key]) : "absent";
+  return [...keys].filter((key) => form(e, key) !== form(a, key));
+}
+
+// Read the file back and compare the row just appended, field by field. A
+// write that reports success but lands something else (a truncated document, a
+// concurrent writer, a wrong serializer) would otherwise sit in the ledger as
+// evidence nobody checks. The row is found by this key and this look number, so
+// a row another writer slipped in between the write and the read is never
+// mistaken for ours. Throwing leaves the file exactly as written, for a human to
+// look at.
+export function verifyAppendedLook(file: string, key: string, entry: LooksLedgerEntry): void {
+  const readBack = readLooksLedger(file, { quiet: true });
+  const row = readBack.looks.filter((l) => l.key === key && l.look === entry.look).pop();
+  if (!row) {
+    throw new Error("eval-looks: the row for " + key + " at look " + entry.look + " is not in " + file + " after the write"
+      + "; the file is left as it is for a human to inspect");
   }
-  return undefined;
+  const drift = rowDrift(entry, row);
+  if (drift.length > 0) {
+    throw new Error("eval-looks: the row for " + key + " did not read back as written (" + drift.join(", ")
+      + " differ) in " + file + "; the file is left as it is for a human to inspect");
+  }
 }
