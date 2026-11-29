@@ -5,16 +5,16 @@
 ### Changed
 
 - **根文件删掉**：`eval-looks.coverage.json` 和它的 manifest 契约（`CoverageManifest` / `CoverageDimension` 接口、`validateCoverageManifest`、`DOCS_GOLDEN_COVERAGE_SCHEMA`）一起删；`scripts/golden-shape.mjs` 里那个没人读的镜像常量也删了。
-- **现算函数**（`packages/store/src/eval/docs-golden.ts`）：`docsGoldenCoverage(entries)` 按套件数——`DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"]`。看条目的 `domain` 不看套件就会数错：`docs-g0014` 是 `cold` 域，但同属这批 8 维语料。每维返回 `status` / `count` / `classes`；`status` 也现算——0 条就是 deferred，有 ≥1 条就是 covered，不会出现「说已覆盖却一条没有」。只有还挂在承诺里、且仍是 0 条的那几维带 `entryTrigger` / `owner`。`classes` 把词表里每个类都列出来，没题的就是 0，不会从表里消失。
+- **现算函数**（`packages/store/src/eval/docs-golden.ts`）：`docsGoldenCoverage(entries)` 按套件数——`DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"]`。看条目的 `domain` 不看套件就会数错：`docs-g0014` 是 `cold` 域，但同属这批 8 维语料。每维返回 `status` / `count` / `classes`；`status` 现算三态——有行是 covered，0 行但有人承诺是 deferred（连 `entryTrigger` / `owner` 一起报），0 行又没人承诺是 unclaimed，既不会「说已覆盖却一条没有」，也不会让没人认领的那维冒充已备案。墓碑行不进统计。`classes` 把词表里每个类都列出来，没题的就是 0，不会从表里消失。
 - **只留承诺**：`DOCS_GOLDEN_DEFERRED` 只写 `adversarial` 一条，触发条件是原文「docs 域真实流量里第一次出现注入尝试」，负责人从内部批次号 `B4` 换成 `@Xxx91n`；`recordedAt` 删掉，现算的结果没有「生成日期」。
 - **`crossCheckDocsGolden` 改名 `checkDocsGoldenAllowlist`**：只留「mustHit 的主机在 docs 域白名单里」这一半，不再接 manifest。
-- **回灌脚本**（`scripts/badcase-backfill.mjs`）：不读、不算、不写 coverage，日志里那句 "coverage recounted" 没了；`--new` 拒「落在 `DOCS_GOLDEN_DEFERRED` 里、语料里还没有行」的维度（有了行就算已覆盖，照收），判断跟报告共用 `docsGoldenCoverage` 的计数；这张表要 import 那个 `.ts`，所以检查放在写盘前——早一步读，老 node 会挂在 `cannot load the store validator` 上而不是报出真正原因。白名单一次运行只读一次，字段检查和写盘前的整份语料检查共用同一次读。
+- **回灌脚本**（`scripts/badcase-backfill.mjs`）：不读、不算、不写 coverage，日志里那句 "coverage recounted" 没了；`--new` 只拒 deferred 那一态（有承诺、还没有第一行）；已经有行的照收，没人承诺的（unclaimed）也照收。判断直接读 `docsGoldenCoverage` 的报告，不再自己看 `DOCS_GOLDEN_DEFERRED`；这张表要 import 那个 `.ts`，所以检查放在写盘前——早一步读，老 node 会挂在 `cannot load the store validator` 上而不是报出真正原因。白名单一次运行只读一次，字段检查和写盘前的整份语料检查共用同一次读。
 - **answer 的标签要求进了校验器**：`validateDocsGoldenEntry` 现在拒「answer 行没有 `source-tier` 或 `attribution`」，`scripts/golden-shape.mjs` 收同一条，字段级 parity 用例和回灌的两条拒绝用例跟着加；`abstain` 仍然可以两个都没有，垂直/墓碑条目不受影响。
 - **根文件表三处删行**：`ROOT_READERS`、`scripts/test/preflight-root-readers.mjs`、`scripts/test/preflight-plan.test.mjs`。
 
 ### Tests
 
-- `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；deferred 的 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉两条：`cold` 域那条的标签要算进报告；`status` 随行数翻面（空语料全 deferred、补一行翻 covered、`entryTrigger` 只跟着承诺走）。
+- `packages/store/test/eval-docs-golden.test.ts`：不再读 manifest，改成钉五条不变量——8 维各一行；covered 的每类至少 1 条；deferred 的 0 条；垂直域条目不挂 docs 标签；`answer` 必须有 `source-tier` + `attribution`（`abstain` 可以没有）。另钉两条：`cold` 域那条的标签要算进报告；`status` 三态（空语料里承诺的那维 deferred、其余 unclaimed，补一行翻 covered，`entryTrigger` 只跟着承诺走）。
 - `scripts/test/badcase-backfill.test.mjs`：夹具不再造 coverage 文件，coverage 的拒绝用例删掉；新增断言 `--new` 跑完不生成 coverage 文件；回灌成功后直接从写下的语料现算一遍，intent 计数 1→2、`classes.howto` 是 2。REJECTS 表支持 `skip`：只有 store 校验器才报得出来的用例（answer 的两个标签）在老 node 上标 skip，不再整片变红。
 
 ## Unreleased — #661: 两条过期语料改期望：g0003 缩负向钉子、g0010 删 URL 钉子

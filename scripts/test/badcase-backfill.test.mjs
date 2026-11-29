@@ -564,6 +564,7 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
   const { docsGoldenCoverage } = await import(VALIDATOR);
   const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
+  assert(intent !== undefined, "the coverage report still has an intent dimension");
   assert.equal(intent.count, 2, "the backfilled row is counted in the coverage view");
   assert.equal(intent.classes.howto, 2, "both rows are howto");
 });
@@ -663,7 +664,11 @@ test("a validator that reports problems stops the write", (t) => {
   writeFileSync(
     join(dir, "forced-validator.mjs"),
     "export const DOCS_GOLDEN_DEFERRED = {};\n" +
-      "export function docsGoldenCoverage() { return { suite: [], dimensions: [] }; }\n" +
+      "export function docsGoldenCoverage(entries) {\n" +
+      "  const dims = new Set();\n" +
+      "  for (const e of entries) for (const tag of e.dimensions ?? []) dims.add(String(tag).split(':')[0]);\n" +
+      "  return { suite: [], dimensions: [...dims].map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
+      "}\n" +
       "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",
   );
@@ -733,15 +738,32 @@ test("--new skips a tombstoned row with the same question", { skip: validatorSki
   assert.equal(b.badcases[0].status, "promoted");
 });
 
-test("--new rejects a deferred dimension", { skip: validatorSkip }, (t) => {
-  // DOCS_GOLDEN_DEFERRED (in the validator module) defers adversarial: a row
-  // there would break the "deferred means zero rows" invariant, so the promise
-  // has to change before the row can be backfilled.
+test("--new rejects a promised dimension that still has no row", { skip: validatorSkip }, (t) => {
+  // adversarial is promised in DOCS_GOLDEN_DEFERRED and the corpus has no row
+  // for it, so the first row is a hand write.
   expectFail(t, (dir) => {
     editJson(join(dir, "eval-badcases.json"), (b) => {
       b.badcases[0].dimensions.push("adversarial:injection");
     });
-  }, /deferred/);
+  }, /dimension 'adversarial' is deferred/);
+});
+
+test("--new fills a promised dimension that already has a row", { skip: validatorSkip }, (t) => {
+  const dir = tree(t);
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    const seeded = liveRow("docs-g0002", "How do I rotate the widget key?");
+    seeded.dimensions.push("adversarial:injection");
+    g.entries.push(seeded);
+    g.scopes["docs-g0002"] = "live";
+  });
+  editJson(join(dir, "eval-badcases.json"), (b) => {
+    b.badcases[0].dimensions.push("adversarial:injection");
+  });
+  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(r.status, 0, r.stderr);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.equal(g.entries.at(-1).id, "docs-g0003", "the new row follows the seeded one");
+  assert.equal(g.scopes["docs-g0003"], "live");
 });
 
 test("--into rejects a tombstone target", (t) => {

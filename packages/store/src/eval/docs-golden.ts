@@ -227,7 +227,7 @@ export interface DocsGoldenSet {
 }
 export interface CoverageDimensionReport {
   dimension: string;
-  status: "covered" | "deferred"; // deferred: the suite has no row for it yet
+  status: "covered" | "deferred" | "unclaimed"; // deferred: promised but empty; unclaimed: empty with no promise
   count: number;
   // Every vocabulary class is listed, zero counts included. A tag outside the
   // vocabulary (only reachable from a file the validator never saw) keeps its
@@ -237,8 +237,7 @@ export interface CoverageDimensionReport {
   owner?: string;
 }
 export interface CoverageReport {
-  // The domains the counts were taken from. Named `suite` because an entry's
-  // own `domain` is not what "docs coverage" means.
+  // The domains the counts were taken from: docs and cold.
   suite: string[];
   dimensions: CoverageDimensionReport[];
 }
@@ -383,10 +382,8 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
   if (tags.length === 0) {
     p.push("dimensions must be a non-empty string[]");
   } else if (isVerticalEntry) {
-    // vertical-family entries use the vertical slice vocabulary ONLY — the two
-    // vocabularies stay apart so the docs coverage report reads docs rows and
-    // only docs rows; a vertical row carrying docs tags would sit in both
-    // accounts.
+    // Vertical entries carry the vertical vocabulary only: the two tag sets
+    // stay apart, so the docs report reads docs rows and only docs rows.
     for (const d of tags) {
       const [dim, val] = String(d).split(":");
       const allowed = VERTICAL_DIMENSION_VALUES[dim ?? ""];
@@ -507,17 +504,20 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
   return p;
 }
 
-// Coverage is computed from the entries on every call. Every vocabulary
-// dimension is reported: no row reads deferred, any row reads covered.
+// Coverage is computed from the entries on every call. Tombstones are out
+// of the measurable set. Every vocabulary dimension is reported: any row
+// reads covered, no row reads deferred while a DOCS_GOLDEN_DEFERRED promise
+// stands, and unclaimed when no promise stands either.
 export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
-  const classes = new Map<string, Record<string, number>>();
+  const classes = new Map<string, Map<string, number>>();
   for (const dimension of DOCS_GOLDEN_DIMENSIONS) {
-    const hist: Record<string, number> = {};
-    for (const value of DOCS_GOLDEN_DIMENSION_VALUES[dimension] ?? []) hist[value] = 0;
+    const hist = new Map<string, number>();
+    for (const value of DOCS_GOLDEN_DIMENSION_VALUES[dimension] ?? []) hist.set(value, 0);
     classes.set(dimension, hist);
   }
   for (const entry of entries) {
+    if (entry.tombstone !== undefined) continue;
     if (!suite.has(entry.domain)) continue;
     for (const tag of entry.dimensions ?? []) {
       const text = String(tag);
@@ -526,16 +526,18 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
       const hist = classes.get(text.slice(0, sep));
       if (!hist) continue;
       const value = text.slice(sep + 1);
-      hist[value] = (hist[value] ?? 0) + 1;
+      hist.set(value, (hist.get(value) ?? 0) + 1);
     }
   }
   return {
     suite: [...DOCS_GOLDEN_SUITE_MEMBERS],
     dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
-      const hist = classes.get(dimension) ?? {};
-      const count = Object.values(hist).reduce((sum, n) => sum + n, 0);
-      if (count === 0) return { dimension, status: "deferred", count, classes: hist, ...(DOCS_GOLDEN_DEFERRED[dimension] ?? {}) };
-      return { dimension, status: "covered", count, classes: hist };
+      const hist = classes.get(dimension) ?? new Map<string, number>();
+      const count = [...hist.values()].reduce((sum, n) => sum + n, 0);
+      const report = { dimension, count, classes: Object.fromEntries(hist) };
+      if (count > 0) return { ...report, status: "covered" as const };
+      const promise = DOCS_GOLDEN_DEFERRED[dimension];
+      return promise ? { ...report, status: "deferred" as const, ...promise } : { ...report, status: "unclaimed" as const };
     }),
   };
 }

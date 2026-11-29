@@ -353,18 +353,22 @@ for (const d of coverage.dimensions) {
     assert((d.classes[cls] ?? 0) >= 1, d.dimension + " class " + cls + " has at least one entry");
   }
 }
-// Status is a function of the rows: no row reads deferred, any row reads
-// covered, and the trigger/owner fields only ride along while a promised
-// dimension is still empty.
+// Status is a function of the rows and the promise: a row reads covered, no
+// row with a promise reads deferred, no row without one reads unclaimed.
 {
   const empty = docsGoldenCoverage([]).dimensions;
   assert(
-    empty.every((d) => d.status === "deferred" && d.count === 0),
-    "an empty corpus reports every dimension as deferred (0 rows)"
+    empty.every((d) => d.count === 0),
+    "an empty corpus counts nothing"
+  );
+  const promised = empty.filter((d) => d.status === "deferred");
+  assert(
+    promised.length === Object.keys(DOCS_GOLDEN_DEFERRED).length && promised.every((d) => !!d.entryTrigger && !!d.owner),
+    "every promised dimension reads deferred with a trigger and an owner"
   );
   assert(
-    empty.filter((d) => d.entryTrigger !== undefined).length === Object.keys(DOCS_GOLDEN_DEFERRED).length,
-    "only the promised dimensions carry entryTrigger/owner while empty"
+    empty.filter((d) => d.status === "unclaimed").length === empty.length - promised.length,
+    "a dimension with no row and no promise reads unclaimed"
   );
   const dim = Object.keys(DOCS_GOLDEN_DEFERRED)[0] ?? "";
   const value = (DOCS_GOLDEN_DIMENSION_VALUES[dim] ?? [])[0] ?? "";

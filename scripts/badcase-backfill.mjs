@@ -263,21 +263,21 @@ if (into) {
   if (mustHitPaths.length > 0 && (mustNotHitPaths?.length ?? 0) === 0) {
     fail(id + " mustHitPaths requires mustNotHitPaths negative pins");
   }
-  // DOCS_GOLDEN_DEFERRED promises a dimension its first row. Backfilling into a
-  // promised dimension that still has no row is refused; one that already has a
-  // row is covered and takes new rows. The validator's .ts is imported here, at
-  // the write step, because an older node cannot load it and would otherwise
-  // fail before this script's own checks report anything.
-  const { DOCS_GOLDEN_DEFERRED, docsGoldenCoverage } = await loadValidator();
-  if (!DOCS_GOLDEN_DEFERRED || typeof docsGoldenCoverage !== "function") {
-    fail("the store validator does not export DOCS_GOLDEN_DEFERRED / docsGoldenCoverage");
-  }
-  const rowCounts = new Map(docsGoldenCoverage(golden.entries).dimensions.map((d) => [d.dimension, d.count]));
+  // A deferred dimension has a promise and no row: its first row is written by
+  // hand and the promise dropped before this script may fill it. A dimension
+  // with rows, or with no promise (unclaimed), takes the new row. The
+  // validator's .ts is imported here, at the write step: an older node cannot
+  // load it.
+  const { docsGoldenCoverage } = await loadValidator();
+  if (typeof docsGoldenCoverage !== "function") fail("the store validator does not export docsGoldenCoverage");
+  const reports = new Map(docsGoldenCoverage(golden.entries).dimensions.map((d) => [d.dimension, d]));
   for (const tag of tags) {
     const dim = tag.slice(0, tag.indexOf(":"));
-    const promise = DOCS_GOLDEN_DEFERRED[dim];
-    if (!promise || (rowCounts.get(dim) ?? 0) > 0) continue;
-    fail(id + " dimension '" + dim + "' is deferred (trigger: " + promise.entryTrigger + "; owner: " + promise.owner + "); write that row by hand and drop the declaration before backfilling here");
+    const report = reports.get(dim);
+    if (!report) fail("the coverage report has no dimension '" + dim + "'");
+    if (report.status !== "deferred") continue;
+    if (!report.entryTrigger || !report.owner) fail("dimension '" + dim + "' is deferred without an entryTrigger/owner in DOCS_GOLDEN_DEFERRED");
+    fail(id + " dimension '" + dim + "' is deferred (trigger: " + report.entryTrigger + "; owner: " + report.owner + "); write that row by hand and drop the declaration before backfilling here");
   }
   // This script's checks are the first word; the store validator runs next, and
   // a node that cannot load it is a refusal rather than a skip.
@@ -309,9 +309,8 @@ async function realValidatorProblems(entry) {
   return validateDocsGoldenEntry(entry);
 }
 
-// --new adds a row to a corpus whose hosts are promised to the docs allowlist;
-// the whole file faces that check before anything is written, so a new row
-// cannot smuggle a host in behind the per-field checks above. --into adds none.
+// --new writes into a corpus whose hosts are promised to the docs allowlist:
+// the whole file faces that check before anything is written. --into adds none.
 if (create) {
   const { checkDocsGoldenAllowlist } = await loadValidator();
   const allowlistProblems = checkDocsGoldenAllowlist(golden, allowlist);
