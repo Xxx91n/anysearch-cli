@@ -46,6 +46,7 @@ import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
 import { unmeasuredReason, roundInconclusive, roundEmpty } from "../../src/eval/live-verdict";
+import { DOCS_SUMMARY_SCHEMA, type DocsRunEntry, type DocsRunSummary } from "../../src/eval/live-report";
 import { redactSecrets } from "@anysearch-cli/retriever";
 
 let passed = 0, failed = 0;
@@ -68,10 +69,16 @@ const runRef = process.env.ANS_EVAL_RUN_URL ?? "local:" + new Date().toISOString
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
 
 // Machine-readable summary for the weekly workflow's step summary + artifact.
-// Optional on purpose: a local run prints its lines and writes nothing.
-// `requestTimeoutMs` is the budget the engine reported on its own --json
-// response (never recomputed from the environment) — that is how the report
-// stamps a round instead of guessing which clock it ran on.
+//
+// Design: opt-in via ANS_EVAL_SUMMARY_OUT — a local run prints its lines and
+// writes nothing, and `test-online` never sets the variable, so the pinned lane
+// behaves exactly as before.
+//
+// Design: the document is typed with DocsRunSummary (entries only) so a field
+// drift fails here, not as a "没有产物" in the report. `requestTimeoutMs` is the
+// budget the engine reported on its own --json response (never recomputed from
+// the environment) — that is how the report stamps a round instead of guessing
+// which clock it ran on.
 const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
 let reportedTimeoutMs: number | null = null;
 let skippedReason: string | null = null;
@@ -88,25 +95,17 @@ function tallyProviders(j: any): void {
   for (const p of Array.isArray(j?.providersFailed) ? j.providersFailed : []) bump(p, "failed");
   for (const p of Array.isArray(j?.providersCancelled) ? j.providersCancelled : []) bump(p, "cancelled");
 }
-const entryRecords: Array<{ id: string; outcome: string; reason?: string; assertions?: { passed: number; failed: number } }> = [];
+const entryRecords: DocsRunEntry[] = [];
 function writeSummary(): void {
   if (!summaryOut) return;
-  const doc = {
-    schema: "anysearch/eval-live-summary@1",
+  const doc: DocsRunSummary = {
+    schema: DOCS_SUMMARY_SCHEMA,
     generatedAt: new Date().toISOString(),
     runRef,
     commit: process.env.GITHUB_SHA ?? null,
     requestTimeoutMs: reportedTimeoutMs,
     skipped: skippedReason,
-    counts: {
-      total: entryRecords.length,
-      pass: entryPass,
-      fail: entryFail,
-      unmeasured,
-      quarantined: quarantinedSkipped,
-    },
     providers: providerTally,
-    controlDegraded,
     assertions: { passed, failed },
     entries: entryRecords,
   };
@@ -366,7 +365,7 @@ function main() {
     // One line per entry, always saying which bucket it landed in. A control
     // arm that failed is still a measured FAIL; it just walks the degraded list
     // instead of the red gate (failed was already rolled back above).
-    entryRecords.push({ id: e.id, outcome: eFail > 0 ? "fail" : "pass", assertions: { passed: ePass, failed: eFail } });
+    entryRecords.push({ id: e.id, outcome: eFail > 0 ? "fail" : "pass", control: isControl, assertions: { passed: ePass, failed: eFail } });
     if (eFail > 0) {
       entryFail++;
       console.log("FAIL " + e.id + " (" + eFail + " assertion" + (eFail === 1 ? "" : "s") + " failed" + (isControl ? ", control arm -> degraded list" : "") + ")");

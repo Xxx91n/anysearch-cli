@@ -8,43 +8,54 @@
 // section is stamped with the budget the engine reported so a reader can tell
 // the user clock from a widened one.
 //
+// Design: the run summary is entries only — every count this report prints is
+// derived from the per-entry outcomes, so there is no second copy of the same
+// number to drift. The executor types its document with DocsRunSummary.
+//
 // Rendering is pure: the script (scripts/eval-live-report.ts) reads the files
 // and hands parsed shapes in, which keeps this testable without a live run.
-import type { CoverageColumns, CoverageReport } from "./docs-golden";
+import type { CoverageColumns, CoverageExclusion, CoverageReport } from "./docs-golden";
 
-// Active quarantine rows, already narrowed to ids that exist in the corpus.
-export interface CoverageExclusion {
+export const DOCS_SUMMARY_SCHEMA = "anysearch/eval-live-summary@1";
+export const DOCS_OUTCOMES = ["pass", "fail", "unmeasured", "quarantined"] as const;
+export type DocsOutcome = (typeof DOCS_OUTCOMES)[number];
+
+// The vertical executor owns this literal (ship-gate pins it there); the report
+// only reads it, so the vocabulary lives in one array here for the validator.
+export const VERTICAL_DELTA_SCHEMA = "anysearch/vertical-delta@1";
+export const VERTICAL_VERDICTS = ["better", "worse", "tied", "unknown"] as const;
+export type VerticalVerdict = (typeof VERTICAL_VERDICTS)[number];
+
+export interface DocsRunEntry {
   id: string;
-  reason: string;
+  outcome: DocsOutcome;
+  // A control-arm failure is a measured FAIL that walks the degraded list, not
+  // a red-gate regression ("真坏了").
+  control?: boolean;
+  reason?: string;
+  assertions?: { passed: number; failed: number };
 }
 
 // The docs executor's ANS_EVAL_SUMMARY_OUT document.
 export interface DocsRunSummary {
-  schema: string;
+  schema: typeof DOCS_SUMMARY_SCHEMA;
   generatedAt: string;
   runRef: string | null;
   commit: string | null;
   requestTimeoutMs: number | null;
   skipped: string | null;
-  counts: { total: number; pass: number; fail: number; unmeasured: number; quarantined: number };
   // Per-provider tallies over the entries that ran: "a dead arm is recorded as
   // a dead arm, not lost behind an entry-level reason" (G: 一家没回来只记这一家).
   providers: Record<string, { queried: number; failed: number; cancelled: number }>;
-  controlDegraded: number;
   assertions: { passed: number; failed: number };
-  entries: Array<{
-    id: string;
-    outcome: "pass" | "fail" | "unmeasured" | "quarantined";
-    reason?: string;
-    assertions?: { passed: number; failed: number };
-  }>;
+  entries: DocsRunEntry[];
 }
 
 // The vertical executor's anysearch/vertical-delta@1 artifact, narrowed to the
 // fields this report reads. armOn/armOff carry a measurement block or null; the
 // contents do not matter here, only whether the arm came back.
 export interface VerticalRunSummary {
-  schema: string;
+  schema: typeof VERTICAL_DELTA_SCHEMA;
   generatedAt: string;
   datasetFingerprint: string;
   n: number;
@@ -56,7 +67,7 @@ export interface VerticalRunSummary {
     hadVerticalSpec: boolean;
     armOn: unknown;
     armOff: unknown;
-    delta: { verdict: "better" | "worse" | "tied" | "unknown" };
+    delta: { verdict: VerticalVerdict };
   }>;
 }
 
@@ -68,9 +79,11 @@ export interface LiveRunReportInput {
   run: { commit: string | null; runUrl: string | null };
 }
 
+// Design: id lists stop at 12 in the step summary — the artifact holds every
+// id, and a 50-line FAIL list buries the counts it belongs to.
 const MAX_IDS = 12;
 
-function idList(entries: DocsRunSummary["entries"]): string {
+function idList(entries: DocsRunEntry[]): string {
   const ids = entries.map((e) => e.id);
   const shown = ids.slice(0, MAX_IDS).join("、");
   return ids.length > MAX_IDS ? shown + " 等 " + ids.length + " 条" : shown;
@@ -87,9 +100,9 @@ function budgetLine(docs: DocsRunSummary | null): string {
   return "- 预算：引擎自报 " + docs.requestTimeoutMs + " ms";
 }
 
+// Design: the "both" overlap is derived, not stored — |P∩W| = perCommit +
+// weekly + localOnly - total, so the lead line cannot disagree with the columns.
 function coverageLead(columns: CoverageColumns): string {
-  // |P∩W| = perCommit + weekly + localOnly - total: rows in both runs, derived
-  // without a second count that could disagree with the four columns.
   const both = columns.perCommit + columns.weekly + columns.localOnly - columns.total;
   const overlap = both > 0
     ? "（有 " + both + " 题两档都跑，所以 " + columns.perCommit + " + " + columns.weekly + " 比 " + columns.total + " 多）"
@@ -105,20 +118,30 @@ function renderDocs(docs: DocsRunSummary | null): string[] {
   if (docs.skipped) {
     return ["### 这一轮的结果", "", "- 检索语料：没跑（" + docs.skipped + "）。"];
   }
-  const c = docs.counts;
+  const counts = { pass: 0, fail: 0, degraded: 0, unmeasured: 0, quarantined: 0 };
+  for (const e of docs.entries) {
+    if (e.outcome === "pass") counts.pass += 1;
+    else if (e.outcome === "unmeasured") counts.unmeasured += 1;
+    else if (e.outcome === "quarantined") counts.quarantined += 1;
+    else if (e.control) counts.degraded += 1;
+    else counts.fail += 1;
+  }
+  const executed = counts.pass + counts.fail + counts.degraded + counts.unmeasured;
   const lines = [
     "### 这一轮的结果",
     "",
-    "| 执行器 | 执行 | 通过 | 失败 | 没测到 | 隔离跳过 |",
-    "|---|---:|---:|---:|---:|---:|",
+    "| 执行器 | 执行 | 通过 | 失败 | 控制组降级 | 没测到 | 隔离跳过 |",
+    "|---|---:|---:|---:|---:|---:|---:|",
     // 执行 excludes the quarantined rows: they were listed, never run.
-    "| 检索语料（live） | " + (c.pass + c.fail + c.unmeasured) + " | " + c.pass + " | " + c.fail + " | " + c.unmeasured + " | " + c.quarantined + " |",
+    "| 检索语料（live） | " + executed + " | " + counts.pass + " | " + counts.fail + " | " + counts.degraded + " | " + counts.unmeasured + " | " + counts.quarantined + " |",
     "",
     "断言：" + docs.assertions.passed + " 条通过，" + docs.assertions.failed + " 条红。",
   ];
-  const fails = docs.entries.filter((e) => e.outcome === "fail");
+  const fails = docs.entries.filter((e) => e.outcome === "fail" && !e.control);
+  const degraded = docs.entries.filter((e) => e.outcome === "fail" && e.control);
   const unmeasured = docs.entries.filter((e) => e.outcome === "unmeasured");
   if (fails.length > 0) lines.push("", "- 真坏了（FAIL）：" + idList(fails));
+  if (degraded.length > 0) lines.push("- 控制组失败（进降级名单，不进红门）：" + idList(degraded));
   if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + idList(unmeasured));
   const providers = Object.entries(docs.providers);
   if (providers.length > 0) {
@@ -129,7 +152,6 @@ function renderDocs(docs: DocsRunSummary | null): string[] {
         .join("；") + "（按条记）",
     );
   }
-  if (docs.controlDegraded > 0) lines.push("- 控制组降级（进降级名单，不进红门）：" + docs.controlDegraded + " 条");
   return lines;
 }
 
@@ -137,8 +159,7 @@ function renderVertical(vertical: VerticalRunSummary | null): string[] {
   if (!vertical) return ["### 垂直专线", "", "- 没有产物（垂直执行器没跑完，或没写 delta 文件）。"];
   const paired = vertical.rows.filter((r) => (r.hadVerticalSpec ? r.armOn !== null && r.armOff !== null : r.armOff !== null));
   const subjects = paired.filter((r) => r.role !== "control");
-  const verdict = (v: VerticalRunSummary["rows"][number]["delta"]["verdict"]): number =>
-    subjects.filter((r) => r.delta.verdict === v).length;
+  const verdict = (v: VerticalVerdict): number => subjects.filter((r) => r.delta.verdict === v).length;
   return [
     "### 垂直专线",
     "",
@@ -176,9 +197,6 @@ export function renderLiveReport(input: LiveRunReportInput): string {
       "- 隔离（quarantine，每周那趟跳过）：" + excluded.slice(0, MAX_IDS).map((e) => e.id + "（" + e.reason + "）").join("；") +
         (excluded.length > MAX_IDS ? " 等 " + excluded.length + " 条" : ""),
     );
-  }
-  if (coverage.columns.localOnly > excluded.length) {
-    lines.push("- 只本机或没跑过里另有 " + (coverage.columns.localOnly - excluded.length) + " 条没有对应的自动化 lane。");
   }
   const deferred = coverage.dimensions.filter((d) => d.status === "deferred");
   if (deferred.length > 0) {

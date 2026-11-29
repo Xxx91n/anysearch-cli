@@ -8,32 +8,37 @@
 //   GITHUB_SHA / GITHUB_RUN_ID / GITHUB_SERVER_URL / GITHUB_REPOSITORY
 //                            run provenance, when it runs in Actions
 //
-// Design: a missing or malformed run artifact prints as "没有产物" instead of
-// failing — the executor's own step already carries that error, and a summary
-// step that dies would hide the half that did run. An unreadable corpus still
-// fails loudly: that one has no honest partial answer.
-//
 // Design: artifacts are shape-checked before rendering, not cast — a truncated
-// JSON file would otherwise render "undefined" where the table promises a
-// number, which reads as a measured zero.
+// file would otherwise render "undefined" where the table promises a number,
+// which reads as a measured zero.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GOLDEN_FILE } from "../src/eval/corpus-files";
 import { docsGoldenCoverage } from "../src/eval/docs-golden";
 import { readGoldenFile } from "../src/eval/golden-file";
+import {
+  DOCS_OUTCOMES,
+  DOCS_SUMMARY_SCHEMA,
+  VERTICAL_DELTA_SCHEMA,
+  VERTICAL_VERDICTS,
+  renderLiveReport,
+  type DocsRunSummary,
+  type VerticalRunSummary,
+} from "../src/eval/live-report";
 import { activeIds, readQuarantine } from "../src/eval/quarantine-ledger";
-import { renderLiveReport, type DocsRunSummary, type VerticalRunSummary } from "../src/eval/live-report";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const QUARANTINE_FILE = join(root, "packages", "store", "eval-quarantine.json");
-const DOCS_OUTCOMES = ["pass", "fail", "unmeasured", "quarantined"];
-const VERDICTS = ["better", "worse", "tied", "unknown"];
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+// Design: a missing or malformed run artifact prints as "没有产物" instead of
+// failing — the executor's own step already carries that error, and a summary
+// step that dies would hide the half that did run. An unreadable corpus still
+// fails loudly: that one has no honest partial answer.
 function readJson(file: string): unknown {
   if (!existsSync(file)) return null;
   try {
@@ -45,24 +50,30 @@ function readJson(file: string): unknown {
 }
 
 function isDocsSummary(doc: unknown): doc is DocsRunSummary {
-  if (!isRecord(doc) || doc.schema !== "anysearch/eval-live-summary@1") return false;
-  const counts = doc.counts;
-  if (!isRecord(counts) || !["total", "pass", "fail", "unmeasured", "quarantined"].every((key) => isCount(counts[key]))) return false;
-  const assertions = doc.assertions;
-  if (!isRecord(assertions) || !isCount(assertions.passed) || !isCount(assertions.failed)) return false;
-  if (doc.requestTimeoutMs !== null && !isCount(doc.requestTimeoutMs)) return false;
-  if (doc.skipped !== null && typeof doc.skipped !== "string") return false;
+  if (!isRecord(doc) || doc.schema !== DOCS_SUMMARY_SCHEMA) return false;
   const providers = doc.providers;
   if (
     !isRecord(providers) ||
     !Object.values(providers).every((p) => isRecord(p) && isCount(p.queried) && isCount(p.failed) && isCount(p.cancelled))
   ) return false;
-  if (!isCount(doc.controlDegraded) || !Array.isArray(doc.entries)) return false;
-  return doc.entries.every((e) => isRecord(e) && typeof e.id === "string" && DOCS_OUTCOMES.includes(String(e.outcome)));
+  const assertions = doc.assertions;
+  if (!isRecord(assertions) || !isCount(assertions.passed) || !isCount(assertions.failed)) return false;
+  if (doc.requestTimeoutMs !== null && !isCount(doc.requestTimeoutMs)) return false;
+  if (doc.skipped !== null && typeof doc.skipped !== "string") return false;
+  if (!Array.isArray(doc.entries)) return false;
+  return doc.entries.every(
+    (e) =>
+      isRecord(e) &&
+      typeof e.id === "string" &&
+      DOCS_OUTCOMES.includes(e.outcome as (typeof DOCS_OUTCOMES)[number]) &&
+      (e.control === undefined || typeof e.control === "boolean"),
+  );
 }
 
+// Design: an arm key must be present-and-null for "did not come back"; a
+// missing key is a truncated artifact and would read as a measured arm.
 function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
-  if (!isRecord(doc) || doc.schema !== "anysearch/vertical-delta@1") return false;
+  if (!isRecord(doc) || doc.schema !== VERTICAL_DELTA_SCHEMA) return false;
   if (!isCount(doc.n) || !isCount(doc.controlDegraded) || typeof doc.instrumentFlag !== "boolean") return false;
   if (typeof doc.datasetFingerprint !== "string" || !Array.isArray(doc.rows)) return false;
   return doc.rows.every(
@@ -71,14 +82,12 @@ function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
       typeof r.id === "string" &&
       (r.role === "subject" || r.role === "control") &&
       typeof r.hadVerticalSpec === "boolean" &&
-      // Present-but-null is "arm did not come back"; a missing key is a
-      // truncated artifact and would read as a measured arm.
       Object.hasOwn(r, "armOn") &&
       Object.hasOwn(r, "armOff") &&
       (r.armOn === null || isRecord(r.armOn)) &&
       (r.armOff === null || isRecord(r.armOff)) &&
       isRecord(r.delta) &&
-      VERDICTS.includes(String(r.delta.verdict)),
+      VERTICAL_VERDICTS.includes(r.delta.verdict as (typeof VERTICAL_VERDICTS)[number]),
   );
 }
 
@@ -121,7 +130,7 @@ const excluded = activeIds(ledger, new Date().toISOString())
   .map((id) => ({ id, reason: ledger.entries.find((entry) => entry.id === id)?.reason ?? "quarantined" }));
 process.stdout.write(
   renderLiveReport({
-    coverage: docsGoldenCoverage(golden.entries, golden.scopes, Object.fromEntries(excluded.map((e) => [e.id, e.reason]))),
+    coverage: docsGoldenCoverage(golden.entries, golden.scopes, excluded),
     docs: readDocsSummary(process.env.ANS_EVAL_SUMMARY_OUT),
     vertical: readVerticalDelta(process.env.ANS_VERTICAL_DELTA_OUT),
     excluded,

@@ -198,6 +198,14 @@ for (const value of GOLDEN_SCOPE_VALUES) {
   if (!claim) continue;
   assert(isLiveScope(value) === claim[1], value + ": isLiveScope claim");
   assert(isStubScope(value) === claim[2], value + ": isStubScope claim");
+  // The coverage table carries its own run table (SCOPE_RUNS in docs-golden,
+  // which may not import corpus-files). Pin the two to each other: a scope
+  // whose lane membership disagrees must fail here, not in a report nobody
+  // compares.
+  const probe = { id: "docs-g9996", domain: "docs", dimensions: ["intent:factoid"] } as unknown as (typeof golden.entries)[number];
+  const probeColumns = docsGoldenCoverage([probe], { "docs-g9996": value }).columns;
+  assert(probeColumns.perCommit === (claim[2] ? 1 : 0), value + ": coverage perCommit agrees with isStubScope");
+  assert(probeColumns.weekly === (claim[1] ? 1 : 0), value + ": coverage weekly agrees with isLiveScope");
 }
 assert(
   !isLiveScope("sometimes") && !isStubScope("sometimes"),
@@ -457,14 +465,14 @@ for (const d of coverage.dimensions) {
   // 隔离是「有题但这一趟没跑」：live 行离开每周那栏、落进第四栏；both 行还留着
   // 每次提交那条路，所以不算没跑过。这是只盯标签的视图会漏掉的那一半。
   const liveRow = { id: "docs-g9998", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
-  const quarantined = docsGoldenCoverage([liveRow], { "docs-g9998": "live" }, { "docs-g9998": "flaky runner" });
+  const quarantined = docsGoldenCoverage([liveRow], { "docs-g9998": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
   const qDim = quarantined.dimensions.find((d) => d.dimension === dim);
   assert(
     qDim?.status === "local-only" && qDim.columns.total === 1 && qDim.columns.weekly === 0 && qDim.columns.localOnly === 1,
     "a quarantined live row leaves the weekly column and reads local-only",
   );
   const bothRow = { id: "docs-g9997", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
-  const halfExcluded = docsGoldenCoverage([bothRow], { "docs-g9997": "both" }, { "docs-g9997": "flaky runner" });
+  const halfExcluded = docsGoldenCoverage([bothRow], { "docs-g9997": "both" }, [{ id: "docs-g9997", reason: "flaky runner" }]);
   const hDim = halfExcluded.dimensions.find((d) => d.dimension === dim);
   assert(
     hDim?.status === "covered" && hDim.columns.perCommit === 1 && hDim.columns.weekly === 0 && hDim.columns.localOnly === 0,

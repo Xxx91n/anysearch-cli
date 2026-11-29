@@ -252,8 +252,11 @@ export interface CoverageColumns {
   localOnly: number;
 }
 
-// Active quarantine ids mapped to the reason on the ledger row.
-export type CoverageExclusions = Record<string, string>;
+// One active quarantine row: the corpus id and the reason on the ledger.
+export interface CoverageExclusion {
+  id: string;
+  reason: string;
+}
 
 export interface CoverageDimensionReport {
   dimension: string;
@@ -556,17 +559,18 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 // report every row as local-only, which is the exact lie this report exists to
 // stop.
 //
-// `excluded` is the quarantine ledger's active ids mapped to their reason. It
-// defaults to empty because the stub lane never reads that ledger and most
-// callers have no business with it; the report script is the one caller that
-// passes it. A row excluded here leaves the weekly column and, when the
-// per-commit lane does not also run it, lands in localOnly with its reason.
+// `excluded` is the quarantine ledger's active rows. It defaults to empty
+// because the stub lane never reads that ledger and most callers have no
+// business with it; the report script is the one caller that passes it. A row
+// excluded here leaves the weekly column and, when the per-commit lane does not
+// also run it, lands in localOnly with its reason.
 export function docsGoldenCoverage(
   entries: readonly DocsGoldenEntry[],
   scopes: Record<string, GoldenScope>,
-  excluded: CoverageExclusions = {},
+  excluded: readonly CoverageExclusion[] = [],
 ): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
+  const excludedBy = new Map(excluded.map((row) => [row.id, row.reason]));
   const classes = new Map<string, Map<string, number>>();
   const columns = new Map<string, CoverageColumns>();
   const emptyColumns = (): CoverageColumns => ({ total: 0, perCommit: 0, weekly: 0, localOnly: 0 });
@@ -591,17 +595,22 @@ export function docsGoldenCoverage(
   for (const entry of entries) {
     if (entry.tombstone !== undefined) continue;
     const scope: unknown = scopes[entry.id];
-    const excludedReason = excluded[entry.id];
+    const excludedReason = excludedBy.get(entry.id);
     addColumn(corpus, scope, excludedReason);
     if (!suite.has(entry.domain)) continue;
+    // One row counts once per dimension even if it repeated a tag: the columns
+    // answer "how many rows", the classes answer "which values".
+    const seen = new Set<string>();
     for (const tag of entry.dimensions ?? []) {
       const text = String(tag);
       const sep = text.indexOf(":");
       if (sep === -1) continue;
       const dimension = text.slice(0, sep);
+      if (seen.has(dimension)) continue;
       const hist = classes.get(dimension);
       const dimensionColumns = columns.get(dimension);
       if (!hist || !dimensionColumns) continue;
+      seen.add(dimension);
       const value = text.slice(sep + 1);
       hist.set(value, (hist.get(value) ?? 0) + 1);
       addColumn(dimensionColumns, scope, excludedReason);

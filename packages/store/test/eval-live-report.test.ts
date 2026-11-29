@@ -3,7 +3,7 @@
 // engine reported. The point of this test is the separation — a run's numbers
 // (including a widened budget) must never move the coverage columns.
 import { docsGoldenCoverage, type DocsGoldenEntry, type GoldenScope } from "../src/eval/docs-golden";
-import { renderLiveReport, type DocsRunSummary, type VerticalRunSummary } from "../src/eval/live-report";
+import { DOCS_SUMMARY_SCHEMA, VERTICAL_DELTA_SCHEMA, renderLiveReport, type DocsRunSummary, type VerticalRunSummary } from "../src/eval/live-report";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -27,28 +27,28 @@ const scopes: Record<string, GoldenScope> = { "docs-g0001": "stub", "docs-g0002"
 const coverage = docsGoldenCoverage(entries, scopes);
 
 const docs: DocsRunSummary = {
-  schema: "anysearch/eval-live-summary@1",
+  schema: DOCS_SUMMARY_SCHEMA,
   generatedAt: "2026-11-29T00:00:00.000Z",
   runRef: null,
   commit: "0123456789abcdef0123456789abcdef01234567",
   // A widened clock must not leak into the columns.
   requestTimeoutMs: 15000,
   skipped: null,
-  counts: { total: 2, pass: 1, fail: 1, unmeasured: 0, quarantined: 0 },
   providers: {
-    anysearch: { queried: 2, failed: 0, cancelled: 0 },
-    tavily: { queried: 2, failed: 1, cancelled: 0 },
+    anysearch: { queried: 3, failed: 0, cancelled: 0 },
+    tavily: { queried: 3, failed: 1, cancelled: 0 },
   },
-  controlDegraded: 0,
   assertions: { passed: 3, failed: 2 },
   entries: [
     { id: "docs-g0001", outcome: "pass", assertions: { passed: 3, failed: 0 } },
     { id: "docs-g0002", outcome: "fail", assertions: { passed: 0, failed: 2 } },
+    // A control-arm failure walks the degraded list; it is not "真坏了".
+    { id: "ctrl-0001", outcome: "fail", control: true, assertions: { passed: 0, failed: 1 } },
   ],
 };
 
 const vertical: VerticalRunSummary = {
-  schema: "anysearch/vertical-delta@1",
+  schema: VERTICAL_DELTA_SCHEMA,
   generatedAt: "2026-11-29T00:00:00.000Z",
   datasetFingerprint: "0123456789abcdef",
   n: 3,
@@ -79,9 +79,11 @@ assert(report.includes("| intent | 3 | 2 | 2 | 0 |"), "a dimension row splits to
 assert(!report.includes("| intent | 3 | 2 | 3 |"), "the run's entry count does not enter the coverage table");
 
 // 2. The run section carries the counts and names the two failure classes.
-assert(report.includes("| 检索语料（live） | 2 | 1 | 1 | 0 | 0 |"), "run counts are rendered as their own table");
+assert(report.includes("| 检索语料（live） | 3 | 1 | 1 | 1 | 0 | 0 |"), "run counts are rendered as their own table");
 assert(report.includes("真坏了（FAIL）：docs-g0002"), "FAIL ids are named");
-assert(report.includes("tavily 问 2 / 失败 1 / 掐断 0"), "a dead provider arm stays visible next to the answering one");
+assert(!report.includes("真坏了（FAIL）：ctrl-0001"), "a control-arm failure is not called 真坏了");
+assert(report.includes("控制组失败（进降级名单，不进红门）：ctrl-0001"), "control-arm failures get their own line");
+assert(report.includes("tavily 问 3 / 失败 1 / 掐断 0"), "a dead provider arm stays visible next to the answering one");
 assert(report.includes("15000 ms"), "the budget is stamped with the value the engine reported");
 assert(report.includes("这一轮跑出来的任何数都不进那四栏"), "the report states the separation it relies on");
 
@@ -91,7 +93,7 @@ assert(report.includes("better 1 / worse 0 / tied 0 / unknown 0"), "vertical ver
 
 // 4. A quarantined live row is 有题 but not 跑过: it leaves the weekly column,
 // lands in the fourth one, and its reason is printed.
-const quarantinedCoverage = docsGoldenCoverage([entry("docs-g9998", "docs", ["intent:howto"])], { "docs-g9998": "live" }, { "docs-g9998": "flaky runner" });
+const quarantinedCoverage = docsGoldenCoverage([entry("docs-g9998", "docs", ["intent:howto"])], { "docs-g9998": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
 const quarantined = renderLiveReport({
   coverage: quarantinedCoverage,
   docs: { ...docs, skipped: "apps/cli/dist/index.js missing (the CLI was not built)" },

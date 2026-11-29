@@ -12,6 +12,13 @@
 # are the output; more than half UNMEASURED prints INCONCLUSIVE and exits 1, a
 # hole in the measurement, never a pass.
 #
+# Credentials: the two secrets this repo actually has — ANYSEARCH_API_KEY and
+# TAVILY_API_KEY. `test-online` in ci.yml also wires EXA_API_KEY, which is not a
+# repo secret, so EXA runs its keyless free-quota arm here. Same provider
+# families, different arm — the source mix is not byte-identical to the
+# per-commit lane, and a report line naming tavily or anysearch as dead says
+# nothing about exa.
+#
 # Design: the user clock — this workflow does NOT set
 # ANS_EVAL_REQUEST_TIMEOUT_MS (the extended-budget calibration runs elsewhere,
 # docs/eval/request-timeout-budget.md), and the coverage columns are computed
