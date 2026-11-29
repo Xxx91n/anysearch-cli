@@ -283,9 +283,9 @@ export interface CompositionResult {
   // failed". Never carries a secret value. UNDEFINED when no seam was passed, so
   // `if (engine.credentialSources)` keeps meaning "resolution was asked for".
   credentialSources?: CredentialSources;
-  // This engine's per-request deadline in ms — the user's 4000 unless
-  // `--deadline` or an eval run raised it. Optional so hand-built mocks stay
-  // source-compatible; every createEngine result supplies it.
+  // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
+  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional so
+  // hand-built mocks stay source-compatible; every createEngine result supplies it.
   requestTimeoutMs?: number;
 }
 
@@ -421,10 +421,11 @@ export function createEngine(
      */
     searchCredentials?: (env?: NodeJS.ProcessEnv) => ResolvedSearchCredentials;
     /**
-     * #649: how long one search waits before it stops fanning out, in
+     * #649/#654: how long one search waits before it stops fanning out, in
      * milliseconds. Omitted keeps the engine's default (4s); this is the one
      * seam every caller uses, so a command with its own budget never reaches
-     * into the engine directly. `ans search` passes it from `--deadline` or
+     * into the engine directly. MCP and `ans chat` pass
+     * `PROGRAM_REQUEST_TIMEOUT_MS` (8s); `ans search` passes `--deadline` or
      * `ANS_EVAL_REQUEST_TIMEOUT_MS`.
      */
     requestTimeoutMs?: number;

@@ -57,8 +57,8 @@ export function createPersistentEngine(
     credentialsFile?: CredentialFileContents;
     /**
      * This engine's per-request deadline in ms. `ans search` passes one from
-     * `--deadline` (#649) or `ANS_EVAL_REQUEST_TIMEOUT_MS`; omitted means the
-     * user's 4s.
+     * `--deadline` (#649) or `ANS_EVAL_REQUEST_TIMEOUT_MS`; `ans chat` passes
+     * `PROGRAM_REQUEST_TIMEOUT_MS` (#654); omitted means the 4s default.
      */
     requestTimeoutMs?: number;
     /**

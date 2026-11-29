@@ -30,13 +30,13 @@ export const DEFAULT_GATE: SufficiencyGate = {
   crossEngineVerify: true,
 };
 
-// Design: one 4s cap per request by default, counted from fan-out. setTimeout's
-// ceiling is 2^31-1; the constructor rejects non-integers, <=0 and anything
-// above it, which is the only guard for callers that construct this class
-// directly. Exported so composition reads both and help reads the 4s default.
+// Default 4s per-fanout deadline; 8s is the shared per-fanout budget used by
+// MCP tools and `ans chat` (multi-round calls apply it per round). setTimeout
+// caps at 2^31-1, so the constructor rejects non-integers, <=0, and larger values.
 const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
+const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
 const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
-export { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
+export { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
 
 // Extract domain from URL for sufficiency gate domain counting.
 function extractDomain(url: string): string {
@@ -227,8 +227,9 @@ export class RetroaererdEngine {
   private repoVertical?: () => SearchRequest["vertical"];
   // The sufficiency gate is fixed at construction and consulted per request.
   private readonly gate: SufficiencyGate;
-  // The per-fanout budget the caller picked: tests shrink it, eval raises it,
-  // and `ans search --deadline` passes the terminal's choice; absent is 4s.
+  // The per-fanout budget the caller picked: MCP tools and `ans chat` pass
+  // PROGRAM_REQUEST_TIMEOUT_MS (8s), `ans search --deadline` passes the
+  // terminal's choice, eval raises it, tests shrink it; absent is 4s.
   // Public and readonly only because RetrieverPort declares the same field.
   readonly requestTimeoutMs: number;
 

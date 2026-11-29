@@ -1,3 +1,19 @@
+## Unreleased — #654: 程序在等的入口打开 8 秒
+
+一句话说清：**以前所有入口共用 4 秒总时限，慢一点的专线常常刚到门口就被切掉。现在按「谁在等」分开：MCP 的 `search_web` / `research_web` / `ans_chat` 和 `ans chat` 的内部检索是程序/模型在等，改用共享的 8 秒上限；终端里人直接跑的 `ans search`（不传 `--deadline` 时）以及 `entity` / `memory` / `relation` 这些命令原样保持 4 秒，想单次多等照旧用 `ans search --deadline`。删掉 MCP 和 `ans chat` 两处透传就能直接退回 4 秒。**
+
+### Changed
+
+- **共享常量**（`packages/kernel/src/engine.ts`）：在 `DEFAULT_REQUEST_TIMEOUT_MS = 4000` 旁边新增并导出 `PROGRAM_REQUEST_TIMEOUT_MS = 8000`；默认 4 秒字面量一字不动，CLI 和 MCP 都从这一个常量取值。
+- **程序入口用 8 秒**（`apps/mcp/src/server.ts`、`apps/cli/src/commands/chat.ts`）：`createDefaultEngine`（供给 MCP 三个工具 `search_web` / `research_web` / `ans_chat`）和 `ans chat` 抽出的 `createChatEngine`（覆盖主路径及两条兜底路径）都传入 `requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS`。`ans search` 和 `createEngineForActiveDomain`（`entity` / `memory` / `relation` / `memory-preference`）不传，继续走 4 秒默认。
+- **文档**（`docs/limitations.md`、`docs/mcp-server.md`、`GLOSSARY.md`）：保留发布门钉住的 4 秒那句英文原话，后面说清默认 4 秒、各入口可设更长（MCP 和 `ans chat` 8 秒，`ans search --deadline` 500–60000 ms）；`docs/mcp-server.md` 补清 MCP 每轮 8 秒（3 轮 `deep` 最长约 24 秒）；词表「多源并发查找」同步补齐。
+
+### Tests
+
+- `apps/mcp/test/program-deadline.test.ts`：真实 `createDefaultEngine()` + `buildServer()`（无 API key、本地假 AnySearch 桩）集成测试，验证 `engine.requestTimeoutMs` / `retriever.requestTimeoutMs` 以及 `search_web` / `research_web` 的 `structuredContent.deadlineMs` 和文本半边都是 8000。
+- `packages/kernel/test/composition-build-errors.test.ts`：锁住 `DEFAULT_REQUEST_TIMEOUT_MS === 4000`、`PROGRAM_REQUEST_TIMEOUT_MS === 8000`，以及 `createEngine` 透传 8000 不被截断。
+- `apps/cli/test/search-deadline.test.ts`：补两条断言，分别锁住 `createChatEngine`（持久库和内存两条路）用 8000、`createEngineForActiveDomain()` 保持 4000（原有用例已覆盖 `ans search` 不传 `--deadline` 为 4000、传了按传的来）。
+
 ## Unreleased — #658: 评测语料单放 `eval-golden.json`，和发版账本分家（#655 收尾）
 
 一句话说清：**以前评测语料和发版账本挤在同一个 `eval-looks.json` 里，发版机器人一写坏就可能把整份语料一起带走。现在语料单放根目录 `eval-golden.json`，账本 `eval-looks.json` 只留发版记录，两边各写各的，账本写坏也带不走语料；推送门的根文件表、相关测试和三处文档指路都已同步改指新文件。**
