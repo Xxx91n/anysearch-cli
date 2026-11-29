@@ -162,9 +162,10 @@ export interface DocsGoldenProvenance {
 // promote physically deletes the ledger entry, so the provenance
 // record of an assertion migration can only live on the golden entry itself.
 // Named "migration" (not tombstone — that word is taken by Case Tombstone ADR).
-// Design: a later migration replaces this block instead of growing a history —
-// `from` names the shape that ruling retired, and earlier shapes stay in git;
-// appending would put several rulings under one `decidedAt`.
+// Design: a later migration replaces `from`/`to` and keeps appending to
+// `drift` — `from` names the shape that ruling retired, `decidedAt` dates the
+// latest ruling, and earlier shapes stay in git. The alternative, a per-ruling
+// list, would need a schema of its own and touch every migrated entry.
 export interface DocsGoldenMigration {
   from: string;      // the assertion shape this migration retires (the first migration retires the original shape)
   to: string;        // new assertion shape
