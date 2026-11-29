@@ -37,10 +37,10 @@ jobs:
   live:
     name: live corpus (non-blocking)
     runs-on: ubuntu-latest
-    # A cold round is build (1–5 min) + the serial live entries (7–14) + the
-    # vertical matrix (5–13). At 20 minutes the job gets killed mid-run, and a
-    # killed job runs no later step: no summary, no artifact, while
-    # continue-on-error keeps the run looking fine. The cap is a backstop.
+    # A round is a build, the serial live entries, then the vertical matrix. A
+    # job killed at the cap runs no later step — no summary, no artifact — so
+    # the cap is a backstop, not a schedule. The first manual run sets the real
+    # per-step cost.
     timeout-minutes: 60
     continue-on-error: true
     steps:
@@ -90,11 +90,9 @@ jobs:
           set -o pipefail
           pnpm -C packages/store eval:live-report | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/eval-live-report.md"
 
-      # Two ways a round measures nothing, and the artifact alone tells only the
-      # first: the file can be missing, or it can exist with `skipped` set — the
-      # executor writes it on the "no dist" and "no provider key" paths too. Be
-      # exact about what this buys: the job is continue-on-error, so failing here
-      # colors THIS JOB, not the run's conclusion — the run still reads success.
+      # Red unless the live lane actually ran: the summary is missing, or it
+      # exists with `skipped` set (the "no dist" and "no provider key" paths
+      # write one too). continue-on-error colors this job, not the run.
       - name: flag a round that did not run
         if: always()
         run: |
@@ -116,7 +114,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: eval-live-weekly-${{ github.run_number }}
+          # run_attempt: re-running the job would otherwise collide on the name,
+          # and upload-artifact v4+ refuses a second artifact with the same one.
+          name: eval-live-weekly-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/eval-live-summary.json
             ${{ runner.temp }}/vertical-delta.json
