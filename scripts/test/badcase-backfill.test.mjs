@@ -671,7 +671,7 @@ test("a validator that reports problems stops the write", (t) => {
     join(dir, "forced-validator.mjs"),
     "const DIMENSIONS = " + JSON.stringify(Object.keys(GOLDEN_DIMENSION_VALUES)) + ";\n" +
       "export function docsGoldenCoverage() {\n" +
-      "  return { dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', count: 1, classes: {} })) };\n" +
+      "  return { dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', columns: { total: 1, perCommit: 1, weekly: 0, localOnly: 0 }, classes: {} })) };\n" +
       "}\n" +
       "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",

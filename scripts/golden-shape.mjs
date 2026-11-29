@@ -147,6 +147,21 @@ export function goldenShapeProblems(doc) {
         if (!tags.some((t) => typeof t === "string" && t.startsWith("source-tier:"))) problems.push("entry " + e.id + " answer row must carry a source-tier tag");
         if (!tags.some((t) => typeof t === "string" && t.startsWith("attribution:"))) problems.push("entry " + e.id + " answer row must carry an attribution tag");
       }
+      // Same rule as the store validator: one value per dimension. The coverage
+      // table counts a row once per dimension, so a second tag for the same
+      // dimension would be dropped silently.
+      {
+        const dims = Array.isArray(e.dimensions) ? e.dimensions : [];
+        const seenDims = new Set();
+        for (const t of dims) {
+          if (typeof t !== "string") continue;
+          const sep = t.indexOf(":");
+          if (sep === -1) continue;
+          const dim = t.slice(0, sep);
+          if (seenDims.has(dim)) problems.push("entry " + e.id + " has two values in one dimension: " + dim);
+          seenDims.add(dim);
+        }
+      }
     }
     for (const id of Object.keys(scopes)) {
       if (!ids.has(id)) problems.push("scope for unknown entry " + id);

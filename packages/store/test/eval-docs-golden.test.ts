@@ -178,6 +178,7 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
       ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
       ["an answer row without an attribution tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("attribution:")) })],
+      ["a row with two values in one dimension", onlyRow({ dimensions: [...row.dimensions, "intent:factoid"] })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
