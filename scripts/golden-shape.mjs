@@ -26,6 +26,9 @@ export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
 // field below; a rule added here without one there (or the reverse) is the drift
 // it exists to catch.
 const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
+// Mirrored from DOCS_GOLDEN_URL_RE: a URL ref keeps its "#", because a fragment
+// is part of the URL and no URL is compared to the backfill's ref.
+const GOLDEN_URL_RE = /^https?:\/\//;
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
 // Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
@@ -114,7 +117,7 @@ export function goldenShapeProblems(doc) {
         // ref — so the row-inside-a-file shape only governs file refs. Stray
         // whitespace is refused on every ref.
         if (typeof prov.ref === "string") {
-          if (!/^https?:\/\//.test(prov.ref)) {
+          if (!GOLDEN_URL_RE.test(prov.ref)) {
             const cut = prov.ref.indexOf("#");
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
               problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");

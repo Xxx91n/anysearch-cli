@@ -639,7 +639,7 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   );
 });
 
-test("--new refuses a corpus that reaches outside the docs allowlist", (t) => {
+test("--new refuses a corpus that reaches outside the docs allowlist", { skip: validatorSkip }, (t) => {
   // The badcase's own anchors pass the field checks; the row already in the
   // corpus does not. That is the whole-file check's job, and only this case
   // reaches it.
@@ -670,6 +670,24 @@ test("two rows carrying the same ref stop the rerun", (t) => {
     },
     /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
     ["--id", "docs-bc0001", "--new"],
+  );
+});
+
+test("--into refuses the same duplicated ref", (t) => {
+  // The ambiguity belongs to the corpus, not to the mode: an attach run reads
+  // the same two rows and would keep the duplicate alive.
+  expectFail(
+    t,
+    (dir) => {
+      editJson(join(dir, GOLDEN_FILE), (g) => {
+        g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+        g.entries[1].provenance.ref = backfillRef("docs-bc0001");
+        g.scopes["docs-g0002"] = "live";
+      });
+    },
+    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
+    ["--id", "docs-bc0001", "--into", "docs-g0001"],
   );
 });
 
