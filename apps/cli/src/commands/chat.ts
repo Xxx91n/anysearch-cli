@@ -33,6 +33,7 @@ export function createChatEngine(
   if (mode === "memory") {
     return createEngine(domain, {
       searchCredentials: searchCredentialSeam(opts.credentialsFile),
+      ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
       ...timeout,
     });
   }

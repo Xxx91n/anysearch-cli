@@ -30,9 +30,9 @@ export const DEFAULT_GATE: SufficiencyGate = {
   crossEngineVerify: true,
 };
 
-// Default 4s per-request deadline counted from fan-out; 8s is the shared
-// budget used by MCP tools and `ans chat`. setTimeout caps at 2^31-1, so the
-// constructor rejects non-integers, <=0, and values above that ceiling.
+// Default 4s per-fanout deadline; 8s is the shared per-fanout budget used by
+// MCP tools and `ans chat` (multi-round calls apply it per round). setTimeout
+// caps at 2^31-1, so the constructor rejects non-integers, <=0, and larger values.
 const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
 const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
 const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;

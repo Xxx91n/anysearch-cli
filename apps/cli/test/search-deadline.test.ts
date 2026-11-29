@@ -228,12 +228,13 @@ test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () 
   }
 });
 
-test("createChatEngine uses 8000ms on both persistent and memory paths", () => {
+test("createChatEngine uses 8000ms and forwards domainDeclared on both persistent and memory paths", () => {
   for (const mode of ["persistent", "memory"] as const) {
-    const engine = createChatEngine(mode, undefined);
+    const engine = createChatEngine(mode, "deadline", { domainDeclared: false });
     try {
       assert.equal(engine.requestTimeoutMs, 8000, "ans chat (" + mode + ") 用 8000ms");
       assert.equal(engine.retriever.requestTimeoutMs, 8000, "ans chat (" + mode + ") 底层引擎也用 8000ms");
+      assert.equal(engine.domainDeclared, false, "ans chat (" + mode + ") 透传 domainDeclared，不静默丢掉");
     } finally {
       (engine.store as { close?: () => void }).close?.();
       engine.observation.close();
