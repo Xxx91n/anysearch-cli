@@ -175,8 +175,10 @@
   rotate URL paths (`/zh/` locale, `/10.x` version, dated
   `/specification/<date>/` variants). So live golden entries assert
   `mustHitPaths` (pathname substring + explicit `tolerate` classes +
-  `mustNotHitPaths` negative pins) rather than byte-exact paths. Three
-  byte-exact `mustHitUrls` legs survive on frozen dated MCP spec snapshots.
+  `mustNotHitPaths` negative pins) rather than byte-exact paths. Two
+  byte-exact `mustHitUrls` legs survive on frozen dated MCP spec snapshots;
+  a third, on the 2024-11-05 transports page, was retired because that page
+  only says it is an old version — it never answers whether SSE is deprecated.
   The 10 entries held back for drift were approved in R64 to return to the
   live set. Each golden entry recorded `migration` provenance. The ledger
   `packages/store/eval-quarantine.json` is empty. Watch-marked entries go back

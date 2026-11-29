@@ -1,3 +1,19 @@
+## Unreleased — #661: 两条过期语料改期望：g0003 缩负向钉子、g0010 删 URL 钉子
+
+一句话说清：**2026-11-26 整跑里红的两条语料不是产品坏了，是期望写死了错的东西——pnpm 那条的负向钉子把官方发布博客里正面回答的正文一起挡了，MCP 那条逐字节钉的页面只说「你看的是旧版本」，压根不回答「是否已弃用」。两条都改期望，题留着，变更记在各自的 `migration` 里。**
+
+### Changed
+
+- **`docs-g0003` 负向钉子缩到 `/blog/tags/`**（`eval-golden.json`）：官方发布博客正文正面回答了这道题（`allowBuilds` 取代旧设置），禁整个 `/blog/` 等于把正确答案筛掉；标签页是导航，永远不是答案。钉子带尾斜杠，只挡 `/blog/tags/<tag>` 详情页；索引页 `/blog/tags` 的 pathname 没有尾斜杠，不在范围内——要不要收成整族，等一次真联网跑出「索引页会不会进结果」再定。`mustHitPaths` 的 `/settings`、`dimensions`、`provenance` 都不动。
+- **`docs-g0010` 删掉字节精确 `mustHitUrls`**：原来钉 `specification/2024-11-05/basic/transports`，那页还在，但只写「你看的是旧版本」，钉它等于测「网页还在不在」。`/deprecated`（`tolerate: dated`）和 `mustNotHitPaths: /quickstart` 保留，题不删——它和 `docs-g0005` 是同一事实的中英对照。`stability_class` 从 `frozen-spec` 改成 `external`：冻住的快照退休以后，钉的是一个会带日期版本漂的页族，ship-gate 只在条目还带 `mustHitUrls` 时才看这个字段，别处不会替它把关。
+- **负向钉子的规矩写成注释**（`packages/store/src/eval/docs-golden.ts`，`mustNotHitPaths` 的 schema 注释旁）：每题单独写；绑意图不绑页面类型；范围写到最小；下笔前先问「这条规则会误伤哪个正确答案」，官方文档和官方发布说明算合法答案。
+- **`docs/limitations.md`**：字节精确 URL 的 live 条目从 3 条改成 2 条（`docs-g0001`、`docs-g0005`），退休的那条写明原因。
+
+### Tests
+
+- 这次只改数据和注释，schema 没动，所以没有新增测试：语料形状由 `scripts/golden-shape.mjs`（ship-gate 1n 段和回灌脚本共用）和 store 的 `validateDocsGoldenSet` 把关，ship-gate 1n 段照旧要求 live 里至少 2 条字节精确 URL 且只许 `controlled|frozen-spec`，这批剩 2 条。
+- 真联网重跑这两条（每周 live 任务）应为：`/settings` 在结果里、博客正文不再触发红；`/deprecated` 在结果里、`/quickstart` 不出现。
+
 ## Unreleased — #660: 账本不丢数据：坏读报错 + 原子写
 
 一句话说清：**以前 `eval-looks.json` 读到坏文件就当空账本，下一次发版追加一行，10 行历史就跟着没了。现在读坏一律报错——文件不在、读不了、JSON 坏、根不是对象、`looks` 不是数组、`schema` 不认识、某行不是对象或 `key`/`at` 不是字符串，全都当场红；写改成同目录临时文件加改名覆盖，哪一步失败，原文件一个字节都不动。**
