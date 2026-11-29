@@ -8,17 +8,33 @@
 // Skip policy: the bundled bin must exist and at least one provider key must be
 // set — a silent zero-provider run would fake a pass, so we skip loudly instead.
 //
+// Two kinds of red, never mixed (#664):
+// - UNMEASURED — this round no queried source came back (failed / cut off by the
+//   deadline / no key / quota or auth error). The reason is printed, and the
+//   entry counts as neither pass nor fail; it never enters "ran" coverage.
+// - FAIL — at least one source answered, and the page we wanted is missing, a
+//   page that must not appear showed up, or there are too few results.
+// A control entry that fails lands in FAIL too, but it only walks the degraded
+// list and never the red gate — the same soft treatment as before.
+// A round where more than half the entries are UNMEASURED prints INCONCLUSIVE
+// and exits non-zero: nothing came back, so the numbers prove nothing.
+//
 // Behavior notes:
 // - Quarantine classification uses the ledger's single implementation
 //   (readQuarantine + activeIds).
 // - Evidence mode (ANS_EVAL_EVIDENCE=1) executes quarantined entries instead of
 //   skipping them. Each executed entry appends id / verdict / ISO timestamp /
 //   run ref to ANS_EVAL_EVIDENCE_LOG (default .scratch/eval-evidence.log).
+//   UNMEASURED entries write no evidence line — an environmental hole is not a
+//   verdict on the entry.
 //   A run whose only failures are quarantined exits 0. A quarantined entry that is
 //   red in two consecutive evidence runs prints RETIRE_CANDIDATE for reviewDue().
 // - mustHitPaths/mustNotHitPaths add a page-family check: pathname substring
 //   match, limited to the entry's mustHitHosts when declared.
 // - watch:true entries print their post-promote observation mark.
+// - expected.vertical is not asserted here. The vertical marker belongs to the
+//   vertical executor (eval-looks-vertical.online.ts), which measures it on a
+//   longer budget. Retrieval expectations (verdict / mustHit* / minResults) stay.
 //
 // NOTE for evidence runs: invoke this file directly
 // (`node --import tsx test/online/eval-looks-live.online.ts`) — under
@@ -33,10 +49,40 @@ import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
 
-let passed = 0, failed = 0, skipped = 0;
+let passed = 0, failed = 0;
+// Per-entry buckets for every entry that runs: PASS / FAIL / UNMEASURED.
+// Assertion counts above stay separate.
+let entryPass = 0, entryFail = 0, unmeasured = 0;
+// Two sub-counts the summary names so a reader never mistakes "FAIL n" for a
+// red gate: control failures only walk the degraded list, and quarantined rows
+// were never run this round.
+let controlDegraded = 0, quarantinedSkipped = 0;
 function assert(cond: boolean, msg: string) {
   if (!cond) { failed++; console.error("FAIL: " + msg); return; }
   passed++;
+}
+
+// Did this round measure anything at all? UNMEASURED means not one queried
+// source came back: every arm failed or was cut off by the deadline, or nothing
+// was even asked (no key, nothing enabled). Then the entry's expectations say
+// nothing about the corpus, so it is neither a pass nor a fail. A missing
+// providersQueried field is NOT unmeasured — the explicit presence assertion in
+// the loop turns that contract break red instead.
+function unmeasuredReason(j: any): string | null {
+  const asked: unknown = j.providersQueried;
+  if (!Array.isArray(asked)) return null;
+  if (asked.length === 0) return "no source was queried (no key, or nothing enabled)";
+  const failedArms: string[] = j.providersFailed ?? [];
+  const cancelledArms: string[] = j.providersCancelled ?? [];
+  const down = new Set<string>([...failedArms, ...cancelledArms]);
+  if (asked.some((p: string) => !down.has(p))) return null;
+  const classes = j.providerErrorClasses ?? {};
+  const detail = asked.map((p: string) => {
+    const why = cancelledArms.includes(p) ? "cancelled" : "failed";
+    const cls = typeof classes[p] === "string" ? "/" + classes[p] : "";
+    return p + ":" + why + cls;
+  });
+  return "every queried source was unavailable (" + detail.join(", ") + ")";
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -59,7 +105,7 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
   }
   const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 60000 });
   if (r.error) return { __error: String(r.error) };
-  try { return JSON.parse(r.stdout); } catch { return { __error: "unparseable stdout", __raw: (r.stdout ?? "").slice(-300), __code: r.status }; }
+  try { return JSON.parse(r.stdout); } catch { return { __error: "unparseable stdout exit=" + r.status + " stderr=" + (r.stderr ?? "").slice(-300), __raw: (r.stdout ?? "").slice(-300), __code: r.status }; }
 }
 
 // Providers return schemeless URLs (e.g. "modelcontextprotocol.io/spec/...") —
@@ -129,11 +175,11 @@ function lastEvidenceVerdicts(file: string): Map<string, EvidenceRecord> {
 
 function main() {
   if (!existsSync(dist)) {
-    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)");
+    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build) — skipped, not a pass");
     return;
   }
   if (!keyed) {
-    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)");
+    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY) — skipped, not a pass");
     return;
   }
 
@@ -172,11 +218,10 @@ function main() {
 
   for (const e of entries) {
     const isQuar = quarantined.has(e.id);
-    if (isQuar && !evidenceMode) { console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)"); continue; }
+    if (isQuar && !evidenceMode) { quarantinedSkipped++; console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)"); continue; }
     if (isQuar) console.log("EVIDENCE-RUN " + e.id + " (quarantined — executing for evidence)");
     if (e.watch === true) console.log("WATCH " + e.id + " (post-promote watch — a CI flip re-enters quarantine via the ratchet)");
     const p0 = passed, f0 = failed;
-    let skippedThis = false;
     // A leftover ANS_PROVIDERS cuts arms from every live leg: the cold fixture
     // then has zero arms and the engine throws before any verdict ("No providers
     // registered"), and an answer leg can come back missing a host. Both would
@@ -189,27 +234,47 @@ function main() {
       env.ANS_ALLOW_ENV_OVERRIDE = "0";
     }
     const j = searchJson(e.question, env, e.vertical);
-    assert(!j.__error, e.id + " ran (" + (j.__error ?? "ok") + ")");
-    if (!j.__error) {
+    // No key / nothing enabled: the engine refuses before any provider request
+    // ("No providers registered"), so stdout is empty. That is the "no source
+    // came back" case, not a retrieval regression — count it UNMEASURED.
+    if (j.__error && /No providers registered/.test(String(j.__error))) {
+      unmeasured++;
+      console.log("UNMEASURED " + e.id + " (no source available: no key or nothing enabled)");
+      continue;
+    }
+    if (j.__error) {
+      // Any other failure is a real error: the run broke, not the environment.
+      assert(false, e.id + " ran (" + j.__error + ")");
+    } else {
+      // Ask first whether anything came back: with no answering source, the
+      // expectations below would measure the environment, not the corpus. Say
+      // why and move on — neither a pass nor a fail, no evidence line, and no
+      // passed assertion either.
+      const why = unmeasuredReason(j);
+      if (why !== null) {
+        unmeasured++;
+        console.log("UNMEASURED " + e.id + " (" + why + ")");
+        continue;
+      }
+      // An abstain row needs the whole pool to answer nothing. A cut arm means
+      // the pool was short, so "not in this domain" cannot be judged: unmeasured.
+      if (e.expected.verdict === "abstain" && j.outcome === "cancelled") {
+        unmeasured++;
+        console.log("UNMEASURED " + e.id + " (pool cut short: arm cancelled by the deadline)");
+        continue;
+      }
+      // The --json contract always carries providersQueried; if it is gone, this
+      // lane and the CLI disagree about the shape — red, not "unmeasured".
+      assert(Array.isArray(j.providersQueried), e.id + " providersQueried present (" + JSON.stringify(j.providersQueried) + ")");
       if (e.expected.verdict === "abstain") {
-        // A live lane measures retrieval, not provider health: an arm that died
-        // (`failed`) or was cut off by the engine's deadline (`cancelled`) is the
-        // environment, not a regression. Skip it the way a missing key skips, and
-        // keep the skip out of the evidence log — a skip must never read as a pass.
-        if (j.outcome === "failed" || j.outcome === "cancelled") {
-          skipped++;
-          skippedThis = true;
-          console.log("SKIPPED " + e.id + " (" + (j.outcome === "failed" ? "provider outage" : "arm cut off by the deadline") + ": providersFailed " + JSON.stringify(j.providersFailed ?? []) + ", providersCancelled " + JSON.stringify(j.providersCancelled ?? []) + ")");
-        } else {
-          assert(j.abstain?.abstain === true, e.id + " abstain marker (got " + JSON.stringify(j.abstain) + ")");
-          assert(j.abstain?.reason === "domain_filter_empty", e.id + " reason domain_filter_empty (got " + j.abstain?.reason + ")");
-          assert(j.results.length === 0, e.id + " zero results (got " + j.results.length + ")");
-          assert(j.outcome === "abstain", e.id + " outcome abstain (got " + j.outcome + ")");
-          if (e.domain === "cold") {
-            // A refusal with a dead arm would be an `empty`, so an empty failed
-            // list is what says the single arm really answered.
-            assert((j.providersFailed ?? []).length === 0, e.id + " the single arm answered (providersFailed " + JSON.stringify(j.providersFailed) + ")");
-          }
+        assert(j.abstain?.abstain === true, e.id + " abstain marker (got " + JSON.stringify(j.abstain) + ")");
+        assert(j.abstain?.reason === "domain_filter_empty", e.id + " reason domain_filter_empty (got " + j.abstain?.reason + ")");
+        assert(j.results.length === 0, e.id + " zero results (got " + j.results.length + ")");
+        assert(j.outcome === "abstain", e.id + " outcome abstain (got " + j.outcome + ")");
+        if (e.domain === "cold") {
+          // A refusal with a dead arm would be an `empty`, so an empty failed
+          // list is what says the single arm really answered.
+          assert((j.providersFailed ?? []).length === 0, e.id + " the single arm answered (providersFailed " + JSON.stringify(j.providersFailed) + ")");
         }
       } else {
         assert(!j.abstain, e.id + " answer verdict has no abstain marker");
@@ -224,31 +289,10 @@ function main() {
         for (const n of e.expected.mustNotHitPaths ?? [])
           assert(pathMiss(j.results, n, hosts), e.id + " mustNotHitPath " + n + " absent from results");
       }
-      // expected.vertical assertion surface (live leg).
-      // hit rides on the fused results' extra.vertical marker; control entries
-      // pin the silent-fallback surface — see degraded handling below.
-      const vexp = e.expected?.vertical;
-      if (vexp !== undefined) {
-        const marked = j.results.filter((r: any) => r.extra?.vertical !== undefined);
-        if (vexp.role === "subject") {
-          if (vexp.hit === true) {
-            assert(marked.some((r: any) => r.extra.vertical.domain === vexp.domain), e.id + " verticalHit: result carries extra.vertical.domain=" + vexp.domain);
-            if (vexp.sub_domain !== undefined) {
-              assert(marked.some((r: any) => r.extra.vertical.subDomain === vexp.sub_domain), e.id + " verticalHit: marker carries subDomain=" + vexp.sub_domain);
-            }
-          }
-        }
-        if (vexp.hit === false) {
-          assert(marked.length === 0, e.id + " no result carries extra.vertical (silent-fallback surface stays clean)");
-        }
-        if (vexp.degraded === "general-fallback") {
-          // The vertical arm produced no marked results; the general fanout
-          // still answers, and that the results exist is the whole assertion.
-          assert(j.results.length >= 1, e.id + " general-fallback: results exist");
-        }
-      }
+      // expected.vertical is not asserted here (#664): the marker belongs to
+      // eval-looks-vertical.online.ts on a longer budget. Retrieval expectations
+      // above stay.
     }
-    if (skippedThis) continue;
     const ePass = passed - p0, eFail = failed - f0;
     // iii: control entries' failures walk the degraded list,
     // never the red gate — existence is a first-class assertion, passing is
@@ -256,6 +300,7 @@ function main() {
     const isControl = e.expected?.vertical?.role === "control";
     if (isControl && eFail > 0) {
       failed -= eFail;
+      controlDegraded++;
       console.log("CONTROL-DEGRADED " + e.id + " (control arm assertions failed -> degraded list, not the red gate; f=" + eFail + ")");
     }
     if (evidenceMode) {
@@ -275,10 +320,42 @@ function main() {
         console.log("RETIRE_CANDIDATE " + e.id + " (consecutive all-red evidence runs)");
     }
     if (!isQuar && eFail > 0) nonQuarFailed += eFail;
+    // One line per entry, always saying which bucket it landed in. A control
+    // arm that failed is still a measured FAIL; it just walks the degraded list
+    // instead of the red gate (failed was already rolled back above).
+    if (eFail > 0) {
+      entryFail++;
+      console.log("FAIL " + e.id + " (" + eFail + " assertion" + (eFail === 1 ? "" : "s") + " failed" + (isControl ? ", control arm -> degraded list" : "") + ")");
+    } else {
+      entryPass++;
+      console.log("PASS " + e.id + " (" + ePass + " assertion" + (ePass === 1 ? "" : "s") + ")");
+    }
   }
 
   rmSync(coldDir, { recursive: true, force: true });
-  console.log("--- eval-looks live executor: " + passed + " passed, " + failed + " failed" + (skipped ? ", " + skipped + " skipped" : "") + " ---");
+  const totalEntries = entryPass + entryFail + unmeasured;
+  // More than half of the rows measured nothing: do not call that green. The
+  // assertion counter alone cannot say this — it just sums whatever ran.
+  const inconclusive = totalEntries > 0 && unmeasured * 2 > totalEntries;
+  console.log(
+    "--- eval-looks live executor: " + entryPass + " PASS, " + entryFail + " FAIL" +
+      (controlDegraded > 0 ? " (" + controlDegraded + " control -> degraded)" : "") +
+      ", " + unmeasured + " UNMEASURED" +
+      (quarantinedSkipped > 0 ? ", " + quarantinedSkipped + " QUARANTINED (not run)" : "") +
+      " (" + passed + " assertions passed, " + failed + " red-gate assertion" + (failed === 1 ? "" : "s") + " failed) ---",
+  );
+  if (totalEntries === 0) {
+    console.log("INCONCLUSIVE: nothing was measured this round (every live entry was quarantined or skipped) — not a pass.");
+    process.exit(1);
+  }
+  if (inconclusive) {
+    console.log(
+      "INCONCLUSIVE: " + unmeasured + " of " + totalEntries + " entries were not measured (more than half) — " +
+        "this round says nothing about the corpus and does not count as a pass. " +
+        "Run providers/anysearch/probe-anysearch-provider.ts to tell an outage from a code break.",
+    );
+    process.exit(1);
+  }
   if (failed > 0) {
     if (evidenceMode && nonQuarFailed === 0) {
       console.log("EVIDENCE-ONLY-FAILURES: every red assertion belongs to a quarantined entry — exit overridden to 0");

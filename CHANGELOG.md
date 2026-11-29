@@ -1,3 +1,17 @@
+## Unreleased — #664: 评测分清「没测到」和「真坏了」
+
+一句话说清：**以前 live 评测里所有搜索源都挂了，也照样记成「这条语料坏了」；现在先看这一轮有没有源回来——一个都没回来就记 UNMEASURED、写明是哪几家、为什么，pass 和 fail 都不算，也不进「跑过」的覆盖。一轮里没测到超过一半，整轮打 INCONCLUSIVE、退出码非 0，不冒充绿。专线标记的断言从 live 执行器整段拿掉，交给垂直执行器按更长预算去量；检索期望（verdict / mustHit* / minResults）原样保留，控制组失败照旧进降级名单、不进红门。**
+
+### Changed
+
+- **先问有没有源回来**（`packages/store/test/online/eval-looks-live.online.ts`）：每条先看 `providersQueried` 里还有没有既没 failed 也没 cancelled 的源。有，就照常判 verdict / mustHit* / minResults；一家都没有（全失败、全被掐、没 key 或一个源都没启用），这条记 `UNMEASURED` 并打印原因（哪几家、failed 还是 cancelled、错误类），不计 pass 也不计 fail，证据模式也不写 EVIDENCE 行。引擎因为一个源都没启用或没 key、连信封都还没建就抛 `No providers registered` 的，也归 `UNMEASURED`（认 stderr 那一句），不当成检索坏了。abstain 题碰上臂被时间掐断、池子不完整，也记 `UNMEASURED`——「不在这个域」这种话不能说得太满。`providersQueried` 整个字段缺失不算没测到——那是契约破了，照样红。
+- **整轮不装绿**：跑过的条目里 UNMEASURED 超过一半就打 `INCONCLUSIVE`，退出码 1；一条都没跑（全被隔离名单跳过）也打 `INCONCLUSIVE` 退 1；证据模式那条「只有隔离条目的失败才退 0」的豁免也不盖它。每跑一条打一行 `PASS` / `FAIL` / `UNMEASURED`，结尾给三类各多少条、几条控制组走了降级、几条被隔离没跑，外加原来的断言数。
+- **专线标记不在这里查**：live 执行器里 `expected.vertical` 的整段标记断言（hit / sub_domain / general-fallback）删了，专线归 `eval-looks-vertical.online.ts`，按更长的预算单独量。控制组的判定和「失败进降级名单、不进红门」留在原地。
+
+### Known limits
+
+- 这个执行器要真 CLI 的 `dist` 和至少一个 provider key，每次提交那 8 条 stub 碰不到它；第一次每周跑不会绿，先看三类计数分得对不对，别拿整轮红绿当结论。
+
 ## Unreleased — #661: 两条过期语料改期望：g0003 缩负向钉子、g0010 删 URL 钉子
 
 一句话说清：**2026-11-26 整跑里红的两条语料不是产品坏了，是期望写死了错的东西——pnpm 那条的负向钉子把官方发布博客里正面回答的正文一起挡了，MCP 那条逐字节钉的页面只说「你看的是旧版本」，压根不回答「是否已弃用」。两条都改期望，题留着，变更记在各自的 `migration` 里。**
