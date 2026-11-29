@@ -196,6 +196,18 @@ function rmCommand(prefix: string, names: string[]): string {
 export function installCommand(prefix: string): string {
   return "npm i -g --prefix " + quoteForTargetShell(prefix) + " " + PRODUCT_PACKAGE + "@latest";
 }
+
+/**
+ * 这个前缀在 Windows 上不能用 `%` 拼进命令行：cmd 加引号也照样展开 `%VAR%`，
+ * 展开后的路径可能是别的目录。能拼的只有 POSIX（`%` 在那里是普通字符）。
+ */
+export function unsafePrefixForShell(prefix: string): boolean {
+  return process.platform === "win32" && prefix.includes("%");
+}
+
+/** 撞上那种前缀时统一的一句话，预览和报错都用它。 */
+export const PERCENT_PREFIX_NOTE = "这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径";
+
 /**
  * 能被本命令管理的包名形状。
  *
@@ -461,13 +473,11 @@ function planSteps(
   const steps: InstallStep[] = [];
   // `%VAR%` 在 cmd 里加引号也照样展开，展开后可能是别人家目录。这种前缀不给人
   // 可抄的命令：预览就说明白，别等人照抄一遍才发现删错了地方。
-  const unsafePrefix = process.platform === "win32" && prefix.includes("%");
+  const unsafePrefix = unsafePrefixForShell(prefix);
   // 这两条是给人照着敲的，所以也得钉住同一个前缀：不写 `--prefix` 就落到 npm 的
   // 默认全局根，用 `--prefix D:\other` 的人照预览抄一遍，删的和装的都在别的目录。
   const installStep = (text: string): InstallStep => {
-    if (unsafePrefix) {
-      return { kind: "note", text: text + "（这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径）" };
-    }
+    if (unsafePrefix) return { kind: "note", text: text + "（" + PERCENT_PREFIX_NOTE + "）" };
     return {
       kind: "install",
       text,
@@ -496,7 +506,7 @@ function planSteps(
     const text = "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
       "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序";
     steps.push(unsafePrefix
-      ? { kind: "note", text: text + "（这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径）" }
+      ? { kind: "note", text: text + "（" + PERCENT_PREFIX_NOTE + "）" }
       : { kind: "remove", text, command: rmCommand(prefix, removals) });
   }
   // 三种情况都要再装一次产品，而且都要在预览里说清：只写"删"的话，用户照预览

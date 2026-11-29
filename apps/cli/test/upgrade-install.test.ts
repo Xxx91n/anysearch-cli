@@ -525,6 +525,16 @@ async function main(): Promise<void> {
       check("13c: 预览里说明为什么别照抄",
         preview.steps.some((step) => step.text.includes("%") && step.text.includes("别照抄")),
         JSON.stringify(preview.steps.map((s) => s.text)));
+      // 同一句话也得管到 --apply 之后的报错：前缀里只剩一条指着旧包的死链接时
+      // removals 是空的，applyInstallPlan 那道 % 检查走不到，报错会直接给出命令。
+      const orphan = join(root, "record-%APPDATA%-orphan");
+      writeShim(orphan, "ans-mcp", legacyTarget("dist/index.js"));
+      const orphanInspection = inspectInstall(orphan, "测试");
+      check("13c: 只有死链接时没有可卸的包", orphanInspection.removals.length === 0,
+        JSON.stringify(orphanInspection.removals));
+      check("13c: 那种情况预览也不给命令",
+        orphanInspection.steps.every((step) => step.command === undefined),
+        JSON.stringify(orphanInspection.steps.map((s) => s.command)));
     } else {
       // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
       check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);

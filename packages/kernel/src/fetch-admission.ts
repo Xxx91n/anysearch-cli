@@ -157,7 +157,9 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
-  // URL 规范化会吃掉本协议的默认端口，所以 `parsed.port` 非空就是真会去拨的端口，一律拒。
+  // 端口只放本协议的默认值：模型自己挑 URL，供应商拿着它真去拨，所以多留一个
+  // 端口就等于替人扫他的网段。URL 规范化会吃掉本协议的默认端口，因此
+  // `parsed.port` 非空就是真会去拨的那个端口，一律拒。
   if (parsed.port) return { ok: false, reason: "bad_address" };
   return { ok: true, host };
 }
