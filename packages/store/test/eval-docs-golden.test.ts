@@ -28,7 +28,6 @@ import {
   validateDocsGoldenEntry,
   validateDocsGoldenSet,
   isScratchRef,
-  isWellFormedScratchRef,
 } from "../src/eval/docs-golden";
 import { loadDomain, loadDomainByNameIn } from "../src/domain-loader";
 import { goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
@@ -172,6 +171,9 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
+      ["a provenance ref inside .scratch/", onlyRow({ provenance: { type: "internal-dogfood", ref: ".scratch/grill-round-99/handoffs/next-round.md", harvestedAt: "2026-01-01" } })],
+      ["an audit trail inside .scratch/", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone", audit: ".scratch/grill-round-99/evidence/t1.md" } })],
+      ["an external-community ref that is not a URL", onlyRow({ provenance: { type: "external-community", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["a stability_class outside the vocabulary", onlyRow({ stability_class: "stable" })],
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
       ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
@@ -246,51 +248,36 @@ assert(
 const entryProblems = validateDocsGoldenSet(golden);
 assert(entryProblems.length === 0, "all entries valid: " + entryProblems.join(" | "));
 
-// --- 3. every provenance anchor is honest: live refs resolve on disk, external
-// are URLs, .scratch refs are declared history, not promised as live ---------
+// --- 3. every provenance anchor resolves from a clean checkout: external refs
+// are URLs, internal refs exist on disk, and nothing points into .scratch/ ----
 for (const e of golden.entries) {
+  assert(!isScratchRef(e.provenance.ref), e.id + ": provenance.ref is not a .scratch/ path");
+  assert(
+    !Object.hasOwn(e.provenance, "refStatus"),
+    e.id + ": provenance carries no refStatus (the historical-local marker is retired)"
+  );
   if (e.provenance.type === "external-community") {
     assert(/^https?:\/\//.test(e.provenance.ref), e.id + ": external provenance is a URL");
-  } else if (isScratchRef(e.provenance.ref)) {
-    // .scratch/ is untracked since 3f85fee8 (.gitignore:53 — never AGENTS.md):
-    // a clean checkout (CI) cannot resolve it, so the entry must mark it
-    // historical-local instead of pretending the anchor is revisitable.
-    assert(e.provenance.refStatus === "historical-local", e.id + ": .scratch provenance declares historical-local");
-    assert(
-      isWellFormedScratchRef(e.provenance.ref),
-      e.id + ": historical-local provenance ref is a well-formed .scratch path: " + e.provenance.ref
-    );
   } else {
-    assert(e.provenance.refStatus === undefined, e.id + ": live provenance carries no historical-local marker");
     assert(
       fs.existsSync(path.join(root, e.provenance.ref)),
       e.id + ": internal provenance ref resolves: " + e.provenance.ref
     );
   }
 }
-// --- 3b. the marker is a guard, not an escape hatch: the validator must
-// REJECT both directions (prior art: the tombstone negative case in 5b). ---
+// --- 3b. .scratch/ is rejected outright. The marker that used to legalize it
+// is gone, so the validator has to refuse the ref itself; this replaces the
+// retired "a historical sample exists to be de-marked" assertion. -------------
 {
-  const historical = golden.entries.find((e) => e.provenance.refStatus === "historical-local");
-  assert(!!historical, "a historical-local sample exists to be de-marked (the marker is exercised, not decorative)");
-  if (historical) {
-    const unmarked = JSON.parse(JSON.stringify(historical));
-    delete unmarked.provenance.refStatus;
-    const problems = validateDocsGoldenEntry(unmarked);
+  const sample = golden.entries.find((e) => e.id === "docs-g0001");
+  assert(!!sample, "a live entry exists to hang a .scratch ref on");
+  if (sample) {
+    const copy = JSON.parse(JSON.stringify(sample));
+    copy.provenance.ref = ".scratch/grill-round-99/handoffs/next-round.md";
+    const problems = validateDocsGoldenEntry(copy);
     assert(
-      problems.some((x) => x.includes("for a .scratch/ ref")),
-      "validator rejects an unmarked .scratch ref (" + problems.join(" | ") + ")"
-    );
-  }
-  const live = golden.entries.find((e) => e.provenance.refStatus === undefined && !isScratchRef(e.provenance.ref));
-  assert(!!live, "a live sample exists to smuggle the marker onto (both classes are represented)");
-  if (live) {
-    const smuggled = JSON.parse(JSON.stringify(live));
-    smuggled.provenance.refStatus = "historical-local";
-    const problems = validateDocsGoldenEntry(smuggled);
-    assert(
-      problems.some((x) => x.includes("well-formed")),
-      "validator rejects a historical-local marker on a non-.scratch ref (" + problems.join(" | ") + ")"
+      problems.some((x) => x.includes("must not point into .scratch/")),
+      "validator rejects a .scratch/ provenance ref (" + problems.join(" | ") + ")"
     );
   }
 }
@@ -298,9 +285,8 @@ for (const e of golden.entries) {
 // --- 3c. the trigger is local-only, separator-agnostic, case-insensitive,
 // segment-bounded, and covers the bare .scratch directory ---------------------
 // CodeRabbit #80 rounds 1–3 (every finding reproduced against the code first): these
-// spellings have no corpus row, so 3b's validator-level negatives can't reach them —
-// 3c pins the classification they must land in, and the validator consequences
-// ride on the marker rule and the shape rule that 3b already pins on real entries.
+// spellings have no corpus row, so 3b's validator-level negative can't reach them —
+// 3c pins the classification they must land in, and the rejection rides on it.
 assert(
   !isScratchRef("https://example.com/.scratch/guide"),
   "an external URL containing /.scratch/ is not classified as a local scratch ref"
