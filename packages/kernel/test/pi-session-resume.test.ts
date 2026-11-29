@@ -12,7 +12,7 @@
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
@@ -115,6 +115,17 @@ async function main() {
       const firstEvents = await drain(r1.run("FIRST-QUESTION-MARKER"));
       assert(firstEvents.some((e) => e.type === "done"), "R1: the first run completes");
 
+      if (process.platform !== "win32") {
+        // #722: the record carries raw conversation text, so a new directory and
+        // file must not be readable by other accounts.
+        assert((statSync(piDir).mode & 0o777) === 0o700, "R1/#722: a new session dir is 0700");
+        const created = readdirSync(piDir).find((f) => f.endsWith(".jsonl"))!;
+        assert((statSync(join(piDir, created)).mode & 0o777) === 0o600,
+          "R1/#722: a new session record is 0600");
+        // Simulate a record written by an older build; resuming it repairs the mode.
+        chmodSync(join(piDir, created), 0o644);
+      }
+
       // A second runtime instance is exactly what a process restart looks like.
       const second = provider("SECOND-ANSWER");
       const r2 = new PiAgentRuntime({
@@ -137,6 +148,10 @@ async function main() {
       const jsonl = readFileSync(join(piDir, files[0]!), "utf8");
       assert(jsonl.includes("FIRST-QUESTION-MARKER") && jsonl.includes("SECOND-QUESTION-MARKER"),
         "R1: one append-only record holds both turns");
+      if (process.platform !== "win32") {
+        assert((statSync(join(piDir, files[0]!)).mode & 0o777) === 0o600,
+          "R1/#722: resuming a record created 0644 repairs it to 0600");
+      }
 
       // A different handle must not inherit that history.
       const other = await store.createSession("chat");

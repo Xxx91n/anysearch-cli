@@ -34,7 +34,7 @@ import { estimateTranscriptTokens, omitPartialAnswerFromSummary } from "./messag
 import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type SummaryUsage } from "./usage";
 import { createHash } from "node:crypto";
 import { Type } from "@sinclair/typebox";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CONTENT_TRUST_SCHEMA_VERSION,
@@ -937,6 +937,10 @@ export class PiAgentRuntime {
     try {
       if (key) releaseQueue = await acquireSessionQueue(key, deadlineAt, this.opts.signal);
       if (this.opts.piSessionDir && key) {
+        // #722: taking the run lock creates <pi-sessions>/locks with the
+        // process umask, and on a first run that is the moment the session
+        // directory itself comes into being. Create it 0700 here first.
+        mkdirSync(this.opts.piSessionDir, { recursive: true, mode: 0o700 });
         const lockPath = join(this.opts.piSessionDir, SESSION_LOCKS_DIRNAME, piSessionKey(key) + ".lock");
         // The lock gets whatever is left of the shared budget, so the two
         // waits never add up past the cap.
@@ -1171,10 +1175,23 @@ export class PiAgentRuntime {
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
     let recordWriteError: Error | undefined;
+    // #722: the JSONL holds the raw conversation, including anything the user
+    // pasted, and PI creates it with the process umask. A new record does not
+    // exist yet at create() time, so this runs after open (repairs an old file)
+    // and after every append we drive (covers the first write). Best effort: a
+    // filesystem without POSIX modes must not stop the chat (Windows ACLs are
+    // #711).
+    const restrictSessionRecord = (): void => {
+      try {
+        const recordPath = sessionManager.getSessionFile();
+        if (recordPath) chmodSync(recordPath, 0o600);
+      } catch { /* best effort */ }
+    };
     const writeSessionRecord = (append: () => void): void => {
       if (recordWriteError) throw recordWriteError;
       try {
         append();
+        restrictSessionRecord();
       } catch (error) {
         recordWriteError = error instanceof Error ? error : new Error(String(error));
         const path = sessionManager.getSessionFile();
@@ -1276,7 +1293,7 @@ export class PiAgentRuntime {
     const agentDir = persistentDir ? join(persistentDir, "agent") : ansProjectPiAgentDir(cwd);
     let interruptedQuestion: string | undefined;
     if (persistentDir) {
-      mkdirSync(persistentDir, { recursive: true });
+      mkdirSync(persistentDir, { recursive: true, mode: 0o700 });
       const piKey = piSessionKey(sessionId!);
       // PI resolves the old relative header cwd against the creating process.
       // Search the record directory by key so another process can resume it.
@@ -1307,6 +1324,7 @@ export class PiAgentRuntime {
       if (found && sessionManager.getHeader()?.id !== piKey) {
         throw new Error("对话记录打开后发生变化，本次没有发送问题。");
       }
+      restrictSessionRecord();
       if (found) {
         const interrupted = attempt?.recoverInterruptedTurn?.(sessionManager);
         interruptedQuestion = interrupted?.question;
