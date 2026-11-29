@@ -5,8 +5,8 @@
 // （同一真实提问的回归证据，不制造重复条目）。
 // node scripts/badcase-backfill.mjs --id docs-bc0001 --new
 // create 模式：为新提问生成下一条 docs-gNNNN golden 条目。只接 docs 域的 answer+mustHit* 提问（写
-// live），而且这条提问带的每个维度都不能落在 DOCS_GOLDEN_DEFERRED 里（deferred 的意思是
-// 还没有一条语料，补一条得先手工把承诺改掉）。coverage 不再有文件要写：它是从语料现算的。
+// live）；维度落在 DOCS_GOLDEN_DEFERRED 里、而那一维在语料里还没有行的，拒收（补第一条得先
+// 手工把承诺改掉）。
 // abstain 等需要 stub lane 的条目要有 kernel scenario fixture，本脚本不造，也一并拒绝。
 //
 // 禁合成护栏：badcase 必须带 observed + evidence.command，否则拒绝回灌。
@@ -43,8 +43,8 @@ function fail(msg) {
   process.exit(2);
 }
 
-// The docs allowlist, read once per question asked: the --new checks ask here,
-// and the pre-write cross-check asks again to judge the whole corpus.
+// The docs allowlist, read once per run: the --new field checks and the
+// pre-write corpus check judge the same read.
 function docsAllowlist() {
   let docsText;
   try {
@@ -104,6 +104,8 @@ if (typeof bc.domain !== "string" || bc.domain.length === 0) fail(id + " has no 
 if (!bc.expected || typeof bc.expected !== "object" || Array.isArray(bc.expected)) fail(id + " has no expected block");
 
 const golden = readJson(GOLDEN, GOLDEN_FILE);
+// Read once in the --new branch, reused by the pre-write corpus check.
+let allowlist;
 // Shape checks live in scripts/golden-shape.mjs, shared with ship-gate. One
 // fail() for all of them: the first call exits, so a loop shows only one.
 const shapeProblems = goldenShapeProblems(golden);
@@ -238,7 +240,7 @@ if (into) {
       fail(next + " carries mustHitUrls with stability_class '" + bc.stability_class + "' — ship-gate only accepts controlled|frozen-spec for a byte-exact URL anchor");
     }
   }
-  const allowlist = docsAllowlist();
+  allowlist = docsAllowlist();
   const allow = new Set(allowlist);
   for (const host of mustHitHosts) {
     if (!allow.has(host)) fail(id + " mustHitHost " + host + " outside domains/docs.toml urlAllowlist");
@@ -261,17 +263,21 @@ if (into) {
   if (mustHitPaths.length > 0 && (mustNotHitPaths?.length ?? 0) === 0) {
     fail(id + " mustHitPaths requires mustNotHitPaths negative pins");
   }
-  // 承诺只在代码里：DOCS_GOLDEN_DEFERRED 说哪一维还没有语料，往那一维补一条就得先把
-  // 承诺改掉。这个 .ts 只在写盘前 import：放到自有检查之前，老 node 会在报出真正原因
-  // 之前就挂在 "cannot load the store validator" 上。
-  const { DOCS_GOLDEN_DEFERRED } = await loadValidator();
+  // DOCS_GOLDEN_DEFERRED promises a dimension its first row. Backfilling into a
+  // promised dimension that still has no row is refused; one that already has a
+  // row is covered and takes new rows. The validator's .ts is imported here, at
+  // the write step, because an older node cannot load it and would otherwise
+  // fail before this script's own checks report anything.
+  const { DOCS_GOLDEN_DEFERRED, docsGoldenCoverage } = await loadValidator();
+  if (!DOCS_GOLDEN_DEFERRED || typeof docsGoldenCoverage !== "function") {
+    fail("the store validator does not export DOCS_GOLDEN_DEFERRED / docsGoldenCoverage");
+  }
+  const rowCounts = new Map(docsGoldenCoverage(golden.entries).dimensions.map((d) => [d.dimension, d.count]));
   for (const tag of tags) {
-    const sep = tag.indexOf(":");
-    const dim = tag.slice(0, sep);
-    const deferred = DOCS_GOLDEN_DEFERRED?.[dim];
-    if (deferred) {
-      fail(id + " dimension '" + dim + "' is deferred (trigger: " + deferred.entryTrigger + "; owner: " + deferred.owner + "); write that row by hand and drop the declaration before backfilling here");
-    }
+    const dim = tag.slice(0, tag.indexOf(":"));
+    const promise = DOCS_GOLDEN_DEFERRED[dim];
+    if (!promise || (rowCounts.get(dim) ?? 0) > 0) continue;
+    fail(id + " dimension '" + dim + "' is deferred (trigger: " + promise.entryTrigger + "; owner: " + promise.owner + "); write that row by hand and drop the declaration before backfilling here");
   }
   // This script's checks are the first word; the store validator runs next, and
   // a node that cannot load it is a refusal rather than a skip.
@@ -308,7 +314,7 @@ async function realValidatorProblems(entry) {
 // cannot smuggle a host in behind the per-field checks above. --into adds none.
 if (create) {
   const { checkDocsGoldenAllowlist } = await loadValidator();
-  const allowlistProblems = checkDocsGoldenAllowlist(golden, docsAllowlist());
+  const allowlistProblems = checkDocsGoldenAllowlist(golden, allowlist);
   if (allowlistProblems.length > 0) fail(id + " would write a corpus outside the docs allowlist: " + allowlistProblems.join("; "));
 }
 

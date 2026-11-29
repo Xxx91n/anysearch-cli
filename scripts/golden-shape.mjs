@@ -126,9 +126,11 @@ export function goldenShapeProblems(doc) {
         continue;
       }
       if (!scoped) problems.push("entry " + e.id + " has no scope");
-      // Same rule as the store validator: a docs answer row names a source tier
-      // and an attribution surface. A vertical row carries `vertical` or
-      // `expected.vertical` and is exempt; tombstones were continued above.
+      // Same rule as the store validator: every non-vertical answer row names
+      // a source tier and an attribution surface. This vertical test is a
+      // hand-copied mirror of the validator's `isVerticalEntry` (tombstones
+      // were continued above), so a new vertical marker has to be added here
+      // too.
       const isVerticalRow = e.vertical !== undefined || expected?.vertical !== undefined;
       if (!isVerticalRow && verdict === "answer") {
         const tags = Array.isArray(e.dimensions) ? e.dimensions : [];

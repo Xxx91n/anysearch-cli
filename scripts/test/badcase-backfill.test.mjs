@@ -545,7 +545,7 @@ for (const { name, file, edit, pattern, skip } of REJECTS) {
   });
 }
 
-test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, (t) => {
+test("--new writes the next docs row and promotes the badcase", { skip: validatorSkip }, async (t) => {
   const dir = tree(t);
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
@@ -560,10 +560,12 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const b = readJson(dir, "eval-badcases.json");
   assert.equal(b.badcases[0].status, "promoted");
   assert.equal(b.badcases[0].promotedTo, "docs-g0002");
-  // Coverage is computed from the corpus now: the run writes two files and says
-  // nothing about recounting a third.
   assert.equal(existsSync(join(dir, "eval-looks.coverage.json")), false, "no coverage file is written");
-  assert.doesNotMatch(r.stdout + r.stderr, /coverage recounted/);
+  // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
+  const { docsGoldenCoverage } = await import(VALIDATOR);
+  const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
+  assert.equal(intent.count, 2, "the backfilled row is counted in the coverage view");
+  assert.equal(intent.classes.howto, 2, "both rows are howto");
 });
 
 test("--new persists a URL anchor with its stability_class", { skip: validatorSkip }, (t) => {
@@ -660,7 +662,9 @@ test("a validator that reports problems stops the write", (t) => {
   const dir = tree(t);
   writeFileSync(
     join(dir, "forced-validator.mjs"),
-    "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
+    "export const DOCS_GOLDEN_DEFERRED = {};\n" +
+      "export function docsGoldenCoverage() { return { suite: [], dimensions: [] }; }\n" +
+      "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
     "utf8",
   );
   const before = LEDGERS.map((file) => ledgerText(dir, file));

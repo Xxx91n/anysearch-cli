@@ -1,7 +1,7 @@
 // The docs-domain golden corpus lives in its own repo-root file,
 // eval-golden.json. This module owns the entry schema, the eight-dimension
 // slice vocabulary, the scope values, and the coverage view computed from the
-// corpus — there is no coverage file to keep in step with it.
+// corpus.
 //
 // It takes no runtime imports: scripts/badcase-backfill.mjs loads this file with
 // plain node, and a runtime import without a file extension fails to resolve
@@ -213,7 +213,7 @@ export interface DocsGoldenSet {
 }
 export interface CoverageDimensionReport {
   dimension: string;
-  status: "covered" | "deferred";
+  status: "covered" | "deferred"; // deferred: the suite has no row for it yet
   count: number;
   // Every vocabulary class is listed, zero counts included. A tag outside the
   // vocabulary (only reachable from a file the validator never saw) keeps its
@@ -391,10 +391,8 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     }
     if (!tags.includes("intent:" + e.intent)) p.push("missing intent tag consistent with intent field");
     if (!tags.includes("lang:" + e.questionLang)) p.push("missing lang tag consistent with questionLang");
-    // Design: an answer row names a source tier and an attribution surface; an
-    // abstain row names neither because it attributes nothing — the coverage
-    // test pins the same pair, and this stops a hand-written or backfilled row
-    // from reaching the corpus without it.
+    // An answer row names a source tier and an attribution surface; an abstain
+    // row attributes nothing and carries neither.
     if (exp?.verdict === "answer") {
       if (!tags.some((d) => String(d).startsWith("source-tier:"))) p.push("answer entry must carry a source-tier tag");
       if (!tags.some((d) => String(d).startsWith("attribution:"))) p.push("answer entry must carry an attribution tag");
@@ -496,8 +494,7 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 }
 
 // Coverage is computed from the entries on every call. Every vocabulary
-// dimension is reported: one still listed in DOCS_GOLDEN_DEFERRED with no row
-// reads deferred, everything else reads covered.
+// dimension is reported: no row reads deferred, any row reads covered.
 export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
   const classes = new Map<string, Record<string, number>>();
@@ -523,10 +520,8 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
     dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
       const hist = classes.get(dimension) ?? {};
       const count = Object.values(hist).reduce((sum, n) => sum + n, 0);
-      const deferred = count === 0 ? DOCS_GOLDEN_DEFERRED[dimension] : undefined;
-      return deferred
-        ? { dimension, status: "deferred", count, classes: hist, ...deferred }
-        : { dimension, status: "covered", count, classes: hist };
+      if (count === 0) return { dimension, status: "deferred", count, classes: hist, ...(DOCS_GOLDEN_DEFERRED[dimension] ?? {}) };
+      return { dimension, status: "covered", count, classes: hist };
     }),
   };
 }
