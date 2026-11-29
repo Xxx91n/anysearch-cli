@@ -2,8 +2,19 @@
 // quarantine ledger), and a separate run section stamped with the budget the
 // engine reported. The point of this test is the separation — a run's numbers
 // (including a widened budget) must never move the coverage columns.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { docsGoldenCoverage, type DocsGoldenEntry, type GoldenScope } from "../src/eval/docs-golden";
-import { DOCS_SUMMARY_SCHEMA, VERTICAL_DELTA_SCHEMA, renderLiveReport, type DocsRunSummary, type VerticalRunSummary } from "../src/eval/live-report";
+import {
+  DOCS_SUMMARY_SCHEMA,
+  VERTICAL_DELTA_SCHEMA,
+  readDocsSummary,
+  readVerticalDelta,
+  renderLiveReport,
+  type DocsRunSummary,
+  type VerticalRunSummary,
+} from "../src/eval/live-report";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -72,8 +83,12 @@ const report = renderLiveReport({
 // 1. The four columns come from the labels, not from the run. The run says
 // "2 entries, budget 15000"; the corpus says four entries across its scopes.
 assert(
-  report.includes("一共 4 题（墓碑不算）：每次提交跑 2，每周跑 3，只本机或没跑过 0（有 1 题两档都跑，所以 2 + 3 比 4 多）。"),
+  report.includes("一共 4 题（墓碑不算）：每次提交跑 2，每周跑 3，只本机、没跑过或被隔离 0（有 1 题两档都跑，所以 2 + 3 比 4 多）。"),
   "coverage totals come from the corpus labels, and the both overlap is stated",
+);
+assert(
+  report.includes("| 维度 | 总共 | 每次提交 | 每周 | 只本机、没跑过或被隔离 |"),
+  "the fourth column says it also holds quarantined rows",
 );
 assert(report.includes("| intent | 3 | 2 | 2 | 0 |"), "a dimension row splits total into per-commit and weekly");
 assert(!report.includes("| intent | 3 | 2 | 3 |"), "the run's entry count does not enter the coverage table");
@@ -102,8 +117,12 @@ const quarantined = renderLiveReport({
   run: { commit: null, runUrl: null },
 });
 assert(
-  quarantined.includes("每次提交跑 0，每周跑 0，只本机或没跑过 1"),
-  "a quarantined row leaves the weekly column and lands in local-only",
+  quarantined.includes("每次提交跑 0，每周跑 0，只本机、没跑过或被隔离 1"),
+  "a quarantined row leaves the weekly column and lands in the fourth one",
+);
+assert(
+  quarantined.includes("整维被隔离（有 lane，台账按住的）：intent"),
+  "a dimension held by the ledger reads quarantined, not as having no lane",
 );
 assert(quarantined.includes("隔离（quarantine，每周那趟跳过）：docs-g9998（flaky runner）"), "the quarantine reason is printed");
 
@@ -116,6 +135,75 @@ assert(bare.includes("提交：未知"), "a local run has no commit to show");
 // 6. A skipped docs run names its reason (dist missing / no key), not a pass.
 const skipped = renderLiveReport({ coverage, docs: { ...docs, skipped: "apps/cli/dist/index.js missing (the CLI was not built)" }, vertical: null, excluded: [], run: { commit: null, runUrl: null } });
 assert(skipped.includes("检索语料：没跑（apps/cli/dist/index.js missing"), "a skipped run names why it did not run");
+
+// 7. The readers refuse what the renderer would otherwise print as a measured
+// zero: a truncated file, a version bump, a missing key, a value outside the
+// vocabulary, an arm key that vanished instead of null.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eval-live-report-"));
+const writeFile = (name: string, body: unknown): string => {
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, typeof body === "string" ? body : JSON.stringify(body));
+  return file;
+};
+const docsWithoutStamp: Record<string, unknown> = { ...docs };
+delete docsWithoutStamp.generatedAt;
+const docsCases: Array<[string, string | null, string]> = [
+  ["no env var", null, "没设 ANS_EVAL_SUMMARY_OUT"],
+  ["truncated JSON", writeFile("trunc.json", '{"schema": "anysearch/eval-live-summary@1"'), "不是完整 JSON"],
+  ["schema bump", writeFile("v2.json", { ...docs, schema: "anysearch/eval-live-summary@2" }), "schema 对不上"],
+  ["missing generatedAt", writeFile("nostamp.json", docsWithoutStamp), "形状不完整"],
+  ["out-of-vocabulary outcome", writeFile("outcome.json", { ...docs, entries: [{ id: "docs-g0001", outcome: "skipped" }] }), "形状不完整"],
+  ["control that is not a boolean", writeFile("control.json", { ...docs, entries: [{ id: "docs-g0001", outcome: "fail", control: "yes" }] }), "形状不完整"],
+];
+for (const [label, file, problem] of docsCases) {
+  const read = readDocsSummary(file);
+  assert(read.doc === null, "docs reader refuses " + label);
+  assert(read.problem !== null && read.problem.includes(problem), "docs reader names the reason for " + label + " (" + read.problem + ")");
+}
+const verticalCases: Array<[string, unknown, string]> = [
+  ["a missing arm key", { ...vertical, rows: [{ id: "vert-a1201", role: "subject", hadVerticalSpec: true, armOff: {}, delta: { verdict: "better" } }] }, "形状不完整"],
+  ["a verdict outside the vocabulary", { ...vertical, rows: [{ ...vertical.rows[0], delta: { verdict: "maybe" } }] }, "形状不完整"],
+  ["a missing control tally", { ...vertical, controlDegraded: undefined }, "形状不完整"],
+];
+for (const [label, body, problem] of verticalCases) {
+  const read = readVerticalDelta(writeFile("v-" + label.replace(/\W+/g, "-") + ".json", body));
+  assert(read.doc === null, "vertical reader refuses " + label);
+  assert(read.problem !== null && read.problem.includes(problem), "vertical reader names the reason for " + label + " (" + read.problem + ")");
+}
+// A whole, well-formed artifact still reads.
+assert(readDocsSummary(writeFile("ok.json", docs)).doc !== null, "a complete summary passes the reader");
+assert(readVerticalDelta(writeFile("v-ok.json", vertical)).doc !== null, "a complete delta passes the reader");
+fs.rmSync(dir, { recursive: true, force: true });
+
+// 8. The reader's reason reaches the Markdown; stderr is not where a step
+// summary's reader looks.
+const problemReport = renderLiveReport({
+  coverage,
+  docs: null,
+  vertical: null,
+  excluded: [],
+  run: { commit: null, runUrl: null },
+  docsProblem: "schema 对不上：要 anysearch/eval-live-summary@1，拿到 anysearch/eval-live-summary@2",
+  verticalProblem: "不是完整 JSON（Unexpected end of JSON input）",
+});
+assert(problemReport.includes("没有产物（schema 对不上"), "an unreadable docs artifact says why");
+assert(problemReport.includes("没有产物（不是完整 JSON"), "an unreadable vertical artifact says why");
+
+// 9. A carried-out artifact says where it ran, and why an entry was not measured.
+const carried = renderLiveReport({
+  coverage,
+  docs: {
+    ...docs,
+    runRef: "https://example.test/actions/runs/7",
+    entries: [{ id: "docs-g0003", outcome: "unmeasured", reason: "no provider answered" }],
+  },
+  vertical: null,
+  excluded: [],
+  run: { commit: "0123456789abcdef0123456789abcdef01234567", runUrl: null },
+});
+assert(carried.includes("- 运行：https://example.test/actions/runs/7"), "the artifact's own run URL is used when the env has none");
+assert(carried.includes("docs-g0003（no provider answered）"), "an UNMEASURED id carries its reason");
+assert(carried.includes("产物生成于 2026-11-29T00:00:00.000Z"), "the artifact's timestamp is stamped on the budget line");
 
 console.log("eval-live-report: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

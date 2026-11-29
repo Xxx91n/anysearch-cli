@@ -1,27 +1,18 @@
-// The weekly live-run report: the corpus coverage table (computed from
-// eval-golden.json's scope labels plus the quarantine ledger) next to what this
-// round actually measured.
+// The weekly live run as Markdown. Pure render plus the artifact readers; the
+// script (scripts/eval-live-report.ts) only resolves paths and hands the parsed
+// shapes in.
 //
-// Design: coverage and run results are two separate sections — coverage counts
-// corpus labels and policy marks, so no run number (a red round, an UNMEASURED
-// entry, an extended-budget calibration) can move the four columns; the run
-// section is stamped with the budget the engine reported so a reader can tell
-// the user clock from a widened one.
-//
-// Design: the run summary is entries only — every count this report prints is
-// derived from the per-entry outcomes, so there is no second copy of the same
-// number to drift. The executor types its document with DocsRunSummary.
-//
-// Rendering is pure: the script (scripts/eval-live-report.ts) reads the files
-// and hands parsed shapes in, which keeps this testable without a live run.
+// Coverage comes from eval-golden.json's labels plus the quarantine ledger; run
+// results come from the two executors' artifacts. Neither borrows from the
+// other, so a red round or a widened clock cannot move the four columns.
+import { existsSync, readFileSync } from "node:fs";
 import type { CoverageColumns, CoverageExclusion, CoverageReport } from "./docs-golden";
 
 export const DOCS_SUMMARY_SCHEMA = "anysearch/eval-live-summary@1";
 export const DOCS_OUTCOMES = ["pass", "fail", "unmeasured", "quarantined"] as const;
 export type DocsOutcome = (typeof DOCS_OUTCOMES)[number];
 
-// The vertical executor owns this literal (ship-gate pins it there); the report
-// only reads it, so the vocabulary lives in one array here for the validator.
+// The vertical executor writes this literal; the report only reads it.
 export const VERTICAL_DELTA_SCHEMA = "anysearch/vertical-delta@1";
 export const VERTICAL_VERDICTS = ["better", "worse", "tied", "unknown"] as const;
 export type VerticalVerdict = (typeof VERTICAL_VERDICTS)[number];
@@ -30,13 +21,15 @@ export interface DocsRunEntry {
   id: string;
   outcome: DocsOutcome;
   // A control-arm failure is a measured FAIL that walks the degraded list, not
-  // a red-gate regression ("真坏了").
+  // a red-gate regression.
   control?: boolean;
   reason?: string;
   assertions?: { passed: number; failed: number };
 }
 
-// The docs executor's ANS_EVAL_SUMMARY_OUT document.
+// The docs executor's ANS_EVAL_SUMMARY_OUT document. Counts are not stored: the
+// report derives every one of them from `entries`, so there is no second copy
+// to drift.
 export interface DocsRunSummary {
   schema: typeof DOCS_SUMMARY_SCHEMA;
   generatedAt: string;
@@ -44,16 +37,16 @@ export interface DocsRunSummary {
   commit: string | null;
   requestTimeoutMs: number | null;
   skipped: string | null;
-  // Per-provider tallies over the entries that ran: "a dead arm is recorded as
-  // a dead arm, not lost behind an entry-level reason" (G: 一家没回来只记这一家).
+  // Per-provider tallies over the entries that ran: a dead arm is recorded as a
+  // dead arm, not lost behind an entry-level reason.
   providers: Record<string, { queried: number; failed: number; cancelled: number }>;
   assertions: { passed: number; failed: number };
   entries: DocsRunEntry[];
 }
 
-// The vertical executor's anysearch/vertical-delta@1 artifact, narrowed to the
-// fields this report reads. armOn/armOff carry a measurement block or null; the
-// contents do not matter here, only whether the arm came back.
+// The vertical executor's artifact, narrowed to the fields this report reads.
+// armOn/armOff carry a measurement block or null; the contents do not matter
+// here, only whether the arm came back.
 export interface VerticalRunSummary {
   schema: typeof VERTICAL_DELTA_SCHEMA;
   generatedAt: string;
@@ -77,16 +70,119 @@ export interface LiveRunReportInput {
   vertical: VerticalRunSummary | null;
   excluded: CoverageExclusion[];
   run: { commit: string | null; runUrl: string | null };
+  // Why an artifact could not be read, rendered next to "没有产物" instead of
+  // dying on stderr where the step summary never shows it.
+  docsProblem?: string | null;
+  verticalProblem?: string | null;
 }
 
-// Design: id lists stop at 12 in the step summary — the artifact holds every
-// id, and a 50-line FAIL list buries the counts it belongs to.
+// Id lists stop at 12 in the step summary — the artifact holds every id, and a
+// 50-line FAIL list buries the counts it belongs to.
 const MAX_IDS = 12;
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+export type ArtifactRead<T> = { doc: T; problem: null } | { doc: null; problem: string };
+
+// A truncated artifact must not render as a measured zero, so it is read as
+// unknown and the reason travels with it.
+export function readArtifactJson(file: string): { value: unknown; problem: null } | { value: null; problem: string } {
+  if (!existsSync(file)) return { value: null, problem: "文件不存在" };
+  try {
+    return { value: JSON.parse(readFileSync(file, "utf8")) as unknown, problem: null };
+  } catch (err) {
+    return { value: null, problem: "不是完整 JSON（" + (err instanceof Error ? err.message : String(err)) + "）" };
+  }
+}
+
+// A version bump and a truncated file need different fixes, so the reason says
+// which one it is; the schema is only a mismatch when it actually differs.
+function artifactProblem(doc: unknown, want: string): string {
+  const got = isRecord(doc) ? doc.schema : undefined;
+  return typeof got === "string" && got !== want
+    ? "schema 对不上：要 " + want + "，拿到 " + got
+    : "形状不完整（缺字段或取值超出词表）";
+}
+
+export function isDocsSummary(doc: unknown): doc is DocsRunSummary {
+  if (!isRecord(doc) || doc.schema !== DOCS_SUMMARY_SCHEMA) return false;
+  if (typeof doc.generatedAt !== "string") return false;
+  if (doc.runRef !== null && typeof doc.runRef !== "string") return false;
+  if (doc.commit !== null && typeof doc.commit !== "string") return false;
+  if (doc.requestTimeoutMs !== null && !isCount(doc.requestTimeoutMs)) return false;
+  if (doc.skipped !== null && typeof doc.skipped !== "string") return false;
+  const providers = doc.providers;
+  if (
+    !isRecord(providers) ||
+    !Object.values(providers).every((p) => isRecord(p) && isCount(p.queried) && isCount(p.failed) && isCount(p.cancelled))
+  ) return false;
+  const assertions = doc.assertions;
+  if (!isRecord(assertions) || !isCount(assertions.passed) || !isCount(assertions.failed)) return false;
+  if (!Array.isArray(doc.entries)) return false;
+  return doc.entries.every(
+    (e) =>
+      isRecord(e) &&
+      typeof e.id === "string" &&
+      DOCS_OUTCOMES.includes(e.outcome as (typeof DOCS_OUTCOMES)[number]) &&
+      (e.control === undefined || typeof e.control === "boolean") &&
+      (e.reason === undefined || typeof e.reason === "string"),
+  );
+}
+
+// An arm key must be present-and-null for "did not come back"; a missing key is
+// a truncated artifact and would read as a measured arm.
+export function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
+  if (!isRecord(doc) || doc.schema !== VERTICAL_DELTA_SCHEMA) return false;
+  if (typeof doc.generatedAt !== "string" || typeof doc.datasetFingerprint !== "string") return false;
+  if (!isCount(doc.n) || !isCount(doc.controlDegraded) || typeof doc.instrumentFlag !== "boolean") return false;
+  if (!Array.isArray(doc.rows)) return false;
+  return doc.rows.every(
+    (r) =>
+      isRecord(r) &&
+      typeof r.id === "string" &&
+      (r.role === "subject" || r.role === "control") &&
+      typeof r.hadVerticalSpec === "boolean" &&
+      Object.hasOwn(r, "armOn") &&
+      Object.hasOwn(r, "armOff") &&
+      (r.armOn === null || isRecord(r.armOn)) &&
+      (r.armOff === null || isRecord(r.armOff)) &&
+      isRecord(r.delta) &&
+      VERTICAL_VERDICTS.includes(r.delta.verdict as (typeof VERTICAL_VERDICTS)[number]),
+  );
+}
+
+export function readDocsSummary(file: string | null): ArtifactRead<DocsRunSummary> {
+  if (file === null) return { doc: null, problem: "没设 ANS_EVAL_SUMMARY_OUT" };
+  const read = readArtifactJson(file);
+  if (read.problem !== null) return { doc: null, problem: read.problem };
+  if (!isDocsSummary(read.value)) return { doc: null, problem: artifactProblem(read.value, DOCS_SUMMARY_SCHEMA) };
+  return { doc: read.value, problem: null };
+}
+
+export function readVerticalDelta(file: string | null): ArtifactRead<VerticalRunSummary> {
+  if (file === null) return { doc: null, problem: "没设 ANS_VERTICAL_DELTA_OUT" };
+  const read = readArtifactJson(file);
+  if (read.problem !== null) return { doc: null, problem: read.problem };
+  if (!isVerticalDelta(read.value)) return { doc: null, problem: artifactProblem(read.value, VERTICAL_DELTA_SCHEMA) };
+  return { doc: read.value, problem: null };
+}
 
 function idList(entries: DocsRunEntry[]): string {
   const ids = entries.map((e) => e.id);
   const shown = ids.slice(0, MAX_IDS).join("、");
   return ids.length > MAX_IDS ? shown + " 等 " + ids.length + " 条" : shown;
+}
+
+// The reason is what the next reader needs: an UNMEASURED id alone sends them
+// into the logs to find out whether a provider was down or a clock ran out.
+function withReasons(entries: DocsRunEntry[]): string {
+  const shown = entries
+    .slice(0, MAX_IDS)
+    .map((e) => (e.reason ? e.id + "（" + e.reason + "）" : e.id))
+    .join("、");
+  return entries.length > MAX_IDS ? shown + " 等 " + entries.length + " 条" : shown;
 }
 
 function columnsRow(label: string, columns: CoverageColumns): string {
@@ -96,24 +192,25 @@ function columnsRow(label: string, columns: CoverageColumns): string {
 function budgetLine(docs: DocsRunSummary | null): string {
   if (!docs) return "- 预算：不知道（检索语料没有产物）";
   if (docs.skipped) return "- 预算：没跑，不适用";
-  if (docs.requestTimeoutMs === null) return "- 预算：引擎没报（本次 `--json` 里没有 `requestTimeoutMs`）";
-  return "- 预算：引擎自报 " + docs.requestTimeoutMs + " ms";
+  const at = "（产物生成于 " + docs.generatedAt + "）";
+  if (docs.requestTimeoutMs === null) return "- 预算：引擎没报（本次 `--json` 里没有 `requestTimeoutMs`）" + at;
+  return "- 预算：引擎自报 " + docs.requestTimeoutMs + " ms" + at;
 }
 
-// Design: the "both" overlap is derived, not stored — |P∩W| = perCommit +
-// weekly + localOnly - total, so the lead line cannot disagree with the columns.
+// |P∩W| follows from the columns: perCommit + weekly + localOnly - total. No
+// stored copy, so the lead line cannot disagree with the table under it.
 function coverageLead(columns: CoverageColumns): string {
   const both = columns.perCommit + columns.weekly + columns.localOnly - columns.total;
   const overlap = both > 0
     ? "（有 " + both + " 题两档都跑，所以 " + columns.perCommit + " + " + columns.weekly + " 比 " + columns.total + " 多）"
     : "";
   return "一共 " + columns.total + " 题（墓碑不算）：每次提交跑 " + columns.perCommit +
-    "，每周跑 " + columns.weekly + "，只本机或没跑过 " + columns.localOnly + overlap + "。";
+    "，每周跑 " + columns.weekly + "，只本机、没跑过或被隔离 " + columns.localOnly + overlap + "。";
 }
 
-function renderDocs(docs: DocsRunSummary | null): string[] {
+function renderDocs(docs: DocsRunSummary | null, problem: string | null): string[] {
   if (!docs) {
-    return ["### 这一轮的结果", "", "- 检索语料：没有产物（执行器没跑完，或没写 `ANS_EVAL_SUMMARY_OUT`）。"];
+    return ["### 这一轮的结果", "", "- 检索语料：没有产物（" + (problem ?? "原因不明") + "）。"];
   }
   if (docs.skipped) {
     return ["### 这一轮的结果", "", "- 检索语料：没跑（" + docs.skipped + "）。"];
@@ -126,13 +223,13 @@ function renderDocs(docs: DocsRunSummary | null): string[] {
     else if (e.control) counts.degraded += 1;
     else counts.fail += 1;
   }
+  // 执行 excludes the quarantined rows: they were listed, never run.
   const executed = counts.pass + counts.fail + counts.degraded + counts.unmeasured;
   const lines = [
     "### 这一轮的结果",
     "",
     "| 执行器 | 执行 | 通过 | 失败 | 控制组降级 | 没测到 | 隔离跳过 |",
     "|---|---:|---:|---:|---:|---:|---:|",
-    // 执行 excludes the quarantined rows: they were listed, never run.
     "| 检索语料（live） | " + executed + " | " + counts.pass + " | " + counts.fail + " | " + counts.degraded + " | " + counts.unmeasured + " | " + counts.quarantined + " |",
     "",
     "断言：" + docs.assertions.passed + " 条通过，" + docs.assertions.failed + " 条红。",
@@ -142,7 +239,7 @@ function renderDocs(docs: DocsRunSummary | null): string[] {
   const unmeasured = docs.entries.filter((e) => e.outcome === "unmeasured");
   if (fails.length > 0) lines.push("", "- 真坏了（FAIL）：" + idList(fails));
   if (degraded.length > 0) lines.push("- 控制组失败（进降级名单，不进红门）：" + idList(degraded));
-  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + idList(unmeasured));
+  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + withReasons(unmeasured));
   const providers = Object.entries(docs.providers);
   if (providers.length > 0) {
     lines.push(
@@ -155,8 +252,8 @@ function renderDocs(docs: DocsRunSummary | null): string[] {
   return lines;
 }
 
-function renderVertical(vertical: VerticalRunSummary | null): string[] {
-  if (!vertical) return ["### 垂直专线", "", "- 没有产物（垂直执行器没跑完，或没写 delta 文件）。"];
+function renderVertical(vertical: VerticalRunSummary | null, problem: string | null): string[] {
+  if (!vertical) return ["### 垂直专线", "", "- 没有产物（" + (problem ?? "垂直执行器没跑完") + "）。"];
   const paired = vertical.rows.filter((r) => (r.hadVerticalSpec ? r.armOn !== null && r.armOff !== null : r.armOff !== null));
   const subjects = paired.filter((r) => r.role !== "control");
   const verdict = (v: VerticalVerdict): number => subjects.filter((r) => r.delta.verdict === v).length;
@@ -176,18 +273,21 @@ function renderVertical(vertical: VerticalRunSummary | null): string[] {
 export function renderLiveReport(input: LiveRunReportInput): string {
   const { coverage, docs, vertical, excluded, run } = input;
   const commit = run.commit === null ? "未知" : "`" + run.commit.slice(0, 12) + "`";
+  // The workflow's env knows the run URL; a local run reads it off the artifact
+  // instead, so a file carried out of Actions still says where it came from.
+  const runUrl = run.runUrl ?? docs?.runRef ?? null;
   const lines: string[] = [
     "## 真联网评测（每周）",
     "",
     "- 提交：" + commit,
-    run.runUrl === null ? "- 运行：本地" : "- 运行：" + run.runUrl,
+    runUrl === null ? "- 运行：本地" : "- 运行：" + runUrl,
     budgetLine(docs),
     "",
     "### 语料覆盖（从 `eval-golden.json` 的标签 + 隔离名单现算，不看这一轮跑成什么样）",
     "",
     coverageLead(coverage.columns),
     "",
-    "| 维度 | 总共 | 每次提交 | 每周 | 只本机或没跑过 |",
+    "| 维度 | 总共 | 每次提交 | 每周 | 只本机、没跑过或被隔离 |",
     "|---|---:|---:|---:|---:|",
     ...coverage.dimensions.map((d) => columnsRow(d.dimension, d.columns)),
   ];
@@ -198,6 +298,12 @@ export function renderLiveReport(input: LiveRunReportInput): string {
         (excluded.length > MAX_IDS ? " 等 " + excluded.length + " 条" : ""),
     );
   }
+  // A dimension whose rows are all held by the ledger reads quarantined, not
+  // local-only; say which, so the fourth column is not mistaken for "no lane".
+  const held = coverage.dimensions.filter((d) => d.status === "quarantined");
+  if (held.length > 0) {
+    lines.push("- 整维被隔离（有 lane，台账按住的）：" + held.map((d) => d.dimension).join("、"));
+  }
   const deferred = coverage.dimensions.filter((d) => d.status === "deferred");
   if (deferred.length > 0) {
     lines.push(
@@ -206,9 +312,9 @@ export function renderLiveReport(input: LiveRunReportInput): string {
     );
   }
   lines.push("");
-  lines.push(...renderDocs(docs));
+  lines.push(...renderDocs(docs, input.docsProblem ?? null));
   lines.push("");
-  lines.push(...renderVertical(vertical));
+  lines.push(...renderVertical(vertical, input.verticalProblem ?? null));
   lines.push("");
   lines.push(
     "> 覆盖四栏只用语料标签和隔离名单算：这一轮跑出来的任何数都不进那四栏，放宽时限（extended）的那批数也一样。" +
