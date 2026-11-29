@@ -1,10 +1,5 @@
-// The checks ship-gate and the badcase backfill run on eval-golden.json before
-// any reader opens it: the document's shape, its ids and scopes, and the
-// domain/verdict fields the anchors need. Field-level rules (intent, dimensions,
-// question text) belong to the store validator
-// (packages/store/src/eval/docs-golden.ts) — the same one readGoldenFile calls
-// and the backfill imports before it writes a row, so a change there reaches
-// every runner, not only the store tests.
+// The shape checks ship-gate and the backfill run on eval-golden.json before a
+// reader opens it. Field-level rules live in the store validator, not here.
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_COVERAGE_SCHEMA = "anysearch/eval-looks-coverage@1";
@@ -38,6 +33,8 @@ export function goldenShapeProblems(doc) {
   // end both read these.
   const isObjectEntry = (e) => !!e && typeof e === "object" && !Array.isArray(e);
   const hasId = (e) => typeof e.id === "string" && e.id.length > 0;
+  // "Non-empty" stays in the predicate: the pairing gate below reads it too,
+  // outside the length branch, and an empty corpus has nothing to pair.
   const entriesReadable = Array.isArray(doc.entries) && doc.entries.length > 0 && doc.entries.every(isObjectEntry);
   const idsReadable = entriesReadable && doc.entries.every(hasId);
   const scopesReadable = !!doc.scopes && typeof doc.scopes === "object" && !Array.isArray(doc.scopes);

@@ -17,6 +17,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { flushStreams } from "../preflight-flush.mjs";
 import { gitIn } from "../preflight-git.mjs";
+import { nodeTooOldToStripTypes } from "../preflight-node.mjs";
 import { outputLabel, reportRunOutput } from "../preflight-output.mjs";
 import { CLOSE_CAP_MS, DUMP_FLUSH_MS, FLUSH_MS } from "../preflight-timings.mjs";
 import { RETRY_LIMIT, writeStderr } from "../preflight-stderr.mjs";
@@ -560,6 +561,16 @@ test("a run missing only the TOML parser names that one", async () => {
   });
 });
 
+// The version gate decides whether a full run is blocked or proceeds, and its
+// real branch only fires on an old node. Pin the threshold here: 22.18 is the
+// first version that strips types, so 22.17 blocks and 22.18 does not.
+test("the node version gate blocks below 22.18", () => {
+  assert.equal(nodeTooOldToStripTypes("22.17.0"), true);
+  assert.equal(nodeTooOldToStripTypes("21.9.0"), true);
+  assert.equal(nodeTooOldToStripTypes("22.18.0"), false);
+  assert.equal(nodeTooOldToStripTypes("23.0.0"), false);
+});
+
 test("an incremental push does not pay for the gate's own tests", async () => {
   await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: passingPnpm }, ({ root, bin }) => {
     const result = runCliIn(root, bin, [], { selfTest: true });
@@ -1056,6 +1067,7 @@ function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPa
     "preflight-git.mjs",
     "preflight-plan.mjs",
     "preflight-command.mjs",
+    "preflight-node.mjs",
     "preflight-output.mjs",
     "preflight-stderr.mjs",
     "preflight-timings.mjs",

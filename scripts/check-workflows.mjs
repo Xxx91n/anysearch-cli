@@ -237,26 +237,31 @@ export function structuralCheck(text) {
 }
 
 // Resolve one dependency from the workspace: a direct dep first, else the pnpm
-// store's per-package dir, since a parser can arrive as a transitive dep. Only
-// "not installed" falls through: a module that is present but fails to load (a
-// broken native build, a bad entry point) is a real failure, and reporting it as
-// "run pnpm install" would send the reader the wrong way.
+// store's per-package dir, since a parser can arrive as a transitive dep.
+// resolve() and require() are separate on purpose: a package that resolves but
+// does not load is broken, and only a resolve miss means "not installed".
+// Loading a broken package throws MODULE_NOT_FOUND too, which would read as
+// "run pnpm install" and send the reader the wrong way.
 export function resolveInstalled(rootDir, name) {
-  try {
-    return createRequire(path.join(rootDir, "package.json"))(name);
-  } catch (err) {
-    if (err?.code !== "MODULE_NOT_FOUND") throw err;
-  }
+  const dirs = [rootDir];
   const store = path.join(rootDir, "node_modules", ".pnpm");
   if (fs.existsSync(store)) {
-    const prefix = new RegExp("^" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "@");
-    for (const d of fs.readdirSync(store).filter((x) => prefix.test(x))) {
-      try {
-        return createRequire(path.join(store, d, "package.json"))(name);
-      } catch (err) {
-        if (err?.code !== "MODULE_NOT_FOUND") throw err;
-      }
+    // pnpm spells a scoped dir with "+" where the name has "/".
+    const prefix = new RegExp("^" + name.replace("/", "+").replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "@");
+    dirs.push(...fs.readdirSync(store).filter((x) => prefix.test(x)).map((d) => path.join(store, d)));
+  }
+  for (const dir of dirs) {
+    const req = createRequire(path.join(dir, "package.json"));
+    try {
+      req.resolve(name);
+    } catch (err) {
+      if (err?.code !== "MODULE_NOT_FOUND") throw err;
+      // A package directory that exists but cannot resolve its entry is broken,
+      // not missing: only an absent directory means "not installed".
+      if (fs.existsSync(path.join(dir, "node_modules", ...name.split("/")))) throw err;
+      continue;
     }
+    return req(name);
   }
   return null;
 }

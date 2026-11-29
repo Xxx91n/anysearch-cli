@@ -54,6 +54,7 @@ import { flushStreams } from "./preflight-flush.mjs";
 import { localFiles, pushedFiles, PUSH_UNKNOWN } from "./preflight-change.mjs";
 import { commandArgs } from "./preflight-command.mjs";
 import { gitEnv } from "./preflight-git.mjs";
+import { nodeTooOldToStripTypes } from "./preflight-node.mjs";
 import { reportRunOutput } from "./preflight-output.mjs";
 import { CLOSE_CAP_MS, DUMP_FLUSH_MS } from "./preflight-timings.mjs";
 import { broken, planPreflight, strictPushGate } from "./preflight-plan.mjs";
@@ -233,10 +234,22 @@ if (selfTest) {
   // otherwise report a broken judgment. Name the command instead.
   // PREFLIGHT_GATE_TESTS means a test supplied its own files.
   if (!process.env.PREFLIGHT_GATE_TESTS) {
-    const missing = [
-      ["YAML parser", resolveYaml(root)],
-      ["TOML parser (smol-toml)", resolveInstalled(root, "smol-toml")],
-    ].filter(([, parser]) => !parser).map(([name]) => name);
+    const parserChecks = [
+      ["YAML parser", () => resolveYaml(root)],
+      ["TOML parser (smol-toml)", () => resolveInstalled(root, "smol-toml")],
+    ];
+    const missing = [];
+    for (const [label, resolve] of parserChecks) {
+      try {
+        if (!resolve()) missing.push(label);
+      } catch (err) {
+        // A parser that resolves but does not load leaves the gate unable to
+        // read its own answer, so it takes the same exit 2 as a missing one.
+        removeTestHome(testHome);
+        writeStderr("[preflight] blocked: " + label + " is installed but does not load — " + String(err?.message ?? err));
+        process.exit(2);
+      }
+    }
     if (missing.length > 0) {
       removeTestHome(testHome);
       writeStderr("[preflight] blocked: no " + missing.join(" and no ") + " under node_modules — run `pnpm install --ignore-scripts` first; the shared judgments and the suite both need the workspace dependencies");
@@ -246,8 +259,7 @@ if (selfTest) {
     // The backfill group's writing cases import a .ts validator, which node can
     // only strip types for from 22.18 on; older nodes would skip them and the
     // gate would report green over the part that matters most.
-    const [major, minor] = process.versions.node.split(".").map(Number);
-    if (major < 22 || (major === 22 && minor < 18)) {
+    if (nodeTooOldToStripTypes(process.versions.node)) {
       removeTestHome(testHome);
       writeStderr("[preflight] blocked: node " + process.versions.node + " cannot import the .ts validator the backfill checks need — run node >= 22.18; those cases would skip and the gate would still report green");
       process.exit(2);

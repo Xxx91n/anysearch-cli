@@ -38,6 +38,14 @@ const docsGoldenSource = readFileSync(new URL("../src/eval/docs-golden.ts", impo
 const runtimeImports = [...docsGoldenSource.matchAll(/^\s*import\s+(?!type\b)[^;]*;/gm)].map((m) => m[0].trim());
 assert(runtimeImports.length === 0, "docs-golden.ts must keep only type-only imports, found: " + runtimeImports.join(" "));
 
+// corpus-files.ts exists so the subpath export reaches the file name and the
+// scope predicates without the package root. A runtime import here would pull
+// the validator into every reader (the kernel stub executor, the looks ledger);
+// the type-only import stays.
+const corpusFilesSource = readFileSync(new URL("../src/eval/corpus-files.ts", import.meta.url), "utf8");
+const corpusRuntimeImports = [...corpusFilesSource.matchAll(/^\s*import\s+(?!type\b)[^;]*;/gm)].map((m) => m[0].trim());
+assert(corpusRuntimeImports.length === 0, "corpus-files.ts must keep only type-only imports, found: " + corpusRuntimeImports.join(" "));
+
 assert(
   shape.GOLDEN_FILE === GOLDEN_FILE,
   "GOLDEN_FILE mirror drifted: golden-shape.mjs has " + shape.GOLDEN_FILE + ", corpus-files.ts has " + GOLDEN_FILE,

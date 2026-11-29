@@ -213,6 +213,12 @@ if (into) {
   };
   const expected = entry.expected;
   if (expected.vertical !== undefined) fail(id + " carries expected.vertical — vertical rows need a kernel fixture and entry-level vertical spec; --new only builds docs rows");
+  // The validator never reads minResults, and the live executor turns it into a
+  // count comparison: a string or a number below 1 would make the row always
+  // red or never assert.
+  if (expected.minResults !== undefined && (!Number.isInteger(expected.minResults) || expected.minResults < 1)) {
+    fail(id + " expected.minResults must be a whole number >= 1, got: " + String(expected.minResults));
+  }
   const mustNotHitPaths = expected.mustNotHitPaths;
   if (mustNotHitPaths !== undefined && (!Array.isArray(mustNotHitPaths) || mustNotHitPaths.length === 0 || mustNotHitPaths.some((u) => typeof u !== "string" || u.length === 0))) {
     fail(id + " mustNotHitPaths must be a non-empty string[]");

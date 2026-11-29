@@ -146,6 +146,17 @@ function failUnverifiable(msg) {
   process.exit(2);
 }
 
+// A YAML parser that resolves but does not load is "cannot verify" (exit 2), not
+// a red gate: resolveYaml throws for a broken package, and the throw would land
+// in the top-level catch and read as exit 1.
+function requireYaml() {
+  try {
+    return resolveYaml(ROOT);
+  } catch (err) {
+    failUnverifiable("YAML parser resolves but does not load — " + String(err?.message ?? err));
+  }
+}
+
 // (supersedes 's raw spawn): layered verification object.
 // (a) ANS_DB_PATH explicitly set but the file is missing -> misconfiguration -> fail (fail-closed);
 // (b) a consumable db exists (ANS_DB_PATH or the ~/.ans default) -> consumed track;
@@ -646,7 +657,7 @@ function stepStaticAssertions() {
     // (CodeRabbit #73 review round 2). Parser unavailable -> fail closed,
     // never pass on unverified text matches.
     const ciSrc = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-    const YAML = resolveYaml(ROOT);
+    const YAML = requireYaml();
     if (!YAML) failUnverifiable("ci.yml test-online lane unverifiable: no YAML parser resolvable (root dep nor .pnpm store)");
     let ciDoc = null;
     try { ciDoc = YAML.parse(ciSrc); } catch (e) { fail("ci.yml does not parse: " + String(e.message).split("\n")[0]); }
@@ -824,7 +835,7 @@ function stepStaticAssertions() {
     // would be a permanent bypass that outlives its reason, so it is refused here.
     {
       // Design: scan workflows plus all local composite actions from check-workflows.mjs so both gates guard the same set.
-      const YAML = resolveYaml(ROOT);
+      const YAML = requireYaml();
       if (!YAML) failUnverifiable("E6: cannot verify release.yml dep-age-override contract: no YAML parser resolvable");
       const ciYamlFiles = [];
       const wfDir = path.join(ROOT, ".github/workflows");

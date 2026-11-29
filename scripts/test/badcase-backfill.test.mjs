@@ -19,19 +19,21 @@ const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
 const validatorProbe = spawnSync(
   process.execPath,
-  ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => {}, (e) => { process.stderr.write(String(e?.code ?? e?.message)); process.exit(3); })"],
+  ["-e", "import(" + JSON.stringify(VALIDATOR) + ").then(() => process.exit(0), (e) => { process.stderr.write(String(e?.code ?? e?.message)); process.exit(e?.code === \"ERR_UNKNOWN_FILE_EXTENSION\" ? 3 : 4); })"],
   { encoding: "utf8" },
 );
 const probeCode = (validatorProbe.stderr ?? "").trim();
-// Only an unknown .ts extension means this node is too old. Any other failure is
-// the validator itself, and has to be red: skipping every --new case would hide
-// a broken validator behind a green CI.
-if (validatorProbe.status !== 0 && probeCode !== "ERR_UNKNOWN_FILE_EXTENSION") {
+// The probe answers by exit code: 3 means this node cannot strip types, 4 means
+// the validator itself failed. stderr is only the message, so a warning printed
+// by node or a dependency cannot turn "too old" into "broken". Only "too old"
+// skips; a real failure has to be red, or every --new case would hide a broken
+// validator behind a green CI.
+if (validatorProbe.status !== 0 && validatorProbe.status !== 3) {
   throw new Error("the store validator does not import (" + (probeCode || "exit " + validatorProbe.status) + ")");
 }
-const validatorSkip = validatorProbe.status === 0
-  ? false
-  : "node " + process.version + " cannot import the store validator (.ts)";
+const validatorSkip = validatorProbe.status === 3
+  ? "node " + process.version + " cannot import the store validator (.ts)"
+  : false;
 const QUESTION = "How do I install the widget?";
 // The fixture host appears in the badcase, its docs.toml allowlist, the anchor
 // URLs and the crossCheck call below; one constant keeps them in step.
@@ -229,6 +231,24 @@ const REJECTS = [
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].expected.vertical = {}; },
     pattern: /carries expected\.vertical/,
+  },
+  {
+    name: "--new rejects an expected key the corpus does not model",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].expected.worstCase = "search"; },
+    pattern: /expected carries keys the corpus does not model: worstCase/,
+  },
+  {
+    name: "--new rejects a minResults that is not a whole number",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].expected.minResults = "3"; },
+    pattern: /expected\.minResults must be a whole number >= 1/,
+  },
+  {
+    name: "--new rejects an abstain verdict, which needs a kernel fixture",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].expected.verdict = "abstain"; },
+    pattern: /only builds an answer row/,
   },
   {
     name: "--new rejects empty mustNotHitPaths",

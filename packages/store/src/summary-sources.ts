@@ -82,21 +82,20 @@ export interface SummarySourceRef {
 
 /**
  * The ref a recall hit's row id names: a positive id is an archived material, a
- * negative one a knowledge row (SessionStore's semantic arm). The id may arrive
- * as a number or as the decimal string a JSON producer left; a string has to be
- * plain digits (Number() would read " 9 ", "0x10" and "1e3" as other numbers),
- * and anything that is not a whole, non-zero number after that read is no id at
- * all, so every caller reads a payload the same way instead of each adding its
- * own guard.
+ * negative one a knowledge row. A number or a decimal string both count; a
+ * string must be plain digits (Number() would read " 9 ", "0x10" and "1e3" as
+ * other numbers), and an unsafe integer or 0 is no id at all.
  */
 export function signedRowIdRef(raw: unknown): SummarySourceRef | undefined {
-  if (typeof raw === "string" && !/^-?\d+$/.test(raw)) return undefined;
-  if (typeof raw !== "number" && typeof raw !== "string") return undefined;
-  const rowid = Number(raw);
-  // isSafeInteger, not isInteger: "9007199254740993" rounds to ...992 under
-  // Number(), an id no row ever had.
-  if (!Number.isSafeInteger(rowid) || rowid === 0) return undefined;
-  return rowid > 0 ? { kind: "material", id: rowid } : { kind: "knowledge", id: Math.abs(rowid) };
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw) || raw === 0) return undefined;
+    return raw > 0 ? { kind: "material", id: raw } : { kind: "knowledge", id: -raw };
+  }
+  if (typeof raw !== "string") return undefined;
+  const negative = raw.startsWith("-");
+  const id = decimalRowId(negative ? raw.slice(1) : raw);
+  if (id === undefined || id === 0) return undefined;
+  return negative ? { kind: "knowledge", id } : { kind: "material", id };
 }
 
 // A decimal row id: plain digits, and a safe integer once converted. Number()
