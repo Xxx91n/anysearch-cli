@@ -29,14 +29,11 @@ export const DOCS_GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]> = {
   adversarial: ["injection"],
 };
 export const DOCS_GOLDEN_DIMENSIONS = Object.keys(DOCS_GOLDEN_DIMENSION_VALUES);
-// Design: coverage counts the docs suite (["docs", "cold"]), not the entry's
-// own `domain` — docs-g0014 is domain "cold" and carries the same eight tags, so
-// a domain === "docs" filter would quietly drop its rows from the counts.
+// Coverage counts the docs suite. docs-g0014 is domain "cold" and carries the
+// same eight tags, so filtering on domain === "docs" would drop its rows.
 export const DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"] as const;
-// Design: only the human promise lives in code (which dimension has no row yet,
-// what entry would end that, who owes it); counts, class histograms and "which
-// dimensions have rows" are computed by docsGoldenCoverage — a coverage file, or
-// a script that writes one, just moves the transcription somewhere else.
+// Dimensions with no row yet: what entry would end the wait, and who owes it.
+// Counts and histograms are computed by docsGoldenCoverage.
 export const DOCS_GOLDEN_DEFERRED: Record<string, { entryTrigger: string; owner: string }> = {
   adversarial: {
     entryTrigger: "docs 域真实流量里第一次出现注入尝试",
@@ -218,10 +215,9 @@ export interface CoverageDimensionReport {
   dimension: string;
   status: "covered" | "deferred";
   count: number;
-  // The dimension's vocabulary classes start at 0, so a class with no row shows
-  // up instead of vanishing. A tag outside the vocabulary (only reachable from a
-  // file the validator never saw) rides along under its own key rather than
-  // being dropped: the report shows what the corpus has, not what it should.
+  // Every vocabulary class is listed, zero counts included. A tag outside the
+  // vocabulary (only reachable from a file the validator never saw) keeps its
+  // own key.
   classes: Record<string, number>;
   entryTrigger?: string;
   owner?: string;
@@ -499,11 +495,9 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
   return p;
 }
 
-// The one place coverage is answered: a question asked of the corpus, computed
-// fresh every time it is asked. Every vocabulary dimension is reported, and its
-// status is the hand-written promise in DOCS_GOLDEN_DEFERRED — a dimension
-// promised covered but with no row keeps that status and shows count 0, so the
-// gap is visible instead of quietly turning the promise into "deferred".
+// Coverage is computed from the entries on every call. Every vocabulary
+// dimension is reported: one still listed in DOCS_GOLDEN_DEFERRED with no row
+// reads deferred, everything else reads covered.
 export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
   const classes = new Map<string, Record<string, number>>();
@@ -529,7 +523,7 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
     dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
       const hist = classes.get(dimension) ?? {};
       const count = Object.values(hist).reduce((sum, n) => sum + n, 0);
-      const deferred = DOCS_GOLDEN_DEFERRED[dimension];
+      const deferred = count === 0 ? DOCS_GOLDEN_DEFERRED[dimension] : undefined;
       return deferred
         ? { dimension, status: "deferred", count, classes: hist, ...deferred }
         : { dimension, status: "covered", count, classes: hist };
@@ -537,8 +531,7 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
   };
 }
 
-// Honesty contract: entries vs the domain urlAllowlist. Coverage used to ride
-// along in this check; it is computed now, so only the allowlist half is left.
+// Entries against the domain urlAllowlist.
 export function checkDocsGoldenAllowlist(set: DocsGoldenSet, allowlist: string[]): string[] {
   const p: string[] = [];
   const allow = new Set(allowlist);

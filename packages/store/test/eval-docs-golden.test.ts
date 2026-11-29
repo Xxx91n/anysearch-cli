@@ -353,6 +353,24 @@ for (const d of coverage.dimensions) {
     assert((d.classes[cls] ?? 0) >= 1, d.dimension + " class " + cls + " has at least one entry");
   }
 }
+// Status is a function of the rows, not a stored claim: an empty deferred
+// dimension reads deferred, and the first row in it flips the report to covered
+// instead of leaving a deferred status beside a non-zero count.
+{
+  const empty = docsGoldenCoverage([]).dimensions.filter((d) => d.dimension in DOCS_GOLDEN_DEFERRED);
+  assert(
+    empty.length === Object.keys(DOCS_GOLDEN_DEFERRED).length && empty.every((d) => d.status === "deferred" && d.count === 0),
+    "an empty corpus still reports every deferred dimension as deferred (0 rows)"
+  );
+  const dim = Object.keys(DOCS_GOLDEN_DEFERRED)[0] ?? "";
+  const value = (DOCS_GOLDEN_DIMENSION_VALUES[dim] ?? [])[0] ?? "";
+  const row = { domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const filled = docsGoldenCoverage([row]).dimensions.find((d) => d.dimension === dim);
+  assert(
+    filled?.status === "covered" && filled.count === 1 && filled.entryTrigger === undefined,
+    "a row in a deferred dimension reads covered (no deferral fields beside a count)"
+  );
+}
 // Counts come from the suite, not from `domain === "docs"`: the cold-domain row
 // (docs-g0014) rides the same eight tags, and filtering on the entry's own
 // domain would quietly shrink the report.

@@ -145,19 +145,12 @@ if (into) {
   for (const tag of ["intent:" + bc.intent, "lang:" + bc.questionLang]) {
     if (!tags.includes(tag)) fail(id + " dimensions lack '" + tag + "' — --new would write a row the validator rejects");
   }
-  // 承诺只在代码里：DOCS_GOLDEN_DEFERRED 说哪一维还没有语料。往那一维补一条，就得
-  // 先把承诺改掉，否则 coverage 的“deferred 是 0 条”当场不成立。
-  const { DOCS_GOLDEN_DEFERRED } = await loadValidator();
   for (const tag of tags) {
     const sep = tag.indexOf(":");
     const dim = tag.slice(0, sep);
     const val = tag.slice(sep + 1);
     const allowed = Object.hasOwn(GOLDEN_DIMENSION_VALUES, dim) ? GOLDEN_DIMENSION_VALUES[dim] : undefined;
     if (!allowed || !allowed.includes(val)) fail(id + " dimension tag outside the eight-dimension vocabulary: " + tag);
-    const deferred = DOCS_GOLDEN_DEFERRED?.[dim];
-    if (deferred) {
-      fail(id + " dimension '" + dim + "' is deferred (first entry: " + deferred.entryTrigger + "); write that row by hand and drop the declaration before backfilling here");
-    }
   }
   const provType = bc.provenance?.type ?? "internal-dogfood";
   if (provType !== "internal-dogfood") fail("--new only writes internal-dogfood provenance; " + id + " is " + provType);
@@ -267,6 +260,18 @@ if (into) {
   }
   if (mustHitPaths.length > 0 && (mustNotHitPaths?.length ?? 0) === 0) {
     fail(id + " mustHitPaths requires mustNotHitPaths negative pins");
+  }
+  // 承诺只在代码里：DOCS_GOLDEN_DEFERRED 说哪一维还没有语料，往那一维补一条就得先把
+  // 承诺改掉。这个 .ts 只在写盘前 import：放到自有检查之前，老 node 会在报出真正原因
+  // 之前就挂在 "cannot load the store validator" 上。
+  const { DOCS_GOLDEN_DEFERRED } = await loadValidator();
+  for (const tag of tags) {
+    const sep = tag.indexOf(":");
+    const dim = tag.slice(0, sep);
+    const deferred = DOCS_GOLDEN_DEFERRED?.[dim];
+    if (deferred) {
+      fail(id + " dimension '" + dim + "' is deferred (trigger: " + deferred.entryTrigger + "; owner: " + deferred.owner + "); write that row by hand and drop the declaration before backfilling here");
+    }
   }
   // This script's checks are the first word; the store validator runs next, and
   // a node that cannot load it is a refusal rather than a skip.

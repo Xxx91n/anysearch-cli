@@ -127,8 +127,8 @@ export function goldenShapeProblems(doc) {
       }
       if (!scoped) problems.push("entry " + e.id + " has no scope");
       // Same rule as the store validator: a docs answer row names a source tier
-      // and an attribution surface; the vertical family states its expectations
-      // in expected.vertical instead and is exempt.
+      // and an attribution surface. A vertical row carries `vertical` or
+      // `expected.vertical` and is exempt; tombstones were continued above.
       const isVerticalRow = e.vertical !== undefined || expected?.vertical !== undefined;
       if (!isVerticalRow && verdict === "answer") {
         const tags = Array.isArray(e.dimensions) ? e.dimensions : [];

@@ -201,12 +201,14 @@ const REJECTS = [
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("source-tier:")); },
     pattern: /answer entry must carry a source-tier tag/,
+    skip: validatorSkip,
   },
   {
     name: "--new rejects an answer row without an attribution surface",
     file: "eval-badcases.json",
     edit: (b) => { b.badcases[0].dimensions = b.badcases[0].dimensions.filter((t) => !t.startsWith("attribution:")); },
     pattern: /answer entry must carry an attribution tag/,
+    skip: validatorSkip,
   },
   {
     name: "--new rejects a dimension tag outside the vocabulary",
@@ -537,8 +539,8 @@ const REJECTS = [
   },
 ];
 
-for (const { name, file, edit, pattern } of REJECTS) {
-  test(name, (t) => {
+for (const { name, file, edit, pattern, skip } of REJECTS) {
+  test(name, { skip }, (t) => {
     expectFail(t, (dir) => { editJson(join(dir, file), edit); }, pattern);
   });
 }
