@@ -11,19 +11,13 @@
 // dies hides the half that did run. An unreadable corpus still throws: that one
 // has no honest partial answer.
 import { join } from "node:path";
-import { GOLDEN_FILE } from "../src/eval/corpus-files";
+import { GOLDEN_FILE, isLiveScope } from "../src/eval/corpus-files";
 import { docsGoldenCoverage } from "../src/eval/docs-golden";
 import { readGoldenFile } from "../src/eval/golden-file";
+import { githubRunRef } from "../src/eval/github-run";
 import { readDocsSummary, readVerticalDelta, renderLiveReport } from "../src/eval/live-report";
 import { activeIds, quarantineLedgerProblem, readQuarantine, QUARANTINE_FILE_REL } from "../src/eval/quarantine-ledger";
 import { repoRoot } from "../src/eval/repo-root";
-
-function runUrl(): string | null {
-  const server = process.env.GITHUB_SERVER_URL;
-  const repo = process.env.GITHUB_REPOSITORY;
-  const id = process.env.GITHUB_RUN_ID;
-  return server && repo && id ? server + "/" + repo + "/actions/runs/" + id : null;
-}
 
 const root = repoRoot();
 const golden = readGoldenFile(join(root, GOLDEN_FILE));
@@ -32,11 +26,13 @@ const ledgerPath = join(root, QUARANTINE_FILE_REL);
 // that claims how many rows the weekly lane carries.
 const ledgerProblem = quarantineLedgerProblem(ledgerPath);
 const ledger = readQuarantine(ledgerPath);
-// The ledger governs the live lane only; keep its active rows that still exist
-// in the corpus, with the reason the ledger carries.
+// The ledger governs the live lane only: keep its active rows that exist in the
+// corpus AND ride that lane. A quarantined stub row is not "skipped this week" —
+// it never ran on a week — and naming it as such would be a false statement in
+// the report even though the four columns stay right.
 const corpusIds = new Set(golden.entries.map((entry) => entry.id));
 const excluded = activeIds(ledger, new Date().toISOString())
-  .filter((id) => corpusIds.has(id))
+  .filter((id) => corpusIds.has(id) && isLiveScope(golden.scopes[id]))
   .map((id) => ({ id, reason: ledger.entries.find((entry) => entry.id === id)?.reason ?? "quarantined" }));
 
 const docs = readDocsSummary(process.env.ANS_EVAL_SUMMARY_OUT ?? null);
@@ -47,7 +43,10 @@ process.stdout.write(
     docs: docs.doc,
     vertical: vertical.doc,
     excluded,
-    run: { commit: process.env.GITHUB_SHA ?? null, runUrl: runUrl() },
+    run: (() => {
+      const ref = githubRunRef(process.env);
+      return { commit: ref.commit ?? null, runUrl: ref.runUrl ?? null };
+    })(),
     docsProblem: docs.problem,
     verticalProblem: vertical.problem,
     quarantineProblem: ledgerProblem,

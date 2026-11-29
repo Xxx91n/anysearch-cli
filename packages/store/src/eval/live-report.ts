@@ -75,13 +75,13 @@ export interface LiveRunReportInput {
   // dying on stderr where the step summary never shows it.
   docsProblem?: string | null;
   verticalProblem?: string | null;
-  // Same for a ledger that exists but does not parse: the fourth column then
-  // counts rows the ledger is holding, so the report has to say so.
+  // Same for a ledger that exists but does not parse: the rows it holds then
+  // stay in the weekly column instead of moving to the fourth, so the report
+  // has to name that direction.
   quarantineProblem?: string | null;
 }
 
-// Id lists stop at 12 in the step summary — the artifact holds every id, and a
-// 50-line FAIL list buries the counts it belongs to.
+// The step summary names at most 12 ids; the artifact holds every one.
 const MAX_IDS = 12;
 
 const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -90,8 +90,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 type ArtifactRead<T> = { doc: T; problem: null } | { doc: null; problem: string };
 
-// A truncated artifact must not render as a measured zero, so it is read as
-// unknown and the reason travels with it.
+// An unreadable artifact reads as unknown, and the reason travels with it.
 function readArtifactJson(file: string): { value: unknown; problem: null } | { value: null; problem: string } {
   if (!existsSync(file)) return { value: null, problem: "文件不存在" };
   try {
@@ -131,7 +130,9 @@ function isDocsSummary(doc: unknown): doc is DocsRunSummary {
       typeof e.id === "string" &&
       DOCS_OUTCOMES.includes(e.outcome as (typeof DOCS_OUTCOMES)[number]) &&
       (e.control === undefined || typeof e.control === "boolean") &&
-      (e.reason === undefined || typeof e.reason === "string"),
+      (e.reason === undefined || typeof e.reason === "string") &&
+      (e.assertions === undefined ||
+        (isRecord(e.assertions) && isCount(e.assertions.passed) && isCount(e.assertions.failed))),
   );
 }
 
@@ -142,6 +143,9 @@ function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
   if (typeof doc.generatedAt !== "string" || typeof doc.datasetFingerprint !== "string") return false;
   if (!isCount(doc.n) || !isCount(doc.controlDegraded) || typeof doc.instrumentFlag !== "boolean") return false;
   if (!Array.isArray(doc.rows)) return false;
+  // 缺臂 is n - paired, so a count that disagrees with the rows renders a
+  // negative "unmeasured" number as if it were a measurement.
+  if (doc.n !== doc.rows.length) return false;
   return doc.rows.every(
     (r) =>
       isRecord(r) &&
@@ -173,13 +177,15 @@ export function readVerticalDelta(file: string | null): ArtifactRead<VerticalRun
   return { doc: read.value, problem: null };
 }
 
-// An UNMEASURED id alone sends the reader into the logs to find out whether a
-// provider was down or a clock ran out, so that list carries the reason.
-function idList(entries: DocsRunEntry[], withReason = false): string {
+// One truncation rule for every id list in the report: at most MAX_IDS, the
+// separator matches the sentence the list sits in (、 by default, ； for the
+// quarantine list), and a cut list says how many it left out.
+function idList(entries: DocsRunEntry[], options: { withReason?: boolean; separator?: string } = {}): string {
+  const { withReason = false, separator = "、" } = options;
   const shown = entries
     .slice(0, MAX_IDS)
     .map((e) => (withReason && e.reason ? e.id + "（" + e.reason + "）" : e.id))
-    .join("、");
+    .join(separator);
   return entries.length > MAX_IDS ? shown + " 等 " + entries.length + " 条" : shown;
 }
 
@@ -237,7 +243,7 @@ function renderDocs(docs: DocsRunSummary | null, problem: string | null): string
   const unmeasured = docs.entries.filter((e) => e.outcome === "unmeasured");
   if (fails.length > 0) lines.push("", "- 真坏了（FAIL）：" + idList(fails));
   if (degraded.length > 0) lines.push("- 控制组失败（进降级名单，不进红门）：" + idList(degraded));
-  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + idList(unmeasured, true));
+  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + idList(unmeasured, { withReason: true }));
   const providers = Object.entries(docs.providers);
   if (providers.length > 0) {
     lines.push(
@@ -291,14 +297,14 @@ export function renderLiveReport(input: LiveRunReportInput): string {
   ];
   const quarantineProblem = input.quarantineProblem ?? null;
   if (quarantineProblem !== null) {
-    lines.push("", "- 隔离台账读不出来（" + quarantineProblem + "）：第四栏可能偏大，下面的隔离名单也缺了。");
-  }
-  if (excluded.length > 0) {
     lines.push(
       "",
-      "- 隔离（quarantine，每周那趟跳过）：" + excluded.slice(0, MAX_IDS).map((e) => e.id + "（" + e.reason + "）").join("；") +
-        (excluded.length > MAX_IDS ? " 等 " + excluded.length + " 条" : ""),
+      "- 隔离台账读不出来（" + quarantineProblem + "）：被台账按住的题会被算进「每周」那栏，第四栏可能偏小，下面的隔离名单也缺了。",
     );
+  }
+  if (excluded.length > 0) {
+    const rows = excluded.map((e) => ({ id: e.id, reason: e.reason }));
+    lines.push("", "- 隔离（quarantine，每周那趟跳过）：" + idList(rows, { withReason: true, separator: "；" }));
   }
   // A dimension whose rows are all held by the ledger reads quarantined, not
   // local-only; say which, so the fourth column is not mistaken for "no lane".

@@ -155,6 +155,7 @@ const docsCases: Array<[string, string | null, string]> = [
   ["missing generatedAt", writeFile("nostamp.json", docsWithoutStamp), "形状不完整"],
   ["out-of-vocabulary outcome", writeFile("outcome.json", { ...docs, entries: [{ id: "docs-g0001", outcome: "skipped" }] }), "形状不完整"],
   ["control that is not a boolean", writeFile("control.json", { ...docs, entries: [{ id: "docs-g0001", outcome: "fail", control: "yes" }] }), "形状不完整"],
+  ["per-entry assertions that are not numbers", writeFile("entry-assertions.json", { ...docs, entries: [{ id: "docs-g0001", outcome: "pass", assertions: "oops" }] }), "形状不完整"],
 ];
 for (const [label, file, problem] of docsCases) {
   const read = readDocsSummary(file);
@@ -165,6 +166,7 @@ const verticalCases: Array<[string, unknown, string]> = [
   ["a missing arm key", { ...vertical, rows: [{ id: "vert-a1201", role: "subject", hadVerticalSpec: true, armOff: {}, delta: { verdict: "better" } }] }, "形状不完整"],
   ["a verdict outside the vocabulary", { ...vertical, rows: [{ ...vertical.rows[0], delta: { verdict: "maybe" } }] }, "形状不完整"],
   ["a missing control tally", { ...vertical, controlDegraded: undefined }, "形状不完整"],
+  ["an n that disagrees with the rows", { ...vertical, n: vertical.rows.length + 1 }, "形状不完整"],
 ];
 for (const [label, body, problem] of verticalCases) {
   const read = readVerticalDelta(writeFile("v-" + label.replace(/\W+/g, "-") + ".json", body));
@@ -214,7 +216,7 @@ const ledgerCases: Array<[string, unknown, string | null]> = [
   ["entries that are not an array", { schema: "anysearch/eval-quarantine@1", entries: {} }, "entries 不是数组"],
   // readQuarantine filters an entry without a string id; if this reader stayed
   // quiet, the report would count that row as running every week.
-  ["an entry without an id", { schema: "anysearch/eval-quarantine@1", entries: [{ reason: "flaky" }] }, "1 条条目读不出来"],
+  ["an entry without an id", { schema: "anysearch/eval-quarantine@1", entries: [{ reason: "flaky" }] }, "缺 id 或不是对象"],
 ];
 for (const [label, body, expected] of ledgerCases) {
   const file = writeFile("ledger-" + label.replace(/\W+/g, "-") + ".json", body);
@@ -234,7 +236,9 @@ const caveat = renderLiveReport({
   quarantineProblem: "不是完整 JSON（Unexpected end of JSON input）",
 });
 assert(caveat.includes("隔离台账读不出来（不是完整 JSON"), "an unreadable ledger is stated in the report");
-assert(caveat.includes("第四栏可能偏大"), "and it says what the doubt means for the column");
+// A broken ledger drops the exclusions, so those rows stay in 每周 and the fourth
+// column shrinks — saying 偏大 would point the reader at the wrong number.
+assert(caveat.includes("被台账按住的题会被算进「每周」那栏，第四栏可能偏小"), "and it names which column the doubt lands on");
 fs.rmSync(dir, { recursive: true, force: true });
 
 console.log("eval-live-report: " + passed + " passed, " + failed + " failed");
