@@ -1,7 +1,7 @@
 // -D13: pure calibration revision lifecycle core. Node builtins plus the one
 // canonical-JSON leaf; `scripts/eval-revisions.mjs` and the calibrate fixture
-// load this file directly, so the import stays on the subpath — the retriever
-// barrel would put typebox and the provider SDKs in their graph.
+// load this file directly, so the import stays on the subpath — the barrel
+// re-exports content-trust.ts, which pulls typebox into their graph.
 // Immutable semantic payloads, JCS fingerprints, L0/L1/L2 gates, retire/prune/migrate plans.
 import { createHash } from "node:crypto";
 import { canonicalize } from "@anysearch-cli/retriever/canonical-json";

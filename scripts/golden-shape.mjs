@@ -14,16 +14,15 @@ export function isLiveScope(scope) {
 }
 export const GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"];
 export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
-// Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
 // The entry fields the store validator judges and these two scripts must too, so
 // `ship-gate --quick` cannot pass a file the executor refuses. The parity test in
 // packages/store/test/eval-docs-golden.test.ts feeds one refused document per
 // field below; a rule added here without one there (or the reverse) is the drift
 // it exists to catch.
 const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
-const GOLDEN_QUESTION_LANGS = ["zh", "en"];
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
+// Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
 export const GOLDEN_DIMENSION_VALUES = {
   intent: ["factoid", "howto", "troubleshoot", "comparison", "reference"],
   "source-tier": ["spec", "reference", "settings"],
@@ -97,7 +96,7 @@ export function goldenShapeProblems(doc) {
       if (verdict !== "answer" && verdict !== "abstain") problems.push("entry " + e.id + " expected.verdict must be answer|abstain");
       // The rest of the row the validator refuses: same fields, same verdicts.
       if (typeof e.question !== "string" || e.question.trim().length < 8) problems.push("entry " + e.id + " question must be verbatim text (>= 8 chars)");
-      if (!GOLDEN_QUESTION_LANGS.includes(e.questionLang)) problems.push("entry " + e.id + " questionLang must be zh|en");
+      if (!GOLDEN_DIMENSION_VALUES.lang.includes(e.questionLang)) problems.push("entry " + e.id + " questionLang must be zh|en");
       if (!GOLDEN_DIMENSION_VALUES.intent.includes(e.intent)) problems.push("entry " + e.id + " intent must be " + GOLDEN_DIMENSION_VALUES.intent.join("|"));
       const prov = e.provenance;
       if (!prov || typeof prov !== "object" || Array.isArray(prov)) problems.push("entry " + e.id + " provenance block required");

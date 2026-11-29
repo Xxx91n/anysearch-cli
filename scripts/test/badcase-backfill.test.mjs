@@ -842,9 +842,9 @@ test("--into rejects a question mismatch", (t) => {
   }, /question mismatch/, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
 });
 
-test("--into rejects a target with no question", (t) => {
-  // The corpus shape check runs before the per-target comparison, and it is the
-  // one that names this now that it judges the same fields the validator does.
+test("the corpus shape check rejects a missing question before --into compares", (t) => {
+  // The shape gate runs before the per-target comparison and owns this rule, so
+  // `--into` carries no question check of its own.
   expectFail(t, (dir) => {
     editJson(join(dir, GOLDEN_FILE), (g) => { delete g.entries[0].question; });
   }, /question must be verbatim text \(>= 8 chars\)/, ["--id", "docs-bc0001", "--into", "docs-g0001"]);

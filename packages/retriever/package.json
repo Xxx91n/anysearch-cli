@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./canonical-json": "./src/canonical-json.ts",
-  "./num": "./src/num.ts",
+    "./num": "./src/num.ts",
     "./providers": "./src/providers/index.ts"
   },
   "scripts": {
