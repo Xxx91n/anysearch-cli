@@ -18,8 +18,9 @@ export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
 // The entry fields the store validator judges and these two scripts must too, so
 // `ship-gate --quick` cannot pass a file the executor refuses. Field-level parity
 // is pinned in packages/store/test/eval-docs-golden.test.ts.
-export const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
-export const GOLDEN_QUESTION_LANGS = ["zh", "en"];
+const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
+const GOLDEN_QUESTION_LANGS = ["zh", "en"];
+// Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
 export const GOLDEN_DIMENSION_VALUES = {
   intent: ["factoid", "howto", "troubleshoot", "comparison", "reference"],

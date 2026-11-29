@@ -12,6 +12,7 @@ import {
   DOCS_GOLDEN_COVERAGE_SCHEMA,
   DOCS_GOLDEN_DIMENSION_VALUES,
   DOCS_GOLDEN_INTENTS,
+  DOCS_GOLDEN_PROVENANCE_TYPES,
   DOCS_GOLDEN_SCHEMA,
   DOCS_GOLDEN_STABILITY_CLASSES,
   DOCS_GOLDEN_TOLERATED_SEGMENTS,
@@ -86,6 +87,11 @@ assert(
 assert(
   list(shape.GOLDEN_DIMENSION_VALUES.intent) === list(DOCS_GOLDEN_INTENTS),
   "intent vocabulary mirror drifted",
+);
+assert(
+  list(shape.GOLDEN_PROVENANCE_TYPES) === list(DOCS_GOLDEN_PROVENANCE_TYPES),
+  "provenance.type vocabulary mirror drifted: golden-shape.mjs has " +
+    list(shape.GOLDEN_PROVENANCE_TYPES) + ", docs-golden.ts has " + list(DOCS_GOLDEN_PROVENANCE_TYPES),
 );
 
 // scripts/golden-shape.d.mts is a hand-written second copy of these types, so it
