@@ -10,7 +10,8 @@ import type { SearchOutcome } from "@anysearch-cli/retriever";
 
 export interface LiveSearchJson {
   __error?: string;
-  __timeout?: boolean;
+  __noAnswer?: boolean;
+  __timeoutMs?: number;
   providersQueried?: unknown;
   providersFailed?: string[];
   providersCancelled?: string[];
@@ -25,7 +26,10 @@ export interface LiveRoundCounts {
 }
 
 export function unmeasuredReason(j: LiveSearchJson, abstain: boolean): string | null {
-  if (j.__timeout === true) return "the CLI did not answer before the 60s wall";
+  if (j.__noAnswer === true) {
+    const budget = typeof j.__timeoutMs === "number" ? j.__timeoutMs + " ms" : "its time budget";
+    return "the CLI did not answer within " + budget;
+  }
   if (j.__error !== undefined) {
     if (!/No providers registered/.test(j.__error)) return null;
     // 这句可能是没 key，也可能是所有源在构造阶段就坏了。把 stderr 第一行原样

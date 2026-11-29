@@ -10,9 +10,10 @@
 //
 // Besides a normal PASS/FAIL:
 // - UNMEASURED — no queried source came back (all failed, all cut off by the
-//   deadline, or no key), or an abstain row hit a cut arm so "nothing in this
-//   domain" cannot be judged. The reason is printed; the entry is neither a
-//   pass nor a fail.
+//   deadline, or no key), the CLI never answered (its own time wall or a
+//   signal), or an abstain row hit a cut arm so "nothing in this domain"
+//   cannot be judged. The reason is printed; the entry is neither a pass nor a
+//   fail.
 // - A round with more than half UNMEASURED prints INCONCLUSIVE and exits 1.
 //
 // Behavior notes:
@@ -75,12 +76,16 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
     if (vertical.subDomain) args.push("--vertical-sub-domain", vertical.subDomain);
     if (vertical.params !== undefined) args.push("--vertical-params", JSON.stringify(vertical.params));
   }
-  const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 60000 });
-  if (r.error) {
-    // 外层 60 秒墙被撞响：CLI 这一趟没回话，和"源没回来"一样属于没测到，
-    // 不把它记成语料坏了。
-    const code = (r.error as NodeJS.ErrnoException).code;
-    return { __error: String(r.error), __timeout: code === "ETIMEDOUT" || r.signal === "SIGTERM" };
+  const CLI_TIMEOUT_MS = 60000;
+  const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: CLI_TIMEOUT_MS });
+  if (r.error || (r.status === null && r.signal !== null)) {
+    // 外层墙响（ETIMEDOUT）或被信号杀掉：CLI 这一趟没回话，和"源没回来"
+    // 一样属于没测到，不记成语料坏了。
+    return {
+      __error: r.error ? String(r.error) : "killed by " + r.signal,
+      __noAnswer: true,
+      __timeoutMs: CLI_TIMEOUT_MS,
+    };
   }
   try { return JSON.parse(r.stdout); } catch {
     // stderr 会进 CI 日志：先按仓库的规矩脱敏，再留最后一段够读的上下文。
