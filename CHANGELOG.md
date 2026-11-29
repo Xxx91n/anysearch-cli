@@ -7,7 +7,7 @@
 - **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。
 - **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
 - **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。
-- **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的航上。
+- **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的行上。
 - **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
 - **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——`#` 前面和后面都不能是空的，否则 `#docs-bc0001` 这种写法会解析成仓库根目录、照样通过落盘检查。
 

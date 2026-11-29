@@ -131,12 +131,8 @@ function verticalScenarioFor(e: any): Scenario | null {
 // Build the observed-scene fixture for one entry. Badcase-anchored entries replay
 // observed.results count with observed.topHost first; scene-documented entries
 // use their recorded provider topology.
-function badcaseFor(entryId: string): any {
-  return badcases.badcases.find((b: any) => b.promotedTo === entryId);
-}
-
 function scenarioFor(e: any): Scenario | null {
-  const bc = badcaseFor(e.id);
+  const bc = badcases.badcases.find((b: any) => b.promotedTo === e.id);
   if (e.id === "docs-g0007") {
     // docs-bc0001 observed: 10 results, topHost tencent-cloud.
     // Design: the count comes from the record, never a default — a `?? 10`

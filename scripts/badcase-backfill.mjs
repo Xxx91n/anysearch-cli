@@ -216,7 +216,7 @@ if (into) {
     expected: Object.fromEntries(EXPECTED_KEYS.filter((k) => bc.expected[k] !== undefined).map((k) => [k, bc.expected[k]])),
     dimensions: tags,
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
-    provenance: { type: "internal-dogfood", ref: BADREF, harvestedAt },
+    provenance: { type: "internal-dogfood", ref: backfillRef, harvestedAt },
     // store's eval-docs-golden test reads provenance.ref to tell a backfilled
     // row from a hand-written one (and to catch an open badcase that a crashed
     // run already backfilled); changing the ref shape means changing that check.
@@ -341,9 +341,11 @@ async function realValidatorProblems(entry) {
   return validateDocsGoldenEntry(entry);
 }
 
-// --new writes into a corpus whose hosts are promised to the docs allowlist:
-// the whole file faces that check before anything is written. --into adds none.
-if (create) {
+// Only a run that adds a row can bring a new host into the corpus: the whole
+// file faces the allowlist check before anything is written. An attach (--into,
+// or a rerun that finds its own row) adds none, and the allowlist read only
+// happens on the create path.
+if (mode === "create") {
   const { checkDocsGoldenAllowlist } = await loadValidator();
   const allowlistProblems = checkDocsGoldenAllowlist(golden, allowlist);
   if (allowlistProblems.length > 0) fail(id + " would write a corpus outside the docs allowlist: " + allowlistProblems.join("; "));

@@ -181,6 +181,18 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
+    // The gate is a mirror; the validator is the rule. A "#fragment" ref needs
+    // both sides, and that copy must refuse on its own rather than only through
+    // the mirror above.
+    for (const ref of ["#docs-bc0001", "eval-badcases.json#"]) {
+      const problems = validateDocsGoldenEntry(
+        Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } }),
+      );
+      assert(
+        problems.some((p) => p.includes("provenance.ref '#'")),
+        "the validator must refuse the ref '" + ref + "' (got: " + problems.join(" | ") + ")",
+      );
+    }
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }
