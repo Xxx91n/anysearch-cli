@@ -148,6 +148,20 @@ export function resolveNpmPrefix(opts: {
   return { prefix: resolve(text.split(/\r?\n/).pop()!.trim()), source: "npm prefix -g" };
 }
 
+/**
+ * 默认执行器是不是让 shell 再解释一遍参数。
+ *
+ * 只有 Windows 上 npm 是 .cmd、必须经 cmd.exe；那时 spawnSync 把 args 只按空格
+ * 拼成一整行，所以调用方自己带上引号。别的平台 shell: false，加引号反而会变成
+ * 参数的一部分。
+ */
+const defaultRunQuotesArgs = process.platform === "win32";
+
+/** 在 cmd.exe 下把一个参数包成字面量：双引号包裹，内部引号按 cmd 的规则重复。 */
+function quoteForCmd(value: string): string {
+  return '"' + value.replace(/"/g, '""') + '"';
+}
+
 function defaultRun(command: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
   const result = spawnSync(command, args, {
     encoding: "utf8",
@@ -581,13 +595,12 @@ export function applyInstallPlan(
   const run = opts.run ?? defaultRun;
   if (removals.length > 0) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    // The prefix the inspection read, not npm's own default. Without it
-    // `ans upgrade install --prefix D:\other --apply` inspects D:\other but
-    // uninstalls from the default global root, and the record below would name
-    // a prefix nothing was removed from. `--prefix` is honoured with `-g`:
-    // verified against npm 11 with a throwaway prefix.
-    const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
+    // 用检查出来的前缀，不用 npm 的默认值：否则检查 D:\other、删的却是默认全局目录。
+    // Windows 上 args 只按空格拼、再交给 cmd.exe，所以带空格的前缀必须自己加引号。
+    const quotedPrefix = defaultRunQuotesArgs ? quoteForCmd(inspection.prefix) : inspection.prefix;
+    const result = run(npm, ["rm", "-g", "--prefix", quotedPrefix, ...removals]);
     record.executed.push({
+      // 记录里写不带引号的原值：这是一条给人复制粘贴的行，引号由 shell 自己需要时加。
       command: "npm rm -g --prefix " + inspection.prefix + " " + removals.join(" "),
       status: result.status,
       stderr: result.stderr ?? "",

@@ -71,8 +71,15 @@ assert(addressRejects("http://example.com:9200/"), "an Elasticsearch port is rej
 assert(addressRejects("http://example.com:22/"), "an SSH port is rejected");
 assert(addressRejects("http://example.com:6379/"), "a Redis port is rejected");
 assert(addressRejects("http://example.com:8080/"), "a common dev port is rejected");
+// Cross-scheme ports are not web-page URLs either.
+assert(addressRejects("http://example.com:443/"), "http on 443 is rejected");
+assert(addressRejects("https://example.com:80/"), "https on 80 is rejected");
 assert(checkFetchAddress("http://example.com:80/a", "example.com/a").ok, "port 80 is admitted");
 assert(checkFetchAddress("https://example.com:443/a", "example.com/a").ok, "port 443 is admitted");
+// The refusal text must name the port rule, or the model just retries another
+// spelling of the same URL.
+assert(fetchRejectMessage("bad_address").includes("80"), "the refusal names the port rule");
+assert(fetchRejectMessage("bad_address").includes("443"), "the refusal names both ports");
 {
   const address = checkFetchAddress("https://example.com/page", "example.com/page");
   assert(address.ok && address.port === undefined, "a default port is not recorded");

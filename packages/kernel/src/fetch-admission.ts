@@ -71,7 +71,7 @@ export function fetchRejectMessage(reason: FetchRejectReason, context: FetchReje
     case "invalid_handle":
       return "这个句柄既不是 m:<行号>，也不是一个网址，抓不了。只能用搜索结果里的 m: 句柄，或用户贴过的网址。";
     case "bad_address":
-      return "这个地址不能抓：只接受公网 http/https 网页；本机、内网 IP、无点主机名和带用户名密码的链接都不行。域名不做 DNS 解析，只按字面量判断。";
+      return "这个地址不能抓：只接受公网 http/https 网页，端口只放 80 和 443；本机、内网 IP、无点主机名、带用户名密码的链接和带其他端口的网址都不行。域名不做 DNS 解析，只按字面量判断。";
     case "denied":
       return "这个域名在禁止列表里，抓不了。用已有材料回答，或者先做站点搜索。";
     case "not_allowlisted":
@@ -157,11 +157,13 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
-  // Web-page ports only. A model picks the URLs it asks about, and the provider
-  // behind this gate dials them: without this cap `http://example.com:9200/`
-  // turns a fetch ticket into a port probe of the provider's network. The
-  // refusal text promises "public web pages", so the code holds that line.
-  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") return { ok: false, reason: "bad_address" };
+  // Web-page ports only, and matched to the scheme: a model picks the URLs it
+  // asks about and the provider behind this gate dials them, so an odd port
+  // turns a fetch ticket into a port probe. `https://host:80` and
+  // `http://host:443` are not web-page URLs either, and admitting them would
+  // keep the recorded `port` field alive for no reason.
+  const portFor = parsed.protocol === "https:" ? "443" : "80";
+  if (parsed.port && parsed.port !== portFor) return { ok: false, reason: "bad_address" };
   return { ok: true, host, ...(parsed.port ? { port: parsed.port } : {}) };
 }
 
