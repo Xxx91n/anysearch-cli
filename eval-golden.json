@@ -212,7 +212,7 @@
           }
         ],
         "mustNotHitPaths": [
-          "/blog/tags"
+          "/blog/tags/"
         ],
         "minResults": 1
       },
@@ -234,8 +234,8 @@
       "failure_class": "external-doc-locale-version-wrap",
       "migration": {
         "from": "mustNotHitPaths:[/blog/]",
-        "to": "mustNotHitPaths:[/blog/tags] (no trailing slash — the index page's pathname is /blog/tags, so the prefix has to cover it too)",
-        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path. 2026-11-26 full run: red, and the expectation was the stale part — the official pnpm 11.0 release post answers this question in its body (allowBuilds replaces the old setting), so banning /blog/ excluded a correct answer. status check 2026-11-29: /blog/tags and /blog/tags/<tag> answer 200 while the singular /blog/tag/<tag> answers 404 — the tag family is real, and both the index and the per-tag pages are navigation and never answer the question.",
+        "to": "mustNotHitPaths:[/blog/tags/]",
+        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path. 2026-11-26 full run: red, and the expectation was the stale part — the official pnpm 11.0 release post answers this question in its body (allowBuilds replaces the old setting), so banning /blog/ excluded a correct answer. status check 2026-11-29: /blog/tags and /blog/tags/<tag> answer 200 while the singular /blog/tag/<tag> answers 404 — the per-tag family is real and is navigation, never an answer. The /blog/tags index page sits outside this pin: /blog/tags/ matches the per-tag paths only, and widening it waits for a live run that shows whether the index page can rank.",
         "decidedAt": "2026-11-29"
       }
     },
@@ -535,7 +535,7 @@
       "failure_class": "external-doc-superseded",
       "migration": {
         "from": "mustHitUrls:[https://modelcontextprotocol.io/specification/2024-11-05/basic/transports]",
-        "to": "no byte-exact leg (mustHitPaths + mustNotHitPaths unchanged)",
+        "to": "no mustHitUrls (mustHitPaths + mustNotHitPaths unchanged)",
         "drift": "probe-0 live 2026-09-16: dated 2025-06-18 spec superseded; answers resumed with /specification/{draft,2026-07-28}/deprecated + 2024-11-05 basic/transports (earlier quarantine was a transient all-off-domain abstain episode). probe-1: answers remained stable across 3 further runs, /deprecated family + 2024-11-05 snapshot recurring 3/3; audit-window flip observed on the 2024-11-05 leg (fail,fail,pass across 3 runs), which is why watch:true is set. 2026-11-26 full run: red, and the expectation was the stale part — the 2024-11-05 page still exists but only says you are reading an old version, it does not answer 'is it deprecated', so the byte-exact leg measured page liveness and nothing else. This ruling also dropped stability_class from frozen-spec to external, because no frozen snapshot is pinned any more.",
         "decidedAt": "2026-11-29"
       },

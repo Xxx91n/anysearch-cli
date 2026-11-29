@@ -162,7 +162,7 @@ export interface DocsGoldenProvenance {
 // and touch every migrated entry.
 export interface DocsGoldenMigration {
   from: string;      // the assertion legs this migration retired
-  to: string;        // the legs it installed; a removed leg reads "no <leg> (others unchanged)"
+  to: string;        // the legs it installed; a removed leg reads "no mustHitUrls (mustHitPaths + mustNotHitPaths unchanged)"
   drift: string;     // provider drift evidence observed live
   decidedAt: string; // ISO date of the ruling
 }
