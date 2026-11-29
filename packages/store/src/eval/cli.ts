@@ -447,9 +447,9 @@ async function main(): Promise<number> {
       ledgerFailure("[eval]", err);
       return 2;
     }
-    // The release gate reads this line back verbatim: when a blocked ledger
-    // commit (GH006) leaves a person adding the row by hand, they copy this one
-    // and not the previous peek's row that already sat in the file.
+    // Printed after the read-back check so the release gate can echo the row
+    // this run wrote: when the branch rules block the ledger commit, a person
+    // adds the row by hand and needs this one, not the row already in the file.
     console.log("[eval] ledger row " + JSON.stringify(row));
   }
   const enriched = {

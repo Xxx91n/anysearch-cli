@@ -397,6 +397,7 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes("function failWithRow("), "every refusal path goes through one helper");
   assert(script.includes("function writtenRow("), "release-gate picks out the row this run wrote");
   assert(/stdio: \["ignore", "pipe", "pipe"\]/.test(script), "release-gate pipes the child so the row line is readable");
+  assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");
   assert(cliSrc.includes("[eval] ledger row "), "the CLI prints the row it appended under a fixed prefix");
   assert(script.includes("this run wrote no row"), "a failure that wrote nothing says the row shown is an earlier peek's");
 }

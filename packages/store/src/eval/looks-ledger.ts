@@ -18,14 +18,8 @@
 // was; no .bak and no fsync, because git is the backup and the commit is the
 // commit point.
 //
-// Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
+// Compaction: a hard row cap keeps the row list bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
-//
-// One row in the committed eval-looks.json reads verdict "warn", exitCode 0 and
-// integrity "failed", and carries no commit. That is a real record, not corrupt
-// data: the peek spent its look, the process died before the row was written,
-// and a person added it afterwards. Read it as "the gate thought this could
-// ship, but that run's evidence is not trustworthy". Its bytes are left alone.
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,7 +38,7 @@ export interface LooksLedgerEntry {
   look: number; // the OF look number this row spent
   verdict: string; // gate verdict at that look; which one pairs with which exitCode is in LOOK_PAIRINGS
   exitCode: number; // gate exit code (0 pass/warn, 1 publish-red, 2 unverifiable, 12 mismatch)
-  integrity?: string; // run-level integrity verdict (pass | failed); every new row must carry one
+  integrity?: string; // pass | failed; a row read from an older ledger may have none, or "failed" from a peek whose evidence was not trustworthy — not corrupt data
   commit?: string; // the CI commit this peek ran on, not the commit that lands the row
   runUrl?: string; // the Actions run that produced the verdict
   kMax?: number; // the OF k_max in force when the look was spent
@@ -91,8 +85,10 @@ export interface LooksLedgerCompaction {
   cap: number;
   // The largest look each key had spent before its rows were dropped. Without
   // this, a key whose rows all fall off the cap would start again at look 1 and
-  // reuse numbers the history already spent. Optional: ledgers compacted before
-  // it existed carry no map, and their keys fall back to the rows still present.
+  // reuse numbers the history already spent. One entry per key, so it grows only
+  // when a fingerprint changes; the row cap does not trim it. Optional: ledgers
+  // compacted before it existed carry no map, and their keys fall back to the
+  // rows still present.
   keyMaxLook?: Record<string, number>;
 }
 

@@ -30,8 +30,8 @@ function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 
 // The whole row as one JSON line, plus the file it belongs to. Both the success
-// and the failure path print it: when the ledger commit is blocked (GH006), a
-// person opens a PR and adds this row by hand, so they need it verbatim.
+// and the failure path print it: when the ledger commit cannot land, a person
+// opens a PR and adds the row by hand, so they need it whole.
 function logRow(row, stream = process.stdout) {
   if (!row) return;
   stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
@@ -70,6 +70,12 @@ function writtenRow(stdout) {
   return found;
 }
 
+// The row line is printed once, by logRow below; drop the child's copy so the
+// log does not show the same row twice.
+function withoutRowLine(text) {
+  return text.split("\n").filter((line) => !line.includes(WRITTEN_ROW_PREFIX)).join("\n");
+}
+
 function fingerprintPair() {
   const b = readJson(BASELINE);
   return b.fingerprint + ":" + b.holdoutFingerprint;
@@ -96,8 +102,8 @@ function preTag() {
     ["--import", "tsx", path.join("src", "eval", "cli.ts"), "--out", path.join(ROOT, ".ship-gate"), "--decision"],
     {
       cwd: path.join(ROOT, "packages", "store"),
-      // Piped so the appended-row line can be picked out and echoed; the child's
-      // output is forwarded verbatim below, in order.
+      // Piped so the appended-row line can be picked out; the rest of the
+      // child's output is forwarded below once it exits.
       stdio: ["ignore", "pipe", "pipe"],
       // this is the release peek, so it is the ONE run allowed to append a look row.
       env: { ...process.env, ANS_EVAL_NO_LOOK: "0", ANS_EVAL_LOOKS_WRITE: "1" },
@@ -105,7 +111,7 @@ function preTag() {
   );
   const out = res.stdout ? res.stdout.toString("utf8") : "";
   const errText = res.stderr ? res.stderr.toString("utf8") : "";
-  if (out) process.stdout.write(out);
+  if (out) process.stdout.write(withoutRowLine(out));
   if (errText) process.stderr.write(errText);
   const code = res.status ?? -1;
   const key = fingerprintPair();
