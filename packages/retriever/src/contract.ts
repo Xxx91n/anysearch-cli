@@ -382,7 +382,8 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// Do not write the separator back as `\s*[:=]?\s*` — see STATUS_CODE_RE.
+// Shared like STATUS_CODE_RE (matchAll-only, never exec/test — see there);
+// do not write the separator back as `\s*[:=]?\s*`.
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
