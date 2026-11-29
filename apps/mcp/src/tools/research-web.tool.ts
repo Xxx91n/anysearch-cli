@@ -7,7 +7,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type EnvelopeArmLists } from "@anysearch-cli/kernel";
 import { buildVerticalSpec, isPartialPool, pickUnseenUrlResults, type ProviderErrorClass } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -83,6 +83,9 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // these round counts (KernelJsonSchemas.research_web).
           const maxRounds = d === "deep" ? 3 : d === "standard" ? 2 : 1;
           const seenUrls = new Set<string>();
+          // Set when a round's envelope cannot be read for its arm lists: the
+          // round's results are still merged, but its arm state is unknown.
+          let armStateUnknown: { round: number; message: string } | null = null;
           for (let round = 0; round < maxRounds; round++) {
             const envelope = await eng.retriever.search({
               query: round === 0 ? question : question + " (round " + (round + 1) + ")",
@@ -101,7 +104,18 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             lastRoundSufficiency = envelope.metadata?.sufficiency as unknown as Record<string, unknown> | undefined;
             lastEnvelope = envelope;
 
-            const { queried: queriedProviders, cancelled: cancelledProviders, failed: roundFailed } = envelopeArmLists(envelope.metadata);
+            let arms: EnvelopeArmLists;
+            try {
+              arms = envelopeArmLists(envelope.metadata, "research_web round " + (round + 1));
+            } catch (e) {
+              // One round's arm lists are unreadable. Merge what that round did
+              // return, stop spending, and let the response name the round: an
+              // earlier round's paid results are not this round's to throw away.
+              armStateUnknown = { round: round + 1, message: e instanceof Error ? e.message : String(e) };
+              allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+              break;
+            }
+            const { queried: queriedProviders, cancelled: cancelledProviders, failed: roundFailed } = arms;
             // Overwritten every round: the last completed round wins, the same
             // round abstain and sufficiency describe.
             lastRoundQueried = queriedProviders;
@@ -136,6 +150,12 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // failed+cancelled pool an outage; the last round's `failed` verdict
           // is the one that means "all of them".
           const failedProvidersList = [...failedProviders];
+          // Nothing merged and the arm state is unknown: fail closed rather than
+          // guess whether the pool was an outage. With results in hand the call
+          // answers and names the round it could not read.
+          if (armStateUnknown && allResults.length === 0) {
+            return toolError("research_web", armStateUnknown.message + " — " + rounds + " round(s) completed with no results merged; failing closed instead of guessing the arm state");
+          }
           const lastOutcome = lastEnvelope ? outcomeOf(lastEnvelope) : null;
           if (allResults.length === 0 && !anyProviderAnswered && lastOutcome === "failed") {
             return toolFailure(allProvidersFailedText("research_web", failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds));
@@ -196,6 +216,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               deadlineMs,
               // Same round: what each answered arm said it took.
               providerElapsedMs: lastRoundProviderElapsedMs,
+              // The round whose arm lists could not be read, when one was.
+              ...(armStateUnknown ? { armStateUnknown } : {}),
               // Same record as structuredContent: some hosts read only this text half.
               credentialSources: eng.credentialSources ?? null,
               // resolved vertical routing (query-level spec, applied to every round).
@@ -231,6 +253,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             partial,
             deadlineMs,
             providerElapsedMs: lastRoundProviderElapsedMs,
+            ...(armStateUnknown ? { armStateUnknown } : {}),
             // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
             credentialSources: eng.credentialSources ?? null,
           };

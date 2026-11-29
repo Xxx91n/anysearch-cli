@@ -271,7 +271,7 @@ export async function runSearch(args: string[]): Promise<number> {
 
     // Same guard the MCP tools use: a missing arm list fails the call here
     // instead of leaving the key out of --json.
-    const arms = envelopeArmLists(envelope.metadata);
+    const arms = envelopeArmLists(envelope.metadata, "ans search");
     // Read once: the --json document and the human lines below all use it.
     const cancelledProviders = arms.cancelled;
     // A cut arm means the pool is shorter than the fanout that was asked.

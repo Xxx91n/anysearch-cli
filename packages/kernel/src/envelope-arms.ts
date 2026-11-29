@@ -24,13 +24,17 @@ function usableArmList(value: unknown): value is string[] {
   return true;
 }
 
-export function envelopeArmLists(metadata: unknown): EnvelopeArmLists {
+// `where` names the caller and round ("research_web round 2"): the three call
+// sites throw the same sentence, and a host reading one of them needs to know
+// which surface asked before it can find the round that wrote a bad envelope.
+export function envelopeArmLists(metadata: unknown, where?: string): EnvelopeArmLists {
   const probe = metadata as Partial<ArmMeta> | undefined;
+  const at = where ? " (" + where + ")" : "";
   const absent = ARM_FIELDS.filter((field) => probe?.[field] === undefined);
-  if (absent.length > 0) throw new Error("retriever envelope metadata missing " + absent.join(", "));
+  if (absent.length > 0) throw new Error("retriever envelope metadata missing " + absent.join(", ") + at);
   const malformed = ARM_FIELDS.filter((field) => !usableArmList(probe?.[field]));
   if (malformed.length > 0) {
-    throw new Error("retriever envelope metadata malformed: " + malformed.join(", ") + " must be a string[] of provider ids");
+    throw new Error("retriever envelope metadata malformed: " + malformed.join(", ") + " must be a string[] of provider ids" + at);
   }
   const lists = metadata as ArmMeta;
   return { queried: lists.providersQueried, cancelled: lists.providersCancelled, failed: lists.providersFailed };

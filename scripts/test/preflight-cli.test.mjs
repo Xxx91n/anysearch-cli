@@ -591,6 +591,23 @@ test("the node version gate blocks versions without default type stripping", () 
   assert.equal(nodeTooOldToStripTypes("22"), true);
 });
 
+// The predicate alone would not prove the gate consults it: on a supported node
+// the real branch never fires. PREFLIGHT_NODE_VERSION drives it, so an old
+// version must block before the suite runs and name the backfill group.
+test("an old node blocks the full run and names the backfill checks", async () => {
+  await withWorkspace({ pnpm: passingPnpm }, ({ root, bin }) => {
+    const result = runCliIn(root, bin, ["--full"], {
+      selfTest: true,
+      overrides: { PREFLIGHT_NODE_VERSION: "22.17.0" },
+    });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /blocked: node 22\.17\.0 cannot import the \.ts validator the backfill checks need/);
+    assert.match(result.stderr, /run node >= 22\.18 on the 22 line \(>= 23\.6 on the 23 line\)/);
+    assert.equal(result.stdout.includes("pnpm ran"), false);
+    assert.equal(result.stderr.includes("gate self-test failed"), false, result.stderr);
+  });
+});
+
 test("an incremental push does not pay for the gate's own tests", async () => {
   await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: passingPnpm }, ({ root, bin }) => {
     const result = runCliIn(root, bin, [], { selfTest: true });
@@ -1039,6 +1056,9 @@ function gateEnv(bin, overrides) {
   // every incremental case here into a full run; the case that wants it passes
   // it through overrides.
   delete env.ANS_PUSH_GATE;
+  // A developer who exported a version override would steer the node gate in
+  // every case here; the case that wants it passes it through overrides.
+  delete env.PREFLIGHT_NODE_VERSION;
   if (overrides) Object.assign(env, overrides);
   return env;
 }

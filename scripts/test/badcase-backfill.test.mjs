@@ -12,10 +12,12 @@ import { GOLDEN_COVERAGE_SCHEMA, GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SC
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
 
-// Every case that writes goes through the store validator, a .ts file node only
-// imports from 22.18 on. Cases that reach it carry validatorSkip — the probe
-// below decides. --into never loads the validator, and refusals that stop
-// earlier run on every node.
+// Both write paths pass the golden-shape checks first; only --new also runs the
+// store validator. --into just adds notes to an existing row and marks the
+// badcase promoted, so it never loads the validator. The validator is a .ts file
+// node only imports from 22.18 on (23.6 on the 23 line), so the cases that reach
+// it carry validatorSkip — the probe below decides. Refusals that stop earlier
+// run on every node.
 const VALIDATOR = pathToFileURL(join(REPO, "packages", "store", "src", "eval", "docs-golden.ts")).href;
 const validatorProbe = spawnSync(
   process.execPath,
@@ -641,7 +643,8 @@ test("node too old to strip types refuses instead of writing unvalidated", (t) =
   // No validator, no write: this script's own checks are the looser first pass.
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /cannot load the store validator/);
-  assert.match(r.stderr, /needs >= 22\.18/);
+  assert.match(r.stderr, /needs >= 22\.18 on the 22 line/);
+  assert.match(r.stderr, />= 23\.6 on the 23 line/);
   assert.equal(readJson(dir, GOLDEN_FILE).scopes["docs-g0002"], undefined);
 });
 

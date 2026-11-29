@@ -108,9 +108,16 @@ the result list itself. `providersQueried`, `providersCancelled` and
 a host that implements `RetrieverPort` itself must write all three. Both tools
 fail the call with `retriever envelope metadata missing <field>` when a list is
 absent, or `retriever envelope metadata malformed: <field> must be a string[] of
-provider ids` when one is present but unusable, rather than
+provider ids` when one is present but unusable — both name the caller and round
+in a trailing parenthesis (`… missing providersFailed (research_web round 2)`) —
+rather than
 reading an absent list as "no arm" — `providersFailed` is what names an outage,
-and `providersCancelled` is what sets `partial`. The credential record (`credentialSources`) is
+and `providersCancelled` is what sets `partial`. `research_web` reads the lists
+once per round: a round whose lists cannot be read is not read as "no arm" and
+does not throw the call away — its own results are merged, the call stops there,
+and both halves carry `armStateUnknown: { round, message }` beside the earlier
+rounds' results. When nothing was merged at all, the call fails closed and the
+error text names the round. The credential record (`credentialSources`) is
 deliberately written into both halves, because hosts split on
 which half reaches the model — a fact placed in only one of them is invisible to
 the other (see "Credential sources travel with every successful result — in both

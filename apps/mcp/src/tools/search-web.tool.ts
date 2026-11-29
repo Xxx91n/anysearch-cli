@@ -70,7 +70,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           // verdicts are successes with their value named in the output; the
           // engine decides which, this surface never re-judges.
           const outcome = outcomeOf(envelope);
-          const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata);
+          const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
           const providerElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
           const providerErrorClasses = envelope.metadata?.providerErrorClasses;
           const providerErrorRetryAfter = envelope.metadata?.providerErrorRetryAfterSeconds;

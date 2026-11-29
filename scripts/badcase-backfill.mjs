@@ -297,7 +297,7 @@ async function loadValidator() {
     // — the file moved, or it does not parse — is this script's dependency
     // failing, and a raw stack trace would leave the reader to guess the step.
     if (err?.code === "ERR_UNKNOWN_FILE_EXTENSION") {
-      fail("node " + process.version + " cannot load the store validator (needs >= 22.18) — refusing to write on this script's checks alone");
+      fail("node " + process.version + " cannot load the store validator (needs >= 22.18 on the 22 line, >= 23.6 on the 23 line) — refusing to write on this script's checks alone");
     }
     fail("cannot load the store validator " + VALIDATOR_URL + ": " + (err?.code ?? err?.message));
   }

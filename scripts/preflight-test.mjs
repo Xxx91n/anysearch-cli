@@ -259,10 +259,12 @@ if (selfTest) {
     // The backfill group's writing cases import a .ts validator, which node only
     // strips types for by default from 22.18 on the 22 line and 23.6 on the 23
     // line; versions without it would skip those cases and the gate would report
-    // green over the part that matters most.
-    if (nodeTooOldToStripTypes(process.versions.node)) {
+    // green over the part that matters most. PREFLIGHT_NODE_VERSION exists so the
+    // gate's own tests can drive this branch on a supported node.
+    const nodeVersion = process.env.PREFLIGHT_NODE_VERSION || process.versions.node;
+    if (nodeTooOldToStripTypes(nodeVersion)) {
       removeTestHome(testHome);
-      writeStderr("[preflight] blocked: node " + process.versions.node + " cannot import the .ts validator the backfill checks need — run node >= 22.19 (>= 23.6 on the 23 line); those cases would skip and the gate would still report green");
+      writeStderr("[preflight] blocked: node " + nodeVersion + " cannot import the .ts validator the backfill checks need — run node >= 22.18 on the 22 line (>= 23.6 on the 23 line); those cases would skip and the gate would still report green");
       process.exit(2);
     }
   }
