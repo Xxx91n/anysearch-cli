@@ -156,13 +156,13 @@ export interface DocsGoldenProvenance {
 // record of an assertion migration can only live on the golden entry itself.
 // Named "migration" (not tombstone — that word is taken by Case Tombstone ADR).
 // Design: a later migration replaces `from`/`to` and keeps appending to
-// `drift` — each names the assertion leg that ruling retired or installed,
+// `drift` — each names the assertion legs that ruling retired or installed,
 // `decidedAt` dates the latest ruling, and the rest of the entry shows what
 // stayed. The alternative, a per-ruling list, would need a schema of its own
 // and touch every migrated entry.
 export interface DocsGoldenMigration {
-  from: string;      // the assertion leg this migration retired
-  to: string;        // the leg installed in its place
+  from: string;      // the assertion legs this migration retired
+  to: string;        // the legs it installed; a removed leg reads "no <leg> (others unchanged)"
   drift: string;     // provider drift evidence observed live
   decidedAt: string; // ISO date of the ruling
 }

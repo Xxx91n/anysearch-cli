@@ -212,7 +212,7 @@
           }
         ],
         "mustNotHitPaths": [
-          "/blog/tags/"
+          "/blog/tags"
         ],
         "minResults": 1
       },
@@ -234,8 +234,8 @@
       "failure_class": "external-doc-locale-version-wrap",
       "migration": {
         "from": "mustNotHitPaths:[/blog/]",
-        "to": "mustNotHitPaths:[/blog/tags/]",
-        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path. 2026-11-26 full run: red, and the expectation was the stale part — the official pnpm 11.0 release post answers this question in its body (allowBuilds replaces the old setting), so banning /blog/ excluded a correct answer. status check 2026-11-29: /blog/tags and /blog/tags/<tag> answer 200 while the singular /blog/tag/<tag> answers 404 — the tag family is real, and those pages are navigation and never answer the question.",
+        "to": "mustNotHitPaths:[/blog/tags] (no trailing slash — the index page's pathname is /blog/tags, so the prefix has to cover it too)",
+        "drift": "probe-0 live 2026-09-16: pnpm.io returned /settings plus /zh/ /it/ /10.x/ /11.x/ wrapped variants — locale/version wrappers dominate the byte-level path. 2026-11-26 full run: red, and the expectation was the stale part — the official pnpm 11.0 release post answers this question in its body (allowBuilds replaces the old setting), so banning /blog/ excluded a correct answer. status check 2026-11-29: /blog/tags and /blog/tags/<tag> answer 200 while the singular /blog/tag/<tag> answers 404 — the tag family is real, and both the index and the per-tag pages are navigation and never answer the question.",
         "decidedAt": "2026-11-29"
       }
     },
