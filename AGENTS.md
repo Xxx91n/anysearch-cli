@@ -52,6 +52,7 @@ Branch protection on `main` blocks merging only while a review conversation is u
 
 ## Docs
 - When a doc points at another place, write the file plus the section heading or the symbol name (`classifyProviderError`, `## Directory conventions`), never a line number: the line moves as the file grows and nothing turns red when it does (#420).
+- Evaluation evidence lives in `docs/eval/`, one file per batch of evidence, named `<topic>-<YYYY-MM-DD>.md`, and is not edited after it lands. A Markdown card carries a one-line header (which ticket, which entry families, where the raw text came from) and five blocks: `## Trigger`, `## Method` (date, endpoint, the exact request body, no keys), `## Raw …` (verbatim), `## Evidence table`, `## Scope`. A raw JSON snapshot keeps its own name and sits beside its card. Never `.scratch/`: the corpus validator rejects any `provenance.ref` that lands there, because a clean checkout cannot resolve it.
 
 ## Gotchas (not visible in the code)
 - better-sqlite3@13 loads a prebuilt `.node` file. `allowBuilds: false` in pnpm-workspace.yaml is on purpose. Turning it on would need MSBuild + ClangCL. Leave it.
