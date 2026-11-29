@@ -67,6 +67,45 @@ const evidenceMode = process.env.ANS_EVAL_EVIDENCE === "1";
 const runRef = process.env.ANS_EVAL_RUN_URL ?? "local:" + new Date().toISOString();
 const evidenceLog = process.env.ANS_EVAL_EVIDENCE_LOG ?? join(root, ".scratch", "eval-evidence.log");
 
+// Machine-readable summary for the weekly workflow's step summary + artifact.
+// Optional on purpose: a local run prints its lines and writes nothing.
+// `requestTimeoutMs` is the budget the engine reported on its own --json
+// response (never recomputed from the environment) — that is how the report
+// stamps a round instead of guessing which clock it ran on.
+const summaryOut = process.env.ANS_EVAL_SUMMARY_OUT ?? "";
+let reportedTimeoutMs: number | null = null;
+let skippedReason: string | null = null;
+const entryRecords: Array<{ id: string; outcome: string; reason?: string; assertions?: { passed: number; failed: number } }> = [];
+function writeSummary(): void {
+  if (!summaryOut) return;
+  const doc = {
+    schema: "anysearch/eval-live-summary@1",
+    generatedAt: new Date().toISOString(),
+    runRef,
+    commit: process.env.GITHUB_SHA ?? null,
+    requestTimeoutMs: reportedTimeoutMs,
+    skipped: skippedReason,
+    counts: {
+      total: entryRecords.length,
+      pass: entryPass,
+      fail: entryFail,
+      unmeasured,
+      quarantined: quarantinedSkipped,
+    },
+    controlDegraded,
+    assertions: { passed, failed },
+    entries: entryRecords,
+  };
+  try {
+    mkdirSync(dirname(summaryOut), { recursive: true });
+    writeFileSync(summaryOut, JSON.stringify(doc, null, 2) + "\n", "utf8");
+  } catch (err) {
+    // A summary that cannot be written must not turn a measured run into a
+    // crash: the step summary will say the artifact is missing.
+    console.error("summary write failed (" + summaryOut + "): " + String(err));
+  }
+}
+
 function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domain: string; subDomain?: string; params?: Record<string, unknown> }): any {
   const args = [dist, "search", question, "--json"];
   // Vertical entries ride the real --vertical-* flags, so the live leg exercises
@@ -87,7 +126,13 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
       __timeoutMs: CLI_TIMEOUT_MS,
     };
   }
-  try { return JSON.parse(r.stdout); } catch {
+  try {
+    const parsed = JSON.parse(r.stdout);
+    // The engine's own answer, so the report stamps the budget it actually
+    // used instead of re-deriving one from the environment.
+    if (typeof parsed?.requestTimeoutMs === "number") reportedTimeoutMs = parsed.requestTimeoutMs;
+    return parsed;
+  } catch {
     // stderr 会进 CI 日志：先按仓库的规矩脱敏，再留最后一段够读的上下文。
     const detail = redactSecrets(String(r.stderr ?? ""), { keepPaths: false }).replace(/\s+/g, " ").trim().slice(-300);
     return { __error: "unparseable stdout exit=" + r.status + " stderr=" + detail, __raw: (r.stdout ?? "").slice(-300), __code: r.status };
@@ -161,10 +206,12 @@ function lastEvidenceVerdicts(file: string): Map<string, EvidenceRecord> {
 
 function main() {
   if (!existsSync(dist)) {
+    skippedReason = "apps/cli/dist/index.js missing (the CLI was not built)";
     console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)");
     return;
   }
   if (!keyed) {
+    skippedReason = "no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)";
     console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)");
     return;
   }
@@ -204,7 +251,12 @@ function main() {
 
   for (const e of entries) {
     const isQuar = quarantined.has(e.id);
-    if (isQuar && !evidenceMode) { quarantinedSkipped++; console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)"); continue; }
+    if (isQuar && !evidenceMode) {
+      quarantinedSkipped++;
+      entryRecords.push({ id: e.id, outcome: "quarantined" });
+      console.log("QUARANTINED " + e.id + " (eval-quarantine.json active; TTL clock running)");
+      continue;
+    }
     if (isQuar) console.log("EVIDENCE-RUN " + e.id + " (quarantined — executing for evidence)");
     if (e.watch === true) console.log("WATCH " + e.id + " (post-promote watch — a CI flip re-enters quarantine via the ratchet)");
     const p0 = passed, f0 = failed;
@@ -225,6 +277,7 @@ function main() {
     const why = unmeasuredReason(j, e.expected.verdict === "abstain");
     if (why !== null) {
       unmeasured++;
+      entryRecords.push({ id: e.id, outcome: "unmeasured", reason: why });
       console.log("UNMEASURED " + e.id + " (" + why + ")");
       continue;
     }
@@ -298,6 +351,7 @@ function main() {
     // One line per entry, always saying which bucket it landed in. A control
     // arm that failed is still a measured FAIL; it just walks the degraded list
     // instead of the red gate (failed was already rolled back above).
+    entryRecords.push({ id: e.id, outcome: eFail > 0 ? "fail" : "pass", assertions: { passed: ePass, failed: eFail } });
     if (eFail > 0) {
       entryFail++;
       console.log("FAIL " + e.id + " (" + eFail + " assertion" + (eFail === 1 ? "" : "s") + " failed" + (isControl ? ", control arm -> degraded list" : "") + ")");
@@ -319,6 +373,7 @@ function main() {
   );
   if (roundEmpty(counts)) {
     console.log("INCONCLUSIVE: nothing was measured this round (every live entry was quarantined or skipped) — not a pass.");
+    writeSummary();
     process.exit(1);
   }
   if (roundInconclusive(counts)) {
@@ -327,6 +382,7 @@ function main() {
         "this round says nothing about the corpus and does not count as a pass. " +
         "Run providers/anysearch/probe-anysearch-provider.ts to tell an outage from a code break.",
     );
+    writeSummary();
     process.exit(1);
   }
   if (failed > 0) {
@@ -334,7 +390,16 @@ function main() {
       console.log("EVIDENCE-ONLY-FAILURES: every red assertion belongs to a quarantined entry — exit overridden to 0");
       return;
     }
+    writeSummary();
     process.exit(1);
   }
 }
-main();
+
+// A run that throws still leaves the half it measured; a partial summary beats
+// a missing artifact. The explicit calls above cover process.exit, which skips
+// this block.
+try {
+  main();
+} finally {
+  writeSummary();
+}
