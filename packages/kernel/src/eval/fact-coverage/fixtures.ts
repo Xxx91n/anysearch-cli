@@ -12,10 +12,10 @@
 // are consistent inside a page and with each other, and the fixture test pins
 // that every fact's quote really appears in the page it names.
 //
-// Adding an item: three materials or more (CLUSTER_MIN in the store is 3, or the
-// cluster never reaches the summarizer), exactly ten facts, every material
-// carrying at least one fact, and at least one fact whose quote sits past the
-// snippet window — otherwise the item cannot tell the two feed methods apart.
+// Adding an item: run the fixture test afterwards. It pins the shape the
+// evaluation needs — at least three materials per item (the store's cluster gate
+// never summarises a smaller cluster), exactly ten facts, every material carrying
+// at least one fact, and at least one fact quoted past the snippet window.
 
 /** Code points the snippet-only arm gets from the head of each page. */
 export const FACT_COVERAGE_SNIPPET_CHARS = 500;
@@ -50,7 +50,10 @@ function page(lines: readonly string[]): string {
   return lines.join("\n") + "\n";
 }
 
-/** The head of a page, by code point, as a search provider would summarise it. */
+/**
+ * The head of a page, cut by code point. Providers slice UTF-16 code units instead,
+ * so on a page with astral characters this is the more conservative of the two.
+ */
 export function snippetOf(content: string, chars: number = FACT_COVERAGE_SNIPPET_CHARS): string {
   let out = "";
   let n = 0;
@@ -206,13 +209,13 @@ const SQLITE_WAL: FactCoverageItem = {
       sourceUrl: "https://www.sqlite.org/wal.html",
     },
     {
-      text: "WAL 不能放在网络文件系统上，所有进程必须在同一台机器。",
+      text: "WAL 不能放在网络文件系统上。",
       quote: "WAL does not work over a network filesystem, because it depends on shared memory that is coherent between all processes.",
       sourceUrl: "https://www.sqlite.org/wal.html",
     },
     {
       text: "读事务中途想写会报 SQLITE_BUSY_SNAPSHOT，得结束旧事务重开。",
-      quote: "A read transaction that later tries to write can fail with SQLITE_BUSY_SNAPSHOT.",
+      quote: "A read transaction that later tries to write can fail with SQLITE_BUSY_SNAPSHOT. The snapshot it read is no longer the latest, and SQLite refuses to let it write rather than silently rebase it. The fix is to end the read transaction and start a new one.",
       sourceUrl: "https://support.example.com/sqlite/database-is-locked-wal",
     },
     {
@@ -347,8 +350,8 @@ const MULTIPART_UPLOAD: FactCoverageItem = {
       sourceUrl: "https://docs.example.com/oss/multipart-upload",
     },
     {
-      text: "单个对象最大 5 TiB。",
-      quote: "单个分片最大 5 GiB，一次分片上传最多 10000 个分片，因此单个对象最大 5 TiB。",
+      text: "分片之间没有顺序要求，可以并发上传。",
+      quote: "分片之间没有顺序要求，可以并发上传。",
       sourceUrl: "https://docs.example.com/oss/multipart-upload",
     },
     {
@@ -357,7 +360,7 @@ const MULTIPART_UPLOAD: FactCoverageItem = {
       sourceUrl: "https://docs.example.com/oss/multipart-upload",
     },
     {
-      text: "没完成的上传会一直占存储、照样计费，要 AbortMultipartUpload 手动清。",
+      text: "没完成的上传会一直占存储、照样计费。",
       quote: "没有调用 CompleteMultipartUpload 的上传会一直留在存储里，已上传的分片照样占用空间，也照样计费。",
       sourceUrl: "https://docs.example.com/oss/incomplete-multipart-cleanup",
     },
@@ -524,7 +527,7 @@ const ACTIONS_BILLING: FactCoverageItem = {
     },
     {
       text: "免费计划并发 20 个 job，并发上限按账号算不按仓库算。",
-      quote: "GitHub Free allows 20 concurrent jobs, GitHub Pro allows 40, and GitHub Team allows 60.",
+      quote: "GitHub Free allows 20 concurrent jobs, GitHub Pro allows 40, and GitHub Team allows 60. Concurrency limits apply per account, not per repository, so one busy repository can starve the others.",
       sourceUrl: "https://docs.example.com/actions/usage-limits",
     },
     {

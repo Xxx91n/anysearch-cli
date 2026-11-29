@@ -25,6 +25,7 @@ import {
 } from "@anysearch-cli/store";
 import {
   createConsolidationSeams,
+  type ConsolidationCostBasis,
   type ConsolidationUsage,
 } from "../../consolidation";
 import { createLlmSession, type LlmEndpointKind } from "../../llm-init";
@@ -33,7 +34,6 @@ import {
   FACT_COVERAGE_SNIPPET_CHARS,
   factInsideSnippetWindow,
   snippetOf,
-  type FactCoverageFact,
   type FactCoverageItem,
 } from "./fixtures";
 
@@ -116,6 +116,15 @@ export interface FactCoverageItemResult {
   total: number;
 }
 
+/**
+ * The store's usage counters with the dollar figure made honest: a run that could
+ * not price itself carries `null`, not the store's untouched 0.
+ */
+export type FactCoverageUsage = Omit<ConsolidationUsage, "costUsd"> & { costUsd: number | null };
+
+/** Every basis `costOf` can return: the store's own, plus the two the operator rates add. */
+type CostBasis = ConsolidationCostBasis | "operator-rate" | "operator-rate-partial";
+
 export interface FactCoverageArmResult {
   arm: FactCoverageArm;
   items: FactCoverageItemResult[];
@@ -139,8 +148,9 @@ export interface FactCoverageArmResult {
   judgeErrors: number;
   /** Prompt-side tokens the provider reported, cached reads and writes included. */
   promptTokens: number;
-  usage: ConsolidationUsage;
-  cost: { usd: number | null; basis: string };
+  /** The store's usage block; `costUsd` is null whenever no price is known, never a fake 0. */
+  usage: FactCoverageUsage;
+  cost: { usd: number | null; basis: CostBasis };
   /** The store's own counters, so a zero coverage can be explained, not guessed. */
   run: {
     clustersScanned: number;
@@ -165,7 +175,8 @@ export interface FactCoverageReport {
   judgeModel: string;
   judgeRubricHash: string;
   snippetChars: number;
-  items: number;
+  /** How many items ran. The arms carry their own `items` array, so the count needs its own name. */
+  itemCount: number;
   factsTotal: number;
   arms: { snippet: FactCoverageArmResult; content: FactCoverageArmResult };
   /** Whole-page minus snippet-only, the answer the ticket asks for. */
@@ -178,8 +189,8 @@ export interface FactCoverageReport {
     usd: number | null;
     /** Extra input tokens spent per extra fact remembered; null when nothing improved. */
     tokensPerExtraFact: number | null;
-    /** Whole-run token delta (prompt + output) per extra fact. */
-    totalTokens: number;
+    /** Whole-run token delta (prompt + output) across the two arms. */
+    tokenDelta: number;
     totalTokensPerExtraFact: number | null;
     usdPerExtraFact: number | null;
   };
@@ -198,13 +209,24 @@ function ratio(part: number, whole: number): number {
   return whole === 0 ? 0 : part / whole;
 }
 
+/** Everything the provider counted on the prompt side, cache included. */
+function promptTokensOf(usage: ConsolidationUsage): number {
+  return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+}
+
 /** Tokens plus a dollar figure that never pretends to know a price it was not given. */
 function costOf(
   usage: ConsolidationUsage,
   usdIn: number | undefined,
   usdOut: number | undefined,
-): { usd: number | null; basis: string } {
-  if (usage.costBasis === "provider-reported" || usage.costBasis === "mixed") {
+): { usd: number | null; basis: CostBasis } {
+  // Any price already attached to the run wins over an estimate: the provider's own
+  // bill, a mix of both, or the model's catalogue rate the store priced itself.
+  if (
+    usage.costBasis === "provider-reported" ||
+    usage.costBasis === "mixed" ||
+    usage.costBasis === "price-estimate"
+  ) {
     return { usd: usage.costUsd, basis: usage.costBasis };
   }
   if (usdIn !== undefined || usdOut !== undefined) {
@@ -212,8 +234,7 @@ function costOf(
     // tokens the provider counted. Cache reads are usually billed below fresh
     // input, so one --usd-in for all of them is an upper bound, never a made-up
     // saving. A missing rate is not a zero: the figure is then partial and says so.
-    const promptTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
-    const usd = (promptTokens * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
+    const usd = (promptTokensOf(usage) * (usdIn ?? 0) + usage.outputTokens * (usdOut ?? 0)) / 1_000_000;
     const partial = usdIn === undefined || usdOut === undefined;
     return { usd, basis: partial ? "operator-rate-partial" : "operator-rate" };
   }
@@ -308,6 +329,12 @@ function knowledgeForItem(store: SqliteSessionStore, materialIds: Set<number>): 
   return { knowledge: kept.join("\n\n"), rows: kept.length };
 }
 
+/** What the judge actually read: the stored row, the summary the gate refused, or nothing. */
+function judgedFromOf(stored: boolean, refused: string): FactCoverageItemResult["judgedFrom"] {
+  if (stored) return "knowledge";
+  return refused.length > 0 ? "summary" : "none";
+}
+
 function summarizeRun(report: ConsolidateReport): FactCoverageArmResult["run"] {
   return {
     clustersScanned: report.clustersScanned,
@@ -371,6 +398,7 @@ async function runArm(
       }
       return result;
     };
+    const cost = costOf(seams.usage, opts.usdPerMTokIn, opts.usdPerMTokOut);
     const run = await seeded.store.consolidateMemory(
       {},
       {
@@ -436,7 +464,7 @@ async function runArm(
         knowledge: judged,
         knowledgeRows: rows,
         stored,
-        judgedFrom: stored ? "knowledge" : refused.length > 0 ? "summary" : "none",
+        judgedFrom: judgedFromOf(stored, refused),
         facts,
         covered,
         total: facts.length,
@@ -461,9 +489,9 @@ async function runArm(
       itemsStored: itemResults.filter((i) => i.stored).length,
       storedCoverage: ratio(storedFactsCovered, factsTotal),
       judgeErrors,
-      promptTokens: seams.usage.inputTokens + seams.usage.cacheReadTokens + seams.usage.cacheWriteTokens,
-      usage: seams.usage,
-      cost: costOf(seams.usage, opts.usdPerMTokIn, opts.usdPerMTokOut),
+      promptTokens: promptTokensOf(seams.usage),
+      usage: { ...seams.usage, costUsd: cost.usd },
+      cost,
       run: summarizeRun(run),
     };
   } finally {
@@ -485,10 +513,15 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
   const snippet = await runArm("snippet", opts, items, snippetChars);
   const content = await runArm("content", opts, items, snippetChars);
 
-  const usdKnown = snippet.cost.usd !== null && content.cost.usd !== null;
+  const snippetUsd = snippet.cost.usd;
+  const contentUsd = content.cost.usd;
+  // A delta only means something when both arms were priced the same way.
+  const usdComparable = snippet.cost.basis === content.cost.basis && snippetUsd !== null && contentUsd !== null;
   const extraFacts = content.factsCovered - snippet.factsCovered;
   const extraTokens = content.promptTokens - snippet.promptTokens;
-  const extraUsd = usdKnown ? (content.cost.usd as number) - (snippet.cost.usd as number) : null;
+  const outDelta = content.usage.outputTokens - snippet.usage.outputTokens;
+  const tokenDelta = extraTokens + outDelta;
+  const extraUsd = usdComparable ? contentUsd - snippetUsd : null;
 
   return {
     schema: FACT_COVERAGE_SCHEMA,
@@ -497,7 +530,7 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
     judgeModel: opts.judgeModel ?? opts.llm.model,
     judgeRubricHash: factJudgeRubricHash(),
     snippetChars,
-    items: items.length,
+    itemCount: items.length,
     factsTotal: snippet.factsTotal,
     arms: { snippet, content },
     delta: {
@@ -505,13 +538,11 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
       coverage: content.coverage - snippet.coverage,
       beyondWindowCovered: content.beyondWindow.covered - snippet.beyondWindow.covered,
       promptTokens: extraTokens,
-      outputTokens: content.usage.outputTokens - snippet.usage.outputTokens,
+      outputTokens: outDelta,
       usd: extraUsd,
       tokensPerExtraFact: extraFacts > 0 ? Math.round(extraTokens / extraFacts) : null,
-      totalTokens: extraTokens + (content.usage.outputTokens - snippet.usage.outputTokens),
-      totalTokensPerExtraFact: extraFacts > 0
-        ? Math.round((extraTokens + (content.usage.outputTokens - snippet.usage.outputTokens)) / extraFacts)
-        : null,
+      tokenDelta,
+      totalTokensPerExtraFact: extraFacts > 0 ? Math.round(tokenDelta / extraFacts) : null,
       usdPerExtraFact: extraFacts > 0 && extraUsd !== null ? extraUsd / extraFacts : null,
     },
   };
@@ -521,18 +552,20 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
 export function formatFactCoverageReport(report: FactCoverageReport): string {
   const pct = (x: number): string => (x * 100).toFixed(1) + "%";
   const usd = (x: number | null): string => (x === null ? "未知" : "$" + x.toFixed(4));
-  const costNote = (basis: string): string =>
-    basis === "operator-rate" ? "（按你给的单价估）"
-      : basis === "operator-rate-partial" ? "（只给了输入或输出一边的价，另一边按 0 算，偏少）"
-        : basis === "mixed" ? "（其中一部分是估的）"
-          : "";
+  const COST_NOTES: Record<string, string> = {
+    "operator-rate": "（按你给的单价估）",
+    "operator-rate-partial": "（只给了输入或输出一边的价，另一边按 0 算，偏少）",
+    "mixed": "（其中一部分是估的）",
+    "price-estimate": "（按模型价目表估）",
+  };
+  const costNote = (basis: string): string => COST_NOTES[basis] ?? "";
   const lines: string[] = [];
   lines.push("# 事实覆盖率评测：整页 vs " + report.snippetChars + " 字片段");
   lines.push("");
   lines.push("- 生成时间：" + report.generatedAt);
   lines.push("- 摘要模型：" + report.llm.provider + "/" + report.llm.model + " @ " + report.llm.endpoint);
   lines.push("- 判官模型：" + (report.judgeModel || "(同摘要模型)") + "，判据 " + report.judgeRubricHash);
-  lines.push("- 条目 " + report.items + "，事实 " + report.factsTotal + " 条");
+  lines.push("- 条目 " + report.itemCount + "，事实 " + report.factsTotal + " 条");
   lines.push("");
   lines.push("| 喂法 | 覆盖 | 漏检 | 片段窗口内 | 窗口外 | 存进库的条目 | 输入 token（含缓存） | 输出 token | 成本 |");
   lines.push("|---|---|---|---|---|---|---|---|---|");
@@ -558,8 +591,11 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   for (let i = 0; i < report.arms.snippet.items.length; i++) {
     const s = report.arms.snippet.items[i]!;
     const c = report.arms.content.items[i]!;
-    const mark = (r: FactCoverageItemResult): string =>
-      r.covered + "/" + r.total + (r.judgedFrom === "summary" ? "（保真闸拒了，按摘要判）" : r.judgedFrom === "none" ? "（没有产出）" : "");
+    const mark = (r: FactCoverageItemResult): string => {
+      if (r.judgedFrom === "summary") return r.covered + "/" + r.total + "（保真闸拒了，按摘要判）";
+      if (r.judgedFrom === "none") return r.covered + "/" + r.total + "（没有产出）";
+      return r.covered + "/" + r.total;
+    };
     lines.push(
       "| " + s.id + " | " + mark(s) + " | " + mark(c) +
       " | " + s.knowledge.length + " / " + c.knowledge.length + " |",
@@ -590,9 +626,9 @@ export function formatFactCoverageReport(report: FactCoverageReport): string {
   lines.push("");
   const d = report.delta;
   lines.push(
-    "整页比「" + armLabel("snippet", report.snippetChars) + "」多覆盖 " + d.factsCovered + " 条事实（覆盖率 " + pct(d.coverage) + "），" +
+    "整页比「" + armLabel("snippet", report.snippetChars) + "」多覆盖 " + d.factsCovered + " 条事实（覆盖率多 " + (d.coverage * 100).toFixed(1) + " 个百分点），" +
     "片段窗口外多覆盖 " + d.beyondWindowCovered + " 条；" +
-    "多花的 token 是 " + d.promptTokens + " 输入 + " + (d.totalTokens - d.promptTokens) + " 输出" +
+    "多花的 token 是 " + d.promptTokens + " 输入 + " + d.outputTokens + " 输出" +
     (d.totalTokensPerExtraFact === null
       ? ""
       : "，平均多记一条事实多花 " + d.totalTokensPerExtraFact + " 总 token（其中输入 " + d.tokensPerExtraFact + "）") +

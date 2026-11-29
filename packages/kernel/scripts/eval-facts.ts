@@ -46,23 +46,26 @@ interface Args {
 /** A NaN window would make the snippet arm read whole pages and erase the comparison. */
 function positiveInt(flag: string, raw: string): number {
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1) throw new Error(flag + " must be a positive integer, got " + JSON.stringify(raw));
+  if (!Number.isInteger(n) || n < 1) throw new Error(flag + " 只收正整数，收到 " + JSON.stringify(raw));
   return n;
 }
 
 function nonNegative(flag: string, raw: string): number {
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 0) throw new Error(flag + " must be a non-negative number, got " + JSON.stringify(raw));
+  if (!Number.isFinite(n) || n < 0) throw new Error(flag + " 只收非负数，收到 " + JSON.stringify(raw));
   return n;
 }
 
-function parseArgs(argv: readonly string[]): Args {
+/** `--help` stops argument parsing without exiting, so stdout still drains. */
+const HELP = "help" as const;
+
+function parseArgs(argv: readonly string[]): Args | typeof HELP {
   const args: Args = { snippetChars: FACT_COVERAGE_SNIPPET_CHARS, keepDb: false };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
     const value = (): string => {
       const v = argv[++i];
-      if (v === undefined) throw new Error(flag + " needs a value");
+      if (v === undefined) throw new Error(flag + " 后面要跟一个值");
       return v;
     };
     switch (flag) {
@@ -76,11 +79,9 @@ function parseArgs(argv: readonly string[]): Args {
       case "--keep-db": args.keepDb = true; break;
       case "--help":
       case "-h":
-        process.stdout.write(help());
-        process.exit(0);
-        break;
+        return HELP;
       default:
-        throw new Error("unknown flag: " + flag);
+        throw new Error("不认识的参数：" + flag);
     }
   }
   return args;
@@ -166,7 +167,12 @@ function writeOut(path: string, text: string): void {
 async function main(): Promise<number> {
   let args: Args;
   try {
-    args = parseArgs(process.argv.slice(2));
+    const parsed = parseArgs(process.argv.slice(2));
+    if (parsed === HELP) {
+      process.stdout.write(help());
+      return 0;
+    }
+    args = parsed;
   } catch (e) {
     process.stderr.write("fact-coverage: " + (e instanceof Error ? e.message : String(e)) + "\n");
     return 2;
@@ -177,7 +183,7 @@ async function main(): Promise<number> {
   const baseUrl = process.env.ANS_LLM_BASE_URL?.trim() ?? "";
   const api = (process.env.ANS_LLM_API?.trim() ?? "") as LlmEndpointKind | "";
   const apiKey = process.env.ANS_LLM_API_KEY?.trim();
-  const judgeModel = args.judgeModel ?? process.env.JUDGE_MODEL?.trim() ?? model;
+  const judgeModel = args.judgeModel ?? (process.env.JUDGE_MODEL?.trim() || model);
 
   if (!provider || !model || !baseUrl) {
     process.stderr.write(
@@ -189,9 +195,9 @@ async function main(): Promise<number> {
     process.stderr.write("fact-coverage: ANS_LLM_BASE_URL 设了就必须给 ANS_LLM_API = chat | messages | responses\n");
     return 2;
   }
-  // Design: the judge is a plain OpenAI-compatible chat call, so the endpoint
-  // must speak that protocol — 整理 itself would work over messages/responses,
-  // but every fact would then be judged by a 404 and read as "not covered".
+  // Design: the judge is a plain OpenAI-compatible chat call, so the endpoint must
+  // speak that protocol. 整理 would still work over messages/responses, but every
+  // fact would then be judged by a 404 and read as "not covered".
   if (api !== "chat") {
     process.stderr.write(
       "fact-coverage: 判官走 OpenAI 兼容的 /chat/completions，端点必须是 ANS_LLM_API=chat；messages/responses 现在不支持\n",
@@ -220,43 +226,43 @@ async function main(): Promise<number> {
     onProgress: (line) => process.stderr.write(line + "\n"),
   });
 
-  const markdown = formatFactCoverageReport(report);
-  process.stdout.write(markdown);
-  if (args.json) writeOut(args.json, JSON.stringify(report, null, 2) + "\n");
-  if (args.md) writeOut(args.md, markdown);
-
+  // Decide whether the run answers the question BEFORE writing anything: a run that
+  // does not must not leave a report on disk that looks like evidence.
   for (const arm of [report.arms.snippet, report.arms.content]) {
+    const label = armLabel(arm.arm, report.snippetChars);
     if (arm.judgeErrors > 0) {
-      process.stderr.write(
-        "fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 有 " + arm.judgeErrors + " 次判官调用失败，这次跑不出结论\n",
-      );
+      process.stderr.write("fact-coverage: " + label + " 有 " + arm.judgeErrors + " 次判官调用失败，这次跑不出结论" + "\n");
       return 1;
     }
     if (arm.run.llmUnavailable > 0) {
-      process.stderr.write("fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论\n");
+      process.stderr.write("fact-coverage: " + label + " 有 " + arm.run.llmUnavailable + " 个簇没调成模型，这次跑不出结论" + "\n");
       return 1;
     }
     if (arm.run.clustersTriggered < items.length) {
       process.stderr.write(
-        "fact-coverage: " + armLabel(arm.arm, report.snippetChars) + " 只触发了 " + arm.run.clustersTriggered + "/" + items.length +
+        "fact-coverage: " + label + " 只触发了 " + arm.run.clustersTriggered + "/" + items.length +
         " 个簇，材料没聚到一起，这次跑不出结论\n",
       );
       return 1;
     }
   }
+
+  const markdown = formatFactCoverageReport(report);
+  process.stdout.write(markdown);
+  if (args.json) writeOut(args.json, JSON.stringify(report, null, 2) + "\n");
+  if (args.md) writeOut(args.md, markdown);
   return 0;
 }
 
-// Exit through exitCode so a piped stdout is not cut mid-report; the timer only
-// matters when a provider SDK leaves a handle open after the run is over.
+// Exit through exitCode so a piped stdout is never cut mid-report: the process
+// ends on its own once every handle is closed, and `process.exit()` here would
+// truncate the report whenever the reader is slower than the write.
 main().then(
   (code) => {
     process.exitCode = code;
-    setTimeout(() => process.exit(code), 250).unref();
   },
   (e) => {
     process.stderr.write("fact-coverage: " + (e instanceof Error ? e.stack ?? e.message : String(e)) + "\n");
     process.exitCode = 1;
-    setTimeout(() => process.exit(1), 250).unref();
   },
 );
