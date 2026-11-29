@@ -1,0 +1,124 @@
+# Weekly live corpus run — the network-backed entries on real providers, once a
+# week, never a required check.
+#
+# Why its own workflow: `test-online` is pinned by the release smoke gate (no
+# disable, no continue-on-error), has no build step, and both online executors
+# SKIP with exit 0 when `apps/cli/dist` is missing. This one builds the CLI first.
+#
+# Why job-level continue-on-error: a red round is a measurement, not a release
+# blocker. Over half UNMEASURED prints INCONCLUSIVE and exits 1 — a hole in the
+# measurement, never a pass.
+#
+# Why no ANS_EVAL_REQUEST_TIMEOUT_MS: this lane runs the user clock; the
+# extended-budget calibration is a separate run (docs/eval/request-timeout-budget.md),
+# and the coverage columns come from eval-golden.json's labels alone.
+#
+# Credentials: without a key EXA runs its keyless free-quota arm, so this lane's
+# provider mix can differ from test-online's even though both wire the same
+# variables. Which secrets the repo actually has: `gh secret list`.
+
+name: eval-live-weekly
+
+on:
+  schedule:
+    # Monday 04:00 UTC — after conformance-heartbeat (02:00) and tld-snapshot
+    # (03:00), so the three weekly jobs do not compete for the same runner.
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval-live-weekly
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: live corpus (non-blocking)
+    runs-on: ubuntu-latest
+    # A round is a build, the serial live entries, then the vertical matrix. A
+    # job killed at the cap runs no later step — no summary, no artifact — so
+    # the cap is a backstop, not a schedule. The first manual run sets the real
+    # per-step cost.
+    timeout-minutes: 60
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        with:
+          node-version: 24
+          detect-changes: false
+          dep-age-override: true
+
+      # The executors SKIP without a built CLI (exit 0, which is exactly how a
+      # live run used to look green without running anything). Build the shipped
+      # artifact with the same turbo invocation CI uses.
+      - name: build the CLI
+        run: pnpm turbo run build
+
+      # The real `ans search --json` path, serial. A failure here must not stop
+      # the other executor or the summary: every later step is `if: always()`.
+      - name: live corpus (user clock)
+        env:
+          ANYSEARCH_API_KEY: ${{ secrets.ANYSEARCH_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          ANS_EVAL_SUMMARY_OUT: ${{ runner.temp }}/eval-live-summary.json
+        run: pnpm -C packages/store exec node --import tsx test/online/eval-looks-live.online.ts
+
+      # A measurement matrix (vertical-on vs vertical-off), not a pass/fail gate.
+      - name: vertical delta (measurement matrix, user clock)
+        if: always()
+        env:
+          ANYSEARCH_API_KEY: ${{ secrets.ANYSEARCH_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
+          ANS_VERTICAL_DELTA_OUT: ${{ runner.temp }}/vertical-delta.json
+        run: pnpm -C packages/store exec node --import tsx test/online/eval-looks-vertical.online.ts
+
+      # Coverage comes from the corpus labels; run counts come from the two
+      # artifacts. A missing artifact prints as 没有产物 with the reader's reason.
+      - name: step summary
+        if: always()
+        env:
+          ANS_EVAL_SUMMARY_OUT: ${{ runner.temp }}/eval-live-summary.json
+          ANS_VERTICAL_DELTA_OUT: ${{ runner.temp }}/vertical-delta.json
+        run: |
+          set -o pipefail
+          pnpm -C packages/store eval:live-report | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/eval-live-report.md"
+
+      # Red unless the live lane actually ran: the summary is missing, or it
+      # exists with `skipped` set (the "no dist" and "no provider key" paths
+      # write one too). continue-on-error colors this job, not the run.
+      - name: flag a round that did not run
+        if: always()
+        run: |
+          summary="$RUNNER_TEMP/eval-live-summary.json"
+          if [ ! -f "$summary" ]; then
+            echo "::error::no live summary was written — this round measured nothing"
+            exit 1
+          fi
+          node -e '
+            const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (typeof doc.skipped === "string") {
+              console.log("::error::the live lane did not run: " + doc.skipped);
+              process.exit(1);
+            }
+          ' "$summary"
+          [ -f "$RUNNER_TEMP/vertical-delta.json" ] || echo "::warning::no vertical delta — the matrix did not finish"
+
+      - name: upload results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          # run_attempt: re-running the job would otherwise collide on the name,
+          # and upload-artifact v4+ refuses a second artifact with the same one.
+          name: eval-live-weekly-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/eval-live-summary.json
+            ${{ runner.temp }}/vertical-delta.json
+            ${{ runner.temp }}/eval-live-report.md
+          if-no-files-found: warn
+          retention-days: 90

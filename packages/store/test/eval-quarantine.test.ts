@@ -11,6 +11,7 @@ import {
   longtermEntry,
   plusDays,
   promoteEntry,
+  QUARANTINE_FILE_REL,
   QUARANTINE_MAX_RENEWALS,
   QUARANTINE_SCHEMA,
   QUARANTINE_TTL_DAYS,
@@ -43,7 +44,7 @@ function entry(id: string, at: string): QuarantineEntry {
 }
 
 // --- 1. the committed ledger exists next to the baseline -------------------
-const ledgerPath = path.join(root, "packages", "store", "eval-quarantine.json");
+const ledgerPath = path.join(root, QUARANTINE_FILE_REL);
 assert(fs.existsSync(ledgerPath), "eval-quarantine.json is committed next to the baseline");
 assert(readQuarantine(ledgerPath).schema === QUARANTINE_SCHEMA, "committed ledger carries the @1 schema");
 assert(emptyQuarantine().entries.length === 0, "emptyQuarantine has no entries");

@@ -270,7 +270,7 @@ if (into) {
   // load it.
   const { docsGoldenCoverage } = await loadValidator();
   if (typeof docsGoldenCoverage !== "function") fail("the store validator does not export docsGoldenCoverage");
-  const reports = new Map(docsGoldenCoverage(golden.entries).dimensions.map((d) => [d.dimension, d]));
+  const reports = new Map(docsGoldenCoverage(golden.entries, golden.scopes).dimensions.map((d) => [d.dimension, d]));
   for (const tag of tags) {
     const dim = tag.slice(0, tag.indexOf(":"));
     const report = reports.get(dim);
