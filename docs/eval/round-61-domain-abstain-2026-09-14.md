@@ -4,7 +4,7 @@ This file is the evidence for ticket **#656** under spec **#643** (section E). I
 corpus entries: `docs-g0012` (the in-domain half of the abstain pair) and `docs-g0014` (cold-domain zero-result abstain). The raw text was recovered from
 `0f1148ca`, where it lived in `.scratch/grill-round-61/handoffs/next-round.md` and
 `.scratch/grill-round-61/narrow-domains/cold.toml`; neither path is in a clean checkout.
-The corpus refs still point at those old paths; ticket #665 repoints them at this file.
+The corpus refs point at this file.
 
 The ADR layer was removed in `5593fe05`. The ADR numbers and `D-xxx` decision ids below are historical names,
 not links that still resolve.

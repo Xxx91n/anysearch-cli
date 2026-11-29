@@ -13,8 +13,11 @@ import {
   applyInstallPlan,
   describeInspection,
   inspectInstall,
+  installCommand,
+  PERCENT_PREFIX_NOTE,
   PRODUCT_PACKAGE,
   resolveNpmPrefix,
+  unsafePrefixForShell,
   type ApplyResult,
   type InstallInspection,
 } from "../install-layout";
@@ -190,14 +193,12 @@ export async function runUpgradeInstall(
   // 命令都不剩——那时说"换好了"是最糟的谎：用户以为装好了，其实 `ans` 已经没了。
   const productLeft = after?.packages.some((pkg) => pkg.name === PRODUCT_PACKAGE) ?? false;
   if (!productLeft) {
-    err("[安装] 这个前缀里现在没有完整产品：旧包卸了，命令也跟着没了。先把它装上：" +
-      "npm i -g " + PRODUCT_PACKAGE + "@latest\n");
+    err("[安装] 这个前缀里现在没有完整产品：旧包卸了，命令也跟着没了" + installAdvice(result.record.prefix) + "\n");
     return 1;
   }
   const stillLegacy = after?.commands.filter((c) => c.state === "legacy") ?? [];
   if (stillLegacy.length > 0) {
-    err("[安装] 还有命令指着旧包：" + stillLegacy.map((c) => c.name).join("、") +
-      "。重装一次完整产品把名字收回来：npm i -g " + PRODUCT_PACKAGE + "@latest\n");
+    err("[安装] 还有命令指着旧包：" + stillLegacy.map((c) => c.name).join("、") + installAdvice(result.record.prefix) + "\n");
     return 1;
   }
   out("[安装] 换好了。重开终端和宿主：已经在跑的进程还执行着旧代码，重启或重连才会用上新版。\n");
@@ -206,4 +207,15 @@ export async function runUpgradeInstall(
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * 重装产品的建议，连标点一起返回，调用处直接拼在句末。
+ *
+ * `%` 前缀在 Windows 上不能给命令：cmd 加引号也照样展开 `%VAR%`，用户抄走的可能
+ * 是另一个目录。没有可卸包时 applyInstallPlan 那道检查不会走到，所以这里也判一次。
+ */
+function installAdvice(prefix: string): string {
+  if (unsafePrefixForShell(prefix)) return "。" + PERCENT_PREFIX_NOTE + "。";
+  return "。重装一次完整产品把名字收回来：" + installCommand(prefix);
 }

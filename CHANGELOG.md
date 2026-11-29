@@ -17,6 +17,51 @@
 - `packages/kernel/test/host-env.test.ts`：home 对齐、冻结、缺 home 抛错、捕获后不再跟 `process.env`。
 - 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
 
+## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描
+
+一句话说清：**模型回复里塞满没闭合的 `<quotes>` 时，`withoutQuotesBlock` 的懒量词正则会把每个开头都扫到字符串末尾再失败，最坏 O(K·N)；现在改成一次遍历配对标签，结果逐字节不变，5,000 个开头从约 90–100ms 降到 1ms 上下。**
+
+### Changed
+
+- **`packages/store/src/consolidate.ts`**：`withoutQuotesBlock` 不再用 `replace(/<quotes>[\s\S]*?<\/quotes>/gi, "\n")`，改成一次 `matchAll` 遍历配对。规则原样保留：闭合块整段删并留一个换行、块里的嵌套开头跟着删、游离的闭合标签变换行、还开着的块从开头起整段丢。`findTag` 和摘要格式没动。
+
+### Tests
+
+- `packages/store/test/consolidate-summary-shape.test.ts`：加 `"<quotes>".repeat(5000)` 的形状用例（结果和旧实现一致），另加 20,000 个开头的耗时护栏——旧实现约 1.4 秒，新实现几毫秒，阈值 100ms，避免在快机器上 5,000 那一档恰巧溜过去。
+
+## Unreleased — #662: 账本每行记着跑在哪次构建上，写前先对号，写完再读回来核对
+
+一句话说清：**以前发版 peek 写完一行就算完，几个月后谁也说不清这行是哪个提交、哪次 CI 跑出来的；现在每行带上 `commit` / `runUrl` / `kMax`（本地跑没有这些值就整块不写），`exitCode` 和 `verdict` 必须对得上、`integrity` 必须有值才准写，look 编号接着同一个 key 的最大号往下数，写完还要把文件读回来一个字段一个字段核对——对不上就报错，文件原样留着给人看。发布门的判定条件一个字没改，新字段只进日志。**
+
+### Changed
+
+- **每行补三个来路字段**（`packages/store/src/eval/looks-ledger.ts`、`cli.ts`）：`commit` 是这次 peek 跑的提交（`GITHUB_SHA`，不是后来机器人交账本的那个提交），`runUrl` 是 `GITHUB_SERVER_URL/GITHUB_REPOSITORY/actions/runs/GITHUB_RUN_ID`，`kMax` 是当时生效的 `gainConclusion.kMax`，没有就 `OF_K_MAX`。本地跑拿不到 GitHub 的值，字段整个省略，不写空串。三个环境变量只在 `cli.ts` 的 `githubRunRef` 里读，账本模块不认识 GitHub。
+- **写前先对号**（`lookRowError`）：`exitCode` 0 只配 `pass` / `warn`，1 和 2 只配 `fail`，12 只配 `fail` / `fingerprint_mismatch`，别的约定一律拒；`integrity` 必须是 `pass` 或 `failed`。对不上就不写、这次跑退 2，不落一行模棱两可的记录。
+- **look 编号按最大值加一**（`nextLook`）：同一个 key 里找最大的 `look` 再 +1，没有行就是 1。以前看的是最新一行，压缩之后号会倒回去跟历史撞上；现在按最大值走。压缩时把被丢掉每一行的 key 和它的最大 `look` 记到 `compaction.keyMaxLook`，所以一个 key 的行整个被挤出 50 行上限，下次也从它的历史最大号接着数，不会从 1 重来。这张表每个 key 一条，只有 fingerprint 变了才会多一条，不跟着 50 行上限裁。读的时候跟行一样验类型：不是普通对象、或某个值不是有限数字，直接抛错——不验的话 `Math.max` 会得到 NaN、悄悄退回行数，那个 key 的行早被裁掉时又从 1 重来，正好把要堵的洞放回去。`isLookStale` 用同一个底数，两处不会互相卡死。
+- **写完读回核对**（`verifyAppendedLook`）：写完把文件读回来，按 key + `look` 找到刚追加那行，跟它逐字段比；少字段、多字段、值变了都算不一致，抛错并把文件留在原地，这次跑退 2。按 `look` 定位是为了中间有人插了行也不会把别人的行当成自己的。
+- **`--pre-tag` 两条路都打整行 JSON**（`scripts/release-gate.mjs`）：成功和失败都把整行打成一行 JSON，并写清是 `eval-looks.json`。打的是**这次跑真正写下的行**——CLI 写成功后用固定前缀打一行，gate 从子进程输出里读回来，转发子进程输出时把这行滤掉，所以日志里只出现一次。如果这次没拿到能核对的行（校验拒了、号被判过期、写盘失败、写了但核对没过），就明说「这次没拿到能核对的行」+「下面这行是账本里这个 key 的最后一行，可能不是这次的，别直接照抄」；这两句在失败提示和退 0 没行两处共用同一个常量，不各写一套。**三项判定也都读这次写下的行**（`written`），不读文件里这个 key 的最后一行——那可能是上一次的，拿它放行等于替别人判绿。子进程根本没跑起来（没有 tsx、输出超出缓冲）单独报"could not run"，被信号杀掉就点名信号，而且这两种早退都先把本次写下的行打出来——peek 写完行、核对完才被 SIGTERM 杀掉时，日志里那一行是它唯一留下的证据，账本提交根本没发生。缓冲上限从默认 1MB 抬到 16MB，几百行日志不会把 peek 杀掉。代码注释写清了退出码的含义（1 = publish-red、2 = unverifiable、12 = fingerprint mismatch），判定文案统一说 cannot ship；非 0 退出只说 "exited N — tagging is not allowed"。判定条件（`exitCode === 0` + `integrity === "pass"`）没动。
+- **最老那行没动**：`verdict: "warn"` / `exitCode: 0` / `integrity: "failed"` 那行是真的——那次 peek 花掉了 look，进程死在写行之前，人手工补的。读法就是「门觉得能发，但那次证据不可信」。字节原样保留；经过就记在这条 CHANGELOG 里，`LooksLedgerEntry` 的字段注释只讲规则，不点名第几行（压缩会把它挤走）。
+
+### Tests
+
+- `packages/store/test/eval-release-layering.test.ts`：配对表逐组过（合法 6 组、该拒的 8 组，另加缺 `integrity` 和乱填值的两拒）；`nextLook` 钉乱序行（5、3 → 6）、单行 7 → 8、别的 key 不抬号，再钉一个 key 的行全被 50 行上限挤掉以后从历史最大号接着数（`keyMaxLook`）；写完读回核对钉五种情况——原样写入通过，改值能报出字段，换号不会被当成自己的行，少字段能报出 `runUrl`，整行没了也报错；再钉源码边界——账本模块不读 GitHub 环境，`githubRunRef` / `lookRowError` / `verifyAppendedLook` 都在 CLI 侧，CLI 用固定前缀打本次写下的行，`release-gate.mjs` 用管道读回那行、并在没写下时明说是旧行。
+
+## Unreleased — #665: 语料出处全落仓库，`historical-local` 退役
+
+一句话说清：**64 条语料的出处原来指着 `.scratch/`，干净 checkout 里根本没有这些文件。现在全部改指 `docs/eval/` 下已提交的三张证据卡和一份词表原文；`refStatus: "historical-local"` 这个例外标记删掉，validator 改成「`.scratch` 一律拒收」。以后出处不在仓库里，CI 当场红。**
+
+### Changed
+
+- **64 条只动两个字段**：`provenance.ref` 换新路径、`refStatus` 删掉；`harvestedAt` / `type` / `reviewer` / `audit` 和其它字段一个没动。映射：round-61 两条 → `round-61-domain-abstain-2026-09-14.md`；`ctrl-0001` / `ctrl-0002` + `vert-f0001`–`vert-f0003` → `vertical-domain-contract-2026-09-25.md`；`vert-f1101`–`vert-f1106` + `vert-{a,c,h}1101`–`1105`（21 条）→ `sub-domains-vocab-2026-09-26.json`；`vert-{f,a,c,h}1201`–`1205` + `ctrl-{f,a,c,h}101`–`104`（36 条）→ `vertical-corpus-rationale-2026-09-26.md`。`docs-g0012` 指 round-61 那张卡，不改指配置文件——它记的是「为什么加这道题」，不是答案材料。
+- **墓碑指针能点了**：`vert-f1105` 的 `decided_by` 原来指向一份已经拆掉的治理记录，现在改成三处文件 + 章节/符号——`CHANGELOG.md` 的 `r95: 评测矩阵修订轮` 段（发版后前缀会换成版本号，轮次标题不变）、`docs/research/upstream-unblock-registry.md` 的 `#27`、`docs/limitations.md` 的 `Upstream \`finance.fundamental\` validator over-requires \`cn_code\``（照原文抄，含反引号，grep 得到），不写行号。字段注释也从「ADR id」改成「这决定写在哪」。
+- **机制退役**（`packages/store/src/eval/docs-golden.ts`）：`DOCS_GOLDEN_REF_STATUSES` / `DocsGoldenRefStatus` / `isWellFormedScratchRef` 和 `provenance.refStatus` 字段一起删；validator 只留一条——`isScratchRef` 为真就报错，`provenance.ref` 和 `provenance.audit` 两条路都堵上，没有标记能让它过关。`isScratchRef` 留着，它是判「这是不是 `.scratch`」的唯一实现。同一条规则补进 `scripts/golden-shape.mjs`（`ship-gate --quick` 和回灌脚本走的那份），顺手补上它一直漏抄的「external-community 的 ref 必须是 URL」；字段级 parity 用例各加一行——不然 quick 会把执行器会拒的文件判绿。
+- **规矩写进 `AGENTS.md`**：一批证据一个文件，命名 `<主题>-<YYYY-MM-DD>.md`，抬头一句 + 五块（Trigger / Method / Raw / Evidence table / Scope），落地后内容不重写（指针、笔误可以改），永不 `.scratch`；目录里已有的三份不在这个形状里，条目里点名了。不新建 `docs/eval/README.md`。
+
+### Tests
+
+- `packages/store/test/eval-docs-golden.test.ts`：第 3 段改成「没有 `.scratch` 出处、没有 `refStatus`、仓库内出处逐条 `existsSync`」；3b 的「必须有一个老证据样本」换成「validator 拒收 `.scratch`」；`isWellFormedScratchRef` 的 import 删掉，3c 的拼写分类断言照旧。
+- 两处过期注释改指向新卡：`docs-golden.ts` 里 `expected.vertical` 的立法出处、`packages/kernel/test/eval-looks-stub.test.ts` 里的 cold.toml 观测场景。
+
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 
 一句话说清：**`eval-looks.coverage.json` 原来是人照着语料抄的一份覆盖表，改一条语料就得再抄一遍。现在文件没了：`docsGoldenCoverage(entries)` 直接从语料算每维的条数和分类，代码里只留人做的承诺——哪 8 维、哪一维还没题（`DOCS_GOLDEN_DEFERRED`）、什么时候算有题、谁负责。数字还是 14 / 11 / 14 / 14 / 11 / 14 / 3，但测试不再抄数字，改成查不变量。**

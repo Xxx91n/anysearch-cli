@@ -49,9 +49,54 @@ assert(addressRejects("http://[0:0:0:0:0:ffff:127.0.0.1]/"), "IPv4-mapped IPv6 i
 assert(addressRejects("http://[0:0:0:0:0:0:7f00:1]/"), "zero-prefixed IPv6 is rejected");
 assert(addressRejects("ftp://example.com/file"), "a non-http scheme is rejected");
 assert(addressRejects("https://user:pass@example.com/"), "credentials in the authority are rejected");
+
+// Embedded-IPv4 transitions: the literal carries a whole IPv4 address, so a
+// gateway on the dialing side turns it into a request to that address.
+assert(addressRejects("http://[2002:7f00:1::]/"), "6to4 wrapping loopback is rejected");
+assert(addressRejects("http://[2002:a9fe:a9fe::]/"), "6to4 wrapping link-local is rejected");
+assert(addressRejects("http://[64:ff9b::7f00:1]/"), "NAT64 wrapping loopback is rejected");
+assert(addressRejects("http://[64:ff9b::a9fe:a9fe]/"), "NAT64 wrapping link-local is rejected");
+assert(addressRejects("http://[64:ff9b:1::7f00:1]/"), "local-use NAT64 is rejected");
+// Reserved IPv4 blocks that are not routable as public web pages.
+assert(addressRejects("http://192.0.0.1/"), "192.0.0/24 IETF protocol space is rejected");
+assert(addressRejects("http://192.0.2.1/"), "TEST-NET-1 is rejected");
+assert(addressRejects("http://192.88.99.1/"), "6to4 relay anycast is rejected");
+assert(addressRejects("http://198.18.0.1/"), "198.18/15 benchmarking space is rejected");
+assert(addressRejects("http://198.19.255.254/"), "198.18/15 upper half is rejected");
+assert(addressRejects("http://198.51.100.1/"), "TEST-NET-2 is rejected");
+assert(addressRejects("http://203.0.113.1/"), "TEST-NET-3 is rejected");
+
+// Ports: the provider dials the URL, so a non-web port is a port probe.
+assert(addressRejects("http://example.com:9200/"), "an Elasticsearch port is rejected");
+assert(addressRejects("http://example.com:22/"), "an SSH port is rejected");
+assert(addressRejects("http://example.com:6379/"), "a Redis port is rejected");
+assert(addressRejects("http://example.com:8080/"), "a common dev port is rejected");
+// Cross-scheme ports are not web-page URLs either.
+assert(addressRejects("http://example.com:443/"), "http on 443 is rejected");
+assert(addressRejects("https://example.com:80/"), "https on 80 is rejected");
+assert(checkFetchAddress("http://example.com:80/a", "example.com/a").ok, "port 80 is admitted");
+assert(checkFetchAddress("https://example.com:443/a", "example.com/a").ok, "port 443 is admitted");
+// The rule is "no port survives normalization", not "match the scheme": WHATWG
+// URL drops the scheme's own default however it is spelled, so `:080` becomes
+// the same URL the browser dials for `http://example.com`. What is left in
+// `parsed.port` is a port the fetch would really dial, and that is refused.
+assert(checkFetchAddress("http://example.com:080/a", "example.com/a").ok, "a zero-padded 80 normalizes away");
+assert(checkFetchAddress("https://example.com:0443/a", "example.com/a").ok, "a zero-padded 443 normalizes away");
+// The refusal text must name the port rule, or the model just retries another
+// spelling of the same URL. It has to name the pairing too: `http://host:443`
+// is refused, so a sentence saying "ports 80 and 443" would mislead.
+assert(/http 只能用 80/.test(fetchRejectMessage("bad_address")), "the refusal pairs http with 80");
+assert(/https 只能用 443/.test(fetchRejectMessage("bad_address")), "the refusal pairs https with 443");
 {
   const address = checkFetchAddress("https://example.com/page", "example.com/page");
-  assert(address.ok && address.port === undefined, "a default port is not recorded");
+  assert(address.ok && !("port" in address), "the admitted result carries no port field");
+}
+{
+  const address = checkFetchAddress("http://example.com:80/a", "example.com/a");
+  // WHATWG URL drops the port for the scheme's default, so 80 on http (and 443
+  // on https) arrives here as "no port". That is the same admission either way;
+  // the point of the assertion is that a default web port is not refused.
+  assert(address.ok, "an explicit default web port is admitted");
 }
 
 // ---- domain gate: deny first, allowlist is a hard cap --------------------
