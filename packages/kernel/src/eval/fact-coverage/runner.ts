@@ -269,16 +269,21 @@ export function costOf(
 
 /**
  * The store's counters as the report publishes them. The basis comes straight from
- * `costOf`, so `not-called` and `unknown` keep their own names. A `missing` label
- * that survives means the money is short, and it stays beside the price: the note in
- * `costNoteOf` says which part is short, so the label never has to carry that alone.
+ * `costOf`, so `not-called` and `unknown` keep their own names.
+ *
+ * The store stamps `consolidation cost (price unknown)` whenever *it* could not price
+ * a call, and the report then prices every token itself from `--usd-in/--usd-out`.
+ * For those two rates the label is stale, so it goes. On a basis the store priced —
+ * reported, mixed, estimated — the label survives a price, because it means part of
+ * the money is missing; `costNoteOf` says which part.
  */
 export function paidUsage(usage: ConsolidationUsage, cost: FactCoverageCost): FactCoverageUsage {
+  const ownRate = cost.basis === "operator-rate" || cost.basis === "operator-rate-partial";
   return {
     ...usage,
     costUsd: cost.usd,
     costBasis: cost.basis,
-    missing: usage.missing,
+    missing: ownRate ? usage.missing.filter((m) => m !== MISSING_CONSOLIDATION_COST) : usage.missing,
   };
 }
 
@@ -599,8 +604,9 @@ export async function runFactCoverage(opts: FactCoverageOptions): Promise<FactCo
  */
 export function costNoteOf(cost: FactCoverageCost, missing: readonly string[]): string {
   if (cost.usd === null) return COST_NOTES[cost.basis];
-  if (missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
-  if (missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
+  const ownRate = cost.basis === "operator-rate" || cost.basis === "operator-rate-partial";
+  if (!ownRate && missing.includes(MISSING_CONSOLIDATION_USAGE)) return "（有调用没回用量，钱偏少）";
+  if (!ownRate && missing.includes(MISSING_CONSOLIDATION_COST)) return "（有调用没报价，钱偏少）";
   return COST_NOTES[cost.basis];
 }
 

@@ -101,15 +101,27 @@ assert(partlyPriced.usd === 0.004, "mixed with a usage gap: real money is kept")
 
 // --- the published usage block agrees with its own price ------------------
 const gap = usage({ missing: [MISSING_CONSOLIDATION_COST] });
-const pricedUsage = paidUsage(gap, { usd: 0.02, basis: "operator-rate" });
+const pricedUsage = paidUsage(gap, { usd: 0.02, basis: "price-estimate" });
 assert(pricedUsage.costUsd === 0.02, "paid usage: the price is on the block");
-assert(pricedUsage.costBasis === "operator-rate", "paid usage: the basis is the report's, not the store's");
+assert(pricedUsage.costBasis === "price-estimate", "paid usage: the basis is the report's, not the store's");
 assert(
   pricedUsage.missing.includes(MISSING_CONSOLIDATION_COST),
-  "the label means the money is short, so a price does not delete it",
+  "on a store-priced basis the label means the money is short, so the price does not delete it",
 );
 const wholeUsage = paidUsage(usage({}), { usd: 0.02, basis: "operator-rate" });
 assert(!wholeUsage.missing.includes(MISSING_CONSOLIDATION_COST), "a whole price leaves no gap label");
+
+// The store stamps its own "price unknown" on every call it cannot price. When the
+// report prices every token itself, that label is stale, not a short bill.
+const storeLabel = usage({ calls: 2, missing: [MISSING_CONSOLIDATION_COST] });
+const ownRate = paidUsage(storeLabel, costOf(storeLabel, 0.3, 1.2));
+assert(!ownRate.missing.includes(MISSING_CONSOLIDATION_COST), "operator-rate: the store's own gap label goes");
+assert(costNoteOf({ usd: 0.02, basis: "operator-rate" }, storeLabel.missing).includes("单价"), "operator-rate: the note is the rate, not a short bill");
+const storePriced = paidUsage(
+  usage({ calls: 2, costBasis: "price-estimate", costUsd: 0.02, missing: [MISSING_CONSOLIDATION_COST] }),
+  costOf(usage({ calls: 2, costBasis: "price-estimate", costUsd: 0.02, missing: [MISSING_CONSOLIDATION_COST] }), 0.3, 1.2),
+);
+assert(storePriced.missing.includes(MISSING_CONSOLIDATION_COST), "price-estimate: the label stays, the money is short");
 
 const unpricedUsage = paidUsage(gap, { usd: null, basis: "unknown" });
 assert(unpricedUsage.costUsd === null, "unpriced usage: null, not the store's 0");
