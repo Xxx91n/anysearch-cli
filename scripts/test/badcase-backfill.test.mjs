@@ -565,7 +565,8 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   assert.deepEqual(readdirSync(dir).sort(), listing, "the run writes the two ledgers and nothing else");
   // The backfilled row reaches the coverage view: intent:howto goes 1 -> 2.
   const { docsGoldenCoverage } = await import(VALIDATOR);
-  const intent = docsGoldenCoverage(readJson(dir, GOLDEN_FILE).entries).dimensions.find((d) => d.dimension === "intent");
+  const after = readJson(dir, GOLDEN_FILE);
+  const intent = docsGoldenCoverage(after.entries, after.scopes).dimensions.find((d) => d.dimension === "intent");
   assert(intent !== undefined, "the coverage report still has an intent dimension");
   assert.equal(intent.count, 2, "the backfilled row is counted in the coverage view");
   assert.equal(intent.classes.howto, 2, "both rows are howto");

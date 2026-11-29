@@ -13,6 +13,16 @@ export const DOCS_GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"] as const;
 export type GoldenScope = (typeof GOLDEN_SCOPE_VALUES)[number];
 
+// Which automation lane a scope rides. This is a table, not two predicates, so
+// a scope added to the vocabulary fails to typecheck until someone decides
+// where it runs. The executors keep their own predicates in corpus-files.ts
+// (that file may not take a runtime import); this table is the coverage side.
+const SCOPE_LANES: Record<GoldenScope, { perCommit: boolean; weekly: boolean }> = {
+  stub: { perCommit: true, weekly: false },
+  live: { perCommit: false, weekly: true },
+  both: { perCommit: true, weekly: true },
+};
+
 export const DOCS_GOLDEN_INTENTS = ["factoid", "howto", "troubleshoot", "comparison", "reference"] as const;
 export type DocsGoldenIntent = (typeof DOCS_GOLDEN_INTENTS)[number];
 
@@ -225,21 +235,42 @@ export interface DocsGoldenSet {
   schema: string;
   entries: DocsGoldenEntry[];
 }
+
+// The four columns the execution-coverage question needs: how many entries
+// carry this tag (有题), how many of them the every-commit lane runs (每次提交),
+// how many the weekly workflow runs (每周), and how many no automation runs at
+// all (只本机或没跑过). A "both" entry sits in both lanes, so perCommit + weekly
+// can exceed total; the offline bucket is the residual, not a subtraction.
+// Nothing here comes from a run: the numbers are computed from the corpus
+// labels, which is why an extended-budget run can never leak into them.
+export interface CoverageLanes {
+  total: number;
+  perCommit: number;
+  weekly: number;
+  localOnly: number;
+}
 export interface CoverageDimensionReport {
   dimension: string;
-  status: "covered" | "deferred" | "unclaimed"; // deferred: promised but empty; unclaimed: empty with no promise
+  // covered: rows exist and at least one lands in an automation lane.
+  // local-only: rows exist but no lane runs them (有题, never 跑过).
+  // deferred: empty with a promise; unclaimed: empty with no promise.
+  status: "covered" | "local-only" | "deferred" | "unclaimed";
   count: number;
   // Every vocabulary class is listed, zero counts included. A tag outside the
   // vocabulary has two shapes: an unknown class under a known dimension keeps
   // its own key and is counted, an unknown dimension prefix is dropped and
   // counts nowhere.
   classes: Record<string, number>;
+  lanes: CoverageLanes;
   entryTrigger?: string;
   owner?: string;
 }
 export interface CoverageReport {
   // The domains the counts were taken from: docs and cold.
   suite: string[];
+  // Every non-tombstoned entry in the file, by lane. The per-dimension lanes
+  // count the suite only; this one answers the corpus-level four columns.
+  lanes: CoverageLanes;
   dimensions: CoverageDimensionReport[];
 }
 
@@ -506,37 +537,69 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 }
 
 // Coverage is computed from the entries on every call, tombstones excluded.
-// A dimension with rows reads covered; a dimension with no row and a
+// A dimension with rows reads covered only when an automation lane runs them;
+// rows no lane runs read local-only. A dimension with no row and a
 // DOCS_GOLDEN_DEFERRED promise reads deferred; with no row and no promise,
 // unclaimed.
-export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
+//
+// `scopes` is the entry-id -> stub|live|both label map the executors read. It is
+// required on purpose: a caller that forgets it would silently report every row
+// as local-only, which is exactly the kind of lie this report exists to stop.
+export function docsGoldenCoverage(
+  entries: readonly DocsGoldenEntry[],
+  scopes: Record<string, GoldenScope>,
+): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
   const classes = new Map<string, Map<string, number>>();
+  const lanes = new Map<string, CoverageLanes>();
+  const emptyLanes = (): CoverageLanes => ({ total: 0, perCommit: 0, weekly: 0, localOnly: 0 });
+  const addLane = (target: CoverageLanes, scope: unknown): void => {
+    target.total += 1;
+    // A scope outside the vocabulary (only synthetic callers can produce one)
+    // runs nowhere automatic; that is the honest answer, not a guess.
+    const rides: { perCommit: boolean; weekly: boolean } | undefined = SCOPE_LANES[scope as GoldenScope];
+    if (rides?.perCommit) target.perCommit += 1;
+    if (rides?.weekly) target.weekly += 1;
+    if (!rides) target.localOnly += 1;
+  };
   for (const dimension of DOCS_GOLDEN_DIMENSIONS) {
     const hist = new Map<string, number>();
     for (const value of DOCS_GOLDEN_DIMENSION_VALUES[dimension] ?? []) hist.set(value, 0);
     classes.set(dimension, hist);
+    lanes.set(dimension, emptyLanes());
   }
+  const corpus = emptyLanes();
   for (const entry of entries) {
     if (entry.tombstone !== undefined) continue;
+    const scope: unknown = scopes[entry.id];
+    addLane(corpus, scope);
     if (!suite.has(entry.domain)) continue;
     for (const tag of entry.dimensions ?? []) {
       const text = String(tag);
       const sep = text.indexOf(":");
       if (sep === -1) continue;
-      const hist = classes.get(text.slice(0, sep));
-      if (!hist) continue;
+      const dimension = text.slice(0, sep);
+      const hist = classes.get(dimension);
+      const dimensionLanes = lanes.get(dimension);
+      if (!hist || !dimensionLanes) continue;
       const value = text.slice(sep + 1);
       hist.set(value, (hist.get(value) ?? 0) + 1);
+      addLane(dimensionLanes, scope);
     }
   }
   return {
     suite: [...DOCS_GOLDEN_SUITE_MEMBERS],
+    lanes: corpus,
     dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
       const hist = classes.get(dimension) ?? new Map<string, number>();
+      const dimensionLanes = lanes.get(dimension) ?? emptyLanes();
       const count = [...hist.values()].reduce((sum, n) => sum + n, 0);
-      const report = { dimension, count, classes: Object.fromEntries(hist) };
-      if (count > 0) return { ...report, status: "covered" as const };
+      const report = { dimension, count, classes: Object.fromEntries(hist), lanes: dimensionLanes };
+      if (count > 0) {
+        return dimensionLanes.perCommit + dimensionLanes.weekly > 0
+          ? { ...report, status: "covered" as const }
+          : { ...report, status: "local-only" as const };
+      }
       const promise: { entryTrigger: string; owner: string } | undefined = DOCS_GOLDEN_DEFERRED[dimension];
       return promise ? { ...report, status: "deferred" as const, ...promise } : { ...report, status: "unclaimed" as const };
     }),
