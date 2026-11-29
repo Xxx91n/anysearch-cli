@@ -123,15 +123,16 @@ export interface DocsGoldenExpected {
   mustHitHosts?: string[];
   mustHitUrls?: string[];
   mustHitPaths?: DocsGoldenPathPattern[];
-  // Negative pins. A pin that keeps a correct answer out is a bug, not
-  // safety, so four rules decide what may go in this list:
+  // Design: negative pins stay per-entry, intent-bound and as narrow as the
+  // evidence allows — a pin that keeps a correct answer out is a bug, not
+  // safety. Four rules follow from that:
   //   1. Every entry writes its own pins. A shared "these pages are never
   //      answers" table drifts away from the question it was written for.
   //   2. Pin the intent, not the page type. "This question must not be
   //      answered by a navigation page" holds; "blog posts are not answers"
   //      does not — pnpm's official release post answers docs-g0003 in its body.
   //   3. Write the range as narrow as the evidence allows. `/blog/tags/` keeps
-  //      tag pages out and leaves the post alone; `/blog/` did not.
+  //      per-tag pages out and leaves the post alone; `/blog/` did not.
   //   4. Before adding one, ask which correct answer it would block. Official
   //      docs and official release notes are legitimate answers.
   mustNotHitPaths?: string[];
@@ -161,8 +162,9 @@ export interface DocsGoldenProvenance {
 // promote physically deletes the ledger entry, so the provenance
 // record of an assertion migration can only live on the golden entry itself.
 // Named "migration" (not tombstone — that word is taken by Case Tombstone ADR).
-// A later migration replaces this block instead of growing a history: `from`
-// names the shape that ruling retired, and earlier shapes stay in git.
+// Design: a later migration replaces this block instead of growing a history —
+// `from` names the shape that ruling retired, and earlier shapes stay in git;
+// appending would put several rulings under one `decidedAt`.
 export interface DocsGoldenMigration {
   from: string;      // the assertion shape this migration retires (the first migration retires the original shape)
   to: string;        // new assertion shape
