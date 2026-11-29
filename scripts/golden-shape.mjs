@@ -109,6 +109,7 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
+        if (prov.type === "external-community" && !(typeof prov.ref === "string" && GOLDEN_URL_RE.test(prov.ref))) problems.push("entry " + e.id + " external-community ref must be a URL");
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         // The reviewer and audit trails are only owed by the two types that

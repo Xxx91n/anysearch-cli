@@ -146,10 +146,11 @@ export interface DocsGoldenExpected {
   // in the vertical-eval family (vert-* / ctrl-* ids); absent on docs-g* rows.
   vertical?: DocsGoldenVerticalExpectation;
 }
-// Design: every provenance ref must resolve from a clean checkout. Evidence
-// that only ever lived in the untracked .scratch/ workspace now sits in
-// docs/eval/ as committed cards, so the validator rejects any ref that lands in
-// a .scratch/ segment outright — there is no marker that makes one legal.
+// Design: a provenance ref has to be committed. Evidence that only ever lived
+// in the untracked .scratch/ workspace now sits in docs/eval/ as committed
+// cards, so the validator rejects any ref that lands in a .scratch/ segment
+// outright — there is no marker that makes one legal. Existence on disk is the
+// contract test's job (existsSync), not this function's.
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
   ref: string;         // repo path / external URL
