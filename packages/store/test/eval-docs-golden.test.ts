@@ -146,6 +146,32 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
   ] as Array<[string, unknown]>) {
     assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the reader does");
   }
+  // Field-level parity, one document per rule validateDocsGoldenEntry carries:
+  // the gate has to refuse each of these too, or `ship-gate --quick` reports a
+  // file green that the executor will not open.
+  {
+    const row = good.entries.find((e) => e.id.startsWith("docs-g") && e.tombstone === undefined);
+    if (!row) throw new Error("fixture: corpus has a live docs row");
+    const onlyRow = (patch: Record<string, unknown>) => ({
+      ...good,
+      entries: [Object.assign({}, row, patch)],
+      scopes: { [row.id]: good.scopes[row.id] ?? "live" },
+    });
+    const hitsWithoutNegatives = { ...(row.expected as unknown as Record<string, unknown>), mustHitPaths: [{ path: "/widget", tolerate: [] }] };
+    delete hitsWithoutNegatives.mustNotHitPaths;
+    for (const [label, doc] of [
+      ["a domain that is not a lower-case slug", onlyRow({ domain: "Docs" })],
+      ["a question shorter than 8 characters", onlyRow({ question: "install" })],
+      ["an unknown questionLang", onlyRow({ questionLang: "de" })],
+      ["an intent outside the five-class enum", onlyRow({ intent: "howto-ish" })],
+      ["a missing provenance block", onlyRow({ provenance: undefined })],
+      ["a provenance type outside the vocabulary", onlyRow({ provenance: { type: "external", ref: "x.json" } })],
+      ["a provenance block without ref", onlyRow({ provenance: { type: "internal-dogfood" } })],
+      ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
+    ] as Array<[string, unknown]>) {
+      assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
+    }
+  }
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

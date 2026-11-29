@@ -15,6 +15,12 @@ export function isLiveScope(scope) {
 export const GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"];
 export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
 // Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
+// The entry fields the store validator judges and these two scripts must too, so
+// `ship-gate --quick` cannot pass a file the executor refuses. Field-level parity
+// is pinned in packages/store/test/eval-docs-golden.test.ts.
+export const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
+export const GOLDEN_QUESTION_LANGS = ["zh", "en"];
+export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
 export const GOLDEN_DIMENSION_VALUES = {
   intent: ["factoid", "howto", "troubleshoot", "comparison", "reference"],
   "source-tier": ["spec", "reference", "settings"],
@@ -83,8 +89,23 @@ export function goldenShapeProblems(doc) {
       // judged on them — a tombstoned row still has to say what it was. Without
       // this a row missing one got reported as a missing anchor.
       if (typeof e.domain !== "string" || e.domain.length === 0) problems.push("entry " + e.id + " has no domain");
+      else if (!GOLDEN_DOMAIN_RE.test(e.domain)) problems.push("entry " + e.id + " domain must be a lowercase domain slug");
       const verdict = e.expected && typeof e.expected === "object" ? e.expected.verdict : undefined;
       if (verdict !== "answer" && verdict !== "abstain") problems.push("entry " + e.id + " expected.verdict must be answer|abstain");
+      // The rest of the row the validator refuses: same fields, same verdicts.
+      if (typeof e.question !== "string" || e.question.trim().length < 8) problems.push("entry " + e.id + " question must be verbatim text (>= 8 chars)");
+      if (!GOLDEN_QUESTION_LANGS.includes(e.questionLang)) problems.push("entry " + e.id + " questionLang must be zh|en");
+      if (!GOLDEN_DIMENSION_VALUES.intent.includes(e.intent)) problems.push("entry " + e.id + " intent must be " + GOLDEN_DIMENSION_VALUES.intent.join("|"));
+      const prov = e.provenance;
+      if (!prov || typeof prov !== "object" || Array.isArray(prov)) problems.push("entry " + e.id + " provenance block required");
+      else {
+        if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
+        if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
+      }
+      const expected = e.expected && typeof e.expected === "object" ? e.expected : undefined;
+      if (expected && Array.isArray(expected.mustHitPaths) && expected.mustHitPaths.length > 0 && !(Array.isArray(expected.mustNotHitPaths) && expected.mustNotHitPaths.length > 0)) {
+        problems.push("entry " + e.id + " mustHitPaths requires mustNotHitPaths");
+      }
       if (e.tombstone !== undefined) {
         if (scoped) problems.push("tombstoned entry " + e.id + " must not carry a scope");
         continue;
