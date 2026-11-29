@@ -39,7 +39,7 @@ const validatorSkip = validatorProbe.status === 3
   : false;
 const QUESTION = "How do I install the widget?";
 // The fixture host appears in the badcase, its docs.toml allowlist, the anchor
-// URLs and the crossCheck call below; one constant keeps them in step.
+// URLs and the allowlist call below; one constant keeps them in step.
 const DOCS_HOST = "docs.example.com";
 const DOCS_URL = "https://" + DOCS_HOST + "/install";
 

@@ -230,8 +230,9 @@ export interface CoverageDimensionReport {
   status: "covered" | "deferred" | "unclaimed"; // deferred: promised but empty; unclaimed: empty with no promise
   count: number;
   // Every vocabulary class is listed, zero counts included. A tag outside the
-  // vocabulary (only reachable from a file the validator never saw) keeps its
-  // own key.
+  // vocabulary has two shapes: an unknown class under a known dimension keeps
+  // its own key and is counted, an unknown dimension prefix is dropped and
+  // counts nowhere.
   classes: Record<string, number>;
   entryTrigger?: string;
   owner?: string;
@@ -504,10 +505,10 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
   return p;
 }
 
-// Coverage is computed from the entries on every call. Tombstones are out
-// of the measurable set. Every vocabulary dimension is reported: any row
-// reads covered, no row reads deferred while a DOCS_GOLDEN_DEFERRED promise
-// stands, and unclaimed when no promise stands either.
+// Coverage is computed from the entries on every call, tombstones excluded.
+// A dimension with rows reads covered; a dimension with no row and a
+// DOCS_GOLDEN_DEFERRED promise reads deferred; with no row and no promise,
+// unclaimed.
 export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
   const classes = new Map<string, Map<string, number>>();
@@ -536,7 +537,7 @@ export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): Coverag
       const count = [...hist.values()].reduce((sum, n) => sum + n, 0);
       const report = { dimension, count, classes: Object.fromEntries(hist) };
       if (count > 0) return { ...report, status: "covered" as const };
-      const promise = DOCS_GOLDEN_DEFERRED[dimension];
+      const promise: { entryTrigger: string; owner: string } | undefined = DOCS_GOLDEN_DEFERRED[dimension];
       return promise ? { ...report, status: "deferred" as const, ...promise } : { ...report, status: "unclaimed" as const };
     }),
   };
