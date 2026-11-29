@@ -149,7 +149,13 @@ function attach(targetId, why) {
 // rerun matches on that ref instead of on the question — an earlier run can die
 // between the two writes, and the ref is the only thing that survives it.
 const refFor = backfillRef(id);
-const alreadyBackfilled = create ? golden.entries.find((e) => e.provenance?.ref === refFor) : undefined;
+// Two rows claiming the same badcase would let the rerun pick one silently and
+// leave the other asserting it is the product of this backfill; name them.
+const backfilledRows = create ? golden.entries.filter((e) => e.provenance?.ref === refFor) : [];
+if (backfilledRows.length > 1) {
+  fail("more than one row carries " + refFor + " (" + backfilledRows.map((e) => e.id).join(", ") + ") — clear the duplicate before rerunning");
+}
+const alreadyBackfilled = backfilledRows[0];
 
 let mode;
 if (into) {

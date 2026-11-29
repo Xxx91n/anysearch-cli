@@ -195,6 +195,25 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
         "the validator must refuse the ref '" + ref + "' (got: " + problems.join(" | ") + ")",
       );
     }
+    // A URL keeps its "#": a fragment is part of the URL, and no URL is
+    // compared to the backfill's ref, so the row-inside-a-file shape must not
+    // reach it. Both the validator and its plain-node mirror.
+    {
+      const urlRef = "https://example.com/a#b#c";
+      const urlRow = Object.assign({}, row, {
+        provenance: { type: "external-community", ref: urlRef, harvestedAt: "2026-01-01" },
+      });
+      assert(
+        !validateDocsGoldenEntry(urlRow).some((p) => p.includes("provenance.ref")),
+        "the validator must accept a URL ref with '#' (got: " + validateDocsGoldenEntry(urlRow).join(" | ") + ")",
+      );
+      assert(
+        !goldenShapeProblems({ ...good, entries: [urlRow], scopes: { [row.id]: good.scopes[row.id] ?? "live" } }).some((p) =>
+          p.includes("provenance.ref"),
+        ),
+        "the shape gate must accept a URL ref with '#'",
+      );
+    }
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }

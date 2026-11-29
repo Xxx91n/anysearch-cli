@@ -29,8 +29,9 @@ export const DOCS_GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]> = {
   adversarial: ["injection"],
 };
 export const DOCS_GOLDEN_DIMENSIONS = Object.keys(DOCS_GOLDEN_DIMENSION_VALUES);
-// Coverage counts the docs suite. docs-g0014 is domain "cold" and carries the
-// same eight tags, so filtering on domain === "docs" would drop its rows.
+// Coverage counts the docs suite. docs-g0014 is domain "cold" and draws its tags
+// from the same eight-dimension vocabulary, so filtering on domain === "docs"
+// would drop its rows.
 export const DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"] as const;
 // Dimensions with no row yet: what entry would end the wait, and who owes it.
 // Counts and histograms are computed by docsGoldenCoverage.
@@ -475,12 +476,15 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     // A "#fragment" names a row inside the file (see the ref Design note); it
     // needs a file before it and a row after it, and only one "#" — a second
     // one keeps the ref from ever matching the row the backfill wrote, which is
-    // what the open-badcase guard keys on. Whitespace is refused for the same
-    // reason: the guard compares the whole string.
+    // what the open-badcase guard keys on. A URL keeps its "#": a fragment is
+    // part of the URL, and no URL is compared to the backfill's ref. Whitespace
+    // is refused on every ref, for the same exact-match reason.
     if (typeof prov.ref === "string") {
-      const cut = prov.ref.indexOf("#");
-      if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
-        p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
+      if (!DOCS_GOLDEN_URL_RE.test(prov.ref)) {
+        const cut = prov.ref.indexOf("#");
+        if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+          p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
+        }
       }
       if (prov.ref !== prov.ref.trim()) p.push("provenance.ref must not start or end with whitespace: '" + prov.ref + "'");
     }

@@ -109,13 +109,16 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
-        // Same rules as validateDocsGoldenEntry: a "#fragment" needs exactly
-        // one separator, a file before it and a row after it, and no stray
-        // whitespace — the backfill matches this string exactly.
+        // Same rules as validateDocsGoldenEntry. A URL keeps its "#" — a
+        // fragment is part of the URL and is never compared to the backfill's
+        // ref — so the row-inside-a-file shape only governs file refs. Stray
+        // whitespace is refused on every ref.
         if (typeof prov.ref === "string") {
-          const cut = prov.ref.indexOf("#");
-          if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
-            problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
+          if (!/^https?:\/\//.test(prov.ref)) {
+            const cut = prov.ref.indexOf("#");
+            if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+              problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
+            }
           }
           if (prov.ref !== prov.ref.trim()) problems.push("entry " + e.id + " provenance.ref must not start or end with whitespace");
         }

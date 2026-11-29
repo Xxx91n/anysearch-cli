@@ -639,6 +639,40 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   );
 });
 
+test("--new refuses a corpus that reaches outside the docs allowlist", (t) => {
+  // The badcase's own anchors pass the field checks; the row already in the
+  // corpus does not. That is the whole-file check's job, and only this case
+  // reaches it.
+  expectFail(
+    t,
+    (dir) => {
+      editJson(join(dir, GOLDEN_FILE), (g) => {
+        g.entries[0].expected.mustHitHosts = ["evil.example"];
+      });
+    },
+    /outside the docs allowlist/,
+    ["--id", "docs-bc0001", "--new"],
+  );
+});
+
+test("two rows carrying the same ref stop the rerun", (t) => {
+  // A hand-copied row or a leftover from an earlier shape: picking one silently
+  // would leave the other claiming it is this backfill's product.
+  expectFail(
+    t,
+    (dir) => {
+      editJson(join(dir, GOLDEN_FILE), (g) => {
+        g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+        g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+        g.entries[1].provenance.ref = backfillRef("docs-bc0001");
+        g.scopes["docs-g0002"] = "live";
+      });
+    },
+    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
+    ["--id", "docs-bc0001", "--new"],
+  );
+});
+
 test("--new refuses a ref-matched row that was retired", (t) => {
   // The row this badcase was backfilled into got tombstoned afterwards; reviving
   // it would silently re-open a retired cell, so the rerun stops and says so.
