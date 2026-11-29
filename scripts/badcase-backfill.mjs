@@ -104,6 +104,12 @@ if (!bc) fail("badcase not found: " + id);
 if (bc.status !== "open") fail("badcase " + id + " is not open (status=" + bc.status + ")");
 // 禁合成护栏：无真实观测不得回灌。
 if (!bc.observed || typeof bc.observed.results !== "number") fail(id + " has no observed block — synthetic input refused");
+// The observation is what makes the row regression evidence: without the
+// verdict it recorded, the write step would promote a badcase nobody can tell
+// apart from a green run.
+if (bc.observed.verdict !== "answer" && bc.observed.verdict !== "abstain") {
+  fail(id + " observed.verdict must be answer|abstain (got " + String(bc.observed.verdict) + ")");
+}
 if (!bc.evidence || typeof bc.evidence.command !== "string" || !bc.evidence.command.trim()) fail(id + " has no evidence.command — synthetic input refused");
 if (typeof bc.question !== "string" || bc.question.trim().length < 8) fail(id + " question must be a string of at least 8 characters");
 if (typeof bc.domain !== "string" || bc.domain.length === 0) fail(id + " has no domain — record it on the badcase before backfill");
@@ -132,6 +138,9 @@ function attach(targetId, why) {
   }
   if (target.expected?.verdict !== bc.expected.verdict) {
     fail("verdict mismatch — badcase " + id + " expects " + bc.expected.verdict + ", target " + targetId + " expects " + String(target.expected?.verdict));
+  }
+  if (bc.observed.verdict === bc.expected.verdict) {
+    fail("badcase " + id + " observed " + bc.observed.verdict + ", same as the row it would be evidence for — that run was not a badcase");
   }
   // The crash-recovery path lands on a row this script already wrote, whose
   // notes already carry the observation; a second stamp would only repeat it.
@@ -251,6 +260,9 @@ if (into) {
   // would otherwise read as "needs the stub lane", which is the wrong hunt.
   if (expected.verdict !== "answer" && expected.verdict !== "abstain") {
     fail(id + " expected.verdict must be answer|abstain (got " + String(expected.verdict) + ")");
+  }
+  if (bc.observed.verdict === expected.verdict) {
+    fail("badcase " + id + " observed " + bc.observed.verdict + ", same as expected — that run was not a badcase");
   }
   // Element types first: a null URL must be reported as a bad element, not as a
   // missing stability_class.

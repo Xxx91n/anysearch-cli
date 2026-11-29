@@ -172,6 +172,8 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a provenance ref ending in a bare '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#", harvestedAt: "2026-01-01" } })],
       ["a provenance ref with two '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001#", harvestedAt: "2026-01-01" } })],
       ["a provenance ref with a trailing space", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001 ", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a space before the '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json #docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a space after the '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json# docs-bc0001", harvestedAt: "2026-01-01" } })],
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
@@ -188,7 +190,7 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
     // The gate is a mirror; the validator is the rule. A "#fragment" ref needs
     // both sides, and that copy must refuse on its own rather than only through
     // the mirror above.
-    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 "]) {
+    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 ", "eval-badcases.json #docs-bc0001", "eval-badcases.json# docs-bc0001"]) {
       const problems = validateDocsGoldenEntry(
         Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } }),
       );

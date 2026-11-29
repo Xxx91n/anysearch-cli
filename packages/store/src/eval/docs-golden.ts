@@ -444,20 +444,18 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
   } else {
     if (!DOCS_GOLDEN_PROVENANCE_TYPES.includes(prov.type as "internal-dogfood")) p.push("provenance.type must be internal-dogfood|external-community|constructed|llm-assisted");
     if (typeof prov.ref !== "string" || prov.ref.length < 4) p.push("provenance.ref required");
-    // A "#fragment" names a row inside the file (see the ref Design note); it
-    // needs a file before it and a row after it, and only one "#" — a second
-    // one keeps the ref from ever matching the row the backfill wrote, which is
-    // what the open-badcase guard keys on. A URL keeps its "#": a fragment is
-    // part of the URL, and no URL is compared to the backfill's ref. Whitespace
-    // is refused on every ref, for the same exact-match reason.
+    // A row-inside-a-file ref is written "file#row": one "#", nothing empty on
+    // either side. A URL keeps its "#" (a fragment is part of the URL, and no
+    // URL is compared to the backfill's ref). No ref may hold whitespace — the
+    // guard compares the whole string.
     if (typeof prov.ref === "string") {
+      if (/\s/.test(prov.ref)) p.push("provenance.ref must not contain whitespace: '" + prov.ref + "'");
       if (!DOCS_GOLDEN_URL_RE.test(prov.ref)) {
         const cut = prov.ref.indexOf("#");
         if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
           p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
         }
       }
-      if (prov.ref !== prov.ref.trim()) p.push("provenance.ref must not start or end with whitespace: '" + prov.ref + "'");
     }
     if (prov.type === "external-community" && !DOCS_GOLDEN_URL_RE.test(prov.ref ?? "")) p.push("external-community ref must be a URL");
     // .scratch refs are untracked, so a clean checkout (CI) cannot resolve one.

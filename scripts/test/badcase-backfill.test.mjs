@@ -68,7 +68,7 @@ function badcase() {
     status: "open",
     question: QUESTION,
     domain: "docs",
-    observed: { results: 3 },
+    observed: { verdict: "abstain", results: 3 },
     evidence: { command: "ans search --domain docs 'install widget'", runAt: "2026-11-27" },
     expected: expected(),
     intent: "howto",
@@ -243,8 +243,23 @@ const REJECTS = [
   {
     name: "--new rejects an abstain verdict, which needs a kernel fixture",
     file: "eval-badcases.json",
-    edit: (b) => { b.badcases[0].expected.verdict = "abstain"; },
+    edit: (b) => {
+      b.badcases[0].expected.verdict = "abstain";
+      b.badcases[0].observed.verdict = "answer";
+    },
     pattern: /only builds an answer row/,
+  },
+  {
+    name: "--new rejects a badcase with no observed verdict",
+    file: "eval-badcases.json",
+    edit: (b) => { delete b.badcases[0].observed.verdict; },
+    pattern: /observed\.verdict must be answer\|abstain/,
+  },
+  {
+    name: "--new rejects an observation that matches its own expectation",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].observed.verdict = "answer"; },
+    pattern: /same as expected — that run was not a badcase/,
   },
   {
     name: "--new rejects empty mustNotHitPaths",
@@ -976,6 +991,14 @@ test("--into rejects a badcase that names no verdict", (t) => {
   expectFail(t, (dir) => {
     editJson(join(dir, "eval-badcases.json"), (b) => { delete b.badcases[0].expected.verdict; });
   }, /expected\.verdict must be answer\|abstain/, ["--id", "docs-bc0001", "--into", "docs-g0001"], { goldenQuestion: QUESTION });
+});
+
+test("--into rejects an observation that matches the target row", (t) => {
+  // A run that ended the way the row expects is not evidence of anything; the
+  // write step has to say so instead of attaching it.
+  expectFail(t, (dir) => {
+    editJson(join(dir, "eval-badcases.json"), (b) => { b.badcases[0].observed.verdict = "answer"; });
+  }, /same as the row it would be evidence for/, ["--id", "docs-bc0001", "--into", "docs-g0001"], { goldenQuestion: QUESTION });
 });
 
 test("--new rejects a badcase missing its classification fields", (t) => {

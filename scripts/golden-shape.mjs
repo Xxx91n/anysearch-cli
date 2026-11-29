@@ -119,18 +119,16 @@ export function goldenShapeProblems(doc) {
         if (prov.type === "external-community" && !(typeof prov.ref === "string" && GOLDEN_URL_RE.test(prov.ref))) problems.push("entry " + e.id + " external-community ref must be a URL");
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
-        // Same rules as validateDocsGoldenEntry. A URL keeps its "#" — a
-        // fragment is part of the URL and is never compared to the backfill's
-        // ref — so the row-inside-a-file shape only governs file refs. Stray
-        // whitespace is refused on every ref.
+        // Same rules as validateDocsGoldenEntry: "file#row" for a file ref, no
+        // whitespace anywhere in any ref.
         if (typeof prov.ref === "string") {
+          if (/\s/.test(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
           if (!GOLDEN_URL_RE.test(prov.ref)) {
             const cut = prov.ref.indexOf("#");
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
               problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
             }
           }
-          if (prov.ref !== prov.ref.trim()) problems.push("entry " + e.id + " provenance.ref must not start or end with whitespace");
         }
         // The reviewer and audit trails are only owed by the two types that
         // claim a human or a model wrote the row; the rest owe the date.

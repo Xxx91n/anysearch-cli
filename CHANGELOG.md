@@ -6,14 +6,15 @@
 
 - **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。
 - **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
-- **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。
+- **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。这条现在写入口自己就卡（见下一条），不只靠事后测试。
+- **写入口也卡这条结论**（`scripts/badcase-backfill.mjs`）：`observed.verdict` 必须在 `answer|abstain` 里，而且不能等于要挂上的那行的 `expected.verdict`——`--new` 比的是它要新建的那行，`--into` 和 ref 命中的重跑比的是被点名的行。两边一样就退 2，不让一条什么都没测出区别的记录进语料。
 - **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的行上。
 - **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
-- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空，也不能带前后空白。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；尾巴多一格空白的 `...#docs-bc0001 ` 能过校验但整串比较永远匹配不上，护栏同样会哑；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。这个字符串现在只有 `scripts/golden-shape.mjs` 的 `backfillRef(id)` 一处拼，脚本和两份测试都从它取。`#` 那两条只管文件型的 ref——URL 里的 `#` 是它自己的片段，从来不跟这条 ref 比；前后空白仍然对所有 ref 都拒。重跑找行改成先 `filter`：`--new` 和 `--into` 都先查一遍，语料里有两条挂着同一个 ref 就退 2 并点名是哪几行，不再静默挑第一条。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空，也不能带前后空白。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；尾巴多一格空白的 `...#docs-bc0001 ` 能过校验但整串比较永远匹配不上，护栏同样会哑；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。这个字符串现在只有 `scripts/golden-shape.mjs` 的 `backfillRef(id)` 一处拼，脚本和两份测试都从它取。`#` 那两条只管文件型的 ref——URL 里的 `#` 是它自己的片段，从来不跟这条 ref 比。空白是另一条：任何位置出现空白都拒，不只首尾——`file #row`、`file# row` 中间夹一格空格照样让整串比较认不出自己写过的行，只卡首尾等于漏一半。重跑找行改成先 `filter`：`--new` 和 `--into` 都先查一遍，语料里有两条挂着同一个 ref 就退 2 并点名是哪几行，不再静默挑第一条。
 
 ### Tests
 
-- `scripts/test/badcase-backfill.test.mjs` 新增三条：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则。
+- `scripts/test/badcase-backfill.test.mjs` 的用例：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则；坏例缺 `observed.verdict`、观测结论和它自己的期望一样、`--into` 时观测结论和目标行一样，三条都退 2；整份语料落在白名单外时 `--into` 和 `--new` 都拒；同一个 ref 挂两行时两种模式都拒。
 - `packages/kernel/test/eval-looks-stub.test.ts` 的坏例断言跑在每次 `pnpm -C packages/kernel test` 里，CI 的 `check-build` 覆盖它。
 
 ### Deferred
