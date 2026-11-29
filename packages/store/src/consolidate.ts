@@ -268,17 +268,17 @@ function withoutQuotesBlock(text: string): string {
   let kept = "";
   let pendingStart = 0;
   let inBlock = false;
-  for (const tag of text.matchAll(/<quotes>|<\/quotes>/gi)) {
-    const at = tag.index ?? 0;
-    const closing = tag[0].startsWith("</");
+  for (const match of text.matchAll(/<quotes>|<\/quotes>/gi)) {
+    const at = match.index!;
+    const closing = match[0].startsWith("</");
     if (inBlock) {
       if (!closing) continue;
       kept += "\n";
       inBlock = false;
-      pendingStart = at + tag[0].length;
+      pendingStart = at + match[0].length;
     } else if (closing) {
       kept += text.slice(pendingStart, at) + "\n";
-      pendingStart = at + tag[0].length;
+      pendingStart = at + match[0].length;
     } else {
       kept += text.slice(pendingStart, at);
       inBlock = true;
