@@ -96,7 +96,7 @@ export function goldenShapeProblems(doc) {
       if (verdict !== "answer" && verdict !== "abstain") problems.push("entry " + e.id + " expected.verdict must be answer|abstain");
       // The rest of the row the validator refuses: same fields, same verdicts.
       if (typeof e.question !== "string" || e.question.trim().length < 8) problems.push("entry " + e.id + " question must be verbatim text (>= 8 chars)");
-      if (!GOLDEN_DIMENSION_VALUES.lang.includes(e.questionLang)) problems.push("entry " + e.id + " questionLang must be zh|en");
+      if (!GOLDEN_DIMENSION_VALUES.lang.includes(e.questionLang)) problems.push("entry " + e.id + " questionLang must be " + GOLDEN_DIMENSION_VALUES.lang.join("|"));
       if (!GOLDEN_DIMENSION_VALUES.intent.includes(e.intent)) problems.push("entry " + e.id + " intent must be " + GOLDEN_DIMENSION_VALUES.intent.join("|"));
       const prov = e.provenance;
       if (!prov || typeof prov !== "object" || Array.isArray(prov)) problems.push("entry " + e.id + " provenance block required");

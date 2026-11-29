@@ -273,7 +273,7 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     p.push("non-docs (cold-domain) entries may only assert verdict=abstain");
   }
   if (typeof e.question !== "string" || e.question.trim().length < 8) p.push("question must be verbatim text (>=8 chars)");
-  if (e.questionLang !== "zh" && e.questionLang !== "en") p.push("questionLang must be zh|en");
+  if (typeof e.questionLang !== "string" || !DOCS_GOLDEN_DIMENSION_VALUES.lang.includes(e.questionLang)) p.push("questionLang must be " + DOCS_GOLDEN_DIMENSION_VALUES.lang.join("|"));
   if (!DOCS_GOLDEN_INTENTS.includes(e.intent as DocsGoldenIntent)) p.push("intent outside five-class enum");
   const exp = e.expected as Partial<DocsGoldenExpected> | undefined;
   if (!exp || typeof exp !== "object") {
