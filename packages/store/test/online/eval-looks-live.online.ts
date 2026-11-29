@@ -48,41 +48,17 @@ import { tmpdir } from "node:os";
 import { readQuarantine, activeIds } from "../../src/eval/quarantine-ledger";
 import { GOLDEN_FILE, isLiveScope } from "../../src/eval/corpus-files";
 import { readGoldenFile } from "../../src/eval/golden-file";
+import { unmeasuredReason, roundInconclusive, roundEmpty } from "../../src/eval/live-verdict";
+import { redactSecrets } from "@anysearch-cli/retriever";
 
 let passed = 0, failed = 0;
 // Per-entry buckets for every entry that runs: PASS / FAIL / UNMEASURED.
 // Assertion counts above stay separate.
 let entryPass = 0, entryFail = 0, unmeasured = 0;
-// Two sub-counts the summary names so a reader never mistakes "FAIL n" for a
-// red gate: control failures only walk the degraded list, and quarantined rows
-// were never run this round.
 let controlDegraded = 0, quarantinedSkipped = 0;
 function assert(cond: boolean, msg: string) {
   if (!cond) { failed++; console.error("FAIL: " + msg); return; }
   passed++;
-}
-
-// Did this round measure anything at all? UNMEASURED means not one queried
-// source came back: every arm failed or was cut off by the deadline, or nothing
-// was even asked (no key, nothing enabled). Then the entry's expectations say
-// nothing about the corpus, so it is neither a pass nor a fail. A missing
-// providersQueried field is NOT unmeasured — the explicit presence assertion in
-// the loop turns that contract break red instead.
-function unmeasuredReason(j: any): string | null {
-  const asked: unknown = j.providersQueried;
-  if (!Array.isArray(asked)) return null;
-  if (asked.length === 0) return "no source was queried (no key, or nothing enabled)";
-  const failedArms: string[] = j.providersFailed ?? [];
-  const cancelledArms: string[] = j.providersCancelled ?? [];
-  const down = new Set<string>([...failedArms, ...cancelledArms]);
-  if (asked.some((p: string) => !down.has(p))) return null;
-  const classes = j.providerErrorClasses ?? {};
-  const detail = asked.map((p: string) => {
-    const why = cancelledArms.includes(p) ? "cancelled" : "failed";
-    const cls = typeof classes[p] === "string" ? "/" + classes[p] : "";
-    return p + ":" + why + cls;
-  });
-  return "every queried source was unavailable (" + detail.join(", ") + ")";
 }
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
@@ -105,7 +81,11 @@ function searchJson(question: string, env: NodeJS.ProcessEnv, vertical?: { domai
   }
   const r = spawnSync(process.execPath, args, { env, encoding: "utf8", timeout: 60000 });
   if (r.error) return { __error: String(r.error) };
-  try { return JSON.parse(r.stdout); } catch { return { __error: "unparseable stdout exit=" + r.status + " stderr=" + (r.stderr ?? "").slice(-300), __raw: (r.stdout ?? "").slice(-300), __code: r.status }; }
+  try { return JSON.parse(r.stdout); } catch {
+    // stderr 会进 CI 日志：先按仓库的规矩脱敏，再留最后一段够读的上下文。
+    const detail = redactSecrets(String(r.stderr ?? ""), { keepPaths: false }).replace(/\s+/g, " ").trim().slice(-300);
+    return { __error: "unparseable stdout exit=" + r.status + " stderr=" + detail, __raw: (r.stdout ?? "").slice(-300), __code: r.status };
+  }
 }
 
 // Providers return schemeless URLs (e.g. "modelcontextprotocol.io/spec/...") —
@@ -175,11 +155,11 @@ function lastEvidenceVerdicts(file: string): Map<string, EvidenceRecord> {
 
 function main() {
   if (!existsSync(dist)) {
-    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build) — skipped, not a pass");
+    console.log("SKIP eval-looks live: apps/cli/dist/index.js missing (run pnpm --filter @anysearch-cli/cli build)");
     return;
   }
   if (!keyed) {
-    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY) — skipped, not a pass");
+    console.log("SKIP eval-looks live: no provider key set (EXA_API_KEY/TAVILY_API_KEY/ANYSEARCH_API_KEY)");
     return;
   }
 
@@ -234,35 +214,18 @@ function main() {
       env.ANS_ALLOW_ENV_OVERRIDE = "0";
     }
     const j = searchJson(e.question, env, e.vertical);
-    // No key / nothing enabled: the engine refuses before any provider request
-    // ("No providers registered"), so stdout is empty. That is the "no source
-    // came back" case, not a retrieval regression — count it UNMEASURED.
-    if (j.__error && /No providers registered/.test(String(j.__error))) {
+    // Ask first whether anything came back: with no answering source, the
+    // expectations below would measure the environment, not the corpus.
+    const why = unmeasuredReason(j, e.expected.verdict === "abstain");
+    if (why !== null) {
       unmeasured++;
-      console.log("UNMEASURED " + e.id + " (no source available: no key or nothing enabled)");
+      console.log("UNMEASURED " + e.id + " (" + why + ")");
       continue;
     }
     if (j.__error) {
-      // Any other failure is a real error: the run broke, not the environment.
+      // Anything else is a real break (spawn failure, unreadable stdout).
       assert(false, e.id + " ran (" + j.__error + ")");
     } else {
-      // Ask first whether anything came back: with no answering source, the
-      // expectations below would measure the environment, not the corpus. Say
-      // why and move on — neither a pass nor a fail, no evidence line, and no
-      // passed assertion either.
-      const why = unmeasuredReason(j);
-      if (why !== null) {
-        unmeasured++;
-        console.log("UNMEASURED " + e.id + " (" + why + ")");
-        continue;
-      }
-      // An abstain row needs the whole pool to answer nothing. A cut arm means
-      // the pool was short, so "not in this domain" cannot be judged: unmeasured.
-      if (e.expected.verdict === "abstain" && j.outcome === "cancelled") {
-        unmeasured++;
-        console.log("UNMEASURED " + e.id + " (pool cut short: arm cancelled by the deadline)");
-        continue;
-      }
       // The --json contract always carries providersQueried; if it is gone, this
       // lane and the CLI disagree about the shape — red, not "unmeasured".
       assert(Array.isArray(j.providersQueried), e.id + " providersQueried present (" + JSON.stringify(j.providersQueried) + ")");
@@ -333,10 +296,8 @@ function main() {
   }
 
   rmSync(coldDir, { recursive: true, force: true });
-  const totalEntries = entryPass + entryFail + unmeasured;
-  // More than half of the rows measured nothing: do not call that green. The
-  // assertion counter alone cannot say this — it just sums whatever ran.
-  const inconclusive = totalEntries > 0 && unmeasured * 2 > totalEntries;
+  const counts = { pass: entryPass, fail: entryFail, unmeasured };
+  const totalEntries = counts.pass + counts.fail + counts.unmeasured;
   console.log(
     "--- eval-looks live executor: " + entryPass + " PASS, " + entryFail + " FAIL" +
       (controlDegraded > 0 ? " (" + controlDegraded + " control -> degraded)" : "") +
@@ -344,11 +305,11 @@ function main() {
       (quarantinedSkipped > 0 ? ", " + quarantinedSkipped + " QUARANTINED (not run)" : "") +
       " (" + passed + " assertions passed, " + failed + " red-gate assertion" + (failed === 1 ? "" : "s") + " failed) ---",
   );
-  if (totalEntries === 0) {
+  if (roundEmpty(counts)) {
     console.log("INCONCLUSIVE: nothing was measured this round (every live entry was quarantined or skipped) — not a pass.");
     process.exit(1);
   }
-  if (inconclusive) {
+  if (roundInconclusive(counts)) {
     console.log(
       "INCONCLUSIVE: " + unmeasured + " of " + totalEntries + " entries were not measured (more than half) — " +
         "this round says nothing about the corpus and does not count as a pass. " +
