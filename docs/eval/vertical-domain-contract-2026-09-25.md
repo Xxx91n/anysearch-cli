@@ -6,8 +6,7 @@ spec) and `vert-f0001`–`vert-f0003` (what the tool puts on the wire). The raw 
 recovered from `0f1148ca`, where it lived in
 `.scratch/grill-round-83/evidence/t1-vertical-domain.md` and
 `.scratch/grill-round-84/evidence/t1-semantics-legislation.md`; neither path is in a clean
-checkout. The corpus refs still point at those old paths; ticket #665 repoints them at this
-file.
+checkout. The corpus refs point at this file.
 
 The ADR layer was removed in `5593fe05`. The ADR numbers, `D-xxx` and `A-xx` decision ids
 below are historical names, not links that still resolve.

@@ -5,8 +5,7 @@ corpus entries: the 20 semantic entries
 `vert-{f,a,c,h}1201`–`1205` and the 16 control entries `ctrl-{f,a,c,h}101`–`104`. The raw
 text was recovered from `0f1148ca`, where it lived in
 `.scratch/grill-round-84/evidence/corpus-rationale.md`; that path is not in a clean
-checkout. The corpus refs still point at those old paths; ticket #665 repoints them at this
-file.
+checkout. The corpus refs point at this file.
 
 The ADR layer was removed in `5593fe05`. The ADR numbers and `D-xxx` decision ids below are historical names, not
 links that still resolve.
