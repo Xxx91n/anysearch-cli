@@ -345,9 +345,7 @@ function resolveTicket(
         return { ok: false, rejection: { handle, reason: address.reason, message: fetchRejectMessage(address.reason) } };
       }
       if (!hasTofuTrust(store, sessionId, address.host)) {
-        reportDenial(span, {
-          handle: raw, reason: "no_ticket", host: address.host,
-        });
+        reportDenial(span, { handle: raw, reason: "no_ticket", host: address.host });
         return {
           ok: false,
           rejection: {

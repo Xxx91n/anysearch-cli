@@ -147,7 +147,7 @@ function blockedHost(host: string): boolean {
   return !host.includes(".");
 }
 
-/** Address gate: public web only, no credentials in the authority, web ports only. */
+/** Address gate: public web only, no credentials in the authority, no port. */
 export function checkFetchAddress(rawHandle: string, identity: string): { ok: true; host: string } | { ok: false; reason: "bad_address" } {
   const parsed = parseWebUrl(rawHandle) ?? parseWebUrl(identity);
   if (!parsed) return { ok: false, reason: "bad_address" };
@@ -157,13 +157,13 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
-  // Web-page ports only, and matched to the scheme: a model picks the URLs it
-  // asks about and the provider behind this gate dials them, so an odd port
-  // turns a fetch ticket into a port probe of the provider's network.
-  // Nothing else needs reporting: WHATWG URL drops the scheme's default port,
-  // so an admitted URL never carries one, and no caller records it.
-  const portFor = parsed.protocol === "https:" ? "443" : "80";
-  if (parsed.port && parsed.port !== portFor) return { ok: false, reason: "bad_address" };
+  // No port may survive URL normalization: a model picks the URLs it asks about
+  // and the provider behind this gate dials them, so an odd port turns a fetch
+  // ticket into a port probe of the provider's network. WHATWG URL drops the
+  // scheme's own default (`http://h:80`, `http://h:080` arrive as "no port"),
+  // so anything left in `parsed.port` is a port this literal really dials —
+  // including the cross-scheme `http://h:443` — and every one is refused.
+  if (parsed.port) return { ok: false, reason: "bad_address" };
   return { ok: true, host };
 }
 

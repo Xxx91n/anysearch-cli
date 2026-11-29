@@ -76,6 +76,12 @@ assert(addressRejects("http://example.com:443/"), "http on 443 is rejected");
 assert(addressRejects("https://example.com:80/"), "https on 80 is rejected");
 assert(checkFetchAddress("http://example.com:80/a", "example.com/a").ok, "port 80 is admitted");
 assert(checkFetchAddress("https://example.com:443/a", "example.com/a").ok, "port 443 is admitted");
+// The rule is "no port survives normalization", not "match the scheme": WHATWG
+// URL drops the scheme's own default however it is spelled, so `:080` becomes
+// the same URL the browser dials for `http://example.com`. What is left in
+// `parsed.port` is a port the fetch would really dial, and that is refused.
+assert(checkFetchAddress("http://example.com:080/a", "example.com/a").ok, "a zero-padded 80 normalizes away");
+assert(checkFetchAddress("https://example.com:0443/a", "example.com/a").ok, "a zero-padded 443 normalizes away");
 // The refusal text must name the port rule, or the model just retries another
 // spelling of the same URL. It has to name the pairing too: `http://host:443`
 // is refused, so a sentence saying "ports 80 and 443" would mislead.

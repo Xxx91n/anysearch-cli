@@ -174,9 +174,17 @@ function defaultRun(command: string, args: string[]): { status: number | null; s
   return { status: result.status, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
 }
 
-/** 一条给人复制粘贴的命令里的单个参数：只在需要时加引号，风格跟 cmd 一致。 */
+/**
+ * 一条给人复制粘贴的命令里的单个参数，按当前平台的 shell 规则加引号。
+ *
+ * 记录会跟着用户走，所以要按记下来那个平台的规矩写：Windows 用 cmd 的写法，
+ * 别的平台用 POSIX 单引号（`$`、反引号、`!` 在里面都是字面量，`'` 自身写成 `'\''`）。
+ * `%` 在 cmd 里加引号也拦不住展开，那种前缀直接不执行，见 applyInstallPlan。
+ */
 function shellArg(value: string): string {
-  return /[\s"&|^]/.test(value) || value.endsWith("\\") ? quoteForCmd(value) : value;
+  if (process.platform === "win32") return quoteForCmd(value);
+  if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value;
+  return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 /**
  * 能被本命令管理的包名形状。
@@ -580,6 +588,16 @@ export function applyInstallPlan(
     );
   }
   const removals = inspection.removals;
+  // Windows 上这条命令要经 cmd.exe，而 cmd 在双引号里照样展开 `%VAR%`：前缀里
+  // 有字面量 `%`（环境变量抄成了字面量、或配置里写的就是）时加引号也挡不住，
+  // 展开后的路径可能指向另一个目录，删的就是别人。没有要删的包就不必拦。
+  if (removals.length > 0 && process.platform === "win32" && inspection.prefix.includes("%")) {
+    throw new Error(
+      "这个全局前缀里有 %：" + inspection.prefix + "。" +
+      "Windows 的命令行会把 %…% 当环境变量展开，加引号也挡不住，" +
+      "展开后可能删到另一个目录。一个包都没删；装到不含 % 的前缀再试。",
+    );
+  }
   const record: InstallMigrationRecord = {
     version: 1,
     at,
@@ -604,7 +622,7 @@ export function applyInstallPlan(
     // 引号由 defaultRun 统一加（它知道会不会经 shell），这里传干净参数。
     const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
     record.executed.push({
-      // 这一行是给人复制粘贴的，所以要写成能直接跑的样子：带空格或带盘根时自己加引号。
+      // 这一行是给人复制粘贴的，所以要写成当前平台的 shell 里能直接跑的样子。
       command: "npm rm -g --prefix " + shellArg(inspection.prefix) + " " + removals.join(" "),
       status: result.status,
       stderr: result.stderr ?? "",

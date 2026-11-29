@@ -438,6 +438,73 @@ async function main(): Promise<void> {
         JSON.stringify(inspection.steps));
     }
 
+    // ---- 13b. 恢复记录里的命令：按当前平台的 shell 规则加引号 ---------------
+    //
+    // 这行是给人复制粘贴的，所以引号得在这个平台的 shell 里真能用：
+    // Windows 是 cmd 的写法，其它平台是 POSIX 的写法。带空格的前缀必须被包起来，
+    // 否则复制出来 `--prefix C:\Program Files\nodejs` 会被劈成两个参数。
+    {
+      const prefix = join(root, "record prefix with space");
+      installPackage(prefix, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(prefix, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(prefix, "ans", productTarget("bin/ans.cjs"));
+      writeShim(prefix, "ans-mcp", legacyTarget("dist/index.js"));
+
+      const result = applyInstallPlan(inspectInstall(prefix, "测试"), {
+        recordDir: join(root, "records-quote"),
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const command = result.record.executed[0]?.command ?? "";
+      check("13b: 带空格的前缀在记录里被引号包住",
+        command.includes("--prefix \"") || command.includes("--prefix '"), command);
+      check("13b: 包名的引号形态和平台一致",
+        process.platform === "win32" ? command.includes('"' + prefix + '"') : command.includes("'" + prefix + "'"),
+        command);
+      // POSIX 单引号里 `$` 是字面量，cmd 双引号里 `%` 才会展开——两种都要能过：
+      // 这里只保证带上特殊字符时确实加了引号，不规定用哪种引号。
+      const odd = join(root, "record $dollar `tick` prefix");
+      installPackage(odd, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(odd, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(odd, "ans", productTarget("bin/ans.cjs"));
+      writeShim(odd, "ans-mcp", legacyTarget("dist/index.js"));
+      const oddResult = applyInstallPlan(inspectInstall(odd, "测试"), {
+        recordDir: join(root, "records-quote-odd"),
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const oddCommand = oddResult.record.executed[0]?.command ?? "";
+      check("13b: 带 $ 和反引号的前缀在记录里被引号包住",
+        oddCommand.includes("--prefix \"") || oddCommand.includes("--prefix '"), oddCommand);
+    }
+
+    // ---- 13c. Windows 上 % 前缀一律不执行 ----------------------------------
+    //
+    // cmd.exe 在双引号里照样展开 `%VAR%`，加引号挡不住。展开后的路径可能指向
+    // 另一个目录，硬跑就是删别人的包，所以这个前缀直接拒绝。
+    if (process.platform === "win32") {
+      const prefix = join(root, "record-%APPDATA%-prefix");
+      installPackage(prefix, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(prefix, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(prefix, "ans", productTarget("bin/ans.cjs"));
+      writeShim(prefix, "ans-mcp", legacyTarget("dist/index.js"));
+
+      let ran = 0;
+      let refused = "";
+      try {
+        applyInstallPlan(inspectInstall(prefix, "测试"), {
+          recordDir: join(root, "records-percent"),
+          run: () => { ran++; return { status: 0, stdout: "", stderr: "" }; },
+        });
+      } catch (e) {
+        refused = (e as Error).message;
+      }
+      check("13c: % 前缀拒绝执行", refused.includes("一个包都没删"), refused || "(没抛)");
+      check("13c: 拒绝时一条命令都没跑", ran === 0, String(ran));
+      check("13c: 拒绝时连恢复记录都没写", !existsSync(join(root, "records-percent")));
+    } else {
+      // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
+      check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);
+    }
+
     // ---- 14. PRODUCT_COMMANDS 不能和 package.json 的 bin 漂开 --------------
     //
     // 这份清单决定"哪些名字归产品"：完整产品没装时靠它算要删谁，重装提示也靠它。
