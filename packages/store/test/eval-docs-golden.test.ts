@@ -157,7 +157,7 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       entries: [Object.assign({}, row, patch)],
       scopes: { [row.id]: good.scopes[row.id] ?? "live" },
     });
-    const hitsWithoutNegatives = { ...(row.expected as unknown as Record<string, unknown>), mustHitPaths: [{ path: "/widget", tolerate: [] }] };
+    const hitsWithoutNegatives: Record<string, unknown> = { ...(row.expected as unknown as Record<string, unknown>), mustHitPaths: [{ path: "/widget", tolerate: [] }] };
     delete hitsWithoutNegatives.mustNotHitPaths;
     for (const [label, doc] of [
       ["a domain that is not a lower-case slug", onlyRow({ domain: "Docs" })],
