@@ -1,3 +1,14 @@
+## Unreleased — #658: 评测语料单放 `eval-golden.json`，和发版账本分家（#655 收尾）
+
+一句话说清：**以前评测语料和发版账本挤在同一个 `eval-looks.json` 里，发版机器人一写坏就可能把整份语料一起带走。现在语料单放根目录 `eval-golden.json`，账本 `eval-looks.json` 只留发版记录，两边各写各的，账本写坏也带不走语料；推送门的根文件表、相关测试和三处文档指路都已同步改指新文件。**
+
+### Changed
+
+- **语料和账本分家**（`eval-golden.json`、`eval-looks.json`，由 #655 落地）：原 `golden` 块整块搬进根目录 `eval-golden.json`（只放 `schema`、`scopes`、`entries`），`eval-looks.json` 只留发版记录和 `schema_version: 1`。发版流程只写账本，人和回灌脚本只写语料。
+- **读语料遇错就停，不再当空集**（`packages/store/src/eval/golden-file.ts` 的 `readGoldenFile`）：文件不存在、JSON 损坏、schema 不对或字段形状不对就直接抛错，不再悄悄返回空集放行。
+- **推送门根文件表和测试对齐**（`scripts/preflight-plan.mjs` 的 `ROOT_READERS`、`scripts/test/preflight-root-readers.mjs`、`scripts/test/preflight-plan.test.mjs`）：新增 `eval-golden.json`（读者 kernel + store）；`eval-looks.json` 缩成只跑 store（kernel 的离线测试拆完只读语料）。
+- **三处文档改指新文件**（`docs/limitations.md`、`docs/eval/ip-corpus-probe-2026-11-07.md`、`docs/research/upstream-unblock-registry.md`）：原来写着语料在 `eval-looks.json` 的地方全改指 `eval-golden.json`。
+
 ## Unreleased — #614: 最小事实评测集：整页 vs 500 字，跑出覆盖率/漏检/成本
 
 一句话说清：**以前没人量过「整理时喂整页」到底多记住几条事实。现在有一份固定的小评测集（3 条知识 × 3 个材料页 × 10 条该记的事实），一条命令把同一批材料分别按「搜索给的 500 字片段」和「整页」喂进真正的整理流程，同一个判官逐条判「摘要里说没说这条事实」，输出覆盖率、漏检率和成本。跑下来（deepseek-v4.1-flash，同一个模型十四遍）：整页 13–23/30，片段 10–16/30，十四遍里十一遍为正、三遍打平，净多 0–10 条、中位数 +5；窗口外那一列每遍都是整页更高（多 2–10 条），这才是喂整页买到的深度。代价是每遍 +1279 个输入 token、+5.6k–25.6k 个输出 token，按 $0.30/$1.20 估整轮多花 $0.007–$0.017、平均多记一条 $0.0012–$0.0034；端点不报价时美元写「未知」，不写 0。十四遍里有五遍用的评测集后来被审掉两轮（拆了一条共用同一句引文的事实、把三条 text 砍到引文范围、再把一条和另一条说重了的事实换掉），所以分三组记在 `docs/eval/fact-coverage.md` 里，组和组之间不直接比。**
