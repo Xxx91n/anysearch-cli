@@ -59,9 +59,11 @@ assert(pins.length >= 2 && pins.every((p) => p === "node-version: 22"), "every s
 
 // --- 4. the ledger is a committed repo-root file --------------------------
 assert(fs.existsSync(path.join(root, "eval-looks.json")), "the OF look ledger is committed at the repo root");
+const ignoreLines = read(".gitignore").split("\n").map((line) => line.trim());
+assert(!ignoreLines.includes("eval-looks.json"), "eval-looks.json itself must not be gitignored");
 assert(
-  read(".gitignore").split("\n").every((l) => !l.trim().startsWith("eval-looks.json")),
-  "eval-looks.json must not be gitignored"
+  ignoreLines.includes("eval-looks.json.*.tmp"),
+  "the atomic-write temp file is gitignored (a killed write must not dirty the tree)"
 );
 
 // --- 5. append + compaction behaviour -------------------------------------

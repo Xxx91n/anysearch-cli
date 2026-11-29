@@ -69,3 +69,8 @@ apps/cli/.build-stamp.json
 # Complete product outputs (#298), built from the existing module sources.
 /apps/cli/mcp/
 /apps/cli/plugin/
+
+# atomic-write temp for the eval look ledger (`<file>.<pid>.tmp`, #660).
+# A killed write can leave one at the repo root; it is never a repo artifact,
+# and an untracked file there breaks ship-gate's clean-tree invariant.
+eval-looks.json.*.tmp
