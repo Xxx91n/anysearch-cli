@@ -259,13 +259,18 @@ export function isScratchRef(ref: unknown): boolean {
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
 
-// A file ref has to spell its path the way the file exists on disk: "./", "..",
-// "//", a leading "/" and a backslash resolve somewhere else than the string
-// the backfill writes, so the exact-match guard would never recognise its own
-// row. Both sides of a "#" are checked — "file#./row" is the same hole one
-// segment later.
+// A ref is written by the backfill and then compared with === , so a non-URL ref
+// may only hold the characters a repo-relative path is spelled with, one "#"
+// included. Anything else — a zero-width space copied out of a chat, a control
+// character, a backslash — is a different string that can never match the row it
+// names.
+const DOCS_GOLDEN_REF_CHARSET_RE = /^[A-Za-z0-9._/#-]+$/;
+
+// A file ref is compared with === against the string backfillRef(id) writes, so
+// it has to be spelled that one way: "./", "..", "//" and a leading "/" each name
+// the same file in another spelling and would never match. Both sides of a "#"
+// are checked — "file#./row" is the same hole one segment later.
 function pathSpellingWrong(ref: string): boolean {
-  if (ref.includes("\\")) return true;
   const [file, rowInFile] = ref.split("#");
   const dirty = (part: string) => part.split("/").some((s) => s === "" || s === "." || s === "..");
   return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
@@ -458,17 +463,21 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
     if (typeof prov.ref !== "string" || prov.ref.length < 4) p.push("provenance.ref required");
     // A row-inside-a-file ref is written "file#row": one "#", nothing empty on
     // either side. A URL keeps its "#" (a fragment is part of the URL, and no
-    // URL is compared to the backfill's ref). No ref may hold whitespace, and
-    // the path spelling is pathSpellingWrong's rule.
+    // URL is compared to the backfill's ref). No ref may hold whitespace, a
+    // non-URL ref may only hold path characters, and the path spelling is
+    // pathSpellingWrong's rule.
     if (typeof prov.ref === "string") {
       if (/\s/.test(prov.ref)) p.push("provenance.ref must not contain whitespace: '" + prov.ref + "'");
       if (!DOCS_GOLDEN_URL_RE.test(prov.ref)) {
+        if (!DOCS_GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
+          p.push("provenance.ref may only hold letters, digits, '.', '_', '-', '/' and one '#': '" + prov.ref + "'");
+        }
         const cut = prov.ref.indexOf("#");
         if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
           p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
         }
         if (pathSpellingWrong(prov.ref)) {
-          p.push("provenance.ref must be one normalized repo-relative path (no './', '../', '//', leading '/' or '\\'): " + prov.ref);
+          p.push("provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
         }
       }
     }

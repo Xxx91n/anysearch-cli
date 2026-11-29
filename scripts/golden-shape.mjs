@@ -33,10 +33,12 @@ function isScratchRef(ref) {
   if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
 }
-// Mirrors pathSpellingWrong: "./", "..", "//", a leading "/" and a backslash
-// all name a file the exact-match guard cannot recognise, on either side of a "#".
+// Mirrors DOCS_GOLDEN_REF_CHARSET_RE: a ref is compared with === against the
+// string the backfill writes, so a non-URL ref may only hold path characters.
+const GOLDEN_REF_CHARSET_RE = /^[A-Za-z0-9._/#-]+$/;
+// Mirrors pathSpellingWrong: "./", "..", "//" and a leading "/" name the same
+// file in a spelling the exact-match guard cannot recognise, on either side of a "#".
 function pathSpellingWrong(ref) {
-  if (ref.includes("\\")) return true;
   const [file, rowInFile] = ref.split("#");
   const dirty = (part) => part.split("/").some((s) => s === "" || s === "." || s === "..");
   return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
@@ -128,16 +130,19 @@ export function goldenShapeProblems(doc) {
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         // Same rules as validateDocsGoldenEntry: "file#row" for a file ref, no
-        // whitespace anywhere, and one normalized spelling of the path.
+        // whitespace anywhere, path characters only, one normalized spelling.
         if (typeof prov.ref === "string") {
           if (/\s/.test(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
           if (!GOLDEN_URL_RE.test(prov.ref)) {
+            if (!GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref may only hold letters, digits, '.', '_', '-', '/' and one '#': '" + prov.ref + "'");
+            }
             const cut = prov.ref.indexOf("#");
             if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
               problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
             }
             if (pathSpellingWrong(prov.ref)) {
-              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//', leading '/' or '\\'): " + prov.ref);
+              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
             }
           }
         }
