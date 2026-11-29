@@ -9,10 +9,20 @@
 // Reading also opens the corpus beside it (eval-golden.json) to drop a `golden`
 // block a pre-split checkout left behind, and writes one stderr line when it does.
 //
+// Reads are fail-closed: a missing or unreadable file, bad JSON, a root that is
+// not an object, a `looks` that is not an array, an unknown `schema`, or a row
+// that is not an object or lacks string `key`/`at` throws. Returning an empty
+// ledger instead is how the next append erased ten committed rows.
+//
+// Writes are atomic: the bytes land in `<file>.<pid>.tmp` in the same directory
+// and are renamed over the ledger, so a failed write leaves the old file
+// untouched. No .bak, no fsync, no retry — git is the backup, the commit is the
+// commit point, and a retry would spend the same look number twice.
+//
 // Compaction: a hard row cap keeps the file bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeStderr } from "../stderr";
 import { canonicalize } from "@anysearch-cli/retriever";
@@ -96,17 +106,34 @@ function hashRows(rows: LooksLedgerEntry[]): string {
   return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 }
 
-// Accepts both the legacy @1 shape ({key, at}) and @2; corrupt/unknown input degrades to empty.
+// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2; anything this
+// reader cannot vouch for throws instead of coming back as an empty ledger.
 export function readLooksLedger(file: string): LooksLedger {
-  if (!existsSync(file)) return emptyLooksLedger();
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    throw new Error("eval-looks: cannot read " + file + ": " + (e.code ?? e.message));
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return emptyLooksLedger();
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new Error("eval-looks: invalid JSON in " + file + ": " + (err as Error).message);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("eval-looks: root must be an object in " + file);
   }
   const parsedRoot = parsed as Record<string, unknown>;
-  if (!parsedRoot || typeof parsedRoot !== "object" || !Array.isArray(parsedRoot.looks)) return emptyLooksLedger();
+  const schema = parsedRoot.schema;
+  if (schema !== LOOKS_LEDGER_SCHEMA && schema !== LOOKS_LEDGER_LEGACY_SCHEMA) {
+    throw new Error("eval-looks: unknown schema " + JSON.stringify(schema) + " in " + file
+      + " (expected " + LOOKS_LEDGER_SCHEMA + " or " + LOOKS_LEDGER_LEGACY_SCHEMA + ")");
+  }
+  if (!Array.isArray(parsedRoot.looks)) {
+    throw new Error("eval-looks: looks must be an array in " + file);
+  }
   // Transitional: no writer produces a `golden` block any more, so this only
   // cleans a checkout made before the split — delete it once none can exist. The
   // corpus wins: drop the block, naming the rows that disagree on stderr. The
@@ -131,25 +158,34 @@ export function readLooksLedger(file: string): LooksLedger {
       }
     }
   }
+  const rows = j.looks as unknown[];
   const looks: LooksLedgerEntry[] = [];
-  for (const raw of j.looks as Array<Record<string, unknown>>) {
-    if (!raw || typeof raw.key !== "string" || typeof raw.at !== "string") continue;
+  for (let i = 0; i < rows.length; i++) {
+    const raw = rows[i];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new Error("eval-looks: row " + (i + 1) + " must be an object in " + file);
+    }
+    const row = raw as Record<string, unknown>;
+    if (typeof row.key !== "string" || typeof row.at !== "string") {
+      throw new Error("eval-looks: row " + (i + 1) + " needs string key and at in " + file);
+    }
     // Row-level Tolerant Reader: fields the normalizer does not model ride
     // through the spread instead of being rebuilt away.
     looks.push({
-      ...raw,
-      key: raw.key,
-      at: raw.at,
-      look: typeof raw.look === "number" ? raw.look : 0,
-      verdict: typeof raw.verdict === "string" ? raw.verdict : "unknown",
-      exitCode: typeof raw.exitCode === "number" ? raw.exitCode : -1,
+      ...row,
+      key: row.key,
+      at: row.at,
+      look: typeof row.look === "number" ? row.look : 0,
+      verdict: typeof row.verdict === "string" ? row.verdict : "unknown",
+      exitCode: typeof row.exitCode === "number" ? row.exitCode : -1,
     } as LooksLedgerEntry);
   }
   // Spread the parsed object first so every unknown root field keeps its
   // original position, then override the managed keys with normalized values.
+  // A legacy @1 read comes back as @2, so the next write persists the upgrade.
   return {
     ...j,
-    schema: typeof j.schema === "string" ? j.schema : LOOKS_LEDGER_LEGACY_SCHEMA,
+    schema: LOOKS_LEDGER_SCHEMA,
     looks,
     ...(j.compaction && typeof j.compaction === "object" ? { compaction: j.compaction as LooksLedgerCompaction } : {}),
   } as LooksLedger;
@@ -178,8 +214,22 @@ export function appendLook(ledger: LooksLedger, entry: LooksLedgerEntry, now: st
   };
 }
 
+// Atomic: write the whole document to a temp file beside the ledger, then
+// rename it over. A failure at either step removes the temp file and throws
+// with the old file untouched.
 export function writeLooksLedger(file: string, ledger: LooksLedger): void {
-  writeFileSync(file, JSON.stringify(ledger, null, 2) + "\n", "utf8");
+  const tmp = file + "." + process.pid + ".tmp";
+  try {
+    writeFileSync(tmp, JSON.stringify(ledger, null, 2) + "\n", "utf8");
+    renameSync(tmp, file);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing landed (or the temp is not a plain file): the original file is what matters
+    }
+    throw err;
+  }
 }
 
 // Latest row for a fingerprint pair; used by the release post-tag assertion.

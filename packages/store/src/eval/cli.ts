@@ -13,7 +13,7 @@ import { runWithSkipLedgerRecovery } from "./skip-ledger";
 import { advanceSwitch, probeSwitchIntegrity } from "./switch-run";
 import { fixtureDefinitionHash } from "./obs-fixtures";
 import { evaluateGate, mdeFor, wilson95, GATE_FAMILY_SIZE, sigmaDUpper, lockN, RELATION_GAIN_MIN_GAIN, RELATION_GAIN_LOCKED_N_CAP, OF_K_MAX, ofTable, SHIP_OVERRIDE_REASON_CODES, type EvalBaseline, type GainConclusion } from "./gate";
-import { appendLook, emptyLooksLedger, nextLook, readLooksLedger, writeLooksLedger } from "./looks-ledger";
+import { appendLook, emptyLooksLedger, nextLook, readLooksLedger, writeLooksLedger, type LooksLedger } from "./looks-ledger";
 import { activeIds, expiredEntries, readQuarantine } from "./quarantine-ledger";
 import { SqliteObservationStore } from "../observation";
 import { runTeardown, unrefPendingHandles } from "../teardown";
@@ -191,6 +191,16 @@ async function main(): Promise<number> {
   }
 
   if (calibrateIdx >= 0) {
+    // Read the ledger BEFORE spending 50 runs or writing the baseline: a corrupt
+    // ledger is a hard stop, not a signal to reset it. The reset below is the one
+    // deliberate write, and it needs a ledger this reader can vouch for.
+    let priorLooks: LooksLedger;
+    try {
+      priorLooks = readLooksLedger(LOOKS_LEDGER_PATH);
+    } catch (err) {
+      console.error("[eval:calibrate] " + (err instanceof Error ? err.message : String(err)));
+      return 2;
+    }
     // 50-run hard floor. Any run with passRate < 1 aborts calibration (exit 2):
     // a flaky-case floor is a quarantine signal, not a baseline. Idempotent; safe to re-run.
     const nArg = args[calibrateIdx + 1];
@@ -242,7 +252,6 @@ async function main(): Promise<number> {
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
     // calibration flips the fingerprint pair, so the pre-registered OF look ledger
     // resets. The ledger is the git-committed repo-root file; commit the reset with the baseline.
-    const priorLooks = readLooksLedger(LOOKS_LEDGER_PATH);
     // the reset drops `looks` and the now-orphaned `compaction`
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.

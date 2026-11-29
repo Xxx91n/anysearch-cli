@@ -10,8 +10,10 @@ import {
   emptyLooksLedger,
   latestLook,
   LOOKS_LEDGER_MAX_ROWS,
+  LOOKS_LEDGER_SCHEMA,
   nextLook,
   readLooksLedger,
+  writeLooksLedger,
   type LooksLedger,
   type LooksLedgerEntry,
 } from "../src/eval/looks-ledger";
@@ -85,7 +87,122 @@ const tmp = path.join(os.tmpdir(), "ans-t1-legacy-looks-" + process.pid + ".json
 fs.writeFileSync(tmp, JSON.stringify({ schema: "anysearch/eval-looks@1", looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z" }] }), "utf8");
 const up = readLooksLedger(tmp);
 assert(up.looks.length === 1 && up.looks[0] !== undefined && up.looks[0].verdict === "unknown", "legacy @1 rows upcast without crashing");
+assert(up.schema === LOOKS_LEDGER_SCHEMA, "a legacy @1 read comes back upgraded to @2");
 fs.rmSync(tmp, { force: true });
+
+// --- 7. fail-closed read: every broken input throws, none comes back empty --
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-t2-bad-looks-"));
+  const file = path.join(dir, "eval-looks.json");
+  const threw = (run: () => void): string => {
+    try {
+      run();
+      return "";
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+  // `content` is a JSON string when it is one, otherwise it is serialized: the
+  // raw-string form is how the not-JSON and null-root cases get written.
+  const badCase = (label: string, content: unknown): void => {
+    fs.rmSync(file, { force: true });
+    fs.writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content), "utf8");
+    assert(threw(() => readLooksLedger(file)) !== "", "a broken ledger throws: " + label);
+  };
+
+  // 1. the file is not there
+  fs.rmSync(file, { force: true });
+  assert(threw(() => readLooksLedger(file)).includes(file), "a missing ledger throws and names the file");
+  // 2. the file cannot be read (a directory sits where the ledger should be)
+  fs.mkdirSync(file);
+  assert(threw(() => readLooksLedger(file)) !== "", "an unreadable ledger throws");
+  fs.rmSync(file, { recursive: true, force: true });
+  // 3. not JSON
+  badCase("bad JSON", "{ \"schema\": ");
+  // 4. the root is not an object
+  badCase("array root", []);
+  badCase("null root", "null");
+  // 5. looks is not an array
+  badCase("looks not an array", { schema: LOOKS_LEDGER_SCHEMA, looks: {} });
+  badCase("looks missing", { schema: LOOKS_LEDGER_SCHEMA });
+  // 6. the schema is not one this reader knows
+  badCase("unknown schema", { schema: "anysearch/eval-looks@9", looks: [] });
+  badCase("missing schema", { looks: [] });
+  // 7. a row that is not an object, or carries no string key/at
+  badCase("row not an object", { schema: LOOKS_LEDGER_SCHEMA, looks: [42] });
+  badCase("row missing key", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ at: "2026-01-01T00:00:00.000Z" }] });
+  badCase("row key not a string", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: 7, at: "2026-01-01T00:00:00.000Z" }] });
+  badCase("row missing at", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h" }] });
+
+  // A well-formed ledger still reads, and unknown root and row fields ride through.
+  fs.rmSync(file, { force: true });
+  fs.writeFileSync(file, JSON.stringify({
+    schema: LOOKS_LEDGER_SCHEMA,
+    schema_version: 1,
+    future: { keep: true },
+    looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", look: 1, verdict: "pass", exitCode: 0, reviewerNote: "keep-me" }],
+  }), "utf8");
+  const good = readLooksLedger(file);
+  assert(good.looks.length === 1, "a well-formed ledger still reads");
+  const goodRoot = good as Record<string, unknown>;
+  assert(goodRoot.schema_version === 1 && JSON.stringify(goodRoot.future) === JSON.stringify({ keep: true }), "unknown root fields pass through");
+  assert((good.looks[0] as LooksLedgerEntry & { reviewerNote?: string }).reviewerNote === "keep-me", "unknown row fields pass through");
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// --- 8. atomic write: temp + rename, a failed write leaves the old bytes ----
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-t3-atomic-looks-"));
+  const file = path.join(dir, "eval-looks.json");
+  const ledger: LooksLedger = {
+    schema: LOOKS_LEDGER_SCHEMA,
+    looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", look: 1, verdict: "pass", exitCode: 0, integrity: "pass" }],
+  };
+  writeLooksLedger(file, ledger);
+  const before = fs.readFileSync(file, "utf8");
+  assert(JSON.parse(before).looks.length === 1, "the ledger lands on disk");
+  assert(fs.readdirSync(dir).every((name) => !name.endsWith(".tmp")), "a successful write leaves no temp file behind");
+
+  // The temp write fails (a directory sits on the temp path): the old file keeps every byte.
+  const tmpPath = file + "." + process.pid + ".tmp";
+  fs.mkdirSync(tmpPath);
+  let failedTemp = "";
+  try {
+    writeLooksLedger(file, { ...ledger, looks: [] });
+  } catch (e) {
+    failedTemp = String(e);
+  }
+  assert(failedTemp !== "", "a failed temp write throws");
+  assert(fs.readFileSync(file, "utf8") === before, "a failed temp write leaves the old bytes untouched");
+  fs.rmSync(tmpPath, { recursive: true, force: true });
+
+  // The rename fails (a non-empty directory sits where the ledger goes): the temp file is cleaned up.
+  const blocked = path.join(dir, "blocked.json");
+  fs.mkdirSync(blocked);
+  fs.writeFileSync(path.join(blocked, "keep"), "x", "utf8");
+  let failedRename = "";
+  try {
+    writeLooksLedger(blocked, ledger);
+  } catch (e) {
+    failedRename = String(e);
+  }
+  assert(failedRename !== "", "a failed rename throws");
+  assert(!fs.existsSync(blocked + "." + process.pid + ".tmp"), "a failed rename removes the temp file");
+  assert(fs.statSync(blocked).isDirectory(), "a failed rename leaves the destination alone");
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// --- 9. one writer, and a bad read never spends a look ---------------------
+{
+  const cliSrc = fs.readFileSync(path.join(root, "packages", "store", "src", "eval", "cli.ts"), "utf8");
+  assert(!cliSrc.includes("writeFileSync(LOOKS_LEDGER_PATH"), "the ledger is never written directly");
+  assert(cliSrc.includes("writeLooksLedger(LOOKS_LEDGER_PATH"), "the calibrate reset writes through writeLooksLedger");
+  assert(cliSrc.includes("writeLooksLedger(looksPath"), "the release append writes through writeLooksLedger");
+  assert(cliSrc.indexOf("readLooksLedger(looksPath)") < cliSrc.indexOf("evaluateGate(report"), "the ledger is read before the gate spends a look");
+  const calibrate = cliSrc.slice(cliSrc.indexOf("if (calibrateIdx >= 0)"), cliSrc.indexOf("const report = await runAll"));
+  assert(calibrate.includes("readLooksLedger(LOOKS_LEDGER_PATH)"), "calibrate reads the ledger");
+  assert(calibrate.indexOf("readLooksLedger(LOOKS_LEDGER_PATH)") < calibrate.indexOf("runAll(GOLDEN_CASES)"), "calibrate fails on a corrupt ledger before spending the 50 runs");
+}
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);
