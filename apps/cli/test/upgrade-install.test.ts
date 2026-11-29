@@ -149,11 +149,15 @@ async function main(): Promise<void> {
             stdout: (t: string) => { out.push(t); },
             stderr: (t: string) => { err.push(t); },
             env,
-            // 假 npm：真把旧包目录删掉，模拟 npm rm -g 的效果。
+            // 假 npm：只删 argv 里 --prefix 指的那个目录，模拟 npm rm -g 的效果。
+            // 不认 --prefix 的假 npm 会让「漏传 --prefix」这种 bug 测不出来——
+            // 以前它无视 argv、直接删闭包里的 prefix（#701）。
             run: (command: string, args: string[]) => {
               calls.push(command + " " + args.join(" "));
-              rmSync(join(prefix, "node_modules", "@anysearch-cli", "mcp"), { recursive: true, force: true });
-              rmSync(globalBinDir(prefix) + (process.platform === "win32" ? "\\ans-mcp.cmd" : "/ans-mcp"), { force: true });
+              const at = args.indexOf("--prefix");
+              const target = at >= 0 ? args[at + 1] : prefix;
+              rmSync(join(target, "node_modules", "@anysearch-cli", "mcp"), { recursive: true, force: true });
+              rmSync(globalBinDir(target) + (process.platform === "win32" ? "\\ans-mcp.cmd" : "/ans-mcp"), { force: true });
               return { status: 0, stdout: "", stderr: "" };
             },
           },
@@ -172,6 +176,11 @@ async function main(): Promise<void> {
       check("4: --apply 退 0", applyCode === 0, applied.err.join("") + applied.out.join(""));
       check("4: 只跑了一条 npm rm -g", calls.length === 1 && /^npm(\.cmd)? rm -g/.test(calls[0]!), calls.join(" | "));
       check("4: 卸掉的是旧包", calls[0]!.includes("@anysearch-cli/mcp"));
+      // #701: the removal must target the prefix the inspection read. Without
+      // this, a custom --prefix inspects one install and uninstalls from npm's
+      // default global root, while the record still names the custom one.
+      check("4: npm rm 带上了检查用的那个 prefix",
+        calls[0]!.includes("--prefix") && calls[0]!.includes(prefix), calls[0]!);
 
       const recordsDir = join(root, ".ans", ".install-migrations");
       const records = existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f.endsWith(".json")) : [];

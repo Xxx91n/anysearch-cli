@@ -581,9 +581,14 @@ export function applyInstallPlan(
   const run = opts.run ?? defaultRun;
   if (removals.length > 0) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    const result = run(npm, ["rm", "-g", ...removals]);
+    // The prefix the inspection read, not npm's own default. Without it
+    // `ans upgrade install --prefix D:\other --apply` inspects D:\other but
+    // uninstalls from the default global root, and the record below would name
+    // a prefix nothing was removed from. `--prefix` is honoured with `-g`:
+    // verified against npm 11 with a throwaway prefix.
+    const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
     record.executed.push({
-      command: "npm rm -g " + removals.join(" "),
+      command: "npm rm -g --prefix " + inspection.prefix + " " + removals.join(" "),
       status: result.status,
       stderr: result.stderr ?? "",
     });
