@@ -25,7 +25,7 @@ export async function runRecommend(args: string[]): Promise<number> {
   // and then resolve to silent full-fanout. Domains failing load are skipped
   // fail-open — a broken domain must not veto recommendations for the rest.
   const metas: DomainMeta[] = [];
-  for (const [file, dir] of listDomainTomls(domainSearchDirs())) {
+  for (const [file, dir] of listDomainTomls(domainSearchDirs(process.env, process.cwd()))) {
     const id = file.replace(/\.toml$/, "");
     try {
       const schema = loadDomain(join(dir, file));

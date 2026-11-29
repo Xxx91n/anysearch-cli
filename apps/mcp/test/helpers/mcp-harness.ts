@@ -39,7 +39,6 @@ export interface RpcHarness {
 }
 
 export interface HttpHarness {
-  base: string;
   post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: any }>;
   close: () => Promise<void>;
 }

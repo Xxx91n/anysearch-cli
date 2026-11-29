@@ -38,7 +38,7 @@ function readQueue(): HitlEntry[] {
 // semantics preserved). Returns true on write.
 function allowHost(host: string): boolean {
   const domainName = resolveActiveDomain().name;
-  const dirs = domainSearchDirs();
+  const dirs = domainSearchDirs(process.env, process.cwd());
   const tomlPath = domainTomlPath(process.cwd(), domainName, dirs);
   if (!existsSync(tomlPath)) throw new Error("domain TOML not found: " + tomlPath);
   const beforeHosts = loadDomainByNameIn(domainName, dirs).sources.urlAllowlist ?? [];
@@ -81,7 +81,7 @@ function allowHost(host: string): boolean {
   // D5: structured atomic write (tmp + rename); round-trip verify below.
   atomicWriteFile(tomlPath, next.join("\n"));
   // Verify: the written TOML must still parse and expose the host.
-  const schema = loadDomainByNameIn(domainName, domainSearchDirs());
+  const schema = loadDomainByNameIn(domainName, domainSearchDirs(process.env, process.cwd()));
   if (!(schema.sources.urlAllowlist ?? []).includes(host)) {
     throw new Error("allowlist write did not round-trip for host" + host);
   }

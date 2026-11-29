@@ -14,7 +14,7 @@ import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel"
 import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
 import { createEngine } from "../composition";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
-import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveConfigHome, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
+import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { wireChatMemory } from "./chat-memory";
 import { wireChatTaskBudget } from "./chat-task-budget";
@@ -34,6 +34,8 @@ export function createChatEngine(
   if (mode === "memory") {
     return createEngine(domain, {
       host,
+      // Design: chat keeps the one parse its caller already reported; a
+      // credential-file edit takes effect on the next `ans chat`, not mid-session.
       searchCredentials: searchCredentialSeam(opts.credentialsFile),
       ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
       ...timeout,
@@ -57,7 +59,10 @@ export async function runChat(argv: string[]): Promise<number> {
   }
   const printOnly = options.print || options.retryInterrupted;
   const logProgress = printOnly ? console.error : console.log;
-  const project = resolveProjectContext();
+  // #710: one frozen environment for the whole chat run. Every env/home/cwd
+  // read below comes from this snapshot, not from a later process.env write.
+  const host = captureHostEnv();
+  const project = resolveProjectContext(host.cwd);
 
   // Initialize retriever + domain over the DURABLE store (#129).
   // Design: use createPersistentEngine (ANS_DB_PATH, default
@@ -71,25 +76,22 @@ export async function runChat(argv: string[]): Promise<number> {
   // `active.declared` is what tells the engine whether a missing TOML is a fault
   // or the product's own default convention; the engine refuses the first and
   // falls back on the second, so this path does not re-decide it.
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(host.env);
   const domainName = active.name;
 
   // Design: parse the user credential file once here, hand the result to
   // both consumers, and report its fault here — so a broken file is said once.
-  // The model resolver also gets this `home`, since its endpoint-mismatch
+  // The model resolver also gets `host.home`, since its endpoint-mismatch
   // warning names that path.
-  const configHome = resolveConfigHome();
-  const credentialFile = readUserCredentials({ home: configHome });
+  const credentialFile = readUserCredentials({ home: host.home });
   const credentialFault = credentialFileWarning(credentialFile);
   if (credentialFault) process.stderr.write("[config] " + credentialFault + "\n");
 
   let engine: CompositionResult;
   let domain: DomainConfigPort;
   // sessions.domain is metadata only; record the domain actually in use so a
-  // fallback run does not claim a domain that failed to load.
-  // #710: one frozen environment for the whole chat run; all three engine
-  // fallbacks below see the same snapshot.
-  const host = captureHostEnv();
+  // fallback run does not claim a domain that failed to load. All three engine
+  // fallbacks below see the same `host` snapshot.
   let sessionDomain = domainName;
   // False only when the durable DB could not be opened at all; an in-memory
   // store must not be registered as a resumable session.
@@ -100,7 +102,7 @@ export async function runChat(argv: string[]): Promise<number> {
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
     });
-    domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs()) as DomainConfigPort;
+    domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs(host.env, host.cwd)) as DomainConfigPort;
   } catch (e: any) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the
@@ -174,7 +176,7 @@ export async function runChat(argv: string[]): Promise<number> {
   } catch (error: any) { process.stderr.write(error.message + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
-  const cfg = resolveLlmConfig({ home: configHome, flags, credentialsFile: credentialFile });
+  const cfg = resolveLlmConfig({ home: host.home, flags, credentialsFile: credentialFile });
   if (!cfg.provider || !cfg.model) {
     // #581: say what the files actually are, in one fixed order: broken file(s),
     // then the half-written one (file, env, or CLI layer), then the stored key
@@ -202,7 +204,7 @@ export async function runChat(argv: string[]): Promise<number> {
       provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, api: cfg.api, apiKey: cfg.apiKey,
       // #113: custom endpoints have no catalog window; the wiring
       // reads the env here (kernel stays env-free). Unknown window -> 128000.
-      contextWindow: parseContextWindow(process.env.ANS_LLM_CONTEXT_WINDOW),
+      contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
   } catch (e: any) {
     process.stderr.write("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
@@ -305,7 +307,7 @@ export async function runChat(argv: string[]): Promise<number> {
       };
       // Construct PiAgentRuntime and run.
       // models undefined fix — session.models is now properly initialized.
-      const interactive = !printOnly && !process.env.ANS_NO_INTERACTIVE;
+      const interactive = !printOnly && !host.env.ANS_NO_INTERACTIVE;
       const runtime = new PiAgentRuntime({
         signal: cancellation.signal,
         retriever,

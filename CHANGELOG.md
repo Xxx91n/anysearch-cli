@@ -8,13 +8,16 @@
 - **引擎只换 provider，不换 engine**（`packages/kernel/src/engine.ts`）：新增不在 `RetrieverPort` 上的 `replaceProviders()`；`search()` 最前面调刷新钩子，并把这一跑要用的整代快照交给 fanout，在途请求继续用旧代。`FusedEnvelope.metadata` 新增 `credentialSources` / `providerBuildErrors`，`search_web` / `research_web` 报的是这一跑那一代（`research_web` 报最后一轮），不再搜索完去读可能已经被别的请求换掉的全局字段。
 - **失败语义**（同文件）：解析抛错同一次刷新重试一次，还失败就走 env-only 兜底并记 `status: "failed"`，不保留旧文件 key；文件坏了用解析器的故障结果建新代，修好后下一次搜索自动恢复；新 key 构造失败的那臂在新代里缺席，旧臂不保留；上游拒绝按现有 `permanent-auth` 报错，不在同请求里重试。env key 仍是启动快照，改了要重启。
 - **HostEnv 入参**（`packages/kernel/src/host-env.ts`，#710）：`createEngine` 的 `env` 选项换成必填 `host: HostEnv`（`env` / `cwd` / `home` 的冻结快照）。刷新、默认 domains 链、领域 TOML 路径、URL 策略和 attribution 根都读这份快照，装配里不再额外读 `process.env` / `process.cwd()`；CLI/MCP 在边界各捕一次，`CompositionResult` 带上 `host`。env 里的 allowlist / domains / attribution 变量因此也是启动快照，改了要重启；凭据文件仍是每次搜索前重读。
-- **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「a running MCP server rereads the file on its next search」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。
+- **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「the next search rereads this file, so no restart is needed (an `ans chat` session keeps the snapshot it started with)」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。`ans chat` 仍是启动快照，提示不再把会话内热更说成事实。
+- **自定义宿主兼容**：实现 `RetrieverPort` 的宿主没写 `credentialSources` / `providerBuildErrors` 时，`search_web` / `research_web` 退回引擎自己的记录（对不刷新宿主就是启动代次），并在文档里写明这是兜底，不是本代快照。
 
 ### Tests
 
 - `packages/kernel/test/credential-refresh.test.ts`：真 anysearch 臂 + 本地 MCP 桩，钉 key A→B 在线上、坏文件→修好、删 binding、解析抛错重试一次、构造失败臂缺席旧臂不留、并发只读一次、在途请求用旧代；secret 断言覆盖 stderr。
 - `apps/mcp/test/credential-refresh.test.ts`：真 `createDefaultEngine` + stdio/HTTP 两条传输共用一个引擎，临时 HOME 下改文件后下一次搜索用新 key，坏文件/修复、文案和 secret 一起验。
-- `packages/kernel/test/host-env.test.ts`：home 对齐、冻结、缺 home 抛错、捕获后不再跟 `process.env`。
+- `packages/kernel/test/host-env.test.ts`：home 对齐、冻结、缺 home 抛错、空 `USERPROFILE` 不压过 `HOME`、捕获后不再跟 `process.env`。
+- 手动注册臂：`credential-refresh` 有一例带刷新钩子的引擎，注册后换整代，下一次搜索仍带上这支臂。
+- 自定义宿主：`failure-semantics` 用一份不写代次字段的 envelope，验 `search_web` / `research_web` 都退回引擎记录。
 - 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
 
 ## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描

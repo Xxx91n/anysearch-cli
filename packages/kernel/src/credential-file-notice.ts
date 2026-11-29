@@ -25,10 +25,12 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
 }
 
 /**
- * #715: both a search command and a running MCP server reread the file before
+ * A one-shot search command and a running MCP server reread the file before
  * every search, so a repair takes effect on the next search — no restart.
+ * `ans chat` is the exception: it hands its startup parse to the engine and
+ * keeps that snapshot for the life of the session.
  */
-const NEXT_SEARCH = "a running MCP server rereads the file on its next search";
+const NEXT_SEARCH = "the next search rereads this file, so no restart is needed (an `ans chat` session keeps the snapshot it started with)";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`

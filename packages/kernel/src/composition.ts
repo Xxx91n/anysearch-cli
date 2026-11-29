@@ -661,7 +661,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
       // (env -> CWD -> caller-supplied dirs), then hand the engine a reloader that
       // reports a failed re-read instead of hiding it behind "unchanged".
       const tomlPath = domainTomlPath(host.cwd, domain, domainsDirs, host.env);
-      const reload = createDomainReloader(tomlPath, domainsDirs);
+      const reload = createDomainReloader(tomlPath, domainsDirs, undefined, host.env, host.cwd);
       let liveSchema = schema;
       // #306: a failed re-read becomes the same three-state failure the build
       // used, with the reloader's own `fault` kept intact — a declared name that
@@ -788,9 +788,12 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   };
   engine = new RetroaererdEngine(currentGeneration.providers, {
     ...engineOpts,
-    generation: currentGeneration,
     beforeSearch: ensureFreshCredentials,
   });
+  // Install the full generation (search arms, fetch arms, and the credential
+  // record) through the one swap path; the positional array above only seeds
+  // the constructor.
+  engine.replaceProviders(currentGeneration);
   const retriever: RetrieverPort = engine;
   const observation = new SqliteObservationStore(dbPath);
   const result: CompositionResult = {

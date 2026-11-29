@@ -476,6 +476,33 @@ async function main() {
       assert(res?.structuredContent === undefined, "research_web unreadable round without results: no structuredContent");
     }
 
+    // ---- 5d. a custom RetrieverPort that omits the generation fields falls back ----
+    {
+      const env = emptyEnvelope(["exa"]);
+      const eng = {
+        ...makeEngine(async () => env),
+        providerBuildErrors: { exa: "permanent: missing/invalid credential — set the provider's API key env" },
+        credentialSources: { status: "resolved", tavily: "none", exa: "env", anysearch: "none" },
+        // No stamping: this is the host-written envelope shape the fallback exists for.
+        retriever: { search: async () => env },
+      } as unknown as CompositionResult;
+      const h = captureHandlers(eng);
+      const res = await h.search_web({ query: "x" });
+      const doc = JSON.parse(String(res?.content?.[0]?.text));
+      assert(doc.credentialSources?.exa === "env",
+        "custom host: omitted credentialSources falls back to the engine record");
+      assert(typeof doc.providerBuildErrors?.exa === "string",
+        "custom host: omitted providerBuildErrors falls back to the engine record");
+      const sc = res?.structuredContent as Record<string, any>;
+      assert(sc?.credentialSources?.exa === "env", "custom host: structuredContent takes the same fallback");
+      assert(typeof sc?.providerBuildErrors?.exa === "string", "custom host: build errors reach structuredContent");
+
+      const research = await h.research_web({ question: "x", depth: "brief" });
+      const rdoc = JSON.parse(String(research?.content?.[0]?.text));
+      assert(rdoc.credentialSources?.exa === "env", "custom host: research_web takes the same fallback");
+      assert(typeof rdoc.providerBuildErrors?.exa === "string", "custom host: research_web build errors fall back too");
+    }
+
     // ---- 6. Partial failure with results stays a success + metadata ----
     {
       const eng = makeEngine(async () => partialEnvelope(), {

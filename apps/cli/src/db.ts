@@ -8,10 +8,7 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // The CLI's domains-dir chain. The tail (repo-root vs package copy, and the
 // source-checkout guard) lives in store's hostDomainsDirs.
-export function domainSearchDirs(
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
-): string[] {
+export function domainSearchDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   // dev runs under tsx and the published bundle is ESM, so import.meta.url is
   // the only source; keep the __dirname branch for a CJS-inline build.
   const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));

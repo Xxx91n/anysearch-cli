@@ -103,8 +103,12 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               signal,
             });
             rounds++;
-            lastCredentialSources = envelope.metadata?.credentialSources ?? null;
-            lastProviderBuildErrors = envelope.metadata?.providerBuildErrors ?? {};
+            // A custom RetrieverPort may omit these; fall back to the engine's
+            // own record, which is the startup generation for such a host.
+            lastCredentialSources = envelope.metadata?.credentialSources === undefined
+              ? eng.credentialSources
+              : envelope.metadata.credentialSources;
+            lastProviderBuildErrors = envelope.metadata?.providerBuildErrors ?? eng.providerBuildErrors;
             // #209: a cancelled research call stops after the aborted round —
             // no further provider quota, no post-cancellation work.
             if (signal?.aborted) break;
@@ -174,7 +178,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // that actually ran, even when its arm lists were unreadable or the
           // caller aborted it.
           const providerFailures = providerFailureMetadata(lastProviderBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
-          const credentialSources = lastCredentialSources;
+          const credentialSources = lastCredentialSources ?? null;
 
           // Re-derive attribution over the MERGED result set so claim
           // evidence sourceKeys point into the same results array this tool returns.

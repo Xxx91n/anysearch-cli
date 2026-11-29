@@ -81,12 +81,19 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             return toolFailure(allProvidersFailedText("search_web", failedProviders, providerErrorClasses, providerErrorRetryAfter));
           }
           // Partial success: at least one arm answered, so isError stays false
-          // while these fields name the degraded arms.
-          const providerFailures = providerFailureMetadata(envelope.metadata.providerBuildErrors, failedProviders, providerErrorClasses, providerErrorRetryAfter);
+          // while these fields name the degraded arms. A custom RetrieverPort
+          // predates the two generation fields; when it omits them, fall back
+          // to the engine's own record (documented as a compatibility fallback,
+          // not a this-generation snapshot).
+          const providerBuildErrors = envelope.metadata.providerBuildErrors ?? eng.providerBuildErrors;
+          const providerFailures = providerFailureMetadata(providerBuildErrors, failedProviders, providerErrorClasses, providerErrorRetryAfter);
           // The credential record of the generation this fanout used. Read from
           // the envelope, not `eng.credentialSources`: another request may have
-          // swapped the generation while this search was running.
-          const credentialSources = envelope.metadata.credentialSources ?? null;
+          // swapped the generation while this search was running. An absent
+          // field (not `null`) means a custom host did not write it.
+          const credentialSources = envelope.metadata.credentialSources === undefined
+            ? eng.credentialSources
+            : envelope.metadata.credentialSources;
           const partial = isPartialPool(cancelledProviders);
           const topResults = envelope.results.slice(0, 10);
           // One read for both halves: the same budget in the text JSON and in

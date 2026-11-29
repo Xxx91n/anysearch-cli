@@ -1,7 +1,7 @@
-// #710: the environment one assembly sees, captured once at the host boundary.
-// Assembly code reads `host.env` for credentials; it must not read process.env
-// itself. A captured snapshot is frozen so a later mutation cannot leak into a
-// search that has already resolved its credentials.
+// The environment one assembly sees, captured once at the host boundary.
+// Assembly code reads `host.env`; it must not read process.env itself. A
+// captured snapshot is frozen so a later mutation cannot leak into a search
+// that has already resolved its credentials.
 
 import { resolveConfigHome } from "@anysearch-cli/store";
 
@@ -16,12 +16,13 @@ export interface HostEnv {
 
 /**
  * Pure constructor for tests and hosts that already parsed their environment.
- * It never reads process.env or the filesystem. Missing home is an error, not
- * a silent fallback to the developer's home directory.
+ * It never reads process.env or the filesystem. An empty or whitespace-only
+ * home value is treated as absent; if neither name has a value, that is an
+ * error rather than a fallback to the developer's home directory.
  */
 export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?: string }): HostEnv {
   const env: NodeJS.ProcessEnv = { ...input.env };
-  const home = input.home ?? env.USERPROFILE ?? env.HOME;
+  const home = (input.home ?? "").trim() || (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim();
   if (!home) {
     throw new Error("HostEnv requires home: name HOME/USERPROFILE in env or pass home explicitly");
   }
@@ -34,6 +35,9 @@ export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?:
 /**
  * The one boundary constructor. Reads the global environment once and freezes
  * it; CLI command entries and the MCP startup path are the only callers.
+ * `resolveConfigHome` falls back to `os.homedir()` when neither HOME nor
+ * USERPROFILE is set, so the snapshot pins that home and writes it into both
+ * names; `host.home` is never invented by `makeHostEnv` itself.
  */
 export function captureHostEnv(): HostEnv {
   return makeHostEnv({

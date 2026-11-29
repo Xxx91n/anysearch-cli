@@ -503,3 +503,21 @@ test("an in-flight search keeps its old generation while a new one takes over", 
   assert.deepEqual(secondResult.metadata.providerBuildErrors, { old: "unexpected construction fault" },
     "the build record travels with the generation it describes");
 });
+
+test("a manually registered arm survives a credential generation swap", async () => {
+  const manual = mockProvider("manual", ["https://example.com/manual"]);
+  const engine = new RetroaererdEngine([], {
+    requestTimeoutMs: 5000,
+    beforeSearch: () => ({ providers: [], providerBuildErrors: {} }),
+  });
+  (engine as unknown as { registerProvider: (p: SearchProvider) => void }).registerProvider(manual);
+
+  const first = await engine.search({ query: "manual", mode: "fast" });
+  assert.deepEqual(first.metadata.providersQueried, ["manual"],
+    "the manual arm is in the generation before any swap");
+
+  engine.replaceProviders({ providers: [], providerBuildErrors: {} });
+  const second = await engine.search({ query: "manual again", mode: "fast" });
+  assert.deepEqual(second.metadata.providersQueried, ["manual"],
+    "the manual arm is merged into the generation the hook returns");
+});

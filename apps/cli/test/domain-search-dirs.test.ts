@@ -18,7 +18,7 @@ test("source checkout reads the committed repo-root domains before the generated
     // Run from a neutral project: a cwd that is apps/cli would make the
     // generated apps/cli/domains look like a project-local domains/ dir.
     process.chdir(project);
-    const dirs = domainSearchDirs({});
+    const dirs = domainSearchDirs({}, process.cwd());
     const root = join(repoRoot, "domains");
     const pkg = join(repoRoot, "apps", "cli", "domains");
     assert.ok(dirs.includes(root), "the repo-root domains dir is on the chain");
@@ -34,7 +34,7 @@ test("running from a package inside the checkout does not put the build copy fir
   const before = process.cwd();
   try {
     process.chdir(join(repoRoot, "apps", "cli"));
-    const dirs = domainSearchDirs({});
+    const dirs = domainSearchDirs({}, process.cwd());
     const root = join(repoRoot, "domains");
     const pkg = join(repoRoot, "apps", "cli", "domains");
     assert.ok(dirs.indexOf(root) < dirs.indexOf(pkg), "the root still comes before the package copy");
@@ -49,7 +49,7 @@ test("a user project inside the checkout keeps its own domains dir", () => {
   try {
     mkdirSync(join(project, "domains"));
     process.chdir(project);
-    const dirs = domainSearchDirs({});
+    const dirs = domainSearchDirs({}, process.cwd());
     assert.ok(dirs.includes(join(project, "domains")), "the project-local domains dir is not treated as a build copy");
   } finally {
     process.chdir(before);

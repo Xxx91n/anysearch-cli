@@ -4,17 +4,14 @@
 import type { CredentialFileNotice } from "./credential-file-notice";
 
 /**
- * What search-credential resolution concluded. `undefined` at the consumer means
- * "nobody asked" (see `CompositionResult.credentialSources`), so this type only
- * covers the two cases where a resolution actually ran.
+ * What search-credential resolution concluded. `undefined` at a consumer means
+ * no seam was configured (see `CompositionResult.credentialSources`); this type
+ * covers only a resolution that ran.
  */
 export type CredentialSources =
   /**
-   * Resolution completed. The writer labels all three arms, `"none"` when an
-   * arm has no key.
-   *
-   * Design: require all three and label the keyless arm - an omitted field and
-   * a missing key used to look the same, and only the writer knows which it is.
+   * Resolution completed. All three arms are labelled; `"none"` means the arm
+   * has no key (missing, empty, and whitespace-only all read as none).
    */
   | {
       status: "resolved";
@@ -22,13 +19,10 @@ export type CredentialSources =
       exa: CredentialSourceLabel;
       anysearch: CredentialSourceLabel;
       /**
-       * Present only when the user credential file exists but could not be used:
-       * the file's classification plus one sentence built from it. Absent means
-       * "nobody reported a fault" — a healthy file, no file at all, or a seam
-       * that never read one. It describes the generation it travels with: a
-       * running host re-resolves before each search, so a repair shows up on the
-       * next search instead of needing a restart. Never carries the path or the
-       * raw error sentence, which can quote the file (spec S2).
+       * Present when the user credential file exists but could not be used:
+       * the fault classification plus one sentence built from it. Absent means
+       * no fault was reported. It never carries the path or the raw error
+       * sentence, which can quote the file.
        */
       credentialFileFault?: CredentialFileNotice;
     }

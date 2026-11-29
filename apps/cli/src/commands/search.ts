@@ -225,7 +225,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // the default domain's [budget] still has to be attached.
   const defaultDomain = config
     ? null
-    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs() });
+    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs(engine.host.env, engine.host.cwd) });
   if (defaultDomain?.state === "failed" && defaultDomain.fatal) {
     throw new DomainConstraintError(defaultDomain);
   }

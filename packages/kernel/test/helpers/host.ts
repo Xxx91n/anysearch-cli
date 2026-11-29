@@ -2,7 +2,7 @@
 // callers capture the host at their boundary; these tests either supply their
 // own env or drive process.env, and both become one frozen snapshot here.
 
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureHostEnv, makeHostEnv, type HostEnv } from "../../src/host-env";
@@ -18,11 +18,15 @@ function testHome(): string {
   return fallbackHome;
 }
 
-export function testHost(env: NodeJS.ProcessEnv = {}, opts: { home?: string; cwd?: string } = {}): HostEnv {
+process.on("exit", () => {
+  if (fallbackHome) rmSync(fallbackHome, { recursive: true, force: true });
+});
+
+function testHost(env: NodeJS.ProcessEnv = {}, opts: { home?: string; cwd?: string } = {}): HostEnv {
   return makeHostEnv({
     env,
     cwd: opts.cwd ?? process.cwd(),
-    home: opts.home ?? env.USERPROFILE ?? env.HOME ?? testHome(),
+    home: (opts.home ?? "").trim() || (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || testHome(),
   });
 }
 

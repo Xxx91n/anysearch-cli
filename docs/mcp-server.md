@@ -120,7 +120,12 @@ provider-failure fields). It never carries
 
 the result list itself. `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
-a host that implements `RetrieverPort` itself must write all three. Both tools
+a host that implements `RetrieverPort` itself must write all three. The two
+generation fields are optional on a host-written envelope: when a custom
+`RetrieverPort` omits `credentialSources` or `providerBuildErrors`, the tools
+fall back to the engine's own record. For a host that never refreshes, that is
+the startup generation, not a per-search snapshot; the built-in engine always
+writes both fields. Both tools
 fail the call with `retriever envelope metadata missing <field>` when a list is
 absent, or `retriever envelope metadata malformed: <field> must be a string[] of
 provider ids` when one is present but unusable — both name the caller and round

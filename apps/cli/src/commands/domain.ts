@@ -22,7 +22,7 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 // Domain names discoverable on the resolution chain (shared lister; one
 // implementation for both call sites).
 function listDomains(): Set<string> {
-  return new Set([...listDomainTomls(domainSearchDirs()).keys()].map((f) => f.replace(/\.toml$/, "")));
+  return new Set([...listDomainTomls(domainSearchDirs(process.env, process.cwd())).keys()].map((f) => f.replace(/\.toml$/, "")));
 }
 
 function printAvailable(): void {
@@ -50,7 +50,7 @@ export async function runDomain(args: string[]): Promise<number> {
     const constraint = resolveDomainConstraint({
       name: active.name,
       declared: active.declared,
-      dirs: domainSearchDirs(),
+      dirs: domainSearchDirs(process.env, process.cwd()),
     });
     console.log("当前领域：" + current + (active.declared ? "" : "（没指定，用默认）"));
     if (persisted.ANS_DOMAIN) {
@@ -85,7 +85,7 @@ export async function runDomain(args: string[]): Promise<number> {
   // Validate the whole thing — file, inheritance chain, every field — before
   // anything is written. Nothing below can leave the old selection replaced by
   // one that does not load.
-  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs: domainSearchDirs() });
+  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs: domainSearchDirs(process.env, process.cwd()) });
   if (constraint.state === "failed") {
     process.stderr.write(
       "没换成 " + newDomain + "。原来用的是 " + current + "，没动。\n" +

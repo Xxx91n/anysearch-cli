@@ -26,6 +26,12 @@ test("makeHostEnv refuses to invent a home", () => {
   );
 });
 
+test("makeHostEnv treats an empty home key as absent", () => {
+  const host = makeHostEnv({ env: { HOME: "/home", USERPROFILE: "" }, cwd: "/project" });
+  assert.equal(host.home, "/home");
+  assert.equal(host.env.USERPROFILE, "/home");
+});
+
 test("captureHostEnv stops seeing process.env writes", () => {
   const before = process.env.ANS_715_HOST_PROBE;
   process.env.ANS_715_HOST_PROBE = "captured";

@@ -252,11 +252,15 @@ export class RetroaererdEngine {
   // and returns the generation that fanout must use, so a swap during the call
   // cannot relabel the result. Absent on directly constructed engines.
   private beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined;
+  // Arms added through the test seam stay attached across credential swaps;
+  // the composition root never owns them, so merging here is the only place
+  // that can keep them.
+  private manualProviders: SearchProvider[] = [];
 
   // decision 1C: constructor accepts providers array.
   // decision 2A: optional BudgetLedger + sessionId for per-call billing.
-  constructor(providers: SearchProvider[] = [], opts?: { generation?: ProviderGeneration; ledger?: BudgetLedgerPort; sessionId?: string; anchors?: ResumeAnchorsPort; attributionJudge?: JudgeFn; sourceWeights?: Record<string, number>; attributionCalibration?: AttributionCalibration; urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string }; domainName?: string; repoVertical?: () => SearchRequest["vertical"]; gate?: Partial<SufficiencyGate>; requestTimeoutMs?: number; beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined }) {
-    this.currentGeneration = opts?.generation ?? { providers: [...providers], providerBuildErrors: {} };
+  constructor(providers: SearchProvider[] = [], opts?: { ledger?: BudgetLedgerPort; sessionId?: string; anchors?: ResumeAnchorsPort; attributionJudge?: JudgeFn; sourceWeights?: Record<string, number>; attributionCalibration?: AttributionCalibration; urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string }; domainName?: string; repoVertical?: () => SearchRequest["vertical"]; gate?: Partial<SufficiencyGate>; requestTimeoutMs?: number; beforeSearch?: () => ProviderGeneration | Promise<ProviderGeneration> | undefined }) {
+    this.currentGeneration = { providers: [...providers], providerBuildErrors: {} };
     this.ledger = opts?.ledger;
     this.sessionId = opts?.sessionId;
     this.anchors = opts?.anchors;
@@ -282,11 +286,25 @@ export class RetroaererdEngine {
     this.beforeSearch = opts?.beforeSearch;
   }
 
-  // Internal convenience, not on RetrieverPort. A manually added arm belongs to
-  // the current generation until the next credential swap replaces the set.
+  // Internal convenience, not on RetrieverPort. A manually added arm survives
+  // credential swaps; if a swapped generation carries the same id, the manual
+  // arm wins, matching the old "replace by id" behaviour.
   private registerProvider(provider: SearchProvider): void {
-    const without = this.currentGeneration.providers.filter((p) => p.id !== provider.id);
-    this.currentGeneration = { ...this.currentGeneration, providers: [...without, provider] };
+    const without = this.manualProviders.filter((p) => p.id !== provider.id);
+    this.manualProviders = [...without, provider];
+    this.currentGeneration = this.withManualProviders(this.currentGeneration);
+  }
+
+  private withManualProviders(generation: ProviderGeneration): ProviderGeneration {
+    if (this.manualProviders.length === 0) return generation;
+    const manualIds = new Set(this.manualProviders.map((p) => p.id));
+    return {
+      ...generation,
+      providers: [
+        ...generation.providers.filter((p) => !manualIds.has(p.id)),
+        ...this.manualProviders,
+      ],
+    };
   }
 
   /**
@@ -297,7 +315,7 @@ export class RetroaererdEngine {
    * later searches take.
    */
   replaceProviders(generation: ProviderGeneration): void {
-    this.currentGeneration = { ...generation, providers: [...generation.providers] };
+    this.currentGeneration = this.withManualProviders({ ...generation, providers: [...generation.providers] });
   }
 
   // Fanout search: parallel provider queries, one request-level deadline, RRF fusion.
@@ -309,7 +327,11 @@ export class RetroaererdEngine {
     // between the reread and the provider snapshot cannot pair new providers
     // with the previous credential record. `undefined` means no credential seam
     // was configured, so the engine's own current generation is the answer.
-    const generation = (this.beforeSearch ? await this.beforeSearch() : undefined) ?? this.currentGeneration;
+    // The refresh runs before the fanout clock: a local file reread and a
+    // provider rebuild are request preparation, not provider work, so they
+    // do not consume the request deadline.
+    const baseGeneration = (this.beforeSearch ? await this.beforeSearch() : undefined) ?? this.currentGeneration;
+    const generation = this.withManualProviders(baseGeneration);
     const start = Date.now();
     const gate = this.gate;
     const retrievalTraceId = randomUUID().replace(/-/g, "");
