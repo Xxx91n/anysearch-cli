@@ -1,28 +1,21 @@
-# Weekly live corpus run — the 82 network-backed entries on real providers,
-# once a week, never a required check.
+# Weekly live corpus run — the network-backed entries on real providers, once a
+# week, never a required check.
 #
-# Design: a separate workflow, not an extension of `test-online` — that job is
-# pinned by the release smoke gate (no disable, no continue-on-error), has no
-# build step, and a missing `apps/cli/dist` makes both online executors SKIP with
-# exit 0. That combination is how "the 82 live entries ran in CI" used to be a
-# fiction. This workflow builds the real CLI first, then runs those executors.
+# Why its own workflow: `test-online` is pinned by the release smoke gate (no
+# disable, no continue-on-error), has no build step, and both online executors
+# SKIP with exit 0 when `apps/cli/dist` is missing. This one builds the CLI first.
 #
-# Design: `continue-on-error` at the job level — a red round is a measurement,
-# not a release blocker. The counts, the four coverage columns and the artifacts
-# are the output; more than half UNMEASURED prints INCONCLUSIVE and exits 1, a
-# hole in the measurement, never a pass.
+# Why job-level continue-on-error: a red round is a measurement, not a release
+# blocker. Over half UNMEASURED prints INCONCLUSIVE and exits 1 — a hole in the
+# measurement, never a pass.
 #
-# Credentials: the two secrets this repo actually has — ANYSEARCH_API_KEY and
-# TAVILY_API_KEY. `test-online` in ci.yml also wires EXA_API_KEY, which is not a
-# repo secret, so EXA runs its keyless free-quota arm here. Same provider
-# families, different arm — the source mix is not byte-identical to the
-# per-commit lane, and a report line naming tavily or anysearch as dead says
-# nothing about exa.
+# Why no ANS_EVAL_REQUEST_TIMEOUT_MS: this lane runs the user clock; the
+# extended-budget calibration is a separate run (docs/eval/request-timeout-budget.md),
+# and the coverage columns come from eval-golden.json's labels alone.
 #
-# Design: the user clock — this workflow does NOT set
-# ANS_EVAL_REQUEST_TIMEOUT_MS (the extended-budget calibration runs elsewhere,
-# docs/eval/request-timeout-budget.md), and the coverage columns are computed
-# from eval-golden.json's labels alone, so extended numbers cannot enter them.
+# Credentials: ANYSEARCH_API_KEY and TAVILY_API_KEY are the secrets this repo
+# has; EXA_API_KEY is wired but unset, so EXA runs its keyless free-quota arm.
+# Adding the secret aligns this lane with test-online's provider mix.
 
 name: eval-live-weekly
 
@@ -42,9 +35,13 @@ concurrency:
 
 jobs:
   live:
-    name: live corpus (82 entries, non-blocking)
+    name: live corpus (non-blocking)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A cold round is build (1–5 min) + the serial live entries (7–14) + the
+    # vertical matrix (5–13). At 20 minutes the job gets killed mid-run, and a
+    # killed job runs no later step: no summary, no artifact, while
+    # continue-on-error keeps the run looking fine. The cap is a backstop.
+    timeout-minutes: 60
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -61,30 +58,29 @@ jobs:
       - name: build the CLI
         run: pnpm turbo run build
 
-      # 82 entries, serial, the real `ans search --json` path. A failure here
-      # must not stop the other executor or the summary: every later step is
-      # `if: always()`.
+      # The real `ans search --json` path, serial. A failure here must not stop
+      # the other executor or the summary: every later step is `if: always()`.
       - name: live corpus (user clock)
         env:
           ANYSEARCH_API_KEY: ${{ secrets.ANYSEARCH_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           ANS_EVAL_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ANS_EVAL_SUMMARY_OUT: ${{ runner.temp }}/eval-live-summary.json
         run: pnpm -C packages/store exec node --import tsx test/online/eval-looks-live.online.ts
 
-      # The vertical batch is a measurement matrix (vertical-on vs vertical-off),
-      # not a pass/fail gate: its artifact carries the paired verdicts. Same
-      # user clock here; the extended calibration is a separate run.
+      # A measurement matrix (vertical-on vs vertical-off), not a pass/fail gate.
       - name: vertical delta (measurement matrix, user clock)
         if: always()
         env:
           ANYSEARCH_API_KEY: ${{ secrets.ANYSEARCH_API_KEY }}
           TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          EXA_API_KEY: ${{ secrets.EXA_API_KEY }}
           ANS_VERTICAL_DELTA_OUT: ${{ runner.temp }}/vertical-delta.json
         run: pnpm -C packages/store exec node --import tsx test/online/eval-looks-vertical.online.ts
 
       # Coverage comes from the corpus labels; run counts come from the two
-      # artifacts. A missing artifact prints as "没有产物", never as a pass.
+      # artifacts. A missing artifact prints as 没有产物 with the reader's reason.
       - name: step summary
         if: always()
         env:
@@ -93,6 +89,22 @@ jobs:
         run: |
           set -o pipefail
           pnpm -C packages/store eval:live-report | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/eval-live-report.md"
+
+      # Neither artifact written means this round measured nothing, which must
+      # not look like a completed round in the run list. The job is non-blocking,
+      # so a red run costs nothing but is the one signal that shows up outside
+      # the step summary.
+      - name: flag an empty round
+        if: always()
+        run: |
+          missing=0
+          for f in "$RUNNER_TEMP/eval-live-summary.json" "$RUNNER_TEMP/vertical-delta.json"; do
+            [ -f "$f" ] || missing=$((missing + 1))
+          done
+          if [ "$missing" -eq 2 ]; then
+            echo "::error::neither artifact was written — this round measured nothing"
+            exit 1
+          fi
 
       - name: upload results
         if: always()
