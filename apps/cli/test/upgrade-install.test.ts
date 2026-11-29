@@ -87,7 +87,17 @@ async function main(): Promise<void> {
         JSON.stringify(byName("ans-mcp")));
       const removal = inspection.steps.find((step) => step.kind === "remove");
       check("1: 方案里给出要卸的两个旧包",
-        removal?.command === "npm rm -g @anysearch-cli/mcp @anysearch-cli/plugin", removal?.command);
+        removal?.command?.includes("@anysearch-cli/mcp") === true &&
+        removal?.command?.includes("@anysearch-cli/plugin") === true, removal?.command);
+      // #704 review：预览里这两条命令也钉同一个前缀。不写 --prefix 就落到 npm 的
+      // 默认全局根，用 --prefix 的人照抄会把删的和装的都做在别的目录。
+      check("1: 删除命令钉住同一个前缀",
+        removal?.command?.includes("--prefix ") === true &&
+        removal?.command?.includes(prefix) === true, removal?.command);
+      const installStep = inspection.steps.find((step) => step.kind === "install");
+      check("1: 安装命令钉住同一个前缀",
+        installStep?.command?.includes("--prefix ") === true &&
+        installStep?.command?.includes(prefix) === true, installStep?.command);
       check("1: 方案里提醒要重开终端和宿主",
         inspection.steps.some((step) => step.text.includes("重开终端和宿主")));
     }
@@ -149,11 +159,16 @@ async function main(): Promise<void> {
             stdout: (t: string) => { out.push(t); },
             stderr: (t: string) => { err.push(t); },
             env,
-            // 假 npm：真把旧包目录删掉，模拟 npm rm -g 的效果。
+            // 假 npm：只删 argv 里 --prefix 指的那个目录，模拟 npm rm -g 的效果。
+            // 不认 --prefix 的假 npm 会让「漏传 --prefix」这种 bug 测不出来——
+            // 以前它无视 argv、直接删闭包里的 prefix（#701）。
+            // 引号由 defaultRun 在进程边界统一加，走到这里的 args 是干净值。
             run: (command: string, args: string[]) => {
               calls.push(command + " " + args.join(" "));
-              rmSync(join(prefix, "node_modules", "@anysearch-cli", "mcp"), { recursive: true, force: true });
-              rmSync(globalBinDir(prefix) + (process.platform === "win32" ? "\\ans-mcp.cmd" : "/ans-mcp"), { force: true });
+              const at = args.indexOf("--prefix");
+              const target = at >= 0 ? args[at + 1]! : prefix;
+              rmSync(join(target, "node_modules", "@anysearch-cli", "mcp"), { recursive: true, force: true });
+              rmSync(globalBinDir(target) + (process.platform === "win32" ? "\\ans-mcp.cmd" : "/ans-mcp"), { force: true });
               return { status: 0, stdout: "", stderr: "" };
             },
           },
@@ -172,6 +187,14 @@ async function main(): Promise<void> {
       check("4: --apply 退 0", applyCode === 0, applied.err.join("") + applied.out.join(""));
       check("4: 只跑了一条 npm rm -g", calls.length === 1 && /^npm(\.cmd)? rm -g/.test(calls[0]!), calls.join(" | "));
       check("4: 卸掉的是旧包", calls[0]!.includes("@anysearch-cli/mcp"));
+      // #701: the removal must target the prefix the inspection read. Without
+      // this, a custom --prefix inspects one install and uninstalls from npm's
+      // default global root, while the record still names the custom one.
+      check("4: npm rm 带上了检查用的那个 prefix",
+        calls[0]!.includes("--prefix") && calls[0]!.includes(prefix), calls[0]!);
+      // 引号是 defaultRun 在进程边界加的，调用点和测试都只看到干净值；
+      // 这里反而要断言它没被提前加引号，否则真执行时会变成两层引号。
+      check("4: argv 里的前缀不带引号", !calls[0]!.includes('"' + prefix + '"'), calls[0]!);
 
       const recordsDir = join(root, ".ans", ".install-migrations");
       const records = existsSync(recordsDir) ? readdirSync(recordsDir).filter((f) => f.endsWith(".json")) : [];
@@ -198,9 +221,15 @@ async function main(): Promise<void> {
       mkdirSync(prefix, { recursive: true });
       const inspection = inspectInstall(prefix, "测试");
       check("5: 空前缀判成 absent", inspection.verdict === "absent", inspection.verdict);
-      check("5: 给出安装命令但不自己装",
-        inspection.steps.length === 1 && inspection.steps[0]!.kind === "install" &&
-        inspection.steps[0]!.command === "npm i -g @anysearch-cli/cli@latest");
+      const step = inspection.steps[0]!;
+      check("5: 给出安装命令但不自己装，且钉住这个前缀",
+        inspection.steps.length === 1 && step.kind === "install" &&
+        step.command?.includes("npm i -g") === true &&
+        step.command?.includes("@anysearch-cli/cli@latest") === true &&
+        // 前缀本身带 @，所以这里断言的是 `--prefix ` 这个开关连着路径。
+        step.command?.includes("--prefix ") === true &&
+        step.command?.includes(prefix) === true,
+        step.command);
     }
 
     // ---- 6. 前缀从哪来：环境变量优先，问不出来就说问不出来 ----------------
@@ -423,6 +452,107 @@ async function main(): Promise<void> {
       check("13: clean 而且什么都没换时，不叫人重开终端",
         !inspection.steps.some((step) => step.text.includes("重开终端和宿主")),
         JSON.stringify(inspection.steps));
+    }
+
+    // ---- 13b. 恢复记录里的命令：按当前平台的 shell 规则加引号 ---------------
+    //
+    // 这行是给人复制粘贴的，所以引号得在这个平台的 shell 里真能用：
+    // Windows 是 cmd 的写法，其它平台是 POSIX 的写法。带空格的前缀必须被包起来，
+    // 否则复制出来 `--prefix C:\Program Files\nodejs` 会被劈成两个参数。
+    {
+      const prefix = join(root, "record prefix with space");
+      installPackage(prefix, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(prefix, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(prefix, "ans", productTarget("bin/ans.cjs"));
+      writeShim(prefix, "ans-mcp", legacyTarget("dist/index.js"));
+
+      const result = applyInstallPlan(inspectInstall(prefix, "测试"), {
+        recordDir: join(root, "records-quote"),
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const command = result.record.executed[0]?.command ?? "";
+      check("13b: 带空格的前缀在记录里被引号包住",
+        command.includes("--prefix \"") || command.includes("--prefix '"), command);
+      check("13b: 包名的引号形态和平台一致",
+        process.platform === "win32" ? command.includes('"' + prefix + '"') : command.includes("'" + prefix + "'"),
+        command);
+      // POSIX 单引号里 `$` 是字面量，cmd 双引号里 `%` 才会展开——两种都要能过：
+      // 这里只保证带上特殊字符时确实加了引号，不规定用哪种引号。
+      const odd = join(root, "record $dollar `tick` prefix");
+      installPackage(odd, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(odd, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(odd, "ans", productTarget("bin/ans.cjs"));
+      writeShim(odd, "ans-mcp", legacyTarget("dist/index.js"));
+      const oddResult = applyInstallPlan(inspectInstall(odd, "测试"), {
+        recordDir: join(root, "records-quote-odd"),
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const oddCommand = oddResult.record.executed[0]?.command ?? "";
+      check("13b: 带 $ 和反引号的前缀在记录里被引号包住",
+        oddCommand.includes("--prefix \"") || oddCommand.includes("--prefix '"), oddCommand);
+    }
+
+    // ---- 13c. Windows 上 % 前缀一律不执行 ----------------------------------
+    //
+    // cmd.exe 在双引号里照样展开 `%VAR%`，加引号挡不住。展开后的路径可能指向
+    // 另一个目录，硬跑就是删别人的包，所以这个前缀直接拒绝。
+    if (process.platform === "win32") {
+      const prefix = join(root, "record-%APPDATA%-prefix");
+      installPackage(prefix, "@anysearch-cli/cli", "0.2.0", PRODUCT_BIN);
+      installPackage(prefix, "@anysearch-cli/mcp", "0.2.0", { "ans-mcp": "dist/index.js" });
+      writeShim(prefix, "ans", productTarget("bin/ans.cjs"));
+      writeShim(prefix, "ans-mcp", legacyTarget("dist/index.js"));
+
+      let ran = 0;
+      let refused = "";
+      try {
+        applyInstallPlan(inspectInstall(prefix, "测试"), {
+          recordDir: join(root, "records-percent"),
+          run: () => { ran++; return { status: 0, stdout: "", stderr: "" }; },
+        });
+      } catch (e) {
+        refused = (e as Error).message;
+      }
+      check("13c: % 前缀拒绝执行", refused.includes("一个包都没删"), refused || "(没抛)");
+      check("13c: 拒绝时一条命令都没跑", ran === 0, String(ran));
+      check("13c: 拒绝时连恢复记录都没写", !existsSync(join(root, "records-percent")));
+      // 预览阶段就得说清：不给可抄的命令，只给一句说明。等人加了 --apply 才撞异常，
+      // 那时已经白看一遍方案了。
+      const preview = inspectInstall(prefix, "测试");
+      check("13c: 预览里一条可抄的命令都不给",
+        preview.steps.every((step) => step.command === undefined),
+        JSON.stringify(preview.steps.map((s) => s.command)));
+      check("13c: 预览里说明为什么别照抄",
+        preview.steps.some((step) => step.text.includes("%") && step.text.includes("别照抄")),
+        JSON.stringify(preview.steps.map((s) => s.text)));
+      // 同一句话也得管到 --apply 之后的报错：前缀里只剩一条指着旧包的死链接时
+      // removals 是空的，applyInstallPlan 那道 % 检查走不到，报错会直接给出命令。
+      const orphan = join(root, "record-%APPDATA%-orphan");
+      writeShim(orphan, "ans-mcp", legacyTarget("dist/index.js"));
+      const orphanInspection = inspectInstall(orphan, "测试");
+      check("13c: 只有死链接时没有可卸的包", orphanInspection.removals.length === 0,
+        JSON.stringify(orphanInspection.removals));
+      check("13c: 那种情况预览也不给命令",
+        orphanInspection.steps.every((step) => step.command === undefined),
+        JSON.stringify(orphanInspection.steps.map((s) => s.command)));
+      // 报错那条路也要挡住：只剩死链接时 removals 为空，--apply 会跑到「产品不在」
+      // 的报错分支，那里原来直接拼 installCommand()。
+      const orphanRun = { out: [] as string[], err: [] as string[] };
+      const orphanCode = await runUpgradeInstall(["--prefix", orphan, "--apply"], {
+        stdout: (t: string) => { orphanRun.out.push(t); },
+        stderr: (t: string) => { orphanRun.err.push(t); },
+        env: { ...process.env, USERPROFILE: root, HOME: root },
+        run: () => ({ status: 0, stdout: "", stderr: "" }),
+      });
+      const orphanText = orphanRun.out.join("") + orphanRun.err.join("");
+      check("13c: 产品不在时退 1", orphanCode === 1, String(orphanCode));
+      check("13c: 报错里不给可抄的命令", !/npm i -g/.test(orphanText), orphanText);
+      check("13c: 报错里说明了别照抄", orphanText.includes("别照抄"), orphanText);
+      // installAdvice 自带前导句号，调用处再写一个就成了「。。」。
+      check("13c: 报错里没有连着的两个句号", !orphanText.includes("。。"), orphanText);
+    } else {
+      // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
+      check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);
     }
 
     // ---- 14. PRODUCT_COMMANDS 不能和 package.json 的 bin 漂开 --------------

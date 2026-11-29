@@ -153,5 +153,29 @@ function assert(cond: boolean, msg: string): void {
     "closed block then an orphan: only the model's own prose survives");
 }
 
+{
+  // #716: a reply can carry thousands of unclosed <quotes>. The old lazy
+  // replace scanned to the end of the string for each opening tag and failed
+  // (O(openings × length)): 5,000 of them took about 100 ms. One linear pass
+  // keeps the same result — everything from the first opening tag on is quoted
+  // page text — in the low single digits.
+  const manyOrphans = "<quotes>".repeat(5000);
+  const t0 = performance.now();
+  const orphaned = splitConsolidateSummary(manyOrphans);
+  const elapsedMs = performance.now() - t0;
+  assert(orphaned.conclusion === "", "many unclosed <quotes>: nothing to persist");
+  assert(orphaned.conclusionMissing === true, "many unclosed <quotes>: reported as no conclusion");
+  assert(orphaned.quotesMalformed === true, "many unclosed <quotes>: still flagged as malformed");
+  assert(elapsedMs < 100,
+    "many unclosed <quotes>: linear scan, not quadratic (" + elapsedMs.toFixed(1) + " ms)");
+  // 5,000 openings sit close to the old path's ~90–100 ms, so on a fast machine
+  // that timing alone could pass after a regression. 20,000 makes the quadratic
+  // cost obvious (old ≈ 1.4 s) while a linear pass stays in single digits.
+  const t1 = performance.now();
+  splitConsolidateSummary("<quotes>".repeat(20000));
+  const bigMs = performance.now() - t1;
+  assert(bigMs < 100, "20,000 unclosed <quotes>: still linear (" + bigMs.toFixed(1) + " ms)");
+}
+
 console.log("consolidate-summary-shape: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

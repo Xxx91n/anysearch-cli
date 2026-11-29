@@ -259,10 +259,29 @@ function stripSummaryTags(text: string): string {
  * forgets `</quotes>` is common — so everything from that tag on is dropped.
  */
 function withoutQuotesBlock(text: string): string {
-  const closed = text.replace(/<quotes>[\s\S]*?<\/quotes>/gi, "\n");
-  const orphan = closed.search(/<quotes>/i);
-  const kept = orphan >= 0 ? closed.slice(0, orphan) : closed;
-  return kept.replace(/<\/?quotes>/gi, "\n");
+  // Design: pair the tags by hand in one linear pass — the lazy regex this
+  // replaces rescanned to the end of the string for every unclosed opening, so
+  // K orphans cost O(K * length).
+  let kept = "";
+  let pendingStart = 0;
+  let inBlock = false;
+  for (const match of text.matchAll(/<quotes>|<\/quotes>/gi)) {
+    const at = match.index!;
+    const closing = match[0].startsWith("</");
+    if (inBlock) {
+      if (!closing) continue;
+      kept += "\n";
+      inBlock = false;
+      pendingStart = at + match[0].length;
+    } else if (closing) {
+      kept += text.slice(pendingStart, at) + "\n";
+      pendingStart = at + match[0].length;
+    } else {
+      kept += text.slice(pendingStart, at);
+      inBlock = true;
+    }
+  }
+  return inBlock ? kept : kept + text.slice(pendingStart);
 }
 
 /**

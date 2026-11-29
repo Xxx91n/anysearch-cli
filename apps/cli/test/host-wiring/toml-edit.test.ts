@@ -10,6 +10,8 @@ import {
   appendTomlArrayTable, removeTomlArrayTable, findOurArrayTables,
   codexHookSegmentIsOurs, canonicalJson,
 } from "../../src/host-wiring/toml-edit.js";
+import { shapeOf } from "../helpers/toml-shape.js";
+
 
 test("表头扫描：普通注释、多行字符串、跨行数组里的 [ 都不会误判成表头", () => {
   const text = [
@@ -56,10 +58,10 @@ test("追加 [mcp_servers.anysearch]：其他工具的表和注释原样保留",
   assert.ok(after.includes('command = "ans-mcp"'));
   const parsed = parseTomlSafe(after);
   assert.ok(parsed.ok);
-  assert.deepEqual((parsed.value as any).mcp_servers.context7, {
+  assert.deepEqual(shapeOf((parsed.value as any).mcp_servers.context7), {
     command: "npx", args: ["-y", "@upstash/context7-mcp"], startup_timeout_sec: 30,
   });
-  assert.deepEqual((parsed.value as any).mcp_servers.anysearch, { command: "ans-mcp", startup_timeout_sec: 60 });
+  assert.deepEqual(shapeOf((parsed.value as any).mcp_servers.anysearch), { command: "ans-mcp", startup_timeout_sec: 60 });
 });
 
 test("已存在的 [mcp_servers.anysearch]：替换该段，其他段不动", () => {
@@ -75,8 +77,8 @@ test("已存在的 [mcp_servers.anysearch]：替换该段，其他段不动", ()
   assert.ok(result.ok);
   const parsed = parseTomlSafe(result.text);
   assert.ok(parsed.ok);
-  assert.deepEqual((parsed.value as any).mcp_servers.anysearch, { command: "ans-mcp", startup_timeout_sec: 60 });
-  assert.deepEqual((parsed.value as any).mcp_servers.context7, { command: "npx" });
+  assert.deepEqual(shapeOf((parsed.value as any).mcp_servers.anysearch), { command: "ans-mcp", startup_timeout_sec: 60 });
+  assert.deepEqual(shapeOf((parsed.value as any).mcp_servers.context7), { command: "npx" });
 });
 
 test("追加 [[hooks.X]] 段：与已有其他工具的 [[hooks.X]] 段并列共存", () => {
@@ -93,8 +95,8 @@ test("追加 [[hooks.X]] 段：与已有其他工具的 [[hooks.X]] 段并列共
   const arr = (parsed.value as any).hooks.SessionStart;
   assert.equal(arr.length, 2);
   // 其他工具的段原样。
-  assert.deepEqual(arr[0], { matcher: "startup", hooks: [{ type: "command", command: "my-other-tool --hook", timeout: 5 }] });
-  assert.deepEqual(arr[1], ours);
+  assert.deepEqual(shapeOf(arr[0]), { matcher: "startup", hooks: [{ type: "command", command: "my-other-tool --hook", timeout: 5 }] });
+  assert.deepEqual(shapeOf(arr[1]), shapeOf(ours));
   // 段间文本保留。
   assert.ok(result.text.includes('command = "my-other-tool --hook"'));
 });
@@ -112,7 +114,7 @@ test("findOurArrayTables 认得出我们的段；别人的段不动", () => {
   const ours = findOurArrayTables(text, "hooks.PreToolUse", codexHookSegmentIsOurs);
   assert.ok(Array.isArray(ours));
   assert.equal(ours!.length, 1);
-  assert.deepEqual(ours![0].values, {
+  assert.deepEqual(shapeOf(ours![0].values), {
     matcher: ".*(search_web)$",
     hooks: [{ type: "command", command: "ans-hook-codex", timeout: 5 }],
   });
@@ -137,7 +139,11 @@ test("删 [[hooks.X]] 里我们的段：只删我们的，别人的段原样", (
   assert.ok(parsed.ok);
   const arr = (parsed.value as any).hooks.PreToolUse;
   assert.equal(arr.length, 1);
-  assert.deepEqual(arr[0], { matcher: "someone", hooks: [{ type: "command", command: "other-tool", timeout: 5 }] });
+  // Design: smol-toml 1.9 parses tables into null-prototype objects (a
+  // prototype-pollution guard), so a bare deepStrictEqual fails on the
+  // prototype even when the shape matches. Compare the data, not the
+  // prototype — the JSON round-trip is exactly that comparison.
+  assert.deepEqual(shapeOf(arr[0]), { matcher: "someone", hooks: [{ type: "command", command: "other-tool", timeout: 5 }] });
   // 我们的段整段没了。
   assert.ok(!result.text.includes("ans-hook-codex"));
 });
