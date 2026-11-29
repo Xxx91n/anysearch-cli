@@ -1,3 +1,19 @@
+## Unreleased — #654: 程序在等的入口打开 8 秒
+
+一句话说清：**以前所有入口共用 4 秒总时限，慢一点的专线常常刚到门口就被切掉。现在按「谁在等」分开：MCP 的 `search_web` / `research_web` / `ans_chat` 和 `ans chat` 的内部检索是程序/模型在等，改用共享的 8 秒上限；终端里人直接跑的 `ans search`（不传 `--deadline` 时）以及 `entity` / `memory` / `relation` 这些命令原样保持 4 秒，想单次多等照旧用 `ans search --deadline`。删掉 MCP 和 `ans chat` 两处透传就能直接退回 4 秒。**
+
+### Changed
+
+- **共享常量**（`packages/kernel/src/engine.ts`）：在 `DEFAULT_REQUEST_TIMEOUT_MS = 4000` 旁边新增并导出 `PROGRAM_REQUEST_TIMEOUT_MS = 8000`；默认 4 秒字面量一字不动，CLI 和 MCP 都从这一个常量取值。
+- **程序入口用 8 秒**（`apps/mcp/src/server.ts`、`apps/cli/src/commands/chat.ts`）：`createDefaultEngine`（供给 MCP 三个工具 `search_web` / `research_web` / `ans_chat`）和 `ans chat` 构造引擎的主路径及两条兜底路径都传入 `requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS`。`ans search` 和 `createEngineForActiveDomain`（`entity` / `memory` / `relation` / `memory-preference`）不传，继续走 4 秒默认。
+- **文档**（`docs/limitations.md`、`GLOSSARY.md`）：保留发布门钉住的 4 秒那句英文原话，后面说清默认 4 秒、各入口可设更长（MCP 和 `ans chat` 8 秒，`ans search --deadline` 500–60000 ms）；词表「多源并发查找」同步补齐。
+
+### Tests
+
+- `apps/mcp/test/program-deadline.test.ts`：真实 `createDefaultEngine()` + `buildServer()`（无 API key、本地假 AnySearch 桩）集成测试，验证 `engine.requestTimeoutMs` / `retriever.requestTimeoutMs` 以及 `search_web` / `research_web` 的 `structuredContent.deadlineMs` 和文本半边都是 8000。
+- `packages/kernel/test/composition-build-errors.test.ts`：锁住 `DEFAULT_REQUEST_TIMEOUT_MS === 4000`、`PROGRAM_REQUEST_TIMEOUT_MS === 8000`，以及 `createEngine` 透传 8000 不被截断。
+- `apps/cli/test/search-deadline.test.ts`：补一条 `createEngineForActiveDomain()` 保持 4000 的断言（原有用例已覆盖 `ans search` 不传 `--deadline` 为 4000、传了按传的来）。
+
 ## Unreleased — #614: 最小事实评测集：整页 vs 500 字，跑出覆盖率/漏检/成本
 
 一句话说清：**以前没人量过「整理时喂整页」到底多记住几条事实。现在有一份固定的小评测集（3 条知识 × 3 个材料页 × 10 条该记的事实），一条命令把同一批材料分别按「搜索给的 500 字片段」和「整页」喂进真正的整理流程，同一个判官逐条判「摘要里说没说这条事实」，输出覆盖率、漏检率和成本。跑下来（deepseek-v4.1-flash，同一个模型十四遍）：整页 13–23/30，片段 10–16/30，十四遍里十一遍为正、三遍打平，净多 0–10 条、中位数 +5；窗口外那一列每遍都是整页更高（多 2–10 条），这才是喂整页买到的深度。代价是每遍 +1279 个输入 token、+5.6k–25.6k 个输出 token，按 $0.30/$1.20 估整轮多花 $0.007–$0.017、平均多记一条 $0.0012–$0.0034；端点不报价时美元写「未知」，不写 0。十四遍里有五遍用的评测集后来被审掉两轮（拆了一条共用同一句引文的事实、把三条 text 砍到引文范围、再把一条和另一条说重了的事实换掉），所以分三组记在 `docs/eval/fact-coverage.md` 里，组和组之间不直接比。**

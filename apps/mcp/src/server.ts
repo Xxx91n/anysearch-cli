@@ -7,7 +7,7 @@
 // tools live in apps/mcp/src/tools/*, aggregated by tools/index.ts.
 
 import { McpServer } from "@modelcontextprotocol/server";
-import { createEngine, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
+import { createEngine, PROGRAM_REQUEST_TIMEOUT_MS, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
 import { hostDomainsDirs, ensureOwnerOnlyDb, resolveSearchCredentials } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { dirname } from "node:path";
@@ -63,11 +63,14 @@ export function createDefaultEngine(): CompositionResult {
   const domainsDirs = hostDomainsDirs(self);
   // #301: the same user credential file the CLI reads, so a GUI host that
   // starts this server without a shell env still authenticates its search arms.
+  // #654: MCP 门口等的是宿主/agent 不是盯着屏幕的人，用共享的 8 秒预算；
+  // 删掉这一行就退回默认 4 秒。
   return createEngine(active.declaredName, {
     dbPath,
     domainsDirs,
     domainDeclared: active.declared,
     searchCredentials: resolveSearchCredentials,
+    requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
   });
 }
 

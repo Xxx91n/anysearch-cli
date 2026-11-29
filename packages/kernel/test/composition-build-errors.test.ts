@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEngine, reportedDeadlineMs } from "../src/composition";
+import { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS } from "../src/engine";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 
 function closeResult(r: { store: unknown; observation: { close?: () => void } }) {
@@ -134,13 +135,25 @@ try {
   closeResult(withoutKey);
 
   // 评测的钟和用户的钟分开。`ANS_EVAL_REQUEST_TIMEOUT_MS` 只由 `ans search`
-  // 读进来交给组合根；kernel 自己不读这个变量，chat 和 MCP 那两处调用也不读、不传，
-  // 所以它们永远拿 4000。四条规矩：不设 = 4000、传 15000 生效、非法或 ≤0（含小数）回落 4000、上限 15000。
+  // 读进来交给组合根；kernel 自己不读这个变量。四条规矩：不设 = 4000、
+  // 传 8000 / 15000 生效、非法或 ≤0（含小数）回落 4000、默认上限 15000。
+  assert.equal(DEFAULT_REQUEST_TIMEOUT_MS, 4000, "默认时限常量保持 4000ms");
+  assert.equal(PROGRAM_REQUEST_TIMEOUT_MS, 8000, "程序入口共享时限常量是 8000ms");
+
   process.env.ANS_EVAL_REQUEST_TIMEOUT_MS = "15000";
   const defaultClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
   assert.equal(defaultClock.requestTimeoutMs, 4000,
     "不设就是 4000：环境变量设了也不算，kernel 不读它");
   closeResult(defaultClock);
+
+  const programClock = createEngine(undefined, {
+    dbPath: ":memory:",
+    searchCredentials: envCredentials,
+    requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
+  });
+  assert.equal(programClock.requestTimeoutMs, 8000, "传 PROGRAM_REQUEST_TIMEOUT_MS 生效且不被截断");
+  assert.equal(programClock.retriever.requestTimeoutMs, 8000, "8000 确实进到了引擎本身");
+  closeResult(programClock);
 
   const raisedClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 15000 });
   assert.equal(raisedClock.requestTimeoutMs, 15000, "传 15000 生效");

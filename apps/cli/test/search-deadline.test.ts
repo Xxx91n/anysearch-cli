@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
+import { createEngineForActiveDomain } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-649-deadline-"));
@@ -212,6 +213,17 @@ test("without --deadline, --json reports the 4s default and partial=false", asyn
     assert.equal(doc.partial, false, "partial is always present, false when nothing was cut");
   } finally {
     await stub.close();
+  }
+});
+
+test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () => {
+  const engine = createEngineForActiveDomain();
+  try {
+    assert.equal(engine.requestTimeoutMs, 4000, "维护和查询命令不跟着程序入口拉长到 8000");
+    assert.equal(engine.retriever.requestTimeoutMs, 4000, "底层引擎也保持 4000");
+  } finally {
+    (engine.store as { close?: () => void }).close?.();
+    engine.observation.close();
   }
 });
 

@@ -8,7 +8,7 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
-import { PiAgentRuntime, askFetchTrust, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain } from "@anysearch-cli/kernel";
+import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
@@ -66,8 +66,13 @@ export async function runChat(argv: string[]): Promise<number> {
   // False only when the durable DB could not be opened at all; an in-memory
   // store must not be registered as a resumable session.
   let durableStore = true;
+  // #654: chat 的内部检索是模型在等，统一用 8 秒；删掉这个透传就退回默认 4 秒。
   try {
-    engine = createPersistentEngine(domainName, { domainDeclared: active.declared, credentialsFile: credentialFile });
+    engine = createPersistentEngine(domainName, {
+      domainDeclared: active.declared,
+      credentialsFile: credentialFile,
+      requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
+    });
     domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs()) as DomainConfigPort;
   } catch (e: any) {
     // A configured-but-broken domain is a configuration error, not an
@@ -93,7 +98,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // trade; the warning says exactly what was lost.
     let persistentOk = true;
     try {
-      engine = createPersistentEngine(undefined, { credentialsFile: credentialFile });
+      engine = createPersistentEngine(undefined, {
+        credentialsFile: credentialFile,
+        requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
+      });
     } catch (e2: any) {
       persistentOk = false;
       console.error("[warn] Durable database unavailable (" + (e2?.message || String(e2)) +
@@ -101,7 +109,10 @@ export async function runChat(argv: string[]): Promise<number> {
       // Design: 这条兜底也把解析好的 key 递给引擎 — exa 的工厂只按传进来的值分岔
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
       // 那一份解析结果，不再读第二次。
-      engine = createEngine(undefined, { searchCredentials: searchCredentialSeam(credentialFile) });
+      engine = createEngine(undefined, {
+        searchCredentials: searchCredentialSeam(credentialFile),
+        requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
+      });
     }
     durableStore = persistentOk;
     sessionDomain = "default";

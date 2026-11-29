@@ -30,13 +30,13 @@ export const DEFAULT_GATE: SufficiencyGate = {
   crossEngineVerify: true,
 };
 
-// Design: one 4s cap per request by default, counted from fan-out. setTimeout's
-// ceiling is 2^31-1; the constructor rejects non-integers, <=0 and anything
-// above it, which is the only guard for callers that construct this class
-// directly. Exported so composition reads both and help reads the 4s default.
+// 默认 4 秒给在终端里等的人，从发给各源的那一刻起算；8 秒给程序在等的入口
+// （MCP 三个工具和 `ans chat` 内部检索），两处都从这一个常量取。
+// setTimeout 上限是 2^31-1；构造函数拦住非整数、<=0 和超上限，给直接构造引擎的人兜底。
 const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
+const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
 const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
-export { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
+export { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
 
 // Extract domain from URL for sufficiency gate domain counting.
 function extractDomain(url: string): string {
