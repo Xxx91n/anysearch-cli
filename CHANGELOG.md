@@ -14,6 +14,18 @@
 - `packages/retriever/test/provider-error-class.test.ts`：补 6 条 status 形状（`status 403` / `statusCode403` / `STATUS: 403` / `status=4012`→unknown / `status: 404` / `status\t\t429`），另加 2 条长输入护栏（`status`+200k 空格 → `unknown`、`retry after`+200k 空格 → `null`，各限时 1000ms，阈值放宽防 CI 抖动）。原有 48 条表驱动用例一条没动；审查子代理另做了 20 万条随机差分，新旧实现分类零漂移。
 - `packages/store/test/consolidate-summary-shape.test.ts`：`findTag` 只加注释，12 个形状用例原样全绿。
 
+## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描
+
+一句话说清：**模型回复里塞满没闭合的 `<quotes>` 时，`withoutQuotesBlock` 的懒量词正则会把每个开头都扫到字符串末尾再失败，最坏 O(K·N)；现在改成一次遍历配对标签，结果逐字节不变，5,000 个开头从约 90–100ms 降到 1ms 上下。**
+
+### Changed
+
+- **`packages/store/src/consolidate.ts`**：`withoutQuotesBlock` 不再用 `replace(/<quotes>[\s\S]*?<\/quotes>/gi, "\n")`，改成一次 `matchAll` 遍历配对。规则原样保留：闭合块整段删并留一个换行、块里的嵌套开头跟着删、游离的闭合标签变换行、还开着的块从开头起整段丢。`findTag` 和摘要格式没动。
+
+### Tests
+
+- `packages/store/test/consolidate-summary-shape.test.ts`：加 `"<quotes>".repeat(5000)` 的形状用例（结果和旧实现一致），另加 20,000 个开头的耗时护栏——旧实现约 1.4 秒，新实现几毫秒，阈值 100ms，避免在快机器上 5,000 那一档恰巧溜过去。
+
 ## Unreleased — #662: 账本每行记着跑在哪次构建上，写前先对号，写完再读回来核对
 
 一句话说清：**以前发版 peek 写完一行就算完，几个月后谁也说不清这行是哪个提交、哪次 CI 跑出来的；现在每行带上 `commit` / `runUrl` / `kMax`（本地跑没有这些值就整块不写），`exitCode` 和 `verdict` 必须对得上、`integrity` 必须有值才准写，look 编号接着同一个 key 的最大号往下数，写完还要把文件读回来一个字段一个字段核对——对不上就报错，文件原样留着给人看。发布门的判定条件一个字没改，新字段只进日志。**
