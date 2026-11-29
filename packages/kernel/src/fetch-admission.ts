@@ -105,11 +105,17 @@ function blockedIpv4(host: string): boolean {
   return a === 0
     || a === 10
     || a === 127
-    || (a === 100 && b >= 64 && b <= 127)
-    || (a === 169 && b === 254)
-    || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168)
-    || a >= 224;
+    || (a === 100 && b >= 64 && b <= 127)      // 100.64/10 CGNAT
+    || (a === 169 && b === 254)                // 169.254/16 link local
+    || (a === 172 && b >= 16 && b <= 31)       // 172.16/12
+    || (a === 192 && b === 0 && octets[2] === 0)   // 192.0.0/24 IETF protocol
+    || (a === 192 && b === 0 && octets[2] === 2)   // 192.0.2/24 TEST-NET-1
+    || (a === 192 && b === 88 && octets[2] === 99) // 192.88.99/24 6to4 relay anycast
+    || (a === 192 && b === 168)                // 192.168/16
+    || (a === 198 && (b === 18 || b === 19))   // 198.18/15 benchmarking
+    || (a === 198 && b === 51 && octets[2] === 100) // 198.51.100/24 TEST-NET-2
+    || (a === 203 && b === 0 && octets[2] === 113)  // 203.0.113/24 TEST-NET-3
+    || a >= 224;                               // multicast + reserved + broadcast
 }
 
 function blockedIpv6(rawHost: string): boolean {
@@ -122,9 +128,16 @@ function blockedIpv6(rawHost: string): boolean {
   if (groups.slice(0, -1).every((part) => part === "" || part === "0")) return true;
   const first = Number.parseInt(groups[0] || "", 16);
   if (!Number.isFinite(first)) return true;
+  // Embedded-IPv4 transitions: 6to4 (2002::/16) and NAT64 (64:ff9b::/96,
+  // 64:ff9b:1::/48) each carry a whole IPv4 address in the literal, so
+  // `http://[2002:7f00:1::]/` reaches 127.0.0.1 on any host with the gateway.
+  // This gate does not decode the embedded address; it refuses the form.
+  const second = Number.parseInt(groups[1] || "", 16);
   return (first & 0xfe00) === 0xfc00       // fc00::/7 unique local
     || (first & 0xffc0) === 0xfe80         // fe80::/10 link local
-    || (first & 0xff00) === 0xff00;        // ff00::/8 multicast
+    || (first & 0xff00) === 0xff00         // ff00::/8 multicast
+    || first === 0x2002                    // 2002::/16 6to4
+    || (first === 0x0064 && second === 0xff9b); // 64:ff9b::/96 + 64:ff9b:1::/48 NAT64
 }
 
 function blockedHost(host: string): boolean {
@@ -144,6 +157,11 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
+  // Web-page ports only. A model picks the URLs it asks about, and the provider
+  // behind this gate dials them: without this cap `http://example.com:9200/`
+  // turns a fetch ticket into a port probe of the provider's network. The
+  // refusal text promises "public web pages", so the code holds that line.
+  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") return { ok: false, reason: "bad_address" };
   return { ok: true, host, ...(parsed.port ? { port: parsed.port } : {}) };
 }
 
