@@ -101,9 +101,11 @@ function parseQuarantine(raw: string): QuarantineParse {
     const row = e as QuarantineEntry;
     // A row whose expiry does not parse is never active, so keeping it would
     // read as "healthy ledger, nothing quarantined" while the row does nothing.
-    // A longterm row never expires and is never read against a date, so it owes
-    // no expiry at all.
-    if (row.longterm !== true && (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt)))) {
+    // longterm gets no exemption: the API writes expiresAt on every row it
+    // creates, and scripts/quarantine-ratchet.mjs fail-closes on an unparseable
+    // date whatever the flag says — accepting one here would give the same
+    // ledger two answers.
+    if (typeof row.expiresAt !== "string" || !Number.isFinite(Date.parse(row.expiresAt))) {
       problems.push(id + ": expiresAt 不是可解析的日期");
       continue;
     }

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { docsGoldenCoverage, type DocsGoldenEntry, type GoldenScope } from "../src/eval/docs-golden";
-import { quarantineLedgerProblem, readQuarantine } from "../src/eval/quarantine-ledger";
+import { quarantineLedgerProblem } from "../src/eval/quarantine-ledger";
 import {
   DOCS_SUMMARY_SCHEMA,
   VERTICAL_DELTA_SCHEMA,
@@ -217,9 +217,7 @@ const ledgerCases: Array<[string, unknown, string | null]> = [
   // readQuarantine filters an entry without a string id; if this reader stayed
   // quiet, the report would count that row as running every week.
   ["an entry without an id", { schema: "anysearch/eval-quarantine@1", entries: [{ reason: "flaky" }] }, "缺 id 或不是对象"],
-  // activeIds never reads a longterm row against a date, so it owes no expiry.
-  ["a longterm entry without an expiry", { schema: "anysearch/eval-quarantine@1", entries: [{ id: "docs-g0001", reason: "known issue", longterm: true }] }, null],
-  // A dated row whose expiry does not parse never becomes active: keeping it
+  // A row whose expiry does not parse never becomes active: keeping it
   // would read as "nobody quarantined" while the row does nothing.
   ["an entry whose expiresAt is not a date", { schema: "anysearch/eval-quarantine@1", entries: [{ id: "docs-g0001", reason: "flaky", expiresAt: "next week" }] }, "expiresAt 不是可解析的日期"],
 ];
@@ -232,8 +230,6 @@ for (const [label, body, expected] of ledgerCases) {
   );
 }
 assert(quarantineLedgerProblem(path.join(os.tmpdir(), "no-such-ledger-" + process.pid + ".json")) === null, "an absent ledger is empty, not broken");
-const longtermFile = writeFile("ledger-longterm.json", { schema: "anysearch/eval-quarantine@1", entries: [{ id: "docs-g0001", reason: "known issue", longterm: true }] });
-assert(readQuarantine(longtermFile).entries.length === 1, "a longterm row needs no expiry and stays in the ledger");
 const caveat = renderLiveReport({
   coverage,
   docs,
