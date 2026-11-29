@@ -1,10 +1,10 @@
-// The weekly live run as Markdown. Pure render plus the artifact readers; the
-// script (scripts/eval-live-report.ts) only resolves paths and hands the parsed
-// shapes in.
+// The weekly live run as Markdown, and the readers for the two artifacts.
+// scripts/eval-live-report.ts resolves the corpus, the ledger and the paths;
+// everything here is pure given those inputs.
 //
 // Coverage comes from eval-golden.json's labels plus the quarantine ledger; run
-// results come from the two executors' artifacts. Neither borrows from the
-// other, so a red round or a widened clock cannot move the four columns.
+// results come from the artifacts. Neither borrows from the other, so a red
+// round or a widened clock cannot move the four columns.
 import { existsSync, readFileSync } from "node:fs";
 import type { CoverageColumns, CoverageExclusion, CoverageReport } from "./docs-golden";
 
@@ -74,6 +74,9 @@ export interface LiveRunReportInput {
   // dying on stderr where the step summary never shows it.
   docsProblem?: string | null;
   verticalProblem?: string | null;
+  // Same for a ledger that exists but does not parse: the fourth column would
+  // then count rows the ledger is holding, so the number has to carry the doubt.
+  quarantineProblem?: string | null;
 }
 
 // Id lists stop at 12 in the step summary — the artifact holds every id, and a
@@ -84,11 +87,11 @@ const isCount = (value: unknown): value is number => typeof value === "number" &
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-export type ArtifactRead<T> = { doc: T; problem: null } | { doc: null; problem: string };
+type ArtifactRead<T> = { doc: T; problem: null } | { doc: null; problem: string };
 
 // A truncated artifact must not render as a measured zero, so it is read as
 // unknown and the reason travels with it.
-export function readArtifactJson(file: string): { value: unknown; problem: null } | { value: null; problem: string } {
+function readArtifactJson(file: string): { value: unknown; problem: null } | { value: null; problem: string } {
   if (!existsSync(file)) return { value: null, problem: "文件不存在" };
   try {
     return { value: JSON.parse(readFileSync(file, "utf8")) as unknown, problem: null };
@@ -106,7 +109,7 @@ function artifactProblem(doc: unknown, want: string): string {
     : "形状不完整（缺字段或取值超出词表）";
 }
 
-export function isDocsSummary(doc: unknown): doc is DocsRunSummary {
+function isDocsSummary(doc: unknown): doc is DocsRunSummary {
   if (!isRecord(doc) || doc.schema !== DOCS_SUMMARY_SCHEMA) return false;
   if (typeof doc.generatedAt !== "string") return false;
   if (doc.runRef !== null && typeof doc.runRef !== "string") return false;
@@ -133,7 +136,7 @@ export function isDocsSummary(doc: unknown): doc is DocsRunSummary {
 
 // An arm key must be present-and-null for "did not come back"; a missing key is
 // a truncated artifact and would read as a measured arm.
-export function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
+function isVerticalDelta(doc: unknown): doc is VerticalRunSummary {
   if (!isRecord(doc) || doc.schema !== VERTICAL_DELTA_SCHEMA) return false;
   if (typeof doc.generatedAt !== "string" || typeof doc.datasetFingerprint !== "string") return false;
   if (!isCount(doc.n) || !isCount(doc.controlDegraded) || typeof doc.instrumentFlag !== "boolean") return false;
@@ -169,18 +172,12 @@ export function readVerticalDelta(file: string | null): ArtifactRead<VerticalRun
   return { doc: read.value, problem: null };
 }
 
-function idList(entries: DocsRunEntry[]): string {
-  const ids = entries.map((e) => e.id);
-  const shown = ids.slice(0, MAX_IDS).join("、");
-  return ids.length > MAX_IDS ? shown + " 等 " + ids.length + " 条" : shown;
-}
-
-// The reason is what the next reader needs: an UNMEASURED id alone sends them
-// into the logs to find out whether a provider was down or a clock ran out.
-function withReasons(entries: DocsRunEntry[]): string {
+// An UNMEASURED id alone sends the reader into the logs to find out whether a
+// provider was down or a clock ran out, so that list carries the reason.
+function idList(entries: DocsRunEntry[], withReason = false): string {
   const shown = entries
     .slice(0, MAX_IDS)
-    .map((e) => (e.reason ? e.id + "（" + e.reason + "）" : e.id))
+    .map((e) => (withReason && e.reason ? e.id + "（" + e.reason + "）" : e.id))
     .join("、");
   return entries.length > MAX_IDS ? shown + " 等 " + entries.length + " 条" : shown;
 }
@@ -239,7 +236,7 @@ function renderDocs(docs: DocsRunSummary | null, problem: string | null): string
   const unmeasured = docs.entries.filter((e) => e.outcome === "unmeasured");
   if (fails.length > 0) lines.push("", "- 真坏了（FAIL）：" + idList(fails));
   if (degraded.length > 0) lines.push("- 控制组失败（进降级名单，不进红门）：" + idList(degraded));
-  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + withReasons(unmeasured));
+  if (unmeasured.length > 0) lines.push("- 没测到（UNMEASURED，不算 pass 也不算 fail）：" + idList(unmeasured, true));
   const providers = Object.entries(docs.providers);
   if (providers.length > 0) {
     lines.push(
@@ -291,6 +288,10 @@ export function renderLiveReport(input: LiveRunReportInput): string {
     "|---|---:|---:|---:|---:|",
     ...coverage.dimensions.map((d) => columnsRow(d.dimension, d.columns)),
   ];
+  const quarantineProblem = input.quarantineProblem ?? null;
+  if (quarantineProblem !== null) {
+    lines.push("", "- 隔离台账读不出来（" + quarantineProblem + "）：第四栏可能偏大，下面的隔离名单也缺了。");
+  }
   if (excluded.length > 0) {
     lines.push(
       "",

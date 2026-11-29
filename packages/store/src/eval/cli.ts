@@ -5,7 +5,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { ansDurableDbPath } from "../ans-paths.js";
-import { fileURLToPath } from "node:url";
 import { GOLDEN_CASES, assertInjectSuite, OFFLINE_EXCLUDED_GROUPS } from "./golden-cases";
 import { assertBackflowNoOverlap } from "./holdout";
 import { runAll, type EvalReport } from "./runner";
@@ -196,9 +195,10 @@ async function main(): Promise<number> {
   // clone (no .ship-gate/) still carries the preregistration state.
   const LOOKS_LEDGER_PATH = join(root, "eval-looks.json");
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]!) : join(root, ".ship-gate");
-  const baselinePath = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "eval-baseline.json");
+  // 基线和台账在同一个目录（packages/store），一个路径事实拼一处。
+  const baselinePath = join(root, dirname(QUARANTINE_FILE_REL), "eval-baseline.json");
   // flaky-case quarantine ledger (policy layer, next to the baseline).
-  const quarantinePath = join(repoRoot(), QUARANTINE_FILE_REL);
+  const quarantinePath = join(root, QUARANTINE_FILE_REL);
   const quarantine = readQuarantine(quarantinePath);
   const quarantineActive = activeIds(quarantine, new Date().toISOString());
   const quarantineExpired = expiredEntries(quarantine, new Date().toISOString()).map((e) => e.id);

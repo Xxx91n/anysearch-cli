@@ -15,7 +15,7 @@ import { GOLDEN_FILE } from "../src/eval/corpus-files";
 import { docsGoldenCoverage } from "../src/eval/docs-golden";
 import { readGoldenFile } from "../src/eval/golden-file";
 import { readDocsSummary, readVerticalDelta, renderLiveReport } from "../src/eval/live-report";
-import { activeIds, readQuarantine, QUARANTINE_FILE_REL } from "../src/eval/quarantine-ledger";
+import { activeIds, quarantineLedgerProblem, readQuarantine, QUARANTINE_FILE_REL } from "../src/eval/quarantine-ledger";
 import { repoRoot } from "../src/eval/repo-root";
 
 function runUrl(): string | null {
@@ -27,7 +27,11 @@ function runUrl(): string | null {
 
 const root = repoRoot();
 const golden = readGoldenFile(join(root, GOLDEN_FILE));
-const ledger = readQuarantine(join(root, QUARANTINE_FILE_REL));
+const ledgerPath = join(root, QUARANTINE_FILE_REL);
+// A tolerant read is right for a run that must not stop, wrong for a number
+// that claims how many rows the weekly lane carries.
+const ledgerProblem = quarantineLedgerProblem(ledgerPath);
+const ledger = readQuarantine(ledgerPath);
 // The ledger governs the live lane only; keep its active rows that still exist
 // in the corpus, with the reason the ledger carries.
 const corpusIds = new Set(golden.entries.map((entry) => entry.id));
@@ -46,5 +50,6 @@ process.stdout.write(
     run: { commit: process.env.GITHUB_SHA ?? null, runUrl: runUrl() },
     docsProblem: docs.problem,
     verticalProblem: vertical.problem,
+    quarantineProblem: ledgerProblem,
   }),
 );

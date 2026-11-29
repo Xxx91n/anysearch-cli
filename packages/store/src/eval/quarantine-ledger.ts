@@ -12,9 +12,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const QUARANTINE_SCHEMA = "anysearch/eval-quarantine@1";
-// Where the ledger lives, relative to the repo root. One place knows; the live
-// executor and the report script both read it from here instead of spelling the
-// path out again.
+// Where the ledger lives, relative to the repo root: the live executor, the
+// store CLI, the report script and the quarantine tests all read it from here.
+// `scripts/ship-gate.mjs` still spells it out — a .mjs smoke script cannot
+// import this module — so moving the ledger means editing that one too.
 export const QUARANTINE_FILE_REL = "packages/store/eval-quarantine.json";
 export const QUARANTINE_TTL_DAYS = 30;
 export const QUARANTINE_REVIEW_INTERVAL_DAYS = 7;
@@ -68,6 +69,32 @@ export function readQuarantine(file: string): QuarantineLedger {
   } catch {
     return emptyQuarantine();
   }
+}
+
+// readQuarantine is deliberately tolerant — a missing or damaged ledger must
+// not stop a search run. The report cannot afford that: an unreadable ledger
+// reads as "nobody is quarantined", and the weekly column would then count rows
+// the ledger is holding. This returns why a ledger that EXISTS could not be
+// read, and null when it is absent (absent really does mean empty) or valid.
+export function quarantineLedgerProblem(file: string): string | null {
+  if (!existsSync(file)) return null;
+  let raw: string;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    return "读不出来（" + (err instanceof Error ? err.message : String(err)) + "）";
+  }
+  let j: unknown;
+  try {
+    j = JSON.parse(raw);
+  } catch (err) {
+    return "不是完整 JSON（" + (err instanceof Error ? err.message : String(err)) + "）";
+  }
+  if (typeof j !== "object" || j === null || Array.isArray(j)) return "顶层不是对象";
+  const doc = j as Partial<QuarantineLedger>;
+  if (doc.schema !== QUARANTINE_SCHEMA) return "schema 对不上：要 " + QUARANTINE_SCHEMA;
+  if (!Array.isArray(doc.entries)) return "entries 不是数组";
+  return null;
 }
 
 export function writeQuarantine(file: string, q: QuarantineLedger): void {

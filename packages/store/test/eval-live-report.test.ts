@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { docsGoldenCoverage, type DocsGoldenEntry, type GoldenScope } from "../src/eval/docs-golden";
+import { quarantineLedgerProblem } from "../src/eval/quarantine-ledger";
 import {
   DOCS_SUMMARY_SCHEMA,
   VERTICAL_DELTA_SCHEMA,
@@ -173,7 +174,6 @@ for (const [label, body, problem] of verticalCases) {
 // A whole, well-formed artifact still reads.
 assert(readDocsSummary(writeFile("ok.json", docs)).doc !== null, "a complete summary passes the reader");
 assert(readVerticalDelta(writeFile("v-ok.json", vertical)).doc !== null, "a complete delta passes the reader");
-fs.rmSync(dir, { recursive: true, force: true });
 
 // 8. The reader's reason reaches the Markdown; stderr is not where a step
 // summary's reader looks.
@@ -204,6 +204,35 @@ const carried = renderLiveReport({
 assert(carried.includes("- 运行：https://example.test/actions/runs/7"), "the artifact's own run URL is used when the env has none");
 assert(carried.includes("docs-g0003（no provider answered）"), "an UNMEASURED id carries its reason");
 assert(carried.includes("产物生成于 2026-11-29T00:00:00.000Z"), "the artifact's timestamp is stamped on the budget line");
+
+// 10. A ledger that exists but does not parse is not "nobody quarantined": the
+// fourth column depends on it, so the number carries the caveat.
+const ledgerCases: Array<[string, unknown, string | null]> = [
+  ["a valid ledger", { schema: "anysearch/eval-quarantine@1", entries: [] }, null],
+  ["a truncated ledger", '{"schema": "anysearch/eval-quarantine@1", "entries": [', "不是完整 JSON"],
+  ["a schema bump", { schema: "anysearch/eval-quarantine@2", entries: [] }, "schema 对不上"],
+  ["entries that are not an array", { schema: "anysearch/eval-quarantine@1", entries: {} }, "entries 不是数组"],
+];
+for (const [label, body, expected] of ledgerCases) {
+  const file = writeFile("ledger-" + label.replace(/\W+/g, "-") + ".json", body);
+  const problem = quarantineLedgerProblem(file);
+  assert(
+    expected === null ? problem === null : problem !== null && problem.includes(expected),
+    "the ledger reader answers " + JSON.stringify(expected) + " for " + label + " (got " + problem + ")",
+  );
+}
+assert(quarantineLedgerProblem(path.join(os.tmpdir(), "no-such-ledger-" + process.pid + ".json")) === null, "an absent ledger is empty, not broken");
+const caveat = renderLiveReport({
+  coverage,
+  docs,
+  vertical,
+  excluded: [],
+  run: { commit: null, runUrl: null },
+  quarantineProblem: "不是完整 JSON（Unexpected end of JSON input）",
+});
+assert(caveat.includes("隔离台账读不出来（不是完整 JSON"), "an unreadable ledger is stated in the report");
+assert(caveat.includes("第四栏可能偏大"), "and it says what the doubt means for the column");
+fs.rmSync(dir, { recursive: true, force: true });
 
 console.log("eval-live-report: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);
