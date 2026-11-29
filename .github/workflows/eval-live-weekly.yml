@@ -90,18 +90,26 @@ jobs:
           set -o pipefail
           pnpm -C packages/store eval:live-report | tee -a "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/eval-live-report.md"
 
-      # A live summary that was never written means the lane measured nothing,
-      # and the step summary above can only say so in prose. Be exact about what
-      # this buys: the job is continue-on-error, so failing here colors THIS JOB,
-      # not the run's conclusion — the run still reads as success. It is the one
-      # machine-visible mark, so it is worth having, but it is not a gate.
-      - name: flag a round that measured nothing
+      # Two ways a round measures nothing, and the artifact alone tells only the
+      # first: the file can be missing, or it can exist with `skipped` set — the
+      # executor writes it on the "no dist" and "no provider key" paths too. Be
+      # exact about what this buys: the job is continue-on-error, so failing here
+      # colors THIS JOB, not the run's conclusion — the run still reads success.
+      - name: flag a round that did not run
         if: always()
         run: |
-          if [ ! -f "$RUNNER_TEMP/eval-live-summary.json" ]; then
+          summary="$RUNNER_TEMP/eval-live-summary.json"
+          if [ ! -f "$summary" ]; then
             echo "::error::no live summary was written — this round measured nothing"
             exit 1
           fi
+          node -e '
+            const doc = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            if (typeof doc.skipped === "string") {
+              console.log("::error::the live lane did not run: " + doc.skipped);
+              process.exit(1);
+            }
+          ' "$summary"
           [ -f "$RUNNER_TEMP/vertical-delta.json" ] || echo "::warning::no vertical delta — the matrix did not finish"
 
       - name: upload results
