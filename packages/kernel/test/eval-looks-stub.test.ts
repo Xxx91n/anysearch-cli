@@ -66,7 +66,8 @@ function docsPolicy(): () => UrlPolicy {
 }
 
 // Observed cold.toml scene (docs/eval/round-61-domain-abstain-2026-09-14.md,
-// noted on docs-g0014): allowlist pinned to nonexistent.invalid gates everything.
+// '### cold.toml', noted on docs-g0014): allowlist pinned to nonexistent.invalid
+// gates everything.
 const coldPolicy = (): UrlPolicy => ({ allow: ["nonexistent.invalid"], deny: [], policyVersion: "cold-fixture-r61" });
 
 // Off-domain host pool for replays (all outside every shipped allowlist).

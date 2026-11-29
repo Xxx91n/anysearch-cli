@@ -56,8 +56,9 @@ export const VERTICAL_DIMENSION_VALUES: Record<string, readonly string[]> = {
 export const VERTICAL_DIMENSIONS = Object.keys(VERTICAL_DIMENSION_VALUES);
 
 // draft: expected.vertical assertion keys — legislated in
-// docs/eval/vertical-domain-contract-2026-09-25.md
-// before any assertion consumed them (Pact Golden Rule).
+// docs/eval/vertical-domain-contract-2026-09-25.md ('### Vocabulary and parameter
+// constraints', '### A-02', '### A-04') before any assertion consumed them (Pact
+// Golden Rule).
 // role "subject" — the entry is a vertical query under test; domain required.
 // role "control" — off-domain/ambiguous/upstream-reject surface; existence is
 // a first-class assertion, pass/fail is soft (live leg
@@ -148,9 +149,7 @@ export interface DocsGoldenExpected {
 // Design: every provenance ref must resolve from a clean checkout. Evidence
 // that only ever lived in the untracked .scratch/ workspace now sits in
 // docs/eval/ as committed cards, so the validator rejects any ref that lands in
-// a .scratch/ segment outright — there is no marker that makes one legal, and
-// no way for a new entry to claim a revisitability a clean checkout cannot
-// honor.
+// a .scratch/ segment outright — there is no marker that makes one legal.
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
   ref: string;         // repo path / external URL
@@ -258,9 +257,9 @@ const DOCS_GOLDEN_URL_RE = /^https?:\/\//;
 // history. Every other ref pointing into a `.scratch` segment is scratch — any other
 // scheme (`file://`, scheme-relative `//host/…`) and any other spelling of the scheme
 // too, since `DOCS_GOLDEN_URL_RE` is exactly the shape the external-community rule
-// already accepts. Consequence, recorded because it is not obvious: the spelling side
-// is broad but the validator has no escape hatch, so `pkg/.scratch/x`, `.scratch\x`,
-// `.SCRATCH/x` and a bare `.scratch` are all rejected, on purpose.
+// already accepts. Consequence, recorded because it is not obvious: the spelling
+// side is broad, so `pkg/.scratch/x`, `.scratch\x`, `.SCRATCH/x` and a bare
+// `.scratch` are all classified as scratch, on purpose.
 export function isScratchRef(ref: unknown): boolean {
   if (typeof ref !== "string" || DOCS_GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));

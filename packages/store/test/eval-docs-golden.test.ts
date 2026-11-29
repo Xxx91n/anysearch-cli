@@ -247,13 +247,17 @@ for (const e of golden.entries) {
 // is gone, so the validator has to refuse the ref itself; this replaces the
 // retired "a historical sample exists to be de-marked" assertion. -------------
 {
-  const sample = JSON.parse(JSON.stringify(golden.entries[0]));
-  sample.provenance.ref = ".scratch/grill-round-99/handoffs/next-round.md";
-  const problems = validateDocsGoldenEntry(sample);
-  assert(
-    problems.some((x) => x.includes("must not point into .scratch/")),
-    "validator rejects a .scratch/ provenance ref (" + problems.join(" | ") + ")"
-  );
+  const sample = golden.entries.find((e) => e.id === "docs-g0001");
+  assert(!!sample, "a live entry exists to hang a .scratch ref on");
+  if (sample) {
+    const copy = JSON.parse(JSON.stringify(sample));
+    copy.provenance.ref = ".scratch/grill-round-99/handoffs/next-round.md";
+    const problems = validateDocsGoldenEntry(copy);
+    assert(
+      problems.some((x) => x.includes("must not point into .scratch/")),
+      "validator rejects a .scratch/ provenance ref (" + problems.join(" | ") + ")"
+    );
+  }
 }
 
 // --- 3c. the trigger is local-only, separator-agnostic, case-insensitive,
