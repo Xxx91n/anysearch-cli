@@ -33,9 +33,15 @@ export function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
-interface RpcHarness {
+export interface RpcHarness {
   rpc: (method: string, params?: unknown) => Promise<any>;
   notify: (method: string, params?: unknown) => void;
+}
+
+export interface HttpHarness {
+  base: string;
+  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: any }>;
+  close: () => Promise<void>;
 }
 
 function makePending() {
@@ -101,7 +107,7 @@ export async function stdioRpc(server: McpServer): Promise<RpcHarness> {
 }
 
 // Stateless Streamable HTTP endpoint, per-request server factory (mirrors index.ts).
-export async function httpStateless(makeServer: () => McpServer) {
+export async function httpStateless(makeServer: () => McpServer): Promise<HttpHarness> {
   const app = express();
   app.use(express.json());
   app.post("/mcp", async (req, res) => {

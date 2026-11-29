@@ -112,12 +112,26 @@ function makeEngine(
   search: (q: Query) => Promise<FusedEnvelope>,
   extra: Partial<CompositionResult> = {},
 ): CompositionResult {
+  // #715: the tools report the generation that produced the envelope, not a
+  // live engine field. A stub envelope carries no generation, so stamp the
+  // fixture's record on it the way the real engine does.
+  const searchWithGeneration = async (q: Query): Promise<FusedEnvelope> => {
+    const envelope = await search(q);
+    if (envelope.metadata.credentialSources === undefined) {
+      envelope.metadata.credentialSources = extra.credentialSources ?? null;
+    }
+    if (envelope.metadata.providerBuildErrors === undefined) {
+      envelope.metadata.providerBuildErrors = { ...(extra.providerBuildErrors ?? {}) };
+    }
+    return envelope;
+  };
   return {
-    retriever: { search },
     store: okStore as unknown as SessionStore,
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
     providerBuildErrors: {},
     ...extra,
+    // Keep the wrapper even when a caller passes a retriever in `extra`.
+    retriever: { search: searchWithGeneration },
   } as unknown as CompositionResult;
 }
 
@@ -552,7 +566,7 @@ async function main() {
         "research_web content names it too");
       assert(research?.structuredContent?.credentialSources?.credentialFileFault?.kind === "not-json",
         "research_web structuredContent carries it");
-      assert(String(content.credentialSources?.credentialFileFault?.notice ?? "").includes("restart"),
+      assert(String(content.credentialSources?.credentialFileFault?.notice ?? "").includes("next search"),
         "the sentence says what makes the fix take effect");
     }
 

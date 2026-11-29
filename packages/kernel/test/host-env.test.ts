@@ -1,0 +1,37 @@
+// #710 acceptance — the environment one assembly sees is one frozen snapshot.
+// The constructor is pure; only captureHostEnv reads process globals.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { captureHostEnv, makeHostEnv } from "../src/host-env";
+
+test("makeHostEnv aligns the home keys and freezes the snapshot", () => {
+  const input = { PATH: "/bin", HOME: "/old", USERPROFILE: "/old" };
+  const host = makeHostEnv({ env: input, cwd: "/project", home: "/new" });
+  assert.equal(host.home, "/new");
+  assert.equal(host.cwd, "/project");
+  assert.equal(host.env.HOME, "/new");
+  assert.equal(host.env.USERPROFILE, "/new");
+  assert.equal(host.env.PATH, "/bin");
+
+  input.HOME = "/mutated";
+  assert.equal(host.env.HOME, "/new", "the snapshot does not follow the caller's object");
+  assert.ok(Object.isFrozen(host.env), "the env snapshot is frozen");
+});
+
+test("makeHostEnv refuses to invent a home", () => {
+  assert.throws(
+    () => makeHostEnv({ env: { PATH: "/bin" }, cwd: "/project" }),
+    /HostEnv requires home/,
+  );
+});
+
+test("captureHostEnv stops seeing process.env writes", () => {
+  const before = process.env.ANS_715_HOST_PROBE;
+  process.env.ANS_715_HOST_PROBE = "captured";
+  const host = captureHostEnv();
+  process.env.ANS_715_HOST_PROBE = "after";
+  assert.equal(host.env.ANS_715_HOST_PROBE, "captured");
+  if (before === undefined) delete process.env.ANS_715_HOST_PROBE;
+  else process.env.ANS_715_HOST_PROBE = before;
+});

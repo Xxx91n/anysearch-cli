@@ -8,7 +8,7 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
-import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain } from "@anysearch-cli/kernel";
+import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, captureHostEnv, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, type HostEnv } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
@@ -27,11 +27,13 @@ import { chooseChatCollision } from "./chat-collision";
 export function createChatEngine(
   mode: "persistent" | "memory",
   domain: string | undefined,
-  opts: { domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
+  opts: { host?: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
 ): CompositionResult {
   const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
+  const host = opts.host ?? captureHostEnv();
   if (mode === "memory") {
     return createEngine(domain, {
+      host,
       searchCredentials: searchCredentialSeam(opts.credentialsFile),
       ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
       ...timeout,
@@ -39,6 +41,7 @@ export function createChatEngine(
   }
   return createPersistentEngine(domain, {
     ...opts,
+    host,
     ...timeout,
   });
 }
@@ -84,12 +87,16 @@ export async function runChat(argv: string[]): Promise<number> {
   let domain: DomainConfigPort;
   // sessions.domain is metadata only; record the domain actually in use so a
   // fallback run does not claim a domain that failed to load.
+  // #710: one frozen environment for the whole chat run; all three engine
+  // fallbacks below see the same snapshot.
+  const host = captureHostEnv();
   let sessionDomain = domainName;
   // False only when the durable DB could not be opened at all; an in-memory
   // store must not be registered as a resumable session.
   let durableStore = true;
   try {
     engine = createChatEngine("persistent", domainName, {
+      host,
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
     });
@@ -119,6 +126,7 @@ export async function runChat(argv: string[]): Promise<number> {
     let persistentOk = true;
     try {
       engine = createChatEngine("persistent", undefined, {
+        host,
         credentialsFile: credentialFile,
       });
     } catch (e2: any) {
@@ -129,6 +137,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
       // 那一份解析结果，不再读第二次。
       engine = createChatEngine("memory", undefined, {
+        host,
         credentialsFile: credentialFile,
       });
     }

@@ -82,7 +82,11 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           }
           // Partial success: at least one arm answered, so isError stays false
           // while these fields name the degraded arms.
-          const providerFailures = providerFailureMetadata(eng, failedProviders, providerErrorClasses, providerErrorRetryAfter);
+          const providerFailures = providerFailureMetadata(envelope.metadata.providerBuildErrors, failedProviders, providerErrorClasses, providerErrorRetryAfter);
+          // The credential record of the generation this fanout used. Read from
+          // the envelope, not `eng.credentialSources`: another request may have
+          // swapped the generation while this search was running.
+          const credentialSources = envelope.metadata.credentialSources ?? null;
           const partial = isPartialPool(cancelledProviders);
           const topResults = envelope.results.slice(0, 10);
           // One read for both halves: the same budget in the text JSON and in
@@ -116,7 +120,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
               providerElapsedMs,
               // Some hosts give the model only this text half, so the credential
               // record goes in both halves.
-              credentialSources: eng.credentialSources ?? null,
+              credentialSources,
               // attribution = claim-level evidence linkage report (present iff search ran).
               ...(envelope.attribution ? { attribution: envelope.attribution } : { attribution: null }),
               // first-class abstain marker — policy success, not error.
@@ -174,8 +178,8 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             deadlineMs,
             // 答完的臂各自花了多久；被掐、失败的臂没有键。
             providerElapsedMs,
-            // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-            credentialSources: eng.credentialSources ?? null,
+            // 这一代 fanout 用的凭据记录，原样透出；没接凭据时是 null。
+            credentialSources,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

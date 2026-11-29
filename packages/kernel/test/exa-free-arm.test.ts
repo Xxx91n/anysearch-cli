@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createEngine, type CompositionResult } from "../src/composition";
+import { withHost } from "./helpers/host";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 
 const SCRUB = ["TAVILY_API_KEY", "EXA_API_KEY", "ANYSEARCH_API_KEY", "ANYSEARCH_ENDPOINT"];
@@ -58,12 +59,12 @@ async function withFreeArm(
     }) as typeof fetch;
 
     const env: NodeJS.ProcessEnv = { USERPROFILE: home, HOME: home };
-    const engine = createEngine("free", {
+    const engine = createEngine("free", withHost({
       dbPath: ":memory:",
       domainsDirs: [domains],
       env,
       searchCredentials: (e) => resolveSearchCredentials(e),
-    });
+    }));
     try {
       await run({ engine, calls });
     } finally {

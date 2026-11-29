@@ -6,7 +6,6 @@
 // the output schema stay separate. A partial search (at least one arm answered)
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
 import type { ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
 import { providerErrorHints } from "@anysearch-cli/kernel";
 
@@ -44,12 +43,14 @@ export interface ProviderFailureMetadata {
  * healthy, which keeps the output shape of a clean search unchanged.
  */
 export function providerFailureMetadata(
-  eng: CompositionResult,
+  // #715: the generation's own record, read from the envelope. The engine's
+  // live field may belong to a newer generation by the time a tool formats this.
+  providerBuildErrors: Record<string, string> | undefined,
   providersFailed: string[],
   providerErrorClasses?: Record<string, ProviderErrorClass>,
   providerErrorRetryAfterSeconds?: Record<string, number>,
 ): ProviderFailureMetadata | undefined {
-  const buildErrors = eng.providerBuildErrors ?? {};
+  const buildErrors = providerBuildErrors ?? {};
   if (providersFailed.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
   const hints = providerErrorHints(providersFailed, providerErrorClasses, providerErrorRetryAfterSeconds);
   return {

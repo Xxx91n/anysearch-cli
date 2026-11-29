@@ -28,6 +28,7 @@ import { join } from "node:path";
 
 import { createLlmSession } from "../src/llm-init";
 import { createEngine } from "../src/composition";
+import { withHost } from "./helpers/host";
 import { CREDENTIAL_FILE_HINTS, credentialFileNotice } from "../src/credential-file-notice";
 import { redactSecrets } from "@anysearch-cli/retriever";
 import { CREDENTIAL_FILE_FAULT_ERRNOS, readUserCredentials, resolveLlmConfig, resolveSearchCredentials, writeUserCredential } from "@anysearch-cli/store";
@@ -232,12 +233,12 @@ test("stored SEARCH keys reach the real provider arms built by createEngine", as
     assert.equal(resolved.anysearch?.source, "user");
     assert.equal(resolved.exa, undefined, "no exa key anywhere - that arm stays keyless");
 
-    const engine = createEngine("wire", {
+    const engine = createEngine("wire", withHost({
       dbPath: ":memory:",
       domainsDirs: [domains],
       env,
       searchCredentials: (e) => resolveSearchCredentials(e),
-    });
+    }));
     try {
       assert.equal(
         engine.credentialSources?.status === "resolved" ? engine.credentialSources.anysearch : undefined,
@@ -277,12 +278,12 @@ test("a search arm with no stored key and no env is labelled none, never left ou
     // An explicitly empty credential file: readable, but no keys at all.
     assert.deepEqual(readUserCredentials({ home }).bindings, []);
     const env: NodeJS.ProcessEnv = { ...scrub.env, USERPROFILE: home, HOME: home };
-    const engine = createEngine(undefined, {
+    const engine = createEngine(undefined, withHost({
       dbPath: ":memory:",
       domainsDirs: [],
       env,
       searchCredentials: (e) => resolveSearchCredentials(e),
-    });
+    }));
     try {
       // 「构造失败必须点名」这条契约的样本不在这里：它由 test「a search arm holding a
       // key it cannot use degrades by name」拿一把用不了的 key 顶着（#499）。这个
@@ -325,12 +326,12 @@ test("a search arm holding a key it cannot use degrades by name, never pretendin
   try {
     assert.deepEqual(readUserCredentials({ home }).bindings, []);
     const env: NodeJS.ProcessEnv = { ...scrub.env, USERPROFILE: home, HOME: home };
-    const engine = createEngine(undefined, {
+    const engine = createEngine(undefined, withHost({
       dbPath: ":memory:",
       domainsDirs: [],
       env,
       searchCredentials: (e) => resolveSearchCredentials(e),
-    });
+    }));
     try {
       assert.equal(
         engine.providerBuildErrors.exa,
@@ -359,7 +360,7 @@ test("a blank key from a hand-built seam is labelled none, not env", () => {
   // EXA_API_KEY, or "the blank key built the free arm" would pass for the wrong
   // reason on a developer machine.
   const scrub = scrubEnv();
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
@@ -369,7 +370,7 @@ test("a blank key from a hand-built seam is labelled none, not env", () => {
       exa: { apiKey: "", source: "user" },
       anysearch: { apiKey: "  ", endpoint: "http://127.0.0.1:1", source: "env" },
     }),
-  });
+  }));
   try {
     const sources = engine.credentialSources;
     assert.equal(sources?.status, "resolved");
@@ -392,12 +393,12 @@ test("a broken credential file is a classified fault, not a missing key", () => 
   // record may not say "not configured". It carries the classification plus one
   // sentence built from it - never the path, never the raw error text, which can
   // quote the file (spec S2).
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => ({ warnings: [], credentialFileFault: { kind: "not-json" } }),
-  });
+  }));
   try {
     const sources = engine.credentialSources;
     assert.equal(sources?.status, "resolved");
@@ -406,8 +407,8 @@ test("a broken credential file is a classified fault, not a missing key", () => 
     assert.equal(sources.exa, "none");
     assert.equal(sources.anysearch, "none");
     assert.equal(sources.credentialFileFault?.kind, "not-json", "the kind travels");
-    assert.match(sources.credentialFileFault?.notice ?? "", /restart/,
-      "the sentence says a restart is what makes the fix take effect");
+    assert.match(sources.credentialFileFault?.notice ?? "", /next search/,
+      "the sentence says the next search is what makes the fix take effect");
     assert.doesNotMatch(JSON.stringify(sources), /credentials\.json/,
       "the path stays out of the machine-readable record");
   } finally {
@@ -417,12 +418,12 @@ test("a broken credential file is a classified fault, not a missing key", () => 
 
   // A healthy seam writes no field at all: absent beats a null that claims health
   // on behalf of a writer that never read a file.
-  const healthy = createEngine(undefined, {
+  const healthy = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => ({ warnings: [] }),
-  });
+  }));
   try {
     const sources = healthy.credentialSources;
     assert.equal(sources?.status, "resolved");
@@ -454,13 +455,13 @@ test("a pre-parsed credential file still carries its fault, without the value th
     const file = readUserCredentials({ home });
     assert.ok(file.error?.includes("sk-live"), "the raw sentence does quote the file — which is why it stays out of the record");
 
-    const engine = createEngine(undefined, {
+    const engine = createEngine(undefined, withHost({
       dbPath: ":memory:",
       domainsDirs: [],
       env: {},
       searchCredentials: (env) =>
         resolveSearchCredentials({ ...env, HOME: home, USERPROFILE: home }, { credentialsFile: file }),
-    });
+    }));
     try {
       const sources = engine.credentialSources;
       assert.equal(sources?.status, "resolved");
@@ -485,7 +486,7 @@ test("the fault sentences are one table, and the errno is filled into it", () =>
   const sentences = Object.values(CREDENTIAL_FILE_HINTS);
   assert.equal(new Set(sentences).size, sentences.length, "one sentence per kind, no duplicates");
   for (const sentence of sentences) {
-    assert.match(sentence, /restart/, "every sentence says what makes the fix take effect");
+    assert.match(sentence, /next search/, "every sentence says what makes the fix take effect");
   }
   assert.match(
     credentialFileNotice({ kind: "unreadable", errno: "EACCES" }).notice,
@@ -539,12 +540,12 @@ test("a throwing credential resolver degrades to env, it does not kill the engin
   // Review (second round), high: the MCP entry exits the process on a throw from
   // this seam, so an unreadable credential file would kill the server at startup
   // instead of falling back to the environment like every other arm.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => { throw new Error("EACCES: credentials.json is unreadable"); },
-  });
+  }));
   try {
     assert.ok(engine.retriever, "the engine was still assembled");
     // `failed`, never `resolved`: resolution THREW, so
@@ -572,12 +573,12 @@ test("a throwing credential resolver still honours the environment keys", () => 
   // that, `creds` stayed undefined, exa's factory took the free-quota arm, and a
   // machine with EXA_API_KEY set would silently lose the paid REST arm just
   // because the credential file was unreadable.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: { EXA_API_KEY: "sk-unusable" + String.fromCharCode(10) + "header-fault" },
     searchCredentials: () => { throw new Error("EACCES: credentials.json is unreadable"); },
-  });
+  }));
   try {
     assert.equal(engine.credentialSources?.status, "failed", "the resolution fault is still reported");
     assert.equal(
@@ -603,12 +604,12 @@ test("a throwing resolver whose env read also throws still builds the engine", (
       return undefined;
     },
   });
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env,
     searchCredentials: () => { throw new Error("EACCES: credentials.json is unreadable"); },
-  });
+  }));
   try {
     assert.equal(engine.credentialSources?.status, "failed", "the resolution fault is still reported");
     assert.equal(engine.providerBuildErrors.exa, undefined, "exa fell back to the free-quota arm");
@@ -626,12 +627,12 @@ test("an endpoint without a key is reported as keyless, not as authenticated", (
   // acceptance lane points the arm at a dead port). Reporting `"env"` would say
   // "this arm has a key"; reporting nothing would lose the fact that the arm IS
   // configured. `"none"` is the honest answer.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: { ANYSEARCH_ENDPOINT: "http://127.0.0.1:1" },
     searchCredentials: (e) => resolveSearchCredentials(e),
-  });
+  }));
   try {
     assert.equal(engine.credentialSources?.status, "resolved");
     assert.equal(
@@ -649,7 +650,7 @@ test("no seam passed leaves credentialSources absent, so a truthiness check stil
   // Before #301 this field did not exist at all. Keeping "nobody asked" as
   // `undefined` is what lets an existing `if (engine.credentialSources)` keep
   // meaning "resolution was configured".
-  const engine = createEngine(undefined, { dbPath: ":memory:", domainsDirs: [], env: {} });
+  const engine = createEngine(undefined, withHost({ dbPath: ":memory:", domainsDirs: [], env: {} }));
   try {
     assert.equal(engine.credentialSources, undefined);
   } finally {
@@ -680,12 +681,12 @@ test("a credential fault is classified by cause, not flattened into one sentence
     ["refusing to write the credential file /config/entry 2/credentials.json: another ans process may be writing it (x.lock is still held after 5s); if no ans process is writing it, a crashed write left this lock behind - retry in a few seconds", /crashed write left this lock behind/],
   ];
   for (const [raw, want] of cases) {
-    const engine = createEngine(undefined, {
+    const engine = createEngine(undefined, withHost({
       dbPath: ":memory:",
       domainsDirs: [],
       env: {},
       searchCredentials: () => { throw new Error(raw); },
-    });
+    }));
     try {
       const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
       assert.match(message, want, "cause: " + raw);
@@ -700,14 +701,14 @@ test("a permission fault on a parse-shaped message is not advice to delete the f
   // The store uses the same "could not read it" wording for EACCES and for a
   // syntax error. Telling a user to remove the file on a permissions problem
   // would destroy every other key in it for nothing.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => {
       throw new Error("/home/me/.ans/credentials.json: not valid JSON (line 1 column 2): EACCES");
     },
-  });
+  }));
   try {
     const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
     assert.match(message, /EACCES/);
@@ -719,14 +720,14 @@ test("a permission fault on a parse-shaped message is not advice to delete the f
 });
 
 test("a disk-full failure is not reported as a permissions problem", () => {
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => {
       throw new Error("refusing to write the credential file /x: cannot create /x (ENOSPC). Set the key in the provider's own environment variable instead (OPENAI_API_KEY, TAVILY_API_KEY)");
     },
-  });
+  }));
   try {
     const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
     assert.match(message, /no space left/i);
@@ -740,14 +741,14 @@ test("a disk-full failure is not reported as a permissions problem", () => {
 test("a path containing 'acl' is not mistaken for a failed ACL check", () => {
   // The refusal message always carries the file path, so a bare /ACL/ would match
   // a folder named "acl-backup" and report a protection fault that never happened.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => {
       throw new Error("refusing to write the credential file /home/me/acl-backup/credentials.json: cannot create /home/me/acl-backup (EACCES)");
     },
-  });
+  }));
   try {
     const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
     assert.match(message, /refused access \(EACCES\)/);
@@ -759,12 +760,12 @@ test("a path containing 'acl' is not mistaken for a failed ACL check", () => {
 });
 
 test("a timeout says the storage did not answer, not that the file is unreadable", () => {
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => { throw new Error("could not read it (ETIMEDOUT)"); },
-  });
+  }));
   try {
     const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
     assert.match(message, /did not respond in time/);
@@ -825,14 +826,14 @@ test("the useful part of a warning survives redaction", () => {
 test("ENOTDIR is reported as a path fault, not as a permission fault", () => {
   // `writeProtectedFile` re-throws the raw errno, so classification has to key on
   // the code. A path that is not a directory is not fixed by changing modes.
-  const engine = createEngine(undefined, {
+  const engine = createEngine(undefined, withHost({
     dbPath: ":memory:",
     domainsDirs: [],
     env: {},
     searchCredentials: () => {
       throw new Error("refusing to write the credential file /x: ENOTDIR: not a directory, mkdir '/x'");
     },
-  });
+  }));
   try {
     const message = engine.credentialSources?.status === "failed" ? engine.credentialSources.error : "";
     assert.match(message, /path is not usable \(ENOTDIR\)/);

@@ -8,6 +8,8 @@ export * from "./envelope-arms";
 export * from "./provider-error-hints";
 // #533: what is wrong with the user credential file, said once for every surface.
 export * from "./credential-file-notice";
+// #710: one frozen environment per assembly, captured at the host boundary.
+export * from "./host-env";
 // #304: the typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";

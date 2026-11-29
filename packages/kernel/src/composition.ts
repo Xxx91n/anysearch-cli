@@ -7,7 +7,8 @@
 
 import { TavilyProvider, AnySearchProvider, createExaProvider, createExaFetchProvider, createTavilyFetchProvider, createAnySearchFetchProvider } from "@anysearch-cli/retriever/providers";
 import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type FetchProvider, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
-import { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, RetroaererdEngine } from "./engine";
+import { createHash } from "node:crypto";
+import { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, RetroaererdEngine, type ProviderGeneration } from "./engine";
 import type { RetrieverPort, DomainConfigPort, SessionStorePort, BudgetLedgerPort } from "./ports";
 import {
   ansAttributionRoot,
@@ -26,7 +27,10 @@ import {
 } from "@anysearch-cli/store";
 import * as path from "node:path";
 import type { AttributionCalibration } from "./calibrate";
-import { credentialFileNotice, type CredentialFileNotice } from "./credential-file-notice";
+import { credentialFileNotice } from "./credential-file-notice";
+import type { CredentialSources } from "./credential-sources";
+export type { CredentialSources, CredentialSourceLabel } from "./credential-sources";
+import type { HostEnv } from "./host-env";
 import {
   describeDomainFallback,
   domainConstraintFailure,
@@ -243,6 +247,8 @@ function classifyCredentialFault(error: unknown): string {
 
 export interface CompositionResult {
   retriever: RetrieverPort;
+  /** #710: the frozen environment this assembly was built in. */
+  host: HostEnv;
   config?: DomainConfigPort;
   store: SessionStorePort;
   /**
@@ -288,46 +294,6 @@ export interface CompositionResult {
   // hand-built mocks stay source-compatible; every createEngine result supplies it.
   requestTimeoutMs?: number;
 }
-
-/**
- * What search-credential resolution concluded. `undefined` at the consumer means
- * "nobody asked" (see the field above), so this type only covers the two cases
- * where a resolution actually ran.
- */
-export type CredentialSources =
-  /**
-   * Resolution completed. `createEngine` writes all three arms, `"none"` when an arm
-   * has no key.
-   *
-   * Design: require all three and label the keyless arm - an omitted field and a
-   * missing key used to look the same, and only the writer knows which it is.
-   */
-  | {
-      status: "resolved";
-      tavily: CredentialSourceLabel;
-      exa: CredentialSourceLabel;
-      anysearch: CredentialSourceLabel;
-      /**
-       * Present only when the user credential file exists but could not be used:
-       * the file's classification plus one sentence built from it. Absent means
-       * "nobody reported a fault" — a healthy file, no file at all, or a seam
-       * that never read one. It is a snapshot of this build: a long-running host
-       * keeps reporting it until it restarts, exactly like the arm labels beside
-       * it. Never carries the path or the raw error sentence, which can quote the
-       * file (spec S2).
-       */
-      credentialFileFault?: CredentialFileNotice;
-    }
-  /** Resolution threw. The arms fell back to their own env; `error` explains why. */
-  | { status: "failed"; error: string };
-
-/**
- * Where one search arm's key came from. `"none"` means no key is configured: a
- * missing, empty, or whitespace-only key all read as none, because the resolver
- * and this record both trim. Whether the arm can still search, or was built at
- * all, is providerBuildErrors' business.
- */
-export type CredentialSourceLabel = "env" | "user" | "none";
 
 // createEngine: build configured engine.
 // If domain is provided, loads TOML + filters providers by sources.enabled.
@@ -406,126 +372,223 @@ export function reportedDeadlineMs(eng: Pick<CompositionResult, "requestTimeoutM
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
 
-export function createEngine(
-  domain?: string,
-  opts?: {
-    dbPath?: string;
-    attributionCalibration?: AttributionCalibration;
-    domainsDirs?: string[];
-    /**
-     * #301: where the search arms' keys come from. Pass the shared resolution
-     * (env first, then the user credential file) so a host without a shell env
-     * still authenticates; omit it and tavily/anysearch keep their own env
-     * fallback (the pre-#301 behaviour) while exa takes the free-quota arm
-     * (#500) — an embedder that wants a configured key must pass the seam.
-     */
-    searchCredentials?: (env?: NodeJS.ProcessEnv) => ResolvedSearchCredentials;
-    /**
-     * #649/#654: how long one search waits before it stops fanning out, in
-     * milliseconds. Omitted keeps the engine's default (4s); this is the one
-     * seam every caller uses, so a command with its own budget never reaches
-     * into the engine directly. MCP and `ans chat` pass
-     * `PROGRAM_REQUEST_TIMEOUT_MS` (8s); `ans search` passes `--deadline` or
-     * `ANS_EVAL_REQUEST_TIMEOUT_MS`.
-     */
-    requestTimeoutMs?: number;
-    /**
-     * Upper bound applied to `requestTimeoutMs`. Defaults to the eval ceiling
-     * (15s); `--deadline` raises it to the flag's 60s ceiling so a user choice
-     * is not silently shortened.
-     */
-    requestTimeoutCapMs?: number;
-    /**
-     * Env handed to `searchCredentials`. NOTHING else in createEngine reads it -
-     * domain dirs, the reloader and the calibration root still resolve through
-     * process.env. Passing it therefore controls exactly one thing: where the
-     * search keys come from (which is what a test needs). Do not pass it
-     * expecting a fully isolated engine.
-     */
-    env?: NodeJS.ProcessEnv;
-    /**
-     * #306: false says `domain` is the caller's convention default rather than
-     * something the operator named. A missing default then keeps the old
-     * no-filtering fallback; a declared name that is missing stops the build.
-     * Omitted means declared — passing a name is a request for that domain.
-     */
-    domainDeclared?: boolean;
-  },
-): CompositionResult {
+/**
+ * One credential-resolution pass, before any provider is built. `fingerprint`
+ * condenses what the providers consume (each arm's key hash, where it came from,
+ * the anysearch endpoint, and the file fault) so a re-read that finds the same
+ * answer rebuilds nothing. No value here is ever logged.
+ */
+interface CredentialResolution {
+  creds: CredentialSource;
+  credentialSources: CredentialSources | undefined;
+  fingerprint: string;
+  warnings: string[];
+  failure?: { reason: string; fromEnvironment: boolean };
+}
+
+interface BuiltGeneration extends ProviderGeneration {
+  fetchProviders: FetchProvider[];
+  fingerprint: string;
+}
+
+/** The keyless case: no seam was configured, so there is nothing to re-read. */
+function noCredentialSeam(): CredentialResolution {
+  return { creds: undefined, credentialSources: undefined, fingerprint: "no-seam", warnings: [] };
+}
+
+function hashKey(value: string | undefined): string {
+  const key = value?.trim();
+  // A key value never appears in the fingerprint itself; only its digest does.
+  return key ? createHash("sha256").update(key).digest("hex") : "-";
+}
+
+function credentialFingerprint(
+  status: "resolved" | "failed",
+  creds: CredentialSource,
+  failure?: string,
+): string {
+  const arm = (id: "tavily" | "exa" | "anysearch"): [string, string, string] => {
+    const entry = creds?.[id];
+    return [
+      hashKey(entry?.apiKey),
+      entry?.apiKey ? entry.source : "-",
+      id === "anysearch" ? ((entry as { endpoint?: string } | undefined)?.endpoint?.trim() || "-") : "-",
+    ];
+  };
+  return createHash("sha256").update(JSON.stringify({
+    status,
+    ...(failure ? { failure } : {}),
+    tavily: arm("tavily"),
+    exa: arm("exa"),
+    anysearch: arm("anysearch"),
+    fault: creds?.credentialFileFault
+      ? { kind: creds.credentialFileFault.kind, errno: creds.credentialFileFault.errno ?? null }
+      : null,
+  })).digest("hex");
+}
+
+function describeResolvedCredentials(
+  creds: CredentialSource,
+): Extract<CredentialSources, { status: "resolved" }> {
+  return {
+    status: "resolved",
+    tavily: creds?.tavily?.apiKey ? creds.tavily.source : "none",
+    exa: creds?.exa?.apiKey ? creds.exa.source : "none",
+    anysearch: creds?.anysearch?.apiKey ? creds.anysearch.source : "none",
+    // Design: omit the field rather than write null — a seam that never read
+    // a file must not claim the file is healthy.
+    ...(creds?.credentialFileFault
+      ? { credentialFileFault: credentialFileNotice(creds.credentialFileFault) }
+      : {}),
+  };
+}
+
+/**
+ * Resolve once, retrying a thrown read once when asked. A second throw keeps the
+ * documented fallback: environment-only keys, `status: "failed"`, and no old
+ * file key is carried into the new generation. The second env read is guarded
+ * too: fail-open means "no keys", never a search that throws while refreshing.
+ */
+function resolveCredentials(
+  seam: (env?: NodeJS.ProcessEnv) => ResolvedSearchCredentials,
+  env: NodeJS.ProcessEnv,
+  attempts: number,
+): CredentialResolution {
+  let thrown: unknown;
+  for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
+    try {
+      const creds = trimResolvedKeys(seam(env));
+      return {
+        creds,
+        credentialSources: describeResolvedCredentials(creds),
+        fingerprint: credentialFingerprint("resolved", creds),
+        warnings: creds?.warnings ?? [],
+      };
+    } catch (error) {
+      thrown = error;
+    }
+  }
+
+  let fromEnvironment = false;
+  let creds: CredentialSource;
+  try {
+    creds = trimResolvedKeys(resolveSearchCredentials(env, { credentialsFile: { bindings: [] } }));
+    fromEnvironment = true;
+  } catch {
+    creds = undefined;
+  }
+  // Classified, never forwarded: this text reaches stderr and the engine
+  // result, and the resolver reads a key file (CWE-532, same rule as buildArm).
+  const reason = classifyCredentialFault(thrown);
+  return {
+    creds,
+    credentialSources: { status: "failed", error: reason },
+    fingerprint: credentialFingerprint("failed", creds, reason),
+    warnings: [],
+    failure: { reason, fromEnvironment },
+  };
+}
+
+/** Say it once, when the generation it describes is the one being installed. */
+function reportCredentialResolution(resolution: CredentialResolution): void {
+  if (resolution.failure) {
+    const { reason, fromEnvironment } = resolution.failure;
+    writeStderrDiagnostic(
+      "[anysearch] search credentials could not be resolved: " + reason +
+      (fromEnvironment
+        ? " — falling back to environment variables only\n"
+        : " — the second read failed too; exa falls back to its free-quota arm, tavily / anysearch to their own env reads\n"),
+    );
+    return;
+  }
+  for (const warning of resolution.warnings) {
+    // Same rule as a thrown fault: the sentence is useful, so it is kept,
+    // but only after anything key-shaped has been removed.
+    writeStderrDiagnostic("[anysearch] " + redactSecrets(warning) + "\n");
+  }
+}
+
+function buildGeneration(
+  providerIds: readonly string[],
+  fetchProviderIds: readonly string[],
+  resolution: Pick<CredentialResolution, "creds" | "credentialSources" | "fingerprint">,
+): BuiltGeneration {
+  const providerBuildErrors: Record<string, string> = {};
+  const providers = buildProviders([...providerIds], providerBuildErrors, resolution.creds);
+  const fetchProviders = buildFetchProviders([...fetchProviderIds], resolution.creds);
+  return {
+    providers,
+    fetchProviders,
+    credentialSources: resolution.credentialSources,
+    providerBuildErrors,
+    fingerprint: resolution.fingerprint,
+  };
+}
+
+export interface CreateEngineOptions {
+  /**
+   * #710: the environment this assembly sees, captured once at the host
+   * boundary. Its `env` is the frozen snapshot credential resolution uses on
+   * every search; a later process.env change cannot reach a running engine.
+   */
+  host: HostEnv;
+  dbPath?: string;
+  attributionCalibration?: AttributionCalibration;
+  domainsDirs?: string[];
+  /**
+   * #301: where the search arms' keys come from. Pass the shared resolution
+   * (env first, then the user credential file) so a host without a shell env
+   * still authenticates; omit it and tavily/anysearch keep their own env
+   * fallback (the pre-#301 behaviour) while exa takes the free-quota arm
+   * (#500) — an embedder that wants a configured key must pass the seam.
+   */
+  searchCredentials?: (env?: NodeJS.ProcessEnv) => ResolvedSearchCredentials;
+  /**
+   * #649/#654: how long one search waits before it stops fanning out, in
+   * milliseconds. Omitted keeps the engine's default (4s); this is the one
+   * seam every caller uses, so a command with its own budget never reaches
+   * into the engine directly. MCP and `ans chat` pass
+   * `PROGRAM_REQUEST_TIMEOUT_MS` (8s); `ans search` passes `--deadline` or
+   * `ANS_EVAL_REQUEST_TIMEOUT_MS`.
+   */
+  requestTimeoutMs?: number;
+  /**
+   * Upper bound applied to `requestTimeoutMs`. Defaults to the eval ceiling
+   * (15s); `--deadline` raises it to the flag's 60s ceiling so a user choice
+   * is not silently shortened.
+   */
+  requestTimeoutCapMs?: number;
+  /**
+   * #306: false says `domain` is the caller's convention default rather than
+   * something the operator named. A missing default then keeps the old
+   * no-filtering fallback; a declared name that is missing stops the build.
+   * Omitted means declared — passing a name is a request for that domain.
+   */
+  domainDeclared?: boolean;
+}
+
+export function createEngine(domain: string | undefined, opts: CreateEngineOptions): CompositionResult {
   // #188 (CodeRabbit): keep the exact dirs the loader used (including the
   // default env/cwd chain), so a later reload still finds inherited bases even
   // if ANS_DOMAINS_DIR changes after construction.
-  const domainsDirs = opts?.domainsDirs ?? defaultDomainsDirs();
-  const env = opts?.env ?? process.env;
-  let providers: SearchProvider[] = [];
-  let fetchProviders: FetchProvider[] = [];
-  // 读页臂跟搜索臂用同一条「域压一下，没域就全上」的规则，但默认名单取读页那张表：
-  // 以后加一家「只有读页、没有搜索」的源，这里才不会把它漏掉。
-  let fetchProviderIds: string[] | undefined;
-  const providerBuildErrors: Record<string, string> = {};
+  const domainsDirs = opts.domainsDirs ?? defaultDomainsDirs(opts.host.env);
+  const env = opts.host.env;
+  // The two constructor tables are the only things a generation rebuild needs;
+  // keep the ids fixed for the process (domain / sources.enabled stay snapshots,
+  // #112) so a credential change swaps arms, never the configured set.
+  let providerIds: string[] = Object.keys(PROVIDER_CONSTRUCTORS);
+  let fetchProviderIds: string[] = Object.keys(FETCH_PROVIDER_CONSTRUCTORS);
 
-  // #301: resolve every search key ONCE for this engine, so all arms see the
-  // same answer and a degradation can be explained per arm. A warning about the
+  // #301/#715: resolve every search key once for this build. A warning about the
   // credential file goes straight to stderr (MCP keeps stdout protocol-pure)
-  // and never carries a key value.
-  //
-  // The resolution is fail-open like every other arm of this build: a throwing
-  // resolver (an unreadable file, a permission fault) must degrade to "the
-  // environment decides", not kill the MCP process at startup.
-  let creds: CredentialSource = undefined;
-  // undefined, not a status value: a consumer that asks "was resolution even
-  // configured?" still gets a falsy answer, which is what it got before #301.
-  let credentialSources: CredentialSources | undefined;
-  if (opts?.searchCredentials) {
-    try {
-      creds = trimResolvedKeys(opts.searchCredentials(env));
-      for (const warning of creds?.warnings ?? []) {
-        // Same rule as a thrown fault: the sentence is useful, so it is kept,
-        // but only after anything key-shaped has been removed.
-        writeStderrDiagnostic("[anysearch] " + redactSecrets(warning) + "\n");
-      }
-      const resolved: CredentialSources = {
-        status: "resolved",
-        tavily: creds?.tavily?.apiKey ? creds.tavily.source : "none",
-        exa: creds?.exa?.apiKey ? creds.exa.source : "none",
-        anysearch: creds?.anysearch?.apiKey ? creds.anysearch.source : "none",
-        // Design: omit the field rather than write null — a seam that never read
-        // a file must not claim the file is healthy.
-        ...(creds?.credentialFileFault
-          ? { credentialFileFault: credentialFileNotice(creds.credentialFileFault) }
-          : {}),
-      };
-      credentialSources = resolved;
-    } catch (e) {
-      // Design: resolution failed (an unreadable or unparsable credential file), so
-      // the arms fall back to the environment. Resolve the env explicitly instead
-      // of leaving `creds` undefined — exa's factory is a pure function of its
-      // argument (#500), and an undefined one there means the free-quota arm even
-      // on a machine that has EXA_API_KEY set. The file itself is not read again.
-      //
-      // The second call walks part of the same failure surface (home resolution,
-      // env reads), so it is guarded too: fail-open means "no keys", never a
-      // process that refuses to start.
-      let fromEnvironment = false;
-      try {
-        creds = trimResolvedKeys(resolveSearchCredentials(env, { credentialsFile: { bindings: [] } }));
-        fromEnvironment = true;
-      } catch {
-        creds = undefined;
-      }
-      // Classified, never forwarded: this text reaches stderr and the engine
-      // result, and it comes from a module that reads a key file (CWE-532, same
-      // rule as buildArm above).
-      const reason = classifyCredentialFault(e);
-      credentialSources = { status: "failed", error: reason };
-      writeStderrDiagnostic(
-        "[anysearch] search credentials could not be resolved: " + reason +
-        (fromEnvironment
-          ? " — falling back to environment variables only\n"
-          : " — the second read failed too; exa falls back to its free-quota arm, tavily / anysearch to their own env reads\n"),
-      );
-    }
-  }
+  // and never carries a key value. The resolution is fail-open like every other
+  // arm of this build: a throwing resolver (an unreadable file, a permission
+  // fault) degrades to "the environment decides", never kills the MCP process.
+  const searchCredentials = opts?.searchCredentials;
+  const initialResolution = searchCredentials
+    ? resolveCredentials(searchCredentials, env, 1)
+    : noCredentialSeam();
+  reportCredentialResolution(initialResolution);
   let config: DomainConfigPort | undefined;
   let sourceWeights: Record<string, number> | undefined;
   // request-time domain URL policy resolver — wired only when
@@ -567,8 +630,8 @@ export function createEngine(
       config = schema as DomainConfigPort;
       const enabled = schema.sources.enabled;
       sourceWeights = schema.sources.weights;
+      providerIds = enabled;
       fetchProviderIds = enabled;
-      providers = buildProviders(enabled, providerBuildErrors, creds);
       // resolve the TOML path through the same chain the loader used
       // (env -> CWD -> caller-supplied dirs), then hand the engine a reloader that
       // reports a failed re-read instead of hiding it behind "unchanged".
@@ -612,13 +675,8 @@ export function createEngine(
         const v = live().sources.vertical;
         return v ? { domain: v.domain, ...(v.sub_domain ? { subDomain: v.sub_domain } : {}) } : undefined;
       };
-    } else {
-      providers = buildProviders(Object.keys(PROVIDER_CONSTRUCTORS), providerBuildErrors, creds);
     }
-  } else {
-    providers = buildProviders(Object.keys(PROVIDER_CONSTRUCTORS), providerBuildErrors, creds);
   }
-  fetchProviders = buildFetchProviders(fetchProviderIds ?? Object.keys(FETCH_PROVIDER_CONSTRUCTORS), creds);
 
   // explicit override wins; otherwise resolve the active head on disk.
   const attributionCalibration = opts?.attributionCalibration ?? resolveActiveAttributionCalibration();
@@ -644,6 +702,50 @@ export function createEngine(
       return undefined;
     }
   })();
+  // #715: the generation this engine starts on. The same builder runs on a
+  // change, so the first build and every refresh share one rule.
+  let currentGeneration = buildGeneration(providerIds, fetchProviderIds, initialResolution);
+  // One array for the lifetime of the engine: ans_chat sessions hold this
+  // reference, so a refresh replaces its contents instead of the array itself.
+  const fetchProviders: FetchProvider[] = [...currentGeneration.fetchProviders];
+
+  // Re-read once before every fanout. Rebuilding is single-flight: concurrent
+  // searches that both notice a change wait on the same promise, so provider
+  // constructors and the one stderr report run once.
+  let refreshing: Promise<BuiltGeneration> | undefined;
+  let liveResult: CompositionResult | undefined;
+  let engine: RetroaererdEngine | undefined;
+  const ensureFreshCredentials = (): Promise<BuiltGeneration> => {
+    if (!searchCredentials) return Promise.resolve(currentGeneration);
+    if (refreshing) return refreshing;
+    refreshing = Promise.resolve()
+      .then(() => {
+        const nextResolution = resolveCredentials(searchCredentials, env, 2);
+        if (nextResolution.fingerprint === currentGeneration.fingerprint) {
+          // Content unchanged: nothing to rebuild, nothing to report again.
+          return currentGeneration;
+        }
+        reportCredentialResolution(nextResolution);
+        const next = buildGeneration(providerIds, fetchProviderIds, nextResolution);
+        // Old providers are only dropped here. A failed refresh never falls back
+        // to the previous generation: a retired secret may be the leaked value
+        // this whole path exists to stop sending.
+        engine?.replaceProviders(next.providers);
+        fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
+        currentGeneration = next;
+        if (liveResult) {
+          // Live diagnostics mirror the current generation. Per-search results
+          // carry their own snapshot (envelope metadata) instead of reading
+          // these fields after a search that another request may have moved on.
+          liveResult.credentialSources = next.credentialSources;
+          liveResult.providerBuildErrors = next.providerBuildErrors;
+        }
+        return next;
+      })
+      .finally(() => { refreshing = undefined; });
+    return refreshing;
+  };
+
   // One number, resolved once — the engine runs on it and the eval report
   // stamps it, so a measurement can never lose the clock it was taken under.
   const requestTimeoutMs = resolveRequestTimeoutMs(opts?.requestTimeoutMs, opts?.requestTimeoutCapMs);
@@ -665,24 +767,28 @@ export function createEngine(
       saveAnchor: (sessionId, anchorType, payload) => store.saveAnchor(sessionId, anchorType, payload),
     },
   };
-  const retriever: RetrieverPort = new RetroaererdEngine(
-    providers,
-    Object.keys(engineOpts).length ? engineOpts : undefined,
-  );
+  engine = new RetroaererdEngine(currentGeneration.providers, {
+    ...engineOpts,
+    beforeSearch: ensureFreshCredentials,
+  });
+  const retriever: RetrieverPort = engine;
   const observation = new SqliteObservationStore(dbPath);
-  return {
+  const result: CompositionResult = {
     retriever,
+    host: opts.host,
     config,
     store,
     fetchProviders,
     observation,
     calibration: attributionCalibration,
-    providerBuildErrors,
+    providerBuildErrors: currentGeneration.providerBuildErrors,
     domainName: domain,
     domainDeclared,
     domainsDirs,
     ledger,
-    credentialSources,
+    credentialSources: currentGeneration.credentialSources,
     requestTimeoutMs,
   };
+  liveResult = result;
+  return result;
 }

@@ -662,7 +662,7 @@ async function t(name: string, fn: () => Promise<void>) {
 
   // #533: a credential file that exists but cannot be parsed is not the same
   // fact as "this machine never configured a key". Both used to leave the same
-  // three `none` labels; the record now names the fault and says a restart is
+  // three `none` labels; the record now names the fault and says the next search is
   // what makes a fix take effect. The raw sentence (which carries the path)
   // stays on stderr.
   await t("search --json names a broken credential file instead of calling it unset", async () => {
@@ -705,8 +705,8 @@ async function t(name: string, fn: () => Promise<void>) {
       assert.equal(doc.credentialSources?.status, "resolved", "the record still says resolution ran");
       assert.equal(doc.credentialSources?.anysearch, "none", "the keyless arm is still labelled");
       assert.equal(doc.credentialSources?.credentialFileFault?.kind, "not-json", "the fault is classified");
-      assert.match(doc.credentialSources?.credentialFileFault?.notice ?? "", /restart/,
-        "the sentence says a restart is what makes the fix take effect");
+      assert.match(doc.credentialSources?.credentialFileFault?.notice ?? "", /next search/,
+        "the sentence says the next search is what makes the fix take effect");
       assert.ok(
         !JSON.stringify(doc.credentialSources).includes("credentials.json"),
         "the machine-readable record names the fault, never the path",

@@ -417,6 +417,14 @@ export interface FusedEnvelope {
     observational?: {
       webProviderLedger?: WebProviderLedger;
     };
+    // #715: the credential generation this fanout used, with the arm build
+    // record that generation produced. Opaque to the retriever by design: the
+    // kernel writes them and the host that reports credentials types them; a
+    // host must read these from this envelope, never from live engine fields,
+    // because a later request may have swapped the generation. `null` means the
+    // engine was built without a credential seam.
+    credentialSources?: unknown;
+    providerBuildErrors?: Record<string, string>;
     // five-value search outcome, written by the kernel on every search it
     // assembles; how each value is decided lives in outcome.ts and nowhere else
     // (research_web maps it once at its exit — that is the tool's call verdict,

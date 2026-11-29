@@ -47,6 +47,21 @@ constructed. An existing domain TOML keeps hot-reloading its schema (URL
 policy and vertical default). A domain created after startup is never picked
 up. A different `ANS_DOMAIN` or provider set needs a process restart.
 
+The user credential file is the exception: before every search the server
+rereads it, compares a content fingerprint, and rebuilds only the search and
+page-read provider instances when the keys, sources, anysearch endpoint, or file
+fault changed. A search already in flight finishes on the generation it started
+with. Provider constructors and the one stderr report are single-flight, so two
+concurrent searches that notice the same edit rebuild once. `credentialSources`
+and `providerBuildErrors` in a tool result describe that search's generation,
+not whatever the latest edit produced.
+
+Environment variables are still a startup snapshot: a changed
+`ANYSEARCH_API_KEY` / `TAVILY_API_KEY` / `EXA_API_KEY` needs a process restart,
+because the process cannot see its parent's later environment. So do
+`ANS_DOMAIN` and `sources.enabled`. Only the credential file — and the
+always-reread model configuration — changes without one.
+
 ## Tools
 
 Five tools are registered by name, with input schemas sourced from the kernel
@@ -154,7 +169,7 @@ prove the file is healthy. With no fault neither half changes. Missing
 to its text. The same wrapper covers every branch that returns a result, so a
 usage error, a budget stop or a cancellation carries the sentence; where the
 result has a structured half, the record rides it too. For the classification,
-the no-path rule and the snapshot semantics see
+the no-path rule and the generation semantics see
 "A credential file that exists but cannot be used says so" under Rules behind
 the table.
 
@@ -403,17 +418,16 @@ Rules behind the table:
   read one. It never carries the path or a copy of the raw error sentence,
   which can quote the file. `providerBuildErrors` does not cover this case: a
   broken file never makes an arm fail construction, so `none` plus an empty
-  build record used to read exactly like "never configured". The record is a
-  snapshot of the engine's construction — a running MCP server keeps reporting
-  the old answer until it restarts, which is why the notice says so. The raw
-  sentence for the same fault (path, line/column) is written to stderr when the
-  engine is built; `stderr` is outside the protocol, and a client may capture,
-  forward or drop it, so a host cannot be expected to read it — which is why the
-  record carries the fact itself. `ans_chat` publishes the same record
-  top-level as `structuredContent.credentialFileFault` (#538); it also resolves
-  the file per call, so its answer can be fresher than the engine's one-time
-  snapshot, while the shared sentence still advises a restart because the
-  search engine on the same server keeps its snapshot.
+  build record used to read exactly like "never configured". The record
+  describes the credential generation that fanout used: a running MCP server
+  rereads the file before every search, so a repair shows up on the next
+  search and the notice says so. The raw sentence for the same fault (path,
+  line/column) is written to stderr when a generation is built; `stderr` is
+  outside the protocol, and a client may capture, forward or drop it, so a host
+  cannot be expected to read it — which is why the record carries the fact
+  itself. `ans_chat` publishes the same record top-level as
+  `structuredContent.credentialFileFault` (#538); its model key is resolved per
+  call, and its search arms now reread the file through the same engine.
 - **An error class carries its remedy.** The class is a machine tag; a reader
   cannot tell from `quota-exhausted` what to do about it. Each class has at
   most one plain sentence, and `PROVIDER_ERROR_HINTS` in
@@ -751,10 +765,11 @@ summaries) still finishes, which is what an upgrade is waiting for.
 Search keys and the `ans_chat` LLM key resolve the same way: environment first,
 then the user credential file — the plaintext, owner-only
 `~/.ans/credentials.json` that `ans auth set <provider>` writes. This server
-reads that file and never writes it (#301), so hosts that inherit their
-environment (the usual `mcp.json` / `config.toml` registration) need no `env`
-block. `ans auth` reports which source supplies each key; `GLOSSARY.md` carries
-the file's definition and protection, `docs/ans-layout.md` its position.
+rereads that file before every search and never writes it (#301, #715), so
+hosts that inherit their environment (the usual `mcp.json` / `config.toml`
+registration) need no `env` block, and an edited file needs no server restart.
+`ans auth` reports which source supplies each key; `GLOSSARY.md` carries the
+file's definition and protection, `docs/ans-layout.md` its position.
 
 | Variable | Used by | Effect |
 |----------|---------|--------|

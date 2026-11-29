@@ -2,7 +2,7 @@
 // ANS_DB_PATH overrides; default ~/.ans/anysearch.db via kernel resolveDbPath.
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createEngine, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, createEngine, resolveDbPath, type CompositionResult, type HostEnv } from "@anysearch-cli/kernel";
 import { hostDomainsDirs, ensureOwnerOnlyDb, resolveSearchCredentials, type CredentialFileContents, type ResolvedSearchCredentials } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
@@ -25,8 +25,9 @@ import { registerTeardown } from "./teardown";
  * cannot pick up the rule half-right.
  */
 export function createEngineForActiveDomain(): CompositionResult {
-  const active = resolveActiveDomain();
-  return createPersistentEngine(active.name, { domainDeclared: active.declared });
+  const host = captureHostEnv();
+  const active = resolveActiveDomain(host.env);
+  return createPersistentEngine(active.name, { host, domainDeclared: active.declared });
 }
 
 /**
@@ -47,6 +48,8 @@ export function createPersistentEngine(
   // default, so a missing TOML keeps the old no-filtering fallback instead of
   // stopping the command. Omitted means the name is a real declaration.
   opts?: {
+    /** #710: one frozen environment per assembly; omitted captures the current process. */
+    host?: HostEnv;
     domainDeclared?: boolean;
     /**
      * Design: the caller's one parse of the user credential file, handed in
@@ -68,7 +71,8 @@ export function createPersistentEngine(
     requestTimeoutCapMs?: number;
   },
 ): CompositionResult {
-  const dbPath = resolveDbPath();
+  const host = opts?.host ?? captureHostEnv();
+  const dbPath = resolveDbPath(host.env);
   // Owner-only permissions (dir 0700, file 0600) — CWE-732 mitigation.
   // #129 moved `ans chat` onto this store, which made the wider default umask
   // a real exposure on a shared host. The shared helper is called BEFORE
@@ -79,8 +83,9 @@ export function createPersistentEngine(
   // makes "enter the key once" actually reach the real search clients.
   const credentialsFile = opts?.credentialsFile;
   const result = createEngine(domain, {
+    host,
     dbPath,
-    domainsDirs: domainSearchDirs(),
+    domainsDirs: domainSearchDirs(host.env),
     searchCredentials: searchCredentialSeam(credentialsFile),
     ...(opts?.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
     ...(opts?.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),

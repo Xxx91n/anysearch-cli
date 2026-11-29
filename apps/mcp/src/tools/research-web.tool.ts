@@ -162,7 +162,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             return toolFailure(allProvidersFailedText("research_web", failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds));
           }
           // Partial success: at least one arm answered in some round.
-          const providerFailures = providerFailureMetadata(eng, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          // #715: build errors and credential labels travel with the last
+          // completed round's generation, the same round the arm lists describe.
+          const providerFailures = providerFailureMetadata(lastEnvelope?.metadata?.providerBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          const credentialSources = lastEnvelope?.metadata?.credentialSources ?? null;
 
           // Re-derive attribution over the MERGED result set so claim
           // evidence sourceKeys point into the same results array this tool returns.
@@ -223,7 +226,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               // The round whose arm lists could not be read, when one was.
               ...(armStateUnknown ? { armStateUnknown } : {}),
               // Same record as structuredContent: some hosts read only this text half.
-              credentialSources: eng.credentialSources ?? null,
+              credentialSources,
               // resolved vertical routing (query-level spec, applied to every round).
               vertical: vertical ?? null,
               // Partial-failure metadata rides the successful result.
@@ -259,8 +262,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             deadlineMs,
             providerElapsedMs: lastRoundProviderElapsedMs,
             ...(armStateUnknown ? { armStateUnknown } : {}),
-            // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-            credentialSources: eng.credentialSources ?? null,
+            // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
+            credentialSources,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

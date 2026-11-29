@@ -1,3 +1,22 @@
+## Unreleased — #715: MCP 改凭据不用重启，按内容指纹整代换 provider
+
+一句话说清：**以前 MCP 只在启动时读一次 `~/.ans/credentials.json`，改 key 就得重启；现在每次搜索前重读一遍，内容指纹没变就什么都不做，变了就只重建搜索臂和读页臂这组 provider。旧代不兜底——解析失败就按「只剩环境变量」建新代，新 key 构造失败就让那臂缺席，绝不把上一代当作可用配置拿回来。已经在跑的搜索继续用旧代跑完，结果里的凭据记录也还是旧代那份。**
+
+### Changed
+
+- **每搜索重解析 + 内容指纹换代**（`packages/kernel/src/composition.ts`）：`createEngine` 保留凭据 seam、启动环境、启用 id 和两张构造表；`ensureFreshCredentials()` 先解析，按每臂 key 哈希、source、anysearch endpoint、文件故障 kind/errno 和失败状态算指纹。没变直接复用；变了才重建 3 个搜索 provider + 3 个读页 provider，并一起换 `credentialSources` / `providerBuildErrors`。`fetchProviders` 原地 splice，已缓存的 `ans_chat` 会话继续拿同一个数组。并发刷新 single-flight，只建一次；日志只在换代时打，key 值和原始构造错误不出现。
+- **引擎只换 provider，不换 engine**（`packages/kernel/src/engine.ts`）：新增不在 `RetrieverPort` 上的 `replaceProviders()`；`search()` 最前面调刷新钩子，并把这一跑要用的整代快照交给 fanout，在途请求继续用旧代。`FusedEnvelope.metadata` 新增 `credentialSources` / `providerBuildErrors`，`search_web` / `research_web` 报的是这一跑那一代（`research_web` 报最后一轮），不再搜索完去读可能已经被别的请求换掉的全局字段。
+- **失败语义**（同文件）：解析抛错同一次刷新重试一次，还失败就走 env-only 兜底并记 `status: "failed"`，不保留旧文件 key；文件坏了用解析器的故障结果建新代，修好后下一次搜索自动恢复；新 key 构造失败的那臂在新代里缺席，旧臂不保留；上游拒绝按现有 `permanent-auth` 报错，不在同请求里重试。env key 仍是启动快照，改了要重启。
+- **HostEnv 入参**（`packages/kernel/src/host-env.ts`，#710）：`createEngine` 的 `env` 选项换成必填 `host: HostEnv`（`env` / `cwd` / `home` 的冻结快照）；刷新只用 `host.env`，CLI/MCP 在边界各捕一次。`CompositionResult` 带上 `host`。
+- **文案**（`packages/kernel/src/credential-file-notice.ts`、`docs/mcp-server.md`、`GLOSSARY.md`）：`RESTART` 改成「a running MCP server rereads the file on its next search」；文档和词表（新增「凭据代次」）同步，删掉「`ans_chat` 比搜索引擎更新，所以还劝重启」那段例外。
+
+### Tests
+
+- `packages/kernel/test/credential-refresh.test.ts`：真 anysearch 臂 + 本地 MCP 桩，钉 key A→B 在线上、坏文件→修好、删 binding、解析抛错重试一次、构造失败臂缺席旧臂不留、并发只读一次、在途请求用旧代；secret 断言覆盖 stderr。
+- `apps/mcp/test/credential-refresh.test.ts`：真 `createDefaultEngine` + stdio/HTTP 两条传输共用一个引擎，临时 HOME 下改文件后下一次搜索用新 key，坏文件/修复、文案和 secret 一起验。
+- `packages/kernel/test/host-env.test.ts`：home 对齐、冻结、缺 home 抛错、捕获后不再跟 `process.env`。
+- 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
+
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 
 一句话说清：**`eval-looks.coverage.json` 原来是人照着语料抄的一份覆盖表，改一条语料就得再抄一遍。现在文件没了：`docsGoldenCoverage(entries)` 直接从语料算每维的条数和分类，代码里只留人做的承诺——哪 8 维、哪一维还没题（`DOCS_GOLDEN_DEFERRED`）、什么时候算有题、谁负责。数字还是 14 / 11 / 14 / 14 / 11 / 14 / 3，但测试不再抄数字，改成查不变量。**
