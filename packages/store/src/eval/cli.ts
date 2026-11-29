@@ -40,9 +40,9 @@ function ledgerFailure(tag: string, err: unknown): void {
 }
 
 // null means the failure was already reported; the caller exits 2.
-function readLedgerOrExit(path: string, tag: string): LooksLedger | null {
+function readLedgerOrExit(path: string, tag: string, options: { quiet?: boolean } = {}): LooksLedger | null {
   try {
-    return readLooksLedger(path);
+    return readLooksLedger(path, options);
   } catch (err) {
     ledgerFailure(tag, err);
     return null;
@@ -399,10 +399,10 @@ async function main(): Promise<number> {
     // Re-read right before the write: the eval ran for minutes since the first
     // read, so if another writer added a row for this key meanwhile, this run's
     // look number is stale — fail and rerun instead of overwriting that row.
-    const current = readLedgerOrExit(looksPath, "[eval]");
+    const current = readLedgerOrExit(looksPath, "[eval]", { quiet: true });
     if (!current) return 2;
     if (isLookStale(current, lookKey, look)) {
-      console.error("[eval] the look ledger gained a row for " + lookKey + " while this run was evaluating — rerun instead of writing a stale look");
+      console.error("[eval] the look ledger moved for " + lookKey + " while this run was evaluating (verdict " + g.verdict + ", exit " + exitCode + ") — rerun instead of writing a stale look");
       return 2;
     }
     looks = appendLook(current, {

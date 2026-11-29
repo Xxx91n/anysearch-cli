@@ -105,8 +105,9 @@ function hashRows(rows: LooksLedgerEntry[]): string {
   return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
 }
 
-// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2.
-export function readLooksLedger(file: string): LooksLedger {
+// Accepts the legacy @1 shape ({key, at}) and upgrades it to @2. `quiet` skips
+// the transitional golden-block line, for a second read of the same file.
+export function readLooksLedger(file: string, options: { quiet?: boolean } = {}): LooksLedger {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -141,17 +142,17 @@ export function readLooksLedger(file: string): LooksLedger {
     const corpus = join(dirname(file), GOLDEN_FILE);
     const check = checkCorpus(corpus);
     if (!check.ok) {
-      writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
+      if (!options.quiet) writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + ": " + check.reason + "\n");
     } else {
       const known = check.rows;
       const lost = goldenBlockIds(parsedRoot.golden).filter((id) => !known.has(id));
       if (lost.length > 0) {
-        writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
+        if (!options.quiet) writeStderr("[eval] keeping the golden block in " + file + " — " + corpus + " has no row for " + lost.join(", ") + "; add them to the corpus or drop them from the ledger\n");
       } else {
         const drifted = goldenBlockDrift(parsedRoot.golden, known);
         const { golden: _stale, ...rest } = parsedRoot;
         j = rest;
-        writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
+        if (!options.quiet) writeStderr("[eval] dropping the golden block in " + file + " — the corpus lives in " + corpus
           + (drifted.length > 0 ? "; rows that disagree: " + drifted.join(", ") : "") + "\n");
       }
     }
@@ -166,6 +167,17 @@ export function readLooksLedger(file: string): LooksLedger {
     const row = raw as Record<string, unknown>;
     if (typeof row.key !== "string" || typeof row.at !== "string") {
       throw new Error("eval-looks: row " + (i + 1) + " needs string key and at in " + file);
+    }
+    // A field that is there but of the wrong type is corrupt, not absent: the
+    // defaults below are only for the legacy @1 row that never carried them.
+    if (row.look !== undefined && typeof row.look !== "number") {
+      throw new Error("eval-looks: row " + (i + 1) + " look must be a number in " + file);
+    }
+    if (row.verdict !== undefined && typeof row.verdict !== "string") {
+      throw new Error("eval-looks: row " + (i + 1) + " verdict must be a string in " + file);
+    }
+    if (row.exitCode !== undefined && typeof row.exitCode !== "number") {
+      throw new Error("eval-looks: row " + (i + 1) + " exitCode must be a number in " + file);
     }
     // Row-level Tolerant Reader: fields the normalizer does not model ride
     // through the spread instead of being rebuilt away.
@@ -197,7 +209,9 @@ export function nextLook(ledger: LooksLedger, key: string): number {
 // so the look number computed before the run is stale. Writing it would overwrite
 // that row and spend the same look number twice.
 export function isLookStale(ledger: LooksLedger, key: string, look: number): boolean {
-  return nextLook(ledger, key) !== look;
+  // Compare the newest row's look number, not the row count: a compaction can
+  // drop one row while another writer adds one, leaving the count unchanged.
+  return (latestLook(ledger, key)?.look ?? 0) !== look - 1;
 }
 
 // Append one peek row; compact when the cap is exceeded, preserving the pre-compaction hash.

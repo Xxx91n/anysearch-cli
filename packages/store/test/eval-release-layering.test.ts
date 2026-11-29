@@ -136,6 +136,9 @@ fs.rmSync(tmp, { force: true });
   badCase("row missing key", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ at: "2026-01-01T00:00:00.000Z" }] });
   badCase("row key not a string", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: 7, at: "2026-01-01T00:00:00.000Z" }] });
   badCase("row missing at", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h" }] });
+  badCase("look not a number", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", look: "3" }] });
+  badCase("verdict not a string", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", verdict: 1 }] });
+  badCase("exitCode not a number", { schema: LOOKS_LEDGER_SCHEMA, looks: [{ key: "k:h", at: "2026-01-01T00:00:00.000Z", exitCode: "0" }] });
 
   // A well-formed ledger still reads, and unknown root and row fields ride through.
   fs.rmSync(file, { force: true });
@@ -223,6 +226,35 @@ fs.rmSync(tmp, { force: true });
   assert(!isLookStale(base, "other:key", 1), "another key's rows do not make this look stale");
   const moved = appendLook(base, { key: "k:h", at: "2026-01-02T00:00:00.000Z", look: 2, verdict: "pass", exitCode: 0 }, "2026-01-02T00:00:00.000Z");
   assert(isLookStale(moved, "k:h", 2), "a row another writer added during the run makes the look stale");
+  const twoRows: LooksLedger = {
+    schema: LOOKS_LEDGER_SCHEMA,
+    looks: [
+      { key: "k:h", at: "2026-01-01T00:00:00.000Z", look: 1, verdict: "pass", exitCode: 0 },
+      { key: "k:h", at: "2026-01-02T00:00:00.000Z", look: 2, verdict: "pass", exitCode: 0 },
+    ],
+  };
+  assert(!isLookStale(twoRows, "k:h", 3), "the row after the newest one is not stale");
+  const compacted: LooksLedger = { ...twoRows, looks: [twoRows.looks[0]!, { ...twoRows.looks[1]!, look: 3 }] };
+  assert(isLookStale(compacted, "k:h", 3), "a compaction that swaps the newest row is still stale (the row count would not show it)");
+  const reset: LooksLedger = { schema: LOOKS_LEDGER_SCHEMA, looks: [] };
+  assert(isLookStale(reset, "k:h", 2), "a reset during the run makes the look stale");
+}
+
+// --- 11. a second read can stay quiet --------------------------------------
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-t4-quiet-"));
+  const file = path.join(dir, "eval-looks.json");
+  fs.writeFileSync(file, JSON.stringify({ schema: LOOKS_LEDGER_SCHEMA, golden: { entries: [] }, looks: [] }), "utf8");
+  const capture = (quiet: boolean): string => {
+    const lines: string[] = [];
+    const real = process.stderr.write;
+    process.stderr.write = ((chunk: unknown) => { lines.push(String(chunk)); return true; }) as unknown as typeof process.stderr.write;
+    try { readLooksLedger(file, quiet ? { quiet: true } : {}); } finally { process.stderr.write = real; }
+    return lines.join("");
+  };
+  assert(capture(false).includes("keeping the golden block"), "the first read reports the golden block it keeps");
+  assert(capture(true) === "", "a quiet second read reports nothing");
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 console.log("eval-release-layering.test.ts: " + passed + " passed, " + failed + " failed");
