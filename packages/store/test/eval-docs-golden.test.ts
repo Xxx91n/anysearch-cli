@@ -167,6 +167,9 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a missing provenance block", onlyRow({ provenance: undefined })],
       ["a provenance type outside the vocabulary", onlyRow({ provenance: { type: "external", ref: "x.json" } })],
       ["a provenance block without ref", onlyRow({ provenance: { type: "internal-dogfood" } })],
+      ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
+      ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
+      ["a stability_class outside the vocabulary", onlyRow({ stability_class: "stable" })],
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");

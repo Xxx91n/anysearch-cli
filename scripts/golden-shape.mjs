@@ -16,8 +16,10 @@ export const GOLDEN_STABILITY_CLASSES = ["controlled", "frozen-spec", "external"
 export const GOLDEN_TOLERATED_SEGMENTS = ["locale", "version", "dated"];
 // Mirrors DOCS_GOLDEN_DIMENSION_VALUES: the eight slices a golden row may tag.
 // The entry fields the store validator judges and these two scripts must too, so
-// `ship-gate --quick` cannot pass a file the executor refuses. Field-level parity
-// is pinned in packages/store/test/eval-docs-golden.test.ts.
+// `ship-gate --quick` cannot pass a file the executor refuses. The parity test in
+// packages/store/test/eval-docs-golden.test.ts feeds one refused document per
+// field below; a rule added here without one there (or the reverse) is the drift
+// it exists to catch.
 const GOLDEN_DOMAIN_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const GOLDEN_QUESTION_LANGS = ["zh", "en"];
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
@@ -102,6 +104,20 @@ export function goldenShapeProblems(doc) {
       else {
         if (!GOLDEN_PROVENANCE_TYPES.includes(prov.type)) problems.push("entry " + e.id + " provenance.type must be " + GOLDEN_PROVENANCE_TYPES.join("|"));
         if (typeof prov.ref !== "string" || prov.ref.length < 4) problems.push("entry " + e.id + " provenance.ref required");
+        // The reviewer and audit trails are only owed by the two types that
+        // claim a human or a model wrote the row; the rest owe the date.
+        if ((prov.type === "constructed" || prov.type === "llm-assisted") && (typeof prov.reviewer !== "string" || prov.reviewer.length === 0)) {
+          problems.push("entry " + e.id + " provenance.reviewer required for " + prov.type + " entries");
+        }
+        if (prov.type === "llm-assisted" && (typeof prov.audit !== "string" || prov.audit.length < 4)) {
+          problems.push("entry " + e.id + " provenance.audit required for llm-assisted entries");
+        }
+        if (typeof prov.harvestedAt !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(prov.harvestedAt)) {
+          problems.push("entry " + e.id + " provenance.harvestedAt ISO date required");
+        }
+      }
+      if (e.stability_class !== undefined && !GOLDEN_STABILITY_CLASSES.includes(e.stability_class)) {
+        problems.push("entry " + e.id + " stability_class must be " + GOLDEN_STABILITY_CLASSES.join("|"));
       }
       const expected = e.expected && typeof e.expected === "object" ? e.expected : undefined;
       if (expected && Array.isArray(expected.mustHitPaths) && expected.mustHitPaths.length > 0 && !(Array.isArray(expected.mustNotHitPaths) && expected.mustNotHitPaths.length > 0)) {
