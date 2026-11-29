@@ -177,14 +177,24 @@ function defaultRun(command: string, args: string[]): { status: number | null; s
 /**
  * 一条给人复制粘贴的命令里的单个参数，按当前平台的 shell 规则加引号。
  *
- * 记录会跟着用户走，所以要按记下来那个平台的规矩写：Windows 用 cmd 的写法，
- * 别的平台用 POSIX 单引号（`$`、反引号、`!` 在里面都是字面量，`'` 自身写成 `'\''`）。
- * `%` 在 cmd 里加引号也拦不住展开，那种前缀直接不执行，见 applyInstallPlan。
+ * 特意不叫 `shellArg`：store 里那个同名函数按 PowerShell 的规矩转义，安全字符集
+ * 也不一样。两个同名、规矩不同，改错了不会报错。
+ * `%` 在 cmd 里加引号也拦不住展开，那种前缀根本不给命令，见 planSteps。
  */
-function shellArg(value: string): string {
+function quoteForTargetShell(value: string): string {
   if (process.platform === "win32") return quoteForCmd(value);
   if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value;
   return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+/** 写进记录和预览的同一条删除命令，两处共用一份格式。 */
+function rmCommand(prefix: string, names: string[]): string {
+  return "npm rm -g --prefix " + quoteForTargetShell(prefix) + " " + names.join(" ");
+}
+
+/** 装完整产品的那条命令，也钉住同一个前缀。 */
+export function installCommand(prefix: string): string {
+  return "npm i -g --prefix " + quoteForTargetShell(prefix) + " " + PRODUCT_PACKAGE + "@latest";
 }
 /**
  * 能被本命令管理的包名形状。
@@ -449,14 +459,21 @@ function planSteps(
   prefix: string,
 ): InstallStep[] {
   const steps: InstallStep[] = [];
+  // `%VAR%` 在 cmd 里加引号也照样展开，展开后可能是别人家目录。这种前缀不给人
+  // 可抄的命令：预览就说明白，别等人照抄一遍才发现删错了地方。
+  const unsafePrefix = process.platform === "win32" && prefix.includes("%");
   // 这两条是给人照着敲的，所以也得钉住同一个前缀：不写 `--prefix` 就落到 npm 的
   // 默认全局根，用 `--prefix D:\other` 的人照预览抄一遍，删的和装的都在别的目录。
-  const prefixArg = "--prefix " + shellArg(prefix);
-  const installStep = (text: string): InstallStep => ({
-    kind: "install",
-    text,
-    command: "npm i -g " + prefixArg + " " + PRODUCT_PACKAGE + "@latest",
-  });
+  const installStep = (text: string): InstallStep => {
+    if (unsafePrefix) {
+      return { kind: "note", text: text + "（这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径）" };
+    }
+    return {
+      kind: "install",
+      text,
+      command: installCommand(prefix),
+    };
+  };
   const conflicts = commands.filter((c) => c.state === "unknown" || c.state === "conflict");
 
   if (verdict === "blocked") {
@@ -476,12 +493,11 @@ function planSteps(
   }
 
   if (removals.length > 0) {
-    steps.push({
-      kind: "remove",
-      text: "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
-        "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序",
-      command: "npm rm -g " + prefixArg + " " + removals.join(" "),
-    });
+    const text = "卸掉旧布局里的独立包（" + removals.map((name) => name + "@" + (packageVersion(packages, name) ?? "?")).join("、") +
+      "）：它们和完整产品抢同一批命令名，留着谁赢看安装顺序";
+    steps.push(unsafePrefix
+      ? { kind: "note", text: text + "（这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径）" }
+      : { kind: "remove", text, command: rmCommand(prefix, removals) });
   }
   // 三种情况都要再装一次产品，而且都要在预览里说清：只写"删"的话，用户照预览
   // 做完就掉命令。
@@ -626,8 +642,8 @@ export function applyInstallPlan(
     // 引号由 defaultRun 统一加（它知道会不会经 shell），这里传干净参数。
     const result = run(npm, ["rm", "-g", "--prefix", inspection.prefix, ...removals]);
     record.executed.push({
-      // 这一行是给人复制粘贴的，所以要写成当前平台的 shell 里能直接跑的样子。
-      command: "npm rm -g --prefix " + shellArg(inspection.prefix) + " " + removals.join(" "),
+      // 和预览里那条用同一个函数生成，省得两处格式慢慢分叉。
+      command: rmCommand(inspection.prefix, removals),
       status: result.status,
       stderr: result.stderr ?? "",
     });

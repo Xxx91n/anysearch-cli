@@ -157,12 +157,7 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
   if (!host) return { ok: false, reason: "bad_address" };
   if (host === "localhost" || host.endsWith(".localhost")) return { ok: false, reason: "bad_address" };
   if (blockedHost(host)) return { ok: false, reason: "bad_address" };
-  // No port may survive URL normalization: a model picks the URLs it asks about
-  // and the provider behind this gate dials them, so an odd port turns a fetch
-  // ticket into a port probe of the provider's network. WHATWG URL drops the
-  // scheme's own default (`http://h:80`, `http://h:080` arrive as "no port"),
-  // so anything left in `parsed.port` is a port this literal really dials —
-  // including the cross-scheme `http://h:443` — and every one is refused.
+  // URL 规范化会吃掉本协议的默认端口，所以 `parsed.port` 非空就是真会去拨的端口，一律拒。
   if (parsed.port) return { ok: false, reason: "bad_address" };
   return { ok: true, host };
 }

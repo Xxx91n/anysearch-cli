@@ -13,6 +13,7 @@ import {
   applyInstallPlan,
   describeInspection,
   inspectInstall,
+  installCommand,
   PRODUCT_PACKAGE,
   resolveNpmPrefix,
   type ApplyResult,
@@ -191,13 +192,13 @@ export async function runUpgradeInstall(
   const productLeft = after?.packages.some((pkg) => pkg.name === PRODUCT_PACKAGE) ?? false;
   if (!productLeft) {
     err("[安装] 这个前缀里现在没有完整产品：旧包卸了，命令也跟着没了。先把它装上：" +
-      "npm i -g " + PRODUCT_PACKAGE + "@latest\n");
+      installCommand(result.record.prefix) + "\n");
     return 1;
   }
   const stillLegacy = after?.commands.filter((c) => c.state === "legacy") ?? [];
   if (stillLegacy.length > 0) {
     err("[安装] 还有命令指着旧包：" + stillLegacy.map((c) => c.name).join("、") +
-      "。重装一次完整产品把名字收回来：npm i -g " + PRODUCT_PACKAGE + "@latest\n");
+      "。重装一次完整产品把名字收回来：" + installCommand(result.record.prefix) + "\n");
     return 1;
   }
   out("[安装] 换好了。重开终端和宿主：已经在跑的进程还执行着旧代码，重启或重连才会用上新版。\n");

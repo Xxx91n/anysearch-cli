@@ -221,7 +221,6 @@ async function main(): Promise<void> {
       mkdirSync(prefix, { recursive: true });
       const inspection = inspectInstall(prefix, "测试");
       check("5: 空前缀判成 absent", inspection.verdict === "absent", inspection.verdict);
-      check("5: 给出安装命令但不自己装",
       const step = inspection.steps[0]!;
       check("5: 给出安装命令但不自己装，且钉住这个前缀",
         inspection.steps.length === 1 && step.kind === "install" &&
@@ -517,6 +516,15 @@ async function main(): Promise<void> {
       check("13c: % 前缀拒绝执行", refused.includes("一个包都没删"), refused || "(没抛)");
       check("13c: 拒绝时一条命令都没跑", ran === 0, String(ran));
       check("13c: 拒绝时连恢复记录都没写", !existsSync(join(root, "records-percent")));
+      // 预览阶段就得说清：不给可抄的命令，只给一句说明。等人加了 --apply 才撞异常，
+      // 那时已经白看一遍方案了。
+      const preview = inspectInstall(prefix, "测试");
+      check("13c: 预览里一条可抄的命令都不给",
+        preview.steps.every((step) => step.command === undefined),
+        JSON.stringify(preview.steps.map((s) => s.command)));
+      check("13c: 预览里说明为什么别照抄",
+        preview.steps.some((step) => step.text.includes("%") && step.text.includes("别照抄")),
+        JSON.stringify(preview.steps.map((s) => s.text)));
     } else {
       // POSIX 没有这个问题：单引号里的 % 就是字面量，不展开。
       check("13c: POSIX 上 % 不是特殊字符，跳过这条", true);
