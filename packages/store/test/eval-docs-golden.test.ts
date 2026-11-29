@@ -182,6 +182,22 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
+    // The validator checks the one-value rule before its tombstone branch, so a
+    // tombstoned row with two values in one dimension is refused there. The
+    // gate has to judge it too, and the row on its own has to be clean or the
+    // case proves nothing.
+    const tomb = good.entries.find((e) => e.tombstone !== undefined);
+    if (!tomb) throw new Error("fixture: corpus has a tombstoned row");
+    const besideLiveRow = (dims: string[]) => ({
+      ...good,
+      entries: [row, Object.assign({}, tomb, { dimensions: dims })],
+      scopes: { [row.id]: good.scopes[row.id] ?? "live" },
+    });
+    assert(goldenShapeProblems(besideLiveRow(tomb.dimensions)).length === 0, "fixture: a tombstoned row beside a live one passes the gate");
+    assert(
+      goldenShapeProblems(besideLiveRow([...tomb.dimensions, tomb.dimensions[0]])).length > 0,
+      "the shape gate must refuse a tombstoned row with two values in one dimension",
+    );
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }
