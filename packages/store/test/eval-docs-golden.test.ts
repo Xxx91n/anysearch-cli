@@ -468,8 +468,8 @@ for (const d of coverage.dimensions) {
   const quarantined = docsGoldenCoverage([liveRow], { "docs-g9998": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
   const qDim = quarantined.dimensions.find((d) => d.dimension === dim);
   assert(
-    qDim?.status === "local-only" && qDim.columns.total === 1 && qDim.columns.weekly === 0 && qDim.columns.localOnly === 1,
-    "a quarantined live row leaves the weekly column and reads local-only",
+    qDim?.status === "quarantined" && qDim.columns.total === 1 && qDim.columns.weekly === 0 && qDim.columns.localOnly === 1,
+    "a quarantined live row leaves the weekly column and reads quarantined, not local-only",
   );
   const bothRow = { id: "docs-g9997", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
   const halfExcluded = docsGoldenCoverage([bothRow], { "docs-g9997": "both" }, [{ id: "docs-g9997", reason: "flaky runner" }]);
@@ -477,6 +477,14 @@ for (const d of coverage.dimensions) {
   assert(
     hDim?.status === "covered" && hDim.columns.perCommit === 1 && hDim.columns.weekly === 0 && hDim.columns.localOnly === 0,
     "a quarantined both row keeps its every-commit run and is not local-only",
+  );
+  // 一维里只有一部分行被台账按住：那一维仍有 lane，读 covered，不是 quarantined。
+  const heldRow = { id: "docs-g9995", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const partlyHeld = docsGoldenCoverage([liveRow, heldRow], { "docs-g9998": "live", "docs-g9995": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
+  const pDim = partlyHeld.dimensions.find((d) => d.dimension === dim);
+  assert(
+    pDim?.status === "covered" && pDim.columns.weekly === 1 && pDim.columns.localOnly === 1,
+    "a dimension with one held row and one running row stays covered",
   );
 }
 // Counts come from the suite, not from `domain === "docs"`: the cold-domain row
