@@ -38,7 +38,7 @@ export interface LooksLedgerEntry {
   look: number; // the OF look number this row spent
   verdict: string; // gate verdict at that look; which one pairs with which exitCode is in LOOK_PAIRINGS
   exitCode: number; // gate exit code (0 pass/warn, 1 publish-red, 2 unverifiable, 12 mismatch)
-  integrity?: string; // pass | failed; a row read from an older ledger may have none, or "failed" from a peek whose evidence was not trustworthy — not corrupt data
+  integrity?: string; // pass | failed when written (lookRowError enforces it); a row from an older ledger may have none
   commit?: string; // the CI commit this peek ran on, not the commit that lands the row
   runUrl?: string; // the Actions run that produced the verdict
   kMax?: number; // the OF k_max in force when the look was spent
@@ -239,7 +239,7 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   // value that is not a finite number is corrupt: used unchecked, it makes
   // Math.max return NaN, the key falls back to its row count (zero once its rows
   // were dropped) and the next append reuses a spent look number.
-  function checkKeyMaxLook(value: unknown, file: string): Record<string, number> | undefined {
+  function checkKeyMaxLook(value: unknown): Record<string, number> | undefined {
     if (value === undefined) return undefined;
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("eval-looks: compaction.keyMaxLook must be an object in " + file);
@@ -258,7 +258,7 @@ export function readLooksLedger(file: string, options: { quiet?: boolean } = {})
   // original position, then override the managed keys with normalized values.
   // A legacy @1 read comes back as @2, so the next write persists the upgrade.
   const compaction = j.compaction && typeof j.compaction === "object" ? j.compaction as LooksLedgerCompaction : undefined;
-  const keyMaxLook = compaction ? checkKeyMaxLook(compaction.keyMaxLook, file) : undefined;
+  const keyMaxLook = compaction ? checkKeyMaxLook(compaction.keyMaxLook) : undefined;
   return {
     ...j,
     schema: LOOKS_LEDGER_SCHEMA,

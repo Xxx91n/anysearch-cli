@@ -119,29 +119,28 @@ function preTag() {
   // A child that never ran (no tsx, a signal, a full buffer) has a null status,
   // which would otherwise read as exit -1 and get reported as a red verdict.
   if (res.error) fail("could not run the decision-grade eval: " + res.error.message);
+  if (res.status === null && res.signal) fail("the decision-grade eval was killed by " + res.signal);
   const code = res.status ?? -1;
   const key = fingerprintPair();
-  const row = latestRow(key);
   const written = writtenRow(out);
+  // Every check reads the row this run wrote. The file's newest row may be an
+  // earlier peek's, and passing or failing on it would grade someone else's run.
+  const stale = written ? undefined : latestRow(key);
   if (code !== 0) {
-    failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (row ? " (ledger row verdict=" + row.verdict + " exit=" + row.exitCode + ")" : ""), written, row);
+    failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
   }
-  if (!row) fail("decision-grade eval exited 0 but no ledger row was appended for " + key);
+  if (!written) fail("decision-grade eval exited 0 but wrote no ledger row for " + key + (stale ? " (the file's newest row is an earlier peek's)" : ""));
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
-  if (row.exitCode !== 0) {
-    failWithRow("pre-tag verdict cannot ship: verdict=" + row.verdict + " exit=" + row.exitCode, written, row);
+  if (written.exitCode !== 0) {
+    failWithRow("pre-tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
   }
-  if (row.integrity !== "pass") {
-    failWithRow("pre-tag integrity verdict is not pass: " + row.integrity, written, row);
+  if (written.integrity !== "pass") {
+    failWithRow("pre-tag integrity verdict is not pass: " + written.integrity, written, stale);
   }
-  ok("pre-tag verdict " + String(row.verdict).toUpperCase() + " (exit 0, integrity pass, look " + row.look + " at " + row.at + "); commit eval-looks.json, then push the tag");
-  if (written) logRow(written);
-  else {
-    process.stderr.write("release-gate: this run printed no row; the newest row in " + LEDGER_LABEL + " is shown below and may belong to an earlier peek\n");
-    logRow(row);
-  }
+  ok("pre-tag verdict " + String(written.verdict).toUpperCase() + " (exit 0, integrity pass, look " + written.look + " at " + written.at + "); commit eval-looks.json, then push the tag");
+  logRow(written);
 }
 
 function postTag() {
