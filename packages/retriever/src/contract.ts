@@ -382,8 +382,8 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// A module-level /g constant like STATUS_CODE_RE: matchAll only, never
-// exec/test; and do not write the separator back as `\s*[:=]?\s*` (see above).
+// Same constraints as STATUS_CODE_RE: matchAll only, never exec/test; and
+// do not write the separator back into its quadratic shape.
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
