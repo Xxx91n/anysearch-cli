@@ -17,6 +17,12 @@ import { resolveProjectContext } from "@anysearch-cli/store";
  * Validate the x-ans-project header and return the project root it names, or
  * undefined when the header is absent, relative, or does not resolve to a
  * project root. Never falls back to a default directory.
+ *
+ * `resolveProjectContext` climbs from the given path to the nearest ancestor
+ * with a `.git` or `.ans/config.toml`, so a header naming a directory inside a
+ * project maps to that project's root. That is the rule #702/#727 state for this
+ * header ("absolute and `resolveProjectContext` succeeds"); a plain directory
+ * with no such marker anywhere above it fails and counts as no workspace.
  */
 export function resolveRequestWorkspace(
   raw: string | string[] | undefined,

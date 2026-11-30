@@ -18,6 +18,7 @@ import { createMcpToolState, type McpToolState } from "./tool-state.js";
 // a stateless HTTP server cannot carry this fallback across requests (#213).
 import { readClientInfoName, runWithMcpIdentity } from "./mcp-context.js";
 import { resolveRequestWorkspace } from "./request-workspace.js";
+import { hostSnapshot } from "./tools/host-snapshot.js";
 
 // minimal shape of an MCP request body — only clientInfo.name is read here.
 interface McpRequestBody {
@@ -105,7 +106,7 @@ export function createHttpApp(
       // header means "no workspace" — never a silent fall back to cwd.
       const projectWorkspace = resolveRequestWorkspace(
         req.headers[ANS_PROJECT_HEADER],
-        engine.host?.env ?? process.env,
+        hostSnapshot(engine).env,
       );
       await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal, projectWorkspace }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
