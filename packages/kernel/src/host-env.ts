@@ -14,7 +14,7 @@ export interface HostEnv {
   readonly home: string;
 }
 
-/** The home name in env, trimmed; empty counts as absent. One rule for every caller. */
+/** The non-empty home name in env, trimmed; existence is not checked here. */
 export function envHome(env: NodeJS.ProcessEnv): string | undefined {
   return (env.USERPROFILE ?? "").trim() || (env.HOME ?? "").trim() || undefined;
 }
@@ -22,8 +22,9 @@ export function envHome(env: NodeJS.ProcessEnv): string | undefined {
 /**
  * Pure constructor for tests and hosts that already parsed their environment.
  * It never reads process.env or the filesystem. An empty or whitespace-only
- * home value is treated as absent; if neither name has a value, that is an
- * error rather than a fallback to the developer's home directory.
+ * home value is treated as absent; with neither name set this throws instead
+ * of inventing one. `captureHostEnv` supplies the OS account home as the
+ * explicit fallback.
  */
 export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?: string }): HostEnv {
   const env: NodeJS.ProcessEnv = { ...input.env };

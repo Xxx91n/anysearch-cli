@@ -1004,8 +1004,12 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       // 跑完这一批再看是不是全军覆没：最后一家正好在这次退场时，当次就告诉模型别再试，
       // 不然给一句「稍后再试」，模型只会白跑一次不发请求的空调用。
+      // A refresh may splice in new objects while this read runs. Retirement is
+      // a property of the id: every arm that started this run must have no
+      // live object (snapshot or current) left.
+      const liveProviders = [...providersForRun, ...options.providers];
       const allArmsRetired = providersForRun.length > 0
-        && providersForRun.every((provider) => state.deadProviders.has(provider));
+        && providersForRun.every((provider) => !liveProviders.some((live) => live.id === provider.id && !state.deadProviders.has(live)));
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;
@@ -1022,11 +1026,11 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           reason: rejection.reason,
           message: rejection.message,
         })),
-        providers: providersForRun
-          .map((provider) => ({
-            id: provider.id,
-            calls: state.calls.get(provider.id) ?? 0,
-            pages: state.pagesByProvider.get(provider.id) ?? 0,
+        providers: [...new Set([...providersForRun, ...options.providers].map((provider) => provider.id))]
+          .map((id) => ({
+            id,
+            calls: state.calls.get(id) ?? 0,
+            pages: state.pagesByProvider.get(id) ?? 0,
           }))
           .filter((entry) => entry.calls > 0 || entry.pages > 0),
         pagesRead: state.pagesRead,

@@ -81,13 +81,13 @@ export function createPersistentEngine(
   // #301: search keys may live in the user credential file, not only in the
   // process env — a GUI host inherits no shell env, so resolving here is what
   // makes "enter the key once" actually reach the real search clients.
-  const credentialsFile = opts?.credentialsFile;
+  const credentialsFile = opts.credentialsFile;
   const result = createEngine(domain, {
     host,
     dbPath,
     domainsDirs: domainSearchDirs(host.env, host.cwd),
     searchCredentials: searchCredentialSeam(credentialsFile),
-    ...(opts?.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
+    ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
     ...(opts?.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
     ...(opts?.requestTimeoutCapMs !== undefined ? { requestTimeoutCapMs: opts.requestTimeoutCapMs } : {}),
   });

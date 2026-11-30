@@ -1,7 +1,7 @@
 // ans search: run a retrieval query through the retrieval engine.
 // decision 3A: uses createEngine factory, not inline wiring.
 
-import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
+import type { Mode, EnvelopeCredentialSources, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, type DomainConfigPort } from "@anysearch-cli/kernel";
@@ -14,7 +14,6 @@ import {
   formatAbstainLine,
   formatFailedArmLines,
   formatProviderAbsentLine,
-  type CredentialSourcesForDisplay,
   formatProvidersCancelledLine,
   formatResultsLine,
 } from "./search-abstain";
@@ -33,7 +32,7 @@ function printFailedArms(
     providerErrorClasses?: Record<string, ProviderErrorClass>;
     providerErrorRetryAfterSeconds?: Record<string, number>;
   },
-  credentialSources?: CredentialSourcesForDisplay,
+  credentialSources?: EnvelopeCredentialSources,
 ): void {
   const hints = providerErrorHints(
     failed,

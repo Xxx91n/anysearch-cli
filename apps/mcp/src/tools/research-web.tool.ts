@@ -7,7 +7,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type EnvelopeArmLists } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type EnvelopeArmLists } from "@anysearch-cli/kernel";
 import { buildVerticalSpec, isPartialPool, pickUnseenUrlResults, type EnvelopeCredentialSources, type ProviderErrorClass } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -15,7 +15,6 @@ import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.j
 import { withMcpTask } from "../mcp-task.js";
 import {
   allProvidersFailedText,
-  envelopeGeneration,
   isInterrupted,
   outcomeOf,
   providerFailureMetadata,
@@ -66,7 +65,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // The credential generation follows the last round that actually ran,
         // not an earlier envelope whose arm lists happened to be readable.
         let lastCredentialSources: EnvelopeCredentialSources | null = null;
-        let lastProviderBuildErrors: Record<string, string> = {};
+        let lastProviderBuildErrors: Record<string, string> | undefined;
         // Any completed round that was cut short means the merged pool is
         // missing results, even when the last round came back whole. The arm
         // list stays last-round only; this flag is the call-level fact.
@@ -175,7 +174,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // Build errors and credential labels travel with the last round
           // that actually ran, even when its arm lists were unreadable or the
           // caller aborted it.
-          const providerFailures = providerFailureMetadata(lastProviderBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          const providerFailures = providerFailureMetadata(lastProviderBuildErrors ?? eng.providerBuildErrors ?? {}, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
           const credentialSources = lastCredentialSources;
 
           // Re-derive attribution over the MERGED result set so claim

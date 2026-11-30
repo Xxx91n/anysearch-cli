@@ -15,9 +15,6 @@ import type { SearchProviderId } from "@anysearch-cli/store";
 // 类型 —— 退出码表读的就是引擎写进信封的那个值。
 import type { SearchOutcome } from "@anysearch-cli/retriever";
 
-// Both hosts now name the same envelope shape; keep one alias for display code.
-export type CredentialSourcesForDisplay = EnvelopeCredentialSources;
-
 // Exit codes: 0 = ok (including abstain), 1 = generic failure, all providers
 // failed, or zero results that are not an abstain (empty), 2 = usage error,
 // 3 = abstain with --fail-on-abstain (dedicated nonzero so automation can
@@ -50,7 +47,7 @@ export function formatProviderHintLines(hints: Record<string, string>): string[]
 // table lives in the kernel and this module stays free of runtime imports.
 export function formatFailedArmLines(input: {
   providersFailed: readonly string[];
-  credentialSources?: CredentialSourcesForDisplay;
+  credentialSources?: EnvelopeCredentialSources;
   hints: Record<string, string>;
 }): string[] {
   if (input.providersFailed.length === 0) return [];
@@ -173,7 +170,7 @@ export function formatResultsLine(count: number, partial: boolean): string {
 
 export function formatProvidersFailedLine(
   providersFailed: readonly string[],
-  sources?: CredentialSourcesForDisplay,
+  sources?: EnvelopeCredentialSources,
 ): string {
   return "Providers failed: " + providersFailed
     .map((id) => {

@@ -39,7 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
+import { ansDurableDbPath, ansProjectPolicyPath, buildId, domainTomlPath, hostDomainsDirs, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
 // parseAndValidateHeaders lives in the hook bundle module so the wire format
 // stays single-source across hook outbound and server inbound.
 import { parseAndValidateHeaders } from "../hooks/propagation.js";
@@ -121,7 +121,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // left while the cache check compares "default" to "default" and passes.
   const sourceOpts = { env: process.env, cwd: projectRoot };
   const domainName = resolveActiveDomain(sourceOpts.env).name;
-  const dirs = defaultDomainsDirs(sourceOpts.env, sourceOpts.cwd);
+  const dirs = hostDomainsDirs(SELF_DIR, sourceOpts.env, sourceOpts.cwd);
   const tomlPath = domainTomlPath(sourceOpts.cwd, domainName, dirs, sourceOpts.env);
   const cachePath = ansProjectPolicyPath(projectRoot);
   if (existsSync(tomlPath)) {
@@ -221,8 +221,8 @@ function resolveProject(raw: unknown): ProjectResolution {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return { ok: false, error: "project identity required" };
   if (!isAbsolute(value)) return { ok: false, error: "project path must be absolute: " + value };
-  // The plugin server has no HostEnv snapshot of its own; pass the process
-  // boundary explicitly instead of relying on the store's defaults.
+  // This server has no HostEnv snapshot, so pass process.env explicitly rather
+  // than relying on the store's defaults.
   const context = resolveProjectContext(value, process.env);
   if ("reason" in context) return { ok: false, error: "project identity unavailable: " + context.reason };
   return { ok: true, root: context.root };

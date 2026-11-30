@@ -33,7 +33,7 @@ export function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
-/** JSON-RPC response; `result` stays open because each test reads its own shape. */
+/** JSON-RPC response; SDK result has no exported type, so tests narrow `any` per tool. */
 export interface JsonRpcResponse {
   id?: number;
   result?: any;
@@ -47,6 +47,7 @@ export interface RpcHarness {
 }
 
 export interface HttpHarness {
+  base: string;
   post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse | null }>;
   close: () => Promise<void>;
 }
@@ -150,5 +151,5 @@ export async function httpStateless(makeServer: () => McpServer): Promise<HttpHa
       // Drop any keep-alive sockets so the test process exits promptly.
       httpServer.closeAllConnections?.();
     });
-  return { post, close };
+  return { base, post, close };
 }

@@ -794,10 +794,7 @@ export class PiAgentRuntime {
   private readonly billingScope: TaskBudgetScope | undefined;
 
   constructor(opts: PiAgentRuntimeOptions) {
-    // Hand-built test doubles may omit these through a cast; production hosts
-    // are type-checked to pass their frozen env/cwd.
-    const env = opts.env ?? process.env;
-    const cwd = opts.cwd ?? process.cwd();
+    const { env, cwd } = opts;
     this.env = env;
     this.cwd = cwd;
     this.domainReloader = opts.domainTomlPath

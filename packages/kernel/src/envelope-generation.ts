@@ -3,9 +3,9 @@ import type { CompositionResult } from "./composition";
 
 /**
  * The credential generation one fanout used, read from its envelope. A custom
- * RetrieverPort may omit both fields; then fall back to the engine's startup
- * record. Always returns a present `credentialSources` so callers cannot lose
- * the key by omission.
+ * RetrieverPort may omit either field; then fall back to the engine's startup
+ * record. The key is always present (never `undefined`); it is `null` when
+ * neither the envelope nor the engine has a credential record.
  */
 export function envelopeGeneration(
   envelope: FusedEnvelope,

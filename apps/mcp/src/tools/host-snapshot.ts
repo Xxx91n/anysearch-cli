@@ -1,11 +1,15 @@
-import { captureHostEnv, type CompositionResult, type HostEnv } from "@anysearch-cli/kernel";
+import { captureHostEnv, type HostEnv } from "@anysearch-cli/kernel";
+
+/** Production passes the engine's frozen host; a runtime test double may omit it. */
+export interface HostSnapshotSource {
+  host?: HostEnv;
+}
 
 /**
- * Typed callers pass a CompositionResult, whose host is required. A runtime
- * test double that omitted it (after `as unknown as CompositionResult`) gets a
- * frozen capture of the current process. Call this per call when that fallback
- * must observe environment rotation; production returns the same frozen host.
+ * The host a tool call must use. A production engine always carries one; the
+ * optional shape is for hand-built test doubles, which need a per-call snapshot
+ * so environment rotation stays visible. Production returns the frozen host.
  */
-export function hostSnapshot(eng: CompositionResult): HostEnv {
+export function hostSnapshot(eng: HostSnapshotSource): HostEnv {
   return eng.host ?? captureHostEnv();
 }

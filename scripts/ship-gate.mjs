@@ -416,7 +416,7 @@ function stepStaticAssertions() {
         for (const tok of ["createConsolidationSeams", "classifyClaim", "costBasis"])
           if (!conSeam.includes(tok)) fail("1o: kernel consolidation.ts missing" + tok);
         const dbHelper = fs.readFileSync(path.join(ROOT, "apps/cli/src/db.ts"), "utf8");
-        if (!dbHelper.includes("createPersistentEngine") || !dbHelper.includes("resolveDbPath")) fail("1o: db.ts helper missing");
+        if (!dbHelper.includes("createPersistentEngine") || !dbHelper.includes("resolveDbPath(host.env)") || !dbHelper.includes("dbPath,")) fail("1o: db.ts helper missing durable DB wiring");
         const memCli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/memory.ts"), "utf8");
         for (const tok of ["scanArchive", "applyArchive", "undoArchive", "--undo"])
           if (!memCli.includes(tok)) fail("1o: memory.ts forget subcommand missing" + tok);

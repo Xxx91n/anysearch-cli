@@ -135,8 +135,9 @@ export async function runHitl(args: string[]): Promise<number> {
     }
     const changed = allowHost(host, hostEnv);
     const remaining = readQueue(hostEnv.cwd).filter((e) => !hostMatchesEntry(host, e.host));
-    mkdirSync(dirname(ansProjectHitlPath(hostEnv.cwd)), { recursive: true });
-    writeFileSync(ansProjectHitlPath(hostEnv.cwd), remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
+    const queueFile = ansProjectHitlPath(hostEnv.cwd);
+    mkdirSync(dirname(queueFile), { recursive: true });
+    writeFileSync(queueFile, remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
     process.stdout.write(
       (changed ? "allowed " + host : "already allowed" + host) +
       "; queue now" + remaining.length + " pending\n",

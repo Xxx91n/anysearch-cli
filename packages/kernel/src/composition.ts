@@ -286,6 +286,11 @@ export interface CompositionResult {
   // failed". Never carries a secret value. A refresh does not rewrite this
   // field; per-search results carry their own generation in envelope metadata.
   // Undefined when no seam was passed.
+  /**
+   * The startup credential generation. A refresh swaps the engine's live arms
+   * and envelope metadata; this field is frozen at construction. Read
+   * `envelopeGeneration` for a per-search answer.
+   */
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
   // and `ans chat` (#654), or raised by `--deadline` / eval. Optional so

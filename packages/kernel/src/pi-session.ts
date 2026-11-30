@@ -483,7 +483,7 @@ function positiveIntFromEnv(raw: string | undefined): number | undefined {
  * editing product code. An unparsable value stays undefined (PI's default
  * applies) rather than silently becoming 0.
  */
-function piCompactionFromEnv(env: NodeJS.ProcessEnv): { reserveTokens?: number; keepRecentTokens?: number } {
+export function piCompactionFromEnv(env: NodeJS.ProcessEnv): { reserveTokens?: number; keepRecentTokens?: number } {
   return {
     reserveTokens: positiveIntFromEnv(env.ANS_PI_COMPACTION_RESERVE_TOKENS),
     keepRecentTokens: positiveIntFromEnv(env.ANS_PI_COMPACTION_KEEP_RECENT_TOKENS),
@@ -498,7 +498,7 @@ function piCompactionFromEnv(env: NodeJS.ProcessEnv): { reserveTokens?: number; 
  * observe expiry and recovery in seconds; an unparsable or non-positive value
  * keeps the default rather than silently becoming 0.
  */
-function sessionLockWindowsFromEnv(env: NodeJS.ProcessEnv): SessionLockWindows {
+export function sessionLockWindowsFromEnv(env: NodeJS.ProcessEnv): SessionLockWindows {
   const windows: SessionLockWindows = {};
   const staleMs = positiveIntFromEnv(env.ANS_PI_LOCK_STALE_MS);
   const waitMs = positiveIntFromEnv(env.ANS_PI_LOCK_TIMEOUT_MS);

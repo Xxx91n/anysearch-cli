@@ -399,23 +399,30 @@ export function retryAfterSeconds(errText: string): number | null {
 
 /** Where one arm's key came from in a credential generation. */
 export type EnvelopeCredentialSourceLabel = "env" | "user" | "none";
+/** Providers a generation must label; add here and the record below fails to compile until filled. */
+export type EnvelopeCredentialProviderId = "tavily" | "exa" | "anysearch";
+export type EnvelopeCredentialSourceMap = Record<EnvelopeCredentialProviderId, EnvelopeCredentialSourceLabel>;
+/** Reader classifications; `unknown` is the public seam's fail-closed bucket. */
+export type EnvelopeCredentialFileFaultKind = "unreadable" | "not-json" | "invalid-structure" | "invalid-record" | "unknown";
+/** Errnos the reader can report; keep this a closed set like store's. */
+export type EnvelopeCredentialFileFaultErrno =
+  | "EACCES" | "EPERM" | "EROFS" | "EISDIR" | "ENOTDIR" | "ENAMETOOLONG"
+  | "EMFILE" | "ENFILE" | "EBUSY" | "ETIMEDOUT" | "ENOSPC" | "EIO";
 /** The human-readable file fault a resolved generation may carry. */
 export interface EnvelopeCredentialFileFault {
-  kind: string;
+  kind: EnvelopeCredentialFileFaultKind;
   notice: string;
-  errno?: string | null;
+  errno?: EnvelopeCredentialFileFaultErrno;
 }
-/** A completed resolution: all three arms are labelled. */
-export interface EnvelopeResolvedCredentialSources {
+/** A completed resolution: every provider id is labelled. */
+export interface EnvelopeResolvedCredentialSources extends EnvelopeCredentialSourceMap {
   status: "resolved";
-  tavily: EnvelopeCredentialSourceLabel;
-  exa: EnvelopeCredentialSourceLabel;
-  anysearch: EnvelopeCredentialSourceLabel;
   credentialFileFault?: EnvelopeCredentialFileFault;
 }
 /** A resolution that threw; the arms fell back to their own env. */
 export interface EnvelopeFailedCredentialSources {
   status: "failed";
+  /** Sanitized reason only; never a raw path, key fragment, or exception text. */
   error: string;
 }
 export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;

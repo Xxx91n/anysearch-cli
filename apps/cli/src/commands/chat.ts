@@ -289,7 +289,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,
       onBusy: printOnly ? undefined : (sessionId) =>
-        chooseChatCollision(sessionId, { isTTY: Boolean(process.stdin.isTTY) && !host.env.ANS_NO_INTERACTIVE }),
+        chooseChatCollision(sessionId, {}, Boolean(process.stdin.isTTY) && !host.env.ANS_NO_INTERACTIVE),
     }, async (attempt) => {
       startedAttempt = attempt;
       if (attempt.sessionId && attempt.sessionId !== memory.sessionId) {
