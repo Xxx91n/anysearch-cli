@@ -44,7 +44,7 @@ jobs:
         id: conformance
         continue-on-error: true
         run: |
-          npx -y @modelcontextprotocol/conformance@0.1.16 \
+          pnpm exec conformance \
             --url http://127.0.0.1:3001/mcp \
             --expected-failures .github/conformance-expected-failures.yml \
             --json-out conformance-results.json || true
