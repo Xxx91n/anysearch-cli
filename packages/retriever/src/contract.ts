@@ -383,7 +383,8 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
-// Same rules as STATUS_CODE_RE (matchAll only; the separator shape).
+// Like STATUS_CODE_RE: matchAll only, and the separator must not be written
+// as `\s*[:=]?\s*` (quadratic backtracking — see there).
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
