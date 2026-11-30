@@ -180,11 +180,12 @@ function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolea
 // long-lived process would otherwise spawn icacls on every resolve.
 const verifiedTokenPaths = new Set<string>();
 // Paths whose SID lookup was attempted recently: a second resolve must not spawn
-// whoami again (350-900ms on Windows), but a transient failure (e.g. a whoami
-// timeout on a stalled network home) is retried after this window rather than
-// being remembered for the life of the process.
-const TOKEN_CHECK_RETRY_MS = 5 * 60 * 1000;
-const attemptedTokenPaths = new Map<string, number>();
+// whoami again (350-900ms on Windows). Failures back off (5, 10, 20, 40, 60min
+// cap) so a permanently broken whoami is not retried every fixed interval from a
+// long-lived server, while a transient failure still recovers.
+const TOKEN_CHECK_BASE_MS = 5 * 60 * 1000;
+const TOKEN_CHECK_MAX_MS = 60 * 60 * 1000;
+const attemptedTokenPaths = new Map<string, { attempts: number; nextAt: number }>();
 
 /** Tests only: forget the per-process token check memo between cases. */
 export function resetLocalServiceTokenChecksForTest(): void {
@@ -204,9 +205,13 @@ function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
   if (tokenInheritsVerifiedRoot(path, env)) return;
   if (verifiedTokenPaths.has(path)) return;
   const now = Date.now();
-  const lastAttempt = attemptedTokenPaths.get(path);
-  if (lastAttempt !== undefined && now - lastAttempt < TOKEN_CHECK_RETRY_MS) return;
-  attemptedTokenPaths.set(path, now);
+  const prev = attemptedTokenPaths.get(path);
+  if (prev !== undefined && now < prev.nextAt) return;
+  const attempts = (prev?.attempts ?? 0) + 1;
+  attemptedTokenPaths.set(path, {
+    attempts,
+    nextAt: now + Math.min(TOKEN_CHECK_BASE_MS * 2 ** (attempts - 1), TOKEN_CHECK_MAX_MS),
+  });
   const subject = tokenSubject(path);
   if (subject === null) return;
   verifiedTokenPaths.add(path);

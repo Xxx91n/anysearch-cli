@@ -1277,7 +1277,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
           name: "数据访问保护",
           state: "unchecked",
           mode: "offline",
-          detail: `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；一天后会自动重试，想现在重试就跑 ans doctor --fix-permissions`,
+          detail: `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；下次跑命令时会重试（失败记录 24 小时内不重试）；想现在重试就跑 ans doctor --fix-permissions`,
         });
       }
     }

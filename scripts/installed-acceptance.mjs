@@ -2447,8 +2447,9 @@ async function main() {
             // These files live in the sandbox ~/.ans; leaving them behind would make
             // a later "no database / no token yet" assertion silently see them.
             for (const p of targets) {
-              try { rmSync(p, { force: true }); } catch { /* best effort */ }
-              check(!existsSync(p), "验收临时文件已清理：" + basename(p), p);
+              let rmError;
+              try { rmSync(p, { force: true }); } catch (e) { rmError = e; }
+              check(!existsSync(p), "验收临时文件已清理：" + basename(p), String(rmError || p));
             }
           }
         } else {
