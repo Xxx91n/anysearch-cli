@@ -47,20 +47,31 @@ const ADMINISTRATORS_SID = "S-1-5-32-544";
 
 const DEFAULT_WINDOWS_ROOT = "C:\\Windows";
 
+/** A usable Windows root, or null: drive-absolute, no `..` segment. */
+function legalWindowsRoot(candidate: string): string | null {
+  const trimmed = candidate.trim();
+  if (!/^[A-Za-z]:\\/.test(trimmed)) return null;
+  if (trimmed.split(/[\\/]/).includes("..")) return null;
+  // A bare root keeps its separator: stripping it leaves `C:`, which join()
+  // would read as drive-relative (`C:System32\...`).
+  const withoutTrailing = trimmed.replace(/\\+$/, "");
+  return /^[A-Za-z]:$/.test(withoutTrailing) ? withoutTrailing + "\\" : withoutTrailing;
+}
+
 /**
- * A System32 tool by absolute path. `%SystemRoot%` is only trusted when it is a
- * drive-absolute path with no `..` segment; a UNC share or a traversal would let
- * another machine (or a sibling directory) supply the binary. Anything else
- * falls back to `C:\Windows`, where the real tools live.
+ * `%SystemRoot%` / `%windir%`, but only when the value is a drive-absolute path
+ * with no `..` segment — a UNC share or a traversal would let another machine
+ * (or a sibling directory) supply the binary. A broken SystemRoot must not
+ * shadow a good windir, so both are tried. Anything else falls back to
+ * `C:\Windows`, where the real tools live.
  */
+export function systemRootDir(env: NodeJS.ProcessEnv = process.env): string {
+  return legalWindowsRoot(env.SystemRoot ?? "") ?? legalWindowsRoot(env.windir ?? "") ?? DEFAULT_WINDOWS_ROOT;
+}
+
+/** A System32 tool by absolute path — a PATH entry must never impersonate icacls. */
 export function system32Tool(name: string, env: NodeJS.ProcessEnv = process.env): string {
-  const candidate = env.SystemRoot || env.windir;
-  const usable =
-    typeof candidate === "string" &&
-    /^[A-Za-z]:\\/.test(candidate) &&
-    !candidate.split(/[\\/]/).includes("..");
-  const root = usable && typeof candidate === "string" ? candidate : DEFAULT_WINDOWS_ROOT;
-  return join(root, "System32", name);
+  return join(systemRootDir(env), "System32", name);
 }
 
 function runTool(file: string, args: string[]): string {

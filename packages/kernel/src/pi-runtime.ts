@@ -25,6 +25,7 @@ import { PI_TOOL_STARTED, PI_TURN_STARTED, PI_TURN_COMPLETED } from "./pi-sessio
 import { findPiSessionRecord, judgePiSessionRecord, repairPiSessionTornTail } from "./pi-session";
 import {
   acquireSessionLock,
+  ensurePrivateSessionDir,
   resolveSessionLockWindows,
   SESSION_BUSY_MESSAGE,
   SESSION_LOCKS_DIRNAME,
@@ -34,7 +35,7 @@ import { estimateTranscriptTokens, omitPartialAnswerFromSummary } from "./messag
 import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type SummaryUsage } from "./usage";
 import { createHash } from "node:crypto";
 import { Type } from "@sinclair/typebox";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   CONTENT_TRUST_SCHEMA_VERSION,
@@ -937,6 +938,9 @@ export class PiAgentRuntime {
     try {
       if (key) releaseQueue = await acquireSessionQueue(key, deadlineAt, this.opts.signal);
       if (this.opts.piSessionDir && key) {
+        // The run lock's own recursive mkdir would create the session
+        // directory with the process umask; make it private first.
+        ensurePrivateSessionDir(this.opts.piSessionDir);
         const lockPath = join(this.opts.piSessionDir, SESSION_LOCKS_DIRNAME, piSessionKey(key) + ".lock");
         // The lock gets whatever is left of the shared budget, so the two
         // waits never add up past the cap.
@@ -1171,10 +1175,20 @@ export class PiAgentRuntime {
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
     let recordWriteError: Error | undefined;
+    // The 0700 directory is the real protection; this chmod only repairs an
+    // old record file. A fresh record is created on the first user message, so
+    // message_end is the pass that actually tightens it.
+    const restrictSessionRecord = (): void => {
+      try {
+        const recordPath = sessionManager.getSessionFile();
+        if (recordPath && existsSync(recordPath)) chmodSync(recordPath, 0o600);
+      } catch { /* best effort */ }
+    };
     const writeSessionRecord = (append: () => void): void => {
       if (recordWriteError) throw recordWriteError;
       try {
         append();
+        restrictSessionRecord();
       } catch (error) {
         recordWriteError = error instanceof Error ? error : new Error(String(error));
         const path = sessionManager.getSessionFile();
@@ -1276,7 +1290,7 @@ export class PiAgentRuntime {
     const agentDir = persistentDir ? join(persistentDir, "agent") : ansProjectPiAgentDir(cwd);
     let interruptedQuestion: string | undefined;
     if (persistentDir) {
-      mkdirSync(persistentDir, { recursive: true });
+      ensurePrivateSessionDir(persistentDir);
       const piKey = piSessionKey(sessionId!);
       // PI resolves the old relative header cwd against the creating process.
       // Search the record directory by key so another process can resume it.
@@ -1307,6 +1321,7 @@ export class PiAgentRuntime {
       if (found && sessionManager.getHeader()?.id !== piKey) {
         throw new Error("对话记录打开后发生变化，本次没有发送问题。");
       }
+      restrictSessionRecord();
       if (found) {
         const interrupted = attempt?.recoverInterruptedTurn?.(sessionManager);
         interruptedQuestion = interrupted?.question;
@@ -1601,7 +1616,12 @@ export class PiAgentRuntime {
         accumulateUsage(compactionUsage, { role: "assistant", usage: event.result.usage });
       }
       if (event.type === "message_end") {
-        if (event.message?.role === "user") questionWritten = true;
+        // The user message is the first entry PI flushes to disk; tighten the
+        // record in the same tick that write happened.
+        if (event.message?.role === "user") {
+          questionWritten = true;
+          if (persistentDir) restrictSessionRecord();
+        }
         if (event.message?.role === "assistant") {
           finalAnswer = event.message;
           if (event.message.stopReason !== "aborted" && event.message.stopReason !== "error") {

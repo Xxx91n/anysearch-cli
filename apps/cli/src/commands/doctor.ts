@@ -31,6 +31,7 @@ import {
   permissionsRecordCovers,
   embeddingModelId,
   EMBEDDING_MODEL_UNAVAILABLE,
+  readMemoryVectorBacklogFile,
   readMigrationStatus,
   type ChunkVectorBacklog,
   type MigrationLayoutStatus,
@@ -1182,14 +1183,19 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
       }
     }
     // 块向量补到哪了。有积压不是坏，关键词那条照常能搜；读真库时只读打开，
-    // 不用构造器，免得 doctor 顺手迁移或做备份。
+    // 不用构造器，免得 doctor 顺手迁移或做备份。两个积压各报各的名字，
+    // 同一个模型身份只算一次。
     if (dbPath !== ":memory:" && existsSync(dbPath)) {
+      // 按当前模型统计；没装包（或身份取不出来）时按任意模型统计，保留真实已补数。
+      // 取身份失败不是故障，不能让它把后面的数据层检查全带走。
+      let model = EMBEDDING_MODEL_UNAVAILABLE;
       try {
-        // 按当前模型统计；没装包时按任意模型统计，保留真实已补数。
-        const chunkModel = await embeddingModelId();
+        model = await embeddingModelId();
+      } catch { /* fall through as unavailable */ }
+      try {
         const backlog = readChunkVectorBacklogFile(
           dbPath,
-          chunkModel === EMBEDDING_MODEL_UNAVAILABLE ? undefined : chunkModel,
+          model === EMBEDDING_MODEL_UNAVAILABLE ? undefined : model,
         );
         if (!backlog) {
           report.add({
@@ -1200,7 +1206,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             detail: "库里还没有可读的块表或正文列（新库还没被会话库补全，或是旧库）；下次 ans 打开时建表，老正文跑 ans memory backfill-vectors 补块",
           });
         } else {
-          const chunk = chunkBacklogReport(backlog, chunkModel);
+          const chunk = chunkBacklogReport(backlog, model);
           report.add({
             layer: "data",
             name: "正文块向量",
@@ -1213,6 +1219,28 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
         report.add({
           layer: "data",
           name: "正文块向量",
+          state: "failed",
+          mode: "offline",
+          detail: errorText(error).slice(0, 160),
+        });
+      }
+      // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
+      // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
+      try {
+        const staleMemories = readMemoryVectorBacklogFile(dbPath, model);
+        if (staleMemories !== null && staleMemories > 0) {
+          report.add({
+            layer: "data",
+            name: "记忆向量",
+            state: "unconfigured",
+            mode: "offline",
+            detail: `${staleMemories} 条记忆向量属于旧模型或还没写，跑 ${BACKFILL_COMMAND} 重算`,
+          });
+        }
+      } catch (error) {
+        report.add({
+          layer: "data",
+          name: "记忆向量",
           state: "failed",
           mode: "offline",
           detail: errorText(error).slice(0, 160),

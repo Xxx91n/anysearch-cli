@@ -21,6 +21,14 @@ import { resolveHookProject } from "./project-identity.js";
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
 import { ansProjectPolicyPath } from "@anysearch-cli/store/paths";
 
+// 控制字符能把一行日志伪造成两行，这里先压平；换行换成空格，正文仍读得成
+// 一行。规则与 kernel 的 clean() 相似但不同（那边连制表符一起删），别互相照抄。
+function cleanLogText(value: string): string {
+  return value
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/[\r\n]+/g, " ");
+}
+
 interface PolicyCacheSource {
   path: string;
   version: string;
@@ -124,13 +132,22 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
       if (!shaped) {
         process.stderr.write("[anysearch] GET /policy returned an unusable body; falling back to cached policy\n");
       } else if (typeof body.domain === "string" && body.domain !== domainName) {
-        process.stderr.write("[anysearch] GET /policy answered for domain \"" + body.domain + "\", this hook runs \"" + domainName + "\"; falling back to cached policy\n");
+        process.stderr.write("[anysearch] GET /policy answered for domain \"" + cleanLogText(body.domain) + "\", this hook runs \"" + domainName + "\"; falling back to cached policy\n");
       } else {
         return { allow: body.allow as string[], deny: body.deny as string[], policy_version: body.policy_version as string, from: "server" };
       }
     } else {
       // Audit M3: a reachable-but-failing server is a distinct signal, not silent cache reuse.
-      process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + "; falling back to cached policy\n");
+      // The server's JSON body carries the reason; printing only the status
+      // hides the actionable part.
+      let detail = "";
+      try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body.error === "string" && body.error) {
+          detail = ": " + cleanLogText(body.error);
+        }
+      } catch { /* non-JSON error body */ }
+      process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + detail + "; falling back to cached policy\n");
     }
   } catch { /* server unreachable -> cache fallback */ }
   let cached: PolicyCache | null = null;

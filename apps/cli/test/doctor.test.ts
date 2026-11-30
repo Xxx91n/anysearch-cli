@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DiagReport, type DiagJson } from "../src/diagnostics.js";
-import { openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
+import { embeddingModelId, openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
 import { runDoctor } from "../src/commands/doctor.js";
 
 const STATES = ["ready", "unconfigured", "unchecked", "failed"];
@@ -1305,6 +1305,70 @@ test("ans doctor：正文块向量的补齐进度与积压看得见（#609）", 
     assert(["ready", "unconfigured"].includes(entry.state), "积压/缺包都不是故障");
     assert.match(entry.detail ?? "", /已补 \d+ 块 \/ 待补 [1-9]\d* 块/, "detail 里必须能看出还剩多少没补");
     assert.equal(code, 0, "有积压也不该让 doctor 退出码变 1");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#722）", async (t) => {
+  const home = mkdtempSync(join(tmpdir(), "ans-doctor-memvec-"));
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ANS_DB_PATH: process.env.ANS_DB_PATH };
+  const dbPath = join(home, "anysearch.db");
+  try {
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.ANS_DB_PATH = dbPath;
+    if ((await embeddingModelId()) === "unavailable") {
+      t.skip("optional embedding arm absent; the model-identity backlog cannot be exercised");
+      return;
+    }
+    // Build the schema through the store, then seed one memory whose vector
+    // carries an older model identity. Doctor reads the real file; the
+    // in-memory smoke store must not be what answers this row.
+    const store = new SqliteSessionStore(dbPath);
+    store.close();
+    const raw = openDatabase(dbPath);
+    let memoryId: number;
+    try {
+      raw.prepare("INSERT OR IGNORE INTO sessions (id, domain) VALUES (?, ?)").run("doctor", "research");
+      const row = raw.prepare(
+        "INSERT INTO retrieval_results (session_id, url, title, snippet, content, fetched) VALUES (?, ?, ?, ?, ?, 1) RETURNING id",
+      ).get("doctor", "example.com/memory", "旧记忆", "升级前写的向量", "旧记忆正文") as { id: number };
+      memoryId = row.id;
+      raw.prepare("INSERT INTO memory_embeddings (memory_id, embedding, model) VALUES (?, ?, ?)")
+        .run(memoryId, Buffer.from(new Float32Array([0.1, 0.2]).buffer), "old-model@rev0");
+    } finally {
+      raw.close();
+    }
+
+    const before: string[] = [];
+    const codeBefore = await runDoctor(["--json"], { stdout: (line) => before.push(line) });
+    const payloadBefore = JSON.parse(before.join("\n")) as DiagJson;
+    const stale = payloadBefore.layers.flatMap((layer) => layer.entries).find((e) => e.name === "记忆向量");
+    assert.ok(stale, "数据层要报一条「记忆向量」");
+    assert.match(stale.detail ?? "", /ans memory backfill-vectors/, "detail 要给补数命令");
+    // It is a backlog, not a hard failure: doctor's exit code stays 0.
+    assert.equal(codeBefore, 0);
+
+    // Stand in for a completed backfill: the old-identity row is rewritten
+    // under the current identity (deleting it would only make it "missing",
+    // which is the same backlog).
+    const currentModel = await embeddingModelId();
+    const after = openDatabase(dbPath);
+    try {
+      after.prepare("UPDATE memory_embeddings SET model = ? WHERE memory_id = ?").run(currentModel, memoryId);
+    } finally {
+      after.close();
+    }
+    const later: string[] = [];
+    await runDoctor(["--json"], { stdout: (line) => later.push(line) });
+    const payloadLater = JSON.parse(later.join("\n")) as DiagJson;
+    assert.equal(payloadLater.layers.flatMap((layer) => layer.entries).some((e) => e.name === "记忆向量"), false,
+      "积压清掉后不再报「记忆向量」");
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];

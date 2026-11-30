@@ -5,10 +5,11 @@
 // accounting), and nothing throws. cosineSimilarity stays inlined pure math.
 
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import Database from "better-sqlite3";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { embedText, embeddingModelId, armTelemetry, cosineSimilarity, setEmbeddingWarn, __setEmbeddingModuleForTest, __importEmbeddingFallbackForTest, __withCacheDirForTest } from "../src/embedding-arm";
-import { SqliteSessionStore } from "../src/session-store";
+import { SqliteSessionStore, readMemoryVectorBacklogFile } from "../src/session-store";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -53,7 +54,76 @@ async function main() {
   } as never);
   assert((await embedText("x", "query"))?.length === 384, "present arm delegates embedText");
   assert((await armTelemetry()).absent === false && (await armTelemetry()).embeds === 1, "present arm telemetry passthrough");
-  assert((await embeddingModelId()) === "test-model", "model id passthrough");
+  // The identity prefers id@revision (a weights change must read as a new
+  // model so stored vectors re-embed); an older package without the helper
+  // falls back to the bare id.
+  assert((await embeddingModelId()) === "test-model", "older package without embeddingModelIdentity keeps the bare id");
+  // A bare-id writer next to an id@revision writer invalidates rows both ways;
+  // the notice is emitted once per module identity, not on every call.
+  {
+    const bareWarnings: string[] = [];
+    setEmbeddingWarn((message) => bareWarnings.push(message));
+    __setEmbeddingModuleForTest({
+      embedText: async () => new Float32Array(384).fill(0.5),
+      embeddingTelemetry: () => ({ loads: 1, embeds: 1, failures: 0, circuitOpen: false }),
+      EMBEDDING_MODEL_ID: "test-model",
+    } as never);
+    assert((await embeddingModelId()) === "test-model", "bare id still returned");
+    assert((await embeddingModelId()) === "test-model", "second call keeps the bare id");
+    assert(bareWarnings.filter((m) => m.includes("裸模型名")).length === 1,
+      "the older-copy notice is emitted once per module identity");
+    setEmbeddingWarn((message) => process.stderr.write(message));
+  }
+  __setEmbeddingModuleForTest({
+    embedText: async () => new Float32Array(384).fill(0.5),
+    embeddingTelemetry: () => ({ loads: 1, embeds: 1, failures: 0, circuitOpen: false }),
+    EMBEDDING_MODEL_ID: "test-model",
+    embeddingModelIdentity: () => "test-model@rev1",
+  } as never);
+
+  // 4b. Memory vectors are claimed by model identity: a stale-model row is
+  // invisible to the vector arm and backfill re-embeds it under the current
+  // identity; a fresh row keeps serving.
+  {
+    const claimDb = join(dir, "model-claim.db");
+    const s = new SqliteSessionStore(claimDb);
+    const sess = await s.createSession("model-claim");
+    await s.adjudicateMemory(sess.id, [{
+      url: "https://example.com/m", title: "claimed memory", snippet: "vector model claim",
+      source: "user", evidence: 0.9,
+    }]);
+    const cur = await embeddingModelId();
+    const probe = new Database(join(dir, "model-claim.db"));
+    const modelOf = (memoryId: number): string | undefined => {
+      const row = probe.prepare("SELECT model FROM memory_embeddings WHERE memory_id = ?").get(memoryId) as { model?: string } | undefined;
+      return row?.model;
+    };
+    const rowsBefore = probe.prepare("SELECT memory_id AS rowid FROM memory_embeddings").all() as Array<{ rowid: number }>;
+    const rowid = rowsBefore[0]?.rowid;
+    assert(rowid !== undefined, "stub arm wrote a memory vector");
+    assert(modelOf(rowid!) === cur, "the write records the current identity");
+    assert(readMemoryVectorBacklogFile(claimDb, cur) === 0, "a fresh row leaves no memory-vector backlog");
+    // Simulate an old-weights row: same embedding, older identity. FTS can
+    // still surface the row (that arm never looked at vectors); what must go
+    // is its vector provenance.
+    probe.prepare("UPDATE memory_embeddings SET model = ? WHERE memory_id = ?").run("test-model@older", rowid!);
+    assert((readMemoryVectorBacklogFile(claimDb, cur) ?? 0) >= 1,
+      "the doctor backlog counts a stale-model row (and clears only after a backfill)");
+    const staleHits = await s.searchMemory("claimed memory");
+    const staleHit = staleHits.find((h) => h.rowid === rowid);
+    assert(staleHit === undefined || staleHit.arms?.includes("vector") !== true,
+      "a stale-model vector is not claimed by the vector arm (arms: " + JSON.stringify(staleHit?.arms) + ")");
+    const back = await s.backfillEmbeddings(false);
+    assert(back.embedded >= 1, "backfill re-embeds the stale-model row (got " + JSON.stringify(back) + ")");
+    assert(modelOf(rowid!) === cur, "backfill rewrites the row under the current identity");
+    assert(readMemoryVectorBacklogFile(claimDb, cur) === 0, "the backlog clears after one backfill run");
+    const freshHits = await s.searchMemory("claimed memory");
+    const freshHit = freshHits.find((h) => h.rowid === rowid);
+    assert(freshHit?.arms?.includes("vector") === true,
+      "the re-embedded row is claimed by the vector arm again (arms: " + JSON.stringify(freshHit?.arms) + ")");
+    probe.close();
+    s.close();
+  }
 
   // 5.: sibling-root fallback — pnpm-style isolated global
   // node_modules roots. <tmp>/global/v11/<hashA>/node_modules/@anysearch-cli/cli

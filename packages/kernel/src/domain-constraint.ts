@@ -15,7 +15,7 @@
 // bare `undefined` or a reload that returns null for two different things. They
 // ask here, and the answer carries its own reason.
 
-import { isDomainNotFoundError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
+import { DOMAIN_NAME_RULE, isDomainNotFoundError, isInvalidDomainNameError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
 
 export interface DomainConstraintInput {
   /** The name to resolve: the operator's declaration, or the convention default. */
@@ -39,8 +39,9 @@ export interface DomainConstraintFailure {
   state: "failed";
   name: string;
   declared: boolean;
-  /** `missing` = no TOML on the chain; `broken` = a TOML exists but is unusable. */
-  fault: "missing" | "broken";
+  /** `missing` = no TOML on the chain; `broken` = a TOML exists but is unusable;
+   * `invalid` = the name itself is not a domain name (path-shaped or empty). */
+  fault: "missing" | "broken" | "invalid";
   /** The underlying message, verbatim, for the operator. */
   reason: string;
   /** True when this failure must stop new controlled work. */
@@ -56,7 +57,7 @@ export interface DomainConstraintFailure {
 export function domainConstraintFailure(input: {
   name: string;
   declared: boolean;
-  fault: "missing" | "broken";
+  fault: "missing" | "broken" | "invalid";
   reason: string;
 }): DomainConstraintFailure {
   return { state: "failed", ...input, fatal: input.fault === "broken" || input.declared };
@@ -73,13 +74,24 @@ export function resolveDomainConstraint(input: DomainConstraintInput): DomainCon
   try {
     return { state: "established", name, schema: loadDomainByNameIn(name, input.dirs) };
   } catch (e: unknown) {
-    return domainConstraintFailure({
-      name,
-      declared,
-      fault: isDomainNotFoundError(e) ? "missing" : "broken",
-      reason: errText(e),
-    });
+    return domainConstraintFailure({ name, declared, ...classifyFault(e, name) });
   }
+}
+
+/**
+ * Which fault a loader error is. A bad `base` also raises
+ * InvalidDomainNameError, but it is the child's config that cannot be used,
+ * not the name the operator asked for: only the requested name earns
+ * `invalid`, everything else the loader throws on that name is `broken` and
+ * the reason (which quotes the offending base) survives into the message.
+ */
+function classifyFault(e: unknown, name: string): { fault: DomainConstraintFailure["fault"]; reason: string } {
+  if (isDomainNotFoundError(e)) return { fault: "missing", reason: errText(e) };
+  // `trimmed` matches the requested name exactly; a bad `base` never carries
+  // the requested name and reaches broken below.
+  const invalid = isInvalidDomainNameError(e) && e.wasString && e.trimmed === name;
+  if (invalid) return { fault: "invalid", reason: errText(e) };
+  return { fault: "broken", reason: errText(e) };
 }
 
 /** The error an entry throws when a declared domain cannot be established. */
@@ -99,9 +111,15 @@ export function isDomainConstraintError(e: unknown): e is DomainConstraintError 
 
 /** What exactly is wrong, in one clause — shared by both messages below. */
 function failureDetail(constraint: DomainConstraintFailure): string {
-  return constraint.fault === "missing"
-    ? "在领域目录里没找到 " + constraint.name + ".toml"
-    : "它的配置读不出来（" + constraint.reason + "）";
+  if (constraint.fault === "missing") {
+    return "在领域目录里没找到 " + constraint.name + ".toml";
+  }
+  if (constraint.fault === "invalid") {
+    // The header already names the rejected value; only the rule is added, so
+    // the sentence does not repeat the name and its quotes twice.
+    return "名字不合法。" + DOMAIN_NAME_RULE;
+  }
+  return "它的配置读不出来（" + constraint.reason + "）";
 }
 
 /** One plain sentence for the operator: what is wrong and what to do next. */
@@ -109,8 +127,10 @@ export function describeDomainFailure(constraint: DomainConstraintFailure): stri
   const head = constraint.declared
     ? "指定的领域 \"" + constraint.name + "\" 没建起来"
     : "默认领域 \"" + constraint.name + "\" 没建起来";
-  return head + "：" + failureDetail(constraint) + "。这一步没有执行。"
-    + "换成已有的领域用 ans domain <名字>，或把 ANS_DOMAINS_DIR 指到放 toml 的目录。";
+  const next = constraint.fault === "invalid"
+    ? "改成 ans domain docs 这种单名再试。"
+    : "换成已有的领域用 ans domain <名字>，或把 ANS_DOMAINS_DIR 指到放 toml 的目录。";
+  return head + "：" + failureDetail(constraint) + "。这一步没有执行。" + next;
 }
 
 /**

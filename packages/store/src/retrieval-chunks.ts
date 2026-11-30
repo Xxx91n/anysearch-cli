@@ -13,7 +13,7 @@
 import type Database from "better-sqlite3";
 import { FUSION_REGISTRY, rrfRank } from "@anysearch-cli/retriever";
 import { cosineSimilarity } from "./embedding-arm.js";
-import { openDatabase } from "./db.js";
+import { openDatabase, tableHasColumns } from "./db.js";
 import { HAS_PAGE_BODY_EXPR } from "./retrieval-content.js";
 import { blockSearchText, chunkIndexText, chunkMarkdownFromChars, chunkQueryTerms } from "./chunk-text.js";
 
@@ -236,10 +236,7 @@ export function readChunkVectorBacklogFile(dbPath: string, model?: string): Chun
       retrieval_chunk_vectors: ["chunk_id", "embedding", "model"],
     };
     for (const [table, columns] of Object.entries(requiredColumns)) {
-      const present = new Set(
-        (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((c) => c.name),
-      );
-      if (columns.some((column) => !present.has(column))) return null;
+      if (!tableHasColumns(db, table, columns)) return null;
     }
     return chunkVectorBacklog(db, model);
   } finally {

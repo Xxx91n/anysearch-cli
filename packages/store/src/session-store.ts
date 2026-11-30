@@ -7,7 +7,7 @@
 import { rankKnowledge } from "./knowledge-ranking";
 import { knowledgeFtsSql } from "./knowledge-fts";
 import Database from "better-sqlite3";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import {
   beginInit,
   endInit,
@@ -678,6 +678,36 @@ function splitContentHits(hits: MemoryHit[]): { lexical: MemoryHit[]; vector: Me
     lexical: hits.filter((h) => h.contentVia !== "vector"),
     vector: hits.filter((h) => h.contentVia === "vector"),
   };
+}
+
+/**
+ * Memory rows whose vector is missing or belongs to another model identity, read
+ * from the real database in read-only mode. Matches backfillEmbeddings' `owes`
+ * predicate (archived = 0 + has text), so running the backfill really drives
+ * this to zero; rows the backfill cannot embed are not counted.
+ */
+export function readMemoryVectorBacklogFile(dbPath: string, model: string): number | null {
+  if (model === EMBEDDING_MODEL_UNAVAILABLE) return null;
+  const db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
+    );
+    if (!tables.has("retrieval_results") || !tables.has("memory_embeddings")) return null;
+    // Older files and files the session store has not opened yet miss these
+    // columns; report "no readable backlog" instead of throwing out of doctor.
+    if (!tableHasColumns(db, "retrieval_results", ["title", "snippet", "archived"])) return null;
+    if (!tableHasColumns(db, "memory_embeddings", ["memory_id", "model"])) return null;
+    return (db.prepare(
+      "SELECT COUNT(*) AS n FROM retrieval_results r " +
+      "LEFT JOIN memory_embeddings m ON m.memory_id = r.id " +
+      "WHERE r.archived = 0 " +
+      "AND trim(coalesce(r.title, '') || ' ' || coalesce(r.snippet, '')) <> '' " +
+      "AND (m.memory_id IS NULL OR m.model IS NULL OR m.model <> ?)",
+    ).get(model) as { n: number }).n;
+  } finally {
+    db.close();
+  }
 }
 
 export class SqliteSessionStore implements SessionStore {
@@ -1456,7 +1486,7 @@ export class SqliteSessionStore implements SessionStore {
     // semantic arm.
     const queryVector = await embedText(query, "query");
     const chunkModel = queryVector ? await embeddingModelId() : null;
-    const vecHits = await this.vectorArmRows(fetchLimit, queryVector);
+    const vecHits = await this.vectorArmRows(fetchLimit, queryVector, chunkModel);
     // Page bodies through sections + blocks; absent when no page has chunks.
     const contentHits = this.contentArmRows(query, fetchLimit, queryVector, chunkModel);
     // A page selected only by block vectors is semantic evidence (weight 0.5);
@@ -1587,7 +1617,7 @@ export class SqliteSessionStore implements SessionStore {
     // One embedding for the vector lane, the content arm and the semantic arm.
     const queryVector = await embedText(queries[0] ?? "", "query");
     const chunkModel = queryVector ? await embeddingModelId() : null;
-    const vecHits = await this.vectorArmRows(limit, queryVector);
+    const vecHits = await this.vectorArmRows(limit, queryVector, chunkModel);
     const contentHits = this.contentArmRows(queries[0] ?? "", limit, queryVector, chunkModel);
     // content + entity + vector arms; weights come from the registry. Labeled
     // arms so searchMemoryMultiQuery can annotate hit.arms provenance.
@@ -2318,14 +2348,18 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // vector arm — full-scan JS cosine over live, non-quarantined rows. Absent on CB-open.
-  private async vectorArmRows(limit: number, queryVector: Float32Array | null): Promise<MemoryHit[]> {
+  private async vectorArmRows(limit: number, queryVector: Float32Array | null, model: string | null): Promise<MemoryHit[]> {
     this.embedTel.armQueries++;
-    if (!queryVector) return [];
+    if (!queryVector || !model) return [];
+    // Memory vectors are claimed by model identity: a weights change re-embeds
+    // under a new id@revision, so stale vectors never cosine against the new
+    // query. The semantic arm below has no model column yet and is not filtered
+    // here; see its comment.
     const rows = this.db.prepare(
       "SELECT r.id as rowid, r.session_id as sessionId, r.title as role, r.snippet as content, me.embedding as emb " +
       "FROM memory_embeddings me JOIN retrieval_results r ON r.id = me.memory_id " +
-      "WHERE r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL"
-    ).all() as Array<{ rowid: number; sessionId: string; role: string | null; content: string | null; emb: Buffer }>;
+      "WHERE r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL AND me.model = ?"
+    ).all(model) as Array<{ rowid: number; sessionId: string; role: string | null; content: string | null; emb: Buffer }>;
     const scored: Array<{ h: MemoryHit; s: number }> = [];
     for (const r of rows) {
       const v = new Float32Array(r.emb.buffer, r.emb.byteOffset, r.emb.byteLength / 4);
@@ -2344,13 +2378,24 @@ export class SqliteSessionStore implements SessionStore {
   // no retry or network fix would change it.
   async backfillEmbeddings(dryRun = false, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; skipped: number }> {
     const hasText = "trim(coalesce(r.title, '') || ' ' || coalesce(r.snippet, '')) <> ''";
+    // A row owes an embedding when it has none, or when the one it has was
+    // written under a different model identity (a weights change, or a legacy
+    // bare-id row from before identities carried the revision).
+    const model = await embeddingModelId();
+    const owes = model === EMBEDDING_MODEL_UNAVAILABLE
+      ? "m.memory_id IS NULL"
+      : "(m.memory_id IS NULL OR m.model IS NULL OR m.model <> ?)";
+    const owesParams = model === EMBEDDING_MODEL_UNAVAILABLE ? [] : [model];
     const rows = this.db.prepare(
-      "SELECT r.id, r.title, r.snippet FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE m.memory_id IS NULL AND r.archived = 0 AND " + hasText +
+      "SELECT r.id, r.title, r.snippet FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE r.archived = 0 AND " + hasText + " AND " + owes +
       (limit ? " LIMIT " + Math.max(1, Math.floor(limit)) : "")
-    ).all() as Array<{ id: number; title: string | null; snippet: string | null }>;
+    ).all(...owesParams) as Array<{ id: number; title: string | null; snippet: string | null }>;
+    // Rows that owe an embedding but can never get one. Same `owes` predicate
+    // as the scan, so a textless row whose vector predates the current model
+    // is counted here instead of disappearing from both totals.
     let skipped = (this.db.prepare(
-      "SELECT COUNT(*) AS n FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE m.memory_id IS NULL AND r.archived = 0 AND NOT (" + hasText + ")",
-    ).get() as { n: number }).n;
+      "SELECT COUNT(*) AS n FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE r.archived = 0 AND NOT (" + hasText + ") AND " + owes,
+    ).get(...owesParams) as { n: number }).n;
     let embedded = 0, failed = 0;
     if (!dryRun) {
       for (const r of rows) {
@@ -2361,7 +2406,7 @@ export class SqliteSessionStore implements SessionStore {
         const v = await embedText(text, "passage");
         if (!v) { failed++; continue; }
         this.db.prepare("INSERT OR REPLACE INTO memory_embeddings (memory_id, embedding, model) VALUES (?, ?, ?)")
-          .run(r.id, Buffer.from(v.buffer, v.byteOffset, v.byteLength), await embeddingModelId());
+          .run(r.id, Buffer.from(v.buffer, v.byteOffset, v.byteLength), model);
         embedded++;
       }
     }
@@ -2425,6 +2470,12 @@ export class SqliteSessionStore implements SessionStore {
     const keyword = this.semanticKeywordRows(query, limit, objectForms);
     let vector: MemoryHit[] = [];
     if (queryVector) {
+      // Known gap: semantic_memories has no model column, so vectors written
+      // under an older revision still score here after a pin change. Unlike
+      // memory_embeddings there is no backfill for them, so filtering on a
+      // missing column would silently disable the arm instead of repairing it.
+      // The fix needs the column plus a re-embed path; until then this lane
+      // mixes identities and the memory-vector lane does not.
       const rows = this.db
         .prepare("SELECT id, content, embedding FROM semantic_memories WHERE valid_until IS NULL AND embedding IS NOT NULL")
         .all() as Array<{ id: number; content: string; embedding: Buffer }>;

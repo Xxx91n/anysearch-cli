@@ -325,3 +325,50 @@ test("plugin server: recall, index and policy require the explicit project", asy
     for (const dir of [a, b, home, plain]) rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #722: the plugin entry reads the Active Domain from env/config on every
+// /policy request, and a path-shaped name must surface as "名字不合法" rather
+// than a generic unreadable-config error.
+test("plugin /policy: a path-shaped ANS_DOMAIN answers 400, not 500 (#722)", async () => {
+  const a = project("bad-domain");
+  const home = mkdtempSync(join(tmpdir(), "ans-bad-domain-home-"));
+  const port = await freePort();
+  const { env } = serverSandbox(home, port, TOKEN);
+  env.ANS_DOMAIN = "a/../../x";
+  const proc = spawnServer(env);
+  const exited = new Promise<void>((resolve) => proc.once("exit", () => resolve()));
+  const base = "http://127.0.0.1:" + port;
+  try {
+    let ready = false;
+    const deadline = Date.now() + 30000;
+    while (Date.now() < deadline) {
+      try {
+        const response = await fetch(base + "/health", { headers: { Authorization: "Bearer " + TOKEN } });
+        if (response.status === 200) { ready = true; break; }
+      } catch { /* not up yet */ }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    assert.ok(ready, "plugin server did not become ready");
+
+    const response = await fetch(base + "/policy?project=" + encodeURIComponent(a), {
+      headers: { Authorization: "Bearer " + TOKEN },
+    });
+    // A bad env value must not become an uncaught 500: the handler answers the
+    // same "invalid name" fault the CLI reports.
+    assert.equal(response.status, 400);
+    const body = await response.json() as { error?: string };
+    assert.match(body.error ?? "", /名字不合法/);
+  } finally {
+    const pid = proc.pid;
+    if (pid) {
+      if (process.platform === "win32") {
+        const { spawnSync } = await import("node:child_process");
+        try { spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* gone */ }
+      } else {
+        try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
+      }
+    }
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
+    for (const dir of [a, home]) rmSync(dir, { recursive: true, force: true });
+  }
+});

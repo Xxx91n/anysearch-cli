@@ -12,7 +12,7 @@
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
@@ -102,6 +102,26 @@ async function main() {
   const store = new SqliteSessionStore(join(workDir, "anysearch.db"));
 
   try {
+    // ---------- R1a an old 0755 directory is tightened on open ----------
+    // The upgrade path: earlier builds left the directory at the umask. Its
+    // presence must not be taken as "someone else owns it" when this process
+    // created it — same uid, so chmod 0700 applies.
+    if (process.platform !== "win32") {
+      const legacyDir = join(workDir, "legacy-pi-sessions");
+      mkdirSync(legacyDir, { recursive: true });
+      chmodSync(legacyDir, 0o755);
+      const legacySession = await store.createSession("chat");
+      const legacy = new PiAgentRuntime({
+        retriever: new NoopRetriever() as any,
+        domain, model, streamFn: provider("LEGACY-ANSWER").fn as any,
+        store, sessionId: legacySession.id, piSessionDir: legacyDir,
+        getApiKey: async () => "probe-key",
+      });
+      await drain(legacy.run("LEGACY-QUESTION-MARKER"));
+      assert((statSync(legacyDir).mode & 0o777) === 0o700,
+        "R1a/#722: an existing 0755 session dir is tightened to 0700");
+    }
+
     // ---------- R1 resume across runtime instances ----------
     {
       const session = await store.createSession("chat");
@@ -114,6 +134,17 @@ async function main() {
       });
       const firstEvents = await drain(r1.run("FIRST-QUESTION-MARKER"));
       assert(firstEvents.some((e) => e.type === "done"), "R1: the first run completes");
+
+      if (process.platform !== "win32") {
+        // #722: the record carries raw conversation text, so a new directory and
+        // file must not be readable by other accounts.
+        assert((statSync(piDir).mode & 0o777) === 0o700, "R1/#722: a new session dir is 0700");
+        const created = readdirSync(piDir).find((f) => f.endsWith(".jsonl"))!;
+        assert((statSync(join(piDir, created)).mode & 0o777) === 0o600,
+          "R1/#722: a new session record is 0600");
+        // Simulate a record written by an older build; resuming it repairs the mode.
+        chmodSync(join(piDir, created), 0o644);
+      }
 
       // A second runtime instance is exactly what a process restart looks like.
       const second = provider("SECOND-ANSWER");
@@ -137,6 +168,10 @@ async function main() {
       const jsonl = readFileSync(join(piDir, files[0]!), "utf8");
       assert(jsonl.includes("FIRST-QUESTION-MARKER") && jsonl.includes("SECOND-QUESTION-MARKER"),
         "R1: one append-only record holds both turns");
+      if (process.platform !== "win32") {
+        assert((statSync(join(piDir, files[0]!)).mode & 0o777) === 0o600,
+          "R1/#722: resuming a record created 0644 repairs it to 0600");
+      }
 
       // A different handle must not inherit that history.
       const other = await store.createSession("chat");

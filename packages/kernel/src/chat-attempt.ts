@@ -35,6 +35,7 @@ import {
   SESSION_LEASE_DIRNAME,
   acquireSessionLease,
   acquireSessionLock,
+  ensurePrivateSessionDir,
   isSessionBusy,
   resolveSessionLockWindows,
   SESSION_BUSY_MARKER,
@@ -175,6 +176,9 @@ export async function runChatAttempt(
   if (!piSessionDir || !sessionId) return runBody(body, store, sessionId, projectRoot);
 
   const windows = resolveSessionLockWindows(options.sessionLock);
+  // The lease path's own recursive mkdir would create the session directory
+  // with the process umask; make it private first.
+  ensurePrivateSessionDir(piSessionDir);
   // One path for every answer about this lease: the acquisition, the wait, and
   // the collision error all name the same directory, so the host can show it.
   const leasePath = sessionLeasePath(piSessionDir, sessionId);

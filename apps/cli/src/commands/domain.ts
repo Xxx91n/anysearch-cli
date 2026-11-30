@@ -16,7 +16,7 @@ import {
   resolveDomainConstraint,
   type DomainConstraint,
 } from "@anysearch-cli/kernel";
-import { listDomainTomls } from "@anysearch-cli/store";
+import { assertDomainName, isInvalidDomainNameError, listDomainTomls } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
@@ -73,12 +73,18 @@ export async function runDomain(args: string[]): Promise<number> {
     return 0;
   }
 
-  // The name goes into a file path, so the accepted shape is a bare name:
-  // trimming keeps the validated name and the persisted one identical, and
-  // banning separators keeps `ans domain ../../x` inside the domains dirs.
-  const newDomain = args[0]!.trim();
-  if (!newDomain || newDomain === "." || newDomain === ".." || /[\\/]/.test(newDomain)) {
-    process.stderr.write("领域名要写成不带路径的单名，例如 docs。\n");
+  // The name goes into a file path, so the accepted shape is a bare name. The
+  // rule lives in the store because env/config/`base` reach the loader too;
+  // this command uses the same function so the accepted shape cannot drift.
+  let newDomain: string;
+  try {
+    newDomain = assertDomainName(args[0]!);
+  } catch (e) {
+    // The shape error prints the store's own message (it quotes the rejected
+    // value and the rule, one wording everywhere); anything else is a real
+    // fault and surfaces as itself.
+    if (!isInvalidDomainNameError(e)) throw e;
+    process.stderr.write(e.message + "\n");
     printAvailable();
     return 2;
   }

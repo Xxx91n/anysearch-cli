@@ -25,6 +25,7 @@
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
+import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
 import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity-contract.mjs";
@@ -224,18 +225,24 @@ function stepStaticAssertions() {
   step1TaskParity();
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. workspace package versions must be pinned
+  // 1a. workspace package versions pinned; published packages share the floor.
+  const published = [];
   for (const rel of PKG_DIRS) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8")
-    );
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
     // due-chore: hard pin — every workspace package must be exactly the
     // release version (the release candidate), not merely "not 0.0.0".
     // Bump this pin in the same commit as the package version bump.
     if (pkg.version !== "0.2.0") {
       fail(`${rel}/package.json not pinned at 0.2.0 (got ${pkg.version}) — release pin`);
     }
+    if (pkg.private === true) continue;
+    published.push(rel);
+    if (pkg.engines?.node !== NODE_FLOOR) {
+      fail(`${rel}/package.json engines.node != ${JSON.stringify(NODE_FLOOR)} (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
+    }
   }
   report("pass", `all ${PKG_DIRS.length} packages pinned at 0.2.0`);
+  report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
 
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")
@@ -815,20 +822,58 @@ function stepStaticAssertions() {
     if (st !== null && st !== "true") fail(' E6: minimumReleaseAgeStrict must be unset or literal true (got ' + st + ') — the loose-write blessing path (e6-matrix A-write/A1)');
     const mt = scalar("minimumReleaseAgeIgnoreMissingTime");
     if (mt !== null && mt !== "false") fail(' E6: minimumReleaseAgeIgnoreMissingTime must be unset or literal false (got ' + mt + ') — lets no-time packages bypass the age gate');
-    const exi = ylines.findIndex((l) => /^minimumReleaseAgeExclude\s*:/.test(l));
-    if (exi >= 0) {
-      const inline = ylines[exi].replace(/^minimumReleaseAgeExclude\s*:/, "").trim();
-      let bad = inline !== "" && inline !== "[]";
-      const ind = (ylines[exi].match(/^\s*/) ?? [""])[0].length;
-      for (let j = exi + 1; j < ylines.length && !bad; j++) {
+    // 列表 key：inline 写法和块列表一起收回来，两个 key 共用一份扫描。
+    const blockList = (key) => {
+      const at = ylines.findIndex((l) => new RegExp("^" + key + "\\s*:").test(l));
+      if (at < 0) return null;
+      const inline = ylines[at].replace(new RegExp("^" + key + "\\s*:"), "").trim();
+      const entries = [];
+      const ind = (ylines[at].match(/^\s*/) ?? [""])[0].length;
+      for (let j = at + 1; j < ylines.length; j++) {
         const l = ylines[j];
         if (!l.trim()) continue;
         if ((l.match(/^\s*/) ?? [""])[0].length <= ind) break;
-        bad = true; // any deeper non-comment line = a list entry
+        entries.push(l.trim().replace(/^-\s*/, ""));
       }
-      if (bad) fail("E6: non-empty minimumReleaseAgeExclude launders gated versions into the lockfile — remove entries or record a visible exception");
+      return { inline, entries };
+    };
+    const ageExclude = blockList("minimumReleaseAgeExclude");
+    if (ageExclude && ((ageExclude.inline !== "" && ageExclude.inline !== "[]") || ageExclude.entries.length > 0)) {
+      fail("E6: non-empty minimumReleaseAgeExclude launders gated versions into the lockfile — remove entries or record a visible exception");
     }
-    report("pass", "E6 gate invariants: trustLockfile default(false), strict on, missing-time strict, zero age-excludes — upstream verify leg enforced");
+    // 这些开关写错了 pnpm 不报错，install 照样过，所以这里把它们锁死成固定值。
+    const bes = scalar("blockExoticSubdeps");
+    if (bes !== "true") fail("E6: blockExoticSubdeps must be literal true (got " + (bes ?? "unset") + ") — exotic subdeps would be accepted");
+    const tp = scalar("trustPolicy");
+    if (tp !== "no-downgrade") fail("E6: trustPolicy must be literal no-downgrade (got " + (tp ?? "unset") + ") — trust downgrades would pass");
+    // 字面值对了不代表 pnpm 认这个键：拼错的键会被静默忽略。让 pnpm 自己念一遍。
+    // 起不来是「没法验证」（退 2），不是「配置错了」（退 1）。
+    for (const [key, want] of [["blockExoticSubdeps", "true"], ["trustPolicy", "no-downgrade"]]) {
+      const r = spawnSync(PNPM, ["config", "get", key], { cwd: ROOT, encoding: "utf8", shell: process.platform === "win32" });
+      if (r.error || r.status === null) {
+        failUnverifiable("E6: pnpm config get " + key + " could not run (" + (r.error ? r.error.message : "no exit status") + ") — the key was not verified");
+      }
+      const got = (r.stdout ?? "").trim();
+      if (r.status !== 0 || got !== want) {
+        fail("E6: pnpm config get " + key + " = " + JSON.stringify(got) + " (want " + want + ") — pnpm does not read this workspace key");
+      }
+    }
+    const tpExclude = blockList("trustPolicyExclude");
+    if (tpExclude) {
+      // Inline list / flow map would bypass the per-entry checks below.
+      if (tpExclude.inline !== "" && tpExclude.inline !== "[]") {
+        fail("E6: trustPolicyExclude must be a block list of name@version entries (got inline " + JSON.stringify(tpExclude.inline) + ")");
+      }
+      for (const raw of tpExclude.entries) {
+        const quoted = /^(['"])(.*)\1$/.exec(raw);
+        const entry = quoted ? quoted[2] : raw;
+        // A bare package name would exempt every version of it.
+        if (!/^(@?[^@\s]+\/[^@\s]+|[^@\s]+)@\S+$/.test(entry)) {
+          fail("E6: trustPolicyExclude entry " + JSON.stringify(entry) + " must be name@version — a bare name exempts the whole package");
+        }
+      }
+    }
+    report("pass", "E6 gate invariants: trustLockfile default(false), strict on, missing-time strict, zero age-excludes, blockExoticSubdeps on, trustPolicy no-downgrade, excludes name@version — upstream verify leg enforced");
 
     // #260: CI may bypass the age gate only through the self-expiring script.
     // A bare `PNPM_CONFIG_MINIMUM_RELEASE_AGE` in a workflow or composite action

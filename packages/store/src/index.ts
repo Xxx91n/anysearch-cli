@@ -29,6 +29,7 @@ export * from "./migration-backup";
 // writes and cross-volume copies both stage beside their target.
 export * from "./stale-work-files";
 export * from "./domain-loader";
+export * from "./domain-name";
 // `ans recommend` engine: BM25 (FTS5) over domain metadata, the #125 CJK substring stage behind it,
 // + peer-optional embedding arm (#110).
 export * from "./domain-recommend";

@@ -16,13 +16,18 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansModelCacheDir } from "./ans-paths.js";
 
-type EmbeddingModule = typeof import("@anysearch-cli/embedding");
+// The optional peer can be an older installed copy that lacks
+// embeddingModelIdentity; the runtime check in embeddingModelId bridges that
+// and warns once, because a bare-id writer and an id@revision writer sharing
+// one DB would keep invalidating each other's rows.
+type EmbeddingModule = typeof import("@anysearch-cli/embedding") & { embeddingModelIdentity?: () => string };
 
 let modPromise: Promise<EmbeddingModule | null> | undefined;
 let forced: EmbeddingModule | null | undefined; // test seam (__setEmbeddingModuleForTest)
 
 /** Where the load-time notices go; `setEmbeddingWarn` replaces it. */
 let warnSink: (message: string) => void = (message) => process.stderr.write(message);
+let warnedBareModelId = false;
 
 /** Replace the sink for load-time notices (a host that owns its logging). */
 export function setEmbeddingWarn(warn: (message: string) => void): void {
@@ -143,12 +148,26 @@ export async function embedText(text: string, role: "query" | "passage"): Promis
 export const EMBEDDING_MODEL_UNAVAILABLE = "unavailable";
 
 /**
- * Model id written to memory_embeddings.model and retrieval_chunk_vectors.model;
- * returns EMBEDDING_MODEL_UNAVAILABLE when the package cannot be loaded.
+ * Identity recorded in memory_embeddings.model / retrieval_chunk_vectors.model:
+ * model id + pinned revision, or EMBEDDING_MODEL_UNAVAILABLE when the package
+ * cannot be loaded. Carrying the revision makes a weights change read as a new
+ * model, so existing vectors stop matching and backfill-vectors re-embeds them.
  */
 export async function embeddingModelId(): Promise<string> {
   const m = await loadEmbedding();
-  return m?.EMBEDDING_MODEL_ID ?? EMBEDDING_MODEL_UNAVAILABLE;
+  if (!m) return EMBEDDING_MODEL_UNAVAILABLE;
+  if (typeof m.embeddingModelIdentity === "function") return m.embeddingModelIdentity();
+  // An older installed embedding package predates embeddingModelIdentity: it
+  // can only write the bare id, which never matches a new copy's id@revision.
+  // Say so once; otherwise two copies keep re-embedding each other's rows.
+  if (!warnedBareModelId) {
+    warnedBareModelId = true;
+    warnSink(
+      "[anysearch] 这个 embedding 副本没有版本身份，向量只记裸模型名；" +
+      "装成同一版本后，ans memory backfill-vectors 会用 id@revision 重算一遍。\n",
+    );
+  }
+  return m.EMBEDDING_MODEL_ID;
 }
 
 export interface ArmTelemetry {
@@ -182,6 +201,7 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 export function __setEmbeddingModuleForTest(m: EmbeddingModule | null | "auto"): void {
   forced = m === "auto" ? undefined : m;
   modPromise = undefined;
+  warnedBareModelId = false; // the one-time notice is part of the module identity
 }
 
 // ponytail: test-only seam — run the cache-dir handoff against a stand-in module.

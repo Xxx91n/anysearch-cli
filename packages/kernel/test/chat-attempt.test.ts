@@ -17,7 +17,7 @@
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { mkdirSync, mkdtempSync, rmSync, existsSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, existsSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, sessionLeasePath } from "../src/chat-attempt";
@@ -68,6 +68,12 @@ async function main() {
         "A1: both writes happen while the lease is held (got " + JSON.stringify(seen) + ")");
       assert(store.getChatSession("s1")?.isCompleted === 1, "A1: a completed attempt leaves is_complete=1");
       assert(!existsSync(sessionLeasePath(piDir, "s1")), "A1: the lease is handed back");
+      if (process.platform !== "win32") {
+        // #722: this path never constructs PiAgentRuntime; the lease's own
+        // recursive mkdir would otherwise decide the session dir's mode.
+        assert((statSync(piDir).mode & 0o777) === 0o700,
+          "A1/#722: the session dir is 0700 even before the runtime creates it");
+      }
       store.close();
     }
 
