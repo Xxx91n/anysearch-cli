@@ -1,3 +1,19 @@
+## Unreleased — #717: 状态码与 retry-after 扫描改静态正则，findTag 只留注释
+
+一句话说清：**错误分类里的 status 扫描原来每次 `new RegExp` 拼一条，模式里 `\s*[:=]?\s*` 两个 `\s*` 能抢同一段空白：没有分隔符时 N 个空格有 N+1 种分法，50k 空格 16 秒、100k 超 20 秒，同步正则卡住事件循环，上游请求 20 秒的超时墙是 `Promise.race`，定时器要等同步代码返回才轮得到，拦不住。现在 `STATUS_CODE_RE` 一条静态常量一次收集所有三位状态码（200k 空格实测 3ms），`RETRY_AFTER_RE` 同样把分隔符改成 `\s*(?:[:=]\s*)?`（匹配语言不变、复杂度线性）；store 的 `findTag` 拼的是固定标签、纯字面量无元字符，不是 ReDoS，按 #706 裁决只加 `Design:` 注释说明为什么保持动态。**
+
+### Changed
+
+- **`classifyProviderError` 改一次静态扫描**（`packages/retriever/src/contract.ts`）：模块级 `STATUS_CODE_RE` 常量一次 `matchAll` 收集全部三位状态码进 `Set`，`statusOf` / `statusFamily` 变成 `Set` 查询和首字符比对；`http()`、判定顺序、所有分类行为不动。`matchAll` 克隆全局正则，模块级常量不留脏 `lastIndex`。只认三位码（`status=4012` 不算状态），注释写死这条，也写死"不要把 `\s*(?:[:=]\s*)?` 拆回 `\s*[:=]?\s*`"。
+- **`retryAfterSeconds` 同一处分隔符修复**：`\s*[:=]?\s*` → `\s*(?:[:=]\s*)?`，匹配的语言完全相同，量词不再抢同一段空白；正则提到模块级 `RETRY_AFTER_RE` 常量。
+- **`findTag` 只加注释不改行为**（`packages/store/src/consolidate.ts`）：`name` 只可能是 `quotes` / `conclusion`，纯字面量无元字符无量词，线性扫描；动态构造只为把 `from` 偏移带进大小写不敏感搜索。不改成共享全局正则——那是拿真实的 `lastIndex` 状态问题换消除 semgrep 误报。
+- **不加长度截断**：`providerErrorText` 把 `status=<n>` 追加在字符串尾部，截头会把状态切掉，分类会从 `permanent-auth` / `transient` 掉成 `unknown`。修好正则后 1MB 也只要几毫秒，截断没有收益。
+
+### Tests
+
+- `packages/retriever/test/provider-error-class.test.ts`：补 6 条 status 形状（`status 403` / `statusCode403` / `STATUS: 403` / `status=4012`→unknown / `status: 404` / `status\t\t429`），另加 2 条长输入护栏（`status`+200k 空格 → `unknown`、`retry after`+200k 空格 → `null`，各限时 1000ms，阈值放宽防 CI 抖动）。原有 48 条表驱动用例一条没动；审查子代理另做了 20 万条随机差分，新旧实现分类零漂移。
+- `packages/store/test/consolidate-summary-shape.test.ts`：`findTag` 只加注释，12 个形状用例原样全绿。
+
 ## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描
 
 一句话说清：**模型回复里塞满没闭合的 `<quotes>` 时，`withoutQuotesBlock` 的懒量词正则会把每个开头都扫到字符串末尾再失败，最坏 O(K·N)；现在改成一次遍历配对标签，结果逐字节不变，5,000 个开头从约 90–100ms 降到 1ms 上下。**
