@@ -208,7 +208,7 @@ async function testLoadByName() {
       writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
       let message = "";
       try {
-        loadDomainByName("child", dir);
+        loadDomainByNameIn("child", [dir]);
       } catch (e: any) {
         message = e.message;
       }
