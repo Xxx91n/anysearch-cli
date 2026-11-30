@@ -25,7 +25,7 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
 }
 
 /** Every search rereads the file; only a CLI `ans chat` process holds its startup parse. */
-const REREAD_NOTE = "the next search rereads this file. In an ans chat session, restart it to pick up the edit.";
+const REREAD_NOTE = "the next search rereads this file. Restart a CLI `ans chat` session to pick up the edit.";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`

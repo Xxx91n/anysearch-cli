@@ -41,8 +41,8 @@ import {
 // Map provider ids to constructors.
 // ponytail: wrap in try/catch — a provider whose constructor throws is skipped, not crashed.
 // Exa is the only arm that can throw, and only on a key it cannot use (a
-// header-invalid value does it). A missing key gets its free-quota arm instead
-//; tavily builds a client without a key and anysearch goes anonymous, so their
+// header-invalid value does it). A missing key gets its free-quota arm instead;
+// tavily builds a client without a key and anysearch goes anonymous, so their
 // missing key surfaces at call time.
 // T7 ruling: the skip is fail-open named degradation, never silent — a failed
 // construction writes a named stderr line and lands in
@@ -50,7 +50,7 @@ import {
 // unexpected construction bugs degrade identically (the arm is absent either
 // way); only the message wording differs (the former hints at the key env).
 //
-// #301: the credential passed in comes from the shared resolver (explicit env
+// The credential passed in comes from the shared resolver (explicit env
 // first, then the user credential file), so a GUI host with no shell env still
 // authenticates. Tavily and anysearch keep their own env fallback as a last
 // resort; exa's factory takes the argument as the whole answer — a
@@ -266,15 +266,15 @@ export interface CompositionResult {
   // arm built. Page-read failures go to stderr only. This is the startup
   // generation; a per-search record rides envelope metadata.
   providerBuildErrors: Record<string, string>;
-  // T2 #177: the per-call budget ledger bound to `store`'s connection. Exposed so
+  // The per-call budget ledger bound to `store`'s connection. Exposed so
   // the PiAgentRuntime wiring passes this same instance — one budget row
   // per session, never a second ledger over the same DB. Optional so hand-built
   // CompositionResult mocks (tests, embedders) stay source-compatible; every
   // createEngine result supplies it.
-  // #188: the domain name this engine was created for, so runtime reloaders
+  // The domain name this engine was created for, so runtime reloaders
   // resolve the same TOML instead of falling back to ANS_DOMAIN/default.
   domainName?: string;
-  // #306: whether that name was declared by the operator. Travels with
+  // Whether that name was declared by the operator. Travels with
   // `domainName` so a long-lived host cannot re-read the env later and pair one
   // call's `declared` with an engine built for another name.
   domainDeclared?: boolean;
@@ -644,7 +644,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // nobody declared one, whatever the caller passed.
   const domainDeclared = Boolean(domain) && opts.domainDeclared !== false;
   if (domain) {
-    // #306: one three-state answer instead of a try/catch that turns every
+    // One three-state answer instead of a try/catch that turns every
     // absence into a full fanout. `declared: false` is the caller saying "this
     // name is my convention default, not something the operator asked for" — a
     // missing default keeps the old fallback, a broken one never does.
@@ -670,7 +670,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
       const tomlPath = domainTomlPath(host.cwd, domain, domainsDirs, host.env);
       const reload = createDomainReloader(tomlPath, domainsDirs, { env: host.env, cwd: host.cwd });
       let liveSchema = schema;
-      // #306: a failed re-read becomes the same three-state failure the build
+      // A failed re-read becomes the same three-state failure the build
       // used, with the reloader's own `fault` kept intact — a declared name that
       // vanished is a fault, while the convention default vanishing is the legal
       // fallback. `domainConstraintFailure` decides `fatal`, so this path cannot
@@ -716,10 +716,10 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // opts.dbPath enables durable store for maintenance commands.
   const dbPath = opts.dbPath ?? ":memory:";
   const store = new SqliteSessionStore(dbPath);
-  // T2 #177: the per-call ledger shares the store's connection. Budget rows are
-  // created/cleared by #187's session-registration point (initBudget /
+  // The per-call ledger shares the store's connection. Budget rows are
+  // created/cleared by the session-registration point (initBudget /
   // clearBudgetCaps on the Active Domain's [budget]); this root never creates
-  // one, so a session without [budget] keeps #187's "no row = unmetered pass".
+  // one, so a session without [budget] keeps the "no row = unmetered pass".
   // The engine acts on the ledger only when a search carries a session id
   // (Query.sessionId, threaded by PiAgentRuntime); stateless `search` calls keep
   // both gates closed.
@@ -727,7 +727,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
     try {
       return store.createBudgetLedger();
     } catch (e) {
-      // T2 #177: a legacy DB whose #187 `configured` migration failed must not
+      // A legacy DB whose `configured` migration failed must not
       // take the whole startup path down (ans search / MCP boot). Degrade to
       // "budget disabled" with a named stderr line; the anchors path still works.
       process.stderr.write("[anysearch] budget ledger unavailable: " + String(e instanceof Error ? e.message : e) + "\n");
@@ -786,12 +786,12 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
     // domain-name rides with the resolver for audit attributes.
     ...(urlPolicy ? { urlPolicy, domainName: domain } : {}),
     ...(repoVertical ? { repoVertical } : {}),
-    // per-call budget reserve→settle (T2 #177) — port present when the store
+    // per-call budget reserve→settle — port present when the store
     // could build its ledger; session id is per search, so the gate opens only
     // on the chat/ans_chat paths.
     ...(ledger ? { ledger } : {}),
     // Design: the store owns anchor disk I/O; the engine only sees the port —
-    // kernel purity (T7 decision #93). Writes fire only when the engine also
+    // kernel purity. Writes fire only when the engine also
     // has a sessionId (per-search Query.sessionId, or construction-time opts).
     anchors: {
       saveAnchor: (sessionId, anchorType, payload) => store.saveAnchor(sessionId, anchorType, payload),

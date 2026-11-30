@@ -20,7 +20,7 @@ export interface HookProject {
   reason?: string;
 }
 
-export function resolveHookProject(cwd: string, env: NodeJS.ProcessEnv): HookProject {
+export function resolveHookProject(cwd: string, env?: NodeJS.ProcessEnv): HookProject {
   try {
     if (!env) return { root: null, source: "unknown", reason: "project identity requires an environment" };
     let root = realpathSync(cwd);

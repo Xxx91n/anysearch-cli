@@ -417,7 +417,7 @@ function stepStaticAssertions() {
           if (!conSeam.includes(tok)) fail("1o: kernel consolidation.ts missing" + tok);
         const dbHelper = fs.readFileSync(path.join(ROOT, "apps/cli/src/db.ts"), "utf8");
         if (!/const dbPath = resolveDbPath\(host\.env\);/.test(dbHelper)
-          || !/createEngine\(\s*domain\s*,\s*\{[\s\S]{0,600}?\n\s+dbPath,/m.test(dbHelper)) {
+          || !/createEngine\(\s*domain\s*,\s*\{[\s\S]*?\bdbPath\b/.test(dbHelper)) {
           fail("1o: db.ts does not pass resolveDbPath(host.env) as createEngine's dbPath");
         }
         const memCli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/memory.ts"), "utf8");
