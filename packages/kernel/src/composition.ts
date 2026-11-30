@@ -42,7 +42,7 @@ import {
 // ponytail: wrap in try/catch — a provider whose constructor throws is skipped, not crashed.
 // Exa is the only arm that can throw, and only on a key it cannot use (a
 // header-invalid value does it). A missing key gets its free-quota arm instead
-// (#500); tavily builds a client without a key and anysearch goes anonymous, so their
+//; tavily builds a client without a key and anysearch goes anonymous, so their
 // missing key surfaces at call time.
 // T7 ruling: the skip is fail-open named degradation, never silent — a failed
 // construction writes a named stderr line and lands in
@@ -53,7 +53,7 @@ import {
 // #301: the credential passed in comes from the shared resolver (explicit env
 // first, then the user credential file), so a GUI host with no shell env still
 // authenticates. Tavily and anysearch keep their own env fallback as a last
-// resort; exa's factory takes the argument as the whole answer (#500) — a
+// resort; exa's factory takes the argument as the whole answer — a
 // missing one is the free-quota arm, never a second env read.
 type CredentialSource = ResolvedSearchCredentials | undefined;
 
@@ -267,7 +267,7 @@ export interface CompositionResult {
   // generation; a per-search record rides envelope metadata.
   providerBuildErrors: Record<string, string>;
   // T2 #177: the per-call budget ledger bound to `store`'s connection. Exposed so
-  // the PiAgentRuntime wiring (#178) passes this same instance — one budget row
+  // the PiAgentRuntime wiring passes this same instance — one budget row
   // per session, never a second ledger over the same DB. Optional so hand-built
   // CompositionResult mocks (tests, embedders) stay source-compatible; every
   // createEngine result supplies it.
@@ -295,7 +295,7 @@ export interface CompositionResult {
 }
 
 // persistent DB path for maintenance commands (consolidate / forget / backfill).
-// ANS_DB_PATH overrides; default ~/.ans/anysearch.db (#323).
+// ANS_DB_PATH overrides; default ~/.ans/anysearch.db.
 // Kernel does not read env elsewhere, but path resolution is composition-root I/O (pits: keep it here).
 export function resolveDbPath(env: NodeJS.ProcessEnv = process.env): string {
   return ansDurableDbPath(env);

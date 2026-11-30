@@ -9,6 +9,7 @@ export type ProjectContext =
 /** Resolve a local entry's workspace. This does not authorize client-supplied paths. */
 export function resolveProjectContext(cwd: string, env: NodeJS.ProcessEnv): ProjectContext {
   try {
+    if (!env) return { root: null, source: "unknown", reason: "project identity requires an environment" };
     let root = realpathSync(cwd);
     if (!statSync(root).isDirectory()) throw new Error("not a directory");
     for (;;) {
