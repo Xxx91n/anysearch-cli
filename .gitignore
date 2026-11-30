@@ -58,9 +58,6 @@ apps/cli/.build-stamp.json
 # Never versioned (governance court 2026-10-13); past rounds remain in git history.
 .scratch/
 
-# review-bot raw dumps — snapshots of PR API responses, never repo content.
-.rf/
-
 # local session temp — reference dumps, probe output and handoff files.
 # Never versioned; the repo's agent policy keeps these outside the index.
 .temp/
