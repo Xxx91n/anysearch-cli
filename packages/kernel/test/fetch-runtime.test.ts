@@ -5,7 +5,7 @@
 // regex/HITL scan for a tool named fetch). The admission decisions are pinned
 // separately in fetch-tool.test.ts.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
@@ -290,6 +290,7 @@ async function main() {
 
   // ---- hook: a host tool named fetch keeps the generic URL scan -------------
   {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-715-hitl-"));
     let executed = 0;
     const customFetch: AgentTool = {
       name: "fetch",
@@ -330,11 +331,20 @@ async function main() {
       model,
       streamFn: provider.fn,
       tools: [customFetch],
+      cwd: hitlDir,
     });
-    const events = await drain(runtime.run("read this page"));
-    assert(executed === 0, "a host tool named fetch is still URL-scanned without the built-in tool");
-    assert(/URL rejected by trust boundary|Blocked retrieved-derived URL/.test(JSON.stringify(events)),
-      "the generic trust boundary blocks the non-allowlisted URL");
+    try {
+      const events = await drain(runtime.run("read this page"));
+      assert(executed === 0, "a host tool named fetch is still URL-scanned without the built-in tool");
+      assert(/URL rejected by trust boundary|Blocked retrieved-derived URL/.test(JSON.stringify(events)),
+        "the generic trust boundary blocks the non-allowlisted URL");
+      const queue = join(hitlDir, ".ans", "hitl.pending");
+      assert(existsSync(queue), "the blocked URL is queued under the runtime cwd");
+      assert(readFileSync(queue, "utf8").includes("https://evil.example/secret"),
+        "the queued record names the blocked URL");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
   }
 
   console.log("fetch-runtime.test.ts: " + passed + " passed, " + failed + " failed");
