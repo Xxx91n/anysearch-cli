@@ -5,16 +5,16 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { dirname } from "node:path";
 import { configEnvPath } from "@anysearch-cli/store/local-service";
 
-export function configPath(): string {
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
   // One definition of where the CLI's persisted config lives; the plugin server
   // and the hook bundles read the same file through this helper's store home.
-  return configEnvPath();
+  return configEnvPath(env);
 }
 
 // Read persisted config (KEY=value format).
-export function readConfig(): Record<string, string> {
+export function readConfig(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
   try {
-    const content = readFileSync(configPath(), "utf8");
+    const content = readFileSync(configPath(env), "utf8");
     const result: Record<string, string> = {};
     for (const line of content.split("\n")) {
       const match = line.match(/^([A-Z_]+)=(.*)$/);
@@ -33,15 +33,15 @@ export function readConfig(): Record<string, string> {
 // a killed process) leaves an EMPTY config — and the previous domain selection
 // with it. "A failed write keeps the old selection" only holds if the old file
 // is never opened for truncation.
-export function writeConfig(key: string, value: string): void {
+export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv = process.env): void {
   // The target's own directory, not a second guess at the home dir: configPath()
   // already resolved it — ~/.ans/config.env wins when it exists, and the legacy
   // ~/.anysearch/config.env is used only when it does not. Recomputing the home
   // here would go through homedir()'s passwd entry and could land somewhere else.
-  const target = configPath();
+  const target = configPath(env);
   const dir = dirname(target);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const existing = readConfig();
+  const existing = readConfig(env);
   existing[key] = value;
   const content =
     Object.entries(existing)
@@ -66,8 +66,10 @@ export function writeConfig(key: string, value: string): void {
 // Rehydrate persisted keys into env where the key is not already defined.
 // Never overwrites explicit env — including an explicitly empty value
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
-export function rehydrateConfigEnv(env: NodeJS.ProcessEnv = process.env): void {
-  const persisted = readConfig();
+export function rehydrateConfigEnv(): void {
+  // Writes into the live process env; a frozen HostEnv would throw on write.
+  const env = process.env;
+  const persisted = readConfig(env);
   for (const [k, v] of Object.entries(persisted)) {
     if (env[k] === undefined) env[k] = v;
   }

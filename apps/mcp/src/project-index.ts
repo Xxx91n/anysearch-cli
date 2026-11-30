@@ -47,7 +47,11 @@ export interface ProjectIndexRecall {
  * workspace; the HTTP transport has no per-request workspace and reports the
  * index unavailable.
  */
-export function resolveRecallProjects(explicit: readonly string[] = []): { projects: string[]; notes: string[] } {
+export function resolveRecallProjects(
+  explicit: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): { projects: string[]; notes: string[] } {
   const requested = [...new Set(
     explicit
       .map((value) => (typeof value === "string" ? value.trim() : ""))
@@ -62,7 +66,7 @@ export function resolveRecallProjects(explicit: readonly string[] = []): { proje
       if (!isAbsolute(candidate)) {
         return { projects: [], notes: ["project index unavailable: project path must be absolute: " + candidate] };
       }
-      const resolved = resolveProjectContext(candidate);
+      const resolved = resolveProjectContext(candidate, env);
       if ("reason" in resolved) {
         return { projects: [], notes: ["project index unavailable: " + candidate + ": " + resolved.reason] };
       }
@@ -77,7 +81,7 @@ export function resolveRecallProjects(explicit: readonly string[] = []): { proje
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths"],
     };
   }
-  const current = resolveProjectContext();
+  const current = resolveProjectContext(cwd, env);
   if ("reason" in current) {
     return { projects: [], notes: ["project index unavailable: " + current.reason] };
   }
@@ -87,11 +91,13 @@ export function resolveRecallProjects(explicit: readonly string[] = []): { proje
 export async function recallProjectIndex(
   query: string,
   limit: number,
-  explicitProjects: readonly string[] = [],
+  explicitProjects: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): Promise<ProjectIndexRecall> {
-  const { projects, notes } = resolveRecallProjects(explicitProjects);
+  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd);
   if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };
-  const token = readServerToken();
+  const token = readServerToken(env);
   if (!token) {
     return { hits: [], projects, note: "project index unavailable: the plugin server has not run for this installation" };
   }
@@ -102,7 +108,7 @@ export async function recallProjectIndex(
     const body: Record<string, unknown> = explicitScope
       ? { query, projects, limit }
       : { query, projectPath: projects[0], limit };
-    const response = await fetch(readPublishedServerUrl() + "/recall", {
+    const response = await fetch(readPublishedServerUrl(env) + "/recall", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: JSON.stringify(body),

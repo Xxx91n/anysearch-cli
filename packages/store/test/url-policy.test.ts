@@ -20,6 +20,7 @@ import {
   createDomainReloader,
   domainTomlPath,
   walkDomainChain,
+  domainSourceVersions,
 } from "../src/url-policy";
 
 let passed = 0;
@@ -107,7 +108,7 @@ assert("atomicWriteFile materializes content, no .tmp left",
   readFileSync(atomicPath, "utf8") === "{\"allow\":[]}" && !existsSync(atomicPath + ".tmp"));
 
 // --- mtime reloader (D5) ---
-const rel = createDomainReloader(tomlPath);
+const rel = createDomainReloader(tomlPath, undefined, { env: process.env, cwd: process.cwd() });
 assert("reloader: unchanged mtime -> unchanged", rel().kind === "unchanged");
 writeFileSync(tomlPath, readFileSync(tomlPath, "utf8").replace("ok.example.com", "ok2.example.com"), "utf8");
 const future = Date.now() / 1000 + 2;
@@ -118,7 +119,7 @@ assert("reloader: changed mtime -> reloaded schema",
 // #188: forceFirst returns the current file on the first probe even when the
 // mtime matches the construction snapshot (per-request runtime built after an
 // edit), then falls back to the normal unchanged contract.
-const forcedRel = createDomainReloader(tomlPath, undefined, { forceFirst: true });
+const forcedRel = createDomainReloader(tomlPath, undefined, { forceFirst: true, env: process.env, cwd: process.cwd() });
 const forced = forcedRel();
 assert("reloader: forceFirst returns the current schema on the first probe",
   forced.kind === "reloaded" && (forced.schema.sources.urlAllowlist ?? []).join(",") === "ok2.example.com");
@@ -166,11 +167,66 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   writeFileSync(join(rootDir, "default.toml"), 'name = "root"\n', "utf8");
   writeFileSync(join(copyDir, "default.toml"), 'name = "copy"\n', "utf8");
   assert("domainTomlPath: caller dirs (repo root) beat the cwd build copy",
-    domainTomlPath(cwdDir, "default", [rootDir, copyDir]) === join(rootDir, "default.toml"));
+    domainTomlPath(cwdDir, "default", [rootDir, copyDir], process.env) === join(rootDir, "default.toml"));
   assert("domainTomlPath: no dirs falls back to the cwd convention",
-    domainTomlPath(cwdDir, "default") === join(copyDir, "default.toml"));
+    domainTomlPath(cwdDir, "default", [], process.env) === join(copyDir, "default.toml"));
   if (savedEnv === undefined) delete process.env.ANS_DOMAINS_DIR;
   else process.env.ANS_DOMAINS_DIR = savedEnv;
+}
+
+// --- explicit env/cwd beat the live process environment ---
+// The chain walker and the cache envelope must use the same env/cwd snapshot;
+// a live process env pointing elsewhere is the regression this pins.
+{
+  const chainRoot = join(tmpDir, "chain");
+  const explicitDir = join(chainRoot, "explicit");
+  const decoyDir = join(chainRoot, "decoy");
+  mkdirSync(explicitDir, { recursive: true });
+  mkdirSync(decoyDir, { recursive: true });
+  const chainToml = join(chainRoot, "main.toml");
+  writeFileSync(chainToml, 'base = "parent"\nname = "main"\n', "utf8");
+  writeFileSync(join(explicitDir, "parent.toml"), 'name = "explicit-parent"\n', "utf8");
+  writeFileSync(join(decoyDir, "parent.toml"), 'name = "decoy-parent"\n', "utf8");
+  const explicitEnv = { ANS_DOMAINS_DIR: explicitDir } as NodeJS.ProcessEnv;
+  const previousDomainsDir = process.env.ANS_DOMAINS_DIR;
+  process.env.ANS_DOMAINS_DIR = decoyDir;
+  try {
+    const walk = walkDomainChain(chainToml, [], explicitEnv, chainRoot);
+    assert("chain walker: empty dirs falls back to the explicit env chain, not process.env",
+      walk.probed.includes(join(explicitDir, "parent.toml")) &&
+      !walk.probed.includes(join(decoyDir, "parent.toml")));
+    const versions = domainSourceVersions(chainToml, [], { env: explicitEnv, cwd: chainRoot });
+    assert("domainSourceVersions: same explicit env chain",
+      versions.some((entry) => entry.path === join(explicitDir, "parent.toml")) &&
+      !versions.some((entry) => entry.path === join(decoyDir, "parent.toml")));
+
+    // The inline bug: `[]` used to mean "no search dirs" for the reloader
+    // while the walker meant "the default chain", so the reloader failed to
+    // resolve a base its own cache envelope claimed to watch.
+    const full = (name: string, base?: string) => [
+      'name = "' + name + '"',
+      ...(base ? ['base = "' + base + '"'] : []),
+      "[skills]",
+      'active = ["search"]',
+      "[sources]",
+      'enabled = []',
+      "[rag]",
+      'adapter = "none"',
+      "[hooks]",
+      'toolWhitelist = ["search"]',
+      "",
+    ].join("\n");
+    const reloadMain = join(chainRoot, "reload-main.toml");
+    writeFileSync(reloadMain, full("reload-main", "parent"), "utf8");
+    writeFileSync(join(explicitDir, "parent.toml"), full("explicit-parent"), "utf8");
+    const reload = createDomainReloader(reloadMain, [], { env: explicitEnv, cwd: chainRoot, forceFirst: true });
+    const reloaded = reload();
+    assert("empty dirs reloader resolves the same explicit env chain as the walker",
+      reloaded.kind === "reloaded");
+  } finally {
+    if (previousDomainsDir === undefined) delete process.env.ANS_DOMAINS_DIR;
+    else process.env.ANS_DOMAINS_DIR = previousDomainsDir;
+  }
 }
 
 // --- #722: a bad ANS_DOMAIN never reaches a path join ---
@@ -180,7 +236,7 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   const savedDomain = process.env.ANS_DOMAIN;
   process.env.ANS_DOMAIN = "a/../../x";
   let thrown = "";
-  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
+  try { domainTomlPath(tmpDir, undefined, [], process.env); } catch (e) { thrown = (e as Error).name; }
   if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
   else process.env.ANS_DOMAIN = savedDomain;
   assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",
@@ -191,7 +247,7 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
   let walk: { chain: string[] } | undefined;
-  try { walk = walkDomainChain(join(dir, "child.toml"), [dir]); } catch { walk = undefined; }
+  try { walk = walkDomainChain(join(dir, "child.toml"), [dir], process.env, dir); } catch { walk = undefined; }
   assert("a base with a path separator does not throw out of the chain walk",
     walk !== undefined && walk.chain.length === 1 && walk.chain[0] === join(dir, "child.toml"));
 }

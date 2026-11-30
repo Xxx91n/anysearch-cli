@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEngine, reportedDeadlineMs } from "../src/composition";
+import { withHost } from "./helpers/host";
 import { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS } from "../src/engine";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 
@@ -39,7 +40,7 @@ try {
 
   // 配了一把用不了的 key -> exa arm fails construction, named on stderr + record.
   process.env.EXA_API_KEY = UNUSABLE_EXA_KEY;
-  const r = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const r = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.ok(r.providerBuildErrors.exa, "exa construction failure recorded");
   assert.equal(r.providerBuildErrors.exa, "permanent: missing/invalid credential — set the provider's API key env",
     "credential-shaped fault records the safe category message");
@@ -63,7 +64,7 @@ try {
       'adapter = "none"',
       "",
     ].join("\n"), "utf8");
-    const d = createEngine("exaonly", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const d = createEngine("exaonly", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     assert.ok(d.providerBuildErrors.exa, "domain-scoped exa failure recorded");
     assert.match(captured, /\[anysearch\] provider exa construction failed:/, "domain path stderr line");
     closeResult(d);
@@ -78,7 +79,7 @@ try {
       'adapter = "none"',
       "",
     ].join("\n"), "utf8");
-    const proto = createEngine("proto", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const proto = createEngine("proto", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     assert.equal((proto.retriever as unknown as { providers?: unknown[] }).providers?.length ?? 0, 0,
       "a prototype key does not become a provider");
     assert.deepEqual(proto.providerBuildErrors, {}, "a prototype key is not a build failure");
@@ -94,7 +95,7 @@ try {
       'adapter = "none"',
       "",
     ].join("\n"), "utf8");
-    const h = createEngine("healthy", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const h = createEngine("healthy", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     assert.deepEqual(h.providerBuildErrors, {}, "healthy path has an empty build-error record");
     assert.equal(captured, "", "no construction stderr on the healthy path");
     closeResult(h);
@@ -106,7 +107,7 @@ try {
   // presence, not reachability).
   process.env.EXA_API_KEY = "test-dummy-key";
   captured = "";
-  const ok = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const ok = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.deepEqual(ok.providerBuildErrors, {}, "dummy key clears the exa build error");
   closeResult(ok);
 
@@ -116,7 +117,7 @@ try {
   // worded as the credential category (permanent config fault per ruling 2).
   process.env.EXA_API_KEY = UNUSABLE_EXA_KEY;
   captured = "";
-  const leak = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const leak = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.ok(leak.providerBuildErrors.exa, "malformed-key fault recorded");
   assert.equal(leak.providerBuildErrors.exa, "permanent: missing/invalid credential — set the provider's API key env",
     "invalid-header-value fault worded as credential category");
@@ -129,7 +130,7 @@ try {
   // #500 验收：没配 key 不再是一次构造失败——exa 臂换成免费额度，建得起来，记录里不点名。
   delete process.env.EXA_API_KEY;
   captured = "";
-  const withoutKey = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const withoutKey = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.deepEqual(withoutKey.providerBuildErrors, {}, "a missing key builds the free-quota arm, nothing to report");
   assert.equal(captured, "", "the path without a key writes no construction failure");
   closeResult(withoutKey);
@@ -141,47 +142,47 @@ try {
   assert.equal(PROGRAM_REQUEST_TIMEOUT_MS, 8000, "程序入口共享时限常量是 8000ms");
 
   process.env.ANS_EVAL_REQUEST_TIMEOUT_MS = "15000";
-  const defaultClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const defaultClock = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.equal(defaultClock.requestTimeoutMs, 4000,
     "不设就是 4000：环境变量设了也不算，kernel 不读它");
   closeResult(defaultClock);
 
-  const programClock = createEngine(undefined, {
+  const programClock = createEngine(undefined, withHost({
     dbPath: ":memory:",
     searchCredentials: envCredentials,
     requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
-  });
+  }));
   assert.equal(programClock.requestTimeoutMs, 8000, "传 PROGRAM_REQUEST_TIMEOUT_MS 生效且不被截断");
   assert.equal(programClock.retriever.requestTimeoutMs, 8000, "8000 确实进到了引擎本身");
   closeResult(programClock);
 
-  const raisedClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 15000 });
+  const raisedClock = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 15000 }));
   assert.equal(raisedClock.requestTimeoutMs, 15000, "传 15000 生效");
   closeResult(raisedClock);
 
   for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0, -5, 0.5, 1.9]) {
-    const r = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: bad });
+    const r = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: bad }));
     assert.equal(r.requestTimeoutMs, 4000, "非法或 ≤0 回落 4000（传的是 " + String(bad) + "）");
     closeResult(r);
   }
 
-  const cappedClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 60000 });
+  const cappedClock = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 60000 }));
   assert.equal(cappedClock.requestTimeoutMs, 15000, "评测默认上限 15000");
   closeResult(cappedClock);
 
-  const userClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 60000, requestTimeoutCapMs: 60000 });
+  const userClock = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 60000, requestTimeoutCapMs: 60000 }));
   assert.equal(userClock.requestTimeoutMs, 60000, "--deadline 的 60s 上限不被评测的 15s 截断");
   closeResult(userClock);
 
-  const tightCap = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 20000, requestTimeoutCapMs: 1500.5 });
+  const tightCap = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 20000, requestTimeoutCapMs: 1500.5 }));
   assert.equal(tightCap.requestTimeoutMs, 1500, "小数 cap 向下取整，不能反手放大成 15000");
   closeResult(tightCap);
 
-  const tinyCap = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 20000, requestTimeoutCapMs: 0.5 });
+  const tinyCap = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 20000, requestTimeoutCapMs: 0.5 }));
   assert.equal(tinyCap.requestTimeoutMs, 15000, "小于 1ms 的 cap 回落评测上限，不能变成 1ms 掐掉所有源");
   closeResult(tinyCap);
 
-  const hugeClock = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 3_000_000_000, requestTimeoutCapMs: 3_000_000_000 });
+  const hugeClock = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials, requestTimeoutMs: 3_000_000_000, requestTimeoutCapMs: 3_000_000_000 }));
   assert.equal(hugeClock.requestTimeoutMs, 2_147_483_647, "超过引擎上限的值和 cap 都夹到 2^31-1，不把 RangeError 甩给调用方");
   closeResult(hugeClock);
 
@@ -217,7 +218,7 @@ try {
   // unusable key comes back for these two arms.
   process.env.EXA_API_KEY = UNUSABLE_EXA_KEY;
   process.stderr.write = (() => { throw new Error("EPIPE: broken pipe"); }) as typeof process.stderr.write;
-  const syncBroken = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const syncBroken = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.ok(syncBroken.providerBuildErrors.exa, "record populated despite a throwing stderr");
   closeResult(syncBroken);
 
@@ -231,7 +232,7 @@ try {
       return true;
     };
   }) as unknown) as typeof process.stderr.write;
-  const asyncBroken = createEngine(undefined, { dbPath: ":memory:", searchCredentials: envCredentials });
+  const asyncBroken = createEngine(undefined, withHost({ dbPath: ":memory:", searchCredentials: envCredentials }));
   assert.ok(asyncBroken.retriever, "fail-open engine returned despite a broken stderr");
   assert.ok(asyncBroken.providerBuildErrors.exa, "record populated despite a broken stderr");
   closeResult(asyncBroken);

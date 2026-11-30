@@ -5,7 +5,7 @@
 // regex/HITL scan for a tool named fetch). The admission decisions are pinned
 // separately in fetch-tool.test.ts.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
@@ -136,6 +136,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever,
         domain,
         model,
@@ -177,6 +179,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever,
         domain,
         model,
@@ -215,6 +219,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "ok" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id, fetchProviders: [fetchProvider],
       });
       await drain(runtime.run("读 https://example.com/page"));
@@ -222,6 +228,8 @@ async function main() {
         "a pasted URL becomes a user ticket when fetch registers");
 
       const noFetch = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
       });
       await drain(noFetch.run("读 https://example.com/other"));
@@ -272,6 +280,8 @@ async function main() {
         return assistantMessage([{ type: "text", text: "ok" }], "stop");
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
         fetchProviders: [fetchProvider],
         interactive: false,
@@ -290,6 +300,7 @@ async function main() {
 
   // ---- hook: a host tool named fetch keeps the generic URL scan -------------
   {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-715-hitl-"));
     let executed = 0;
     const customFetch: AgentTool = {
       name: "fetch",
@@ -325,16 +336,26 @@ async function main() {
       return assistantMessage([{ type: "text", text: "answered" }], "stop");
     });
     const runtime = new PiAgentRuntime({
+      env: process.env,
       retriever: { async search() { return searchEnvelope; } },
       domain,
       model,
       streamFn: provider.fn,
       tools: [customFetch],
+      cwd: hitlDir,
     });
-    const events = await drain(runtime.run("read this page"));
-    assert(executed === 0, "a host tool named fetch is still URL-scanned without the built-in tool");
-    assert(/URL rejected by trust boundary|Blocked retrieved-derived URL/.test(JSON.stringify(events)),
-      "the generic trust boundary blocks the non-allowlisted URL");
+    try {
+      const events = await drain(runtime.run("read this page"));
+      assert(executed === 0, "a host tool named fetch is still URL-scanned without the built-in tool");
+      assert(/URL rejected by trust boundary|Blocked retrieved-derived URL/.test(JSON.stringify(events)),
+        "the generic trust boundary blocks the non-allowlisted URL");
+      const queue = join(hitlDir, ".ans", "hitl.pending");
+      assert(existsSync(queue), "the blocked URL is queued under the runtime cwd");
+      assert(readFileSync(queue, "utf8").includes("https://evil.example/secret"),
+        "the queued record names the blocked URL");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
   }
 
   console.log("fetch-runtime.test.ts: " + passed + " passed, " + failed + " failed");

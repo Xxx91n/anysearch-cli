@@ -39,7 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { ansDurableDbPath, ansProjectPolicyPath, buildId, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
+import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
 // parseAndValidateHeaders lives in the hook bundle module so the wire format
 // stays single-source across hook outbound and server inbound.
 import { parseAndValidateHeaders } from "../hooks/propagation.js";
@@ -119,19 +119,21 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // The persisted selection counts: `ans domain research` must reach this
   // long-lived process too, or the URL gate keeps enforcing the domain the user
   // left while the cache check compares "default" to "default" and passes.
-  const domainName = resolveActiveDomain().name;
-  const tomlPath = domainTomlPath(projectRoot, domainName);
+  const sourceOpts = { env: process.env, cwd: projectRoot };
+  const domainName = resolveActiveDomain(sourceOpts.env).name;
+  const dirs = defaultDomainsDirs(sourceOpts.env, sourceOpts.cwd);
+  const tomlPath = domainTomlPath(sourceOpts.cwd, domainName, dirs, sourceOpts.env);
   const cachePath = ansProjectPolicyPath(projectRoot);
   if (existsSync(tomlPath)) {
     try {
-      return { policy: loadPolicyFromToml(tomlPath), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath), tomlExists: true };
+      return { policy: loadPolicyFromToml(tomlPath, sourceOpts.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: true };
     } catch (e) {
       const cached = readPolicyCacheEnvelope(cachePath);
       if (cached) {
         const applies = policyCacheApplies(cached, { projectRoot, domainName });
         if (applies.ok) {
           process.stderr.write("[anysearch] WARN: domain TOML parse failed; using cached policy materialized_at=" + cached.materialized_at + ": " + (e instanceof Error ? e.message : String(e)) + "\n");
-          return { policy: resolveUrlPolicy({ tomlHosts: cached.allow, denyHosts: cached.deny }), tomlPath, cachePath, domainName, sources: cached.sources, tomlExists: true };
+          return { policy: resolveUrlPolicy({ tomlHosts: cached.allow, denyHosts: cached.deny, env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: cached.sources, tomlExists: true };
         }
         process.stderr.write("[anysearch] cached policy rejected (" + applies.reason + "); refusing to answer for " + projectRoot + "\n");
       }
@@ -141,7 +143,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // No TOML at all: nobody declared a URL policy for this project, which is a
   // legal state — an empty allowlist makes the hook ask about every URL rather
   // than inventing rules from a cache for a file that is gone.
-  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath), tomlExists: false };
+  return { policy: resolveUrlPolicy({ tomlHosts: [], env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project
 // whose rules changed.
@@ -219,7 +221,8 @@ function resolveProject(raw: unknown): ProjectResolution {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return { ok: false, error: "project identity required" };
   if (!isAbsolute(value)) return { ok: false, error: "project path must be absolute: " + value };
-  const context = resolveProjectContext(value);
+  // No HostEnv snapshot in this process; project walks read the live env.
+  const context = resolveProjectContext(value, process.env);
   if ("reason" in context) return { ok: false, error: "project identity unavailable: " + context.reason };
   return { ok: true, root: context.root };
 }

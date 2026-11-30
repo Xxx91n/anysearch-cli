@@ -1,12 +1,12 @@
 // ans search: run a retrieval query through the retrieval engine.
 // decision 3A: uses createEngine factory, not inline wiring.
 
-import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
+import type { Mode, EnvelopeCredentialSources, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, type CredentialSources, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { createPersistentEngine, domainSearchDirs } from "../db";
+import { createPersistentEngine } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
 import {
@@ -32,7 +32,7 @@ function printFailedArms(
     providerErrorClasses?: Record<string, ProviderErrorClass>;
     providerErrorRetryAfterSeconds?: Record<string, number>;
   },
-  credentialSources?: CredentialSources,
+  credentialSources?: EnvelopeCredentialSources,
 ): void {
   const hints = providerErrorHints(
     failed,
@@ -164,19 +164,21 @@ export async function runSearch(args: string[]): Promise<number> {
     return 2;
   }
 
+  const host = captureHostEnv();
+
   // decision 3A: createEngine factory with domain filtering.
   // #306: an unset ANS_DOMAIN is "nobody declared a domain" — the legal
   // no-filtering default. A set one is a declaration, and createEngine stops
   // the command when it cannot be honoured instead of fanning out to every
   // provider with the operator's allowlist silently gone.
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(host.env);
   // draft: ANS_PROVIDERS env-gated provider subset filter —
   // eval channel for arm-isolated measurement (the paired delta runner runs
   // ANS_PROVIDERS=anysearch to measure that arm alone). Absent = full fanout, unchanged.
-  const providersSel = process.env.ANS_PROVIDERS?.split(",").map((s) => s.trim()).filter(Boolean);
+  const providersSel = host.env.ANS_PROVIDERS?.split(",").map((s) => s.trim()).filter(Boolean);
   // 评测专用：只有这条命令读它，chat 和 MCP 都不读 —— 评测要一口更长的钟，
   // 用户口径的 4 秒不能跟着变。显式 --deadline 是用户自己的选择，优先。
-  const evalTimeoutRaw = process.env.ANS_EVAL_REQUEST_TIMEOUT_MS;
+  const evalTimeoutRaw = host.env.ANS_EVAL_REQUEST_TIMEOUT_MS;
   let timeoutOpts: { requestTimeoutMs: number; requestTimeoutCapMs?: number } | undefined;
   if (requestTimeoutMs !== undefined) {
     // The flag carries its own 60s ceiling; the eval default is 15s.
@@ -184,7 +186,7 @@ export async function runSearch(args: string[]): Promise<number> {
   } else if (evalTimeoutRaw !== undefined) {
     timeoutOpts = { requestTimeoutMs: Number(evalTimeoutRaw) };
   }
-  const engine = createPersistentEngine(active.declaredName, timeoutOpts);
+  const engine = createPersistentEngine(active.declaredName, { ...timeoutOpts, host });
   if (requestTimeoutMs !== undefined && evalTimeoutRaw !== undefined) {
     process.stderr.write(
       "[ans search] --deadline " + requestTimeoutMs + " ms 优先，这次忽略 ANS_EVAL_REQUEST_TIMEOUT_MS=" +
@@ -201,7 +203,7 @@ export async function runSearch(args: string[]): Promise<number> {
         " 没有原样生效，这次按 " + armedDeadlineMs + " ms 跑\n",
     );
   }
-  const { retriever, observation, providerBuildErrors, store, config, credentialSources } = engine;
+  const { retriever, observation, store, config } = engine;
   // #304: this execution is its own task. The Active Domain's [budget] caps
   // this run, not a session (a bare search has none). A declared budget that
   // cannot be established stops before any provider request; an undeclared one
@@ -225,7 +227,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // the default domain's [budget] still has to be attached.
   const defaultDomain = config
     ? null
-    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs() });
+    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: engine.domainsDirs });
   if (defaultDomain?.state === "failed" && defaultDomain.fatal) {
     throw new DomainConstraintError(defaultDomain);
   }
@@ -250,7 +252,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // chain lines below ("Providers queried" / "Providers failed") — undefined
   // when every enabled arm built, so the healthy path adds zero noise. The
   // category wording is the kernel's safe message verbatim (CWE-532).
-  const providerAbsentLine = formatProviderAbsentLine(providerBuildErrors);
+  const startupProviderAbsentLine = formatProviderAbsentLine(engine.providerBuildErrors);
 
   try {
     const envelope = await observation.recordOperation(
@@ -276,6 +278,10 @@ export async function runSearch(args: string[]): Promise<number> {
     const cancelledProviders = arms.cancelled;
     // A cut arm means the pool is shorter than the fanout that was asked.
     const partial = isPartialPool(cancelledProviders);
+    // One helper shared with the MCP tools; real engines write both metadata
+    // fields, while the fallback serves hand-built test envelopes.
+    const generation = envelopeGeneration(envelope, engine);
+    const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
 
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
@@ -309,9 +315,9 @@ export async function runSearch(args: string[]): Promise<number> {
         // with the runtime providersFailed chain above — the audit surface for
         // "which arm never entered the fanout, and why" (#180). Additive; {}
         // when every enabled arm built.
-        providerBuildErrors,
-        // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-        credentialSources: credentialSources ?? null,
+        providerBuildErrors: generation.providerBuildErrors,
+        // 这一跑实际用的代次；没接凭据时是 null。
+        credentialSources: generation.credentialSources,
         answers: envelope.answers,
         sufficiency: envelope.metadata?.sufficiency ?? null,
         attribution: envelope.attribution ?? null,
@@ -329,7 +335,7 @@ export async function runSearch(args: string[]): Promise<number> {
         // default --json contract. The paired delta runner reads
         // fusion.labels/lists for per-arm result sets (pre-truncation,
         // post-gate) instead of reverse-engineering arms out of fused rows.
-        ...(process.env.ANS_ARM_SNAPSHOT === "1" ? { fusion: envelope.metadata?.fusion ?? null } : {}),
+        ...(host.env.ANS_ARM_SNAPSHOT === "1" ? { fusion: envelope.metadata?.fusion ?? null } : {}),
       };
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       return searchExitCode({ outcome: envelope.metadata.outcome, failOnAbstain });
@@ -346,7 +352,7 @@ export async function runSearch(args: string[]): Promise<number> {
       console.log("Providers queried: " + arms.queried.join(", "));
       // Reachable: the gate dropped arrivals while another arm failed, which is
       // still a refusal — and the failed arm's remedy belongs beside it.
-      printFailedArms(arms.failed, envelope.metadata, credentialSources);
+      printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
       // 这条分支不打 cancelled：拒答本身就要求没有臂被掐断（有一条被掐，
       // 再说「这个域里没有」就说得太满），所以这里的 cancelled 恒为空表。
       if (providerAbsentLine) console.log(providerAbsentLine);
@@ -375,7 +381,7 @@ export async function runSearch(args: string[]): Promise<number> {
       for (const a of pa.length > 0 ? pa : envelope.answers.map(t => ({ provider: "unknown", text: t }))) {
         // answers pass through at full length on CLI; if terminal rendering needs
         // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
-        const cap = Number(process.env.ANSWER_CLI_TRUNCATE);
+        const cap = Number(host.env.ANSWER_CLI_TRUNCATE);
         const truncated = Number.isFinite(cap) && cap > 0 && a.text.length > cap;
         const text = truncated ? a.text.slice(0, cap) + "..." : a.text;
         console.log("  [" + a.provider + "] " + text + (truncated ? " (truncated; unset ANSWER_CLI_TRUNCATE for full text)" : ""));
@@ -389,7 +395,7 @@ export async function runSearch(args: string[]): Promise<number> {
     }
 
     console.log("Providers queried: " + arms.queried.join(", "));
-    printFailedArms(arms.failed, envelope.metadata, credentialSources);
+    printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
     // This command passes no caller signal, so a cut arm here can only be the
     // request deadline — the wording the formatter prints.
     const cancelledLine = formatProvidersCancelledLine(cancelledProviders);
@@ -413,7 +419,7 @@ export async function runSearch(args: string[]): Promise<number> {
     // above never render. The construction-absence note is the self-service
     // diagnostic for exactly this case — stderr, so the --json stdout contract
     // stays pure even on the error path.
-    if (providerAbsentLine) console.error(providerAbsentLine);
+    if (startupProviderAbsentLine) console.error(startupProviderAbsentLine);
     return 1;
   }
 }

@@ -127,6 +127,8 @@ function mockStreamFn(_model: any, _context: any, _options?: any): any {
 // Test 1: PiAgentRuntime constructs with valid options.
 {
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -163,6 +165,8 @@ function mockStreamFn(_model: any, _context: any, _options?: any): any {
 // D8: L1 injection at latest user message (not first).
 test: {
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -593,6 +597,8 @@ function makeMockStreamFn(decision: string): any {
   // writes as no-ops.
   const store = noopStore();
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test-model", provider: "test" } as any,
@@ -655,6 +661,8 @@ function makeMockStreamFn(decision: string): any {
   });
   const ledger = new CountingLedger();
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test-model", provider: "test" } as any,
@@ -684,6 +692,8 @@ function makeMockStreamFn(decision: string): any {
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -723,6 +733,8 @@ function makeMockStreamFn(decision: string): any {
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 0 });
     const ledger = store.createBudgetLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -757,6 +769,8 @@ function makeMockStreamFn(decision: string): any {
   }
   const ledger = new SilentLedger();
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test-model", provider: "test" } as any,
@@ -789,6 +803,8 @@ function makeMockStreamFn(decision: string): any {
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -825,6 +841,8 @@ function makeMockStreamFn(decision: string): any {
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -871,6 +889,8 @@ function makeMockStreamFn(decision: string): any {
   const runWith = async (budget?: DomainConfigPort["budget"]) => {
     const ledger = new TokenRecordingLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: budget ? { ...mockDomain, budget } : mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -917,6 +937,8 @@ function makeMockStreamFn(decision: string): any {
       return stream(model, context, options);
     };
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -965,6 +987,8 @@ function makeMockStreamFn(decision: string): any {
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { outputReserveTokens: 0 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1005,6 +1029,8 @@ function makeMockStreamFn(decision: string): any {
       };
     };
     const zeroRuntime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1021,6 +1047,8 @@ function makeMockStreamFn(decision: string): any {
       "#188: zero-usage run releases its reservation instead of leaking it");
 
     const healthy = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1076,6 +1104,8 @@ function makeMockStreamFn(decision: string): any {
       result: async () => finalMessage,
     });
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1134,6 +1164,8 @@ function makeMockStreamFn(decision: string): any {
       result: async () => finalMessage,
     });
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1189,6 +1221,8 @@ function makeMockStreamFn(decision: string): any {
       return stream(model, context, options);
     };
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -1233,6 +1267,8 @@ function makeMockStreamFn(decision: string): any {
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -1274,6 +1310,8 @@ function makeMockStreamFn(decision: string): any {
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -1333,6 +1371,8 @@ function makeMockStreamFn(decision: string): any {
     // (a) MCP shape: the host snapshot says 100, the file already says 100000.
     writeToml(100_000);
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
       domainTomlPath: tomlPath,
@@ -1398,6 +1438,8 @@ function makeMockStreamFn(decision: string): any {
     store.initBudget(session.id, { tokenCap: 100, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
       domainTomlPath: tomlPath,
@@ -1460,6 +1502,8 @@ function makeMockStreamFn(decision: string): any {
     writeFileSync(tomlPath, good);
     const session = await store.createSession("chat");
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain } as any,
       domainTomlPath: tomlPath,
@@ -1491,6 +1535,8 @@ function makeMockStreamFn(decision: string): any {
     // fallback every other entry takes — not a stop with a message claiming the
     // run did not happen.
     const lonely = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain } as any,
       domainTomlPath: join(dir, "gone.toml"),
@@ -1503,6 +1549,8 @@ function makeMockStreamFn(decision: string): any {
     });
     // A declared name makes the same absence a fault.
     const strict = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain } as any,
       domainTomlPath: join(dir, "gone.toml"),
@@ -1567,6 +1615,8 @@ function makeMockStreamFn(decision: string): any {
     store.initBudget(session.id, { tokenCap: 100, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
       domainTomlPath: join(dir, "rt.toml"),
@@ -1604,6 +1654,8 @@ function makeMockStreamFn(decision: string): any {
       store.initBudget(session.id, { tokenCap: cap, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
       const ledger = store.createBudgetLedger();
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new MockRetriever(),
         domain: budget ? { ...domain, budget } : domain,
         model: { id: "test-model", provider: "test" } as any,
@@ -1676,6 +1728,8 @@ console.log("---");
   const runWith = async (rag: DomainConfigPort["rag"]) => {
     seenContexts.length = 0;
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, rag },
       model: { id: "test-model", provider: "test" } as any,
@@ -1765,6 +1819,8 @@ console.log("---");
       },
     } as any;
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, rag: { adapter: "fts" } },
       model: { id: "test-model", provider: "test" } as any,
@@ -1840,6 +1896,8 @@ console.log("---");
   const runMetered = async (rag: DomainConfigPort["rag"]) => {
     const ledger = new CombinedLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, rag },
       model: { id: "test-model", provider: "test" } as any,
@@ -1898,6 +1956,8 @@ console.log("---");
     let runtime!: PiAgentRuntime;
     try {
       runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new MockRetriever(),
         domain: { ...mockDomain, rag: { adapter: "fts" } },
         model: { id: "test-model", provider: "test" } as any,
@@ -1930,6 +1990,8 @@ console.log("---");
     process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
     try {
       new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new MockRetriever(),
         domain: mockDomain,
         model: { id: "test-model", provider: "test" } as any,
@@ -1939,6 +2001,8 @@ console.log("---");
       // A second construction with the same gap must NOT repeat the line.
       const afterFirst = captured;
       new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new MockRetriever(),
         domain: mockDomain,
         model: { id: "test-model", provider: "test" } as any,
@@ -1976,6 +2040,8 @@ console.log("---");
         try {
           seenContexts.length = 0;
           const runtime = new PiAgentRuntime({
+            env: process.env,
+            cwd: process.cwd(),
             retriever: new MockRetriever(),
             domain: { ...mockDomain, rag: { adapter: "fts" } },
             model: { id: "test-model", provider: "test" } as any,
@@ -2008,6 +2074,8 @@ console.log("---");
       try {
         seenContexts.length = 0;
         const runtime = new PiAgentRuntime({
+          env: process.env,
+          cwd: process.cwd(),
           retriever: new MockRetriever(),
           domain: { ...mockDomain, rag: { adapter: "none" } },
           model: { id: "test-model", provider: "test" } as any,
@@ -2061,6 +2129,8 @@ console.log("---");
     };
     try {
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new MockRetriever(),
         domain: { ...mockDomain, rag: { adapter: "none" } },
         model: { id: "test-model", provider: "test" } as any,
@@ -2298,6 +2368,8 @@ console.log("---");
       "#275 runtime fixture: the leftover is on the real row before the next run");
 
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -2339,6 +2411,8 @@ console.log("---");
     ).run(legacy.id);
     const legacyLedger = store.createBudgetLedger();
     const legacyRuntime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 20_000 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -2362,6 +2436,8 @@ console.log("---");
     store.initBudget(plain.id, { tokenCap: 100, timeLimitMs: 60_000, callCap: 10 });
     const plainLedger = store.createBudgetLedger();
     const plainRuntime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: { ...mockDomain, budget: { tokenCap: 100 } },
       model: { id: "test-model", provider: "test" } as any,
@@ -2399,6 +2475,8 @@ console.log("---");
     reclaimDeadReservations(): number { calls.push("dead"); return 0; }
   }
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test-model", provider: "test" } as any,

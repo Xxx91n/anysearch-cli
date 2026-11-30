@@ -130,14 +130,14 @@ test("project identity: the hook copy matches the store resolver", () => {
   mkdirSync(nested, { recursive: true });
   try {
     for (const dir of [gitProject, nested, configured, plain]) {
-      const hook = resolveHookProject(dir);
-      const store = resolveProjectContext(dir);
+      const hook = resolveHookProject(dir, process.env);
+      const store = resolveProjectContext(dir, process.env);
       assert.equal(hook.root, store.root, "same root for " + dir);
       assert.equal(hook.source, store.source, "same source for " + dir);
       assert.equal(hook.reason, "reason" in store ? store.reason : undefined, "same reason for " + dir);
     }
-    assert.equal(resolveHookProject(nested).root, realpathSync(gitProject), "a nested directory resolves to the project root");
-    assert.equal(resolveHookProject(plain).root, null, "a plain directory has no project identity");
+    assert.equal(resolveHookProject(nested, process.env).root, realpathSync(gitProject), "a nested directory resolves to the project root");
+    assert.equal(resolveHookProject(plain, process.env).root, null, "a plain directory has no project identity");
 
     // The user root holds `~/.ans/config.toml` as soon as `ans llm set` ran. That
     // is the user's own settings, not a project marker, and both resolvers have to
@@ -151,8 +151,9 @@ test("project identity: the hook copy matches the store resolver", () => {
     process.env.USERPROFILE = home;
     process.env.HOME = home;
     try {
-      assert.equal(resolveHookProject(underHome).root, null, "the hook does not take the home directory as a project");
-      assert.equal(resolveProjectContext(underHome).root, null, "the store does not either");
+      const explicitEnv = { ...process.env, USERPROFILE: home, HOME: home };
+      assert.equal(resolveHookProject(underHome, explicitEnv).root, null, "the hook does not take the home directory as a project");
+      assert.equal(resolveProjectContext(underHome, explicitEnv).root, null, "the store does not either");
     } finally {
       process.env.USERPROFILE = saved.USERPROFILE;
       process.env.HOME = saved.HOME;

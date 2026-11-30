@@ -193,7 +193,7 @@ test("ans domain <good> persists only after the domain resolves", async () => {
   resetSelection();
   const r = await runDomainCaptured(["good"]);
   assert.equal(r.code, 0, "stderr: " + r.err);
-  assert.equal(process.env.ANS_DOMAIN, "good", "the process uses the new selection");
+  assert.equal(resolveActiveDomain().name, "good", "the persisted selection is the new one");
   const persisted = readFileSync(configFile, "utf8");
   assert.match(persisted, /^ANS_DOMAIN=good$/m, "the selection is written after validation");
   assert.match(r.out, /good/);
@@ -206,7 +206,7 @@ test("ans domain <missing> changes nothing and fails", async () => {
   const r = await runDomainCaptured(["nobody-here"]);
   assert.notEqual(r.code, 0, "a switch that did not happen must not exit 0");
   assert.equal(readFileSync(configFile, "utf8"), before, "the previous selection is untouched");
-  assert.equal(process.env.ANS_DOMAIN, "good", "the process keeps using the previous selection");
+  assert.equal(resolveActiveDomain().name, "good", "the persisted previous selection stays in effect");
   assert.match(r.err, /没换成/, "it says plainly that nothing was switched");
   assert.doesNotMatch(r.err, /persisted/i, "and never claims a write happened");
 });
@@ -218,7 +218,7 @@ test("ans domain <broken> changes nothing and fails", async () => {
   const r = await runDomainCaptured(["broken"]);
   assert.notEqual(r.code, 0);
   assert.equal(readFileSync(configFile, "utf8"), before);
-  assert.equal(process.env.ANS_DOMAIN, "good");
+  assert.equal(resolveActiveDomain().name, "good", "the previous persisted selection stays in effect");
 });
 
 test("a config file that cannot be written keeps the previous selection", async () => {
@@ -244,7 +244,7 @@ test("a write that fails at the temp file leaves the old selection intact", asyn
   const r = await runDomainCaptured(["other"]);
   assert.notEqual(r.code, 0, "a failed write is a failed switch");
   assert.equal(readFileSync(configFile, "utf8"), before, "the file still holds the previous selection");
-  assert.equal(process.env.ANS_DOMAIN, "good");
+  assert.equal(resolveActiveDomain().name, "good", "the previous persisted selection stays in effect");
   rmSync(configFile + ".tmp", { recursive: true, force: true });
 });
 

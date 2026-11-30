@@ -181,6 +181,7 @@ async function main() {
 
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "probe answer" }], "stop", 200));
       const runtime = new PiAgentRuntime({
+        env: process.env,
         retriever: new ProbeRetriever() as any,
         domain,
         model,
@@ -204,6 +205,8 @@ async function main() {
     {
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "done" }], "stop", 100));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any,
         domain: { ...domain, hooks: { toolWhitelist: ["search"] } },
         model,
@@ -233,6 +236,8 @@ async function main() {
           ? assistantMessage([{ type: "toolCall", id: "c1", name: "fetch_page", arguments: { url: "https://evil.example/secret" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any,
         domain: {
           ...domain,
@@ -256,6 +261,8 @@ async function main() {
           ? assistantMessage([{ type: "toolCall", id: "c2", name: "fetch_page", arguments: { url: "https://allowed.example/doc" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "allowed fetch done" }], "stop", 100));
       const okRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any,
         domain: {
           ...domain,
@@ -289,7 +296,9 @@ async function main() {
         if (sawStop) return assistantMessage([{ type: "text", text: "FINAL-ANSWER: answering from evidence." }], "stop", 200);
         return assistantMessage([{ type: "toolCall", id: "s" + turn, name: "search", arguments: { query: "same stale question " + turn } }], "toolUse", 200);
       });
-      const runtime = new PiAgentRuntime({ retriever: retriever as any, domain, model, streamFn: provider.fn as any });
+      const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(), retriever: retriever as any, domain, model, streamFn: provider.fn as any });
       const events = await drain(runtime.run("adversarial repeated search"));
       const text = events.filter((e) => e.type === "text").map((e) => e.content).join("");
       assert(retriever.calls.length <= 3, "C4: stale searches stop early (calls " + retriever.calls.length + ")");
@@ -309,6 +318,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => { streamCalls++; return assistantMessage([{ type: "text", text: "should not run" }], "stop", 10); });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any, store, sessionId: session.id, ledger,
         domain: { ...domain, budget: { outputReserveTokens: 2048 } },
         model, streamFn: provider.fn as any,
@@ -327,6 +338,8 @@ async function main() {
       pre.abort("before");
       let preCalls = 0;
       const preRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any, domain, model,
         streamFn: (() => { preCalls++; throw new Error("must not be called"); }) as any,
         signal: pre.signal,
@@ -338,6 +351,8 @@ async function main() {
       const mid = new AbortController();
       let midCalls = 0;
       const midRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any, domain, model,
         streamFn: ((_m: any, _c: any, _o: any) => {
           midCalls++;
@@ -369,6 +384,8 @@ async function main() {
         return assistantMessage([{ type: "text", text: "COMPACTED-ANSWER after summary" }], "stop", 4000);
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new ProbeRetriever() as any, store, sessionId: session.id,
         piSessionDir: piDir, piCompaction: { reserveTokens: 500, keepRecentTokens: 60 },
         contextWindow: 2000,

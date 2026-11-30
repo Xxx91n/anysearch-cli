@@ -47,6 +47,21 @@ constructed. An existing domain TOML keeps hot-reloading its schema (URL
 policy and vertical default). A domain created after startup is never picked
 up. A different `ANS_DOMAIN` or provider set needs a process restart.
 
+The user credential file is the exception: before every search the server
+rereads it, compares a content fingerprint, and rebuilds only the search and
+page-read provider instances when the keys, sources, anysearch endpoint, or file
+fault changed. A search already in flight finishes on the generation it started
+with. Provider constructors and the one stderr report are single-flight, so two
+concurrent searches that notice the same edit rebuild once. `credentialSources`
+and `providerBuildErrors` in a tool result describe that search's generation,
+not whatever the latest edit produced.
+
+Environment variables are still a startup snapshot: a changed
+`ANYSEARCH_API_KEY` / `TAVILY_API_KEY` / `EXA_API_KEY` needs a process restart,
+because the process cannot see its parent's later environment. So do
+`ANS_DOMAIN` and `sources.enabled`. Only the credential file — and the
+always-reread model configuration — changes without one.
+
 ## Tools
 
 Five tools are registered by name, with input schemas sourced from the kernel
@@ -105,7 +120,12 @@ provider-failure fields). It never carries
 
 the result list itself. `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
-a host that implements `RetrieverPort` itself must write all three. Both tools
+a host that implements `RetrieverPort` itself must write all three. The two
+generation fields are optional on a host-written envelope: when a custom
+`RetrieverPort` omits `credentialSources` or `providerBuildErrors`, the tools
+fall back to the engine's own record. For a host that never refreshes, that is
+the startup generation, not a per-search snapshot; the built-in engine always
+writes both fields. Both tools
 fail the call with `retriever envelope metadata missing <field>` when a list is
 absent, or `retriever envelope metadata malformed: <field> must be a string[] of
 provider ids` when one is present but unusable — both name the caller and round
@@ -121,9 +141,13 @@ instead of writing `false`, because `false` would read as a complete pool and
 the unreadable round is exactly the one that could not say. Only the last round
 whose arm lists were readable supplies `sufficiency`, `abstain`, `attribution`,
 `outcome`, `providersQueried`, `providersCancelled` and `providerElapsedMs`, so
-every one of them describes the same round. When nothing was merged at all, the
-call fails closed and the error text names the round. The credential record (`credentialSources`) is
-deliberately written into both halves, because hosts split on
+every one of them describes the same round. `credentialSources` and
+`providerBuildErrors` instead follow the last round that actually ran — even
+when its arm lists were unreadable or the caller aborted it — because those two
+describe the keys the round used, not its arm accounting. When nothing was
+merged at all, the call fails closed and the error text names the round. The
+credential record (`credentialSources`) is deliberately written into both
+halves, because hosts split on
 which half reaches the model — a fact placed in only one of them is invisible to
 the other (see "Credential sources travel with every successful result — in both
 halves" below). When a
@@ -154,7 +178,7 @@ prove the file is healthy. With no fault neither half changes. Missing
 to its text. The same wrapper covers every branch that returns a result, so a
 usage error, a budget stop or a cancellation carries the sentence; where the
 result has a structured half, the record rides it too. For the classification,
-the no-path rule and the snapshot semantics see
+the no-path rule and the generation semantics see
 "A credential file that exists but cannot be used says so" under Rules behind
 the table.
 
@@ -403,17 +427,18 @@ Rules behind the table:
   read one. It never carries the path or a copy of the raw error sentence,
   which can quote the file. `providerBuildErrors` does not cover this case: a
   broken file never makes an arm fail construction, so `none` plus an empty
-  build record used to read exactly like "never configured". The record is a
-  snapshot of the engine's construction — a running MCP server keeps reporting
-  the old answer until it restarts, which is why the notice says so. The raw
-  sentence for the same fault (path, line/column) is written to stderr when the
-  engine is built; `stderr` is outside the protocol, and a client may capture,
-  forward or drop it, so a host cannot be expected to read it — which is why the
-  record carries the fact itself. `ans_chat` publishes the same record
-  top-level as `structuredContent.credentialFileFault` (#538); it also resolves
-  the file per call, so its answer can be fresher than the engine's one-time
-  snapshot, while the shared sentence still advises a restart because the
-  search engine on the same server keeps its snapshot.
+  build record used to read exactly like "never configured". The record
+  describes the credential generation that fanout used: a running MCP server
+  rereads the file before every search, so a repair shows up on the next
+  search and the notice says so. The CLI `ans chat` is the exception: it keeps
+  the parse it took at session start, so a file edit takes effect on the next
+  `ans chat`. The raw sentence for the same fault (path,
+  line/column) is written to stderr when a generation is built; `stderr` is
+  outside the protocol, and a client may capture, forward or drop it, so a host
+  cannot be expected to read it — which is why the record carries the fact
+  itself. `ans_chat` publishes the same record top-level as
+  `structuredContent.credentialFileFault` (#538); its model key is resolved per
+  call, and its search arms now reread the file through the same engine.
 - **An error class carries its remedy.** The class is a machine tag; a reader
   cannot tell from `quota-exhausted` what to do about it. Each class has at
   most one plain sentence, and `PROVIDER_ERROR_HINTS` in
@@ -751,21 +776,22 @@ summaries) still finishes, which is what an upgrade is waiting for.
 Search keys and the `ans_chat` LLM key resolve the same way: environment first,
 then the user credential file — the plaintext, owner-only
 `~/.ans/credentials.json` that `ans auth set <provider>` writes. This server
-reads that file and never writes it (#301), so hosts that inherit their
-environment (the usual `mcp.json` / `config.toml` registration) need no `env`
-block. `ans auth` reports which source supplies each key; `GLOSSARY.md` carries
-the file's definition and protection, `docs/ans-layout.md` its position.
+rereads that file before every search and never writes it (#301, #715), so
+hosts that inherit their environment (the usual `mcp.json` / `config.toml`
+registration) need no `env` block, and an edited file needs no server restart.
+`ans auth` reports which source supplies each key; `GLOSSARY.md` carries the
+file's definition and protection, `docs/ans-layout.md` its position.
 
 | Variable | Used by | Effect |
 |----------|---------|--------|
 | `ANS_DOMAIN` | engine construction | Selects the current domain (TOML allowlist + provider set). Unset = search all providers. An unknown/unresolvable name also falls back to searching all providers **without the URL allowlist** — a typo silently turns off domain filtering, so check the TOML first. Snapshotted at startup. |
 | `ANS_DB_PATH` | engine construction | Store path; default `~/.ans/anysearch.db`. The directory and DB get owner-only permissions when created (best-effort). |
-| `ANS_DOMAINS_DIR` | engine construction | Extra directory of domain TOMLs, prepended to the default search chain. |
-| `EXA_API_KEY` / `TAVILY_API_KEY` / `ANYSEARCH_API_KEY` | provider adapters | Per-provider keys. All three search on the provider's free quota when one is absent; Exa then switches to its own MCP endpoint. |
-| `ANYSEARCH_ENDPOINT` | anysearch adapter | Upstream MCP endpoint override (default `https://api.anysearch.com/mcp`). A value ending in `/v1/search` is rewritten to `<base>/mcp` once per process with a stderr warning. |
+| `ANS_DOMAINS_DIR` | engine construction | Extra directory of domain TOMLs, prepended to the default search chain. Snapshotted at startup. |
+| `EXA_API_KEY` / `TAVILY_API_KEY` / `ANYSEARCH_API_KEY` | provider adapters | Per-provider keys. All three search on the provider's free quota when one is absent; Exa then switches to its own MCP endpoint. An env key is a startup snapshot (a change needs a restart); a key in the user credential file is reread before every search (#715). |
+| `ANYSEARCH_ENDPOINT` | anysearch adapter | Upstream MCP endpoint override (default `https://api.anysearch.com/mcp`). A value ending in `/v1/search` is rewritten to `<base>/mcp` once per process with a stderr warning. Snapshotted at startup. |
 | `ANS_MCP_KEY` | HTTP transport only | When set, every HTTP request must send `Authorization: Bearer <key>`. Otherwise HTTP returns 401 with `{error:{code:-32001, message:"Unauthorized"}}` (an error object, not a full JSON-RPC response). Unset = no MCP-level auth; the listener is still bound to `127.0.0.1` (see Start the server). |
 | `ANS_SERVER_URL` / `ANS_SERVER_TOKEN` | `recall_memory` fallback | Address and bearer token of the local plugin server. When unset, MCP reads the address published in `~/.ans/server.json` and the token in `~/.ans/server-token` (`%USERPROFILE%` on Windows), then falls back to `http://127.0.0.1:33333`. No token means no server has run for this installation; the fallback then reports itself unavailable. |
-| `ANS_URL_ALLOWLIST` + `ANS_ALLOW_ENV_OVERRIDE` | engine URL gate | Dev-only append-only allowlist override: a comma-separated host list, applied only when `ANS_ALLOW_ENV_OVERRIDE` is `1`/`true` (`0`/`false`/empty keeps it off; any other value makes the policy deny by default when it resolves). Domain TOML `urlAllowlist`/`urlDenylist` remain authoritative, and deny has no env override. |
+| `ANS_URL_ALLOWLIST` + `ANS_ALLOW_ENV_OVERRIDE` | engine URL gate | Dev-only append-only allowlist override: a comma-separated host list, applied only when `ANS_ALLOW_ENV_OVERRIDE` is `1`/`true` (`0`/`false`/empty keeps it off; any other value makes the policy deny by default when it resolves). Domain TOML `urlAllowlist`/`urlDenylist` remain authoritative, and deny has no env override. Read once at engine construction; a changed value needs a restart. |
 | `ANS_LLM_PROVIDER` + `ANS_LLM_MODEL` | `ans_chat` | Required. Missing either makes the call an error result. |
 | `ANS_LLM_API_KEY` | `ans_chat` | Credential for the upstream; a rotation rebuilds the cached client. When it is unset the key comes from the `[llm].env_key` variable, then the provider's own env (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY`), then a key stored with `ans auth` in the user credential file — an exported key is never shadowed by the file. |
 | `ANS_LLM_BASE_URL` + `ANS_LLM_API` | `ans_chat` | Custom upstream. `ANS_LLM_API` must be `chat`, `messages`, or `responses` whenever `ANS_LLM_BASE_URL` is set. |

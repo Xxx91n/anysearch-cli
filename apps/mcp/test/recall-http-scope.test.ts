@@ -24,10 +24,10 @@ test("HTTP transport: implicit scope is unavailable, explicit projectPaths still
   process.chdir(current);
   markHttpTransport();
   try {
-    const implicit = resolveRecallProjects();
+    const implicit = resolveRecallProjects([], process.env, process.cwd());
     assert.deepEqual(implicit.projects, []);
     assert.match(implicit.notes.join("; "), /HTTP MCP server has no per-request workspace/);
-    const explicit = resolveRecallProjects([current]);
+    const explicit = resolveRecallProjects([current], process.env, process.cwd());
     assert.deepEqual(explicit.projects, [realpathSync(current)], "projectPaths still works on HTTP");
   } finally {
     process.chdir(previousCwd);

@@ -112,12 +112,26 @@ function makeEngine(
   search: (q: Query) => Promise<FusedEnvelope>,
   extra: Partial<CompositionResult> = {},
 ): CompositionResult {
+  // #715: the tools report the generation that produced the envelope, not a
+  // live engine field. A stub envelope carries no generation, so stamp the
+  // fixture's record on it the way the real engine does.
+  const searchWithGeneration = async (q: Query): Promise<FusedEnvelope> => {
+    const envelope = await search(q);
+    if (envelope.metadata.credentialSources === undefined) {
+      envelope.metadata.credentialSources = extra.credentialSources ?? null;
+    }
+    if (envelope.metadata.providerBuildErrors === undefined) {
+      envelope.metadata.providerBuildErrors = { ...(extra.providerBuildErrors ?? {}) };
+    }
+    return envelope;
+  };
   return {
-    retriever: { search },
     store: okStore as unknown as SessionStore,
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
     providerBuildErrors: {},
     ...extra,
+    // Keep the wrapper even when a caller passes a retriever in `extra`.
+    retriever: { search: searchWithGeneration },
   } as unknown as CompositionResult;
 }
 
@@ -424,6 +438,9 @@ async function main() {
           // results are real, only its arm accounting is unreadable.
           env.results = [{ url: "https://example.com/b", title: "B", snippet: "s", source: "exa" } as any];
           delete (env.metadata as any).providersFailed;
+          // #715: credentials still describe the LAST round that ran, even when
+          // that round's arm lists are the part that broke.
+          env.metadata.credentialSources = { status: "resolved", tavily: "none", exa: "user", anysearch: "none" };
         }
         return env;
       }));
@@ -436,6 +453,8 @@ async function main() {
         String(doc.armStateUnknown?.message).includes("missing providersFailed"),
         "research_web unreadable round: keeps the reason",
       );
+      assert(doc.credentialSources?.exa === "user",
+        "research_web unreadable round: still reports the last round's credential generation");
       const sc = res?.structuredContent;
       assert(sc?.armStateUnknown?.round === 2, "research_web unreadable round: structuredContent names it too");
       assert(call === 2, "research_web unreadable round: stops spending after the broken round");
@@ -455,6 +474,44 @@ async function main() {
       assert(text.includes("missing providersFailed"), "research_web unreadable round without results: names the reason");
       assert(text.includes("failing closed"), "research_web unreadable round without results: says it failed closed");
       assert(res?.structuredContent === undefined, "research_web unreadable round without results: no structuredContent");
+    }
+
+    // ---- 5d. a custom RetrieverPort that omits the generation fields falls back ----
+    {
+      const env = emptyEnvelope(["exa"]);
+      const eng = {
+        ...makeEngine(async () => env),
+        providerBuildErrors: { exa: "permanent: missing/invalid credential — set the provider's API key env" },
+        credentialSources: { status: "resolved", tavily: "none", exa: "env", anysearch: "none" },
+        // No stamping: this is the host-written envelope shape the fallback exists for.
+        retriever: { search: async () => env },
+      } as unknown as CompositionResult;
+      const h = captureHandlers(eng);
+      const res = await h.search_web({ query: "x" });
+      const doc = JSON.parse(String(res?.content?.[0]?.text));
+      assert(doc.credentialSources?.exa === "env",
+        "custom host: omitted credentialSources falls back to the engine record");
+      assert(typeof doc.providerBuildErrors?.exa === "string",
+        "custom host: omitted providerBuildErrors falls back to the engine record");
+      const sc = res?.structuredContent as Record<string, any>;
+      assert(sc?.credentialSources?.exa === "env", "custom host: structuredContent takes the same fallback");
+      assert(typeof sc?.providerBuildErrors?.exa === "string", "custom host: build errors reach structuredContent");
+
+      const research = await h.research_web({ question: "x", depth: "brief" });
+      const rdoc = JSON.parse(String(research?.content?.[0]?.text));
+      assert(rdoc.credentialSources?.exa === "env", "custom host: research_web takes the same fallback");
+      assert(typeof rdoc.providerBuildErrors?.exa === "string", "custom host: research_web build errors fall back too");
+
+      // A host with no seam at all: the fallback is undefined, but the key must
+      // stay present as null rather than disappear from the JSON.
+      const noSeam = {
+        ...makeEngine(async () => emptyEnvelope(["exa"])),
+        credentialSources: undefined,
+        providerBuildErrors: {},
+        retriever: { search: async () => emptyEnvelope(["exa"]) },
+      } as unknown as CompositionResult;
+      const bare = JSON.parse(String((await captureHandlers(noSeam).search_web({ query: "x" }))?.content?.[0]?.text));
+      assert(bare.credentialSources === null, "custom host without a seam keeps credentialSources as null");
     }
 
     // ---- 6. Partial failure with results stays a success + metadata ----
@@ -552,7 +609,7 @@ async function main() {
         "research_web content names it too");
       assert(research?.structuredContent?.credentialSources?.credentialFileFault?.kind === "not-json",
         "research_web structuredContent carries it");
-      assert(String(content.credentialSources?.credentialFileFault?.notice ?? "").includes("restart"),
+      assert(String(content.credentialSources?.credentialFileFault?.notice ?? "").includes("next search"),
         "the sentence says what makes the fix take effect");
     }
 

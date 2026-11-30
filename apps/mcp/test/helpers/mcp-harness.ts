@@ -33,29 +33,42 @@ export function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
-interface RpcHarness {
-  rpc: (method: string, params?: unknown) => Promise<any>;
+export interface JsonRpcResponse {
+  id?: number;
+  /** SDK result type is not exported; each test narrows this per tool. */
+  result?: any;
+  error?: { code?: number; message?: string };
+  [key: string]: unknown;
+}
+
+export interface RpcHarness {
+  rpc: (method: string, params?: unknown) => Promise<JsonRpcResponse>;
   notify: (method: string, params?: unknown) => void;
 }
 
+export interface HttpHarness {
+  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse | null }>;
+  close: () => Promise<void>;
+}
+
 function makePending() {
-  const pending = new Map<number, (m: any) => void>();
+  const pending = new Map<number, (m: JsonRpcResponse) => void>();
   let nextId = 1;
-  const dispatch = (m: any) => {
+  const dispatch = (m: JsonRpcResponse) => {
     if (m && m.id !== undefined && pending.has(m.id)) {
       const resolve = pending.get(m.id)!;
       pending.delete(m.id);
       resolve(m);
     }
   };
-  const rpc = (method: string, params: unknown, send: (msg: any) => void, label: string) =>
-    new Promise<any>((resolve, reject) => {
+  const rpc = (method: string, params: unknown, send: (msg: unknown) => void, label: string) =>
+    new Promise<JsonRpcResponse>((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(label + " timeout: " + method));
       }, 5000);
-      pending.set(id, (m) => {
+      pending.set(id, (m: JsonRpcResponse) => {
         clearTimeout(timer);
         resolve(m);
       });
@@ -72,7 +85,7 @@ export async function inMemoryRpc(server: McpServer): Promise<RpcHarness> {
   await server.connect(serverT);
   await clientT.start();
   return {
-    rpc: (method, params) => rpc(method, params, (msg) => { clientT.send(msg).catch(() => {}); }, "in-memory"),
+    rpc: (method, params) => rpc(method, params, (msg) => { clientT.send(msg as Parameters<typeof clientT.send>[0]).catch(() => {}); }, "in-memory"),
     notify: (method, params) => { clientT.send({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) }).catch(() => {}); },
   };
 }
@@ -101,7 +114,7 @@ export async function stdioRpc(server: McpServer): Promise<RpcHarness> {
 }
 
 // Stateless Streamable HTTP endpoint, per-request server factory (mirrors index.ts).
-export async function httpStateless(makeServer: () => McpServer) {
+export async function httpStateless(makeServer: () => McpServer): Promise<HttpHarness> {
   const app = express();
   app.use(express.json());
   app.post("/mcp", async (req, res) => {
@@ -128,7 +141,8 @@ export async function httpStateless(makeServer: () => McpServer) {
       headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...extraHeaders },
       body: JSON.stringify(body),
     });
-    return { status: r.status, json: (await r.json().catch(() => null)) as any };
+    const json = (await r.json().catch(() => null)) as JsonRpcResponse | null;
+    return { status: r.status, json };
   };
   const close = () =>
     new Promise<void>((r) => {
@@ -136,5 +150,5 @@ export async function httpStateless(makeServer: () => McpServer) {
       // Drop any keep-alive sockets so the test process exits promptly.
       httpServer.closeAllConnections?.();
     });
-  return { base, post, close };
+  return { post, close };
 }

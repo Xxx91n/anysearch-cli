@@ -24,8 +24,8 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
   notice: string;
 }
 
-/** A search command rereads the file on its next run; an MCP server reads it once at startup. */
-const RESTART = "a running MCP server keeps the old read until it restarts";
+/** Every search rereads the file; only a CLI `ans chat` process holds its startup parse. */
+const REREAD_NOTE = "the next search rereads this file. Restart a CLI `ans chat` session to pick up the edit.";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`
@@ -37,18 +37,18 @@ const RESTART = "a running MCP server keeps the old read until it restarts";
 export const CREDENTIAL_FILE_HINTS: Record<CredentialFileNoticeKind, string> = {
   "not-json":
     "the user credential file is not valid JSON — the keys in it are not in use; " +
-    FIX_OR_REPLACE + " (" + RESTART + ")",
+    FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
   "invalid-structure":
     "the user credential file is not a valid key file — the keys in it are not in use; " +
-    FIX_OR_REPLACE + " (" + RESTART + ")",
+    FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
   "invalid-record":
     "one record in the user credential file cannot be read, so none of its keys are in use; " +
-    FIX_OR_REPLACE + ", " + KEEP_KEYS + " (" + RESTART + ")",
+    FIX_OR_REPLACE + ", " + KEEP_KEYS + " (" + REREAD_NOTE + ")",
   unreadable:
     "the user credential file could not be read{errno} — the keys in it are not in use; " +
-    "{remedy} (" + RESTART + ")",
+    "{remedy} (" + REREAD_NOTE + ")",
   unknown:
-    "the user credential file could not be used; " + FIX_OR_REPLACE + " (" + RESTART + ")",
+    "the user credential file could not be used; " + FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
 };
 
 export function credentialFileNotice(fault: CredentialFileFault): CredentialFileNotice {

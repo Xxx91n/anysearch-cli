@@ -61,7 +61,7 @@ export const name = 'anysearch-dsh-plugin';
 export const inject = ['tools', 'systemPrompt'];
 
 /** The explicit project this dsh process runs in; null when it cannot be told. */
-const projectRoot = (): string | null => resolveHookProject(process.cwd()).root;
+const projectRoot = (): string | null => resolveHookProject(process.cwd(), process.env).root;
 
 /** Hand-rolled UserMessage — a zero-dep plugin cannot import dsh-llm at runtime. */
 export function contextMessage(text: string): UserMessage {

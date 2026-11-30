@@ -6,6 +6,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
+import { hostSnapshot } from "./host-snapshot.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
 import { recallProjectIndex } from "../project-index.js";
@@ -123,7 +124,14 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
         if (hits.length < lim) {
-          const projectRecall = await recallProjectIndex(query, lim - hits.length, projectPaths ?? []);
+          const host = hostSnapshot(eng);
+          const projectRecall = await recallProjectIndex(
+            query,
+            lim - hits.length,
+            projectPaths ?? [],
+            host.env,
+            host.cwd,
+          );
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,
             url: hit.url,

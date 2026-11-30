@@ -7,7 +7,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult } from "@anysearch-cli/kernel";
 import { buildVerticalSpec, isPartialPool } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -81,8 +81,12 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             return toolFailure(allProvidersFailedText("search_web", failedProviders, providerErrorClasses, providerErrorRetryAfter));
           }
           // Partial success: at least one arm answered, so isError stays false
-          // while these fields name the degraded arms.
-          const providerFailures = providerFailureMetadata(eng, failedProviders, providerErrorClasses, providerErrorRetryAfter);
+          // while these fields name the degraded arms. The generation is read
+          // from this envelope; a custom RetrieverPort that omits it falls back
+          // to the engine's own record, and the helper keeps the key present.
+          const generation = envelopeGeneration(envelope, eng);
+          const providerFailures = providerFailureMetadata(failedProviders, generation.providerBuildErrors, providerErrorClasses, providerErrorRetryAfter);
+          const credentialSources = generation.credentialSources;
           const partial = isPartialPool(cancelledProviders);
           const topResults = envelope.results.slice(0, 10);
           // One read for both halves: the same budget in the text JSON and in
@@ -116,7 +120,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
               providerElapsedMs,
               // Some hosts give the model only this text half, so the credential
               // record goes in both halves.
-              credentialSources: eng.credentialSources ?? null,
+              credentialSources,
               // attribution = claim-level evidence linkage report (present iff search ran).
               ...(envelope.attribution ? { attribution: envelope.attribution } : { attribution: null }),
               // first-class abstain marker — policy success, not error.
@@ -174,8 +178,8 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             deadlineMs,
             // 答完的臂各自花了多久；被掐、失败的臂没有键。
             providerElapsedMs,
-            // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-            credentialSources: eng.credentialSources ?? null,
+            // 这一代 fanout 用的凭据记录，原样透出；没接凭据时是 null。
+            credentialSources,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

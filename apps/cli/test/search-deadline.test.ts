@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
+import { captureHostEnv } from "@anysearch-cli/kernel";
 import { createChatEngine } from "../src/commands/chat.js";
 import { createEngineForActiveDomain } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
@@ -229,8 +230,9 @@ test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () 
 });
 
 test("createChatEngine uses 8000ms and forwards domainDeclared on both persistent and memory paths", () => {
+  const host = captureHostEnv();
   for (const mode of ["persistent", "memory"] as const) {
-    const engine = createChatEngine(mode, "deadline", { domainDeclared: false });
+    const engine = createChatEngine(mode, "deadline", { host, domainDeclared: false });
     try {
       assert.equal(engine.requestTimeoutMs, 8000, "ans chat (" + mode + ") 用 8000ms");
       assert.equal(engine.retriever.requestTimeoutMs, 8000, "ans chat (" + mode + ") 底层引擎也用 8000ms");

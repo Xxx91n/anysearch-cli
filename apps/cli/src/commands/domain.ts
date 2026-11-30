@@ -11,6 +11,7 @@
 import { configPath, readConfig, writeConfig } from "../config-env";
 import { domainSearchDirs } from "../db";
 import {
+  captureHostEnv,
   describeDomainFailure,
   describeDomainFallback,
   resolveDomainConstraint,
@@ -21,12 +22,12 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
 // implementation for both call sites).
-function listDomains(): Set<string> {
-  return new Set([...listDomainTomls(domainSearchDirs()).keys()].map((f) => f.replace(/\.toml$/, "")));
+function listDomains(dirs: string[]): Set<string> {
+  return new Set([...listDomainTomls(dirs).keys()].map((f) => f.replace(/\.toml$/, "")));
 }
 
-function printAvailable(): void {
-  const names = listDomains();
+function printAvailable(dirs: string[]): void {
+  const names = listDomains(dirs);
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
@@ -42,19 +43,21 @@ export async function runDomain(args: string[]): Promise<number> {
   // The persisted selection is already in the env (index.ts rehydrates it), so
   // `resolveActiveDomain` sees exactly what every other command sees. readConfig
   // is only here to say WHERE the selection came from.
-  const persisted = readConfig();
-  const active = resolveActiveDomain();
+  const host = captureHostEnv();
+  const persisted = readConfig(host.env);
+  const dirs = domainSearchDirs(host.env, host.cwd);
+  const active = resolveActiveDomain(host.env);
   const current = active.name;
 
   if (args.length === 0) {
     const constraint = resolveDomainConstraint({
       name: active.name,
       declared: active.declared,
-      dirs: domainSearchDirs(),
+      dirs,
     });
     console.log("当前领域：" + current + (active.declared ? "" : "（没指定，用默认）"));
     if (persisted.ANS_DOMAIN) {
-      console.log("  记在 " + configPath() + " 里");
+      console.log("  记在 " + configPath(host.env) + " 里");
     }
     if (constraint.state === "failed") {
       // #306: a declared domain that will stop every command is a failure to
@@ -62,13 +65,13 @@ export async function runDomain(args: string[]): Promise<number> {
       // must not exit non-zero over it.
       if (constraint.fatal) {
         process.stderr.write(describeDomainFailure(constraint) + "\n");
-        printAvailable();
+        printAvailable(dirs);
         return 1;
       }
       process.stderr.write(describeDomainFallback(constraint) + "\n");
     }
     if (constraint.state === "established") printResolved(constraint);
-    printAvailable();
+    printAvailable(dirs);
     console.log("换领域：ans domain <名字>");
     return 0;
   }
@@ -85,27 +88,27 @@ export async function runDomain(args: string[]): Promise<number> {
     // fault and surfaces as itself.
     if (!isInvalidDomainNameError(e)) throw e;
     process.stderr.write(e.message + "\n");
-    printAvailable();
+    printAvailable(dirs);
     return 2;
   }
   // Validate the whole thing — file, inheritance chain, every field — before
   // anything is written. Nothing below can leave the old selection replaced by
   // one that does not load.
-  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs: domainSearchDirs() });
+  const constraint = resolveDomainConstraint({ name: newDomain, declared: true, dirs });
   if (constraint.state === "failed") {
     process.stderr.write(
       "没换成 " + newDomain + "。原来用的是 " + current + "，没动。\n" +
       describeDomainFailure(constraint) + "\n",
     );
-    printAvailable();
+    printAvailable(dirs);
     return 1;
   }
   if (constraint.state === "established") {
     // The file loads; now it has to be writable. A write fault is a failed
-    // switch too — the in-process env must not claim a selection that would
-    // disappear on the next command.
+    // switch too: only the saved config counts, so a failed write changes
+    // nothing.
     try {
-      writeConfig("ANS_DOMAIN", newDomain);
+      writeConfig("ANS_DOMAIN", newDomain, host.env);
     } catch (e) {
       process.stderr.write(
         "没换成 " + newDomain + "。配置写不进去（" + (e instanceof Error ? e.message : String(e)) + "），" +
@@ -113,9 +116,8 @@ export async function runDomain(args: string[]): Promise<number> {
       );
       return 1;
     }
-    process.env.ANS_DOMAIN = newDomain;
     console.log("领域已换成：" + newDomain);
-    console.log("  记在 " + configPath() + " 里，下次也用它");
+    console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
     return 0;
   }

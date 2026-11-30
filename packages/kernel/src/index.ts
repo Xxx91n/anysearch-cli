@@ -6,30 +6,36 @@ export * from "./engine";
 export * from "./envelope-arms";
 // One remedy sentence per provider error class, printed by both hosts.
 export * from "./provider-error-hints";
-// #533: what is wrong with the user credential file, said once for every surface.
+// What is wrong with the user credential file, said once for every surface.
 export * from "./credential-file-notice";
-// #304: the typed budget refusal the retrieval path throws, so the CLI and the
+// One frozen environment per assembly, captured at the host boundary.
+export * from "./host-env";
+// The credential record as the CLI/MCP tools render it, aliased to retriever's shape.
+export * from "./credential-sources";
+// Pick the per-search generation out of an envelope, falling back to the engine.
+export * from "./envelope-generation";
+// The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
 export * from "./pi-runtime";
 // Token/cache/cost accounting shared by the agent run and the memory pipeline.
 export * from "./usage";
-// PI session-record location + compaction thresholds, shared by both hosts (#258).
+// PI session-record location + compaction thresholds, shared by both hosts.
 export * from "./pi-session";
-// Cross-process session lock: one PI record, one writer (#266).
+// Cross-process session lock: one PI record, one writer.
 export * from "./session-lock";
-// #299: one chat attempt = lease -> record start -> run -> record result. Both
+// One chat attempt = lease -> record start -> run -> record result. Both
 // hosts call this instead of writing completion state themselves.
 export * from "./chat-attempt";
 export * from "./memory-pipeline";
-// #264 (D9): rebuild a suspended summary from current sources plus the user's
+// Rebuild a suspended summary from current sources plus the user's
 // own stored turns.
 export * from "./summary-rebuild";
-// rag adapter layer (#35): registry + note/fts adapters, injected at Stage-1.
+// Rag adapter layer: registry + note/fts adapters, injected at Stage-1.
 export * from "./rag-adapter";
-// Recovery summary (#189): read side of the resume anchor.
+// Recovery summary: read side of the resume anchor.
 export * from "./recovery-digest";
-// message-shape helpers for the inject seam (#104: pi normalizes to content blocks).
+// Message-shape helpers for the inject seam (pi normalizes to content blocks).
 export * from "./message-text";
 export * from "./sufficiency-gate";
 export * from "./ir-schema";
@@ -43,7 +49,7 @@ export * from "./llm-init";
 // One per-execution task-budget decision, shared by `ans chat` and `ans_chat`.
 export * from "./task-budget";
 
-// #306: one three-state answer to "is the Active Domain in effect?", shared by
+// One three-state answer to "is the Active Domain in effect?", shared by
 // every entry that is about to do something the domain constrains.
 export * from "./domain-constraint";
 

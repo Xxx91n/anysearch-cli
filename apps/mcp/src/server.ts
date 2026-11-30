@@ -7,7 +7,7 @@
 // tools live in apps/mcp/src/tools/*, aggregated by tools/index.ts.
 
 import { McpServer } from "@modelcontextprotocol/server";
-import { createEngine, PROGRAM_REQUEST_TIMEOUT_MS, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, createEngine, PROGRAM_REQUEST_TIMEOUT_MS, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
 import { hostDomainsDirs, ensureOwnerOnlyDb, resolveSearchCredentials } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { dirname } from "node:path";
@@ -45,9 +45,10 @@ export const PKG_VERSION: string =
 // Half-fixing it (refreshing the URL policy alone) would apply the domain
 // filter only partially, which is worse than the current state.
 export function createDefaultEngine(): CompositionResult {
+  const host = captureHostEnv();
   // a cold HOME has no ~/.ans dir yet; tighten permissions before
   // better-sqlite3 opens it (CWE-732, same as apps/cli/src/db.ts).
-  const dbPath = resolveDbPath();
+  const dbPath = resolveDbPath(host.env);
   ensureOwnerOnlyDb(dbPath);
   // #306: the Active Domain is resolved the same way the CLI resolves it, so
   // the domain post-filter + abstain contract is reachable on MCP. Reading
@@ -56,15 +57,16 @@ export function createDefaultEngine(): CompositionResult {
   // fanning out with no allowlist while claiming nobody had declared a domain.
   // Nobody declaring at all is still the legal no-filtering default; a declared
   // name that cannot be established stops the build.
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(host.env);
   // Shared CLI/MCP chain: a source checkout reads the committed repo-root
   // TOMLs; an installed ans-mcp uses the copy shipped inside its own package.
   const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
-  const domainsDirs = hostDomainsDirs(self);
+  const domainsDirs = hostDomainsDirs(self, host.env, host.cwd);
   // #301: the same user credential file the CLI reads, so a GUI host that
   // starts this server without a shell env still authenticates its search arms.
   // #654: MCP tools use the shared 8s program budget.
   return createEngine(active.declaredName, {
+    host,
     dbPath,
     domainsDirs,
     domainDeclared: active.declared,

@@ -267,6 +267,8 @@ async function main() {
       // The acceptance that matters: the pair this resolver returns is exactly
       // what opens PiAgentRuntime's `store && sessionId` gate.
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: { search: async () => ({}) } as any,
         domain: {
           sources: { enabled: [] },

@@ -24,6 +24,7 @@ import {
   fallbackAgentDomain,
   type ChatAttemptOutcome,
   type CredentialFileNotice,
+  type HostEnv,
   emptyRunUsage,
   createConsolidationSeams,
   isConsolidationBudgetError,
@@ -69,6 +70,7 @@ import { currentMcpTask, withMcpTask } from "../mcp-task.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import { createMcpToolState, type AnsChatCacheEntry, type McpToolState } from "../tool-state.js";
 import { observeTool } from "./observation.js";
+import { hostSnapshot } from "./host-snapshot.js";
 import { requestSignal } from "./signal.js";
 import { toolError, toolFailure } from "./failure.js";
 import { formatModelFailure, modelFailureLabel, redactForHost } from "./llm-failure.js";
@@ -138,7 +140,7 @@ export function registerAnsChat(
   // start paths, so a user/project TOML is seen by all three and `sources` can
   // be reported back (#300). ANS_LLM_CONTEXT_WINDOW stays an env-only input
   // (#113): it is a request-budget window, not a TOML model setting.
-  async function getLlmSession(cfg: ResolvedLlmConfig, modelOverride?: string): Promise<LlmSession> {
+  async function getLlmSession(cfg: ResolvedLlmConfig, host: HostEnv, modelOverride?: string): Promise<LlmSession> {
     const providerName = cfg.provider ?? "";
     const modelName = cfg.model ?? "";
     // Custom endpoint trio now comes from the same resolution as the CLI. The
@@ -148,7 +150,7 @@ export function registerAnsChat(
     const api = cfg.api;
     // #113: custom endpoints carry no catalog window; the MCP root reads the env
     // (kernel stays env-free). Malformed values fail the call, not silently 128000.
-    const contextWindow = parseContextWindow(process.env.ANS_LLM_CONTEXT_WINDOW);
+    const contextWindow = parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW);
     // F-A4 tiebreaker: keyHash detects credential rotation on a long-lived MCP
     // server. #300: it hashes the RESOLVED key, so rotation is seen whether the
     // secret came from ANS_LLM_API_KEY or from a user-file env_key indirection.
@@ -221,16 +223,14 @@ export function registerAnsChat(
       inputSchema: fromJsonSchema(KernelJsonSchemas.ans_chat),
     },
     async (args: unknown, ctx?: ServerContext) => {
-      // Design: resolve once per CALL, not once at registration — a host that
-      // edits its user/project TOML is picked up next call, and the standalone
-      // MCP and `ans mcp` take the same path into this one shared resolver (#300).
+      const host = hostSnapshot(eng);
       // Collect the resolver's warnings and surface them on the observation as
       // well as stderr, so a broken TOML or a dropped key is never invisible —
       // an otherwise-valid env config must not make a bad file read as "fine".
       const configWarnings: string[] = [];
       let cfg: ResolvedLlmConfig;
       try {
-        cfg = resolveConfig({ warn: (m) => {
+        cfg = resolveConfig({ ...host, warn: (m) => {
           configWarnings.push(m);
           // The observation records only this warning's count. The resolver's
           // texts are already sanitized at the source (`tomlParseDetail`; the
@@ -404,7 +404,7 @@ export function registerAnsChat(
           let seams: ReturnType<typeof createConsolidationSeams> | undefined;
           if (providerName && modelName) {
             try {
-              const llm = await getLlmSession(cfg);
+              const llm = await getLlmSession(cfg, host);
               if (signal?.aborted) return buildAnsChatCancelledResult();
               // The seams carry this request's own usage counter and budget
               // binding. They are handed to the run as a per-call dependency
@@ -560,7 +560,7 @@ export function registerAnsChat(
         // The catch below words a failure by whether the client was built.
         let sessionReady = false;
         try {
-          const session = await getLlmSession(cfg);
+          const session = await getLlmSession(cfg, host);
           sessionReady = true;
           if (signal?.aborted) return buildAnsChatCancelledResult();
           // #303: this run's own task budget, resolved once the call is really
@@ -595,7 +595,7 @@ export function registerAnsChat(
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
           const recordLookup = isValidSessionHandle(requestedSessionId)
-            ? lookupPiSessionRecord(resolvePiSessionDir(), piSessionKey(requestedSessionId))
+            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), piSessionKey(requestedSessionId))
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);
           if (continuation.block) return toolFailure(hostFailure(continuation.block));
@@ -624,7 +624,7 @@ export function registerAnsChat(
           // The attempt's lease and the runtime's run lock guard the same
           // session, so they read the SAME windows: a shortened
           // ANS_PI_LOCK_STALE_MS applies to an abandoned lease too.
-          const sessionWiring = piSessionOptions(memory.sessionId, session.apiKey);
+          const sessionWiring = piSessionOptions(memory.sessionId, session.apiKey, host.env, host.cwd);
           // Filled in when the attempt starts; the runtime's onRunStart reads it.
           let startedAttempt: { markStarted(): void } | undefined;
           // ponytail: models undefined fix — pass session.models instead of undefined.
@@ -633,7 +633,7 @@ export function registerAnsChat(
             domain,
             fetchProviders: eng.fetchProviders,
             ...memory,
-            domainTomlPath: domainTomlPath(undefined, eng.domainName ?? "default", eng.domainsDirs),
+            domainTomlPath: domainTomlPath(host.cwd, eng.domainName ?? "default", eng.domainsDirs, host.env),
             // The flag and the path both come from the engine: an engine built
             // with no domain name never declared one, so a missing TOML is the
             // legal fallback even if the host sets ANS_DOMAIN after startup.
@@ -703,7 +703,7 @@ export function registerAnsChat(
               store: memory.store,
               sessionId: memory.sessionId,
               projectRoot: attemptProject,
-              piSessionDir: memory.sessionId ? resolvePiSessionDir() : undefined,
+              piSessionDir: sessionWiring.piSessionDir,
               // Same windows the run lock reads (#299 review).
               sessionLock: sessionWiring.sessionLock,
             }, async (attempt) => {

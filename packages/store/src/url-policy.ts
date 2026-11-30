@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
+import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -112,23 +113,27 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // wins over the generated copy in apps/*/domains; CWD is only the fallback for
 // callers that pass no chain. First existing file wins.
 export function domainTomlPath(
-  cwd: string = process.cwd(),
-  name: string = process.env.ANS_DOMAIN?.trim() || "default",
-  extraDomainsDirs: string[] = [],
+  cwd: string,
+  name: string | undefined,
+  extraDomainsDirs: string[] | undefined,
+  env: NodeJS.ProcessEnv,
 ): string {
   // The name comes from env/config here, not just argv; validate before any
   // join so a bad declaration cannot point the loader outside the domains dir.
   // Callers that serve requests catch this and answer the same "invalid name"
   // error the CLI prints, instead of silently reading another domain's rules.
-  const domainName = assertDomainName(name);
+  // An omitted name falls back to the saved `ans domain` selection, so the
+  // persisted config and ANS_DOMAIN go through resolveActiveDomain's rules. A
+  // supplied name is authoritative and must be valid, including an empty one.
+  const domainName = assertDomainName(name ?? resolveActiveDomain(env).name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
-  const envDir = process.env.ANS_DOMAINS_DIR?.trim();
+  const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
     const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
-  for (const dir of extraDomainsDirs) {
+  for (const dir of extraDomainsDirs ?? []) {
     if (!dir) continue;
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
@@ -168,12 +173,12 @@ export interface PolicySourceVersion {
 // watch exactly the same list — a `base` living only in ANS_DOMAINS_DIR was
 // invisible to the envelope while the reloader re-read it, which is the stale
 // cache this check exists to prevent.
-function defaultChainDirs(tomlPath: string): string[] {
+function defaultChainDirs(tomlPath: string, env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
-  const envDir = process.env.ANS_DOMAINS_DIR?.trim();
+  const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) dirs.push(envDir);
   dirs.push(dirname(tomlPath));
-  dirs.push(ansProjectDomainsDir());
+  dirs.push(ansProjectDomainsDir(cwd));
   return dirs;
 }
 
@@ -192,8 +197,13 @@ export interface DomainChainWalk {
 // A base that exists but does not parse still belongs to the chain: it is part
 // of what the policy depends on, and skipping it would hide exactly the kind of
 // breakage this list exists to notice.
-export function walkDomainChain(tomlPath: string, domainsDirs?: string[]): DomainChainWalk {
-  const dirs = domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath);
+export function walkDomainChain(
+  tomlPath: string,
+  domainsDirs: string[] | undefined,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
+): DomainChainWalk {
+  const dirs = domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath, env, cwd);
   const chain: string[] = [tomlPath];
   const probed: string[] = [];
   let cur: ReturnType<typeof loadRawDomain> | undefined;
@@ -225,8 +235,12 @@ export function walkDomainChain(tomlPath: string, domainsDirs?: string[]): Domai
 // The chain's versions at one moment, for the materialized-policy envelope.
 // Recording them is what lets a later reader answer "is this cached policy still
 // the one the declaration says?" without parsing TOML in a dependency-free hook.
-export function domainSourceVersions(tomlPath: string, domainsDirs?: string[]): PolicySourceVersion[] {
-  const walk = walkDomainChain(tomlPath, domainsDirs);
+export function domainSourceVersions(
+  tomlPath: string,
+  domainsDirs: string[] | undefined,
+  opts: { env: NodeJS.ProcessEnv; cwd: string },
+): PolicySourceVersion[] {
+  const walk = walkDomainChain(tomlPath, domainsDirs, opts.env, opts.cwd);
   // Probed-but-absent candidates belong in the envelope too: a `base` that
   // appears in a higher-priority dir later shadows the one recorded here, and
   // without its "-1" the recorded files would all still match while the policy
@@ -369,8 +383,15 @@ export type DomainReloadResult =
       fault: "missing" | "broken";
     };
 
-export function createDomainReloader(tomlPath: string, domainsDirs?: string[], opts?: { forceFirst?: boolean }): () => DomainReloadResult {
-  const getSearchDirs = (): string[] => (domainsDirs ? domainsDirs : defaultChainDirs(tomlPath));
+export function createDomainReloader(
+  tomlPath: string,
+  domainsDirs: string[] | undefined,
+  opts: { forceFirst?: boolean; env: NodeJS.ProcessEnv; cwd: string },
+): () => DomainReloadResult {
+  const env = opts.env;
+  const cwd = opts.cwd;
+  const getSearchDirs = (): string[] =>
+    domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath, env, cwd);
   // Single shared dir order — collectChain and lookupFor must agree so the
   // watched files are exactly the files that would be loaded (grandparent in a
   // different dir would otherwise be missed). Reuse tryLoadRawDomain for the
@@ -391,7 +412,7 @@ export function createDomainReloader(tomlPath: string, domainsDirs?: string[], o
   // One walker (walkDomainChain) shared with the cache envelope, so the files
   // this reloader watches and the files a cached policy claims to depend on are
   // the same list — a disagreement there would let a stale cache look current.
-  const collectChainAndProbed = (): DomainChainWalk => walkDomainChain(tomlPath, getSearchDirs());
+  const collectChainAndProbed = (): DomainChainWalk => walkDomainChain(tomlPath, getSearchDirs(), env, cwd);
 
   const lookupFor = (): ((name: string) => ReturnType<typeof loadRawDomain> | undefined) | undefined => {
     const searchDirs = getSearchDirs();
@@ -410,7 +431,7 @@ export function createDomainReloader(tomlPath: string, domainsDirs?: string[], o
   let mtimes = new Map<string, string>();
   for (const pp of watched) mtimes.set(pp, fileVersion(pp));
   let warnedSig = "";
-  let forcedFirst = opts?.forceFirst === true;
+  let forcedFirst = opts.forceFirst === true;
 
   return () => {
     const forced = forcedFirst;

@@ -110,6 +110,8 @@ async function main() {
     const sessionLedger = new ScopeLedger();
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "test-model", provider: "test" } as any,
@@ -142,6 +144,8 @@ async function main() {
   {
     const retriever = new ScopeRetriever();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever,
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -166,6 +170,8 @@ async function main() {
     // to billing the conversation.
     const retriever2 = new ScopeRetriever();
     const runtime2 = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: retriever2,
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -183,6 +189,8 @@ async function main() {
     const sessionLedger = new ScopeLedger();
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -209,6 +217,8 @@ async function main() {
     taskLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -246,6 +256,8 @@ async function main() {
     taskLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -278,6 +290,8 @@ async function main() {
     sessionLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "m" } as any,
@@ -320,6 +334,8 @@ async function main() {
         result: async () => message,
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: { search: async () => ({}) } as any,
         domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
         model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
@@ -349,6 +365,8 @@ async function main() {
       // task row the main run reserved against (both scopes are the task id).
       const mainRun = new ScopeLedger();
       for await (const _ev of new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: { search: async () => ({}) } as any,
         domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
         model: { id: "m" } as any,
@@ -374,6 +392,8 @@ async function main() {
   // scheduling itself is not asserted here.
   {
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new ScopeRetriever(),
       domain: mockDomain,
       model: { id: "m" } as any,

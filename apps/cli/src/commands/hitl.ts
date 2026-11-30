@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 import { ansProjectHitlPath, atomicWriteFile, canonicalVersion, defaultDomainsDirs, domainTomlPath, emitConfigChangeAudit, loadDomainByNameIn } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { domainSearchDirs } from "../db";
-import { resolveDbPath } from "@anysearch-cli/kernel";
+import { captureHostEnv, resolveDbPath, type HostEnv } from "@anysearch-cli/kernel";
 import { hostMatchesEntry } from "@anysearch-cli/retriever";
 
 interface HitlEntry {
@@ -18,14 +18,9 @@ interface HitlEntry {
   at: string;
 }
 
-function queuePath(): string {
-  return ansProjectHitlPath(process.cwd());
-}
-
-function readQueue(): HitlEntry[] {
-  const p = queuePath();
-  if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8")
+function readQueue(queueFile: string): HitlEntry[] {
+  if (!existsSync(queueFile)) return [];
+  return readFileSync(queueFile, "utf8")
     .split("\n")
     .filter((l) => l.trim())
     .map((l) => {
@@ -36,10 +31,10 @@ function readQueue(): HitlEntry[] {
 
 // Add host to the active domain TOML [sources].urlAllowlist (append-style, section-replace
 // semantics preserved). Returns true on write.
-function allowHost(host: string): boolean {
-  const domainName = resolveActiveDomain().name;
-  const dirs = domainSearchDirs();
-  const tomlPath = domainTomlPath(process.cwd(), domainName, dirs);
+function allowHost(host: string, hostEnv: HostEnv): boolean {
+  const domainName = resolveActiveDomain(hostEnv.env).name;
+  const dirs = domainSearchDirs(hostEnv.env, hostEnv.cwd);
+  const tomlPath = domainTomlPath(hostEnv.cwd, domainName, dirs, hostEnv.env);
   if (!existsSync(tomlPath)) throw new Error("domain TOML not found: " + tomlPath);
   const beforeHosts = loadDomainByNameIn(domainName, dirs).sources.urlAllowlist ?? [];
   // An already-allowed host writes nothing but still clears its queue entries,
@@ -48,7 +43,7 @@ function allowHost(host: string): boolean {
   // Only the operator's own dirs are writable: a TOML found elsewhere (the
   // packaged domains dir, or a parent project's) is shared by other projects,
   // replaced on upgrade, or read-only in a global install.
-  const writableDirs = defaultDomainsDirs();
+  const writableDirs = defaultDomainsDirs(hostEnv.env, hostEnv.cwd);
   if (!writableDirs.map((d) => resolve(d)).includes(resolve(dirname(tomlPath)))) {
     throw new Error(
       "refusing to write " + tomlPath + ": it is outside your own domains dirs ("
@@ -81,12 +76,12 @@ function allowHost(host: string): boolean {
   // D5: structured atomic write (tmp + rename); round-trip verify below.
   atomicWriteFile(tomlPath, next.join("\n"));
   // Verify: the written TOML must still parse and expose the host.
-  const schema = loadDomainByNameIn(domainName, domainSearchDirs());
+  const schema = loadDomainByNameIn(domainName, dirs);
   if (!(schema.sources.urlAllowlist ?? []).includes(host)) {
     throw new Error("allowlist write did not round-trip for host" + host);
   }
   // D8: ConfigChange audit event into the local trace store (fail-open).
-  void emitConfigChangeAudit(resolveDbPath(), {
+  void emitConfigChangeAudit(resolveDbPath(hostEnv.env), {
     actor: "cli",
     source: "cli",
     path: tomlPath,
@@ -97,6 +92,7 @@ function allowHost(host: string): boolean {
 }
 
 export async function runHitl(args: string[]): Promise<number> {
+  const hostEnv = captureHostEnv();
   const sub = args[0];
   const allowIdx = args.indexOf("--allow-url");
   const allowHostArg = allowIdx >= 0 ? args[allowIdx + 1] : undefined;
@@ -118,7 +114,8 @@ export async function runHitl(args: string[]): Promise<number> {
       ].join("\n"));
       return 0;
     }
-    const entries = readQueue();
+    const queueFile = ansProjectHitlPath(hostEnv.cwd);
+    const entries = readQueue(queueFile);
     if (entries.length === 0) {
       process.stdout.write("hitl queue empty\n");
       return 0;
@@ -136,10 +133,11 @@ export async function runHitl(args: string[]): Promise<number> {
       process.stderr.write("ans hitl: invalid host" + allowHostArg + "\n");
       return 1;
     }
-    const changed = allowHost(host);
-    const remaining = readQueue().filter((e) => !hostMatchesEntry(host, e.host));
-    mkdirSync(dirname(queuePath()), { recursive: true });
-    writeFileSync(queuePath(), remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
+    const changed = allowHost(host, hostEnv);
+    const queueFile = ansProjectHitlPath(hostEnv.cwd);
+    const remaining = readQueue(queueFile).filter((e) => !hostMatchesEntry(host, e.host));
+    mkdirSync(dirname(queueFile), { recursive: true });
+    writeFileSync(queueFile, remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
     process.stdout.write(
       (changed ? "allowed " + host : "already allowed" + host) +
       "; queue now" + remaining.length + " pending\n",

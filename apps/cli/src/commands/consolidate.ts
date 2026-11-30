@@ -223,7 +223,7 @@ export async function runConsolidate(argv: string[]): Promise<number> {
   const budgetConstraint = resolveDomainConstraint({
     name: active.name,
     declared: active.declared,
-    dirs: domainSearchDirs(),
+    dirs: domainSearchDirs(process.env, process.cwd()),
   });
   if (budgetConstraint.state === "failed" && budgetConstraint.fatal) {
     process.stderr.write("ans consolidate: " + describeDomainFailure(budgetConstraint) + "\n");

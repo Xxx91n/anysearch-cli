@@ -148,22 +148,25 @@ class FetchRunState {
   readonly declinedTrust = new Set<string>();
   /** Hosts the user agreed to but the ticket could not be written; no re-prompt. */
   readonly failedTrust = new Set<string>();
-  // 一家整家坏了就记在这里：本轮剩下的调用都跳过它，下一轮 run 是新实例、重新试。
-  readonly deadProviders = new Set<string>();
-  // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当本轮卡死了。
-  readonly consecutiveTimeouts = new Map<string, number>();
+  // 一家整家坏了就记在这里；state 每个 run 新建，不能跨 run 复用。Identity,
+  // not id: a credential refresh splices in new arm objects with the same id,
+  // and those must get their own first attempt. Dead/consecutive marks are
+  // therefore per generation, not merely per provider name.
+  readonly deadProviders = new Set<FetchProvider>();
+  // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当这一代卡死了。
+  readonly consecutiveTimeouts = new Map<FetchProvider, number>();
 
   noteCall(provider: string): void {
     this.calls.set(provider, (this.calls.get(provider) ?? 0) + 1);
   }
 
-  noteTimeout(provider: string): number {
+  noteTimeout(provider: FetchProvider): number {
     const next = (this.consecutiveTimeouts.get(provider) ?? 0) + 1;
     this.consecutiveTimeouts.set(provider, next);
     return next;
   }
 
-  clearTimeouts(provider: string): void {
+  clearTimeouts(provider: FetchProvider): void {
     this.consecutiveTimeouts.delete(provider);
   }
 
@@ -603,7 +606,7 @@ async function runProviders(
     if (pending.size === 0) break;
     // 这家本轮别再叫了：已经坏到不可能在同一次 run 里恢复，再叫只会计一次 calls。
     // 状态只在这一次 run 内存活——工具实例是每轮 run 新建的。
-    if (state.deadProviders.has(provider.id)) continue;
+    if (state.deadProviders.has(provider)) continue;
     const entries = [...pending.values()];
     const perCall = Math.max(1, Math.trunc(provider.maxUrlsPerCall) || 1);
     for (let offset = 0; offset < entries.length; offset += perCall) {
@@ -655,15 +658,15 @@ async function runProviders(
         if (timedOut) {
           // 单页慢不废掉整家，但同一家连撞两次超时墙（比如按 1 个 URL 切分片撞上彻底
           // 无响应的源）就当本轮卡死了，立刻摘掉，别排着队把后面分片都等一遍。
-          if (state.noteTimeout(provider.id) >= MAX_CONSECUTIVE_TIMEOUTS) {
-            state.deadProviders.add(provider.id);
+          if (state.noteTimeout(provider) >= MAX_CONSECUTIVE_TIMEOUTS) {
+            state.deadProviders.add(provider);
             continue providerLoop;
           }
           continue;
         }
         // This arm is down. Skip its remaining chunks and leave every URL for
         // the next arm instead of spending calls against the same failure.
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
 
@@ -676,7 +679,7 @@ async function runProviders(
           entry.lastClass = "permanent-protocol";
           entry.lastMessage = "抓页信息源返回了坏形状";
         }
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
       gotAnyResponse = true;
@@ -698,9 +701,9 @@ async function runProviders(
       // 这一批已经读到的页留着，没读的（包括这一页）交给下一家。
       let armDown = false;
       if (batchTimedOut) {
-        if (state.noteTimeout(provider.id) >= MAX_CONSECUTIVE_TIMEOUTS) armDown = true;
+        if (state.noteTimeout(provider) >= MAX_CONSECUTIVE_TIMEOUTS) armDown = true;
       } else {
-        state.clearTimeouts(provider.id);
+        state.clearTimeouts(provider);
       }
       for (const failure of envelope.failures) {
         const identity = normalizeUrlIdentity(failure.url);
@@ -726,7 +729,7 @@ async function runProviders(
       if (armDown) {
         // The pages this batch already read stay; every unread URL goes to the
         // next arm, and the remaining chunks for this arm are skipped.
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
       // A URL the adapter did not mention stays pending for the next arm. With
@@ -809,6 +812,9 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
         ? Math.min(FETCH_LIMITS.maxCharacters, wanted)
         : FETCH_LIMITS.maxCharacters;
 
+      // One arms snapshot per tool call, taken before the trust branch so no
+      // credential swap can mix generations inside this call.
+      const providersForRun = [...options.providers];
       if (record.requestTrustFor !== undefined) {
         const handled = await handleTrustRequest(record.requestTrustFor, handles, options, state, signal);
         if (handled) return handled;
@@ -888,7 +894,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       let batch: FetchBatch = { pages: [], failures: [], budgetStopped: false, gotAnyResponse: true, unread: [] };
       if (toRead.length > 0) {
-        if (options.providers.length === 0) {
+        if (providersForRun.length === 0) {
           const cls: ProviderErrorClass = "permanent-protocol";
           batch.failures = toRead.map((target) => ({
             url: target.requestUrl,
@@ -898,7 +904,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           }));
         } else {
           batch = await runProviders(
-            options.providers,
+            providersForRun,
             toRead.map((target) => ({ identity: target.identity, url: target.requestUrl })),
             state,
             options,
@@ -985,7 +991,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       // A cached page, an exhausted quota and a missing source are not failed
       // reads, so none of them advances the empty streak.
       const pageBudgetBlocked = toRead.length === 0 && newTargets.length > 0;
-      const noProviders = toRead.length > 0 && options.providers.length === 0;
+      const noProviders = toRead.length > 0 && providersForRun.length === 0;
       const cacheOnly = toRead.length === 0 && newTargets.length === 0 && pages.length > 0
         && failures.length === 0 && rejected.length === 0;
       const skippedRead = batch.budgetStopped || pageBudgetBlocked || noProviders || cacheOnly;
@@ -999,8 +1005,11 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       // 跑完这一批再看是不是全军覆没：最后一家正好在这次退场时，当次就告诉模型别再试，
       // 不然给一句「稍后再试」，模型只会白跑一次不发请求的空调用。
-      const allArmsRetired = options.providers.length > 0
-        && options.providers.every((provider) => state.deadProviders.has(provider.id));
+      // A refresh may splice in new objects while this read runs. "All retired"
+      // means the current generation has no live arm left to try.
+      const liveCurrent = options.providers.filter((provider) => !state.deadProviders.has(provider));
+      const allArmsRetired = providersForRun.length > 0 && liveCurrent.length === 0;
+      const reportProviders = [...providersForRun, ...options.providers];
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;
@@ -1017,11 +1026,11 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           reason: rejection.reason,
           message: rejection.message,
         })),
-        providers: options.providers
-          .map((provider) => ({
-            id: provider.id,
-            calls: state.calls.get(provider.id) ?? 0,
-            pages: state.pagesByProvider.get(provider.id) ?? 0,
+        providers: [...new Set(reportProviders.map((provider) => provider.id))]
+          .map((id) => ({
+            id,
+            calls: state.calls.get(id) ?? 0,
+            pages: state.pagesByProvider.get(id) ?? 0,
           }))
           .filter((entry) => entry.calls > 0 || entry.pages > 0),
         pagesRead: state.pagesRead,

@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createEngine } from "../src/composition";
+import { withHost } from "./helpers/host";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-composition-vertical-"));
 try {
@@ -26,7 +27,7 @@ try {
   ].join("\n"), "utf8");
 
   let threw = "";
-  try { createEngine("badvert", { domainsDirs: [dir], dbPath: ":memory:" }); }
+  try { createEngine("badvert", withHost({ domainsDirs: [dir], dbPath: ":memory:" })); }
   catch (e) { threw = String(e); }
   assert.ok(threw.includes("Domain schema:") && threw.includes("sources.vertical"),
     "malformed sources.vertical propagates (got: " + threw.slice(0, 200) + ")");
@@ -42,7 +43,7 @@ try {
     "",
   ].join("\n"), "utf8");
   threw = "";
-  try { createEngine("badlist", { domainsDirs: [dir], dbPath: ":memory:" }); }
+  try { createEngine("badlist", withHost({ domainsDirs: [dir], dbPath: ":memory:" })); }
   catch (e) { threw = String(e); }
   assert.ok(threw.includes("Domain schema:") && threw.includes("urlAllowlist"),
     "malformed urlAllowlist propagates (got: " + threw.slice(0, 200) + ")");
@@ -53,7 +54,7 @@ try {
   // here asserted the opposite and was replaced by this stricter one plus the
   // convention-default case below, which keeps the legal fallback.
   let missing = "";
-  try { createEngine("no-such-domain-here", { domainsDirs: [dir], dbPath: ":memory:" }); }
+  try { createEngine("no-such-domain-here", withHost({ domainsDirs: [dir], dbPath: ":memory:" })); }
   catch (e) { missing = String(e); }
   assert.ok(missing.includes("no-such-domain-here"),
     "declared-but-missing domain stops the build (got: " + missing.slice(0, 200) + ")");
@@ -63,9 +64,9 @@ try {
   // A convention default (the product's own "default", not something the
   // operator named) still falls back: absent ≠ broken, and chat must keep
   // answering on an install whose default TOML is missing.
-  const fallback = createEngine("no-such-domain-here", {
+  const fallback = createEngine("no-such-domain-here", withHost({
     domainsDirs: [dir], dbPath: ":memory:", domainDeclared: false,
-  });
+  }));
   assert.ok(fallback.retriever, "undeclared convention default still resolves to a full-fanout engine");
   (fallback.store as { close?: () => void }).close?.();
   fallback.observation.close();
@@ -82,7 +83,7 @@ try {
     'adapter = "none"',
     "",
   ].join("\n"), "utf8");
-  const g = createEngine("goodvert", { domainsDirs: [dir], dbPath: ":memory:" });
+  const g = createEngine("goodvert", withHost({ domainsDirs: [dir], dbPath: ":memory:" }));
   assert.ok(g.retriever, "well-formed vertical domain resolves to an engine");
   (g.store as { close?: () => void }).close?.();
   g.observation.close();

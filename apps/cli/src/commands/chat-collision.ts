@@ -4,7 +4,6 @@ import type { Readable, Writable } from "node:stream";
 import type { ChatCollisionChoice } from "@anysearch-cli/kernel";
 
 interface CollisionTerminal {
-  isTTY: boolean;
   input?: Readable;
   output?: Writable;
   ask?: (question: string) => Promise<string>;
@@ -14,9 +13,10 @@ interface CollisionTerminal {
 /** The host decides whether a person can answer; the attempt owns the lease. */
 export async function chooseChatCollision(
   sessionId: string,
-  terminal: CollisionTerminal = { isTTY: Boolean(process.stdin.isTTY) && !process.env.ANS_NO_INTERACTIVE },
+  interactive: boolean,
+  terminal: CollisionTerminal = {},
 ): Promise<ChatCollisionChoice> {
-  if (!terminal.isTTY) return "stop";
+  if (!interactive) return "stop";
   const question = "这段会话正在别处运行（" + sessionId + "）。[1/fork] 另开一份接着聊，[2/wait] 等它跑完；直接回车不动：";
   let answer: string;
   try {

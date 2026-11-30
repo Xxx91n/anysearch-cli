@@ -55,6 +55,7 @@ function seedRecord(dir: string, sessionId: string, entries: Array<Record<string
 function chatRuntime(dir: string, sessionId: string, streamFn: unknown, signal?: AbortSignal,
   compaction?: Pick<PiAgentRuntimeOptions, "contextWindow" | "piCompaction">) {
   return new PiAgentRuntime({
+    env: process.env,
     cwd: dir, piSessionDir: dir, sessionId, domain: domain as any, model, streamFn, signal,
     getApiKey: async () => "probe-key",
     retriever: { async search() { throw new Error("恢复时执行了搜索"); } } as any,

@@ -8,30 +8,39 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
-import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain } from "@anysearch-cli/kernel";
+import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, captureHostEnv, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, type HostEnv } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
-import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
+import { createPersistentEngine, searchCredentialSeam } from "../db";
 import { createEngine } from "../composition";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
-import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveConfigHome, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
+import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { wireChatMemory } from "./chat-memory";
 import { wireChatTaskBudget } from "./chat-task-budget";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
 
+/** One terminal-interactivity rule for collision prompts and the agent run. */
+function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(process.stdin.isTTY) && !env.ANS_NO_INTERACTIVE;
+}
+
 /**
  * 给 `ans chat` 建检索引擎：主路径和两条兜底共用同一份 8 秒预算。
+ * The credential file is parsed once at command start; an edit takes effect
+ * on the next `ans chat`.
  */
 export function createChatEngine(
   mode: "persistent" | "memory",
   domain: string | undefined,
-  opts: { domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
+  opts: { host: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents },
 ): CompositionResult {
   const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
+  const host = opts.host;
   if (mode === "memory") {
     return createEngine(domain, {
+      host,
       searchCredentials: searchCredentialSeam(opts.credentialsFile),
       ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
       ...timeout,
@@ -39,6 +48,7 @@ export function createChatEngine(
   }
   return createPersistentEngine(domain, {
     ...opts,
+    host,
     ...timeout,
   });
 }
@@ -54,7 +64,9 @@ export async function runChat(argv: string[]): Promise<number> {
   }
   const printOnly = options.print || options.retryInterrupted;
   const logProgress = printOnly ? console.error : console.log;
-  const project = resolveProjectContext();
+  // One frozen environment for the whole chat run; env/home/cwd reads below come from it.
+  const host = captureHostEnv();
+  const project = resolveProjectContext(host.cwd, host.env);
 
   // Initialize retriever + domain over the DURABLE store (#129).
   // Design: use createPersistentEngine (ANS_DB_PATH, default
@@ -68,32 +80,33 @@ export async function runChat(argv: string[]): Promise<number> {
   // `active.declared` is what tells the engine whether a missing TOML is a fault
   // or the product's own default convention; the engine refuses the first and
   // falls back on the second, so this path does not re-decide it.
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(host.env);
   const domainName = active.name;
 
   // Design: parse the user credential file once here, hand the result to
   // both consumers, and report its fault here — so a broken file is said once.
-  // The model resolver also gets this `home`, since its endpoint-mismatch
+  // The model resolver also gets `host.home`, since its endpoint-mismatch
   // warning names that path.
-  const configHome = resolveConfigHome();
-  const credentialFile = readUserCredentials({ home: configHome });
+  const credentialFile = readUserCredentials({ home: host.home });
   const credentialFault = credentialFileWarning(credentialFile);
   if (credentialFault) process.stderr.write("[config] " + credentialFault + "\n");
 
   let engine: CompositionResult;
   let domain: DomainConfigPort;
   // sessions.domain is metadata only; record the domain actually in use so a
-  // fallback run does not claim a domain that failed to load.
+  // fallback run does not claim a domain that failed to load. All three engine
+  // fallbacks below see the same `host` snapshot.
   let sessionDomain = domainName;
   // False only when the durable DB could not be opened at all; an in-memory
   // store must not be registered as a resumable session.
   let durableStore = true;
   try {
     engine = createChatEngine("persistent", domainName, {
+      host,
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
     });
-    domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs()) as DomainConfigPort;
+    domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs) as DomainConfigPort;
   } catch (e: any) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the
@@ -119,6 +132,7 @@ export async function runChat(argv: string[]): Promise<number> {
     let persistentOk = true;
     try {
       engine = createChatEngine("persistent", undefined, {
+        host,
         credentialsFile: credentialFile,
       });
     } catch (e2: any) {
@@ -129,6 +143,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
       // 那一份解析结果，不再读第二次。
       engine = createChatEngine("memory", undefined, {
+        host,
         credentialsFile: credentialFile,
       });
     }
@@ -152,7 +167,7 @@ export async function runChat(argv: string[]): Promise<number> {
       console.log(root ? "项目：" + root : "未归属会话（没有可靠的项目记录）");
       // A damaged row is still listed, with what is wrong with it: the user may
       // want to inspect or repair that file by hand.
-      const readRecord = chatRecordReader(resolvePiSessionDir());
+      const readRecord = chatRecordReader(resolvePiSessionDir(host.env));
       for (const line of formatChatList(readRecord, store.listChatSessions(root))) {
         console.log(line);
       }
@@ -160,12 +175,12 @@ export async function runChat(argv: string[]): Promise<number> {
     }
     // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。
     requestedSessionId = selectChatSession(store, options, project.root,
-      printOnly ? undefined : chatRecordReader(resolvePiSessionDir()));
+      printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
   } catch (error: any) { process.stderr.write(error.message + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
-  const cfg = resolveLlmConfig({ home: configHome, flags, credentialsFile: credentialFile });
+  const cfg = resolveLlmConfig({ home: host.home, env: host.env, cwd: host.cwd, flags, credentialsFile: credentialFile });
   if (!cfg.provider || !cfg.model) {
     // #581: say what the files actually are, in one fixed order: broken file(s),
     // then the half-written one (file, env, or CLI layer), then the stored key
@@ -176,7 +191,7 @@ export async function runChat(argv: string[]): Promise<number> {
     if (gap) process.stderr.write(gap + "\n");
     if (needsLlmSetupHint(cfg)) {
       process.stderr.write("LLM provider not configured.\n");
-      process.stderr.write("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath() + ")\n");
+      process.stderr.write("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath(host.home) + ")\n");
       process.stderr.write("Or:       export ANS_LLM_PROVIDER=anthropic ANS_LLM_MODEL=claude-sonnet-4-6\n");
     }
     return 3;
@@ -193,7 +208,7 @@ export async function runChat(argv: string[]): Promise<number> {
       provider: cfg.provider, model: cfg.model, baseUrl: cfg.baseUrl, api: cfg.api, apiKey: cfg.apiKey,
       // #113: custom endpoints have no catalog window; the wiring
       // reads the env here (kernel stays env-free). Unknown window -> 128000.
-      contextWindow: parseContextWindow(process.env.ANS_LLM_CONTEXT_WINDOW),
+      contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
   } catch (e: any) {
     process.stderr.write("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
@@ -227,7 +242,7 @@ export async function runChat(argv: string[]): Promise<number> {
   // they must read the SAME windows: an operator (or a test) shortening
   // ANS_PI_LOCK_STALE_MS expects an abandoned lease to clear on that shorter
   // window too.
-  const sessionWiring = piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey);
+  const sessionWiring = piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey, host.env, host.cwd);
   // Filled in when the attempt starts; the runtime's onRunStart reads it.
   let startedAttempt: { markStarted(): void } | undefined;
 
@@ -274,11 +289,12 @@ export async function runChat(argv: string[]): Promise<number> {
       store: durableStore ? store : undefined,
       sessionId: memory.sessionId,
       projectRoot: attemptProject,
-      piSessionDir: durableStore && memory.sessionId ? resolvePiSessionDir() : undefined,
+      piSessionDir: durableStore && memory.sessionId ? resolvePiSessionDir(host.env) : undefined,
       // Same windows the run lock reads, so a shortened stale window applies to
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,
-      onBusy: printOnly ? undefined : chooseChatCollision,
+      onBusy: printOnly ? undefined : (sessionId) =>
+        chooseChatCollision(sessionId, canAskTerminal(host.env)),
     }, async (attempt) => {
       startedAttempt = attempt;
       if (attempt.sessionId && attempt.sessionId !== memory.sessionId) {
@@ -296,7 +312,7 @@ export async function runChat(argv: string[]): Promise<number> {
       };
       // Construct PiAgentRuntime and run.
       // models undefined fix — session.models is now properly initialized.
-      const interactive = !printOnly && !process.env.ANS_NO_INTERACTIVE;
+      const interactive = !printOnly && canAskTerminal(host.env);
       const runtime = new PiAgentRuntime({
         signal: cancellation.signal,
         retriever,
@@ -307,7 +323,7 @@ export async function runChat(argv: string[]): Promise<number> {
         // the real `ans chat` path instead of being silently skipped.
         ...memory,
         // lazy mtime re-read lets `ans hitl --allow-url` write-back take effect live.
-        domainTomlPath: domainTomlPath(undefined, engine.domainName ?? "default", engine.domainsDirs),
+        domainTomlPath: domainTomlPath(host.cwd, engine.domainName ?? "default", engine.domainsDirs, host.env),
         // Only a domain the engine actually loaded makes a missing TOML a fault.
         domainDeclared: engine.domainName !== undefined && engine.domainDeclared === true,
         // #188: same dirs the engine loaded the domain from, so the run-boundary
@@ -328,7 +344,7 @@ export async function runChat(argv: string[]): Promise<number> {
         // PI owns the session record; key it by the same stable handle the store
         // uses so an explicit continuation restores the full conversation.
         // A store-less run has no resumable handle, so it stays in memory.
-        ...piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey),
+        ...piSessionOptions(durableStore ? memory.sessionId : undefined, session.apiKey, host.env, host.cwd),
         ...(printOnly ? { sessionLock: { ...sessionWiring.sessionLock, waitMs: 0 } } : {}),
         requirePiSessionRecord: !!requestedSessionId,
         // #299: the runtime names the exact moment the provider is reached. The

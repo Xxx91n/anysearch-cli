@@ -7,8 +7,8 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type EnvelopeArmLists } from "@anysearch-cli/kernel";
-import { buildVerticalSpec, isPartialPool, pickUnseenUrlResults, type ProviderErrorClass } from "@anysearch-cli/retriever";
+import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type EnvelopeArmLists } from "@anysearch-cli/kernel";
+import { buildVerticalSpec, isPartialPool, pickUnseenUrlResults, type EnvelopeCredentialSources, type ProviderErrorClass } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";
@@ -62,6 +62,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // before this assignment), so the table can still be an earlier round's.
         let lastRoundProviderElapsedMs: Record<string, number> = {};
         let lastEnvelope: any = null;
+        // The credential generation follows the last round that actually ran,
+        // not an earlier envelope whose arm lists happened to be readable.
+        let lastCredentialSources: EnvelopeCredentialSources | null = null;
+        let lastProviderBuildErrors: Record<string, string> = eng.providerBuildErrors;
         // Any completed round that was cut short means the merged pool is
         // missing results, even when the last round came back whole. The arm
         // list stays last-round only; this flag is the call-level fact.
@@ -97,6 +101,11 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               signal,
             });
             rounds++;
+            // A custom RetrieverPort may omit these; the shared helper falls
+            // back to the engine's own record and keeps the key present.
+            const generation = envelopeGeneration(envelope, eng);
+            lastCredentialSources = generation.credentialSources;
+            lastProviderBuildErrors = generation.providerBuildErrors;
             // #209: a cancelled research call stops after the aborted round —
             // no further provider quota, no post-cancellation work.
             if (signal?.aborted) break;
@@ -162,7 +171,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             return toolFailure(allProvidersFailedText("research_web", failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds));
           }
           // Partial success: at least one arm answered in some round.
-          const providerFailures = providerFailureMetadata(eng, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          // Build errors and credential labels travel with the last round
+          // that actually ran, even when its arm lists were unreadable or the
+          // caller aborted it.
+          const providerFailures = providerFailureMetadata(failedProvidersList, lastProviderBuildErrors, providerErrorClasses, providerErrorRetryAfterSeconds);
 
           // Re-derive attribution over the MERGED result set so claim
           // evidence sourceKeys point into the same results array this tool returns.
@@ -223,7 +235,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               // The round whose arm lists could not be read, when one was.
               ...(armStateUnknown ? { armStateUnknown } : {}),
               // Same record as structuredContent: some hosts read only this text half.
-              credentialSources: eng.credentialSources ?? null,
+              credentialSources: lastCredentialSources,
               // resolved vertical routing (query-level spec, applied to every round).
               vertical: vertical ?? null,
               // Partial-failure metadata rides the successful result.
@@ -259,8 +271,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             deadlineMs,
             providerElapsedMs: lastRoundProviderElapsedMs,
             ...(armStateUnknown ? { armStateUnknown } : {}),
-            // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-            credentialSources: eng.credentialSources ?? null,
+            // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
+            credentialSources: lastCredentialSources,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

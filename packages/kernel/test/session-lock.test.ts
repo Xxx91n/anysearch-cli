@@ -469,6 +469,8 @@ async function main() {
     {
       const piDir = join(workDir, "w1-pi");
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: slowProvider("W1-ANSWER", 700) as any,
         sessionId: "w1-session", piSessionDir: piDir,
@@ -490,12 +492,16 @@ async function main() {
     // ---------- W2: same-process same-session wait has the same cap ----------
     {
       const runtime1 = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: slowProvider("W2-A", 1_200) as any,
         sessionId: "w2-session",
         getApiKey: async () => "probe-key",
       });
       const runtime2 = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: slowProvider("W2-B", 50) as any,
         sessionId: "w2-session",
@@ -506,6 +512,8 @@ async function main() {
       // Give the first run a moment to take its slot before contending.
       await new Promise((r) => setTimeout(r, 200));
       const immediate = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: slowProvider("W2-DEFAULT", 50) as any,
         sessionId: "w2-session",
@@ -547,12 +555,16 @@ async function main() {
         };
       };
       const a = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: timed("a")("W3-A", 900) as any,
         sessionId: "w3-a", piSessionDir: piDir,
         getApiKey: async () => "probe-key",
       });
       const b = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: timed("b")("W3-B", 900) as any,
         sessionId: "w3-b", piSessionDir: piDir,

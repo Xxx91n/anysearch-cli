@@ -397,6 +397,38 @@ export function retryAfterSeconds(errText: string): number | null {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : null;
 }
 
+/** Where one arm's key came from in a credential generation. */
+export type EnvelopeCredentialSourceLabel = "env" | "user" | "none";
+// Kernel composition builds a Record from this list, so adding a provider here
+// fails that build until the new arm is taught too.
+export type EnvelopeCredentialProviderId = "tavily" | "exa" | "anysearch";
+export type EnvelopeCredentialSourceMap = Record<EnvelopeCredentialProviderId, EnvelopeCredentialSourceLabel>;
+// `unknown` is only for a fault reported through the public seam; the kernel
+// maps it into the notice and the envelope may carry it unchanged.
+export type EnvelopeCredentialFileFaultKind = "unreadable" | "not-json" | "invalid-structure" | "invalid-record" | "unknown";
+/** Errnos the reader can report; keep this a closed set like store's. */
+export type EnvelopeCredentialFileFaultErrno =
+  | "EACCES" | "EPERM" | "EROFS" | "EISDIR" | "ENOTDIR" | "ENAMETOOLONG"
+  | "EMFILE" | "ENFILE" | "EBUSY" | "ETIMEDOUT" | "ENOSPC" | "EIO";
+/** The human-readable file fault a resolved generation may carry. */
+export interface EnvelopeCredentialFileFault {
+  kind: EnvelopeCredentialFileFaultKind;
+  notice: string;
+  errno?: EnvelopeCredentialFileFaultErrno;
+}
+/** A completed resolution: every provider id is labelled. */
+export interface EnvelopeResolvedCredentialSources extends EnvelopeCredentialSourceMap {
+  status: "resolved";
+  credentialFileFault?: EnvelopeCredentialFileFault;
+}
+/** A resolution that threw: this call did not adopt the new generation's keys. */
+export interface EnvelopeFailedCredentialSources {
+  status: "failed";
+  /** Sanitized reason only; never a raw path, key fragment, or exception text. */
+  error: string;
+}
+export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
+
 // Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
   results: NormalizedResult[];
@@ -437,6 +469,14 @@ export interface FusedEnvelope {
     observational?: {
       webProviderLedger?: WebProviderLedger;
     };
+    // The credential generation this fanout used. `credentialSources` is the
+    // resolution record; an absent field means this retriever did not report a
+    // generation (consumers fall back to the engine's own record), while an
+    // explicit `null` means the engine has no credential seam. `providerBuildErrors`
+    // maps a provider id to the safe reason its arm never built. Both are written
+    // once per fanout, so a later swap cannot relabel this result.
+    credentialSources?: EnvelopeCredentialSources | null;
+    providerBuildErrors?: Record<string, string>;
     // five-value search outcome, written by the kernel on every search it
     // assembles; how each value is decided lives in outcome.ts and nowhere else
     // (research_web maps it once at its exit — that is the tool's call verdict,

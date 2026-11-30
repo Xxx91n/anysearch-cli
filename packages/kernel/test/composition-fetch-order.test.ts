@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 import { createEngine } from "../src/composition";
+import { withHost } from "./helpers/host";
 
 function closeResult(r: { store: unknown; observation: { close?: () => void } }) {
   (r.store as { close?: () => void }).close?.();
@@ -34,7 +35,7 @@ function writesDomain(name: string, enabled: string[]): void {
 try {
   // ---- no domain: all three arms, fixed order -----------------------------
   {
-    const engine = createEngine(undefined, { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const engine = createEngine(undefined, withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     try {
       assert.deepEqual(engine.fetchProviders?.map((provider) => provider.id), ["exa", "tavily", "anysearch"],
         "the default engine builds page reads Exa -> Tavily -> AnySearch");
@@ -44,7 +45,7 @@ try {
   // ---- domain order is overridden by the fixed order ----------------------
   {
     writesDomain("reversed", ["anysearch", "tavily"]);
-    const engine = createEngine("reversed", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const engine = createEngine("reversed", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     try {
       assert.deepEqual(engine.fetchProviders?.map((provider) => provider.id), ["tavily", "anysearch"],
         "the enabled set decides membership, not the TOML order");
@@ -54,7 +55,7 @@ try {
   // ---- one enabled arm: the other two are not built -----------------------
   {
     writesDomain("solo", ["anysearch"]);
-    const engine = createEngine("solo", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+    const engine = createEngine("solo", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
     try {
       assert.deepEqual(engine.fetchProviders?.map((provider) => provider.id), ["anysearch"],
         "a one-arm domain builds one page-read arm");
@@ -70,7 +71,7 @@ try {
       // The same unusable-key sample the search-side build-error test uses. It
       // makes createExaFetchProvider throw, so only the fetch arm is missing.
       process.env.EXA_API_KEY = "sk-secret-do-not-log\nheader-fault";
-      const engine = createEngine(undefined, { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+      const engine = createEngine(undefined, withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
       try {
         assert.deepEqual(engine.fetchProviders?.map((provider) => provider.id), ["tavily", "anysearch"],
           "a throwing fetch construction drops that arm only");
@@ -91,7 +92,7 @@ try {
     let captured = "";
     try {
       process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
-      const engine = createEngine("typo", { domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials });
+      const engine = createEngine("typo", withHost({ domainsDirs: [dir], dbPath: ":memory:", searchCredentials: envCredentials }));
       try {
         assert.deepEqual(engine.fetchProviders?.map((provider) => provider.id), ["tavily"],
           "a misspelt id is not built and does not take the real arm with it");

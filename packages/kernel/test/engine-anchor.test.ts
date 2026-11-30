@@ -7,6 +7,7 @@
 
 import { RetroaererdEngine } from "../src/engine";
 import { createEngine } from "../src/composition";
+import { withHost } from "./helpers/host";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import type { RetrieverPort, DomainConfigPort } from "../src/ports";
 import { SqliteSessionStore, BudgetLedger } from "@anysearch-cli/store";
@@ -126,7 +127,7 @@ async function main() {
     'adapter = "none"',
     "",
   ].join("\n"), "utf8");
-  const eng = createEngine("mockonly", { domainsDirs: [domainsDir] });
+  const eng = createEngine("mockonly", withHost({ domainsDirs: [domainsDir] }));
   // register a deterministic arm so the search reaches the engine.
   assert(eng.config !== undefined, "5: mockonly domain loaded (no real-provider fallback)");
   (eng.retriever as unknown as { registerProvider: (p: SearchProvider) => void })
@@ -191,7 +192,7 @@ async function main() {
   // 7. Wiring + an explicitly registered budget row: #187's
   //    registration seam and the engine gate work together on the
   //    production-shaped path (createEngine + Query.sessionId).
-  const tight = createEngine("mockonly", { domainsDirs: [domainsDir] });
+  const tight = createEngine("mockonly", withHost({ domainsDirs: [domainsDir] }));
   assert(tight.config !== undefined, "7: mockonly domain loaded (no real-provider fallback)");
   (tight.retriever as unknown as { registerProvider: (p: SearchProvider) => void })
     .registerProvider(mockProvider("tight", ["https://tight.example/x"]));
@@ -224,6 +225,8 @@ async function main() {
     hooks: { toolWhitelist: [] }, rag: { adapter: "none" },
   };
   const wiredRuntime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: captureRetriever, store: {} as any, sessionId: "wired-session",
     domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
   });
@@ -233,6 +236,8 @@ async function main() {
   assert((wiredRuntime as unknown as { gate?: { deps?: { retriever?: unknown } } }).gate?.deps?.retriever
     === (wiredRuntime as unknown as { scopedRetriever: unknown }).scopedRetriever, "8: sufficiency gate shares the scoped retriever");
   const halfRuntime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: captureRetriever, sessionId: "orphan-session",
     domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
   });

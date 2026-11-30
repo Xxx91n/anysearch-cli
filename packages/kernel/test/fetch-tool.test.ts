@@ -1277,6 +1277,41 @@ async function main() {
       assert(asked === 1, "a settled host is never asked twice");
     }
 
+    {
+      // A credential refresh splices the shared provider array. A read already
+      // in flight must finish on the arms it started with, not the new ones.
+      await tickets("user", ["https://allowed.example/snapshot"]);
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let markStarted: () => void = () => {};
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      const oldProvider = new FakeProvider(async (urls) => {
+        markStarted();
+        await gate;
+        return pageEnvelope(urls, "old-generation body");
+      }, "exa");
+      const newProvider = new FakeProvider((urls) => pageEnvelope(urls, "new-generation body"), "tavily");
+      const providers: FetchProvider[] = [oldProvider];
+      const tool = createFetchTool({
+        store: fetchStore,
+        sessionId: session.id,
+        providers,
+        policy: () => ({ allow: ["allowed.example"], deny: [] }),
+      });
+      const run = tool.execute("t-snapshot", { handles: ["https://allowed.example/snapshot"] });
+      await started;
+      providers.splice(0, providers.length, newProvider);
+      release();
+      const result = await run;
+      const body = envelope(result);
+      assert(oldProvider.calls.length === 1 && newProvider.calls.length === 0,
+        "the in-flight read finished on the generation it started with");
+      assert(body.pages[0]?.text === "old-generation body",
+        "the page came from the old provider");
+      assert(body.providers.map((provider) => provider.id).join(",") === "exa",
+        "the reported provider list is the per-call snapshot");
+    }
+
     store.close();
   } finally {
     try { rmSync(workDir, { recursive: true, force: true }); } catch {}
