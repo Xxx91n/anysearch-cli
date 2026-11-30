@@ -1005,15 +1005,11 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
 
       // 跑完这一批再看是不是全军覆没：最后一家正好在这次退场时，当次就告诉模型别再试，
       // 不然给一句「稍后再试」，模型只会白跑一次不发请求的空调用。
-      // A refresh may splice in new objects while this read runs. Retirement is
-      // a property of the id: every arm that started this run must have no
-      // live object (snapshot or current) left.
+      // A refresh may splice in new objects while this read runs. "All retired"
+      // means the current generation has no live arm left to try.
       const liveCurrent = options.providers.filter((provider) => !state.deadProviders.has(provider));
       const allArmsRetired = providersForRun.length > 0 && liveCurrent.length === 0;
-      const reportProviders = [...providersForRun];
-      for (const provider of options.providers) {
-        if (!reportProviders.some((p) => p.id === provider.id)) reportProviders.push(provider);
-      }
+      const reportProviders = [...providersForRun, ...options.providers];
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;

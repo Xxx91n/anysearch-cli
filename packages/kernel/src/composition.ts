@@ -6,7 +6,7 @@
 // decision 4A: loads domain from domains/<name>.toml convention directory.
 
 import { TavilyProvider, AnySearchProvider, createExaProvider, createExaFetchProvider, createTavilyFetchProvider, createAnySearchFetchProvider } from "@anysearch-cli/retriever/providers";
-import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type FetchProvider, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type EnvelopeCredentialProviderId, type FetchProvider, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
 import { createHash } from "node:crypto";
 import { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, RetroaererdEngine, type ProviderGeneration } from "./engine";
 import type { RetrieverPort, DomainConfigPort, SessionStorePort, BudgetLedgerPort } from "./ports";
@@ -289,8 +289,8 @@ export interface CompositionResult {
    */
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
-  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional because
-  // callers that do not enforce a deadline can leave it out.
+  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional only for
+  // hand-built mocks; every createEngine result supplies it.
   requestTimeoutMs?: number;
 }
 
@@ -409,7 +409,7 @@ interface CredentialArm {
  * source label wins; no key means `none`, a `-` fingerprint slot, and (for
  * anysearch) the endpoint still travels.
  */
-function credentialArm(id: "tavily" | "exa" | "anysearch", creds: CredentialSource): CredentialArm {
+function credentialArm(id: EnvelopeCredentialProviderId, creds: CredentialSource): CredentialArm {
   const entry = { tavily: creds?.tavily, exa: creds?.exa, anysearch: creds?.anysearch }[id];
   const hasKey = Boolean(entry?.apiKey);
   return {
@@ -419,7 +419,7 @@ function credentialArm(id: "tavily" | "exa" | "anysearch", creds: CredentialSour
   };
 }
 
-function credentialArms(creds: CredentialSource): Record<"tavily" | "exa" | "anysearch", CredentialArm> {
+function credentialArms(creds: CredentialSource): Record<EnvelopeCredentialProviderId, CredentialArm> {
   return {
     tavily: credentialArm("tavily", creds),
     exa: credentialArm("exa", creds),
@@ -431,7 +431,7 @@ function credentialFingerprint(
   status: "resolved" | "failed",
   creds: CredentialSource,
   failure: string | undefined,
-  arms: Record<"tavily" | "exa" | "anysearch", CredentialArm>,
+  arms: Record<EnvelopeCredentialProviderId, CredentialArm>,
 ): string {
   return createHash("sha256").update(JSON.stringify({
     status,
@@ -447,7 +447,7 @@ function credentialFingerprint(
 
 function describeResolvedCredentials(
   creds: CredentialSource,
-  arms: Record<"tavily" | "exa" | "anysearch", CredentialArm>,
+  arms: Record<EnvelopeCredentialProviderId, CredentialArm>,
 ): Extract<CredentialSources, { status: "resolved" }> {
   return {
     status: "resolved",

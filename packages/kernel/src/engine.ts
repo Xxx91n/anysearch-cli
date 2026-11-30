@@ -34,16 +34,17 @@ export const DEFAULT_GATE: SufficiencyGate = {
 // Default 4s per-fanout deadline; 8s is the shared per-fanout budget used by
 // MCP tools and `ans chat` (multi-round calls apply it per round). setTimeout
 // caps at 2^31-1, so the constructor rejects non-integers, <=0, and larger values.
+const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
+const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
+const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
+export { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
+
 /** A provider id names one live arm; later duplicates replace earlier ones. */
 function uniqueById(providers: SearchProvider[]): SearchProvider[] {
   const byId = new Map<string, SearchProvider>();
   for (const provider of providers) byId.set(provider.id, provider);
   return [...byId.values()];
 }
-const DEFAULT_REQUEST_TIMEOUT_MS = 4000;
-const PROGRAM_REQUEST_TIMEOUT_MS = 8000;
-const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;
-export { DEFAULT_REQUEST_TIMEOUT_MS, PROGRAM_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS };
 
 /**
  * One credential generation: the provider arms built from one resolution plus
@@ -340,9 +341,8 @@ export class RetroaererdEngine {
         refreshed = undefined;
       }
     }
-    if (refreshed) this.currentGeneration = this.withManualProviders(refreshed);
-    const baseGeneration = this.currentGeneration;
-    const generation = this.withManualProviders(baseGeneration);
+    const generation = refreshed ? this.withManualProviders(refreshed) : this.currentGeneration;
+    if (refreshed) this.currentGeneration = generation;
     const start = Date.now();
     const gate = this.gate;
     const retrievalTraceId = randomUUID().replace(/-/g, "");

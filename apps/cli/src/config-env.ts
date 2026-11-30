@@ -67,9 +67,7 @@ export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv =
 // Never overwrites explicit env — including an explicitly empty value
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
 export function rehydrateConfigEnv(): void {
-  // This mutates the target on purpose, so it must be the live process env.
-  // A HostEnv snapshot is frozen (`Object.freeze`); accepting one here would
-  // turn a natural-looking call into a TypeError.
+  // Writes into the live process env; a frozen HostEnv would throw on write.
   const env = process.env;
   const persisted = readConfig(env);
   for (const [k, v] of Object.entries(persisted)) {

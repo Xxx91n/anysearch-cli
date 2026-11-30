@@ -399,8 +399,8 @@ export function retryAfterSeconds(errText: string): number | null {
 
 /** Where one arm's key came from in a credential generation. */
 export type EnvelopeCredentialSourceLabel = "env" | "user" | "none";
-// This id list is hand-synchronized: adding a provider to the kernel's
-// constructor table must be mirrored here.
+// Kernel composition builds a Record from this list, so adding a provider here
+// fails that build until the new arm is taught too.
 export type EnvelopeCredentialProviderId = "tavily" | "exa" | "anysearch";
 export type EnvelopeCredentialSourceMap = Record<EnvelopeCredentialProviderId, EnvelopeCredentialSourceLabel>;
 // `unknown` is only for a fault reported through the public seam; the kernel

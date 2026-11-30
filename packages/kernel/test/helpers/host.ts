@@ -24,7 +24,7 @@ process.on("exit", () => {
   }
 });
 
-function testHost(env: NodeJS.ProcessEnv = {}, cwd: string = process.cwd()): HostEnv {
+function testHost(env: NodeJS.ProcessEnv, cwd: string = process.cwd()): HostEnv {
   const home = envHome(env);
   return makeHostEnv({
     env,
@@ -44,6 +44,6 @@ type TestEngineOptions = Omit<CreateEngineOptions, "host"> & {
  */
 export function withHost(opts: TestEngineOptions): CreateEngineOptions {
   const { env, cwd, ...rest } = opts;
-  const host = env === undefined && cwd === undefined ? captureHostEnv() : testHost(env ?? {}, cwd);
+  const host = env === undefined && cwd === undefined ? captureHostEnv() : testHost(env ?? process.env, cwd);
   return { ...rest, host };
 }
