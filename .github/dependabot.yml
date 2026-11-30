@@ -15,12 +15,18 @@ updates:
           - "minor"
           - "patch"
 
-  # npm: weekly, grouped minor/patch, majors one at a time for a human to read.
+  # npm: one entry per workspace package — dependabot reads only the directory
+  # it is given, it does not follow pnpm-workspace.yaml's globs, so a lone "/"
+  # entry would watch just the 4 root devDependencies and call that coverage.
   # The 3-day cooldown sits one day above minimumReleaseAge (2 days), so a PR
   # arriving here is installable without a fresh-resolution stall.
   # No auto-merge: every lockfile PR goes through `pnpm gate` like any other.
+  # versioning-strategy: lockfile-only — this repo pins versions in
+  # package.json (save-exact=true); a bot PR must not rewrite those pins into
+  # ranges.
   - package-ecosystem: "npm"
     directory: "/"
+    versioning-strategy: lockfile-only
     schedule:
       interval: "weekly"
     cooldown:
@@ -33,3 +39,115 @@ updates:
           - "minor"
           - "patch"
     open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/packages/embedding"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-embedding:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/packages/kernel"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-kernel:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/packages/retriever"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-retriever:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/packages/store"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-store:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/apps/cli"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-cli:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/apps/dsh-plugin"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-dsh-plugin:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/apps/mcp"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-mcp:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "npm"
+    directory: "/apps/plugin"
+    versioning-strategy: lockfile-only
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      npm-minor-patch-plugin:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

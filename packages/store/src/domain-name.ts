@@ -1,26 +1,18 @@
-// #722: the one rule for "this string is a domain name, not a path".
-//
-// A domain name reaches `join(dir, name + ".toml")` from CLI argv, ANS_DOMAIN,
-// the persisted config, and a parent TOML's `base`. Only the CLI argv path used
-// to check it, so an env override or a hand-edited config could point the
-// loader outside the domains directory. Validation belongs next to the join.
-//
-// The accepted shape is deliberately small: trim, non-empty, not "." or "..",
-// no path separator, no NUL. No character whitelist — existing names may be
-// Chinese or contain dots.
+// The one rule for "this is a domain name, not a path": a domain name is
+// joined into `join(dir, name + ".toml")`, so it is checked right before the
+// join. No character whitelist — names may be Chinese or contain dots.
 
 export class InvalidDomainNameError extends Error {
   readonly domainName: string;
   /**
-   * False when the rejected value came in as a non-string (e.g. a TOML
-   * `base = 123` or `base = ["docs"]`). Classifiers must not treat those as
-   * the requested name: stringifying `["docs"]` would make a bad base look
-   * exactly like an invalid declaration for a domain that happens to be
-   * called `docs`.
+   * False when the rejected value came in as a non-string (a TOML `base` can
+   * be a number or an array). Classifiers must not treat those as the
+   * requested name: stringifying `["docs"]` would make a bad base look
+   * exactly like an invalid declaration for a domain called `docs`.
    */
   readonly wasString: boolean;
 
-  constructor(domainName: string) {
+  constructor(domainName: unknown) {
     const wasString = typeof domainName === "string";
     const shown = wasString ? domainName : String(domainName);
     super(
@@ -34,7 +26,7 @@ export class InvalidDomainNameError extends Error {
 }
 
 /** Returns the trimmed name, or throws `InvalidDomainNameError`. */
-export function assertDomainName(name: string): string {
+export function assertDomainName(name: unknown): string {
   const trimmed = typeof name === "string" ? name.trim() : "";
   if (
     !trimmed ||

@@ -74,21 +74,23 @@ export function resolveDomainConstraint(input: DomainConstraintInput): DomainCon
   try {
     return { state: "established", name, schema: loadDomainByNameIn(name, input.dirs) };
   } catch (e: unknown) {
-    return domainConstraintFailure({
-      name,
-      declared,
-      // A bad `base` also raises InvalidDomainNameError, but it is the child's
-      // config that cannot be used, not the name the operator asked for. Only
-      // the requested name earns `invalid`; otherwise the reason (which quotes
-      // the offending base) goes through the broken branch.
-      fault: isDomainNotFoundError(e)
-        ? "missing"
-        : isInvalidDomainNameError(e) && e.wasString && e.domainName.trim() === name
-          ? "invalid"
-          : "broken",
-      reason: errText(e),
-    });
+    return domainConstraintFailure({ name, declared, ...classifyFault(e, name) });
   }
+}
+
+/**
+ * Which fault a loader error is. A bad `base` also raises
+ * InvalidDomainNameError, but it is the child's config that cannot be used,
+ * not the name the operator asked for: only the requested name earns
+ * `invalid`, everything else the loader throws on that name is `broken` and
+ * the reason (which quotes the offending base) survives into the message.
+ */
+function classifyFault(e: unknown, name: string): { fault: DomainConstraintFailure["fault"]; reason: string } {
+  if (isDomainNotFoundError(e)) return { fault: "missing", reason: errText(e) };
+  if (isInvalidDomainNameError(e) && e.wasString && e.domainName.trim() === name) {
+    return { fault: "invalid", reason: errText(e) };
+  }
+  return { fault: "broken", reason: errText(e) };
 }
 
 /** The error an entry throws when a declared domain cannot be established. */
@@ -112,7 +114,9 @@ function failureDetail(constraint: DomainConstraintFailure): string {
     return "在领域目录里没找到 " + constraint.name + ".toml";
   }
   if (constraint.fault === "invalid") {
-    return "名字不合法（要写成不带路径的单名，不能是 . 或 ..，不能含 / 或 \\）";
+    // The rule's wording lives on InvalidDomainNameError; quoting it here
+    // keeps the operator message and the loader error from drifting apart.
+    return constraint.reason;
   }
   return "它的配置读不出来（" + constraint.reason + "）";
 }

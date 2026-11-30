@@ -25,7 +25,6 @@
 // to wait or fork (#317). The host asks; this module keeps both paths inside
 // the same lease boundary as the ordinary attempt.
 
-import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { piSessionKey } from "./pi-runtime";
@@ -36,6 +35,7 @@ import {
   SESSION_LEASE_DIRNAME,
   acquireSessionLease,
   acquireSessionLock,
+  ensurePrivateSessionDir,
   isSessionBusy,
   resolveSessionLockWindows,
   SESSION_BUSY_MARKER,
@@ -176,11 +176,9 @@ export async function runChatAttempt(
   if (!piSessionDir || !sessionId) return runBody(body, store, sessionId, projectRoot);
 
   const windows = resolveSessionLockWindows(options.sessionLock);
-  // #722: the lease directory is made through a recursive mkdir, which would
-  // create the session directory with the process umask before the runtime gets
-  // a chance to. Create it here at 0700 so a new record directory is private
-  // from its first byte; an existing directory keeps whatever mode it has.
-  mkdirSync(piSessionDir, { recursive: true, mode: 0o700 });
+  // #722: the lease path's own recursive mkdir would create the session
+  // directory with the process umask before the runtime gets a chance to.
+  ensurePrivateSessionDir(piSessionDir);
   // One path for every answer about this lease: the acquisition, the wait, and
   // the collision error all name the same directory, so the host can show it.
   const leasePath = sessionLeasePath(piSessionDir, sessionId);

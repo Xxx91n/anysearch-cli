@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **嵌入模型钉 revision**（`packages/embedding/src/index.ts`）：`pipeline(...)` 传 `revision: EMBEDDING_MODEL_REVISION`（`761b726…`），不再跟 Hugging Face 的默认分支走；注释记下 `onnx/model_quantized.onnx` 在该 revision 的 sha256 供人工核对。缓存按 revision 分目录，升级后第一次会重新下载。
+- **嵌入模型钉 revision**（`packages/embedding/src/index.ts`）：`pipeline(...)` 传 `revision: EMBEDDING_MODEL_REVISION`（`761b726…`），不再跟 Hugging Face 的默认分支走。缓存按 revision 分目录，升级后第一次需要联网下载，下载不了时向量臂为空、检索退回关键词。向量行的 `model` 字段改记 `embeddingModelIdentity()`（id@revision）：权重一换就等于换了模型，旧向量自动不匹配，一次 `ans memory backfill-vectors` 补齐，不会两套语义的向量混着算。
 - **发布 job 的 npm 从 lockfile 来**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/release.yml`）：`npm@11.6.1` 进 devDependencies（带 `integrity`），删掉 `npm i -g npm@11.6.1`，`npm view` / `npm publish` 改走 `pnpm exec npm`。
 - **本机边界**（`packages/kernel/src/pi-runtime.ts`、`packages/kernel/src/chat-attempt.ts`、`packages/store/src/credentials.ts`、`docs/limitations.md`）：新建会话目录 0700（租约先建目录也不抢占默认 umask），记录文件创建/打开后 best-effort chmod 0600；`systemRootDir` 只接受 `^[A-Za-z]:\\` 且不含 `..`，否则回退 `C:\\Windows`；密钥守卫的三种能挡、三种挡不住写进文档。
 - **领域名统一校验**（`packages/store/src/domain-name.ts` 等）：`assertDomainName` / `InvalidDomainNameError` 下沉到 store，`loadDomainByName`、`loadDomainByNameIn`、`domainTomlPath` 和父域 `base` 查找在拼路径前调用；`resolveDomainConstraint` 新增 `fault: "invalid"`（只认被点名的那个名字；坏 `base`——包括非字符串——仍算 broken 并带出元凶），CLI/MCP/plugin 说"名字不合法"，CLI 原有中文文案不变。

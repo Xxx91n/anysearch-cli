@@ -222,7 +222,16 @@ jobs:
           detect-changes: false
 
       - name: npm CLI comes from the lockfile (trusted publishing needs >= 11.5.1)
-        run: pnpm exec npm --version
+        run: |
+          v="$(pnpm exec npm --version)"
+          echo "npm CLI: $v"
+          # Fail here, before build and pack, if the lockfile ever stops
+          # providing an npm new enough for OIDC trusted publishing.
+          lowest="$(printf '%s\n' "11.5.1" "$v" | sort -V | head -1)"
+          if [ "$lowest" != "11.5.1" ]; then
+            echo "::error::lockfile npm is $v; trusted publishing needs >= 11.5.1"
+            exit 1
+          fi
 
       - name: build
         run: pnpm build

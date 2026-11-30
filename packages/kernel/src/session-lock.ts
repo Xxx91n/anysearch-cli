@@ -91,6 +91,17 @@ export const SESSION_LOCKS_DIRNAME = "locks";
  */
 export const SESSION_LEASE_DIRNAME = "leases";
 
+
+/**
+ * The session record directory is private from its first byte: the raw JSONL
+ * holds whatever the user pasted. Every creator — the run lock, the chat
+ * attempt's lease, the runtime's record setup — goes through here, because a
+ * recursive mkdir elsewhere picks the process umask and quietly widens it.
+ */
+export function ensurePrivateSessionDir(dir: string): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+
 const POLL_MS = 50;
 const HEARTBEAT_MIN_MS = 100;
 const HEARTBEAT_MAX_MS = 5_000;

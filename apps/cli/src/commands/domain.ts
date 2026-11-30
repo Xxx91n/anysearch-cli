@@ -16,7 +16,7 @@ import {
   resolveDomainConstraint,
   type DomainConstraint,
 } from "@anysearch-cli/kernel";
-import { assertDomainName, listDomainTomls } from "@anysearch-cli/store";
+import { assertDomainName, isInvalidDomainNameError, listDomainTomls } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
@@ -80,7 +80,10 @@ export async function runDomain(args: string[]): Promise<number> {
   let newDomain: string;
   try {
     newDomain = assertDomainName(args[0]!);
-  } catch {
+  } catch (e) {
+    // Only the shape error gets the "bare name" wording; anything else is a
+    // real fault and must surface as itself, not as a bad name.
+    if (!isInvalidDomainNameError(e)) throw e;
     process.stderr.write("领域名要写成不带路径的单名，例如 docs。\n");
     printAvailable();
     return 2;

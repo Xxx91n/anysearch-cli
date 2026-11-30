@@ -16,7 +16,9 @@ import { dirname, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansModelCacheDir } from "./ans-paths.js";
 
-type EmbeddingModule = typeof import("@anysearch-cli/embedding");
+// The optional peer can be an older installed copy that lacks
+// embeddingModelIdentity; the runtime check in embeddingModelId bridges that.
+type EmbeddingModule = typeof import("@anysearch-cli/embedding") & { embeddingModelIdentity?: () => string };
 
 let modPromise: Promise<EmbeddingModule | null> | undefined;
 let forced: EmbeddingModule | null | undefined; // test seam (__setEmbeddingModuleForTest)
@@ -143,12 +145,17 @@ export async function embedText(text: string, role: "query" | "passage"): Promis
 export const EMBEDDING_MODEL_UNAVAILABLE = "unavailable";
 
 /**
- * Model id written to memory_embeddings.model and retrieval_chunk_vectors.model;
- * returns EMBEDDING_MODEL_UNAVAILABLE when the package cannot be loaded.
+ * Identity recorded in memory_embeddings.model / retrieval_chunk_vectors.model:
+ * model id + pinned revision, or EMBEDDING_MODEL_UNAVAILABLE when the package
+ * cannot be loaded. Carrying the revision makes a weights change read as a new
+ * model, so existing vectors stop matching and backfill-vectors re-embeds them.
  */
 export async function embeddingModelId(): Promise<string> {
   const m = await loadEmbedding();
-  return m?.EMBEDDING_MODEL_ID ?? EMBEDDING_MODEL_UNAVAILABLE;
+  if (!m) return EMBEDDING_MODEL_UNAVAILABLE;
+  // An older installed embedding package predates embeddingModelIdentity;
+  // fall back to the bare id so a mixed install keeps today's behaviour.
+  return typeof m.embeddingModelIdentity === "function" ? m.embeddingModelIdentity() : m.EMBEDDING_MODEL_ID;
 }
 
 export interface ArmTelemetry {

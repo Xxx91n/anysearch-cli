@@ -135,7 +135,11 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
       let detail = "";
       try {
         const body = (await res.json()) as { error?: unknown };
-        if (typeof body.error === "string" && body.error) detail = ": " + body.error;
+        // The string comes from the request side (a project path, a domain
+        // name); strip control characters so it cannot forge a log line.
+        if (typeof body.error === "string" && body.error) {
+          detail = ": " + body.error.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
+        }
       } catch { /* non-JSON error body */ }
       process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + detail + "; falling back to cached policy\n");
     }

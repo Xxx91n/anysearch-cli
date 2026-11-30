@@ -53,7 +53,17 @@ async function main() {
   } as never);
   assert((await embedText("x", "query"))?.length === 384, "present arm delegates embedText");
   assert((await armTelemetry()).absent === false && (await armTelemetry()).embeds === 1, "present arm telemetry passthrough");
-  assert((await embeddingModelId()) === "test-model", "model id passthrough");
+  // The identity prefers id@revision (a weights change must read as a new
+  // model so stored vectors re-embed); an older package without the helper
+  // falls back to the bare id.
+  assert((await embeddingModelId()) === "test-model", "older package without embeddingModelIdentity keeps the bare id");
+  __setEmbeddingModuleForTest({
+    embedText: async () => new Float32Array(384).fill(0.5),
+    embeddingTelemetry: () => ({ loads: 1, embeds: 1, failures: 0, circuitOpen: false }),
+    EMBEDDING_MODEL_ID: "test-model",
+    embeddingModelIdentity: () => "test-model@rev1",
+  } as never);
+  assert((await embeddingModelId()) === "test-model@rev1", "model identity carries the revision");
 
   // 5.: sibling-root fallback — pnpm-style isolated global
   // node_modules roots. <tmp>/global/v11/<hashA>/node_modules/@anysearch-cli/cli
