@@ -145,8 +145,8 @@ function attach(targetId, why) {
   // The crash-recovery path lands on a row this script already wrote, whose
   // notes already carry the observation; a second stamp would only repeat it.
   const stamp = "badcase " + id + " observed " + bc.observed.results + " results (expected " + bc.expected.verdict + ")";
-  if (target.notes !== undefined && typeof target.notes !== "string") {
-    fail(targetId + " notes must be a string, got: " + typeof target.notes);
+  if (target.notes !== undefined && target.notes !== null && typeof target.notes !== "string") {
+    fail(targetId + " notes must be a string or null, got: " + typeof target.notes);
   }
   if (!(target.notes ?? "").includes("badcase " + id)) {
     target.notes = (target.notes ? target.notes + " | " : "") + stamp;

@@ -776,10 +776,22 @@ test("--into refuses non-string notes instead of crashing", (t) => {
       refLandedCorpus(dir);
       editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].notes = 123; });
     },
-    /docs-g0001 notes must be a string, got: number/,
+    /docs-g0001 notes must be a string or null, got: number/,
     ["--id", "docs-bc0001", "--into", "docs-g0001"],
     { goldenQuestion: QUESTION },
   );
+});
+
+test("--into treats null notes as absent and stamps them", (t) => {
+  // A hand-edited row can carry null, which is "no notes" rather than a
+  // non-string; refusing it would block the recovery the run exists for.
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  refLandedCorpus(dir);
+  editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].notes = null; });
+  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
+  assert.equal(r.status, 0, r.stderr);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.match(g.entries[0].notes, /badcase docs-bc0001 observed 3 results \(expected answer\)/);
 });
 
 test("--new run twice keeps one row and refuses the finished badcase", { skip: validatorSkip }, (t) => {
