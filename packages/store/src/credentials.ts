@@ -760,9 +760,10 @@ function sleepMs(ms: number): void {
 // ---------------------------------------------------------------------------
 
 /**
- * The credential file keeps its own fail-closed shell; the ACL primitives and
- * their seam live in `file-protection.ts`. This is the same object, not a copy,
- * so existing callers and tests that mutate the seam keep working.
+ * Test seam for the credential write path. It is the SAME object as
+ * `fileProtectionSeam`, so stubbing it also turns off the DACL check for the
+ * database and token paths (everything `verifyOwnerOnly` touches) - not just the
+ * credential file. Production never sets it.
  */
 export const credentialProtectionSeam = fileProtectionSeam;
 

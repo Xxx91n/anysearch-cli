@@ -179,6 +179,10 @@ function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolea
 // Paths already checked in this process, for the record-unhealthy case where one
 // long-lived process would otherwise spawn icacls on every resolve.
 const verifiedTokenPaths = new Set<string>();
+// Paths whose SID lookup was attempted and failed: a second resolve in the same
+// process must not spawn whoami again (it takes 350-900ms on Windows), even
+// though nothing was verified.
+const attemptedTokenPaths = new Set<string>();
 
 /**
  * Verify an existing token without changing it. A token written before the ACL
@@ -189,7 +193,8 @@ const verifiedTokenPaths = new Set<string>();
  */
 function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
   if (tokenInheritsVerifiedRoot(path, env)) return;
-  if (verifiedTokenPaths.has(path)) return;
+  if (verifiedTokenPaths.has(path) || attemptedTokenPaths.has(path)) return;
+  attemptedTokenPaths.add(path);
   const subject = tokenSubject(path);
   if (subject === null) return;
   verifiedTokenPaths.add(path);

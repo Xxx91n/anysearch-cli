@@ -23,7 +23,7 @@ export interface OwnerOnlyOptions {
 
 export type OwnerOnlyResult = { ok: true } | { ok: false; reason: string };
 
-/** Read an unknown thrown value as a message (shared by the store's permission modules). */
+/** Read an unknown thrown value as a message (used by db-perms, local-service and user-root-permissions). */
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -149,7 +149,7 @@ export function applyOwnerOnly(
     runTool(system32Tool("icacls.exe"), args);
     return { ok: true };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: errorText(error) };
   }
 }
 
@@ -193,7 +193,7 @@ function readWindowsSddl(path: string): string {
     const line = text
       .split(/\r?\n/)
       .map((l) => l.trim())
-      .filter((l) => l.startsWith("D:") && l.includes("("))
+      .filter((l) => l.startsWith("D:"))
       .pop();
     if (!line) throw new Error("icacls /save reported no DACL");
     return line;
@@ -287,7 +287,7 @@ export function verifyOwnerOnly(
     }
     return { ok: true };
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    return { ok: false, reason: errorText(error) };
   }
 }
 

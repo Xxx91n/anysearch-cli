@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileProtectionSeam, resetFileProtectionForTest } from "../src/file-protection.js";
 import {
   ensureUserRootProtected,
+  permissionsRecordCovers,
   permissionsRecordUsable,
   resetUserRootProtectionForTest,
 } from "../src/user-root-permissions.js";
@@ -164,4 +165,38 @@ test("permissionsRecordUsable rejects an empty account or host", () => {
   assert.equal(permissionsRecordUsable(base), true);
   assert.equal(permissionsRecordUsable({ ...base, user: "" }), false);
   assert.equal(permissionsRecordUsable({ ...base, host: "" }), false);
+});
+
+
+test("force rewrites a widened POSIX root back to 0700", { skip: skipWindows }, () => {
+  const box = sandbox();
+  try {
+    resetUserRootProtectionForTest();
+    resetFileProtectionForTest();
+    chmodSync(box.root, 0o755);
+    const result = ensureUserRootProtected(box.env, () => {}, { force: true });
+    assert.equal(result.ok, true, result.ok ? "" : result.reason);
+    assert.equal(statSync(box.root).mode & 0o777, 0o700);
+  } finally {
+    box.cleanup();
+  }
+});
+
+test("permissionsRecordCovers requires every current root", () => {
+  const box = sandbox();
+  try {
+    const record = {
+      version: 2 as const,
+      platform: process.platform,
+      user: userInfo().username,
+      host: hostname(),
+      roots: [box.root],
+      ok: true,
+      at: new Date().toISOString(),
+    };
+    assert.equal(permissionsRecordCovers(record, [box.root]), true);
+    assert.equal(permissionsRecordCovers(record, [box.root, join(box.home, ".legacy")]), false);
+  } finally {
+    box.cleanup();
+  }
 });

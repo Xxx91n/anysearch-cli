@@ -23,7 +23,11 @@ const HEALTHY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export interface PermissionsRecord {
   version: typeof RECORD_VERSION;
   platform: NodeJS.Platform;
-  /** The OS account that wrote the record; catches one home shared by two accounts. */
+  /**
+   * The OS account that wrote the record, as `userInfo().username` (no domain on
+   * Windows): a home shared by two same-named accounts in different domains is
+   * NOT distinguished.
+   */
   user: string;
   /** The machine that wrote the record; catches one home shared across machines. */
   host: string;
@@ -151,8 +155,9 @@ function verifyPosixHome(home: string, fix: boolean): OwnerOnlyResult {
  *
  * - Windows: an inheritable `(OI)(CI)(F)` DACL naming this account, SYSTEM and
  *   Administrators.
- * - POSIX: verify the root is 0700 (creation already set it); report, do not
- *   rewrite, when it is not.
+ * - POSIX: report a root that is not 0700 without rewriting it; `force` (what
+ *   `ans doctor --fix-permissions` passes) chmods it back to 0700 and ignores the
+ *   cache on both platforms.
  *
  * Never throws: the callers are best-effort (database, token) or a diagnostic
  * (`ans doctor`), and a failed pass is recorded with its reason.
@@ -171,10 +176,11 @@ export function ensureUserRootProtected(
   // migration, not claimed as covered here.
   const coveredRoots = process.platform === "win32" ? roots : [home];
   const previous = readPermissionsRecord(home);
-  const recordedAt = previous ? Date.parse(previous.at) : Number.NaN;
-  const usable = previous !== undefined && Number.isFinite(recordedAt) && permissionsRecordUsable(previous);
+  // permissionsRecordUsable already checks that `at` parses and that the age is
+  // inside the healthy window; don't parse/compare it a second time here.
+  const usable = previous !== undefined && permissionsRecordUsable(previous);
   if (!opts.force && previous && usable) {
-    const age = Date.now() - recordedAt;
+    const age = Date.now() - Date.parse(previous.at);
     // A fresh failure is not retried on every command; it is retried after a day.
     if (!previous.ok && age >= 0 && age < FAILURE_RETRY_MS) {
       warnRootOnce(warn, "root:" + home,

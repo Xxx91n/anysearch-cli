@@ -2383,7 +2383,11 @@ async function main() {
           // SDDL + SID：icacls 的输出在非英文 Windows 上是本地化的，不能按名字比。
           const who = sh("whoami", ["/user", "/fo", "csv", "/nh"]);
           const currentSid = ((who.out.trim().split('","')[1] || "").replace(/^"|"$/g, "")).toUpperCase();
-          check(/^S-1-5-/.test(currentSid), "能读出当前账户的 SID", who.out.slice(0, 200));
+          const sidOk = /^S-1-5-/.test(currentSid);
+          check(sidOk, "能读出当前账户的 SID", who.out.slice(0, 200));
+          // Without a real SID every assertion below is meaningless (an empty
+          // string would even let an LA-only DACL pass); skip the whole block.
+          if (sidOk) {
           const allowed = new Set([currentSid, "LA", "BA", "SY"]);
           const aclSddl = (target) => {
             const tmp = join(tmpdir(), "ans-acc-acl-" + Date.now() + "-" + Math.random().toString(16).slice(2) + ".acl");
@@ -2405,8 +2409,9 @@ async function main() {
             const trustees = trusteesOf(sddl);
             if (trustees.length === 0) return false;
             if (!trustees.every((t) => allowed.has(t))) return false;
-            // Built-in Administrator shows as LA, not its SID.
-            if (!(trustees.includes(currentSid) || trustees.includes("LA"))) return false;
+            // Built-in Administrator shows as LA, not its SID; LA only means this
+            // account when the SID itself is the built-in Administrator (-500).
+            if (!(trustees.includes(currentSid) || (/-500$/.test(currentSid) && trustees.includes("LA")))) return false;
             if (requireSystemAdmins && !(trustees.includes("SY") && trustees.includes("BA"))) return false;
             return true;
           };
@@ -2438,6 +2443,12 @@ async function main() {
             const childSddl = aclSddl(p);
             check(ownerSystemAdmins(childSddl),
               "Windows 上 " + basename(p) + " 只有本人/SYSTEM/Administrators（按 SID）", childSddl.slice(0, 300));
+          }
+          // These files live in the sandbox ~/.ans; leaving them behind would make
+          // a later "no database / no token yet" assertion silently see them.
+          for (const p of targets) {
+            try { rmSync(p, { force: true }); } catch { /* best effort */ }
+          }
           }
         } else {
           const mode = statSync(credPath).mode & 0o777;

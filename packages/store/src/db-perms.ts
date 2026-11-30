@@ -37,9 +37,9 @@ export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = proce
   if (dbPath === ":memory:") return;
   const dir = dirname(dbPath);
   const userRoot = ansHomeDir(env);
-  // A legacy root (~/.anysearch) is still a user root: the DB may be living
-  // there while the new one does not exist yet (`pathInUse`), and the decision
-  // protects both.
+  // A legacy root (~/.anysearch) is still a user root: the DB may live there
+  // while the new one does not exist yet, so both roots count when deciding
+  // whether a root DACL covers this DB.
   const userRoots = [userRoot, ...legacyHomeDirs(env)];
   const insideRoot = userRoots.some((root) => isPathInside(dbPath, root));
   const rootExisted = existsSync(userRoot);
@@ -73,8 +73,8 @@ export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = proce
     // call creates the file). Never touch the operator's directory.
     const created = !existsSync(dbPath);
     const unprotectedRoot = insideRoot && rootUnprotected;
-    // Sidecars present now are covered once; later ones follow the directory
-    // (the decision's "custom path" limit).
+    // Sidecars that exist now are covered; ones SQLite creates later follow the
+    // directory. If the root is the untightened one, those later files inherit it.
     const protectDbFiles = (): void => {
       const applied = applyOwnerOnly(dbPath, "file");
       if (!applied.ok) warnDbOnce(dbPath, applied.reason);
@@ -90,22 +90,18 @@ export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = proce
         closeSync(openSync(dbPath, "a", 0o600));
         verifiedCustomDbPaths.add(dbPath);
         protectDbFiles();
-      } else if (unprotectedRoot && !verifiedCustomDbPaths.has(dbPath)) {
-        // The DB lives under a root we could not tighten. Set the file ACL once
-        // per process so a long-failing root does not cost icacls on every open.
-        // Existing sidecars are covered too; sidecars created later will inherit
-        // the untightened root, which this round does not cover.
+      } else if (!verifiedCustomDbPaths.has(dbPath)) {
+        // A pre-existing DB (custom path, or inside a root we could not tighten):
+        // rewrite only these files' DACLs, never the operator's directory, once per
+        // process. The sidecar warning is only for the case where the root itself
+        // is the hole, because later sidecars inherit that untightened root.
         verifiedCustomDbPaths.add(dbPath);
         protectDbFiles();
-        warnOwnerOnlyOnce("db-sidecars:" + dbPath,
-          "[anysearch] 数据库 " + dbPath + " 所在的根没能收紧；这次只补了现有文件，" +
-          "之后新建的 -wal/-shm/-journal 会继承一个没收紧的目录。");
-      } else if (!unprotectedRoot && !verifiedCustomDbPaths.has(dbPath)) {
-        // A pre-existing custom DB is tightened here too: applyOwnerOnly rewrites
-        // only these files' DACLs, never the operator's directory. Done once per
-        // process; a failure only warns.
-        verifiedCustomDbPaths.add(dbPath);
-        protectDbFiles();
+        if (unprotectedRoot) {
+          warnOwnerOnlyOnce("db-sidecars:" + dbPath,
+            "[anysearch] 数据库 " + dbPath + " 所在的根没能收紧；这次只补了现有文件，" +
+            "之后新建的 -wal/-shm/-journal 会继承一个没收紧的目录。");
+        }
       }
     } catch (error) {
       warnDbOnce(dbPath, errorText(error));
