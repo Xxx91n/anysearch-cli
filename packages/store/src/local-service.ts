@@ -197,9 +197,9 @@ export function resetLocalServiceTokenChecksForTest(): void {
  * Verify an existing token without changing it. A token written before the ACL
  * pass must not be rejected - refusing would break every hook on a FAT or a
  * roaming home. A healthy root record covers the token via inheritance and is not
- * re-read here; otherwise check once per process (retrying a failed attempt after
- * a few minutes), allowing inherited DACLs but still reporting an explicit broad
- * ACE on the file itself.
+ * re-read here; otherwise check once per process, retrying a failed attempt with
+ * the 5min-doubling/1h-capped backoff above, allowing inherited DACLs but still
+ * reporting an explicit broad ACE on the file itself.
  */
 function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
   if (tokenInheritsVerifiedRoot(path, env)) return;

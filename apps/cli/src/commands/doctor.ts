@@ -1272,12 +1272,17 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
           detail: "权限记录过期、不是当前账户写的，或没覆盖当前所有的根；运行 ans doctor --fix-permissions 重跑",
         });
       } else {
+        const ageMs = Date.now() - Date.parse(permissions.at);
+        const retrySoon = permissionsRecordUsable(permissions) &&
+          Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 24 * 60 * 60 * 1000;
         report.add({
           layer: "data",
           name: "数据访问保护",
           state: "unchecked",
           mode: "offline",
-          detail: `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；下次跑命令时会重试（失败记录 24 小时内不重试）；想现在重试就跑 ans doctor --fix-permissions`,
+          detail: retrySoon
+            ? `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；这条记录 24 小时后会自动重试；想现在重试就跑 ans doctor --fix-permissions`
+            : `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；下次跑命令会重跑一遍并重新核对；想现在重试就跑 ans doctor --fix-permissions`,
         });
       }
     }
