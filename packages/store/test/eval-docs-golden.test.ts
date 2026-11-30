@@ -30,7 +30,7 @@ import {
   isScratchRef,
 } from "../src/eval/docs-golden";
 import { loadDomain, loadDomainByNameIn } from "../src/domain-loader";
-import { goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
+import { backfillRef, goldenShapeProblems } from "../../../scripts/golden-shape.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..", "..", "..");
@@ -168,6 +168,22 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a missing provenance block", onlyRow({ provenance: undefined })],
       ["a provenance type outside the vocabulary", onlyRow({ provenance: { type: "external", ref: "x.json" } })],
       ["a provenance block without ref", onlyRow({ provenance: { type: "internal-dogfood" } })],
+      ["a provenance ref that is only a row fragment", onlyRow({ provenance: { type: "internal-dogfood", ref: "#docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref ending in a bare '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with two '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001#", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a trailing space", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001 ", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a space before the '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json #docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a space after the '#'", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json# docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a './' file segment", onlyRow({ provenance: { type: "internal-dogfood", ref: "./eval-badcases.json#docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a './' row segment", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#./docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a doubled slash", onlyRow({ provenance: { type: "internal-dogfood", ref: "docs//eval/x.md", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref that climbs out of the repo", onlyRow({ provenance: { type: "internal-dogfood", ref: "../outside.md", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with backslash separators", onlyRow({ provenance: { type: "internal-dogfood", ref: "docs\\eval\\x.md", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref that climbs out with a backslash", onlyRow({ provenance: { type: "internal-dogfood", ref: "..\\outside.md", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a backslash row segment", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#.\\docs-bc0001", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a zero-width space", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json#docs-bc0001\u200b", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a control character", onlyRow({ provenance: { type: "internal-dogfood", ref: "docs/\u0000eval/x.md", harvestedAt: "2026-01-01" } })],
+      ["a provenance ref with a percent escape", onlyRow({ provenance: { type: "internal-dogfood", ref: "docs/eval/x%20y.md", harvestedAt: "2026-01-01" } })],
       ["a provenance block without harvestedAt", onlyRow({ provenance: { type: "internal-dogfood", ref: "eval-badcases.json" } })],
       ["a constructed row without a reviewer", onlyRow({ provenance: { type: "constructed", ref: "built-by-hand", harvestedAt: "2026-01-01" } })],
       ["an llm-assisted row without an audit trail", onlyRow({ provenance: { type: "llm-assisted", ref: "built-by-hand", harvestedAt: "2026-01-01", reviewer: "someone" } })],
@@ -181,6 +197,57 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["a row with two values in one dimension", onlyRow({ dimensions: [...row.dimensions, "intent:factoid"] })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
+    }
+    // The gate is a mirror; the validator is the rule. A "#fragment" ref needs
+    // both sides, and that copy must refuse on its own rather than only through
+    // the mirror above.
+    for (const ref of ["#docs-bc0001", "eval-badcases.json#", "eval-badcases.json#docs-bc0001#", "eval-badcases.json#docs-bc0001 ", "eval-badcases.json #docs-bc0001", "eval-badcases.json# docs-bc0001", "eval-badcases.json#./docs-bc0001", "./eval-badcases.json#docs-bc0001", "/eval-badcases.json#docs-bc0001", "docs//eval/x.md", "../outside.md", "docs\\eval\\x.md", "..\\outside.md", "eval-badcases.json#.\\docs-bc0001", "eval-badcases.json#docs-bc0001\u200b", "docs/\u0000eval/x.md", "docs/eval/x%20y.md"]) {
+      const problems = validateDocsGoldenEntry(
+        Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } }),
+      );
+      assert(
+        problems.some((p) => p.includes("provenance.ref")),
+        "the validator must refuse the ref '" + ref + "' (got: " + problems.join(" | ") + ")",
+      );
+    }
+    // A URL keeps its "#": a fragment is part of the URL, and no URL is
+    // compared to the backfill's ref, so the row-inside-a-file shape must not
+    // reach it. Both the validator and its plain-node mirror.
+    {
+      const urlRef = "https://example.com/a#b#c";
+      const urlRow = Object.assign({}, row, {
+        provenance: { type: "external-community", ref: urlRef, harvestedAt: "2026-01-01" },
+      });
+      assert(
+        !validateDocsGoldenEntry(urlRow).some((p) => p.includes("provenance.ref")),
+        "the validator must accept a URL ref with '#' (got: " + validateDocsGoldenEntry(urlRow).join(" | ") + ")",
+      );
+      assert(
+        !goldenShapeProblems({ ...good, entries: [urlRow], scopes: { [row.id]: good.scopes[row.id] ?? "live" } }).some((p) =>
+          p.includes("provenance.ref"),
+        ),
+        "the shape gate must accept a URL ref with '#'",
+      );
+    }
+    // The mirror only ever gets "must refuse" cases above; a mirror that is
+    // stricter than the validator would never go red. Both sides must accept
+    // every legal spelling.
+    for (const ref of ["eval-badcases.json#docs-bc0001", "docs/eval/example.md", "docs/eval/example.md#L12", "packages/store/test/a.test.ts"]) {
+      const legalRow = Object.assign({}, row, { provenance: { type: "internal-dogfood", ref, harvestedAt: "2026-01-01" } });
+      const validatorProblems = validateDocsGoldenEntry(legalRow).filter((p) => p.includes("provenance.ref"));
+      assert(
+        validatorProblems.length === 0,
+        "the validator must accept the ref '" + ref + "' (got: " + validatorProblems.join(" | ") + ")",
+      );
+      const gateProblems = goldenShapeProblems({
+        ...good,
+        entries: [legalRow],
+        scopes: { [row.id]: good.scopes[row.id] ?? "live" },
+      }).filter((p) => p.includes("provenance.ref"));
+      assert(
+        gateProblems.length === 0,
+        "the shape gate must accept the ref '" + ref + "' (got: " + gateProblems.join(" | ") + ")",
+      );
     }
     // The validator checks the one-value rule before its tombstone branch, so a
     // tombstoned row with two values in one dimension is refused there. The
@@ -276,8 +343,11 @@ for (const e of golden.entries) {
   if (e.provenance.type === "external-community") {
     assert(/^https?:\/\//.test(e.provenance.ref), e.id + ": external provenance is a URL");
   } else {
+    // A ref may name a row inside a committed file ("eval-badcases.json#docs-bc0001");
+    // the file before the "#" is what has to be on disk.
+    const refFile = e.provenance.ref.split("#")[0];
     assert(
-      fs.existsSync(path.join(root, e.provenance.ref)),
+      fs.existsSync(path.join(root, refFile)),
       e.id + ": internal provenance ref resolves: " + e.provenance.ref
     );
   }
@@ -693,6 +763,8 @@ const badcases = Array.isArray(badcasesRaw.badcases) ? badcasesRaw.badcases : []
 const goldenIds = new Set(golden.entries.map((e) => e.id));
 for (const b of badcases) {
   assert(/^docs-bc\d{4}$/.test(b.id), "badcase id shape: " + b.id);
+  // Two states, one vocabulary: "retired" and "reopened" are not alternatives.
+  assert(b.status === "open" || b.status === "promoted", b.id + " status is open|promoted (got " + String(b.status) + ")");
   // 禁合成: every badcase must carry a real observation + a rerunnable command.
   assert(b.observed && typeof b.observed === "object", b.id + " carries an observed block");
   assert(typeof b.evidence?.command === "string" && b.evidence.command.length > 0, b.id + " carries a rerunnable evidence.command");
@@ -702,8 +774,10 @@ for (const b of badcases) {
     assert(target!.question.trim() === b.question.trim(), b.id + " promoted question matches " + b.promotedTo + " verbatim");
   }
   if (b.status === "open") {
+    // The backfill stamps this ref before it writes the badcase side, so an open
+    // badcase that already has a row is a run that died in between.
     assert(
-      !golden.entries.some((e) => e.provenance.ref === "eval-badcases.json" && typeof e.notes === "string" && e.notes.includes("from badcase " + b.id)),
+      !golden.entries.some((e) => e.provenance.ref === backfillRef(b.id)),
       b.id + " open badcase must not already be backfilled"
     );
   }

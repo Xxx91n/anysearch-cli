@@ -4,6 +4,12 @@
 // validator (packages/store/src/eval/docs-golden.ts).
 export const GOLDEN_FILE = "eval-golden.json";
 export const GOLDEN_SCHEMA = "anysearch/docs-golden@1";
+// The provenance.ref a backfilled row carries. Written once here: the backfill
+// script, its tests and store's contract test all match on this exact string, so
+// changing its shape means updating all three.
+export function backfillRef(badcaseId) {
+  return "eval-badcases.json#" + badcaseId;
+}
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"];
 
 // What every live-only reader filters on; the same equality corpus-files.ts
@@ -25,6 +31,14 @@ const GOLDEN_URL_RE = /^https?:\/\//;
 function isScratchRef(ref) {
   if (typeof ref !== "string" || GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
+}
+// Mirrors DOCS_GOLDEN_REF_CHARSET_RE in the store validator.
+const GOLDEN_REF_CHARSET_RE = /^[A-Za-z0-9._/#-]+$/;
+// Mirrors pathSpellingWrong in the store validator.
+function pathSpellingWrong(ref) {
+  const [file, rowInFile] = ref.split("#");
+  const dirty = (part) => part.split("/").some((s) => s === "" || s === "." || s === "..");
+  return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
 }
 // Mirrored from DOCS_GOLDEN_PROVENANCE_TYPES by the vocabulary parity test.
 export const GOLDEN_PROVENANCE_TYPES = ["internal-dogfood", "external-community", "constructed", "llm-assisted"];
@@ -112,6 +126,23 @@ export function goldenShapeProblems(doc) {
         if (prov.type === "external-community" && !(typeof prov.ref === "string" && GOLDEN_URL_RE.test(prov.ref))) problems.push("entry " + e.id + " external-community ref must be a URL");
         if (isScratchRef(prov.ref)) problems.push("entry " + e.id + " provenance.ref must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
         if (isScratchRef(prov.audit)) problems.push("entry " + e.id + " provenance.audit must not point into .scratch/ (untracked; commit the evidence under docs/eval/)");
+        // Same rules as validateDocsGoldenEntry's ref block.
+        if (typeof prov.ref === "string") {
+          const spaced = /\s/.test(prov.ref);
+          if (spaced) problems.push("entry " + e.id + " provenance.ref must not contain whitespace: '" + prov.ref + "'");
+          if (!GOLDEN_URL_RE.test(prov.ref)) {
+            if (!spaced && !GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref may only hold letters, digits, '.', '_', '-', '/' and '#': '" + prov.ref + "'");
+            }
+            const cut = prov.ref.indexOf("#");
+            if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+              problems.push("entry " + e.id + " provenance.ref '#' needs exactly one separator, with a file before it and a row after it");
+            }
+            if (pathSpellingWrong(prov.ref)) {
+              problems.push("entry " + e.id + " provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
+            }
+          }
+        }
         // The reviewer and audit trails are only owed by the two types that
         // claim a human or a model wrote the row; the rest owe the date.
         if ((prov.type === "constructed" || prov.type === "llm-assisted") && (typeof prov.reviewer !== "string" || prov.reviewer.length === 0)) {
