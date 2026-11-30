@@ -41,7 +41,10 @@ jobs:
             -d '{"jsonrpc":"2.0","id":0,"method":"ping"}' || true
 
       - name: check conformance runner is installed
-        run: pnpm exec conformance --version
+        run: |
+          version="$(pnpm exec conformance --version)"
+          echo "Conformance runner: $version" >> "$GITHUB_STEP_SUMMARY"
+          echo "$version"
 
       # Version is pinned in package.json; bump it by hand when the spec target moves.
       - name: run conformance (non-blocking; baseline suppresses known drifts)
@@ -51,7 +54,8 @@ jobs:
           pnpm exec conformance \
             --url http://127.0.0.1:3001/mcp \
             --expected-failures .github/conformance-expected-failures.yml \
-            --json-out conformance-results.json || true
+            --json-out conformance-results.json || code=$?
+          echo "Conformance runner exit code: ${code:-0}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: summarize
         if: always()
