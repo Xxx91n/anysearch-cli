@@ -40,6 +40,10 @@ jobs:
             -H "content-type: application/json" \
             -d '{"jsonrpc":"2.0","id":0,"method":"ping"}' || true
 
+      - name: check conformance runner is installed
+        run: pnpm exec conformance --version
+
+      # Version is pinned in package.json; bump it by hand when the spec target moves.
       - name: run conformance (non-blocking; baseline suppresses known drifts)
         id: conformance
         continue-on-error: true
