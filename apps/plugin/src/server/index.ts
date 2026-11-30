@@ -221,8 +221,7 @@ function resolveProject(raw: unknown): ProjectResolution {
   const value = typeof raw === "string" ? raw.trim() : "";
   if (!value) return { ok: false, error: "project identity required" };
   if (!isAbsolute(value)) return { ok: false, error: "project path must be absolute: " + value };
-  // This server has no HostEnv snapshot, so pass process.env explicitly rather
-  // than relying on the store's defaults.
+  // No HostEnv snapshot in this process; project walks read the live env.
   const context = resolveProjectContext(value, process.env);
   if ("reason" in context) return { ok: false, error: "project identity unavailable: " + context.reason };
   return { ok: true, root: context.root };

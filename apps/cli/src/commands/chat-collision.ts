@@ -13,8 +13,8 @@ interface CollisionTerminal {
 /** The host decides whether a person can answer; the attempt owns the lease. */
 export async function chooseChatCollision(
   sessionId: string,
-  terminal: CollisionTerminal = {},
   interactive: boolean,
+  terminal: CollisionTerminal = {},
 ): Promise<ChatCollisionChoice> {
   if (!interactive) return "stop";
   const question = "这段会话正在别处运行（" + sessionId + "）。[1/fork] 另开一份接着聊，[2/wait] 等它跑完；直接回车不动：";

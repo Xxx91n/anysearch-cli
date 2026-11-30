@@ -289,20 +289,11 @@ export interface CompositionResult {
    */
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
-  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional so
-  // hand-built mocks stay source-compatible; every createEngine result supplies it.
+  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional because
+  // callers that do not enforce a deadline can leave it out.
   requestTimeoutMs?: number;
 }
 
-/**
- * Assemble one engine from a frozen HostEnv. The credential seam is reread
- * before each fanout (single-flight); a changed fingerprint swaps provider
- * arms and the envelope generation, while a failed refresh installs a new,
- * possibly keyless generation rather than reusing old keys.
- *
- * If domain is provided, load its TOML and filter providers by sources.enabled.
- */
-// If domain is omitted, all providers are registered (full fanout, skipping those without API keys).
 // persistent DB path for maintenance commands (consolidate / forget / backfill).
 // ANS_DB_PATH overrides; default ~/.ans/anysearch.db (#323).
 // Kernel does not read env elsewhere, but path resolution is composition-root I/O (pits: keep it here).
@@ -439,9 +430,9 @@ function credentialArms(creds: CredentialSource): Record<"tavily" | "exa" | "any
 function credentialFingerprint(
   status: "resolved" | "failed",
   creds: CredentialSource,
-  failure?: string,
+  failure: string | undefined,
+  arms: Record<"tavily" | "exa" | "anysearch", CredentialArm>,
 ): string {
-  const arms = credentialArms(creds);
   return createHash("sha256").update(JSON.stringify({
     status,
     ...(failure ? { failure } : {}),
@@ -456,8 +447,8 @@ function credentialFingerprint(
 
 function describeResolvedCredentials(
   creds: CredentialSource,
+  arms: Record<"tavily" | "exa" | "anysearch", CredentialArm>,
 ): Extract<CredentialSources, { status: "resolved" }> {
-  const arms = credentialArms(creds);
   return {
     status: "resolved",
     tavily: arms.tavily.label,
@@ -486,10 +477,11 @@ function resolveCredentials(
   for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
     try {
       const creds = trimResolvedKeys(seam(env));
+      const arms = credentialArms(creds);
       return {
         creds,
-        credentialSources: describeResolvedCredentials(creds),
-        fingerprint: credentialFingerprint("resolved", creds),
+        credentialSources: describeResolvedCredentials(creds, arms),
+        fingerprint: credentialFingerprint("resolved", creds, undefined, arms),
         warnings: creds?.warnings ?? [],
       };
     } catch (error) {
@@ -508,10 +500,11 @@ function resolveCredentials(
   // Classified, never forwarded: this text reaches stderr and the engine
   // result, and the resolver reads a key file (CWE-532, same rule as buildArm).
   const reason = classifyCredentialFault(thrown);
+  const arms = credentialArms(creds);
   return {
     creds,
     credentialSources: { status: "failed", error: reason },
-    fingerprint: credentialFingerprint("failed", creds, reason),
+    fingerprint: credentialFingerprint("failed", creds, reason, arms),
     warnings: [],
     failure: { reason, fromEnvironment },
   };
@@ -595,6 +588,16 @@ export interface CreateEngineOptions {
   domainDeclared?: boolean;
 }
 
+/**
+ * Assemble one engine from a frozen HostEnv. The credential seam is reread
+ * before each fanout (single-flight); a changed fingerprint swaps provider
+ * arms and the envelope generation, while a failed refresh installs a new,
+ * possibly keyless generation rather than reusing old keys.
+ *
+ * If domain is provided, load its TOML and filter providers by sources.enabled;
+ * otherwise all providers are registered (full fanout, skipping those without
+ * API keys).
+ */
 export function createEngine(domain: string | undefined, opts: CreateEngineOptions): CompositionResult {
   // Keep the exact dirs the loader used (including the
   // default env/cwd chain), so a later reload still finds inherited bases even

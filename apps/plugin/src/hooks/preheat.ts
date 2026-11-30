@@ -182,7 +182,7 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
   // a single project. An empty value stays unknown: the hook process's own
   // start directory must not stand in for the request's project (S3).
   const project = input.projectPath.trim()
-    ? resolveHookProject(input.projectPath)
+    ? resolveHookProject(input.projectPath, process.env)
     : { root: null, source: "unknown" as const, reason: "the host did not name a project" };
   const projectRoot = project.root;
   const projectReason = project.reason ?? "no Git root or .ans/config.toml";

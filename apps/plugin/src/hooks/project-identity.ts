@@ -20,10 +20,7 @@ export interface HookProject {
   reason?: string;
 }
 
-export function resolveHookProject(
-  cwd: string = process.cwd(),
-  env: NodeJS.ProcessEnv = process.env,
-): HookProject {
+export function resolveHookProject(cwd: string, env: NodeJS.ProcessEnv): HookProject {
   try {
     let root = realpathSync(cwd);
     if (!statSync(root).isDirectory()) throw new Error("not a directory");

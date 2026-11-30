@@ -44,7 +44,7 @@ async function main(): Promise<void> {
   const event = stdin.hook_event_name ?? stdin.event ?? "";
   const toolName = stdin.tool_name || "";
   const cwd = stdin.cwd || process.cwd();
-  const projectRoot = resolveHookProject(cwd).root;
+  const projectRoot = resolveHookProject(cwd, process.env).root;
 
   // SessionStart: raw stdout goes straight into the host context (no envelope).
   // ponytail: no .mdc fallback here — CodeBuddy reads CODEBUDDY.md, and

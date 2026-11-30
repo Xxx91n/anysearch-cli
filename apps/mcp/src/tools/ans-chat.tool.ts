@@ -703,7 +703,7 @@ export function registerAnsChat(
               store: memory.store,
               sessionId: memory.sessionId,
               projectRoot: attemptProject,
-              piSessionDir: memory.sessionId ? resolvePiSessionDir(host.env) : undefined,
+              piSessionDir: sessionWiring.piSessionDir,
               // Same windows the run lock reads (#299 review).
               sessionLock: sessionWiring.sessionLock,
             }, async (attempt) => {

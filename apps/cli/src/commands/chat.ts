@@ -28,14 +28,14 @@ function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
 
 /**
  * 给 `ans chat` 建检索引擎：主路径和两条兜底共用同一份 8 秒预算。
+ * The credential file is parsed once at command start; an edit takes effect
+ * on the next `ans chat`.
  */
 export function createChatEngine(
   mode: "persistent" | "memory",
   domain: string | undefined,
   opts: { host: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents },
 ): CompositionResult {
-  // Both branches hand the caller's startup parse to the engine; a
-  // credential-file edit takes effect on the next `ans chat`, not mid-session.
   const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
   const host = opts.host;
   if (mode === "memory") {
@@ -294,7 +294,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,
       onBusy: printOnly ? undefined : (sessionId) =>
-        chooseChatCollision(sessionId, {}, canAskTerminal(host.env)),
+        chooseChatCollision(sessionId, canAskTerminal(host.env)),
     }, async (attempt) => {
       startedAttempt = attempt;
       if (attempt.sessionId && attempt.sessionId !== memory.sessionId) {

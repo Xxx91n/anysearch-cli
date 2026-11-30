@@ -1,15 +1,10 @@
 import { captureHostEnv, type HostEnv } from "@anysearch-cli/kernel";
 
-/** Production passes the engine's frozen host; a runtime test double may omit it. */
-export interface HostSnapshotSource {
-  host?: HostEnv;
-}
-
 /**
- * The host a tool call must use. A production engine always carries one; the
- * optional shape is for hand-built test doubles, which need a per-call snapshot
- * so environment rotation stays visible. Production returns the frozen host.
+ * The host a tool call must use. Requiring `host` keeps a new tool call from
+ * silently reading the live environment. Hand-built test doubles cast past this
+ * type and get a per-call capture, so their environment rotation stays visible.
  */
-export function hostSnapshot(eng: HostSnapshotSource): HostEnv {
+export function hostSnapshot(eng: { host: HostEnv }): HostEnv {
   return eng.host ?? captureHostEnv();
 }

@@ -65,7 +65,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // The credential generation follows the last round that actually ran,
         // not an earlier envelope whose arm lists happened to be readable.
         let lastCredentialSources: EnvelopeCredentialSources | null = null;
-        let lastProviderBuildErrors: Record<string, string> | undefined;
+        let lastProviderBuildErrors: Record<string, string> = eng.providerBuildErrors;
         // Any completed round that was cut short means the merged pool is
         // missing results, even when the last round came back whole. The arm
         // list stays last-round only; this flag is the call-level fact.
@@ -174,8 +174,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // Build errors and credential labels travel with the last round
           // that actually ran, even when its arm lists were unreadable or the
           // caller aborted it.
-          const providerFailures = providerFailureMetadata(failedProvidersList, lastProviderBuildErrors ?? eng.providerBuildErrors, providerErrorClasses, providerErrorRetryAfterSeconds);
-          const credentialSources = lastCredentialSources;
+          const providerFailures = providerFailureMetadata(failedProvidersList, lastProviderBuildErrors, providerErrorClasses, providerErrorRetryAfterSeconds);
 
           // Re-derive attribution over the MERGED result set so claim
           // evidence sourceKeys point into the same results array this tool returns.
@@ -236,7 +235,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               // The round whose arm lists could not be read, when one was.
               ...(armStateUnknown ? { armStateUnknown } : {}),
               // Same record as structuredContent: some hosts read only this text half.
-              credentialSources,
+              credentialSources: lastCredentialSources,
               // resolved vertical routing (query-level spec, applied to every round).
               vertical: vertical ?? null,
               // Partial-failure metadata rides the successful result.
@@ -273,7 +272,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             providerElapsedMs: lastRoundProviderElapsedMs,
             ...(armStateUnknown ? { armStateUnknown } : {}),
             // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
-            credentialSources,
+            credentialSources: lastCredentialSources,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

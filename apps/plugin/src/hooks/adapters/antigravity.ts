@@ -137,7 +137,7 @@ async function main(): Promise<void> {
   // Several workspaces and no explicit cwd means the project is not
   // identifiable; the first one must not stand for all of them (S3).
   const projectPath = stdin.cwd || (workspacePaths.length === 1 ? workspacePaths[0] : "");
-  const projectRoot = projectPath ? resolveHookProject(projectPath).root : null;
+  const projectRoot = projectPath ? resolveHookProject(projectPath, process.env).root : null;
 
   // generate .mdc on any hook invocation as fallback
   // (SessionStart does not exist on this host). Antigravity rules live under

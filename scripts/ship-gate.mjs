@@ -416,7 +416,13 @@ function stepStaticAssertions() {
         for (const tok of ["createConsolidationSeams", "classifyClaim", "costBasis"])
           if (!conSeam.includes(tok)) fail("1o: kernel consolidation.ts missing" + tok);
         const dbHelper = fs.readFileSync(path.join(ROOT, "apps/cli/src/db.ts"), "utf8");
-        if (!/const dbPath = resolveDbPath\(host\.env\);\s*[\s\S]{0,1200}createEngine\(domain, \{[\s\S]{0,300}dbPath,/.test(dbHelper)) {
+        const dbPathAt = dbHelper.indexOf("const dbPath = resolveDbPath(host.env);");
+        const callAt = dbHelper.indexOf("const result = createEngine(domain, {");
+        const bodyEnd = callAt < 0 ? -1 : dbHelper.indexOf("\n  });", callAt);
+        const callBody = callAt >= 0 && bodyEnd > callAt
+          ? dbHelper.slice(callAt + "const result = createEngine(domain, {".length, bodyEnd)
+          : "";
+        if (dbPathAt < 0 || callAt < 0 || !callBody.includes("\n    dbPath,")) {
           fail("1o: db.ts does not pass resolveDbPath(host.env) as createEngine's dbPath");
         }
         const memCli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/memory.ts"), "utf8");

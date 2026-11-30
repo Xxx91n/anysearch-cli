@@ -1008,10 +1008,12 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       // A refresh may splice in new objects while this read runs. Retirement is
       // a property of the id: every arm that started this run must have no
       // live object (snapshot or current) left.
-      const liveProviders = [...providersForRun, ...options.providers];
       const liveCurrent = options.providers.filter((provider) => !state.deadProviders.has(provider));
-      const allArmsRetired = providersForRun.length > 0
-        && providersForRun.every((provider) => !liveCurrent.some((live) => live.id === provider.id));
+      const allArmsRetired = providersForRun.length > 0 && liveCurrent.length === 0;
+      const reportProviders = [...providersForRun];
+      for (const provider of options.providers) {
+        if (!reportProviders.some((p) => p.id === provider.id)) reportProviders.push(provider);
+      }
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;
@@ -1028,7 +1030,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           reason: rejection.reason,
           message: rejection.message,
         })),
-        providers: [...new Set(liveProviders.map((provider) => provider.id))]
+        providers: [...new Set(reportProviders.map((provider) => provider.id))]
           .map((id) => ({
             id,
             calls: state.calls.get(id) ?? 0,

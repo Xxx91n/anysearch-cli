@@ -44,5 +44,6 @@ type TestEngineOptions = Omit<CreateEngineOptions, "host"> & {
  */
 export function withHost(opts: TestEngineOptions): CreateEngineOptions {
   const { env, cwd, ...rest } = opts;
-  return { ...rest, host: env === undefined ? captureHostEnv() : testHost(env, cwd) };
+  const host = env === undefined && cwd === undefined ? captureHostEnv() : testHost(env ?? {}, cwd);
+  return { ...rest, host };
 }

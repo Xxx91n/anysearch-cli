@@ -4,10 +4,9 @@
 // are presentation contracts of `ans search` — stdout in the result/abstain
 // render; the absence line additionally rides stderr on the error path.
 
-// 只做类型导入，运行时擦除。标签类型在 kernel/credential-sources；本模块还管
-// `Providers failed` 行的来源标注和 doctor 共用的「免费额度」/凭据措辞。
-import type { CredentialSourceLabel } from "@anysearch-cli/kernel";
-import type { EnvelopeCredentialSources } from "@anysearch-cli/retriever";
+// 只做类型导入，运行时擦除。凭据类型由 kernel/credential-sources 统一导出；
+// 本模块还管 `Providers failed` 行的来源标注和 doctor 共用的「免费额度」/凭据措辞。
+import type { CredentialSourceLabel, CredentialSources } from "@anysearch-cli/kernel";
 // 同样只做类型导入；provider 联合由 store 拥有，这里不复制一份。新增
 // provider 时下面的 Record 会编译失败，直到补上它没配 key 时的说法。
 import type { SearchProviderId } from "@anysearch-cli/store";
@@ -47,7 +46,7 @@ export function formatProviderHintLines(hints: Record<string, string>): string[]
 // table lives in the kernel and this module stays free of runtime imports.
 export function formatFailedArmLines(input: {
   providersFailed: readonly string[];
-  credentialSources?: EnvelopeCredentialSources;
+  credentialSources?: CredentialSources;
   hints: Record<string, string>;
 }): string[] {
   if (input.providersFailed.length === 0) return [];
@@ -130,7 +129,7 @@ export function describeUnconfiguredSource(provider: SearchProviderId, brokenFil
  */
 function sourceNote(
   id: string,
-  sources: Extract<EnvelopeCredentialSources, { status: "resolved" }>,
+  sources: Extract<CredentialSources, { status: "resolved" }>,
 ): string | undefined {
   // 文件坏了的时候，哪条臂都不可能有存着的 key，不能说成「没配」（#533）。
   const noKeyPhrase = sources.credentialFileFault ? BROKEN_FILE_LABEL : NO_KEY_LABEL;
@@ -170,7 +169,7 @@ export function formatResultsLine(count: number, partial: boolean): string {
 
 export function formatProvidersFailedLine(
   providersFailed: readonly string[],
-  sources?: EnvelopeCredentialSources,
+  sources?: CredentialSources,
 ): string {
   return "Providers failed: " + providersFailed
     .map((id) => {

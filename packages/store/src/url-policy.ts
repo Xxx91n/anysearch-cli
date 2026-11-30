@@ -122,8 +122,9 @@ export function domainTomlPath(
   // join so a bad declaration cannot point the loader outside the domains dir.
   // Callers that serve requests catch this and answer the same "invalid name"
   // error the CLI prints, instead of silently reading another domain's rules.
-  // The saved `ans domain` selection and an explicitly empty ANS_DOMAIN both
-  // need resolveActiveDomain's rules, not a raw env read.
+  // An omitted name falls back to the saved `ans domain` selection, so the
+  // persisted config and ANS_DOMAIN go through resolveActiveDomain's rules. A
+  // supplied name is authoritative and must be valid, including an empty one.
   const domainName = assertDomainName(name ?? resolveActiveDomain(env).name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).

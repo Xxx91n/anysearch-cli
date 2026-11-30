@@ -46,7 +46,7 @@ async function main(): Promise<void> {
   const cwd = stdin.cwd || process.cwd();
   // The project is resolved once; an unknown identity stays empty so the hook
   // reports the capability as unavailable instead of borrowing another scope.
-  const projectRoot = resolveHookProject(cwd).root;
+  const projectRoot = resolveHookProject(cwd, process.env).root;
 
   // Q5: only intercept our tools.
   if (!isAnsTool(toolName)) {

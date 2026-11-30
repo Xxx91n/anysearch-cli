@@ -18,10 +18,9 @@ interface HitlEntry {
   at: string;
 }
 
-function readQueue(cwd: string): HitlEntry[] {
-  const p = ansProjectHitlPath(cwd);
-  if (!existsSync(p)) return [];
-  return readFileSync(p, "utf8")
+function readQueue(queueFile: string): HitlEntry[] {
+  if (!existsSync(queueFile)) return [];
+  return readFileSync(queueFile, "utf8")
     .split("\n")
     .filter((l) => l.trim())
     .map((l) => {
@@ -115,7 +114,8 @@ export async function runHitl(args: string[]): Promise<number> {
       ].join("\n"));
       return 0;
     }
-    const entries = readQueue(hostEnv.cwd);
+    const queueFile = ansProjectHitlPath(hostEnv.cwd);
+    const entries = readQueue(queueFile);
     if (entries.length === 0) {
       process.stdout.write("hitl queue empty\n");
       return 0;
@@ -134,8 +134,8 @@ export async function runHitl(args: string[]): Promise<number> {
       return 1;
     }
     const changed = allowHost(host, hostEnv);
-    const remaining = readQueue(hostEnv.cwd).filter((e) => !hostMatchesEntry(host, e.host));
     const queueFile = ansProjectHitlPath(hostEnv.cwd);
+    const remaining = readQueue(queueFile).filter((e) => !hostMatchesEntry(host, e.host));
     mkdirSync(dirname(queueFile), { recursive: true });
     writeFileSync(queueFile, remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
     process.stdout.write(
