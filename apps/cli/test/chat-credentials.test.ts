@@ -91,6 +91,7 @@ test("the engine's search arms use the caller's parse, not a second read", () =>
   let engine;
   try {
     engine = createPersistentEngine(undefined, {
+      host: captureHostEnv(),
       domainDeclared: false,
       credentialsFile: { bindings: [{ provider: "exa", endpoint: null, apiKey: "only-in-the-parsed-result" }] },
     });
