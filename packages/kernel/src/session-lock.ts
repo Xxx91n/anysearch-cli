@@ -67,7 +67,7 @@
 // recovers on its own, while a holder that is still running keeps the window
 // fresh and is left alone.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
@@ -91,15 +91,19 @@ export const SESSION_LOCKS_DIRNAME = "locks";
  */
 export const SESSION_LEASE_DIRNAME = "leases";
 
-
 /**
- * The session record directory is private from its first byte: the raw JSONL
- * holds whatever the user pasted. Every creator — the run lock, the chat
- * attempt's lease, the runtime's record setup — goes through here, because a
- * recursive mkdir elsewhere picks the process umask and quietly widens it.
+ * The session record directory is private: the raw JSONL holds whatever the
+ * user pasted. A new directory is created 0700; an existing one is chmod'ed
+ * back to 0700 (an upgrade from a build that created it with the umask must
+ * not keep the loose mode). Best effort on Windows, where POSIX modes are
+ * no-ops — ACLs are #711's job.
  */
 export function ensurePrivateSessionDir(dir: string): void {
+  const existed = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (existed) {
+    try { chmodSync(dir, 0o700); } catch { /* Windows: chmod is a no-op */ }
+  }
 }
 
 const POLL_MS = 50;

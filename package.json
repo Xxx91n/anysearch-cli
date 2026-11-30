@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.24.0",
+  "engines": {
+    "node": "^20.17.0 || >=22.9.0"
+  },
   "scripts": {
     "build": "turbo run build",
     "dev": "turbo run dev",

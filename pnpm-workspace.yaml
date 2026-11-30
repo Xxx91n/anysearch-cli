@@ -18,11 +18,11 @@ minimumReleaseAgeIgnoreMissingTime: false
 blockExoticSubdeps: true
 
 # 加固：一个包以前有 provenance / 受信发布者，新版本突然没有，就拒绝安装。
-# 被历史包拦住时按包加 trustPolicyExclude 并写明理由，不要关掉策略。
+# 被历史包拦住时按版本加 trustPolicyExclude 并写明理由，不要关掉策略。
 trustPolicy: no-downgrade
 # 两个传递依赖的锁定版本本身没有 provenance，而同一包更早发布的版本有，
-# 于是 no-downgrade 判成「可能被接管」。版本是当前依赖图选的，换版本属于另外
-# 的依赖升级票；这里只按版本记名排除，同包以后的新版本仍会重新检查。
+# 于是 no-downgrade 判成「可能被接管」。只按 name@version 记名排除——写裸包名
+# 会把整个包放过——同包以后的新版本仍会重新检查。
 trustPolicyExclude:
   - chokidar@4.0.3
   - undici-types@6.21.0

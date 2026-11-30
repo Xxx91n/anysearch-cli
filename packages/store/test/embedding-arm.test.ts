@@ -5,6 +5,7 @@
 // accounting), and nothing throws. cosineSimilarity stays inlined pure math.
 
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import Database from "better-sqlite3";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { embedText, embeddingModelId, armTelemetry, cosineSimilarity, setEmbeddingWarn, __setEmbeddingModuleForTest, __importEmbeddingFallbackForTest, __withCacheDirForTest } from "../src/embedding-arm";
@@ -63,7 +64,45 @@ async function main() {
     EMBEDDING_MODEL_ID: "test-model",
     embeddingModelIdentity: () => "test-model@rev1",
   } as never);
-  assert((await embeddingModelId()) === "test-model@rev1", "model identity carries the revision");
+
+  // 4b. Memory vectors are claimed by model identity: a stale-model row is
+  // invisible to the vector arm and backfill re-embeds it under the current
+  // identity; a fresh row keeps serving.
+  {
+    const s = new SqliteSessionStore(join(dir, "model-claim.db"));
+    const sess = await s.createSession("model-claim");
+    await s.adjudicateMemory(sess.id, [{
+      url: "https://example.com/m", title: "claimed memory", snippet: "vector model claim",
+      source: "user", evidence: 0.9,
+    }]);
+    const cur = await embeddingModelId();
+    const probe = new Database(join(dir, "model-claim.db"));
+    const modelOf = (memoryId: number): string | undefined => {
+      const row = probe.prepare("SELECT model FROM memory_embeddings WHERE memory_id = ?").get(memoryId) as { model?: string } | undefined;
+      return row?.model;
+    };
+    const rowsBefore = probe.prepare("SELECT memory_id AS rowid FROM memory_embeddings").all() as Array<{ rowid: number }>;
+    const rowid = rowsBefore[0]?.rowid;
+    assert(rowid !== undefined, "stub arm wrote a memory vector");
+    assert(modelOf(rowid!) === cur, "the write records the current identity");
+    // Simulate an old-weights row: same embedding, older identity. FTS can
+    // still surface the row (that arm never looked at vectors); what must go
+    // is its vector provenance.
+    probe.prepare("UPDATE memory_embeddings SET model = ? WHERE memory_id = ?").run("test-model@older", rowid!);
+    const staleHits = await s.searchMemory("claimed memory");
+    const staleHit = staleHits.find((h) => h.rowid === rowid);
+    assert(staleHit === undefined || staleHit.arms?.includes("vector") !== true,
+      "a stale-model vector is not claimed by the vector arm (arms: " + JSON.stringify(staleHit?.arms) + ")");
+    const back = await s.backfillEmbeddings(false);
+    assert(back.embedded >= 1, "backfill re-embeds the stale-model row (got " + JSON.stringify(back) + ")");
+    assert(modelOf(rowid!) === cur, "backfill rewrites the row under the current identity");
+    const freshHits = await s.searchMemory("claimed memory");
+    const freshHit = freshHits.find((h) => h.rowid === rowid);
+    assert(freshHit?.arms?.includes("vector") === true,
+      "the re-embedded row is claimed by the vector arm again (arms: " + JSON.stringify(freshHit?.arms) + ")");
+    probe.close();
+    s.close();
+  }
 
   // 5.: sibling-root fallback — pnpm-style isolated global
   // node_modules roots. <tmp>/global/v11/<hashA>/node_modules/@anysearch-cli/cli

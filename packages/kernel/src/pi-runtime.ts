@@ -938,7 +938,7 @@ export class PiAgentRuntime {
     try {
       if (key) releaseQueue = await acquireSessionQueue(key, deadlineAt, this.opts.signal);
       if (this.opts.piSessionDir && key) {
-        // #722: the run lock's own recursive mkdir would create the session
+        // The run lock's own recursive mkdir would create the session
         // directory with the process umask; make it private first.
         ensurePrivateSessionDir(this.opts.piSessionDir);
         const lockPath = join(this.opts.piSessionDir, SESSION_LOCKS_DIRNAME, piSessionKey(key) + ".lock");
@@ -1175,14 +1175,12 @@ export class PiAgentRuntime {
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
     let recordWriteError: Error | undefined;
-    // #722: the JSONL holds the raw conversation, including anything the user
-    // pasted. PI creates the file itself with the process umask, on the first
-    // user message, using an exclusive openSync("wx") — so it cannot be
-    // pre-created here. Instead this runs the moment that first write lands
-    // (the message_end handler below), after every append we drive, and after
-    // open, which also repairs a record made by an older build. Best effort:
-    // a filesystem without POSIX modes must not stop the chat (Windows ACLs
-    // are #711).
+    // The 0700 directory above is the real protection; this chmod is a
+    // repair pass over the record file itself (old builds wrote it with the
+    // umask). It runs after open and after every write we observe — PI
+    // creates the file with an exclusive openSync("wx") on the first user
+    // message, so between that write and the message_end handler below the
+    // mode still follows the umask, and the directory is what holds the line.
     const restrictSessionRecord = (): void => {
       try {
         const recordPath = sessionManager.getSessionFile();

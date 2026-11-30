@@ -1456,7 +1456,7 @@ export class SqliteSessionStore implements SessionStore {
     // semantic arm.
     const queryVector = await embedText(query, "query");
     const chunkModel = queryVector ? await embeddingModelId() : null;
-    const vecHits = await this.vectorArmRows(fetchLimit, queryVector);
+    const vecHits = await this.vectorArmRows(fetchLimit, queryVector, chunkModel);
     // Page bodies through sections + blocks; absent when no page has chunks.
     const contentHits = this.contentArmRows(query, fetchLimit, queryVector, chunkModel);
     // A page selected only by block vectors is semantic evidence (weight 0.5);
@@ -1587,7 +1587,7 @@ export class SqliteSessionStore implements SessionStore {
     // One embedding for the vector lane, the content arm and the semantic arm.
     const queryVector = await embedText(queries[0] ?? "", "query");
     const chunkModel = queryVector ? await embeddingModelId() : null;
-    const vecHits = await this.vectorArmRows(limit, queryVector);
+    const vecHits = await this.vectorArmRows(limit, queryVector, chunkModel);
     const contentHits = this.contentArmRows(queries[0] ?? "", limit, queryVector, chunkModel);
     // content + entity + vector arms; weights come from the registry. Labeled
     // arms so searchMemoryMultiQuery can annotate hit.arms provenance.
@@ -2318,14 +2318,16 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // vector arm — full-scan JS cosine over live, non-quarantined rows. Absent on CB-open.
-  private async vectorArmRows(limit: number, queryVector: Float32Array | null): Promise<MemoryHit[]> {
+  private async vectorArmRows(limit: number, queryVector: Float32Array | null, model: string | null): Promise<MemoryHit[]> {
     this.embedTel.armQueries++;
-    if (!queryVector) return [];
+    if (!queryVector || !model) return [];
+    // Rows are claimed by model identity: a weights change re-embeds under a
+    // new id@revision, so stale vectors never cosine against the new query.
     const rows = this.db.prepare(
       "SELECT r.id as rowid, r.session_id as sessionId, r.title as role, r.snippet as content, me.embedding as emb " +
       "FROM memory_embeddings me JOIN retrieval_results r ON r.id = me.memory_id " +
-      "WHERE r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL"
-    ).all() as Array<{ rowid: number; sessionId: string; role: string | null; content: string | null; emb: Buffer }>;
+      "WHERE r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL AND me.model = ?"
+    ).all(model) as Array<{ rowid: number; sessionId: string; role: string | null; content: string | null; emb: Buffer }>;
     const scored: Array<{ h: MemoryHit; s: number }> = [];
     for (const r of rows) {
       const v = new Float32Array(r.emb.buffer, r.emb.byteOffset, r.emb.byteLength / 4);
@@ -2344,10 +2346,18 @@ export class SqliteSessionStore implements SessionStore {
   // no retry or network fix would change it.
   async backfillEmbeddings(dryRun = false, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; skipped: number }> {
     const hasText = "trim(coalesce(r.title, '') || ' ' || coalesce(r.snippet, '')) <> ''";
+    // A row owes an embedding when it has none, or when the one it has was
+    // written under a different model identity (a weights change, or a legacy
+    // bare-id row from before identities carried the revision).
+    const model = await embeddingModelId();
+    const owes = model === EMBEDDING_MODEL_UNAVAILABLE
+      ? "m.memory_id IS NULL"
+      : "(m.memory_id IS NULL OR m.model IS NULL OR m.model <> ?)";
+    const owesParams = model === EMBEDDING_MODEL_UNAVAILABLE ? [] : [model];
     const rows = this.db.prepare(
-      "SELECT r.id, r.title, r.snippet FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE m.memory_id IS NULL AND r.archived = 0 AND " + hasText +
+      "SELECT r.id, r.title, r.snippet FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE r.archived = 0 AND " + hasText + " AND " + owes +
       (limit ? " LIMIT " + Math.max(1, Math.floor(limit)) : "")
-    ).all() as Array<{ id: number; title: string | null; snippet: string | null }>;
+    ).all(...owesParams) as Array<{ id: number; title: string | null; snippet: string | null }>;
     let skipped = (this.db.prepare(
       "SELECT COUNT(*) AS n FROM retrieval_results r LEFT JOIN memory_embeddings m ON m.memory_id = r.id WHERE m.memory_id IS NULL AND r.archived = 0 AND NOT (" + hasText + ")",
     ).get() as { n: number }).n;

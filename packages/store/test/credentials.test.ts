@@ -985,6 +985,9 @@ test("System32 tool paths only accept an absolute drive root (#722)", () => {
   assert.equal(systemRootDir({ SystemRoot: "C:\\Custom\\" }), "C:\\Custom");
   assert.equal(systemRootDir({ SystemRoot: "C:\\" }), "C:\\");
   assert.equal(systemRootDir({ windir: "D:\\Win" }), "D:\\Win");
+  // A broken SystemRoot must not shadow a good windir.
+  assert.equal(systemRootDir({ SystemRoot: "foo", windir: "D:\\Win" }), "D:\\Win");
+  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\..\\x", windir: "D:\\Win" }), "D:\\Win");
 });
 
 test("a read fault names the remedy for its own errno, not a generic one (#537)", () => {

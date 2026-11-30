@@ -6,7 +6,11 @@ import {
   embedText,
   cosineSimilarity,
   embeddingTelemetry,
+  embeddingModelIdentity,
+  EMBEDDING_MODEL_ID,
+  EMBEDDING_MODEL_REVISION,
   __setExtractorForTest,
+  __setPipelineForTest,
   __resetEmbeddingState,
   __configureEnvForTest,
   setModelCacheDir,
@@ -39,7 +43,34 @@ async function stubExtractor(
   return { data: v };
 }
 
+// The pin must actually reach transformers.js: a stubbed pipeline asserts the
+// model id and the revision argument, so removing the revision (or the
+// argument ceasing to be passed) turns the default suite red.
+async function pipelinePinTest(): Promise<void> {
+  __resetEmbeddingState();
+  let seenTask = "";
+  let seenModel = "";
+  let seenOpts: Record<string, unknown> = {};
+  __setPipelineForTest(async (task, model, opts) => {
+    seenTask = task;
+    seenModel = model;
+    seenOpts = opts;
+    return stubExtractor;
+  });
+  const v = await embedText("pin check", "passage");
+  assert.ok(v, "stubbed pipeline must produce a vector");
+  assert.strictEqual(seenTask, "feature-extraction");
+  assert.strictEqual(seenModel, EMBEDDING_MODEL_ID);
+  assert.strictEqual(seenOpts.dtype, "q8");
+  assert.strictEqual(seenOpts.revision, EMBEDDING_MODEL_REVISION,
+    "pipeline must be called with the pinned revision");
+  assert.strictEqual(embeddingModelIdentity(), EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION,
+    "identity is id@revision");
+  __setPipelineForTest(null);
+}
+
 async function main(): Promise<void> {
+  await pipelinePinTest();
   __resetEmbeddingState();
   __setExtractorForTest(stubExtractor);
 

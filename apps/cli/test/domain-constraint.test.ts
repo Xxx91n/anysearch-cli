@@ -164,7 +164,8 @@ test("a path-shaped name is refused before any lookup (#722)", async () => {
   resetSelection();
   const r = await runDomainCaptured(["a/../../x"]);
   assert.equal(r.code, 2, "the command refuses it as a shape error");
-  assert.match(r.err, /不带路径的单名/, "the CLI's wording is unchanged");
+  assert.match(r.err, /不带路径的单名/, "the CLI prints the store's rule wording");
+  assert.match(r.err, /a\/\.\.\/\.\.\/x/, "the rejected value is named");
   assert.equal(process.env.ANS_DOMAIN, undefined, "nothing was selected");
 
   const c = resolveDomainConstraint({ name: "a/../../x", dirs: [domainsDir] });

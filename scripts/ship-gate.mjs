@@ -828,7 +828,30 @@ function stepStaticAssertions() {
       }
       if (bad) fail("E6: non-empty minimumReleaseAgeExclude launders gated versions into the lockfile — remove entries or record a visible exception");
     }
-    report("pass", "E6 gate invariants: trustLockfile default(false), strict on, missing-time strict, zero age-excludes — upstream verify leg enforced");
+    // The supply-chain hardening keys are silent when misspelled: pnpm ignores
+    // unknown workspace settings and install stays green. Pin their literal
+    // values here so a typo or a relaxed default turns the release gate red.
+    const bes = ylines.map((l) => /^blockExoticSubdeps\s*:\s*(\S+)/.exec(l)).find(Boolean);
+    if (!bes || bes[1] !== "true") fail("E6: blockExoticSubdeps must be literal true (got " + (bes ? bes[1] : "unset") + ") — exotic subdeps would be accepted");
+    const tp = scalar("trustPolicy");
+    if (tp !== "no-downgrade") fail("E6: trustPolicy must be literal no-downgrade (got " + (tp ?? "unset") + ") — trust downgrades would pass");
+    {
+      const exi = ylines.findIndex((l) => /^trustPolicyExclude\s*:/.test(l));
+      if (exi >= 0) {
+        const ind = (ylines[exi].match(/^\s*/) ?? [""])[0].length;
+        for (let j = exi + 1; j < ylines.length; j++) {
+          const l = ylines[j];
+          if (!l.trim()) continue;
+          if ((l.match(/^\s*/) ?? [""])[0].length <= ind) break;
+          const entry = l.trim().replace(/^-\s*/, "").replace(/^"|"$/g, "");
+          // A bare package name would exempt every version of it.
+          if (!/^(@?[^@\s]+\/[^@\s]+|[^@\s]+)@\S+$/.test(entry)) {
+            fail("E6: trustPolicyExclude entry " + JSON.stringify(entry) + " must be name@version — a bare name exempts the whole package");
+          }
+        }
+      }
+    }
+    report("pass", "E6 gate invariants: trustLockfile default(false), strict on, missing-time strict, zero age-excludes, blockExoticSubdeps on, trustPolicy no-downgrade, excludes name@version — upstream verify leg enforced");
 
     // #260: CI may bypass the age gate only through the self-expiring script.
     // A bare `PNPM_CONFIG_MINIMUM_RELEASE_AGE` in a workflow or composite action

@@ -81,10 +81,11 @@ export async function runDomain(args: string[]): Promise<number> {
   try {
     newDomain = assertDomainName(args[0]!);
   } catch (e) {
-    // Only the shape error gets the "bare name" wording; anything else is a
-    // real fault and must surface as itself, not as a bad name.
+    // The shape error prints the store's own message (it quotes the rejected
+    // value and the rule, one wording everywhere); anything else is a real
+    // fault and surfaces as itself.
     if (!isInvalidDomainNameError(e)) throw e;
-    process.stderr.write("领域名要写成不带路径的单名，例如 docs。\n");
+    process.stderr.write(e.message + "\n");
     printAvailable();
     return 2;
   }

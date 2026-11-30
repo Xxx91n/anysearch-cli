@@ -83,15 +83,18 @@ export const EMBEDDING_MODEL_ID = "Xenova/multilingual-e5-small";
 // keys its FS cache by revision, so the first run after a pin change needs the
 // network; until then the vector arm stays empty and search is keyword-only.
 export const EMBEDDING_MODEL_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
-// The identity recorded per vector row (memory_embeddings.model,
-// retrieval_chunk_vectors.model): id + revision. A pin change therefore reads
-// as a new model everywhere, which turns a weights change into one
-// `ans memory backfill-vectors` instead of silently mixing two embeddings.
+// The identity recorded per vector row: id@revision. A pin change reads as a
+// new model, so block vectors re-embed on the next backfill. Memory vectors
+// are keyed by row existence, not model — see embedding-arm.ts for the seam.
 export function embeddingModelIdentity(): string {
   return EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION;
 }
 
 const CB_THRESHOLD = 3;
+// Test seam for the pipeline call itself: assert the model id and the pinned
+// revision actually reach transformers.js without loading it.
+type PipelineFn = (task: string, model: string, opts: Record<string, unknown>) => Promise<unknown>;
+let testPipeline: PipelineFn | null = null;
 
 type ExtractorFn = (input: string, opts: { pooling: string; normalize: boolean }) => Promise<{ data: Float32Array }>;
 
@@ -120,7 +123,8 @@ async function getExtractor(): Promise<ExtractorFn> {
     loads++;
     extractorPromise = loadTransformers().then((mod) => {
       configureEnv(mod);
-      return mod.pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
+      const pipeline = (testPipeline ?? mod.pipeline.bind(mod)) as PipelineFn;
+      return pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
     });
   }
   return (await extractorPromise) as unknown as ExtractorFn;
@@ -161,10 +165,14 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 export function __configureEnvForTest(mod: { env: { cacheDir?: string } }): void {
   configureEnv(mod as unknown as TransformersModule);
 }
+export function __setPipelineForTest(fn: PipelineFn | null): void {
+  testPipeline = fn;
+}
 export function __setExtractorForTest(fn: ExtractorFn | null): void {
   testExtractor = fn;
 }
 export function __resetEmbeddingState(): void {
+  testPipeline = null;
   testExtractor = null;
   extractorPromise = null;
   transformersPromise = null;

@@ -113,7 +113,7 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // callers that pass no chain. First existing file wins.
 export function domainTomlPath(
   cwd: string = process.cwd(),
-  name: string = process.env.ANS_DOMAIN || "default",
+  name: string = process.env.ANS_DOMAIN?.trim() || "default",
   extraDomainsDirs: string[] = [],
 ): string {
   // The name comes from env/config here, not just argv; validate before any

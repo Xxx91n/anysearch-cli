@@ -15,15 +15,12 @@ updates:
           - "minor"
           - "patch"
 
-  # npm: one entry per workspace package — dependabot reads only the directory
-  # it is given, it does not follow pnpm-workspace.yaml's globs, so a lone "/"
-  # entry would watch just the 4 root devDependencies and call that coverage.
-  # The 3-day cooldown sits one day above minimumReleaseAge (2 days), so a PR
-  # arriving here is installable without a fresh-resolution stall.
-  # No auto-merge: every lockfile PR goes through `pnpm gate` like any other.
-  # versioning-strategy: lockfile-only — this repo pins versions in
-  # package.json (save-exact=true); a bot PR must not rewrite those pins into
-  # ranges.
+  # npm: one entry per workspace package — a lone "/" entry would watch only
+  # the 4 root devDependencies, and dependabot does not follow the workspace
+  # globs. The 3-day cooldown sits one day above minimumReleaseAge (2 days), so
+  # an arriving PR is installable without a fresh-resolution stall.
+  # versioning-strategy: lockfile-only: package.json pins (save-exact=true)
+  # stay untouched; the bot may only move the lockfile.
   - package-ecosystem: "npm"
     directory: "/"
     versioning-strategy: lockfile-only
@@ -31,6 +28,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch:
         patterns:
@@ -46,6 +44,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-embedding:
         patterns:
@@ -60,6 +59,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-kernel:
         patterns:
@@ -74,6 +74,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-retriever:
         patterns:
@@ -88,6 +89,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-store:
         patterns:
@@ -102,6 +104,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-cli:
         patterns:
@@ -116,6 +119,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-dsh-plugin:
         patterns:
@@ -130,6 +134,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-mcp:
         patterns:
@@ -144,6 +149,7 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 3
+    open-pull-requests-limit: 2
     groups:
       npm-minor-patch-plugin:
         patterns:
