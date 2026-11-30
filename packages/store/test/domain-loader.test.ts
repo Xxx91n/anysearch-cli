@@ -200,6 +200,25 @@ async function testLoadByName() {
   }
   assert(invalidIn, "loadDomainByNameIn refuses a path-shaped name");
 
+  // #722: a bad `base` is a config fault, not an invalid request: the loader
+  // keeps the Domain schema wording instead of throwing InvalidDomainNameError.
+  {
+    const dir = mkdtempSync(join(os.tmpdir(), "ans-722-base-"));
+    try {
+      writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
+      let message = "";
+      try {
+        loadDomainByName("child", dir);
+      } catch (e: any) {
+        message = e.message;
+      }
+      assert(message.includes("Domain schema: Base domain not found"), "bad base keeps the Domain schema contract");
+      assert(!(message.includes("名字不合法")), "a bad base is not reported as an invalid requested name");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
   console.log("--- loadDomainByName tests done ---");
 }
 

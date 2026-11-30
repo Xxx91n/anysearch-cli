@@ -329,7 +329,7 @@ test("plugin server: recall, index and policy require the explicit project", asy
 // #722: the plugin entry reads the Active Domain from env/config on every
 // /policy request, and a path-shaped name must surface as "名字不合法" rather
 // than a generic unreadable-config error.
-test("plugin /policy: a path-shaped ANS_DOMAIN falls back to default instead of 500 (#722)", async () => {
+test("plugin /policy: a path-shaped ANS_DOMAIN answers 400, not 500 (#722)", async () => {
   const a = project("bad-domain");
   const home = mkdtempSync(join(tmpdir(), "ans-bad-domain-home-"));
   const port = await freePort();
@@ -353,13 +353,11 @@ test("plugin /policy: a path-shaped ANS_DOMAIN falls back to default instead of 
     const response = await fetch(base + "/policy?project=" + encodeURIComponent(a), {
       headers: { Authorization: "Bearer " + TOKEN },
     });
-    // A bad env value must not become a 500 on the request path: the store
-    // falls back to the default domain (the path is always a legal single
-    // name), so this answers a normal empty policy instead.
-    assert.equal(response.status, 200);
-    const body = await response.json() as { allow?: unknown; domain?: string };
-    assert.ok(Array.isArray(body.allow), "the fallback still returns a policy body");
-    assert.equal(body.domain, "default");
+    // A bad env value must not become an uncaught 500: the handler answers the
+    // same "invalid name" fault the CLI reports.
+    assert.equal(response.status, 400);
+    const body = await response.json() as { error?: string };
+    assert.match(body.error ?? "", /名字不合法/);
   } finally {
     const pid = proc.pid;
     if (pid) {

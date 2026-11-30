@@ -1175,16 +1175,12 @@ export class PiAgentRuntime {
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
     let recordWriteError: Error | undefined;
-    // The 0700 directory above is the real protection; this chmod is a
-    // repair pass over the record file itself (old builds wrote it with the
-    // umask). PI creates the file with an exclusive openSync("wx") on the
-    // first user message, so right after open the path may not exist yet;
-    // message_end is the pass that runs after the write and actually tightens
-    // a fresh record. Optional chaining keeps a pre-init call from being
-    // swallowed as a TypeError.
+    // The 0700 directory is the real protection; this chmod only repairs an
+    // old record file. A fresh record is created on the first user message, so
+    // message_end is the pass that actually tightens it.
     const restrictSessionRecord = (): void => {
       try {
-        const recordPath = sessionManager?.getSessionFile();
+        const recordPath = sessionManager.getSessionFile();
         if (recordPath && existsSync(recordPath)) chmodSync(recordPath, 0o600);
       } catch { /* best effort */ }
     };

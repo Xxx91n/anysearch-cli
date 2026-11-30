@@ -36,7 +36,6 @@ import {
   userCredentialsPath,
   verifyFileProtection,
   writeUserCredential,
-  systemRootDir,
 } from "../src/credentials";
 import { resolveLlmConfig, writeUserLlmConfig } from "../src/config-llm";
 
@@ -970,24 +969,6 @@ test("only the repairable fault offers the repair path (#537)", () => {
     assert.match(record.error!, /ans auth repair to keep the keys it can still read/, record.error!);
     assert.equal(record.fault?.kind, "invalid-record");
   } finally { cleanup(); }
-});
-
-test("System32 tool paths only accept an absolute drive root (#722)", () => {
-  // The root is env input, so `foo` and a `..` segment must not reach the path
-  // that runs icacls; the fallback is the standard Windows root.
-  assert.equal(systemRootDir({ SystemRoot: "foo" }), "C:\\Windows");
-  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\..\\x" }), "C:\\Windows");
-  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\System32\\..\\..\\x" }), "C:\\Windows");
-  assert.equal(systemRootDir({ SystemRoot: "/Windows" }), "C:\\Windows");
-  assert.equal(systemRootDir({}), "C:\\Windows");
-  // A real absolute drive path is kept, with a trailing separator trimmed —
-  // except a bare root, which keeps its separator (`C:` would be drive-relative).
-  assert.equal(systemRootDir({ SystemRoot: "C:\\Custom\\" }), "C:\\Custom");
-  assert.equal(systemRootDir({ SystemRoot: "C:\\" }), "C:\\");
-  assert.equal(systemRootDir({ windir: "D:\\Win" }), "D:\\Win");
-  // A broken SystemRoot must not shadow a good windir.
-  assert.equal(systemRootDir({ SystemRoot: "foo", windir: "D:\\Win" }), "D:\\Win");
-  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\..\\x", windir: "D:\\Win" }), "D:\\Win");
 });
 
 test("a read fault names the remedy for its own errno, not a generic one (#537)", () => {

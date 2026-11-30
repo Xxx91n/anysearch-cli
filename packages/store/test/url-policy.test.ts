@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { InvalidDomainNameError } from "../src/domain-name";
 import {
   ENV_URL_ALLOWLIST,
   ENV_ALLOW_OVERRIDE,
@@ -173,17 +174,17 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
 }
 
 // --- #722: a bad ANS_DOMAIN never reaches a path join ---
-// It must not escape as an exception either: the plugin header handler calls
-// this on every request, where a throw is a 500. The fallback is the default
-// domain — a legal single name — never the raw value.
+// It is rejected, not silently swapped for another domain: the plugin handler
+// catches this and answers 400 with the same message the CLI prints.
 {
   const savedDomain = process.env.ANS_DOMAIN;
   process.env.ANS_DOMAIN = "a/../../x";
-  const fallback = domainTomlPath(tmpDir);
+  let thrown = "";
+  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
   if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
   else process.env.ANS_DOMAIN = savedDomain;
-  assert("a path-shaped ANS_DOMAIN falls back to the default domain",
-    fallback.endsWith(join("domains", "default.toml")) && !fallback.includes(".."));
+  assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",
+    thrown === "InvalidDomainNameError");
 }
 {
   const dir = join(tmpDir, "base-chain");

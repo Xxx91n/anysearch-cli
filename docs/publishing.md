@@ -245,15 +245,17 @@ Registry manifest check (versions / dist-tags.latest / access / repository):
 ## Dependency updates (dependabot)
 
 `.github/dependabot.yml` has both channels: `github-actions` and `npm`. The npm
-side has one entry per workspace package (`/` plus every `packages/*` and
-`apps/*`), because dependabot reads only the directory it is given and does not
-follow `pnpm-workspace.yaml`'s globs; `scripts/test/dependabot-coverage.test.mjs`
-fails when a package has no entry. Each entry is weekly, groups minor/patch
-into one PR, keeps at most two PRs open, and uses `versioning-strategy:
-lockfile-only` so the `save-exact` pins in `package.json` are never rewritten.
-Its `cooldown.default-days: 3` sits one day above `minimumReleaseAge` (2 days),
-so a PR that arrives is already installable instead of stalling on the age
-gate. Majors open one at a time for a human to read.
+side has exactly one entry, at `/`: dependabot looks for a lockfile in the
+directory it is given, and the root `pnpm-lock.yaml` covers every workspace
+importer. A per-package entry has no lockfile of its own, so it reports "no
+lockfile" and opens nothing. `scripts/test/dependabot-coverage.test.mjs` pins
+both facts: the npm entry stays at the root, and every package is an importer
+in the lockfile. The entry is weekly, groups minor/patch into one PR, keeps at
+most two PRs open, and uses `versioning-strategy: lockfile-only` so the
+`save-exact` pins in `package.json` are never rewritten. Its
+`cooldown.default-days: 3` sits one day above `minimumReleaseAge` (2 days), so
+a PR that arrives is already installable instead of stalling on the age gate.
+Majors open one at a time for a human to read.
 
 A dependabot lockfile PR is not trusted because it is a bot: it must pass
 `pnpm gate` like any other change. If a lockfile PR is broken, close the

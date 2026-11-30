@@ -767,10 +767,6 @@ function sleepMs(ms: number): void {
  */
 export const credentialProtectionSeam = fileProtectionSeam;
 
-// Re-exported for the credentials test; the rule lives beside the System32 tool
-// lookup so there is exactly one implementation.
-export { systemRootDir } from "./file-protection.js";
-
 /** Lock the file to the current account. Windows: replace the DACL; POSIX: 0600. */
 function applyProtection(path: string, platform: NodeJS.Platform): void {
   const result = applyOwnerOnly(path, "file", platform);

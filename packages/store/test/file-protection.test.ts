@@ -8,6 +8,7 @@ import {
   fileProtectionSeam,
   resetFileProtectionForTest,
   system32Tool,
+  systemRootDir,
   verifyOwnerOnly,
 } from "../src/file-protection.js";
 
@@ -43,6 +44,24 @@ test("system32Tool accepts a drive root and refuses a UNC or a traversal", () =>
     system32Tool("whoami.exe", { SystemRoot: "Windows" }),
     join("C:\\Windows", "System32", "whoami.exe"),
   );
+});
+
+test("System32 roots only accept a drive-absolute path without .. (#722)", () => {
+  // The root is env input, so `foo` and a `..` segment must not reach the path
+  // that runs icacls; the fallback is the standard Windows root.
+  assert.equal(systemRootDir({ SystemRoot: "foo" }), "C:\\Windows");
+  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\..\\x" }), "C:\\Windows");
+  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\System32\\..\\..\\x" }), "C:\\Windows");
+  assert.equal(systemRootDir({ SystemRoot: "/Windows" }), "C:\\Windows");
+  assert.equal(systemRootDir({}), "C:\\Windows");
+  // A real absolute drive path is kept, with a trailing separator trimmed —
+  // except a bare root, which keeps its separator (`C:` would be drive-relative).
+  assert.equal(systemRootDir({ SystemRoot: "C:\\Custom\\" }), "C:\\Custom");
+  assert.equal(systemRootDir({ SystemRoot: "C:\\" }), "C:\\");
+  assert.equal(systemRootDir({ windir: "D:\\Win" }), "D:\\Win");
+  // A broken SystemRoot must not shadow a good windir.
+  assert.equal(systemRootDir({ SystemRoot: "foo", windir: "D:\\Win" }), "D:\\Win");
+  assert.equal(systemRootDir({ SystemRoot: "C:\\Windows\\..\\x", windir: "D:\\Win" }), "D:\\Win");
 });
 
 test("SDDL: OICI on a directory is not an inherited ACE", () => {

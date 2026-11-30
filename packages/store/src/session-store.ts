@@ -2300,10 +2300,16 @@ export class SqliteSessionStore implements SessionStore {
   }
   // vector arm telemetry + breaker state (report-only).
   // async — arm presence requires the optional-import probe.
-  public async vectorTelemetry(): Promise<{ writes: number; pendingVectors: number; armQueries: number; armHits: number; embeds: number; failures: number; circuitOpen: boolean; absent: boolean; fromDb: number }> {
+  public async vectorTelemetry(): Promise<{ writes: number; pendingVectors: number; armQueries: number; armHits: number; embeds: number; failures: number; circuitOpen: boolean; absent: boolean; fromDb: number; staleModel: number }> {
     const pkg = await armTelemetry();
+    const model = await embeddingModelId();
+    // Rows written under another identity are invisible to the filtered arm;
+    // report them so "arm is fine" never hides a pin upgrade that needs a run.
+    const staleModel = model === EMBEDDING_MODEL_UNAVAILABLE ? 0 : (this.db.prepare(
+      "SELECT COUNT(*) AS n FROM memory_embeddings WHERE model IS NULL OR model <> ?",
+    ).get(model) as { n: number }).n;
     return { ...this.embedTel, embeds: pkg.embeds, failures: pkg.failures, circuitOpen: pkg.circuitOpen, absent: pkg.absent,
-      fromDb: (this.db.prepare("SELECT COUNT(*) as n FROM memory_embeddings").get() as { n: number }).n };
+      fromDb: (this.db.prepare("SELECT COUNT(*) as n FROM memory_embeddings").get() as { n: number }).n, staleModel };
   }
 
   // synchronous embed at write; failure records pendingVector (recoverable via backfill-vectors).

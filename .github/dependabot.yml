@@ -15,12 +15,13 @@ updates:
           - "minor"
           - "patch"
 
-  # npm: one entry per workspace package — a lone "/" entry would watch only
-  # the 4 root devDependencies, and dependabot does not follow the workspace
-  # globs. The 3-day cooldown sits one day above minimumReleaseAge (2 days), so
-  # an arriving PR is installable without a fresh-resolution stall.
-  # versioning-strategy: lockfile-only: package.json pins (save-exact=true)
-  # stay untouched; the bot may only move the lockfile.
+  # npm: one entry, at the repo root. dependabot reads the lockfile in the
+  # directory it is given; pnpm-lock.yaml at the root covers every workspace
+  # importer, and per-package entries have no lockfile of their own (they would
+  # report "no lockfile" and open nothing). The 3-day cooldown sits one day
+  # above minimumReleaseAge (2 days), so an arriving PR is installable without a
+  # fresh-resolution stall. versioning-strategy: lockfile-only keeps the
+  # save-exact pins in package.json; the bot may only move the lockfile.
   - package-ecosystem: "npm"
     directory: "/"
     versioning-strategy: lockfile-only
@@ -31,126 +32,6 @@ updates:
     open-pull-requests-limit: 2
     groups:
       npm-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/packages/embedding"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-embedding:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/packages/kernel"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-kernel:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/packages/retriever"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-retriever:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/packages/store"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-store:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/apps/cli"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-cli:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/apps/dsh-plugin"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-dsh-plugin:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/apps/mcp"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-mcp:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-  - package-ecosystem: "npm"
-    directory: "/apps/plugin"
-    versioning-strategy: lockfile-only
-    schedule:
-      interval: "weekly"
-    cooldown:
-      default-days: 3
-    open-pull-requests-limit: 2
-    groups:
-      npm-minor-patch-plugin:
         patterns:
           - "*"
         update-types:

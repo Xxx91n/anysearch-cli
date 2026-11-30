@@ -17,7 +17,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { ansModelCacheDir } from "./ans-paths.js";
 
 // The optional peer can be an older installed copy that lacks
-// embeddingModelIdentity; the runtime check in embeddingModelId bridges that.
+// embeddingModelIdentity; the runtime check in embeddingModelId bridges that
+// and warns once, because a bare-id writer and an id@revision writer sharing
+// one DB would keep invalidating each other's rows.
 type EmbeddingModule = typeof import("@anysearch-cli/embedding") & { embeddingModelIdentity?: () => string };
 
 let modPromise: Promise<EmbeddingModule | null> | undefined;
@@ -25,6 +27,7 @@ let forced: EmbeddingModule | null | undefined; // test seam (__setEmbeddingModu
 
 /** Where the load-time notices go; `setEmbeddingWarn` replaces it. */
 let warnSink: (message: string) => void = (message) => process.stderr.write(message);
+let warnedBareModelId = false;
 
 /** Replace the sink for load-time notices (a host that owns its logging). */
 export function setEmbeddingWarn(warn: (message: string) => void): void {
@@ -153,9 +156,18 @@ export const EMBEDDING_MODEL_UNAVAILABLE = "unavailable";
 export async function embeddingModelId(): Promise<string> {
   const m = await loadEmbedding();
   if (!m) return EMBEDDING_MODEL_UNAVAILABLE;
-  // An older installed embedding package predates embeddingModelIdentity;
-  // fall back to the bare id so a mixed install keeps today's behaviour.
-  return m.embeddingModelIdentity?.() ?? m.EMBEDDING_MODEL_ID;
+  if (typeof m.embeddingModelIdentity === "function") return m.embeddingModelIdentity();
+  // An older installed embedding package predates embeddingModelIdentity: it
+  // can only write the bare id, which never matches a new copy's id@revision.
+  // Say so once; otherwise two copies keep re-embedding each other's rows.
+  if (!warnedBareModelId) {
+    warnedBareModelId = true;
+    warnSink(
+      "[anysearch] 这个 embedding 副本没有版本身份，向量只记裸模型名；" +
+      "装成同一版本后，ans memory backfill-vectors 会用 id@revision 重算一遍。\n",
+    );
+  }
+  return m.EMBEDDING_MODEL_ID;
 }
 
 export interface ArmTelemetry {

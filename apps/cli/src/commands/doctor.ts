@@ -543,7 +543,9 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             name: "vector arm",
             state: "ready",
             mode: "offline",
-            detail: `present embeds=${telemetry.embeds} failures=${telemetry.failures}${telemetry.circuitOpen ? " circuitOpen" : ""}`,
+            detail: `present embeds=${telemetry.embeds} failures=${telemetry.failures}`
+              + (telemetry.staleModel > 0 ? ` staleModel=${telemetry.staleModel} (run ${BACKFILL_COMMAND})` : "")
+              + (telemetry.circuitOpen ? " circuitOpen" : ""),
           });
         }
       } catch (error) {

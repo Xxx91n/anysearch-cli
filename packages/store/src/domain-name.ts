@@ -9,8 +9,6 @@ export const DOMAIN_NAME_RULE =
 export class InvalidDomainNameError extends Error {
   /** Stable type marker: message text may change, classifiers may not. */
   readonly code = "InvalidDomainName";
-  /** The rejected value as a readable string (non-strings keep their shape). */
-  readonly domainName: string;
   /** Trimmed name when the value was a string, "" otherwise. */
   readonly trimmed: string;
   /** False for a non-string value (a TOML `base` can be a number/array); such a value is never the requested name. */
@@ -28,7 +26,6 @@ export class InvalidDomainNameError extends Error {
     // already JSON text and would only be escaped twice if stringified again.
     super("名字不合法：" + (wasString ? JSON.stringify(shown) : shown) + "（" + DOMAIN_NAME_RULE + "）");
     this.name = "InvalidDomainNameError";
-    this.domainName = shown;
     this.trimmed = wasString ? (value as string).trim() : "";
     this.wasString = wasString;
   }
@@ -59,9 +56,7 @@ export function tryDomainName(name: unknown): string | null {
 }
 
 export function isInvalidDomainNameError(e: unknown): e is InvalidDomainNameError {
-  // The code survives two bundles carrying their own copy of the class;
-  // the message prefix is the fallback for errors from an older copy.
-  if (!(e instanceof Error)) return false;
-  const code = (e as { code?: unknown }).code;
-  return code === "InvalidDomainName" || e.message.startsWith("名字不合法：");
+  // The code survives two bundles carrying their own copy of the class; the
+  // message is operator text and must never be the discriminator.
+  return e instanceof Error && (e as { code?: unknown }).code === "InvalidDomainName";
 }

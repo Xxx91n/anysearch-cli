@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSyn
 import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
-import { tryDomainName } from "./domain-name";
+import { assertDomainName, tryDomainName } from "./domain-name";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -111,25 +111,16 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // are probed before the CWD convention so a source checkout's repo-root TOML
 // wins over the generated copy in apps/*/domains; CWD is only the fallback for
 // callers that pass no chain. First existing file wins.
-let warnedInvalidActiveDomain = false;
-
 export function domainTomlPath(
   cwd: string = process.cwd(),
   name: string = process.env.ANS_DOMAIN?.trim() || "default",
   extraDomainsDirs: string[] = [],
 ): string {
-  // The name comes from env/config here, not just argv. A bad value must not
-  // become an uncaught throw in a request path (the plugin header handler takes
-  // this route): fall back to the default domain and say so once. The path is
-  // still safe — the fallback is a legal single name, never the raw value.
-  let domainName = tryDomainName(name);
-  if (!domainName) {
-    if (!warnedInvalidActiveDomain) {
-      warnedInvalidActiveDomain = true;
-      process.stderr.write("[anysearch] WARN: " + JSON.stringify(String(name)) + " 不是合法领域名，按 default 读取\n");
-    }
-    domainName = "default";
-  }
+  // The name comes from env/config here, not just argv; validate before any
+  // join so a bad declaration cannot point the loader outside the domains dir.
+  // Callers that serve requests catch this and answer the same "invalid name"
+  // error the CLI prints, instead of silently reading another domain's rules.
+  const domainName = assertDomainName(name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
   const envDir = process.env.ANS_DOMAINS_DIR?.trim();

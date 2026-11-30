@@ -84,41 +84,61 @@ export function loadDomainFromString(
 // decision 4A: load domain from convention directory domains/<name>.toml.
 // Returns DomainSchema; callers treat it as DomainConfigPort (structurally compatible).
 
-export function loadDomainByName(
-  name: string,
-  baseDir: string = process.cwd(),
-  lookup?: (name: string) => RawDomain | undefined,
-): DomainSchema {
-  const domainName = assertDomainName(name);
-  const tomlPath = join(baseDir, ANS_DOMAINS_DIR_NAME, domainName + ".toml");
-  if (!existsSync(tomlPath)) {
-    const dir = join(baseDir, ANS_DOMAINS_DIR_NAME);
-    let available = "";
+/** The names present in the given domains dirs, for a "not found" message. */
+function listedDomains(dirs: string[]): string {
+  const all = dirs.flatMap((dir) => {
     try {
-      available = readdirSync(dir)
-        .filter((f: string) => f.endsWith(".toml"))
-        .map((f: string) => f.replace(/\.toml$/, ""))
-        .join(", ");
-    } catch { /* dir not found */ }
-    throw new Error("Domain not found: " + domainName + (available ? " (available: " + available + ")" : ""));
-  }
-  // #167/CodeRabbit: file-based parent lookup so a valid child with an existing
-  // base resolves via the same convention dir instead of being treated as
-  // "Base domain not found". Caller-provided lookup wins; file fallback preserves
-  // the missing-base error when no parent file exists.
-  const effectiveLookup = (parent: unknown): RawDomain | undefined => {
-    // A bad `base` is a config fault, not a bad request: return undefined so
-    // loadDomain reports "Base domain not found" in the Domain schema family.
+      return readdirSync(dir).filter((f: string) => f.endsWith(".toml"));
+    } catch {
+      return [] as string[];
+    }
+  });
+  return [...new Set(all.map((f) => f.replace(/\.toml$/, "")))].join(", ");
+}
+
+function domainNotFound(name: string, dirs: string[]): Error {
+  const available = listedDomains(dirs);
+  return new Error("Domain not found: " + name + (available ? " (available: " + available + ")" : ""));
+}
+
+/**
+ * Parent lookup shared by both loaders. A bad `base` is a config fault, not a
+ * bad request: it returns undefined so loadDomain keeps reporting
+ * "Base domain not found" in the Domain schema family.
+ */
+function parentLookup(
+  dirs: string[],
+  lookup?: (name: string) => RawDomain | undefined,
+): (parent: unknown) => RawDomain | undefined {
+  return (parent) => {
     const parentName = tryDomainName(parent);
     if (!parentName) return undefined;
     if (lookup) {
       const fromCaller = lookup(parentName);
       if (fromCaller !== undefined) return fromCaller;
     }
-    const parentPath = join(baseDir, ANS_DOMAINS_DIR_NAME, parentName + ".toml");
-    return tryLoadRawDomain(parentPath);
+    for (const dir of dirs) {
+      const raw = tryLoadRawDomain(join(dir, parentName + ".toml"));
+      if (raw) return raw;
+    }
+    return undefined;
   };
-  return loadDomain(tomlPath, effectiveLookup);
+}
+
+export function loadDomainByName(
+  name: string,
+  baseDir: string = process.cwd(),
+  lookup?: (name: string) => RawDomain | undefined,
+): DomainSchema {
+  const domainName = assertDomainName(name);
+  const dirs = [join(baseDir, ANS_DOMAINS_DIR_NAME)];
+  const tomlPath = join(dirs[0], domainName + ".toml");
+  if (!existsSync(tomlPath)) throw domainNotFound(domainName, dirs);
+  // #167/CodeRabbit: file-based parent lookup so a valid child with an existing
+  // base resolves via the same convention dir instead of being treated as
+  // "Base domain not found". Caller-provided lookup wins; file fallback preserves
+  // the missing-base error when no parent file exists.
+  return loadDomain(tomlPath, parentLookup(dirs, lookup));
 }
 
 // B1: domains-dir resolution chain. Each entry IS a domains directory
@@ -138,34 +158,10 @@ export function loadDomainByNameIn(
     if (existsSync(tomlPath)) {
       // #167/CodeRabbit: wire file-based parent lookup through the same
       // domains-dir chain so createEngine can resolve inheritance from disk.
-      // Preserve the existing "Base domain not found" error when the file
-      // lookup confirms no parent exists.
-      const effectiveLookup = (parent: unknown): RawDomain | undefined => {
-        const parentName = tryDomainName(parent);
-        if (!parentName) return undefined;
-        if (lookup) {
-          const fromCaller = lookup(parentName);
-          if (fromCaller !== undefined) return fromCaller;
-        }
-        for (const d of domainsDirs) {
-          const candidate = join(d, parentName + ".toml");
-          const raw = tryLoadRawDomain(candidate);
-          if (raw) return raw;
-        }
-        return undefined;
-      };
-      return loadDomain(tomlPath, effectiveLookup);
+      return loadDomain(tomlPath, parentLookup(domainsDirs, lookup));
     }
   }
-  const all = domainsDirs.flatMap((dir) => {
-    try {
-      return readdirSync(dir).filter((x: string) => x.endsWith(".toml"));
-    } catch {
-      return [] as string[];
-    }
-  });
-  const available = [...new Set(all.map((x) => x.replace(/\.toml$/, "")))].join(", ");
-  throw new Error("Domain not found: " + domainName + (available ? " (available: " + available + ")" : ""));
+  throw domainNotFound(domainName, domainsDirs);
 }
 
 // Default domains-dir chain head: ANS_DOMAINS_DIR (a directory containing tomls

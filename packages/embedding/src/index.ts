@@ -84,13 +84,13 @@ export const EMBEDDING_MODEL_ID = "Xenova/multilingual-e5-small";
 // network; until then the vector arm stays empty and search is keyword-only.
 export const EMBEDDING_MODEL_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
 // The identity recorded per vector row: id@revision. A pin change reads as a
-// new model, so block and memory vectors re-embed on the next backfill.
+// new model, so the store re-embeds old rows on the next backfill.
 export function embeddingModelIdentity(): string {
   return EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION;
 }
 
 const CB_THRESHOLD = 3;
-// 不加载真正的 transformers.js，也能断言 model id 和 revision 真的传下去了。
+// Test seam: assert model id and revision reach the pipeline without loading it.
 type PipelineFn = (task: string, model: string, opts: Record<string, unknown>) => Promise<unknown>;
 let testPipeline: PipelineFn | null = null;
 
@@ -117,12 +117,18 @@ export function embeddingTelemetry(): EmbeddingTelemetry {
 
 async function getExtractor(): Promise<ExtractorFn> {
   if (testExtractor) return testExtractor;
+  // The pipeline stub must not depend on transformers.js being installed: the
+  // dependency is optional, so a machine without it would turn this test red
+  // for the wrong reason (and the comment claiming "without loading it" would
+  // be false).
+  if (testPipeline) {
+    return testPipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION }) as unknown as ExtractorFn;
+  }
   if (!extractorPromise) {
     loads++;
     extractorPromise = loadTransformers().then((mod) => {
       configureEnv(mod);
-      const pipeline = (testPipeline ?? mod.pipeline.bind(mod)) as PipelineFn;
-      return pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
+      return mod.pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
     });
   }
   return (await extractorPromise) as unknown as ExtractorFn;

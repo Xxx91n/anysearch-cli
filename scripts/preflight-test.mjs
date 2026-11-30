@@ -87,6 +87,7 @@ function gateGroups() {
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
     { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },
+    { name: "dependabot coverage", files: ["scripts/test/dependabot-coverage.test.mjs"], shared: true },
   ];
 }
 

@@ -23,7 +23,8 @@ import { ansProjectPolicyPath } from "@anysearch-cli/store/paths";
 
 // Server-provided strings can carry control characters; flatten them before
 // they reach stderr so a value cannot forge a log line. Newlines become spaces
-// so a multi-line body still reads as one line.
+// so a multi-line body still reads as one line. Same rule as clean() in
+// packages/kernel/src/pi-runtime.ts — keep the two in step.
 function cleanLogText(value: string): string {
   return value
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
