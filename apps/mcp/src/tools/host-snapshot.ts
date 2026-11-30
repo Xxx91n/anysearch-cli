@@ -7,7 +7,6 @@ import type { CompositionResult, HostEnv } from "@anysearch-cli/kernel";
  * tests keep their current assertions.
  */
 export function hostSnapshot(eng: CompositionResult): { env: NodeJS.ProcessEnv; cwd: string; home?: string } {
-  // The cast states the runtime-only test-double gap; production's host is required.
   const host = eng.host as HostEnv | undefined;
   return {
     env: host?.env ?? process.env,

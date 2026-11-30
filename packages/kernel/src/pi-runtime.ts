@@ -474,7 +474,7 @@ export interface PiAgentRuntimeOptions {
   sessionLock?: SessionLockWindows;
   /** Working directory for the PI session and resource loader. Defaults to cwd. */
   cwd?: string;
-  /** Environment for the domain reloader; hosts pass their frozen snapshot. Defaults to process.env. */
+  /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. Defaults to process.env. */
   env?: NodeJS.ProcessEnv;
   /** PI auto-compaction thresholds (enabled unless explicitly disabled). */
   piCompaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
@@ -732,6 +732,7 @@ function displaySourceUrl(result: NormalizedResult): string {
 
 export class PiAgentRuntime {
   private opts: PiAgentRuntimeOptions;
+  private readonly env: NodeJS.ProcessEnv;
   private readonly taskBudgetSettlements = new Set<Promise<void>>();
   private readonly domainReloader: (() => DomainReloadResult) | null;
 
@@ -791,12 +792,14 @@ export class PiAgentRuntime {
   private readonly billingScope: TaskBudgetScope | undefined;
 
   constructor(opts: PiAgentRuntimeOptions) {
+    const env = opts.env ?? process.env;
+    this.env = env;
     this.domainReloader = opts.domainTomlPath
-      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env: opts.env })
+      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env })
       : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
-    parseEnvOverrideSwitch((opts.env ?? process.env)[ENV_ALLOW_OVERRIDE]);
+    parseEnvOverrideSwitch(env[ENV_ALLOW_OVERRIDE]);
     this.opts = opts;
     // T2 #177: one scoped retriever for the whole runtime. `store && sessionId`
     // is the same gate MemoryPipeline uses — the handle is only trusted when the
@@ -1088,7 +1091,7 @@ export class PiAgentRuntime {
         providers: this.opts.fetchProviders!,
         // Live read: a domain TOML edit applies to the next read.
         policy: () => {
-          const resolved = resolveDomainPolicy(this.opts.domain, this.opts.env ?? process.env);
+          const resolved = resolveDomainPolicy(this.opts.domain, this.env);
           return { allow: resolved.allow, deny: resolved.deny };
         },
         ...(this.billingScope ? { ledger: this.billingScope.ledger, budgetId: this.billingScope.taskId } : {}),
@@ -1420,7 +1423,7 @@ export class PiAgentRuntime {
         // The built-in fetch admits each handle itself, including m: handles
         // that the generic URL scan cannot parse.
         if (event.toolName === BUILTIN_FETCH_TOOL && fetchRegistered) return undefined;
-        const policy = resolveDomainPolicy(this.opts.domain, this.opts.env ?? process.env);
+        const policy = resolveDomainPolicy(this.opts.domain, this.env);
         if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
