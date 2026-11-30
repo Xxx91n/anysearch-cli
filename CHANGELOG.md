@@ -20,6 +20,22 @@
 - 自定义宿主：`failure-semantics` 用一份不写代次字段的 envelope，验 `search_web` / `research_web` 都退回引擎记录。
 - 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
 
+## Unreleased — #717: 状态码与 retry-after 扫描改静态正则，findTag 只留注释
+
+一句话说清：**错误分类里的 status 扫描原来每次 `new RegExp` 拼一条，模式里 `\s*[:=]?\s*` 两个 `\s*` 能抢同一段空白：没有分隔符时 N 个空格有 N+1 种分法，50k 空格 16 秒、100k 超 20 秒，同步正则卡住事件循环，上游请求 20 秒的超时墙是 `Promise.race`，定时器要等同步代码返回才轮得到，拦不住。现在 `STATUS_CODE_RE` 一条静态常量一次收集所有三位状态码（200k 空格实测 3ms），`RETRY_AFTER_RE` 同样把分隔符改成 `\s*(?:[:=]\s*)?`（匹配语言不变、复杂度线性）；store 的 `findTag` 拼的是固定标签、纯字面量无元字符，不是 ReDoS，按 #706 裁决只加 `Design:` 注释说明为什么保持动态。**
+
+### Changed
+
+- **`classifyProviderError` 改一次静态扫描**（`packages/retriever/src/contract.ts`）：模块级 `STATUS_CODE_RE` 常量一次 `matchAll` 收集全部三位状态码进 `Set`，`statusOf` / `statusFamily` 变成 `Set` 查询和首字符比对；`http()`、判定顺序、所有分类行为不动。`matchAll` 克隆全局正则，模块级常量不留脏 `lastIndex`。只认三位码（`status=4012` 不算状态），注释写死这条，也写死"不要把 `\s*(?:[:=]\s*)?` 拆回 `\s*[:=]?\s*`"。
+- **`retryAfterSeconds` 同一处分隔符修复**：`\s*[:=]?\s*` → `\s*(?:[:=]\s*)?`，匹配的语言完全相同，量词不再抢同一段空白；正则提到模块级 `RETRY_AFTER_RE` 常量。
+- **`findTag` 只加注释不改行为**（`packages/store/src/consolidate.ts`）：`name` 只可能是 `quotes` / `conclusion`，纯字面量无元字符无量词，线性扫描；动态构造只为把 `from` 偏移带进大小写不敏感搜索。不改成共享全局正则——那是拿真实的 `lastIndex` 状态问题换消除 semgrep 误报。
+- **不加长度截断**：`providerErrorText` 把 `status=<n>` 追加在字符串尾部，截头会把状态切掉，分类会从 `permanent-auth` / `transient` 掉成 `unknown`。修好正则后 1MB 也只要几毫秒，截断没有收益。
+
+### Tests
+
+- `packages/retriever/test/provider-error-class.test.ts`：补 6 条 status 形状（`status 403` / `statusCode403` / `STATUS: 403` / `status=4012`→unknown / `status: 404` / `status\t\t429`），另加 2 条长输入护栏（`status`+200k 空格 → `unknown`、`retry after`+200k 空格 → `null`，各限时 1000ms，阈值放宽防 CI 抖动）。原有 48 条表驱动用例一条没动；审查子代理另做了 20 万条随机差分，新旧实现分类零漂移。
+- `packages/store/test/consolidate-summary-shape.test.ts`：`findTag` 只加注释，12 个形状用例原样全绿。
+
 ## Unreleased — #716: 大量未闭合的 `<quotes>` 不再平方扫描
 
 一句话说清：**模型回复里塞满没闭合的 `<quotes>` 时，`withoutQuotesBlock` 的懒量词正则会把每个开头都扫到字符串末尾再失败，最坏 O(K·N)；现在改成一次遍历配对标签，结果逐字节不变，5,000 个开头从约 90–100ms 降到 1ms 上下。**
@@ -64,6 +80,24 @@
 
 - `packages/store/test/eval-docs-golden.test.ts`：第 3 段改成「没有 `.scratch` 出处、没有 `refStatus`、仓库内出处逐条 `existsSync`」；3b 的「必须有一个老证据样本」换成「validator 拒收 `.scratch`」；`isWellFormedScratchRef` 的 import 删掉，3c 的拼写分类断言照旧。
 - 两处过期注释改指向新卡：`docs-golden.ts` 里 `expected.vertical` 的立法出处、`packages/kernel/test/eval-looks-stub.test.ts` 里的 cold.toml 观测场景。
+
+## Unreleased — #666: 每周跑一次 82 条真联网语料，失败不挡发布
+
+一句话说清：**以前 `test-online` 不建 CLI，82 条 live 语料到了执行器门口就 SKIP 退出 0，"跑过"其实是没跑。现在另起一条 `eval-live-weekly`：周一凌晨 + 手动按钮，先 turbo build 再跑两个 online 执行器，job 级 `continue-on-error`，永远不当必需检查；结果写 step summary 并上传 artifact。覆盖报告同时从语料标签算四栏——总共 / 每次提交 / 每周 / 只本机、没跑过或被隔离，被隔离的题落第四栏并写明原因；这轮跑成什么样都不改这四栏。**
+
+### Changed
+
+- **新工作流**（`.github/workflows/eval-live-weekly.yml`）：周一 04:00 UTC（排在 conformance 02:00、tld 03:00 后面）加 `workflow_dispatch`；job `timeout-minutes: 60`、`continue-on-error: true`。**票面写的 20 分钟装不下这一轮**：冷启动要 build（1–5 分钟）+ 串行的 live 条目（7–14）+ 垂直矩阵（5–13），20 分钟到点被 kill 时后面的 step 一个都不跑，summary 和 artifact 全丢，而 `continue-on-error` 让整轮看着还是绿的——正是这个工作流要消灭的那种绿。60 分钟是兜底，不是排期；另外加一步：检索语料的产物没写、或者写出来了但 `skipped` 有值（没 dist、没有一家 provider key 的 SKIP 路径也会落盘），都 exit 1；只缺垂直 delta 发一条 warning。artifact 名带上 `run_attempt`——同一个 run 里重跑 job 时名字不变，`upload-artifact` v4 之后会直接拒收。run 链接只在 TS 里一处拼：CLI 的账本行、周报、live 执行器都走 `src/eval/github-run.ts` 的 `githubRunRef`（连 `commit` 也从同一个返回值取），工作流不再自己传一份 `ANS_EVAL_RUN_URL`——两份拼法只要有一份改（比如 GitHub Enterprise 的 path 前缀），另一份照样错。例外只有一个：发布工作流里给 step summary 拼 `RUN_URL` 的 bash 那一步，它导不进 TS 模块，注释里写明了。**这一步只把这个 job 标红，run 的结论仍是绿的**——job 级 `continue-on-error` 就是这个语义，注释里写清了，不假装它能治 run 列表。job 名不再写条数（语料一改就是个假数字），条数由报告的四栏现算。步骤是 `pnpm turbo run build` → `eval-looks-live.online.ts`（82 条，4 秒用户钟）→ `eval-looks-vertical.online.ts`（专线测量矩阵，同一个钟）→ 报告 → artifact。两个 step 都接 `ANYSEARCH_API_KEY` / `TAVILY_API_KEY` / `EXA_API_KEY`，但仓库只有前两个 secret——`EXA_API_KEY` 是空串，EXA 这一轮走无 key 的免费额度臂，所以「哪家源挂了」这句话管不到 EXA；哪天补上 secret，这条 lane 的源组合就跟 `test-online` 对齐，不用改工作流。不加新 secret。`test-online` 的 job 一个字节没改——它被发版总检查钉死，不许禁用、不许 continue-on-error。
+- **路径只在一处拼**：`repoRoot()`（往上找 `turbo.json`）从 `src/eval/cli.ts` 挪到 `src/eval/repo-root.ts`，报告脚本和 store CLI 共用；台账位置变成 `quarantine-ledger.ts` 的 `QUARANTINE_FILE_REL`，执行器、CLI、报告脚本和台账测试都读它（`scripts/ship-gate.mjs` 仍自己拼一份——`.mjs` 进不了 TS 模块——注释里点名了），`eval-baseline.json` 也从同一个目录常量拼出来。数 `..` 的写法在文件挪一层以后会静默指到别处。
+- **`docsGoldenCoverage(entries, scopes, excluded?)`**（`packages/store/src/eval/docs-golden.ts`）：报告多了 `columns: { total, perCommit, weekly, localOnly }`——每个维度一份、整份语料一份，就是「总共 / 每次提交 / 每周 / 只本机」四栏。栏从 `eval-golden.json` 的 `scopes` 现算：stub → 每次提交，live → 每周，both → 两档都算；`count` 由 `columns.total` 取代，一个数不抄两遍。`excluded` 是隔离台账里的生效条目（`{ id, reason }[]`，函数自己建索引）：隔离只管 live 那条路，所以这种行从「每周」挪到第四栏，`both` 行还留着「每次提交」。`status` 多两态：`local-only`（有题，但一条自动化都不跑）和 `quarantined`（有 lane，被隔离台账按住了这一趟）——两者都是「这一趟没跑」，但不是同一件事，读成一样会让隔离三个月的题看起来像从来没排过自动化。第四栏跟着改口径：`localOnly` 是「只本机、没跑过或被隔离」，不再假装隔离的行从来没跑过。`scopes` 是必填参数——忘了传会等于把每一行都报成「只本机」，那正是这张表要防的谎。一题同一维只算一次：校验器和 `scripts/golden-shape.mjs` 都直接拒掉同维度两个 tag 的行（`ship-gate --quick` 也拦），墓碑行同样拒——校验器把这条放在墓碑分支之前，shape gate 跟着同一个顺序，不然墓碑行带两个同维 tag 时 quick 报绿、执行器打不开文件。不靠读表那头悄悄去重（那会少算一题还没人知道）。跑出来的任何数（包括放宽时限那批）都不参与这四栏。
+- **live 执行器写机器可读结果**（`packages/store/test/online/eval-looks-live.online.ts`）：`ANS_EVAL_SUMMARY_OUT` 设了才写：汇总里只放每条一行（PASS / FAIL / UNMEASURED / QUARANTINED，控制组那条带 `control: true`）和每条的断言数，加上每家源问了多少条 / 失败几条 / 掐断几条、引擎自己在 `--json` 里报的 `requestTimeoutMs`。**总通过数、总失败数、控制组降级数都不落盘**——报告从这些条目现推，省得两份计数对不上。没设这个变量时行为一字不变。
+- **报告渲染**（`packages/store/src/eval/live-report.ts` + `packages/store/scripts/eval-live-report.ts`）：`pnpm -C packages/store eval:live-report` 输出 Markdown：覆盖表（按维度四栏；「两档都跑」的题数单独说明，避免 8 + 82 看着像 91）+ 隔离名单与原因 + 这一轮的计数（由 `entries` 逐条推出，「执行」不含隔离跳过的行）、FAIL 名单、UNMEASURED 名单、每家源的回来情况、垂直矩阵的成对/缺臂/结论分布。**控制组失败单独一行**（进降级名单，不进「真坏了」），因为它坏的是测量尺，不是这一批语料。产物读进来先验形状再渲染，不靠类型断言——截断的文件以前会渲染成 `undefined`，看着像个测出来的 0。隔离台账存在但读不出来时，报告单独写一行「隔离台账读不出来（原因）：被台账按住的题会被算进「每周」那栏，第四栏可能偏小」——方向不能写反：排除名单空了，那些行留在每周栏，不会掉进第四栏。`readQuarantine` 对坏文件是宽容的（跑检索时不能因为台账坏了就停），但报告不能把「读不出来」当成「没人被隔离」；`parseQuarantine` 是两边共用的那一份解析（文件内私有，对外还是 `readQuarantine` / `quarantineLedgerProblem`）：条目缺 `id` 算读不出来，`expiresAt` 解析不出日期也算——那种行永远不生效，留着等于「台账健康、没人被隔离」。`longterm` 行不吃这个豁免：台账 API 建行时一律写 `expiresAt`，`scripts/quarantine-ratchet.mjs` 也不看 `longterm`、坏日期一律红，放过来就是同一份台账两个答案。两个读者（`readDocsSummary` / `readVerticalDelta`）放在 `src/eval/live-report.ts` 里导出，好让测试直接喂它们（中间的 `readArtifactJson` / 两个类型谓词留成文件内私有）；读不懂时把原因（文件不存在／不是完整 JSON／schema 对不上／形状不完整）写进 Markdown，不只打在 stderr 上——看 step summary 的人看不到 stderr。产物缺失时写「没有产物」，不当成通过；只有语料读不了才退出 1。
+
+### Tests
+
+- `packages/store/test/eval-docs-golden.test.ts`：四栏按 `scopes` 独立重算一遍，逐维比对——总数等于标签数、每次提交 / 每周 / 只本机三栏与 `scopes` 一致、真实语料的 localOnly 为 0；合成一行没 scope 的语料必须读 `local-only` 而不是 drifted covered，补一个 scope 就翻 covered；隔离的 live 行离开每周栏并读 `quarantined`、both 行保留每次提交那档仍读 covered、一维里只有部分行被按住时那一维仍读 covered。
+- `packages/store/test/eval-live-report.test.ts`：覆盖四栏只吃语料标签和隔离名单（同一次跑里塞进 15000ms 预算和别的条数，四栏一个数都不动）；隔离原因点名、整维被隔离读 `quarantined` 而不是「没 lane」；控制组失败不进「真坏了」；单家源失败在报告里看得见；垂直缺臂算没测到、不算打平；产物缺失与 SKIP 原因都能读出来。另外直接喂两个读者：没设变量、截断的 JSON、schema 版本对不上、缺 `generatedAt`、枚举外取值、`control` 不是布尔、臂键整条消失——每种都要被拒并给出对得上的原因；产物里自带的 run URL 和「没测到」的原因要出现在 Markdown 里；`n` 和行数对不上的 delta 要被拒（不然「缺臂」能算出负数），条目里的 `assertions` 只要出现就必须是 `{passed,failed}` 两个有限数。
+- `scripts/badcase-backfill.mjs` 和它的测试跟着新签名传 `golden.scopes`。
 
 ## Unreleased — #659: 覆盖表从语料现算，根目录少一个文件
 

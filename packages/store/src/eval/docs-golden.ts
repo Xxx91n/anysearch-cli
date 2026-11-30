@@ -13,6 +13,16 @@ export const DOCS_GOLDEN_SCHEMA = "anysearch/docs-golden@1";
 export const GOLDEN_SCOPE_VALUES = ["stub", "live", "both"] as const;
 export type GoldenScope = (typeof GOLDEN_SCOPE_VALUES)[number];
 
+// Which lane each scope rides. Adding a scope to the vocabulary fails to
+// typecheck here until someone decides where it runs. corpus-files.ts keeps the
+// executors' own predicates (it may not take a runtime import); a store test
+// pins this table to them.
+const SCOPE_RUNS: Record<GoldenScope, { perCommit: boolean; weekly: boolean }> = {
+  stub: { perCommit: true, weekly: false },
+  live: { perCommit: false, weekly: true },
+  both: { perCommit: true, weekly: true },
+};
+
 export const DOCS_GOLDEN_INTENTS = ["factoid", "howto", "troubleshoot", "comparison", "reference"] as const;
 export type DocsGoldenIntent = (typeof DOCS_GOLDEN_INTENTS)[number];
 
@@ -219,21 +229,55 @@ export interface DocsGoldenSet {
   schema: string;
   entries: DocsGoldenEntry[];
 }
+
+// 四栏：总共 / 每次提交 / 每周 / 只本机、没跑过或被隔离。
+// `both` 的行两趟都跑，所以前两栏加起来可能多于总数。`localOnly` 是「没有
+// 任何自动化在跑」的行，不是减出来的余数：没排 lane 的和被隔离挪出每周那趟
+// 的都落在这里。
+//
+// 这几栏只用语料标签和隔离台账算，不读任何一轮的结果——放宽时限那批、跑红
+// 那一轮都进不来。
+export interface CoverageColumns {
+  total: number;
+  perCommit: number;
+  weekly: number;
+  localOnly: number;
+}
+
+// One active quarantine row: the corpus id and the reason on the ledger.
+export interface CoverageExclusion {
+  id: string;
+  reason: string;
+}
+
 export interface CoverageDimensionReport {
   dimension: string;
-  status: "covered" | "deferred" | "unclaimed"; // deferred: promised but empty; unclaimed: empty with no promise
-  count: number;
+  // covered: rows exist and at least one rides an automated run.
+  // quarantined: rows exist, all of them ride only the weekly lane, and the
+  //   ledger has taken every one of them out of it — the row has a lane, the
+  //   ledger is holding it, which is not the same claim as local-only.
+  // local-only: rows exist and no automated lane carries them at all.
+  // deferred: empty with a promise; unclaimed: empty with no promise.
+  status: "covered" | "quarantined" | "local-only" | "deferred" | "unclaimed";
   // Every vocabulary class is listed, zero counts included. A tag outside the
   // vocabulary has two shapes: an unknown class under a known dimension keeps
   // its own key and is counted, an unknown dimension prefix is dropped and
   // counts nowhere.
   classes: Record<string, number>;
+  // 每维的行按执行分栏：perCommit + weekly + localOnly（`both` 的行两栏都算，
+  // 所以加起来可能多于 total）。隔离只关每周那条路：被隔离的 live 行离开
+  // weekly、落进 localOnly；被隔离的 both 行仍留在 perCommit。
+  columns: CoverageColumns;
   entryTrigger?: string;
   owner?: string;
 }
 export interface CoverageReport {
   // The domains the counts were taken from: docs and cold.
   suite: string[];
+  // Every non-tombstoned entry in the file, in the same four columns. The
+  // per-dimension columns count the docs suite only; this one covers the whole
+  // corpus.
+  columns: CoverageColumns;
   dimensions: CoverageDimensionReport[];
 }
 
@@ -382,6 +426,19 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
       if (!tags.some((d) => String(d).startsWith("attribution:"))) p.push("answer entry must carry an attribution tag");
     }
   }
+  // 一维一值：覆盖表按「行 × 维度」只算一次，同一个维度出现第二个 tag 时，
+  // 少算一题而没人知道。校验器直接拒，别让读取路径替它兜底。
+  if (tags.length > 0) {
+    const seenDims = new Set<string>();
+    for (const d of tags) {
+      const text = String(d);
+      const sep = text.indexOf(":");
+      if (sep === -1) continue;
+      const dim = text.slice(0, sep);
+      if (seenDims.has(dim)) p.push("duplicate dimension tag (one value per dimension): " + text);
+      seenDims.add(dim);
+    }
+  }
   if (e.stability_class !== undefined && !DOCS_GOLDEN_STABILITY_CLASSES.includes(e.stability_class as DocsGoldenStabilityClass)) p.push("stability_class outside controlled|frozen-spec|external");
   if (e.failure_class !== undefined && (typeof e.failure_class !== "string" || e.failure_class.length === 0)) p.push("failure_class must be a non-empty string");
   if (e.watch !== undefined && e.watch !== true) p.push("watch must be true when present");
@@ -478,37 +535,86 @@ export function validateDocsGoldenSet(raw: unknown): string[] {
 }
 
 // Coverage is computed from the entries on every call, tombstones excluded.
-// A dimension with rows reads covered; a dimension with no row and a
-// DOCS_GOLDEN_DEFERRED promise reads deferred; with no row and no promise,
-// unclaimed.
-export function docsGoldenCoverage(entries: readonly DocsGoldenEntry[]): CoverageReport {
+// A dimension with rows reads covered only when an automated run includes them;
+// rows held out by the ledger read quarantined, rows no lane carries read
+// local-only. A dimension with no row and a DOCS_GOLDEN_DEFERRED promise reads
+// deferred; with no row and no promise, unclaimed.
+//
+// `scopes` is required, not defaulted: a caller that forgets it reports every
+// row as local-only. `excluded` is the ledger's active rows, and only the
+// report script passes it.
+export function docsGoldenCoverage(
+  entries: readonly DocsGoldenEntry[],
+  scopes: Record<string, GoldenScope>,
+  excluded: readonly CoverageExclusion[] = [],
+): CoverageReport {
   const suite = new Set<string>(DOCS_GOLDEN_SUITE_MEMBERS);
+  const excludedBy = new Map(excluded.map((row) => [row.id, row.reason]));
   const classes = new Map<string, Map<string, number>>();
+  const columns = new Map<string, CoverageColumns>();
+  // Rows the ledger took out of the weekly lane, per dimension: "nothing runs
+  // these" (local-only) and "the ledger is holding them" (quarantined) are
+  // different claims and must not render the same.
+  const quarantinedRows = new Map<string, number>();
+  const emptyColumns = (): CoverageColumns => ({ total: 0, perCommit: 0, weekly: 0, localOnly: 0 });
+  const addColumn = (target: CoverageColumns, scope: unknown, excludedReason: string | undefined): void => {
+    target.total += 1;
+    // A scope outside the vocabulary (only synthetic callers can produce one)
+    // runs nowhere automatic; that is the honest answer, not a guess.
+    const rides: { perCommit: boolean; weekly: boolean } | undefined = SCOPE_RUNS[scope as GoldenScope];
+    const everyCommit = rides?.perCommit === true;
+    const weekly = rides?.weekly === true && excludedReason === undefined;
+    if (everyCommit) target.perCommit += 1;
+    if (weekly) target.weekly += 1;
+    if (!everyCommit && !weekly) target.localOnly += 1;
+  };
   for (const dimension of DOCS_GOLDEN_DIMENSIONS) {
     const hist = new Map<string, number>();
     for (const value of DOCS_GOLDEN_DIMENSION_VALUES[dimension] ?? []) hist.set(value, 0);
     classes.set(dimension, hist);
+    columns.set(dimension, emptyColumns());
+    quarantinedRows.set(dimension, 0);
   }
+  const corpus = emptyColumns();
   for (const entry of entries) {
     if (entry.tombstone !== undefined) continue;
+    const scope: unknown = scopes[entry.id];
+    const excludedReason = excludedBy.get(entry.id);
+    addColumn(corpus, scope, excludedReason);
     if (!suite.has(entry.domain)) continue;
+    // One row counts once per dimension even if it repeated a tag: the columns
+    // answer "how many rows", the classes answer "which values".
+    const seen = new Set<string>();
     for (const tag of entry.dimensions ?? []) {
       const text = String(tag);
       const sep = text.indexOf(":");
       if (sep === -1) continue;
-      const hist = classes.get(text.slice(0, sep));
-      if (!hist) continue;
+      const dimension = text.slice(0, sep);
+      if (seen.has(dimension)) continue;
+      const hist = classes.get(dimension);
+      const dimensionColumns = columns.get(dimension);
+      if (!hist || !dimensionColumns) continue;
+      seen.add(dimension);
+      if (excludedReason !== undefined && SCOPE_RUNS[scope as GoldenScope]?.weekly === true) {
+        quarantinedRows.set(dimension, (quarantinedRows.get(dimension) ?? 0) + 1);
+      }
       const value = text.slice(sep + 1);
       hist.set(value, (hist.get(value) ?? 0) + 1);
+      addColumn(dimensionColumns, scope, excludedReason);
     }
   }
   return {
     suite: [...DOCS_GOLDEN_SUITE_MEMBERS],
+    columns: corpus,
     dimensions: DOCS_GOLDEN_DIMENSIONS.map((dimension) => {
       const hist = classes.get(dimension) ?? new Map<string, number>();
-      const count = [...hist.values()].reduce((sum, n) => sum + n, 0);
-      const report = { dimension, count, classes: Object.fromEntries(hist) };
-      if (count > 0) return { ...report, status: "covered" as const };
+      const dimensionColumns = columns.get(dimension) ?? emptyColumns();
+      const report = { dimension, classes: Object.fromEntries(hist), columns: dimensionColumns };
+      if (dimensionColumns.total > 0) {
+        if (dimensionColumns.perCommit + dimensionColumns.weekly > 0) return { ...report, status: "covered" as const };
+        const held = quarantinedRows.get(dimension) ?? 0;
+        return { ...report, status: held > 0 && held === dimensionColumns.total ? "quarantined" as const : "local-only" as const };
+      }
       const promise: { entryTrigger: string; owner: string } | undefined = DOCS_GOLDEN_DEFERRED[dimension];
       return promise ? { ...report, status: "deferred" as const, ...promise } : { ...report, status: "unclaimed" as const };
     }),

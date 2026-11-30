@@ -299,6 +299,17 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
   return cls === "permanent-auth" || cls === "session-expired";
 }
 
+// Design: one static scan collects every `status`/`statusCode` + code in the
+// text, instead of a `new RegExp` per lookup — only 3-digit HTTP status codes
+// count (providerErrorText writes `status=<n>`, and real statuses are three
+// digits). The separator must stay `\s*(?:[:=]\s*)?`: written as
+// `\s*[:=]?\s*`, the two whitespace runs backtrack into each other, and the
+// scan slows quadratically as the input grows more spaces.
+// This is a module-level /g constant: use it through matchAll only. An
+// exec/test elsewhere would move its lastIndex, and the next matchAll
+// would start mid-string and lose codes — silently.
+const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
+
 // Classifies the String(err) seam form — Error names ride inside the string
 // ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
 // matcher sees name and message at once.
@@ -312,9 +323,14 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   const http = (code: string) => t.includes("HTTP " + code);
   // An SDK keeps the status on the error object, so providerErrorText writes it
   // into the text as `status=<n>`; read that form too, not just "HTTP 403".
-  const statusOf = (code: string) => http(code) || new RegExp("\\bstatus(?:Code)?\\s*[:=]?\\s*" + code + "\\b", "i").test(t);
+  const codes = new Set<string>();
+  for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
+  const statusOf = (code: string) => http(code) || codes.has(code);
   // The structured status for a whole family (`status=500` is a 5xx).
-  const statusFamily = (lead: string) => new RegExp("\\bstatus(?:Code)?\\s*[:=]?\\s*" + lead + "\\d\\d\\b", "i").test(t);
+  const statusFamily = (lead: string) => {
+    for (const code of codes) if (code[0] === lead) return true;
+    return false;
+  };
   const is402 = statusOf("402") || /payment required/i.test(t);
   // A 402 is one of two things: the x402 payment challenge means no key was
   // sent, while the standard envelope means the key is valid but out of
@@ -367,10 +383,14 @@ function unitSeconds(unit: string): number {
   return 1;
 }
 
+// Same rules as STATUS_CODE_RE: matchAll only, separator shape (see there).
+const RETRY_AFTER_RE =
+  /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
+
 // Seconds until the arm expects another call. The last match wins: the SDK's
 // own value is appended by providerErrorText, after anything the body said.
 export function retryAfterSeconds(errText: string): number | null {
-  const matches = [...String(errText).matchAll(/retry[ -]?after\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi)];
+  const matches = [...String(errText).matchAll(RETRY_AFTER_RE)];
   const last = matches.pop();
   if (!last) return null;
   const seconds = Math.round(Number(last[1]) * unitSeconds((last[2] ?? "s").toLowerCase()));

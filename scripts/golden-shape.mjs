@@ -131,6 +131,21 @@ export function goldenShapeProblems(doc) {
       if (expected && Array.isArray(expected.mustHitPaths) && expected.mustHitPaths.length > 0 && !(Array.isArray(expected.mustNotHitPaths) && expected.mustNotHitPaths.length > 0)) {
         problems.push("entry " + e.id + " mustHitPaths requires mustNotHitPaths");
       }
+      // The validator runs this before its own tombstone branch, so a
+      // tombstoned row with two values in one dimension is refused there and
+      // has to be refused here.
+      {
+        const dims = Array.isArray(e.dimensions) ? e.dimensions : [];
+        const seenDims = new Set();
+        for (const t of dims) {
+          if (typeof t !== "string") continue;
+          const sep = t.indexOf(":");
+          if (sep === -1) continue;
+          const dim = t.slice(0, sep);
+          if (seenDims.has(dim)) problems.push("entry " + e.id + " has two values in one dimension: " + dim);
+          seenDims.add(dim);
+        }
+      }
       if (e.tombstone !== undefined) {
         if (scoped) problems.push("tombstoned entry " + e.id + " must not carry a scope");
         continue;

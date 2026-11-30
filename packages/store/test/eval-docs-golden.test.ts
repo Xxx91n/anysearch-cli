@@ -178,9 +178,26 @@ assert(ctrlBatch.length >= 2, "control-class pins exist (got " + ctrlBatch.lengt
       ["mustHitPaths without mustNotHitPaths", onlyRow({ expected: hitsWithoutNegatives })],
       ["an answer row without a source-tier tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("source-tier:")) })],
       ["an answer row without an attribution tag", onlyRow({ dimensions: row.dimensions.filter((t) => !t.startsWith("attribution:")) })],
+      ["a row with two values in one dimension", onlyRow({ dimensions: [...row.dimensions, "intent:factoid"] })],
     ] as Array<[string, unknown]>) {
       assert(goldenShapeProblems(doc).length > 0, "the shape gate must refuse " + label + " as the validator does");
     }
+    // The validator checks the one-value rule before its tombstone branch, so a
+    // tombstoned row with two values in one dimension is refused there. The
+    // gate has to judge it too, and the row on its own has to be clean or the
+    // case proves nothing.
+    const tomb = good.entries.find((e) => e.tombstone !== undefined);
+    if (!tomb) throw new Error("fixture: corpus has a tombstoned row");
+    const besideLiveRow = (dims: string[]) => ({
+      ...good,
+      entries: [row, Object.assign({}, tomb, { dimensions: dims })],
+      scopes: { [row.id]: good.scopes[row.id] ?? "live" },
+    });
+    assert(goldenShapeProblems(besideLiveRow(tomb.dimensions)).length === 0, "fixture: a tombstoned row beside a live one passes the gate");
+    assert(
+      goldenShapeProblems(besideLiveRow([...tomb.dimensions, tomb.dimensions[0]])).length > 0,
+      "the shape gate must refuse a tombstoned row with two values in one dimension",
+    );
   }
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -200,11 +217,30 @@ for (const value of GOLDEN_SCOPE_VALUES) {
   if (!claim) continue;
   assert(isLiveScope(value) === claim[1], value + ": isLiveScope claim");
   assert(isStubScope(value) === claim[2], value + ": isStubScope claim");
+  // The coverage table carries its own run table (SCOPE_RUNS in docs-golden,
+  // which may not import corpus-files). Pin the two to each other: a scope
+  // whose lane membership disagrees must fail here, not in a report nobody
+  // compares.
+  const probe = { id: "docs-g9996", domain: "docs", dimensions: ["intent:factoid"] } as unknown as (typeof golden.entries)[number];
+  const probeColumns = docsGoldenCoverage([probe], { "docs-g9996": value }).columns;
+  assert(probeColumns.perCommit === (claim[2] ? 1 : 0), value + ": coverage perCommit agrees with isStubScope");
+  assert(probeColumns.weekly === (claim[1] ? 1 : 0), value + ": coverage weekly agrees with isLiveScope");
 }
 assert(
   !isLiveScope("sometimes") && !isStubScope("sometimes"),
   "a value outside the scope vocabulary is claimed by neither predicate"
 );
+// 一维一值：同维度两个 tag 会让覆盖表少算一题（表按「行 × 维度」只算一次），
+// 所以校验器直接拒，不靠读表那头去重。
+{
+  const base = golden.entries[0];
+  const firstDim = String(base.dimensions?.[0] ?? "intent:factoid").split(":")[0] ?? "";
+  const dupRow = { ...base, dimensions: [...(base.dimensions ?? []), firstDim + ":factoid"] };
+  assert(
+    validateDocsGoldenEntry(dupRow).some((msg) => msg.includes("duplicate dimension tag")),
+    "a row with two values in one dimension is refused, not silently counted once",
+  );
+}
 
 // --- 1d. the closed vocabularies reject a value outside them ----------------
 // The governance comment on DOCS_GOLDEN_STABILITY_CLASSES points here: without
@@ -319,7 +355,7 @@ assert(crossProblems.length === 0, "entries vs allowlist consistent: " + crossPr
 for (const dim of Object.keys(DOCS_GOLDEN_DEFERRED)) {
   assert(DOCS_GOLDEN_DIMENSIONS.includes(dim), "DOCS_GOLDEN_DEFERRED names a real dimension: " + dim);
 }
-const coverage = docsGoldenCoverage(golden.entries);
+const coverage = docsGoldenCoverage(golden.entries, golden.scopes);
 const reported = coverage.dimensions.map((d) => d.dimension).sort();
 assert(
   JSON.stringify(reported) === JSON.stringify(PROMISED_DIMENSIONS),
@@ -329,6 +365,55 @@ assert(
   JSON.stringify([...coverage.suite].sort()) === JSON.stringify(["cold", "docs"]),
   "the report names the suite it counted (docs + cold, not the entry domain)",
 );
+// --- 5a. the four coverage columns are derived from the corpus labels ------
+// 总共 / 每次提交 / 每周 / 只本机或没跑过. "有题" is the total; "跑过" is a run
+// membership. Recomputed here from scopes with the ownership spelled out, so
+// the report cannot drift from the labels, and a row no automation runs can
+// never read covered. This round's numbers never enter these columns: a red or
+// extended-budget round cannot move them.
+{
+  const ride = (scope: string | undefined) => ({
+    perCommit: scope === "stub" || scope === "both",
+    weekly: scope === "live" || scope === "both",
+    localOnly: scope !== "stub" && scope !== "live" && scope !== "both",
+  });
+  const expected = { total: 0, perCommit: 0, weekly: 0, localOnly: 0 };
+  for (const e of golden.entries) {
+    if (e.tombstone !== undefined) continue;
+    const r = ride(golden.scopes[e.id]);
+    expected.total += 1;
+    if (r.perCommit) expected.perCommit += 1;
+    if (r.weekly) expected.weekly += 1;
+    if (r.localOnly) expected.localOnly += 1;
+  }
+  assert(
+    JSON.stringify(coverage.columns) === JSON.stringify(expected),
+    "corpus columns match the scope labels (got " + JSON.stringify(coverage.columns) + ", expected " + JSON.stringify(expected) + ")",
+  );
+  assert(coverage.columns.total === golden.entries.filter((e) => e.tombstone === undefined).length, "corpus total counts every non-tombstoned row once");
+  assert(coverage.columns.localOnly === 0, "every corpus row rides an automated run (got " + coverage.columns.localOnly + " local-only)");
+  for (const d of coverage.dimensions) {
+    const columns = { total: 0, perCommit: 0, weekly: 0, localOnly: 0 };
+    for (const e of golden.entries) {
+      if (e.tombstone !== undefined) continue;
+      if (!DOCS_GOLDEN_SUITE_MEMBERS.includes(e.domain as (typeof DOCS_GOLDEN_SUITE_MEMBERS)[number])) continue;
+      const r = ride(golden.scopes[e.id]);
+      for (const tag of e.dimensions ?? []) {
+        if (!String(tag).startsWith(d.dimension + ":")) continue;
+        columns.total += 1;
+        if (r.perCommit) columns.perCommit += 1;
+        if (r.weekly) columns.weekly += 1;
+        if (r.localOnly) columns.localOnly += 1;
+      }
+    }
+    assert(
+      JSON.stringify(d.columns) === JSON.stringify(columns),
+      d.dimension + ": dimension columns match the scope labels (got " + JSON.stringify(d.columns) + ", expected " + JSON.stringify(columns) + ")",
+    );
+    assert(d.columns.localOnly === 0, d.dimension + ": no suite row is left to the local-only column");
+    assert(d.columns.perCommit + d.columns.weekly >= d.columns.total, d.dimension + ": the two runs cover the total (both rides both)");
+  }
+}
 // A promise says the dimension is still waiting for its first row. Once the
 // corpus has one, the report reads covered and the backfill gate only refuses
 // deferred, so a promise left behind goes unnoticed by everything else; this is
@@ -336,13 +421,17 @@ assert(
 for (const [dim, promise] of Object.entries(DOCS_GOLDEN_DEFERRED)) {
   const report = coverage.dimensions.find((d) => d.dimension === dim);
   assert(
-    report !== undefined && report.count === 0,
-    dim + " is promised in DOCS_GOLDEN_DEFERRED but the corpus has " + String(report?.count) + " row(s); drop the promise (entryTrigger: " + promise.entryTrigger + ")",
+    report !== undefined && report.columns.total === 0,
+    dim + " is promised in DOCS_GOLDEN_DEFERRED but the corpus has " + String(report?.columns.total) + " row(s); drop the promise (entryTrigger: " + promise.entryTrigger + ")",
   );
 }
 for (const d of coverage.dimensions) {
+  if (d.status === "local-only") {
+    assert(false, d.dimension + ": every tag rides an automated run, so it cannot read local-only");
+    continue;
+  }
   if (d.status !== "covered") {
-    assert(d.count === 0, d.status + " " + d.dimension + " has no entries (got " + d.count + ")");
+    assert(d.columns.total === 0, d.status + " " + d.dimension + " has no entries (got " + d.columns.total + ")");
     if (d.status === "deferred") assert(!!d.entryTrigger && !!d.owner, "deferred " + d.dimension + " names entryTrigger + owner");
     continue;
   }
@@ -350,12 +439,13 @@ for (const d of coverage.dimensions) {
     assert((d.classes[cls] ?? 0) >= 1, d.dimension + " class " + cls + " has at least one entry");
   }
 }
-// Status is a function of the rows and the promise: a row reads covered, no
+// Status is a function of the rows, the labels and the promise: a row an
+// automated run includes reads covered, a row nothing runs reads local-only, no
 // row with a promise reads deferred, no row without one reads unclaimed.
 {
-  const empty = docsGoldenCoverage([]).dimensions;
+  const empty = docsGoldenCoverage([], {}).dimensions;
   assert(
-    empty.every((d) => d.count === 0),
+    empty.every((d) => d.columns.total === 0 && d.columns.localOnly === 0),
     "an empty corpus counts nothing"
   );
   const promised = empty.filter((d) => d.status === "deferred");
@@ -369,21 +459,56 @@ for (const d of coverage.dimensions) {
   );
   const dim = Object.keys(DOCS_GOLDEN_DEFERRED)[0] ?? "";
   const value = (DOCS_GOLDEN_DIMENSION_VALUES[dim] ?? [])[0] ?? "";
-  const row = { domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
-  const filled = docsGoldenCoverage([row]).dimensions.find((d) => d.dimension === dim);
+  const row = { id: "docs-g9999", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const filled = docsGoldenCoverage([row], { "docs-g9999": "stub" }).dimensions.find((d) => d.dimension === dim);
   assert(
-    filled?.status === "covered" && filled.count === 1 && filled.entryTrigger === undefined,
-    "a row in a deferred dimension reads covered (no deferral fields beside a count)"
+    filled?.status === "covered" && filled.columns.total === 1 && filled.columns.perCommit === 1 && filled.entryTrigger === undefined,
+    "a row in a deferred dimension reads covered when an automated run includes it (no deferral fields beside a count)"
+  );
+  // The whole point of the fourth column: a row that exists but runs nowhere
+  // reads local-only, never covered.
+  const unrun = docsGoldenCoverage([row], {}).dimensions.find((d) => d.dimension === dim);
+  assert(
+    unrun?.status === "local-only" && unrun.columns.total === 1 && unrun.columns.localOnly === 1 && unrun.columns.perCommit === 0 && unrun.columns.weekly === 0,
+    "a row nothing automated runs reads local-only (有题 is not 跑过)"
+  );
+  assert(
+    unrun !== undefined && unrun.entryTrigger === undefined,
+    "a local-only dimension carries no deferral fields"
+  );
+  // 隔离是「有题但这一趟没跑」：live 行离开每周那栏、落进第四栏；both 行还留着
+  // 每次提交那条路，所以不算没跑过。这是只盯标签的视图会漏掉的那一半。
+  const liveRow = { id: "docs-g9998", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const quarantined = docsGoldenCoverage([liveRow], { "docs-g9998": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
+  const qDim = quarantined.dimensions.find((d) => d.dimension === dim);
+  assert(
+    qDim?.status === "quarantined" && qDim.columns.total === 1 && qDim.columns.weekly === 0 && qDim.columns.localOnly === 1,
+    "a quarantined live row leaves the weekly column and reads quarantined, not local-only",
+  );
+  const bothRow = { id: "docs-g9997", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const halfExcluded = docsGoldenCoverage([bothRow], { "docs-g9997": "both" }, [{ id: "docs-g9997", reason: "flaky runner" }]);
+  const hDim = halfExcluded.dimensions.find((d) => d.dimension === dim);
+  assert(
+    hDim?.status === "covered" && hDim.columns.perCommit === 1 && hDim.columns.weekly === 0 && hDim.columns.localOnly === 0,
+    "a quarantined both row keeps its every-commit run and is not local-only",
+  );
+  // 一维里只有一部分行被台账按住：那一维仍有 lane，读 covered，不是 quarantined。
+  const heldRow = { id: "docs-g9995", domain: "docs", dimensions: [dim + ":" + value] } as unknown as (typeof golden.entries)[number];
+  const partlyHeld = docsGoldenCoverage([liveRow, heldRow], { "docs-g9998": "live", "docs-g9995": "live" }, [{ id: "docs-g9998", reason: "flaky runner" }]);
+  const pDim = partlyHeld.dimensions.find((d) => d.dimension === dim);
+  assert(
+    pDim?.status === "covered" && pDim.columns.weekly === 1 && pDim.columns.localOnly === 1,
+    "a dimension with one held row and one running row stays covered",
   );
 }
 // Counts come from the suite, not from `domain === "docs"`: the cold-domain row
 // (docs-g0014) rides the same eight tags, and filtering on the entry's own
 // domain would quietly shrink the report.
 const docsOnlyCounts = new Map<string, number>(
-  docsGoldenCoverage(golden.entries.filter((e) => e.domain === "docs")).dimensions.map((d) => [d.dimension, d.count] as const),
+  docsGoldenCoverage(golden.entries.filter((e) => e.domain === "docs"), golden.scopes).dimensions.map((d) => [d.dimension, d.columns.total] as const),
 );
 assert(
-  coverage.dimensions.some((d) => d.count > (docsOnlyCounts.get(d.dimension) ?? 0)),
+  coverage.dimensions.some((d) => d.columns.total > (docsOnlyCounts.get(d.dimension) ?? 0)),
   "the cold-domain suite member's tags are counted (coverage is by suite, not by entry domain)",
 );
 // The two slice vocabularies stay apart, so neither report counts the other's rows.
