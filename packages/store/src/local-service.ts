@@ -179,22 +179,34 @@ function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolea
 // Paths already checked in this process, for the record-unhealthy case where one
 // long-lived process would otherwise spawn icacls on every resolve.
 const verifiedTokenPaths = new Set<string>();
-// Paths whose SID lookup was attempted and failed: a second resolve in the same
-// process must not spawn whoami again (it takes 350-900ms on Windows), even
-// though nothing was verified.
-const attemptedTokenPaths = new Set<string>();
+// Paths whose SID lookup was attempted recently: a second resolve must not spawn
+// whoami again (350-900ms on Windows), but a transient failure (e.g. a whoami
+// timeout on a stalled network home) is retried after this window rather than
+// being remembered for the life of the process.
+const TOKEN_CHECK_RETRY_MS = 5 * 60 * 1000;
+const attemptedTokenPaths = new Map<string, number>();
+
+/** Tests only: forget the per-process token check memo between cases. */
+export function resetLocalServiceTokenChecksForTest(): void {
+  verifiedTokenPaths.clear();
+  attemptedTokenPaths.clear();
+}
 
 /**
  * Verify an existing token without changing it. A token written before the ACL
  * pass must not be rejected - refusing would break every hook on a FAT or a
  * roaming home. A healthy root record covers the token via inheritance and is not
- * re-read here; otherwise check once per process, allowing inherited DACLs but
- * still reporting an explicit broad ACE on the file itself.
+ * re-read here; otherwise check once per process (retrying a failed attempt after
+ * a few minutes), allowing inherited DACLs but still reporting an explicit broad
+ * ACE on the file itself.
  */
 function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
   if (tokenInheritsVerifiedRoot(path, env)) return;
-  if (verifiedTokenPaths.has(path) || attemptedTokenPaths.has(path)) return;
-  attemptedTokenPaths.add(path);
+  if (verifiedTokenPaths.has(path)) return;
+  const now = Date.now();
+  const lastAttempt = attemptedTokenPaths.get(path);
+  if (lastAttempt !== undefined && now - lastAttempt < TOKEN_CHECK_RETRY_MS) return;
+  attemptedTokenPaths.set(path, now);
   const subject = tokenSubject(path);
   if (subject === null) return;
   verifiedTokenPaths.add(path);
