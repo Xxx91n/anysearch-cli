@@ -1,3 +1,18 @@
+## Unreleased — #728: dsh 的工作区改走请求头，不再塞进 projectPaths
+
+一句话说清：**HTTP MCP 没有「每次请求的工作区」，dsh 以前把自己的项目根塞进 `recall_memory` 的 `projectPaths` 参数，和「模型自己选的跨项目范围」挤在同一个字段里；现在宿主的工作区走带外的 `x-ans-project` 请求头，模型传的 `projectPaths` 原样透传，不再被宿主覆盖。头缺失、是相对路径、或指的不是项目根，都按「没有工作区」处理，绝不回退到 server 自己的 cwd。stdio 一点没变：宿主 cwd 就是当前工作区。**
+
+### Changed
+
+- **HTTP 认工作区请求头**（`packages/kernel/src/wire-headers.ts`、`apps/mcp/src/request-workspace.ts`、`apps/mcp/src/http.ts`、`apps/mcp/src/project-index.ts`、`apps/mcp/src/mcp-context.ts`）：新增共享常量 `ANS_PROJECT_HEADER = "x-ans-project"`。HTTP 入口读出这个头，校验成「绝对路径且 `resolveProjectContext` 能解析出项目根」，把结果放进请求上下文；`recall_memory` 取当前工作区时，隐式分支优先用它。头缺失、相对路径、或目录上方没有 `.git`/`.ans/config.toml` 都当没有工作区，报原来那句 `the HTTP MCP server has no per-request workspace`，不回退到 server cwd。显式 `projectPaths` 仍然优先。
+- **dsh 改发请求头**（`apps/dsh-plugin/src/index.ts`）：`callAnsTool` 删掉把宿主 `projectRoot()` 注入 `projectPaths` 的 `suppliedScope` 逻辑，改为在 `tools/call` 上带 `x-ans-project` 头；模型自己传的 `projectPaths` 原样发出去，不再被覆盖。
+- **文档**（`docs/mcp-server.md`）：把「dsh adapter passes its own workspace」那段改成请求头口径，写明头缺失、相对路径、非项目根都算没有工作区。
+
+### Tests
+
+- `apps/mcp/test/recall-http-scope.test.ts`：有效头被当成当前项目；缺失、空、相对、非项目根都落回同一句「没有 per-request workspace」，不回退 cwd。
+- `apps/dsh-plugin/test/dsh-plugin.test.ts`：`recall_memory` 请求体里没有宿主注入的 `projectPaths`、头里有工作区；模型传 `projectPaths` 时原样保留且头仍带工作区。
+
 ## Unreleased — #715: MCP 改凭据不用重启，按内容指纹整代换 provider
 
 一句话说清：**以前 MCP 只在启动时读一次 `~/.ans/credentials.json`，改 key 就得重启；现在每次搜索前重读一遍，内容指纹没变就什么都不做，变了就只重建搜索臂和读页臂这组 provider。旧代不兜底——解析失败就按「只剩环境变量」建新代，新 key 构造失败就让那臂缺席，绝不把上一代当作可用配置拿回来。已经在跑的搜索继续用旧代跑完，结果里的凭据记录也还是旧代那份。**

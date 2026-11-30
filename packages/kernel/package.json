@@ -8,6 +8,10 @@
     "./tool-json-schemas": {
       "types": "./src/tool-json-schemas.ts",
       "default": "./src/tool-json-schemas.ts"
+    },
+    "./wire-headers": {
+      "types": "./src/wire-headers.ts",
+      "default": "./src/wire-headers.ts"
     }
   },
   "dependencies": {

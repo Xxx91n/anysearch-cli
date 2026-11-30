@@ -9,7 +9,7 @@
 // and every per-request buildServer() receives it, so the ans_chat LLM client
 // cache survives across requests instead of rebuilding per request.
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { ANS_PROJECT_HEADER, type CompositionResult } from "@anysearch-cli/kernel";
 import express, { type Express } from "express";
 import { buildServer, PKG_VERSION } from "./server.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
@@ -17,6 +17,7 @@ import { createMcpToolState, type McpToolState } from "./tool-state.js";
 // the primary per-request source is mcp-context.ts requestClientInfoName, and
 // a stateless HTTP server cannot carry this fallback across requests (#213).
 import { readClientInfoName, runWithMcpIdentity } from "./mcp-context.js";
+import { resolveRequestWorkspace } from "./request-workspace.js";
 
 // minimal shape of an MCP request body — only clientInfo.name is read here.
 interface McpRequestBody {
@@ -99,7 +100,14 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal }, () => t.handleRequest(req, res, req.body));
+      // #728: the host names its workspace out of band in x-ans-project. A
+      // long-running server's cwd is nobody's project, so a missing or unusable
+      // header means "no workspace" — never a silent fall back to cwd.
+      const projectWorkspace = resolveRequestWorkspace(
+        req.headers[ANS_PROJECT_HEADER],
+        engine.host?.env ?? process.env,
+      );
+      await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal, projectWorkspace }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       // A disconnected client cannot receive the 500; write it only when the

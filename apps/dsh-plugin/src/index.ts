@@ -36,6 +36,7 @@ import type {
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { randomUUID } from 'node:crypto';
 import { KernelJsonSchemas, KernelToolDescriptions, type KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
+import { ANS_PROJECT_HEADER } from '@anysearch-cli/kernel/wire-headers';
 import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type HookInput } from '@anysearch-cli/plugin/hooks/core';
 import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
@@ -175,25 +176,26 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
 async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
   const base = mcpBaseUrl();
   const token = mcpBearer();
-  // The MCP HTTP transport has no per-request workspace, so this host passes
-  // its own explicit project for the project-index fallback. A model-supplied
-  // projectPaths list wins.
+  // The MCP HTTP transport has no per-request workspace. This host names its
+  // project out of band in the x-ans-project request header, never in the
+  // model's projectPaths argument (#728): the workspace and the model's
+  // cross-project scope are two different things now. A projectPaths the model
+  // chose itself passes through untouched.
   const root = projectRoot();
-  const suppliedScope = Array.isArray(args.projectPaths)
-    && (args.projectPaths as unknown[]).some((value) => typeof value === "string" && value.trim().length > 0);
-  const callArgs = wire === 'recall_memory' && !suppliedScope && root
-    ? { ...args, projectPaths: [root] }
-    : args;
   const key = base + '|' + token;
   for (let attempt = 0; attempt < 2; attempt++) {
     const ch = await mcpChannel(base, token);
     if (!ch) return { content: [] }; // fail-open: endpoint down/misconfigured
     const resp = await callServer(base + '/mcp', token, {
       jsonrpc: '2.0', id: ++rpcSeq, method: 'tools/call',
-      params: { name: wire, arguments: callArgs },
+      params: { name: wire, arguments: args },
     }, {
       sessionId: sessionIdOf(exec.agent),
-      headers: { Accept: MCP_ACCEPT, 'MCP-Protocol-Version': ch.version },
+      headers: {
+        Accept: MCP_ACCEPT,
+        'MCP-Protocol-Version': ch.version,
+        ...(root ? { [ANS_PROJECT_HEADER]: root } : {}),
+      },
       timeoutMs,
       signal: exec.signal,
     });

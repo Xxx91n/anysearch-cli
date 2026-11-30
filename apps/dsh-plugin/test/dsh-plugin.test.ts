@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, name, inject, contextMessage } from '../src/index.js';
@@ -528,4 +528,47 @@ test('hook compatibility: bare ans_* names still hit every hook surface', async 
     assert.ok((p.additionalContexts ?? []).length === 1, 'post-execute did not engage for bare ans_search_web');
     assert.equal(reqs.filter((r) => r.url.startsWith('/index')).length, 1, 'post-execute did not index for bare ans_search_web');
   } finally { srv.close(); delete process.env.ANS_SERVER_URL; }
+});
+
+// #728: the workspace rides the x-ans-project request header, never the model's
+// projectPaths argument. Before this, the host stuffed its own root into
+// projectPaths whenever the model left it empty, mixing the transport's
+// workspace with the model's cross-project choice in one field.
+test('native execute (#728): recall_memory names the workspace in the header, not projectPaths', async () => {
+  const mcp = await fakeMcpServer({ content: [{ type: 'text', text: JSON.stringify({ hitsCount: 0 }) }], isError: false });
+  process.env.ANS_MCP_URL = mcp.url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_recall_memory not registered');
+    await def!.execute({ query: 'q' }, execCtx(mockAgent('sess-728')));
+    const callReq = mcp.reqs.find((r) => r.body.includes('"tools/call"'));
+    assert.ok(callReq, 'no tools/call on the wire');
+    const call = JSON.parse(callReq!.body) as { params: { arguments: Record<string, unknown> } };
+    assert.ok(!('projectPaths' in call.params.arguments), 'the host must not inject projectPaths');
+    assert.equal(callReq!.headers['x-ans-project'], realpathSync(tmp), 'the workspace travels in the x-ans-project header');
+  } finally { mcp.srv.close(); delete process.env.ANS_MCP_URL; }
+});
+
+test('native execute (#728): a model-supplied projectPaths passes through untouched, header still names the workspace', async () => {
+  const mcp = await fakeMcpServer({ content: [{ type: 'text', text: JSON.stringify({ hitsCount: 0 }) }], isError: false });
+  process.env.ANS_MCP_URL = mcp.url;
+  const other = mkdtempSync(join(tmpdir(), 'ans-dsh-other-'));
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_recall_memory not registered');
+    await def!.execute({ query: 'q', projectPaths: [other] }, execCtx(mockAgent('sess-728b')));
+    const callReq = mcp.reqs.find((r) => r.body.includes('"tools/call"'));
+    assert.ok(callReq, 'no tools/call on the wire');
+    const call = JSON.parse(callReq!.body) as { params: { arguments: Record<string, unknown> } };
+    assert.deepEqual(call.params.arguments.projectPaths, [other], 'the model projectPaths is not overwritten');
+    assert.equal(callReq!.headers['x-ans-project'], realpathSync(tmp), 'the header still names the host workspace');
+  } finally {
+    mcp.srv.close();
+    delete process.env.ANS_MCP_URL;
+    rmSync(other, { recursive: true, force: true });
+  }
 });

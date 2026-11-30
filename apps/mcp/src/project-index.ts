@@ -44,13 +44,15 @@ export interface ProjectIndexRecall {
  * scope: the caller named exactly the roots it wants, each one is validated,
  * and one bad path makes the scope unknown (the same answer the server gives)
  * rather than returning partial results. Without a list, stdio uses its host
- * workspace; the HTTP transport has no per-request workspace and reports the
- * index unavailable.
+ * workspace; the HTTP transport uses the workspace its host named in the
+ * x-ans-project header (`requestWorkspace`), and reports the index unavailable
+ * when that header is missing or unusable — it never borrows the server's cwd.
  */
 export function resolveRecallProjects(
   explicit: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  requestWorkspace?: string,
 ): { projects: string[]; notes: string[] } {
   const requested = [...new Set(
     explicit
@@ -76,6 +78,11 @@ export function resolveRecallProjects(
   }
 
   if (!hasPerConnectionWorkspace()) {
+    // HTTP: the host's validated x-ans-project header is the only workspace.
+    // Missing or unusable means "no workspace", never the server's own cwd.
+    if (requestWorkspace && requestWorkspace.length > 0) {
+      return { projects: [requestWorkspace], notes: [] };
+    }
     return {
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths"],
@@ -94,8 +101,9 @@ export async function recallProjectIndex(
   explicitProjects: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  requestWorkspace?: string,
 ): Promise<ProjectIndexRecall> {
-  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd);
+  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
   if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };
   const token = readServerToken(env);
   if (!token) {

@@ -10,6 +10,7 @@ import { hostSnapshot } from "./host-snapshot.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
 import { recallProjectIndex } from "../project-index.js";
+import { currentRequestWorkspace } from "../mcp-context.js";
 import type { MemoryExpandErrorCode, MemoryExpandRequest } from "@anysearch-cli/store";
 
 const MAX_SECTIONS_PER_HIT = 20;
@@ -131,6 +132,9 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             projectPaths ?? [],
             host.env,
             host.cwd,
+            // #728: on HTTP the workspace rides the x-ans-project header, not
+            // the model's projectPaths. stdio ignores this and uses host.cwd.
+            currentRequestWorkspace(),
           );
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,
