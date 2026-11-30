@@ -404,10 +404,10 @@
       ],
       "provenance": {
         "type": "internal-dogfood",
-        "ref": "packages/store/test/eval-abstain.test.ts",
+        "ref": "eval-badcases.json#docs-bc0001",
         "harvestedAt": "2026-09-14"
       },
-      "notes": "real out-of-corpus question: CONTEXT.md:9 claimed tokio::JoinSet for a TS codebase; tokio docs outside allowlist → expect abstain | badcase docs-bc0001 observed 10 results (expected abstain)"
+      "notes": "tokio docs are outside the allowlist → expect abstain | badcase docs-bc0001 observed 10 results (expected abstain)"
     },
     {
       "id": "docs-g0008",

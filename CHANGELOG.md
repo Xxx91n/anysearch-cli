@@ -1,3 +1,27 @@
+## Unreleased — #663: 坏例闭环证明自己转得动
+
+一句话说清：**坏例账本以前只有一条记录，出生就是 promoted，回灌脚本要 open 的行，所以这个环一次都没转过。现在它能转了：`eval-badcases.json` 删掉四个没人读的字段，kernel 的离线夹具不再拿 `?? 10` 兜底、真的去读记录里的 `observed.results`，并钉住「观测到的结论必须和期望不一样」；回灌脚本的 `--new` 先看 `provenance.ref`，同一个坏例再跑一次只把坏例标成 promoted，不重复建行。**
+
+### Changed
+
+- **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。`evidence.command` 现在是纯命令：`docs-bc0001` 那条只在 docs 域下成立——不设 `ANS_DOMAIN` 时域会回退到 `~/.ans/config.env` 里存过的值（没有才落 `default`），照原命令重跑不一定是那条坏例；这层环境说明写在这里，不塞进命令字段。
+- **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
+- **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。这条现在写入口自己就卡（见下一条），不只靠事后测试。
+- **写入口也卡这条结论**（`scripts/badcase-backfill.mjs`）：`observed.verdict` 必须在 `answer|abstain` 里，而且不能等于要挂上的那行的 `expected.verdict`——`--new` 比的是它要新建的那行，`--into` 和 ref 命中的重跑比的是被点名的行。两边一样就退 2，不让一条什么都没测出区别的记录进语料。
+- **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的行上。
+- **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空，也不能带前后空白。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；尾巴多一格空白的 `...#docs-bc0001 ` 能过校验但整串比较永远匹配不上，护栏同样会哑；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。这个字符串现在只有 `scripts/golden-shape.mjs` 的 `backfillRef(id)` 一处拼，脚本和两份测试都从它取。`#` 那两条只管文件型的 ref——URL 里的 `#` 是它自己的片段，从来不跟这条 ref 比。空白是另一条：任何位置出现空白都拒，不只首尾——`file #row`、`file# row` 中间夹一格空格照样让整串比较认不出自己写过的行，只卡首尾等于漏一半。写法是第三条：非 URL 的 ref 必须是仓库相对、拼一次就那个样子——`./`、`..`、`//`、打头的 `/` 全部拒，因为 `eval-badcases.json#./docs-bc0001` 这种拼法落盘检查认得出文件、整串比较却永远认不出，护栏还是哑。字符是第四条，直接写白名单：非 URL 的 ref 整串只许 `[A-Za-z0-9._/#-]`——`\s` 不认从聊天里抄来的零宽空格（U+200B），控制字符同理会溜过去，靠「列出坏形状」永远补不完；反斜杠也不在集合里，`..\outside.md` 这种 win 风格分隔符一样被拒。重跑找行改成先 `filter`：`--new` 和 `--into` 都先查一遍，语料里有两条挂着同一个 ref 就退 2 并点名是哪几行，不再静默挑第一条。
+
+### Tests
+
+- `scripts/test/badcase-backfill.test.mjs` 的用例：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则；坏例缺 `observed.verdict`、观测结论和它自己的期望一样、`--into` 时观测结论和目标行一样，三条都退 2；整份语料落在白名单外时 `--into` 和 `--new` 都拒；同一个 ref 挂两行时两种模式都拒。
+- `packages/kernel/test/eval-looks-stub.test.ts` 的坏例断言跑在每次 `pnpm -C packages/kernel test` 里，CI 的 `check-build` 覆盖它。
+
+### Deferred
+
+- 脚本没加 `--root`：它从 `ANS_BACKFILL_ROOT` 拿根目录（#655 拆文件时加的），900 行的夹具测试全靠它跑临时目录，「能测」这件事已经成立；再加一个同义开关只会多一个「谁优先」的问题。
+- 跑完的坏例再跑一次 `--new` 会按 `is not open (status=promoted)` 退出 2，不会写任何文件。真正幂等的是「状态」——行只有一条、坏例只被标一次；命令本身不做「无事可做，退 0」，因为那会把「已经关掉的环」和「刚跑完」说成同一件事。
+
 ## Unreleased — #717: 状态码与 retry-after 扫描改静态正则，findTag 只留注释
 
 一句话说清：**错误分类里的 status 扫描原来每次 `new RegExp` 拼一条，模式里 `\s*[:=]?\s*` 两个 `\s*` 能抢同一段空白：没有分隔符时 N 个空格有 N+1 种分法，50k 空格 16 秒、100k 超 20 秒，同步正则卡住事件循环，上游请求 20 秒的超时墙是 `Promise.race`，定时器要等同步代码返回才轮得到，拦不住。现在 `STATUS_CODE_RE` 一条静态常量一次收集所有三位状态码（200k 空格实测 3ms），`RETRY_AFTER_RE` 同样把分隔符改成 `\s*(?:[:=]\s*)?`（匹配语言不变、复杂度线性）；store 的 `findTag` 拼的是固定标签、纯字面量无元字符，不是 ReDoS，按 #706 裁决只加 `Design:` 注释说明为什么保持动态。**

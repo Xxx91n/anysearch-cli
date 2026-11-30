@@ -39,8 +39,9 @@ export const DOCS_GOLDEN_DIMENSION_VALUES: Record<string, readonly string[]> = {
   adversarial: ["injection"],
 };
 export const DOCS_GOLDEN_DIMENSIONS = Object.keys(DOCS_GOLDEN_DIMENSION_VALUES);
-// Coverage counts the docs suite. docs-g0014 is domain "cold" and carries the
-// same eight tags, so filtering on domain === "docs" would drop its rows.
+// Coverage counts the docs suite. docs-g0014 is domain "cold" and draws its tags
+// from the same eight-dimension vocabulary, so filtering on domain === "docs"
+// would drop its rows.
 export const DOCS_GOLDEN_SUITE_MEMBERS = ["docs", "cold"] as const;
 // Dimensions with no row yet: what entry would end the wait, and who owes it.
 // Counts and histograms are computed by docsGoldenCoverage.
@@ -163,6 +164,9 @@ export interface DocsGoldenExpected {
 // contract test's job (existsSync), not this function's.
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
+  // A committed file may name the row inside it with "#"
+  // ("eval-badcases.json#docs-bc0001"). backfillRef in scripts/golden-shape.mjs
+  // owns the exact shape; the checks below enforce it here.
   ref: string;         // repo path / external URL
   harvestedAt: string; // ISO date (YYYY-MM-DD)
   // (vi): constructed/llm-assisted entries carry the reviewer and
@@ -296,6 +300,20 @@ const DOCS_GOLDEN_URL_RE = /^https?:\/\//;
 export function isScratchRef(ref: unknown): boolean {
   if (typeof ref !== "string" || DOCS_GOLDEN_URL_RE.test(ref)) return false;
   return /(^|\/)\.scratch(\/|$)/i.test(ref.replace(/\\/g, "/"));
+}
+
+// A ref is written by the backfill and compared with ===, so a non-URL ref may
+// only hold the characters a repo-relative path is spelled with. Anything else —
+// a zero-width space, a control character, a backslash — is a different string
+// and never matches the row it names.
+const DOCS_GOLDEN_REF_CHARSET_RE = /^[A-Za-z0-9._/#-]+$/;
+
+// One normalized spelling, or the === comparison misses the row: "./", "..", "//"
+// and a leading "/" each name the same file another way. Both sides of a "#" count.
+function pathSpellingWrong(ref: string): boolean {
+  const [file, rowInFile] = ref.split("#");
+  const dirty = (part: string) => part.split("/").some((s) => s === "" || s === "." || s === "..");
+  return dirty(file) || (rowInFile !== undefined && rowInFile !== "" && dirty(rowInFile));
 }
 
 export function validateDocsGoldenEntry(raw: unknown): string[] {
@@ -496,6 +514,24 @@ export function validateDocsGoldenEntry(raw: unknown): string[] {
   } else {
     if (!DOCS_GOLDEN_PROVENANCE_TYPES.includes(prov.type as "internal-dogfood")) p.push("provenance.type must be internal-dogfood|external-community|constructed|llm-assisted");
     if (typeof prov.ref !== "string" || prov.ref.length < 4) p.push("provenance.ref required");
+    // A row-inside-a-file ref is "file#row": one "#", nothing empty on either
+    // side. A URL keeps its own "#" and skips the non-URL rules below.
+    if (typeof prov.ref === "string") {
+      const spaced = /\s/.test(prov.ref);
+      if (spaced) p.push("provenance.ref must not contain whitespace: '" + prov.ref + "'");
+      if (!DOCS_GOLDEN_URL_RE.test(prov.ref)) {
+        if (!spaced && !DOCS_GOLDEN_REF_CHARSET_RE.test(prov.ref)) {
+          p.push("provenance.ref may only hold letters, digits, '.', '_', '-', '/' and '#': '" + prov.ref + "'");
+        }
+        const cut = prov.ref.indexOf("#");
+        if (cut !== -1 && (cut === 0 || cut === prov.ref.length - 1 || cut !== prov.ref.lastIndexOf("#"))) {
+          p.push("provenance.ref '#' needs exactly one separator, with a file before it and a row after it: " + prov.ref);
+        }
+        if (pathSpellingWrong(prov.ref)) {
+          p.push("provenance.ref must be one normalized repo-relative path (no './', '../', '//' or leading '/'): " + prov.ref);
+        }
+      }
+    }
     if (prov.type === "external-community" && !DOCS_GOLDEN_URL_RE.test(prov.ref ?? "")) p.push("external-community ref must be a URL");
     // .scratch refs are untracked, so a clean checkout (CI) cannot resolve one.
     // Evidence goes into docs/eval/ and is committed; there is no marker that
