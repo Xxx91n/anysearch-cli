@@ -20,13 +20,15 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, 
 import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
+  ansHomeDir,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
   ansServerTokenPath,
+  isPathInside,
 } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
-import { ensureUserRootProtected } from "./user-root-permissions.js";
+import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -164,22 +166,33 @@ function protectTokenFile(path: string, displayPath: string = path): void {
   if (!verified.ok) tokenProtectionWarning(displayPath, verified.reason);
 }
 
-// Token paths already checked in this process. Hooks are separate processes, but
-// one event loop resolves the token many times; without this an unhealthy record
-// would spawn icacls on every call.
+/**
+ * A healthy, fresh root record written by this account means the token inherits a
+ * verified boundary, so a hook process does not spawn whoami/icacls per event.
+ */
+function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolean {
+  const record = readPermissionsRecord(ansHomeDir(env));
+  if (!record || !record.ok || !permissionsRecordUsable(record)) return false;
+  return record.roots.some((root) => isPathInside(path, root));
+}
+
+// Paths already checked in this process, for the record-unhealthy case where one
+// long-lived process would otherwise spawn icacls on every resolve.
 const verifiedTokenPaths = new Set<string>();
 
 /**
- * Verify an existing token without changing it, once per process. A token written
- * before the ACL pass must not be rejected - refusing would break every hook on a
- * FAT or a roaming home. An inherited DACL counts as safe (the root may be the
- * boundary); an explicit broad ACE on the file itself is still reported.
+ * Verify an existing token without changing it. A token written before the ACL
+ * pass must not be rejected - refusing would break every hook on a FAT or a
+ * roaming home. A healthy root record covers the token via inheritance and is not
+ * re-read here; otherwise check once per process, allowing inherited DACLs but
+ * still reporting an explicit broad ACE on the file itself.
  */
-function verifyExistingToken(path: string): void {
+function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
+  if (tokenInheritsVerifiedRoot(path, env)) return;
   if (verifiedTokenPaths.has(path)) return;
-  verifiedTokenPaths.add(path);
   const subject = tokenSubject(path);
   if (subject === null) return;
+  verifiedTokenPaths.add(path);
   const result = verifyOwnerOnly(path, subject, { allowInherited: true });
   if (!result.ok) tokenProtectionWarning(path, result.reason);
 }
@@ -194,7 +207,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
   if (existsSync(path)) {
     const existing = readFileSync(path, "utf8").trim();
     if (existing) {
-      verifyExistingToken(path);
+      verifyExistingToken(path, env);
       return { token: existing, generated: false, path };
     }
   }
@@ -220,7 +233,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
     writeFileSync(tmp, token + "\n", { encoding: "utf8" });
     try {
       linkSync(tmp, path);
-      verifyExistingToken(path);
+      verifyExistingToken(path, env);
       return { token, generated: true, path };
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
@@ -230,7 +243,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
           // crashed first write to another process.
           writeFileSync(path, token + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
           protectTokenFile(path);
-          verifyExistingToken(path);
+          verifyExistingToken(path, env);
           return { token, generated: true, path };
         } catch (fallbackError) {
           if ((fallbackError as NodeJS.ErrnoException)?.code !== "EEXIST") throw fallbackError;
@@ -238,13 +251,13 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
       }
       const existing = readFileSync(path, "utf8").trim();
       if (existing) {
-        verifyExistingToken(path);
+        verifyExistingToken(path, env);
         return { token: existing, generated: false, path };
       }
       // An empty file is a crashed first write; protect it, then replace it.
       protectTokenFile(path);
       writeFileSync(path, token + "\n", { encoding: "utf8" });
-      verifyExistingToken(path);
+      verifyExistingToken(path, env);
       return { token, generated: true, path };
     }
   } finally {

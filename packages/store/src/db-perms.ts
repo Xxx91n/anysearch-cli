@@ -3,10 +3,11 @@
 // Windows: inside a healthy user root, the root's inheritable DACL is the
 // boundary and this does nothing. When the root pass cannot protect the DB (no
 // root yet, or the pass failed) or the DB lives at a custom path, the main DB
-// and any sidecars present get a file ACL once per process; an already-existing
-// custom DB is verified once per process and warned about, never rewritten. A
-// failure only warns (what `.permissions.json` records is the root-pass result,
-// not a DB-file failure). POSIX: chmod each file 0600 and its sidecars 0600.
+// and any sidecars present get a file ACL once per process. An already-existing
+// custom DB is rewritten the same way, so a shared ANS_DB_PATH loses the other
+// readers it used to allow. A failure only warns (what `.permissions.json`
+// records is the root-pass result, not a DB-file failure). POSIX: chmod each
+// file 0600 and its sidecars 0600.
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
