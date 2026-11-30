@@ -116,6 +116,9 @@ export async function runDomain(args: string[]): Promise<number> {
       );
       return 1;
     }
+    // The saved config is what wins across processes; updating this process's
+    // env keeps any later same-process read on the new name too.
+    process.env.ANS_DOMAIN = newDomain;
     console.log("领域已换成：" + newDomain);
     console.log("  记在 " + configPath() + " 里，下次也用它");
     printResolved(constraint);

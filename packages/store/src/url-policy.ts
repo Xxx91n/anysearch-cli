@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
+import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -112,16 +113,18 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // wins over the generated copy in apps/*/domains; CWD is only the fallback for
 // callers that pass no chain. First existing file wins.
 export function domainTomlPath(
-  cwd: string = process.cwd(),
-  name?: string,
-  extraDomainsDirs: string[] = [],
-  env: NodeJS.ProcessEnv = process.env,
+  cwd: string,
+  name: string | undefined,
+  extraDomainsDirs: string[] | undefined,
+  env: NodeJS.ProcessEnv,
 ): string {
   // The name comes from env/config here, not just argv; validate before any
   // join so a bad declaration cannot point the loader outside the domains dir.
   // Callers that serve requests catch this and answer the same "invalid name"
   // error the CLI prints, instead of silently reading another domain's rules.
-  const domainName = assertDomainName(name ?? (env.ANS_DOMAIN?.trim() || "default"));
+  // The saved `ans domain` selection and an explicitly empty ANS_DOMAIN both
+  // need resolveActiveDomain's rules, not a raw env read.
+  const domainName = assertDomainName(name ?? resolveActiveDomain(env).name);
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
   const envDir = env.ANS_DOMAINS_DIR?.trim();
@@ -129,7 +132,7 @@ export function domainTomlPath(
     const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
-  for (const dir of extraDomainsDirs) {
+  for (const dir of extraDomainsDirs ?? []) {
     if (!dir) continue;
     const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;

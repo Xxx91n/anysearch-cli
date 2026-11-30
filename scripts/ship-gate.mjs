@@ -416,14 +416,17 @@ function stepStaticAssertions() {
         for (const tok of ["createConsolidationSeams", "classifyClaim", "costBasis"])
           if (!conSeam.includes(tok)) fail("1o: kernel consolidation.ts missing" + tok);
         const dbHelper = fs.readFileSync(path.join(ROOT, "apps/cli/src/db.ts"), "utf8");
-        if (!dbHelper.includes("createPersistentEngine") || !dbHelper.includes("resolveDbPath(host.env)") || !dbHelper.includes("dbPath,")) fail("1o: db.ts helper missing durable DB wiring");
+        if (!/const dbPath = resolveDbPath\(host\.env\);\s*[\s\S]{0,1200}createEngine\(domain, \{[\s\S]{0,300}dbPath,/.test(dbHelper)) {
+          fail("1o: db.ts does not pass resolveDbPath(host.env) as createEngine's dbPath");
+        }
         const memCli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/memory.ts"), "utf8");
         for (const tok of ["scanArchive", "applyArchive", "undoArchive", "--undo"])
           if (!memCli.includes(tok)) fail("1o: memory.ts forget subcommand missing" + tok);
         const idx = fs.readFileSync(path.join(ROOT, "apps/cli/src/index.ts"), "utf8");
         if (!idx.includes("runConsolidate") || !idx.includes('"consolidate"')) fail("1o: index.ts missing consolidate registration");
         const comp = fs.readFileSync(path.join(ROOT, "packages/kernel/src/composition.ts"), "utf8");
-        if (!comp.includes("ansDurableDbPath(env)") || !comp.includes('const dbPath = opts.dbPath ?? ":memory:";')) fail("1o: kernel composition missing dbPath wiring");
+        if (!comp.includes("ansDurableDbPath(env)")) fail("1o: kernel composition missing durable DB path");
+        if (!comp.includes('const dbPath = opts.dbPath ?? ":memory:";')) fail("1o: kernel composition missing :memory fallback");
         report("pass", " Phase-3 CLI: consolidate + forget + durable DB path present");
       }
     }

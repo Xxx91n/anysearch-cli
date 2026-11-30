@@ -399,10 +399,12 @@ export function retryAfterSeconds(errText: string): number | null {
 
 /** Where one arm's key came from in a credential generation. */
 export type EnvelopeCredentialSourceLabel = "env" | "user" | "none";
-/** Providers a generation must label; add here and the record below fails to compile until filled. */
+// Keep in sync with kernel's provider table: adding a provider here makes the
+// producer's Record fail to compile until it supplies a label.
 export type EnvelopeCredentialProviderId = "tavily" | "exa" | "anysearch";
 export type EnvelopeCredentialSourceMap = Record<EnvelopeCredentialProviderId, EnvelopeCredentialSourceLabel>;
-/** Reader classifications; `unknown` is the public seam's fail-closed bucket. */
+// `unknown` is only for a fault reported through the public seam; the kernel
+// maps it into the notice and the envelope may carry it unchanged.
 export type EnvelopeCredentialFileFaultKind = "unreadable" | "not-json" | "invalid-structure" | "invalid-record" | "unknown";
 /** Errnos the reader can report; keep this a closed set like store's. */
 export type EnvelopeCredentialFileFaultErrno =
@@ -419,7 +421,7 @@ export interface EnvelopeResolvedCredentialSources extends EnvelopeCredentialSou
   status: "resolved";
   credentialFileFault?: EnvelopeCredentialFileFault;
 }
-/** A resolution that threw; the arms fell back to their own env. */
+/** A resolution that threw: this call did not adopt the new generation's keys. */
 export interface EnvelopeFailedCredentialSources {
   status: "failed";
   /** Sanitized reason only; never a raw path, key fragment, or exception text. */

@@ -251,10 +251,11 @@ export interface CompositionResult {
   config?: DomainConfigPort;
   store: SessionStorePort;
   /**
-   * Page-read arms this engine built, in preference order. Always present on a
-   * `createEngine` result (possibly empty). Optional on the interface so
-   * hand-built CompositionResults in tests stay source-compatible; a host that
-   * omits it simply does not expose the fetch tool.
+   * Page-read arms this engine built, in preference order. The same array lives
+   * for the engine; a credential refresh splices its contents, so a session
+   * holding this reference sees the new generation. Optional so hand-built
+   * CompositionResults in tests stay source-compatible; omitting it means the
+   * host does not expose the fetch tool.
    */
   fetchProviders?: FetchProvider[];
   observation: SqliteObservationStore;
@@ -298,8 +299,14 @@ export interface CompositionResult {
   requestTimeoutMs?: number;
 }
 
-// createEngine: build configured engine.
-// If domain is provided, loads TOML + filters providers by sources.enabled.
+/**
+ * Assemble one engine from a frozen HostEnv. The credential seam is reread
+ * before each fanout (single-flight); a changed fingerprint swaps provider
+ * arms and the envelope generation, while a failed refresh installs a new,
+ * possibly keyless generation rather than reusing old keys.
+ *
+ * If domain is provided, load its TOML and filter providers by sources.enabled.
+ */
 // If domain is omitted, all providers are registered (full fanout, skipping those without API keys).
 // persistent DB path for maintenance commands (consolidate / forget / backfill).
 // ANS_DB_PATH overrides; default ~/.ans/anysearch.db (#323).
@@ -401,7 +408,7 @@ function noCredentialSeam(): CredentialResolution {
 
 function hashKey(value: string | undefined): string {
   const key = value?.trim();
-  // A key value never appears in the fingerprint itself; only its digest does.
+  // 只存摘要，不落 key 原文。
   return key ? createHash("sha256").update(key).digest("hex") : "-";
 }
 

@@ -148,11 +148,12 @@ class FetchRunState {
   readonly declinedTrust = new Set<string>();
   /** Hosts the user agreed to but the ticket could not be written; no re-prompt. */
   readonly failedTrust = new Set<string>();
-  // 一家整家坏了就记在这里：本轮剩下的调用都跳过它，下一轮 run 是新实例、重新试。
-  // Identity, not id: a credential refresh splices in new arm objects with the
-  // same id, and those must get their own first attempt.
+  // 一家整家坏了就记在这里；state 每个 run 新建，不能跨 run 复用。Identity,
+  // not id: a credential refresh splices in new arm objects with the same id,
+  // and those must get their own first attempt. Dead/consecutive marks are
+  // therefore per generation, not merely per provider name.
   readonly deadProviders = new Set<FetchProvider>();
-  // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当本轮卡死了。
+  // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当这一代卡死了。
   readonly consecutiveTimeouts = new Map<FetchProvider, number>();
 
   noteCall(provider: string): void {
@@ -811,6 +812,9 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
         ? Math.min(FETCH_LIMITS.maxCharacters, wanted)
         : FETCH_LIMITS.maxCharacters;
 
+      // One arms snapshot per tool call, taken before the trust branch so no
+      // credential swap can mix generations inside this call.
+      const providersForRun = [...options.providers];
       if (record.requestTrustFor !== undefined) {
         const handled = await handleTrustRequest(record.requestTrustFor, handles, options, state, signal);
         if (handled) return handled;
@@ -844,9 +848,6 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       }
       state.resetRejectedStreak();
 
-      // One arms snapshot per tool call: a credential swap splices the shared
-      // array, but this read must finish on the generation it started with.
-      const providersForRun = [...options.providers];
       // A repeated spelling of the same page is one read, not two.
       const byIdentity = new Map<string, Target>();
       for (const target of admitted) if (!byIdentity.has(target.identity)) byIdentity.set(target.identity, target);
@@ -1008,8 +1009,9 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       // a property of the id: every arm that started this run must have no
       // live object (snapshot or current) left.
       const liveProviders = [...providersForRun, ...options.providers];
+      const liveCurrent = options.providers.filter((provider) => !state.deadProviders.has(provider));
       const allArmsRetired = providersForRun.length > 0
-        && providersForRun.every((provider) => !liveProviders.some((live) => live.id === provider.id && !state.deadProviders.has(live)));
+        && providersForRun.every((provider) => !liveCurrent.some((live) => live.id === provider.id));
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;
@@ -1026,7 +1028,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
           reason: rejection.reason,
           message: rejection.message,
         })),
-        providers: [...new Set([...providersForRun, ...options.providers].map((provider) => provider.id))]
+        providers: [...new Set(liveProviders.map((provider) => provider.id))]
           .map((id) => ({
             id,
             calls: state.calls.get(id) ?? 0,

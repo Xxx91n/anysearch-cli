@@ -21,6 +21,11 @@ import { wireChatTaskBudget } from "./chat-task-budget";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
 
+/** One terminal-interactivity rule for collision prompts and the agent run. */
+function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(process.stdin.isTTY) && !env.ANS_NO_INTERACTIVE;
+}
+
 /**
  * 给 `ans chat` 建检索引擎：主路径和两条兜底共用同一份 8 秒预算。
  */
@@ -289,7 +294,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,
       onBusy: printOnly ? undefined : (sessionId) =>
-        chooseChatCollision(sessionId, {}, Boolean(process.stdin.isTTY) && !host.env.ANS_NO_INTERACTIVE),
+        chooseChatCollision(sessionId, {}, canAskTerminal(host.env)),
     }, async (attempt) => {
       startedAttempt = attempt;
       if (attempt.sessionId && attempt.sessionId !== memory.sessionId) {
@@ -307,7 +312,7 @@ export async function runChat(argv: string[]): Promise<number> {
       };
       // Construct PiAgentRuntime and run.
       // models undefined fix — session.models is now properly initialized.
-      const interactive = !printOnly && !host.env.ANS_NO_INTERACTIVE;
+      const interactive = !printOnly && canAskTerminal(host.env);
       const runtime = new PiAgentRuntime({
         signal: cancellation.signal,
         retriever,

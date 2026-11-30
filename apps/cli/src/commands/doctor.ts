@@ -857,7 +857,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
         name: `当前领域 ${active.name}`,
         state: "ready",
         mode: "offline",
-        detail: `当前生效：${schema.name}（${domainTomlPath(cwd, active.name, dirs)}）${active.declared ? "" : "（没指定，用默认）"}`,
+        detail: `当前生效：${schema.name}（${domainTomlPath(cwd, active.name, dirs, process.env)}）${active.declared ? "" : "（没指定，用默认）"}`,
       });
       report.add({
         layer: "capability",

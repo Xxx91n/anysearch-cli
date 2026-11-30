@@ -117,7 +117,7 @@ export async function askFetchTrust(request: FetchTrustRequest, signal?: AbortSi
 }
 
 // Headless deny path: queue the blocked URL for `ans hitl review` recovery.
-export function enqueueHitl(record: { url: string; host: string; toolName: string; reason: string; at?: string }, cwd: string): void {
+export function enqueueHitl(record: { url: string; host: string; toolName: string; reason: string; at?: string }, cwd: string = process.cwd()): void {
   try {
     const file = ansProjectHitlPath(cwd);
     mkdirSync(dirname(file), { recursive: true });
@@ -475,7 +475,7 @@ export interface PiAgentRuntimeOptions {
   sessionLock?: SessionLockWindows;
   /** Working directory for the PI session, reloader, resource loader and HITL queue. */
   cwd: string;
-  /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. */
+  /** Environment for the domain policy, URL gate, reloader and env override switch; hosts pass their frozen snapshot. Together with `cwd`, it is captured once at construction. */
   env: NodeJS.ProcessEnv;
   /** PI auto-compaction thresholds (enabled unless explicitly disabled). */
   piCompaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };

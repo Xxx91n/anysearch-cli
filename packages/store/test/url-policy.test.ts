@@ -167,9 +167,9 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   writeFileSync(join(rootDir, "default.toml"), 'name = "root"\n', "utf8");
   writeFileSync(join(copyDir, "default.toml"), 'name = "copy"\n', "utf8");
   assert("domainTomlPath: caller dirs (repo root) beat the cwd build copy",
-    domainTomlPath(cwdDir, "default", [rootDir, copyDir]) === join(rootDir, "default.toml"));
+    domainTomlPath(cwdDir, "default", [rootDir, copyDir], process.env) === join(rootDir, "default.toml"));
   assert("domainTomlPath: no dirs falls back to the cwd convention",
-    domainTomlPath(cwdDir, "default") === join(copyDir, "default.toml"));
+    domainTomlPath(cwdDir, "default", [], process.env) === join(copyDir, "default.toml"));
   if (savedEnv === undefined) delete process.env.ANS_DOMAINS_DIR;
   else process.env.ANS_DOMAINS_DIR = savedEnv;
 }
@@ -236,7 +236,7 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   const savedDomain = process.env.ANS_DOMAIN;
   process.env.ANS_DOMAIN = "a/../../x";
   let thrown = "";
-  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
+  try { domainTomlPath(tmpDir, undefined, [], process.env); } catch (e) { thrown = (e as Error).name; }
   if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
   else process.env.ANS_DOMAIN = savedDomain;
   assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",

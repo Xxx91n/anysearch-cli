@@ -25,11 +25,11 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
 }
 
 /**
- * Why the fix is not a restart: every search/call path rereads the file. A CLI
- * `ans chat` session keeps its startup parse, which is why this notice is only
- * shown by MCP paths.
+ * Why the fix is not a restart: every search or `ans_chat` call rereads the
+ * file. A CLI `ans chat` session keeps its startup parse and does not use this
+ * notice.
  */
-const REREAD_NOTE = "the next search rereads this file, so no restart is needed";
+const REREAD_NOTE = "the next search or ans_chat call rereads this file, so no restart is needed";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`

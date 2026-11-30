@@ -45,6 +45,8 @@ export interface ProviderFailureMetadata {
 export function providerFailureMetadata(
   // The generation's own record, read from the envelope. The engine's own
   // field may belong to a newer generation by the time a tool formats this.
+  // Classes and retry-after are the caller's accumulated per-arm view, not
+  // necessarily the last envelope's fields.
   providerBuildErrors: Record<string, string> | undefined,
   providersFailed: string[],
   providerErrorClasses?: Record<string, ProviderErrorClass>,

@@ -14,7 +14,7 @@ interface CollisionTerminal {
 export async function chooseChatCollision(
   sessionId: string,
   terminal: CollisionTerminal = {},
-  interactive: boolean = Boolean(process.stdin.isTTY) && !process.env.ANS_NO_INTERACTIVE,
+  interactive: boolean,
 ): Promise<ChatCollisionChoice> {
   if (!interactive) return "stop";
   const question = "这段会话正在别处运行（" + sessionId + "）。[1/fork] 另开一份接着聊，[2/wait] 等它跑完；直接回车不动：";

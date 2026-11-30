@@ -8,36 +8,41 @@ import { join } from "node:path";
 import { captureHostEnv, envHome, makeHostEnv, type HostEnv } from "../../src/host-env";
 import type { CreateEngineOptions } from "../../src/composition";
 
-let fallbackHome: string | undefined;
+const createdHomes: string[] = [];
 
 function testHome(): string {
-  // Tests that pass an env with no home only need a root that is not the
-  // developer's. One shared empty directory per test process keeps this cheap;
-  // tests that write credentials provide their own temp home in env.
-  fallbackHome ??= mkdtempSync(join(tmpdir(), "ans-kernel-host-"));
-  return fallbackHome;
+  // Each call gets its own empty root: a credential file written by one test
+  // must never be visible to another.
+  const home = mkdtempSync(join(tmpdir(), "ans-kernel-host-"));
+  createdHomes.push(home);
+  return home;
 }
 
 process.on("exit", () => {
-  if (fallbackHome) rmSync(fallbackHome, { recursive: true, force: true });
+  for (const home of createdHomes) {
+    try { rmSync(home, { recursive: true, force: true }); } catch { /* best effort */ }
+  }
 });
 
-function testHost(env: NodeJS.ProcessEnv = {}): HostEnv {
+function testHost(env: NodeJS.ProcessEnv = {}, cwd: string = process.cwd()): HostEnv {
   const home = envHome(env);
   return makeHostEnv({
     env,
-    cwd: process.cwd(),
+    cwd,
     ...(home ? {} : { home: testHome() }),
   });
 }
 
-type TestEngineOptions = Omit<CreateEngineOptions, "host"> & { env?: NodeJS.ProcessEnv };
+type TestEngineOptions = Omit<CreateEngineOptions, "host"> & {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+};
 
 /**
  * Existing tests pass the old `env` option or drive process.env. Freeze either
  * into the host the assembly now requires.
  */
 export function withHost(opts: TestEngineOptions): CreateEngineOptions {
-  const { env, ...rest } = opts;
-  return { ...rest, host: env ? testHost(env) : captureHostEnv() };
+  const { env, cwd, ...rest } = opts;
+  return { ...rest, host: env === undefined ? captureHostEnv() : testHost(env, cwd) };
 }

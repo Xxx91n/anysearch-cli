@@ -33,9 +33,9 @@ export function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
-/** JSON-RPC response; SDK result has no exported type, so tests narrow `any` per tool. */
 export interface JsonRpcResponse {
   id?: number;
+  /** SDK result type is not exported; each test narrows this per tool. */
   result?: any;
   error?: { code?: number; message?: string };
   [key: string]: unknown;
@@ -142,7 +142,7 @@ export async function httpStateless(makeServer: () => McpServer): Promise<HttpHa
       headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...extraHeaders },
       body: JSON.stringify(body),
     });
-    const json = await r.json().catch(() => null) as JsonRpcResponse | null;
+    const json = (await r.json().catch(() => null)) as JsonRpcResponse | null;
     return { status: r.status, json };
   };
   const close = () =>

@@ -325,9 +325,16 @@ export class RetroaererdEngine {
     // call skips the refresh; the fanout still runs so each arm sees the abort.
     // The hook returns one whole generation, so providers and their credential
     // record cannot come from different snapshots.
-    const baseGeneration = (q.signal?.aborted || !this.beforeSearch
-      ? undefined
-      : await this.beforeSearch()) ?? this.currentGeneration;
+    let refreshed: ProviderGeneration | undefined;
+    if (!q.signal?.aborted && this.beforeSearch) {
+      try {
+        refreshed = await this.beforeSearch();
+      } catch {
+        // A refresh fault must not fail the search; keep the current generation.
+        refreshed = undefined;
+      }
+    }
+    const baseGeneration = refreshed ?? this.currentGeneration;
     const generation = this.withManualProviders(baseGeneration);
     const start = Date.now();
     const gate = this.gate;
