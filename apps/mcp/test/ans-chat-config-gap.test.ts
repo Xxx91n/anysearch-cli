@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { SqliteObservationStore, SqliteSessionStore, resolveLlmConfig } from "@anysearch-cli/store";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
 import { createMcpToolState } from "../src/tool-state.js";
@@ -60,6 +60,66 @@ function tableCounts(dbPath: string): Record<string, number> {
 function changedTables(before: Record<string, number>, after: Record<string, number>): string[] {
   return Object.keys(after).filter((name) => before[name] !== after[name]).sort();
 }
+
+test("ans_chat resolves model config from the host snapshot, not live process env", async () => {
+  const saved: Record<string, string | undefined> = {};
+  for (const key of ENV_KEYS) {
+    saved[key] = process.env[key];
+    delete process.env[key];
+  }
+  const root = mkdtempSync(join(tmpdir(), "ans-715-host-llm-"));
+  const home = join(root, "home");
+  const cwd = join(root, "project");
+  mkdirSync(join(home, ".ans"), { recursive: true });
+  mkdirSync(join(cwd, ".ans"), { recursive: true });
+  const host = makeHostEnv({
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      ANS_LLM_PROVIDER: "openai",
+      ANS_LLM_MODEL: "gpt-5-mini",
+      ANS_LLM_API_KEY: "sk-snapshot-key",
+    },
+    cwd,
+  });
+  // The live process env points at a different provider/model on purpose.
+  process.env.ANS_LLM_PROVIDER = "anthropic";
+  process.env.ANS_LLM_MODEL = "claude-sonnet-4";
+  process.env.ANS_LLM_API_KEY = "sk-process-key";
+
+  const seen: Array<{ provider: string; model: string }> = [];
+  const engine = {
+    retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
+    observation: { recordOperation: async (_op: unknown, cb: (span: unknown) => unknown) => cb(undefined) },
+    host,
+  } as unknown as CompositionResult;
+  const state = createMcpToolState({
+    createAnsChatSession: async (opts) => {
+      seen.push({ provider: opts.provider, model: opts.model });
+      throw new Error("stop after config resolution");
+    },
+  });
+  let handler: ((args: unknown) => Promise<unknown>) | undefined;
+  const server = {
+    registerTool: (name: string, _config: unknown, fn: (args: unknown) => Promise<unknown>) => {
+      if (name === "ans_chat") handler = fn;
+    },
+  } as unknown as McpServer;
+  resetMcpTaskWarnings();
+  registerAnsChat(server, engine, state);
+  assert.ok(handler, "ans_chat was registered");
+  try {
+    await handler!({ message: "snapshot probe" }).catch(() => undefined);
+    assert.deepEqual(seen, [{ provider: "openai", model: "gpt-5-mini" }],
+      "the host snapshot wins over the live process env");
+  } finally {
+    for (const key of ENV_KEYS) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
 
 test("a half-written config stops with one task row and one observation, nothing else", async () => {
   const saved: Record<string, string | undefined> = {};

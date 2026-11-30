@@ -185,13 +185,14 @@ export class SearchSaturation {
 // host builds one runtime per request, so these live at module scope.
 const warnedWiring = new Set<string>();
 
-function resolveDomainPolicy(domain: DomainConfigPort) {
+function resolveDomainPolicy(domain: DomainConfigPort, env: NodeJS.ProcessEnv) {
   // DomainConfigPort narrows sources on purpose; the URL arrays live on the
   // loaded domain schema.
   const sources = (domain as { sources?: { urlAllowlist?: string[]; urlDenylist?: string[] } }).sources;
   return resolveUrlPolicy({
     tomlHosts: sources?.urlAllowlist ?? [],
     denyHosts: sources?.urlDenylist ?? [],
+    env,
   });
 }
 
@@ -1087,7 +1088,7 @@ export class PiAgentRuntime {
         providers: this.opts.fetchProviders!,
         // Live read: a domain TOML edit applies to the next read.
         policy: () => {
-          const resolved = resolveDomainPolicy(this.opts.domain);
+          const resolved = resolveDomainPolicy(this.opts.domain, this.opts.env ?? process.env);
           return { allow: resolved.allow, deny: resolved.deny };
         },
         ...(this.billingScope ? { ledger: this.billingScope.ledger, budgetId: this.billingScope.taskId } : {}),
@@ -1419,7 +1420,7 @@ export class PiAgentRuntime {
         // The built-in fetch admits each handle itself, including m: handles
         // that the generic URL scan cannot parse.
         if (event.toolName === BUILTIN_FETCH_TOOL && fetchRegistered) return undefined;
-        const policy = resolveDomainPolicy(this.opts.domain);
+        const policy = resolveDomainPolicy(this.opts.domain, this.opts.env ?? process.env);
         if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");

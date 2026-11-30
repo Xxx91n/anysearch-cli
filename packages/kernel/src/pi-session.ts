@@ -517,8 +517,8 @@ export function sessionLockWindowsFromEnv(env: NodeJS.ProcessEnv = process.env):
 export function piSessionOptions(
   sessionId: string | undefined,
   apiKey: string | undefined,
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): { piSessionDir?: string; piCompaction: { reserveTokens?: number; keepRecentTokens?: number }; sessionLock: SessionLockWindows; apiKey?: string; cwd: string; env: NodeJS.ProcessEnv } {
   return {
     // No handle means no record to key on, so the session stays in memory.
