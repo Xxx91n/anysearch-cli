@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DiagReport, type DiagJson } from "../src/diagnostics.js";
-import { openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
+import { embeddingModelId, openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
 import { runDoctor } from "../src/commands/doctor.js";
 
 const STATES = ["ready", "unconfigured", "unchecked", "failed"];
@@ -1314,7 +1314,7 @@ test("ans doctor：正文块向量的补齐进度与积压看得见（#609）", 
   }
 });
 
-test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#722）", async () => {
+test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#722）", async (t) => {
   const home = mkdtempSync(join(tmpdir(), "ans-doctor-memvec-"));
   const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ANS_DB_PATH: process.env.ANS_DB_PATH };
   const dbPath = join(home, "anysearch.db");
@@ -1322,6 +1322,10 @@ test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#
     process.env.HOME = home;
     process.env.USERPROFILE = home;
     process.env.ANS_DB_PATH = dbPath;
+    if ((await embeddingModelId()) === "unavailable") {
+      t.skip("optional embedding arm absent; the model-identity backlog cannot be exercised");
+      return;
+    }
     // Build the schema through the store, then seed one memory whose vector
     // carries an older model identity. Doctor reads the real file; the
     // in-memory smoke store must not be what answers this row.
@@ -1350,10 +1354,13 @@ test("ans doctor：记忆向量按真库报旧模型积压，补完就消失（#
     // It is a backlog, not a hard failure: doctor's exit code stays 0.
     assert.equal(codeBefore, 0);
 
-    // Stand in for a completed backfill: the old-identity row is rewritten.
+    // Stand in for a completed backfill: the old-identity row is rewritten
+    // under the current identity (deleting it would only make it "missing",
+    // which is the same backlog).
+    const currentModel = await embeddingModelId();
     const after = openDatabase(dbPath);
     try {
-      after.prepare("DELETE FROM memory_embeddings WHERE memory_id = ?").run(memoryId);
+      after.prepare("UPDATE memory_embeddings SET model = ? WHERE memory_id = ?").run(currentModel, memoryId);
     } finally {
       after.close();
     }
