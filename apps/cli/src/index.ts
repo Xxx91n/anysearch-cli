@@ -43,7 +43,7 @@ const help = [
   "",
   "Commands:",
   "  doctor    分层诊断：安装 / 能力 / 宿主 / 数据，逐条说清可用、未配置、未检查、失败",
-  "            options: --json（结构化输出）· --strict（没失败但有未检查时退 5）",
+  "            options: --json（结构化输出）· --strict（没失败但有未检查时退 5）· --fix-permissions（重跑用户根权限）· --live（联网核有 key 的信息源）",
   "  auth      Provider API keys: status, store one once, or drop a record it cannot read",
   "            " + STORE_KEY_COMMAND + " stores one · " + REPAIR_COMMAND + " keeps the records it can still read",
   "  llm       Configure LLM providers (via @earendil-works/pi-ai)",

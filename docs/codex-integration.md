@@ -69,7 +69,7 @@ MCP `ans_chat` session and memory behavior, see
 ans-plugin-server     # 127.0.0.1:33333 by default, Bearer token auto-generated
 ```
 
-The server writes one 0600 token to `~/.ans/server-token`
+The server writes one owner-only token to `~/.ans/server-token`
 (`%USERPROFILE%` on Windows) and publishes the address it bound in
 `~/.ans/server.json`, so hooks in any project find the same server.
 It writes `.ans/policy.json` inside each project (the hook-side

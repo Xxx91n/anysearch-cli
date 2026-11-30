@@ -227,13 +227,19 @@
   accepted as this deliberate boundary rather than fixed by a session filter.
   A domain that enables `fts` can surface research saved by any session in the
   same store. All three default-store writers (CLI, MCP cold start, plugin
-  server) call the shared `ensureOwnerOnlyDb` (`@anysearch-cli/store`). The
-  directory is 0700 only when that call creates it. The main DB and its
-  `-wal`/`-shm` sidecars are 0600 (#156). This is best-effort. Windows ignores
-  POSIX modes, and a foreign-owned file never fails the command. This covers
-  the default store only. The plugin server's project index (`POST /index`) is
-  a separate store and is not tightened by this helper. Every shipped domain
-  stays on `adapter = "none"`, so the `fts` prompt injection is opt-in. The
+  server) call the shared `ensureOwnerOnlyDb` (`@anysearch-cli/store`). On
+  POSIX the directory is 0700 only when that call creates it, and the main DB
+  plus its `-wal`/`-shm`/`-journal` sidecars are 0600 (#156). On Windows the
+  boundary is an owner-only, inheritable ACL on the user root (`~/.ans`, and
+  the pre-#323 roots while they exist), naming only this account, SYSTEM and
+  Administrators; SQLite's sidecars inherit it (#703 / #711). This is
+  best-effort: a foreign-owned file, FAT, or a roaming home never fails the
+  command, and a custom `ANS_DB_PATH` outside the root gets a one-time file
+  ACL on the main DB and any sidecars present when it is created; sidecars
+  created later follow that directory. The plugin
+  server's project index (`POST /index`) is tightened by the same helper.
+  Every shipped domain stays on `adapter = "none"`, so the `fts` prompt
+  injection is opt-in. The
   same store-wide range is already read by `recall_memory` when it is called.
   A deployer that shares one store or one MCP server across users must isolate
   with separate stores and access-controlled HTTP servers (e.g.
