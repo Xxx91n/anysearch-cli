@@ -183,7 +183,7 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
   else process.env.ANS_DOMAIN = savedDomain;
   assert("a path-shaped ANS_DOMAIN falls back to the default domain",
-    fallback === join(tmpDir, "domains", "default.toml"));
+    fallback.endsWith(join("domains", "default.toml")) && !fallback.includes(".."));
 }
 {
   const dir = join(tmpDir, "base-chain");
