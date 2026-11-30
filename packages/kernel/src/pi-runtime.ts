@@ -1177,13 +1177,14 @@ export class PiAgentRuntime {
     let recordWriteError: Error | undefined;
     // The 0700 directory above is the real protection; this chmod is a
     // repair pass over the record file itself (old builds wrote it with the
-    // umask). It runs after open and after every write we observe — PI
-    // creates the file with an exclusive openSync("wx") on the first user
-    // message, so between that write and the message_end handler below the
-    // mode still follows the umask, and the directory is what holds the line.
+    // umask). PI creates the file with an exclusive openSync("wx") on the
+    // first user message, so right after open the path may not exist yet;
+    // message_end is the pass that runs after the write and actually tightens
+    // a fresh record. Optional chaining keeps a pre-init call from being
+    // swallowed as a TypeError.
     const restrictSessionRecord = (): void => {
       try {
-        const recordPath = sessionManager.getSessionFile();
+        const recordPath = sessionManager?.getSessionFile();
         if (recordPath && existsSync(recordPath)) chmodSync(recordPath, 0o600);
       } catch { /* best effort */ }
     };

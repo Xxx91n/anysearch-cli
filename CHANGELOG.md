@@ -6,15 +6,20 @@
 
 - **嵌入模型钉 revision**（`packages/embedding/src/index.ts`）：`pipeline(...)` 传 `revision: EMBEDDING_MODEL_REVISION`（`761b726…`），不再跟 Hugging Face 的默认分支走。缓存按 revision 分目录，升级后第一次需要联网下载，下载不了时向量臂为空、检索退回关键词。向量行的 `model` 字段改记 `embeddingModelIdentity()`（id@revision）：权重一换就等于换了模型，旧向量自动不匹配，一次 `ans memory backfill-vectors` 补齐，不会两套语义的向量混着算。
 - **发布 job 的 npm 从 lockfile 来**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/release.yml`）：`npm@11.6.1` 进 devDependencies（带 `integrity`），删掉 `npm i -g npm@11.6.1`，`npm view` / `npm publish` 改走 `pnpm exec npm`。
-- **本机边界**（`packages/kernel/src/pi-runtime.ts`、`packages/kernel/src/chat-attempt.ts`、`packages/store/src/credentials.ts`、`docs/limitations.md`）：新建会话目录 0700（租约先建目录也不抢占默认 umask），记录文件创建/打开后 best-effort chmod 0600；`systemRootDir` 只接受 `^[A-Za-z]:\\` 且不含 `..`，否则回退 `C:\\Windows`；密钥守卫的三种能挡、三种挡不住写进文档。
-- **领域名统一校验**（`packages/store/src/domain-name.ts` 等）：`assertDomainName` / `InvalidDomainNameError` 下沉到 store，`loadDomainByName`、`loadDomainByNameIn`、`domainTomlPath` 和父域 `base` 查找在拼路径前调用；`resolveDomainConstraint` 新增 `fault: "invalid"`（只认被点名的那个名字；坏 `base`——包括非字符串——仍算 broken 并带出元凶），CLI/MCP/plugin 说"名字不合法"，CLI 原有中文文案不变。
-- **依赖加固**（`pnpm-workspace.yaml`、`.github/dependabot.yml`）：显式 `blockExoticSubdeps: true`、`trustPolicy: no-downgrade`，历史包里 `chokidar@4.0.3` 和 `undici-types@6.21.0` 按版本记名排除并写明理由；dependabot 加 npm 通道（weekly、3 天 cooldown、minor/patch 分组、最多 5 个 PR、不自动合）。
+- **本机边界**（`packages/kernel/src/pi-runtime.ts`、`packages/kernel/src/chat-attempt.ts`、`packages/store/src/credentials.ts`、`docs/limitations.md`）：新建会话目录 0700，旧版本留下的 0755 目录在 owner 是自己时收紧到 0700（别人的目录不动）；记录文件打开/写入后 best-effort chmod 0600；`systemRootDir` 只接受 `^[A-Za-z]:\\` 且不含 `..`，`SystemRoot` 坏了不影响合法的 `windir`；密钥守卫的三种能挡、三种挡不住写进文档。
+- **领域名统一校验**（`packages/store/src/domain-name.ts` 等）：`assertDomainName` / `InvalidDomainNameError` 下沉到 store，`loadDomainByName`、`loadDomainByNameIn` 和父域 `base` 查找在拼路径前调用；`domainTomlPath` 遇到非法 `ANS_DOMAIN` 回落到 `default` 并警告一次（请求路径不再抛成 500）；坏 `base` 保持 `Domain schema: Base domain not found` 的既有错误族并算 broken。`resolveDomainConstraint` 新增 `fault: "invalid"`，只认被点名的那个名字。
+- **依赖加固**（`pnpm-workspace.yaml`、`.github/dependabot.yml`）：显式 `blockExoticSubdeps: true`、`trustPolicy: no-downgrade`，历史包里 `chokidar@4.0.3` 和 `undici-types@6.21.0` 按版本记名排除并写明理由；dependabot 加 npm 通道（每个包目录一条、weekly、3 天 cooldown、minor/patch 分组、每个目录最多 2 个 PR、只动 lockfile）。
 
 ### Tests
 
 - `packages/store/test/credentials.test.ts`、`packages/store/test/domain-loader.test.ts`、`packages/store/test/url-policy.test.ts`：System32 根路径回退、非法名字在加载器和 `domainTomlPath` 前被挡、父域 `base` 带路径直接拒绝。
 - `packages/kernel/test/domain-constraint.test.ts`、`apps/cli/test/domain-constraint.test.ts`、`apps/mcp/test/server.test.ts`、`apps/plugin/test/project-scope.test.ts`：`fault: "invalid"` 与"名字不合法"文案在 CLI、MCP、plugin 三个入口都成立；坏 `base`（含非字符串）算 broken。
-- `packages/kernel/test/pi-session-resume.test.ts`、`packages/kernel/test/chat-attempt.test.ts`：新建会话目录 0700、记录文件 0600，旧文件 resume 时补到 0600；租约先建目录的路径也断言 0700（POSIX）。
+- `packages/kernel/test/pi-session-resume.test.ts`、`packages/kernel/test/chat-attempt.test.ts`：新建会话目录 0700、旧 0755 目录打开时收紧、记录文件 0600，旧文件 resume 时补到 0600；租约先建目录的路径也断言 0700（POSIX）。
+
+### Deferred
+
+- **semantic 向量臂还没按模型身份过滤**：`memory_embeddings` 已按 `model` 认领，`semantic_memories` 没有 `model` 列，换 revision 后旧语义向量仍会参与打分。补列还要配一条重嵌路径，单开票处理；在那之前它和记忆向量臂的口径不同，代码里注明。
+- **dependabot npm 条目的目录清单靠测试守**：`scripts/test/dependabot-coverage.test.mjs` 在 CI 里对账；`directories:` 多目录写法暂不支持。
 
 ## Unreleased — #711: Windows 上用户根、数据库与安装令牌真的只有本人能读
 

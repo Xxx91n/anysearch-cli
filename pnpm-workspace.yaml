@@ -13,16 +13,15 @@ minimumReleaseAge: 2880
 # 堵「无 time 元数据」豁免面向量（E7 记档态；npmjs 恒带 time，对现状无破坏）。
 minimumReleaseAgeIgnoreMissingTime: false
 
-# 加固：pnpm 11 默认就是 true，显式写出来是防以后默认值变了悄悄放行。
-# 开着的效果：依赖树里出现 file:/git+/tarball: 这类外来子依赖，install 直接失败。
+# pnpm 11 默认就是 true，写死是为了以后默认值变了好让 ship-gate 拦住。
+# 开着时 file:/git+/tarball: 这类外来子依赖会直接让 install 失败。
 blockExoticSubdeps: true
 
-# 加固：一个包以前有 provenance / 受信发布者，新版本突然没有，就拒绝安装。
+# 一个包以前有 provenance / 受信发布者，新版本突然没有，就拒绝安装。
 # 被历史包拦住时按版本加 trustPolicyExclude 并写明理由，不要关掉策略。
 trustPolicy: no-downgrade
-# 两个传递依赖的锁定版本本身没有 provenance，而同一包更早发布的版本有，
-# 于是 no-downgrade 判成「可能被接管」。只按 name@version 记名排除——写裸包名
-# 会把整个包放过——同包以后的新版本仍会重新检查。
+# 这两个版本本身没有 provenance，而同一包更早的版本有，于是 no-downgrade
+# 判成「可能被接管」。按 name@version 排除；以后的新版本仍会重新检查。
 trustPolicyExclude:
   - chokidar@4.0.3
   - undici-types@6.21.0

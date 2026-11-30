@@ -84,15 +84,13 @@ export const EMBEDDING_MODEL_ID = "Xenova/multilingual-e5-small";
 // network; until then the vector arm stays empty and search is keyword-only.
 export const EMBEDDING_MODEL_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
 // The identity recorded per vector row: id@revision. A pin change reads as a
-// new model, so block vectors re-embed on the next backfill. Memory vectors
-// are keyed by row existence, not model — see embedding-arm.ts for the seam.
+// new model, so block and memory vectors re-embed on the next backfill.
 export function embeddingModelIdentity(): string {
   return EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION;
 }
 
 const CB_THRESHOLD = 3;
-// Test seam for the pipeline call itself: assert the model id and the pinned
-// revision actually reach transformers.js without loading it.
+// 不加载真正的 transformers.js，也能断言 model id 和 revision 真的传下去了。
 type PipelineFn = (task: string, model: string, opts: Record<string, unknown>) => Promise<unknown>;
 let testPipeline: PipelineFn | null = null;
 

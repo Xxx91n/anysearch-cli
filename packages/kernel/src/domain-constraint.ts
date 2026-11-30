@@ -15,7 +15,7 @@
 // bare `undefined` or a reload that returns null for two different things. They
 // ask here, and the answer carries its own reason.
 
-import { isDomainNotFoundError, isInvalidDomainNameError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
+import { DOMAIN_NAME_RULE, isDomainNotFoundError, isInvalidDomainNameError, loadDomainByNameIn, type DomainSchema } from "@anysearch-cli/store";
 
 export interface DomainConstraintInput {
   /** The name to resolve: the operator's declaration, or the convention default. */
@@ -87,9 +87,10 @@ export function resolveDomainConstraint(input: DomainConstraintInput): DomainCon
  */
 function classifyFault(e: unknown, name: string): { fault: DomainConstraintFailure["fault"]; reason: string } {
   if (isDomainNotFoundError(e)) return { fault: "missing", reason: errText(e) };
-  if (isInvalidDomainNameError(e) && e.wasString && e.domainName.trim() === name) {
-    return { fault: "invalid", reason: errText(e) };
-  }
+  // `trimmed` matches the requested name exactly; a bad `base` never carries
+  // the requested name and reaches broken below.
+  const invalid = isInvalidDomainNameError(e) && e.wasString && e.trimmed === name;
+  if (invalid) return { fault: "invalid", reason: errText(e) };
   return { fault: "broken", reason: errText(e) };
 }
 
@@ -114,9 +115,9 @@ function failureDetail(constraint: DomainConstraintFailure): string {
     return "在领域目录里没找到 " + constraint.name + ".toml";
   }
   if (constraint.fault === "invalid") {
-    // The rule's wording lives on InvalidDomainNameError; quoting it here
-    // keeps the operator message and the loader error from drifting apart.
-    return constraint.reason;
+    // The header already names the rejected value; only the rule is added, so
+    // the sentence does not repeat the name and its quotes twice.
+    return "名字不合法。" + DOMAIN_NAME_RULE;
   }
   return "它的配置读不出来（" + constraint.reason + "）";
 }
@@ -126,8 +127,10 @@ export function describeDomainFailure(constraint: DomainConstraintFailure): stri
   const head = constraint.declared
     ? "指定的领域 \"" + constraint.name + "\" 没建起来"
     : "默认领域 \"" + constraint.name + "\" 没建起来";
-  return head + "：" + failureDetail(constraint) + "。这一步没有执行。"
-    + "换成已有的领域用 ans domain <名字>，或把 ANS_DOMAINS_DIR 指到放 toml 的目录。";
+  const next = constraint.fault === "invalid"
+    ? "改成 ans domain docs 这种单名再试。"
+    : "换成已有的领域用 ans domain <名字>，或把 ANS_DOMAINS_DIR 指到放 toml 的目录。";
+  return head + "：" + failureDetail(constraint) + "。这一步没有执行。" + next;
 }
 
 /**

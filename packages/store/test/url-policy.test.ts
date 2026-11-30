@@ -20,7 +20,6 @@ import {
   domainTomlPath,
   walkDomainChain,
 } from "../src/url-policy";
-import { InvalidDomainNameError } from "../src/domain-name";
 
 let passed = 0;
 let failed = 0;
@@ -173,24 +172,27 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   else process.env.ANS_DOMAINS_DIR = savedEnv;
 }
 
-// --- #722: a domain name is validated before it reaches a path join ---
+// --- #722: a bad ANS_DOMAIN never reaches a path join ---
+// It must not escape as an exception either: the plugin header handler calls
+// this on every request, where a throw is a 500. The fallback is the default
+// domain — a legal single name — never the raw value.
 {
   const savedDomain = process.env.ANS_DOMAIN;
   process.env.ANS_DOMAIN = "a/../../x";
-  let thrown = "";
-  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
+  const fallback = domainTomlPath(tmpDir);
   if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
   else process.env.ANS_DOMAIN = savedDomain;
-  assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",
-    thrown === "InvalidDomainNameError");
+  assert("a path-shaped ANS_DOMAIN falls back to the default domain",
+    fallback === join(tmpDir, "domains", "default.toml"));
 }
 {
   const dir = join(tmpDir, "base-chain");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
-  let invalid = false;
-  try { walkDomainChain(join(dir, "child.toml"), [dir]); } catch (e) { invalid = e instanceof InvalidDomainNameError; }
-  assert("a base with a path separator is refused before the join", invalid);
+  let walk: { chain: string[] } | undefined;
+  try { walk = walkDomainChain(join(dir, "child.toml"), [dir]); } catch { walk = undefined; }
+  assert("a base with a path separator does not throw out of the chain walk",
+    walk !== undefined && walk.chain.length === 1 && walk.chain[0] === join(dir, "child.toml"));
 }
 rmSync(tmpDir, { recursive: true, force: true });
 

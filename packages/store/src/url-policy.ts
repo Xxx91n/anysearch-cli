@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSyn
 import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
-import { assertDomainName } from "./domain-name";
+import { tryDomainName } from "./domain-name";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -111,14 +111,25 @@ export function loadPolicyFromToml(tomlPath: string, env?: NodeJS.ProcessEnv): U
 // are probed before the CWD convention so a source checkout's repo-root TOML
 // wins over the generated copy in apps/*/domains; CWD is only the fallback for
 // callers that pass no chain. First existing file wins.
+let warnedInvalidActiveDomain = false;
+
 export function domainTomlPath(
   cwd: string = process.cwd(),
   name: string = process.env.ANS_DOMAIN?.trim() || "default",
   extraDomainsDirs: string[] = [],
 ): string {
-  // The name comes from env/config here, not just argv; validate before any
-  // join so a bad declaration cannot point the loader outside the domains dir.
-  const domainName = assertDomainName(name);
+  // The name comes from env/config here, not just argv. A bad value must not
+  // become an uncaught throw in a request path (the plugin header handler takes
+  // this route): fall back to the default domain and say so once. The path is
+  // still safe — the fallback is a legal single name, never the raw value.
+  let domainName = tryDomainName(name);
+  if (!domainName) {
+    if (!warnedInvalidActiveDomain) {
+      warnedInvalidActiveDomain = true;
+      process.stderr.write("[anysearch] WARN: " + JSON.stringify(String(name)) + " 不是合法领域名，按 default 读取\n");
+    }
+    domainName = "default";
+  }
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
   const envDir = process.env.ANS_DOMAINS_DIR?.trim();
@@ -198,7 +209,11 @@ export function walkDomainChain(tomlPath: string, domainsDirs?: string[]): Domai
   try { cur = loadRawDomain(tomlPath); } catch { cur = undefined; }
   const seen = new Set<string>();
   while (cur?.base) {
-    const baseName = assertDomainName(cur.base);
+    // A path-shaped `base` cannot name a parent file; stop walking and let the
+    // loader report the config fault. Throwing here used to abort the reloader
+    // (and domainSourceVersions) instead of reaching `kind: "failed"`.
+    const baseName = tryDomainName(cur.base);
+    if (!baseName) break;
     if (seen.has(baseName)) break;
     seen.add(baseName);
     let found: { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined;
@@ -369,8 +384,11 @@ export function createDomainReloader(tomlPath: string, domainsDirs?: string[], o
   // watched files are exactly the files that would be loaded (grandparent in a
   // different dir would otherwise be missed). Reuse tryLoadRawDomain for the
   // ENOENT-vs-fail-fast distinction.
-  const tryResolveParent = (base: string, searchDirs: string[]): { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined => {
-    const baseName = assertDomainName(base);
+  const tryResolveParent = (base: unknown, searchDirs: string[]): { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined => {
+    // Undefined keeps the existing "parent not found" contract, which loadDomain
+    // turns into `Domain schema: Base domain not found: <base>`.
+    const baseName = tryDomainName(base);
+    if (!baseName) return undefined;
     for (const d of searchDirs) {
       const cand = join(d, baseName + ".toml");
       const raw = tryLoadRawDomain(cand);

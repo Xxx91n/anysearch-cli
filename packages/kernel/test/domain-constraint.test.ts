@@ -45,7 +45,9 @@ test("a bad base blames the child's config, and quotes the offending base", () =
     assert.equal(constraint.state, "failed");
     if (constraint.state !== "failed") return;
     assert.equal(constraint.fault, "broken", "the requested name is legal; its config is not");
-    assert.match(constraint.reason, /名字不合法/);
+    // The bad base keeps the loader's existing Domain schema contract; only
+    // the requested name itself earns the invalid wording.
+    assert.match(constraint.reason, /Domain schema: Base domain not found/);
     assert.match(constraint.reason, /\.\.\/outside/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -61,7 +63,7 @@ test("a base that stringifies to the requested name still counts as broken", () 
     assert.equal(constraint.state, "failed");
     if (constraint.state !== "failed") return;
     assert.equal(constraint.fault, "broken", "a non-string base is never the requested name");
-    assert.match(constraint.reason, /名字不合法/);
+    assert.match(constraint.reason, /Base domain not found/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -75,7 +77,7 @@ test("a non-string base is a broken config, not a crash", () => {
     assert.equal(constraint.state, "failed");
     if (constraint.state !== "failed") return;
     assert.equal(constraint.fault, "broken", "a non-string base cannot be a name");
-    assert.match(constraint.reason, /123/);
+    assert.match(constraint.reason, /Base domain not found: 123/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -7,7 +7,7 @@ import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve, validate, type DomainSchema, type RawDomain } from "./domain-schema";
 import { join, relative } from "node:path";
 import { ANS_DOMAINS_DIR_NAME, ansProjectDomainsDir, findRepoCheckoutRoot, isPathInside } from "./ans-paths.js";
-import { assertDomainName } from "./domain-name";
+import { assertDomainName, tryDomainName } from "./domain-name";
 
 // Parse a TOML string into a RawDomain object.
 export function parseDomainToml(toml: string): RawDomain {
@@ -106,8 +106,11 @@ export function loadDomainByName(
   // base resolves via the same convention dir instead of being treated as
   // "Base domain not found". Caller-provided lookup wins; file fallback preserves
   // the missing-base error when no parent file exists.
-  const effectiveLookup = (parent: string): RawDomain | undefined => {
-    const parentName = assertDomainName(parent);
+  const effectiveLookup = (parent: unknown): RawDomain | undefined => {
+    // A bad `base` is a config fault, not a bad request: return undefined so
+    // loadDomain reports "Base domain not found" in the Domain schema family.
+    const parentName = tryDomainName(parent);
+    if (!parentName) return undefined;
     if (lookup) {
       const fromCaller = lookup(parentName);
       if (fromCaller !== undefined) return fromCaller;
@@ -137,8 +140,9 @@ export function loadDomainByNameIn(
       // domains-dir chain so createEngine can resolve inheritance from disk.
       // Preserve the existing "Base domain not found" error when the file
       // lookup confirms no parent exists.
-      const effectiveLookup = (parent: string): RawDomain | undefined => {
-        const parentName = assertDomainName(parent);
+      const effectiveLookup = (parent: unknown): RawDomain | undefined => {
+        const parentName = tryDomainName(parent);
+        if (!parentName) return undefined;
         if (lookup) {
           const fromCaller = lookup(parentName);
           if (fromCaller !== undefined) return fromCaller;

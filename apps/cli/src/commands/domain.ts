@@ -74,9 +74,8 @@ export async function runDomain(args: string[]): Promise<number> {
   }
 
   // The name goes into a file path, so the accepted shape is a bare name. The
-  // rule lives in the store (#722) because env/config/`base` reach the loader
-  // too; this command uses the same function so the accepted shape cannot
-  // drift from the loaders'.
+  // rule lives in the store because env/config/`base` reach the loader too;
+  // this command uses the same function so the accepted shape cannot drift.
   let newDomain: string;
   try {
     newDomain = assertDomainName(args[0]!);

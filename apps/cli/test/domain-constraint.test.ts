@@ -176,6 +176,19 @@ test("a path-shaped name is refused before any lookup (#722)", async () => {
   assert.doesNotMatch(describeDomainFailure(c), /配置读不出来/);
 });
 
+test("blank and dot-only names are refused at argv (#722)", async () => {
+  resetSelection();
+  // NUL cannot travel through execve argv, so the argv layer covers the shapes
+  // it can actually receive; the rule itself (including NUL) is pinned in
+  // packages/store/test/domain-loader.test.ts.
+  for (const bad of ["   ", " .. "]) {
+    const r = await runDomainCaptured([bad]);
+    assert.equal(r.code, 2, JSON.stringify(bad) + " is a shape error");
+    assert.match(r.err, /不带路径的单名/);
+    assert.equal(process.env.ANS_DOMAIN, undefined, "nothing was selected");
+  }
+});
+
 test("ans domain <good> persists only after the domain resolves", async () => {
   resetSelection();
   const r = await runDomainCaptured(["good"]);

@@ -21,6 +21,15 @@ import { resolveHookProject } from "./project-identity.js";
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
 import { ansProjectPolicyPath } from "@anysearch-cli/store/paths";
 
+// Server-provided strings can carry control characters; flatten them before
+// they reach stderr so a value cannot forge a log line. Newlines become spaces
+// so a multi-line body still reads as one line.
+function cleanLogText(value: string): string {
+  return value
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/[\r\n]+/g, " ");
+}
+
 interface PolicyCacheSource {
   path: string;
   version: string;
@@ -124,21 +133,19 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
       if (!shaped) {
         process.stderr.write("[anysearch] GET /policy returned an unusable body; falling back to cached policy\n");
       } else if (typeof body.domain === "string" && body.domain !== domainName) {
-        process.stderr.write("[anysearch] GET /policy answered for domain \"" + body.domain + "\", this hook runs \"" + domainName + "\"; falling back to cached policy\n");
+        process.stderr.write("[anysearch] GET /policy answered for domain \"" + cleanLogText(body.domain) + "\", this hook runs \"" + domainName + "\"; falling back to cached policy\n");
       } else {
         return { allow: body.allow as string[], deny: body.deny as string[], policy_version: body.policy_version as string, from: "server" };
       }
     } else {
       // Audit M3: a reachable-but-failing server is a distinct signal, not silent cache reuse.
-      // #722: the server's JSON body carries the reason (for an invalid domain:
-      // "名字不合法"); printing only the status hides the actionable part.
+      // The server's JSON body carries the reason; printing only the status
+      // hides the actionable part.
       let detail = "";
       try {
         const body = (await res.json()) as { error?: unknown };
-        // The string comes from the request side (a project path, a domain
-        // name); strip control characters so it cannot forge a log line.
         if (typeof body.error === "string" && body.error) {
-          detail = ": " + body.error.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
+          detail = ": " + cleanLogText(body.error);
         }
       } catch { /* non-JSON error body */ }
       process.stderr.write("[anysearch] GET /policy returned HTTP " + res.status + detail + "; falling back to cached policy\n");

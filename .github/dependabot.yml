@@ -36,7 +36,6 @@ updates:
         update-types:
           - "minor"
           - "patch"
-    open-pull-requests-limit: 5
   - package-ecosystem: "npm"
     directory: "/packages/embedding"
     versioning-strategy: lockfile-only

@@ -2,25 +2,34 @@
 // joined into `join(dir, name + ".toml")`, so it is checked right before the
 // join. No character whitelist — names may be Chinese or contain dots.
 
+/** The rule text, shared by the error message and operator-facing summaries. */
+export const DOMAIN_NAME_RULE =
+  "领域名要写成不带路径的单名，不能是 . 或 ..，不能含 /、\\ 或空字符";
+
 export class InvalidDomainNameError extends Error {
+  /** Stable type marker: message text may change, classifiers may not. */
+  readonly code = "InvalidDomainName";
+  /** The rejected value as a readable string (non-strings keep their shape). */
   readonly domainName: string;
-  /**
-   * False when the rejected value came in as a non-string (a TOML `base` can
-   * be a number or an array). Classifiers must not treat those as the
-   * requested name: stringifying `["docs"]` would make a bad base look
-   * exactly like an invalid declaration for a domain called `docs`.
-   */
+  /** Trimmed name when the value was a string, "" otherwise. */
+  readonly trimmed: string;
+  /** False for a non-string value (a TOML `base` can be a number/array); such a value is never the requested name. */
   readonly wasString: boolean;
 
-  constructor(domainName: unknown) {
-    const wasString = typeof domainName === "string";
-    const shown = wasString ? domainName : String(domainName);
-    super(
-      "名字不合法：" + JSON.stringify(shown) +
-      "（领域名要写成不带路径的单名，不能是 . 或 ..，不能含 / 或 \\）",
-    );
+  constructor(value: unknown) {
+    const wasString = typeof value === "string";
+    let shown: string;
+    try {
+      shown = wasString ? value : (JSON.stringify(value) ?? String(value));
+    } catch {
+      shown = String(value);
+    }
+    // Strings get quotes (whitespace and NUL stay visible); a non-string is
+    // already JSON text and would only be escaped twice if stringified again.
+    super("名字不合法：" + (wasString ? JSON.stringify(shown) : shown) + "（" + DOMAIN_NAME_RULE + "）");
     this.name = "InvalidDomainNameError";
     this.domainName = shown;
+    this.trimmed = wasString ? (value as string).trim() : "";
     this.wasString = wasString;
   }
 }
@@ -40,8 +49,19 @@ export function assertDomainName(name: unknown): string {
   return trimmed;
 }
 
+/** The trimmed name, or null when it is not a legal name (no throw). */
+export function tryDomainName(name: unknown): string | null {
+  try {
+    return assertDomainName(name);
+  } catch {
+    return null;
+  }
+}
+
 export function isInvalidDomainNameError(e: unknown): e is InvalidDomainNameError {
-  // Message prefix, like isDomainSchemaError / isDomainNotFoundError: the
-  // classifier keeps working when two bundles carry their own copy of the class.
-  return e instanceof Error && e.message.startsWith("名字不合法：");
+  // The code survives two bundles carrying their own copy of the class;
+  // the message prefix is the fallback for errors from an older copy.
+  if (!(e instanceof Error)) return false;
+  const code = (e as { code?: unknown }).code;
+  return code === "InvalidDomainName" || e.message.startsWith("名字不合法：");
 }

@@ -12,7 +12,7 @@
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
@@ -102,6 +102,26 @@ async function main() {
   const store = new SqliteSessionStore(join(workDir, "anysearch.db"));
 
   try {
+    // ---------- R1a an old 0755 directory is tightened on open ----------
+    // The upgrade path: earlier builds left the directory at the umask. Its
+    // presence must not be taken as "someone else owns it" when this process
+    // created it — same uid, so chmod 0700 applies.
+    if (process.platform !== "win32") {
+      const legacyDir = join(workDir, "legacy-pi-sessions");
+      mkdirSync(legacyDir, { recursive: true });
+      chmodSync(legacyDir, 0o755);
+      const legacySession = await store.createSession("chat");
+      const legacy = new PiAgentRuntime({
+        retriever: new NoopRetriever() as any,
+        domain, model, streamFn: provider("LEGACY-ANSWER").fn as any,
+        store, sessionId: legacySession.id, piSessionDir: legacyDir,
+        getApiKey: async () => "probe-key",
+      });
+      await drain(legacy.run("LEGACY-QUESTION-MARKER"));
+      assert((statSync(legacyDir).mode & 0o777) === 0o700,
+        "R1a/#722: an existing 0755 session dir is tightened to 0700");
+    }
+
     // ---------- R1 resume across runtime instances ----------
     {
       const session = await store.createSession("chat");

@@ -93,17 +93,21 @@ export const SESSION_LEASE_DIRNAME = "leases";
 
 /**
  * The session record directory is private: the raw JSONL holds whatever the
- * user pasted. A new directory is created 0700; an existing one is chmod'ed
- * back to 0700 (an upgrade from a build that created it with the umask must
- * not keep the loose mode). Best effort on Windows, where POSIX modes are
- * no-ops — ACLs are #711's job.
+ * user pasted. A new directory is created 0700; an existing one is tightened
+ * too (an upgrade from a build that created it with the umask must not keep the
+ * loose mode), but only when this process owns it — ANS_PI_SESSION_DIR may
+ * point at a directory someone else created, and db-perms.ts keeps the same
+ * rule for the DB. Best effort on Windows, where POSIX modes are no-ops; ACLs
+ * are #711's job.
  */
 export function ensurePrivateSessionDir(dir: string): void {
   const existed = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (existed) {
-    try { chmodSync(dir, 0o700); } catch { /* Windows: chmod is a no-op */ }
-  }
+  if (!existed) return;
+  try {
+    const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+    if (uid === undefined || statSync(dir).uid === uid) chmodSync(dir, 0o700);
+  } catch { /* best effort: not the owner, or the platform has no POSIX modes */ }
 }
 
 const POLL_MS = 50;

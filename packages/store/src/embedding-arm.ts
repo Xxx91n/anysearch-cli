@@ -155,7 +155,7 @@ export async function embeddingModelId(): Promise<string> {
   if (!m) return EMBEDDING_MODEL_UNAVAILABLE;
   // An older installed embedding package predates embeddingModelIdentity;
   // fall back to the bare id so a mixed install keeps today's behaviour.
-  return typeof m.embeddingModelIdentity === "function" ? m.embeddingModelIdentity() : m.EMBEDDING_MODEL_ID;
+  return m.embeddingModelIdentity?.() ?? m.EMBEDDING_MODEL_ID;
 }
 
 export interface ArmTelemetry {
