@@ -404,7 +404,7 @@
       ],
       "provenance": {
         "type": "internal-dogfood",
-        "ref": "packages/store/test/eval-abstain.test.ts",
+        "ref": "eval-badcases.json#docs-bc0001",
         "harvestedAt": "2026-09-14"
       },
       "notes": "real out-of-corpus question: tokio docs are outside the allowlist → expect abstain | badcase docs-bc0001 observed 10 results (expected abstain)"
