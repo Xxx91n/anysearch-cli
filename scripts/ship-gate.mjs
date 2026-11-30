@@ -25,6 +25,7 @@
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
+import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
 import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity-contract.mjs";
@@ -56,10 +57,6 @@ const PKG_DIRS = [
   "apps/plugin",
   "apps/dsh-plugin",
 ];
-
-// The runtime floor published packages declare; verify-installed-product.mjs
-// asserts the same value on the installed `ans` manifest.
-const NODE_FLOOR = ">=22.19.0";
 
 // MCP server entry (ans-mcp bin). Step 5 spawns this over stdio.
 const MCP_MAIN = "apps/mcp/dist/index.js";

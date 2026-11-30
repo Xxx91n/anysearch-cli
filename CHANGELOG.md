@@ -15,7 +15,7 @@
 - `packages/store/test/file-protection.test.ts`、`packages/store/test/domain-loader.test.ts`、`packages/store/test/url-policy.test.ts`：System32 根路径回退（坏 `SystemRoot` 不挡好 `windir`）、非法名字在加载器和 `domainTomlPath` 前被挡、坏 `base` 不抛而是停在当前链。
 - `packages/kernel/test/domain-constraint.test.ts`、`apps/cli/test/domain-constraint.test.ts`、`apps/mcp/test/server.test.ts`、`apps/plugin/test/project-scope.test.ts`：`fault: "invalid"` 与"名字不合法"文案在 CLI、MCP、plugin 三个入口都成立；坏 `base`（含非字符串）算 broken。
 - `packages/kernel/test/pi-session-resume.test.ts`、`packages/kernel/test/chat-attempt.test.ts`：新建会话目录 0700、旧 0755 目录打开时收紧、记录文件 0600，旧文件 resume 时补到 0600；租约先建目录的路径也断言 0700（POSIX）。
-- `apps/cli/test/doctor.test.ts`：旧模型身份的 `memory_embeddings` 行会在数据层报「记忆向量」并给出补数命令，清掉积压后该行消失；`scripts/ship-gate.mjs` 断言所有发布包的 `engines.node` 都是 `>=22.19.0`。`readMemoryVectorBacklogFile` 与块向量 reader 共用 `tableHasColumns`，缺列按“读不到积压”处理。
+- `apps/cli/test/doctor.test.ts`：旧模型身份的 `memory_embeddings` 行会在数据层报「记忆向量」并给出补数命令，清掉积压后该行消失；`scripts/ship-gate.mjs` 断言所有发布包的 `engines.node` 都是 `>=22.19.0`，这个下限和安装后检查共用 `scripts/runtime-floor.mjs`。`readMemoryVectorBacklogFile` 与块向量 reader 共用 `tableHasColumns`，缺列按“读不到积压”处理。
 - `apps/plugin/test/post-work.test.ts`：Windows 上 `taskkill` 退出不等于子进程已终止，清理临时目录前等子进程自己的 `exit`，避免 sqlite 句柄没放掉导致 EBUSY。
 - `scripts/test/dependabot-coverage.test.mjs`：npm 通道只有根目录一条，且每个 workspace 包都在根 lockfile 的 importer 里；已加入 pre-push 的 shared 检查组。
 

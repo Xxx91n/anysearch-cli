@@ -121,8 +121,8 @@ export function embeddingTelemetry(): EmbeddingTelemetry {
 }
 
 async function getExtractor(): Promise<ExtractorFn> {
-  // The stub must not depend on transformers.js (an optional dependency), so
-  // it is checked before loadTransformers().
+  // Both test seams must return before the real load: otherwise the stub is
+  // bypassed and getExtractor() downloads the model.
   if (testExtractor) return testExtractor;
   if (testPipeline) return pipelineCall(testPipeline) as unknown as ExtractorFn;
   if (!extractorPromise) {

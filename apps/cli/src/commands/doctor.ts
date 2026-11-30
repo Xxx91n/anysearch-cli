@@ -1186,8 +1186,12 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     // 不用构造器，免得 doctor 顺手迁移或做备份。两个积压各报各的名字，
     // 同一个模型身份只算一次。
     if (dbPath !== ":memory:" && existsSync(dbPath)) {
-      // 按当前模型统计；没装包时按任意模型统计，保留真实已补数。
-      const model = await embeddingModelId();
+      // 按当前模型统计；没装包（或身份取不出来）时按任意模型统计，保留真实已补数。
+      // 取身份失败不是故障，不能让它把后面的数据层检查全带走。
+      let model = EMBEDDING_MODEL_UNAVAILABLE;
+      try {
+        model = await embeddingModelId();
+      } catch { /* fall through as unavailable */ }
       try {
         const backlog = readChunkVectorBacklogFile(
           dbPath,

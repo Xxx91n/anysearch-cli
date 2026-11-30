@@ -27,6 +27,9 @@ export function openDatabase(dbPath: string, options?: Database.Options): Databa
  * True when `table` exposes every one of `columns`. Readers use this before a
  * SELECT: a file first created by another component can have the table but
  * not the session store's later columns.
+ *
+ * `table` must be a literal from this package's schema code, never a
+ * caller-controlled string: the name is spliced into PRAGMA.
  */
 export function tableHasColumns(db: Database.Database, table: string, columns: string[]): boolean {
   const present = new Set(
