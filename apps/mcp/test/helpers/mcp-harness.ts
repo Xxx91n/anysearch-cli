@@ -47,7 +47,7 @@ export interface RpcHarness {
 }
 
 export interface HttpHarness {
-  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse }>;
+  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse | null }>;
   close: () => Promise<void>;
 }
 
@@ -141,7 +141,8 @@ export async function httpStateless(makeServer: () => McpServer): Promise<HttpHa
       headers: { "content-type": "application/json", "accept": "application/json, text/event-stream", ...extraHeaders },
       body: JSON.stringify(body),
     });
-    return { status: r.status, json: (await r.json().catch(() => null)) as any };
+    const json = await r.json().catch(() => null) as JsonRpcResponse | null;
+    return { status: r.status, json };
   };
   const close = () =>
     new Promise<void>((r) => {

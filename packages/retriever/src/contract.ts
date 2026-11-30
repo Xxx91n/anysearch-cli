@@ -398,7 +398,7 @@ export function retryAfterSeconds(errText: string): number | null {
 }
 
 /** Where one arm's key came from in a credential generation. */
-export type EnvelopeCredentialSource = "env" | "user" | "none";
+export type EnvelopeCredentialSourceLabel = "env" | "user" | "none";
 /** The human-readable file fault a resolved generation may carry. */
 export interface EnvelopeCredentialFileFault {
   kind: string;
@@ -408,9 +408,9 @@ export interface EnvelopeCredentialFileFault {
 /** A completed resolution: all three arms are labelled. */
 export interface EnvelopeResolvedCredentialSources {
   status: "resolved";
-  tavily: EnvelopeCredentialSource;
-  exa: EnvelopeCredentialSource;
-  anysearch: EnvelopeCredentialSource;
+  tavily: EnvelopeCredentialSourceLabel;
+  exa: EnvelopeCredentialSourceLabel;
+  anysearch: EnvelopeCredentialSourceLabel;
   credentialFileFault?: EnvelopeCredentialFileFault;
 }
 /** A resolution that threw; the arms fell back to their own env. */

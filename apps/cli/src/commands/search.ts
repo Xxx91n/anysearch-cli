@@ -280,7 +280,9 @@ export async function runSearch(args: string[]): Promise<number> {
     // A cut arm means the pool is shorter than the fanout that was asked.
     const partial = isPartialPool(cancelledProviders);
     // This run's generation, not the engine's startup fields: a credential
-    // refresh swaps those while this search is in flight.
+    // refresh swaps those while this search is in flight. Real engines always
+    // write both metadata fields; the undefined branch only serves hand-built
+    // test envelopes and falls back to the startup record.
     const generation = {
       credentialSources: envelope.metadata?.credentialSources === undefined
         ? engine.credentialSources ?? null

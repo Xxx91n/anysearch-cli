@@ -1,11 +1,11 @@
-import { captureHostEnv, type HostEnv } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type HostEnv } from "@anysearch-cli/kernel";
 
 /**
- * Production always uses `eng.host`; hand-built test doubles may omit it.
- * The fallback is a frozen capture of the current process, not a live view:
- * a test that rotates the process environment between calls still sees each
- * call's value, and both branches return the same HostEnv shape.
+ * Typed callers pass a CompositionResult, whose host is required. A runtime
+ * test double that omitted it (after `as unknown as CompositionResult`) gets a
+ * frozen capture of the current process. Call this per call when that fallback
+ * must observe environment rotation; production returns the same frozen host.
  */
-export function hostSnapshot(eng: { host?: HostEnv }): HostEnv {
+export function hostSnapshot(eng: CompositionResult): HostEnv {
   return eng.host ?? captureHostEnv();
 }

@@ -96,7 +96,6 @@ export function registerAnsChat(
   eng: CompositionResult,
   state: McpToolState = createMcpToolState(),
 ): void {
-  const host = hostSnapshot(eng);
   // Design: cache key = provider+model+baseUrl+api+contextWindow (all wire-affecting config);
   // key material never enters the key. The window participates because it affects request
   // budgeting and the L0 watermark, not only the constructor call (#210).
@@ -140,7 +139,7 @@ export function registerAnsChat(
   // start paths, so a user/project TOML is seen by all three and `sources` can
   // be reported back (#300). ANS_LLM_CONTEXT_WINDOW stays an env-only input
   // (#113): it is a request-budget window, not a TOML model setting.
-  async function getLlmSession(cfg: ResolvedLlmConfig, modelOverride?: string): Promise<LlmSession> {
+  async function getLlmSession(cfg: ResolvedLlmConfig, host: ReturnType<typeof hostSnapshot>, modelOverride?: string): Promise<LlmSession> {
     const providerName = cfg.provider ?? "";
     const modelName = cfg.model ?? "";
     // Custom endpoint trio now comes from the same resolution as the CLI. The
@@ -223,12 +222,15 @@ export function registerAnsChat(
       inputSchema: fromJsonSchema(KernelJsonSchemas.ans_chat),
     },
     async (args: unknown, ctx?: ServerContext) => {
-      // Design: resolve once per CALL, not once at registration — a host that
+      // A real engine carries one frozen host; a hand-built test double may
+      // omit it, so capture per call. Resolve once per CALL, not registration:
+      // a host that edits its user/project TOML is picked up next call — a host that
       // edits its user/project TOML is picked up next call, and the standalone
       // MCP and `ans mcp` take the same path into this one shared resolver (#300).
       // Collect the resolver's warnings and surface them on the observation as
       // well as stderr, so a broken TOML or a dropped key is never invisible —
       // an otherwise-valid env config must not make a bad file read as "fine".
+      const host = hostSnapshot(eng);
       const configWarnings: string[] = [];
       let cfg: ResolvedLlmConfig;
       try {
@@ -406,7 +408,7 @@ export function registerAnsChat(
           let seams: ReturnType<typeof createConsolidationSeams> | undefined;
           if (providerName && modelName) {
             try {
-              const llm = await getLlmSession(cfg);
+              const llm = await getLlmSession(cfg, host);
               if (signal?.aborted) return buildAnsChatCancelledResult();
               // The seams carry this request's own usage counter and budget
               // binding. They are handed to the run as a per-call dependency
@@ -562,7 +564,7 @@ export function registerAnsChat(
         // The catch below words a failure by whether the client was built.
         let sessionReady = false;
         try {
-          const session = await getLlmSession(cfg);
+          const session = await getLlmSession(cfg, host);
           sessionReady = true;
           if (signal?.aborted) return buildAnsChatCancelledResult();
           // #303: this run's own task budget, resolved once the call is really

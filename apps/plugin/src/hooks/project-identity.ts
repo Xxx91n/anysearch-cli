@@ -20,7 +20,10 @@ export interface HookProject {
   reason?: string;
 }
 
-export function resolveHookProject(cwd: string = process.cwd()): HookProject {
+export function resolveHookProject(
+  cwd: string = process.cwd(),
+  env: NodeJS.ProcessEnv = process.env,
+): HookProject {
   try {
     let root = realpathSync(cwd);
     if (!statSync(root).isDirectory()) throw new Error("not a directory");
@@ -37,7 +40,7 @@ export function resolveHookProject(cwd: string = process.cwd()): HookProject {
       // unrooted directory ends at the home directory and calls it that
       // directory's project. A home directory that is itself a git repository
       // still answers through the `.git` check above.
-      if (!samePath(join(root, ANS_DIR_NAME), ansHomeDir())) {
+      if (!samePath(join(root, ANS_DIR_NAME), ansHomeDir(env))) {
         try {
           if (statSync(ansProjectConfigPath(root)).isFile()) return { root, source: "config" };
         } catch (error) {

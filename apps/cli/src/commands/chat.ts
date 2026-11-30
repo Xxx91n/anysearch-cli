@@ -27,12 +27,12 @@ import { chooseChatCollision } from "./chat-collision";
 export function createChatEngine(
   mode: "persistent" | "memory",
   domain: string | undefined,
-  opts: { host?: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents } = {},
+  opts: { host: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents },
 ): CompositionResult {
   // Both branches hand the caller's startup parse to the engine; a
   // credential-file edit takes effect on the next `ans chat`, not mid-session.
   const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
-  const host = opts.host ?? captureHostEnv();
+  const host = opts.host;
   if (mode === "memory") {
     return createEngine(domain, {
       host,

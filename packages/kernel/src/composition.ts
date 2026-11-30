@@ -557,15 +557,15 @@ export interface CreateEngineOptions {
   attributionCalibration?: AttributionCalibration;
   domainsDirs?: string[];
   /**
-   * #301: where the search arms' keys come from. Pass the shared resolution
-   * (env first, then the user credential file) so a host without a shell env
-   * still authenticates; omit it and tavily/anysearch keep their own env
-   * fallback (the pre-#301 behaviour) while exa takes the free-quota arm
-   * (#500) — an embedder that wants a configured key must pass the seam.
+   * Where the search arms' keys come from. Pass the shared resolution (env
+   * first, then the user credential file) so a host without a shell env still
+   * authenticates; omit it and tavily/anysearch keep their own env fallback
+   * while exa takes the free-quota arm — an embedder that wants a configured
+   * key must pass the seam.
    */
   searchCredentials?: (env?: NodeJS.ProcessEnv) => ResolvedSearchCredentials;
   /**
-   * #649/#654: how long one search waits before it stops fanning out, in
+   * How long one search waits before it stops fanning out, in
    * milliseconds. Omitted keeps the engine's default (4s); this is the one
    * seam every caller uses, so a command with its own budget never reaches
    * into the engine directly. MCP and `ans chat` pass
@@ -580,7 +580,7 @@ export interface CreateEngineOptions {
    */
   requestTimeoutCapMs?: number;
   /**
-   * #306: false says `domain` is the caller's convention default rather than
+   * False says `domain` is the caller's convention default rather than
    * something the operator named. A missing default then keeps the old
    * no-filtering fallback; a declared name that is missing stops the build.
    * Omitted means declared — passing a name is a request for that domain.
@@ -589,15 +589,15 @@ export interface CreateEngineOptions {
 }
 
 export function createEngine(domain: string | undefined, opts: CreateEngineOptions): CompositionResult {
-  // #188 (CodeRabbit): keep the exact dirs the loader used (including the
+  // Keep the exact dirs the loader used (including the
   // default env/cwd chain), so a later reload still finds inherited bases even
   // if ANS_DOMAINS_DIR changes after construction.
   const host = opts.host;
   const domainsDirs = opts.domainsDirs ?? defaultDomainsDirs(host.env, host.cwd);
   const env = host.env;
   // The two constructor tables are the only things a generation rebuild needs;
-  // keep the ids fixed for the process (domain / sources.enabled stay snapshots,
-  // #112) so a credential change swaps arms, never the configured set.
+  // keep the ids fixed for the process (domain / sources.enabled stay snapshots)
+  // so a credential change swaps arms, never the configured set.
   let providerIds: string[] = Object.keys(PROVIDER_CONSTRUCTORS);
   let fetchProviderIds: string[] = Object.keys(FETCH_PROVIDER_CONSTRUCTORS);
 
@@ -736,6 +736,15 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // constructors and the one stderr report run once.
   let refreshing: Promise<BuiltGeneration> | undefined;
   let engine: RetroaererdEngine | undefined;
+  const installGeneration = (next: BuiltGeneration): void => {
+    // The refresh hook only runs from a search, which only exists after the
+    // engine is constructed. Throwing here is better than a silent half-swap
+    // where fetch arms and the recorded generation move but the search arms do not.
+    if (!engine) throw new Error("credential refresh ran before the engine was constructed");
+    engine.replaceProviders(next);
+    fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
+    currentGeneration = next;
+  };
   const ensureFreshCredentials = (): Promise<BuiltGeneration> | undefined => {
     // No seam means there is nothing to reread; the engine keeps whatever
     // generation it currently holds (including explicitly registered arms).
@@ -753,33 +762,23 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
         // Old providers are only dropped here. A failed refresh never falls back
         // to the previous generation: a retired secret may be the leaked value
         // this whole path exists to stop sending.
-        engine?.replaceProviders(next);
-        fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
-        currentGeneration = next;
+        installGeneration(next);
         return next;
       })
       .catch(() => {
         // An unexpected fault in the refresh chain must not fail the user's
-        // search. Never install the previous generation here: it can still hold
-        // a retired key. Rebuild from environment-only keys instead.
-        try {
-          const fallback = resolveCredentials(
-            (fallbackEnv) => resolveSearchCredentials(fallbackEnv ?? env, { credentialsFile: { bindings: [] } }),
-            env,
-            1,
-          );
-          const next = buildGeneration(providerIds, fetchProviderIds, fallback);
-          engine?.replaceProviders(next);
-          fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
-          currentGeneration = next;
-          writeStderrDiagnostic("[anysearch] credential refresh failed unexpectedly; using environment keys only\n");
-          return next;
-        } catch {
-          // Even the environment-only rebuild failed. Keeping the last
-          // generation is the only way to answer; the next search retries.
-          writeStderrDiagnostic("[anysearch] credential refresh failed; the previous generation is still in use\n");
-          return currentGeneration;
-        }
+        // search and must not keep the previous generation. Install keyless
+        // arms instead: the arm constructors still read their own env fallback.
+        const fallback: CredentialResolution = {
+          creds: undefined,
+          credentialSources: { status: "failed", error: "credential refresh failed unexpectedly" },
+          fingerprint: credentialFingerprint("failed", undefined, "credential refresh failed unexpectedly"),
+          warnings: [],
+        };
+        const next = buildGeneration(providerIds, fetchProviderIds, fallback);
+        installGeneration(next);
+        writeStderrDiagnostic("[anysearch] credential refresh failed unexpectedly; rebuilding without stored keys\n");
+        return next;
       })
       .finally(() => { refreshing = undefined; });
     return refreshing;

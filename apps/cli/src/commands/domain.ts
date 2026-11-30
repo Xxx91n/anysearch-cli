@@ -16,19 +16,18 @@ import {
   describeDomainFallback,
   resolveDomainConstraint,
   type DomainConstraint,
-  type HostEnv,
 } from "@anysearch-cli/kernel";
 import { listDomainTomls } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 
 // Domain names discoverable on the resolution chain (shared lister; one
 // implementation for both call sites).
-function listDomains(host: HostEnv): Set<string> {
-  return new Set([...listDomainTomls(domainSearchDirs(host.env, host.cwd)).keys()].map((f) => f.replace(/\.toml$/, "")));
+function listDomains(dirs: string[]): Set<string> {
+  return new Set([...listDomainTomls(dirs).keys()].map((f) => f.replace(/\.toml$/, "")));
 }
 
-function printAvailable(host: HostEnv): void {
-  const names = listDomains(host);
+function printAvailable(dirs: string[]): void {
+  const names = listDomains(dirs);
   if (names.size > 0) console.log("可选：" + [...names].join(", "));
 }
 
@@ -66,13 +65,13 @@ export async function runDomain(args: string[]): Promise<number> {
       // must not exit non-zero over it.
       if (constraint.fatal) {
         process.stderr.write(describeDomainFailure(constraint) + "\n");
-        printAvailable(host);
+        printAvailable(dirs);
         return 1;
       }
       process.stderr.write(describeDomainFallback(constraint) + "\n");
     }
     if (constraint.state === "established") printResolved(constraint);
-    printAvailable(host);
+    printAvailable(dirs);
     console.log("换领域：ans domain <名字>");
     return 0;
   }
@@ -83,7 +82,7 @@ export async function runDomain(args: string[]): Promise<number> {
   const newDomain = args[0]!.trim();
   if (!newDomain || newDomain === "." || newDomain === ".." || /[\\/]/.test(newDomain)) {
     process.stderr.write("领域名要写成不带路径的单名，例如 docs。\n");
-    printAvailable(host);
+    printAvailable(dirs);
     return 2;
   }
   // Validate the whole thing — file, inheritance chain, every field — before
@@ -95,7 +94,7 @@ export async function runDomain(args: string[]): Promise<number> {
       "没换成 " + newDomain + "。原来用的是 " + current + "，没动。\n" +
       describeDomainFailure(constraint) + "\n",
     );
-    printAvailable(host);
+    printAvailable(dirs);
     return 1;
   }
   if (constraint.state === "established") {

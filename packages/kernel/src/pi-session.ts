@@ -511,7 +511,9 @@ function sessionLockWindowsFromEnv(env: NodeJS.ProcessEnv): SessionLockWindows {
  * The PI wiring every host owes the runtime, resolved from one env snapshot:
  * where the session records live, how PI compacts, the credential the provider
  * registration needs, and the working directory the session and resource loader
- * use. Both roots call this, so the contract has one definition instead of two
+ * use. `env` rides back so PiAgentRuntime's domain reloader and URL-policy
+ * override switch read the same frozen snapshot the session was built from.
+ * Both roots call this, so the contract has one definition instead of two
  * copies drifting apart.
  */
 export function piSessionOptions(

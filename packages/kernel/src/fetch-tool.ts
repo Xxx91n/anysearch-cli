@@ -149,7 +149,9 @@ class FetchRunState {
   /** Hosts the user agreed to but the ticket could not be written; no re-prompt. */
   readonly failedTrust = new Set<string>();
   // 一家整家坏了就记在这里：本轮剩下的调用都跳过它，下一轮 run 是新实例、重新试。
-  readonly deadProviders = new Set<string>();
+  // Identity, not id: a credential refresh splices in new arm objects with the
+  // same id, and those must get their own first attempt.
+  readonly deadProviders = new Set<FetchProvider>();
   // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当本轮卡死了。
   readonly consecutiveTimeouts = new Map<string, number>();
 
@@ -603,7 +605,7 @@ async function runProviders(
     if (pending.size === 0) break;
     // 这家本轮别再叫了：已经坏到不可能在同一次 run 里恢复，再叫只会计一次 calls。
     // 状态只在这一次 run 内存活——工具实例是每轮 run 新建的。
-    if (state.deadProviders.has(provider.id)) continue;
+    if (state.deadProviders.has(provider)) continue;
     const entries = [...pending.values()];
     const perCall = Math.max(1, Math.trunc(provider.maxUrlsPerCall) || 1);
     for (let offset = 0; offset < entries.length; offset += perCall) {
@@ -656,14 +658,14 @@ async function runProviders(
           // 单页慢不废掉整家，但同一家连撞两次超时墙（比如按 1 个 URL 切分片撞上彻底
           // 无响应的源）就当本轮卡死了，立刻摘掉，别排着队把后面分片都等一遍。
           if (state.noteTimeout(provider.id) >= MAX_CONSECUTIVE_TIMEOUTS) {
-            state.deadProviders.add(provider.id);
+            state.deadProviders.add(provider);
             continue providerLoop;
           }
           continue;
         }
         // This arm is down. Skip its remaining chunks and leave every URL for
         // the next arm instead of spending calls against the same failure.
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
 
@@ -676,7 +678,7 @@ async function runProviders(
           entry.lastClass = "permanent-protocol";
           entry.lastMessage = "抓页信息源返回了坏形状";
         }
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
       gotAnyResponse = true;
@@ -726,7 +728,7 @@ async function runProviders(
       if (armDown) {
         // The pages this batch already read stay; every unread URL goes to the
         // next arm, and the remaining chunks for this arm are skipped.
-        state.deadProviders.add(provider.id);
+        state.deadProviders.add(provider);
         continue providerLoop;
       }
       // A URL the adapter did not mention stays pending for the next arm. With
@@ -1003,7 +1005,7 @@ export function createFetchTool(options: FetchToolOptions): AgentTool {
       // 跑完这一批再看是不是全军覆没：最后一家正好在这次退场时，当次就告诉模型别再试，
       // 不然给一句「稍后再试」，模型只会白跑一次不发请求的空调用。
       const allArmsRetired = providersForRun.length > 0
-        && providersForRun.every((provider) => state.deadProviders.has(provider.id));
+        && providersForRun.every((provider) => state.deadProviders.has(provider));
       let notice: string | undefined;
       if (batch.budgetStopped) notice = BUDGET_STOP_MESSAGE;
       else if (pages.length === 0 && skipped.length > 0) notice = PAGE_BUDGET_MESSAGE;

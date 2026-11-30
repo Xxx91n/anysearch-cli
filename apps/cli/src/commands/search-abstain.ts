@@ -4,21 +4,20 @@
 // are presentation contracts of `ans search` — stdout in the result/abstain
 // render; the absence line additionally rides stderr on the error path.
 
-// 只做类型导入，运行时擦除。标签类型在 kernel/composition；本模块还管
+// 只做类型导入，运行时擦除。标签类型在 kernel/credential-sources；本模块还管
 // `Providers failed` 行的来源标注和 doctor 共用的「免费额度」/凭据措辞。
 import type { CredentialSourceLabel, CredentialSources } from "@anysearch-cli/kernel";
 import type { EnvelopeCredentialSources } from "@anysearch-cli/retriever";
-// The envelope and the kernel describe the same generation with different
-// closed/open fault shapes; display code only reads status, labels and whether
-// a file fault exists, so either record is fine.
-export type CredentialSourcesForDisplay = CredentialSources | EnvelopeCredentialSources;
-
 // 同样只做类型导入；provider 联合由 store 拥有，这里不复制一份。新增
 // provider 时下面的 Record 会编译失败，直到补上它没配 key 时的说法。
 import type { SearchProviderId } from "@anysearch-cli/store";
 // 判据只有一份，在 retriever 的 outcome 模块里。这里只借 SearchOutcome
 // 类型 —— 退出码表读的就是引擎写进信封的那个值。
 import type { SearchOutcome } from "@anysearch-cli/retriever";
+
+// 两边描述的是同一代凭据，只是记录字段长得不一样；这里只用 status、各臂标签
+// 和有没有文件故障，所以两种都收。
+export type CredentialSourcesForDisplay = CredentialSources | EnvelopeCredentialSources;
 
 // Exit codes: 0 = ok (including abstain), 1 = generic failure, all providers
 // failed, or zero results that are not an abstain (empty), 2 = usage error,
