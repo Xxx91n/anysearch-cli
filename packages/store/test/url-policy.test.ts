@@ -4,6 +4,7 @@
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync, utimesSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { InvalidDomainNameError } from "../src/domain-name";
 import {
   ENV_URL_ALLOWLIST,
   ENV_ALLOW_OVERRIDE,
@@ -228,6 +229,28 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   }
 }
 
+// --- #722: a bad ANS_DOMAIN never reaches a path join ---
+// It is rejected, not silently swapped for another domain: the plugin handler
+// catches this and answers 400 with the same message the CLI prints.
+{
+  const savedDomain = process.env.ANS_DOMAIN;
+  process.env.ANS_DOMAIN = "a/../../x";
+  let thrown = "";
+  try { domainTomlPath(tmpDir); } catch (e) { thrown = (e as Error).name; }
+  if (savedDomain === undefined) delete process.env.ANS_DOMAIN;
+  else process.env.ANS_DOMAIN = savedDomain;
+  assert("domainTomlPath refuses a path-shaped ANS_DOMAIN",
+    thrown === "InvalidDomainNameError");
+}
+{
+  const dir = join(tmpDir, "base-chain");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
+  let walk: { chain: string[] } | undefined;
+  try { walk = walkDomainChain(join(dir, "child.toml"), [dir], process.env, dir); } catch { walk = undefined; }
+  assert("a base with a path separator does not throw out of the chain walk",
+    walk !== undefined && walk.chain.length === 1 && walk.chain[0] === join(dir, "child.toml"));
+}
 rmSync(tmpDir, { recursive: true, force: true });
 
 console.log("url-policy tests: " + passed + " passed, " + failed + " failed");

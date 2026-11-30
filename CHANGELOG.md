@@ -19,6 +19,33 @@
 - 手动注册臂：`credential-refresh` 有一例带刷新钩子的引擎，注册后换整代，下一次搜索仍带上这支臂。
 - 自定义宿主：`failure-semantics` 用一份不写代次字段的 envelope，验 `search_web` / `research_web` 都退回引擎记录。
 - 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
+
+## Unreleased — #722: 审计剩下五条低危：模型钉 commit、npm 进 lockfile、会话权限、领域名校验、依赖加固
+
+一句话说清：**嵌入模型下载钉到固定 commit；发布 job 用的 npm 从 lockfile 来；新建 `pi-sessions` 目录 0700、记录文件 0600；领域名在 store 里统一校验，env/config/`base` 再也拼不出 domains 外面的路径；pnpm 打开外来子依赖和信任降级策略，dependabot 开始管 npm。**
+
+### Changed
+
+- **嵌入模型钉 revision**（`packages/embedding/src/index.ts`）：`pipeline(...)` 传 `revision: EMBEDDING_MODEL_REVISION`（`761b726…`），不再跟 Hugging Face 的默认分支走。缓存按 revision 分目录，升级后第一次需要联网下载，下载不了时向量臂为空、检索退回关键词。向量行的 `model` 字段改记 `embeddingModelIdentity()`（id@revision）：权重一换就等于换了模型，旧向量自动不匹配，一次 `ans memory backfill-vectors` 补齐；`ans doctor` 新增「记忆向量」行，按真库统计待重算的行（内存库那个计数恒 0，不能用）。装到老副本时只写裸 id，并警告一次。
+- **发布 job 的 npm 从 lockfile 来**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/release.yml`）：`npm@11.6.1` 进 devDependencies（带 `integrity`），删掉 `npm i -g npm@11.6.1`，`npm view` / `npm publish` 改走 `pnpm exec npm`；根 `engines` 定 `>=22.19.0`，`.npmrc` 打开 `engine-strict`；发布出去的 `packages/embedding`、`apps/dsh-plugin` 也一并抬到 `>=22.19.0`（cli/mcp/plugin 本来就是）。
+- **本机边界**（`packages/kernel/src/pi-runtime.ts`、`packages/kernel/src/chat-attempt.ts`、`packages/store/src/credentials.ts`、`docs/limitations.md`）：新建会话目录 0700，旧版本留下的 0755 目录在 owner 是自己时收紧到 0700（别人的目录不动）；记录文件打开/写入后 best-effort chmod 0600；`systemRootDir` 只接受 `^[A-Za-z]:\\` 且不含 `..`，`SystemRoot` 坏了不影响合法的 `windir`；密钥守卫的三种能挡、三种挡不住写进文档。
+- **领域名统一校验**（`packages/store/src/domain-name.ts` 等）：`assertDomainName` / `InvalidDomainNameError` 下沉到 store，`loadDomainByName`、`loadDomainByNameIn` 和父域 `base` 查找在拼路径前调用；`domainTomlPath` 对非法 `ANS_DOMAIN` 仍然拒绝，plugin 的 `/policy` 把它翻成 400 + 同一句「名字不合法」，不再变成未捕获的 500。坏 `base` 保持 `Domain schema: Base domain not found` 的既有错误族并算 broken。`resolveDomainConstraint` 新增 `fault: "invalid"`，只认被点名的那个名字。
+- **依赖加固**（`pnpm-workspace.yaml`、`.github/dependabot.yml`）：显式 `blockExoticSubdeps: true`、`trustPolicy: no-downgrade`，历史包里 `chokidar@4.0.3` 和 `undici-types@6.21.0` 按版本记名排除并写明理由；dependabot 的 npm 通道只留根目录一条（根 lockfile 覆盖全部 workspace importer，子目录条目没有自己的 lockfile），weekly、3 天 cooldown、minor/patch 分组、最多 2 个 PR、只动 lockfile。ship-gate 先用字面值、再用 `pnpm config get` 确认 pnpm 真的读到了两个 key。
+
+### Tests
+
+- `packages/store/test/file-protection.test.ts`、`packages/store/test/domain-loader.test.ts`、`packages/store/test/url-policy.test.ts`：System32 根路径回退（坏 `SystemRoot` 不挡好 `windir`）、非法名字在加载器和 `domainTomlPath` 前被挡、坏 `base` 不抛而是停在当前链。
+- `packages/kernel/test/domain-constraint.test.ts`、`apps/cli/test/domain-constraint.test.ts`、`apps/mcp/test/server.test.ts`、`apps/plugin/test/project-scope.test.ts`：`fault: "invalid"` 与"名字不合法"文案在 CLI、MCP、plugin 三个入口都成立；坏 `base`（含非字符串）算 broken。
+- `packages/kernel/test/pi-session-resume.test.ts`、`packages/kernel/test/chat-attempt.test.ts`：新建会话目录 0700、旧 0755 目录打开时收紧、记录文件 0600，旧文件 resume 时补到 0600；租约先建目录的路径也断言 0700（POSIX）。
+- `apps/cli/test/doctor.test.ts`：旧模型身份的 `memory_embeddings` 行会在数据层报「记忆向量」并给出补数命令，清掉积压后该行消失；`scripts/ship-gate.mjs` 断言所有发布包的 `engines.node` 都是 `>=22.19.0`，这个下限和安装后检查共用 `scripts/runtime-floor.mjs`。`readMemoryVectorBacklogFile` 与块向量 reader 共用 `tableHasColumns`，缺列按“读不到积压”处理。
+- `apps/plugin/test/post-work.test.ts`：Windows 上 `taskkill` 退出不等于子进程已终止，清理临时目录前等子进程自己的 `exit`，避免 sqlite 句柄没放掉导致 EBUSY。
+- `scripts/test/dependabot-coverage.test.mjs`：npm 通道只有根目录一条，且每个 workspace 包都在根 lockfile 的 importer 里；已加入 pre-push 的 shared 检查组。
+
+### Deferred
+
+- **semantic 向量臂还没按模型身份过滤**：`memory_embeddings` 已按 `model` 认领，`semantic_memories` 没有 `model` 列，换 revision 后旧语义向量仍会参与打分。补列还要配一条重嵌路径，单开票处理；在那之前它和记忆向量臂的口径不同，代码里注明。
+- **dependabot 只有根目录一条**：`scripts/test/dependabot-coverage.test.mjs` 守住根条目和 lockfile importer；等一顿真实调度确认根条目能出 PR，再考虑要不要别的通道。
+
 ## Unreleased — #711: Windows 上用户根、数据库与安装令牌真的只有本人能读
 
 一句话说清：**Windows 上 `chmod 0600` 只是写了个没人看的位；现在用户根（`~/.ans` 和还在的旧根）做一次可继承的 owner-only ACL（本人 + SYSTEM + Administrators），数据库和 SQLite 的 `-wal`/`-shm`/`-journal` 跟着继承，凭据继续 fail-closed，数据库和令牌 best-effort + 每进程只告警一次；`ans doctor` 的数据层读这次 pass 的结果，`--fix-permissions` 可重跑。**

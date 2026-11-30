@@ -3,7 +3,7 @@
 // schema signatures buildServer hands to the SDK. Tool registration itself is
 // asserted over tools/list in sdk-v2-schema.test.ts.
 
-import { buildServer } from "../src/server.js";
+import { buildServer, createDefaultEngine } from "../src/server.js";
 import { mkdtempSync, realpathSync, rmSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -221,6 +221,33 @@ assert(
   JSON.stringify(depthValues) === JSON.stringify(["brief", "deep", "standard"]),
   "plain research_web depth enum=brief/standard/deep (got " + JSON.stringify(depthValues) + ")"
 );
+
+// #722: the MCP entry resolves ANS_DOMAIN at startup. A path-shaped name must
+// stop the build as an invalid name, not as an unreadable TOML.
+{
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-domain-name-"));
+  const keys = ["HOME", "USERPROFILE", "ANS_DOMAIN", "ANS_DB_PATH", "ANS_DOMAINS_DIR"] as const;
+  const saved: Record<string, string | undefined> = {};
+  for (const key of keys) saved[key] = process.env[key];
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  process.env.ANS_DOMAIN = "a/../../x";
+  delete process.env.ANS_DB_PATH;
+  delete process.env.ANS_DOMAINS_DIR;
+  try {
+    let message = "";
+    try { createDefaultEngine(); } catch (e) { message = e instanceof Error ? e.message : String(e); }
+    assert(message.includes("名字不合法"),
+      "MCP: a path-shaped ANS_DOMAIN is refused as an invalid name (got " + JSON.stringify(message) + ")");
+    assert(!message.includes("配置读不出来"), "MCP: the message does not blame the TOML");
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+}
 
 console.log("--- MCP server tests: " + passed + " passed, " + failed + " failed ---");
 if (failed > 0) process.exit(1);

@@ -487,3 +487,22 @@
   page-read gap for the internal agent is closed by #608. This is the first arm
   of the #610 fallback chain. Shape and limits: `providers/exa/README.md`,
   sections 「## 回复形状」 and 「## 已知异常」.
+
+## 密钥守卫能挡什么、挡不住什么
+
+会话消息、锚点、页面、知识备忘、摘要这些记忆写入，加上两条搜索出口，都会过
+`containsSecret`（`packages/store/src/secret.ts`）：正则加归一化，属于启发式，
+不是规则包。用户凭据文件不在这条路上：`writeUserCredential` 不做内容扫描，
+这是 #719 已记档的缺口。
+
+- **能挡三种**：`sk-` 开头的密钥、`AKIA` 开头的 AWS key、PEM 私钥头。
+- **挡不住三种**：被截短到模式下限以下的密钥、换过编码的密钥（rot13、unicode
+  私有区之类）、跨行切块的 base64。要覆盖这些得上真正的规则包
+  （gitleaks / trufflehog），现在没上。
+
+会话记录是另一回事：`pi-sessions/` 下的 JSONL 由 PI 库自己写，内容不过本仓库的
+密钥过滤。用户把 key 贴进对话，明文就留在记录里。目录按 0700（新建的按 0700 建，
+旧版本留下的下次打开时补成 0700）；记录文件每次打开补到 0600（Windows 的 ACL 由
+#711 负责）。这是权限兜底，不是内容过滤。多账号共用同一个 `ANS_DB_PATH` 的机器上，
+另一个账号会读不到这段对话记录，run 锁也会因权限失败——这是有意收紧，不是缺陷。
+`ANS_PI_SESSION_DIR` 指到别人建的目录时只做 best-effort，不是 owner 就保持原权限。

@@ -2,6 +2,7 @@
 // Self-check via assert-based demo (ponytail: no test framework).
 
 import { parseDomainToml, loadDomainFromString, loadDomainByName, loadDomainByNameIn } from "../src/domain-loader";
+import { InvalidDomainNameError } from "../src/domain-name";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
@@ -179,6 +180,44 @@ async function testLoadByName() {
     assert(e.message.includes("not found"), "error message contains 'not found'");
   }
   assert(threw, "nonexistent domain throws");
+
+  // #722: a path-shaped name is refused before the filesystem is touched. The
+  // old check lived only in `ans domain`, so env/config reached the join.
+  for (const bad of ["../x", "a/../../x", "a\\b", ".", "..", "   ", "a\0b"]) {
+    let invalid = false;
+    try {
+      loadDomainByName(bad, REPO_ROOT);
+    } catch (e) {
+      invalid = e instanceof InvalidDomainNameError;
+    }
+    assert(invalid, "loadDomainByName(" + JSON.stringify(bad) + ") throws InvalidDomainNameError");
+  }
+  let invalidIn = false;
+  try {
+    loadDomainByNameIn("../x", [join(REPO_ROOT, "domains")]);
+  } catch (e) {
+    invalidIn = e instanceof InvalidDomainNameError;
+  }
+  assert(invalidIn, "loadDomainByNameIn refuses a path-shaped name");
+
+  // #722: a bad `base` is a config fault, not an invalid request: the loader
+  // keeps the Domain schema wording instead of throwing InvalidDomainNameError.
+  {
+    const dir = mkdtempSync(join(os.tmpdir(), "ans-722-base-"));
+    try {
+      writeFileSync(join(dir, "child.toml"), 'name = "child"\nbase = "../outside"\n', "utf8");
+      let message = "";
+      try {
+        loadDomainByNameIn("child", [dir]);
+      } catch (e: any) {
+        message = e.message;
+      }
+      assert(message.includes("Domain schema: Base domain not found"), "bad base keeps the Domain schema contract");
+      assert(!(message.includes("名字不合法")), "a bad base is not reported as an invalid requested name");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 
   console.log("--- loadDomainByName tests done ---");
 }

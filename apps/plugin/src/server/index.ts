@@ -39,7 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
+import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
 // parseAndValidateHeaders lives in the hook bundle module so the wire format
 // stays single-source across hook outbound and server inbound.
 import { parseAndValidateHeaders } from "../hooks/propagation.js";
@@ -348,7 +348,17 @@ const server = createServer(async (req: IncomingMessage, res: ServerResponse) =>
       // process's start directory. No project = no policy answer.
       const project = resolveProject(url.searchParams.get("project"));
       if (!project.ok) { sendJson(res, 400, { error: project.error }); return; }
-      const { policy, tomlPath, cachePath, domainName, sources, tomlExists } = readProjectPolicy(project.root);
+      let resolvedPolicy: ReturnType<typeof readProjectPolicy>;
+      try {
+        resolvedPolicy = readProjectPolicy(project.root);
+      } catch (e) {
+        // A declared-but-invalid name is the same fault the CLI reports; answer
+        // it as a client error instead of letting it become an uncaught 500.
+        if (!isInvalidDomainNameError(e)) throw e;
+        sendJson(res, 400, { error: e.message });
+        return;
+      }
+      const { policy, tomlPath, cachePath, domainName, sources, tomlExists } = resolvedPolicy;
       // Ensure OBS_DB permissions before any audit write (best-effort, once).
       if (!obsDbEnsured) {
         obsDbEnsured = true;

@@ -77,7 +77,27 @@ function configureEnv(mod: TransformersModule): void {
 export type EmbedRole = "query" | "passage";
 
 export const EMBEDDING_MODEL_ID = "Xenova/multilingual-e5-small";
+// Pin the weights to a commit: a branch name would let an upstream force-push
+// change what this process downloads and executes, outside the domain
+// allowlist (that gate covers page reads, not model pulls). transformers.js
+// keys its FS cache by revision, so the first run after a pin change needs the
+// network; until then the vector arm stays empty and search is keyword-only.
+export const EMBEDDING_MODEL_REVISION = "761b726dd34fb83930e26aab4e9ac3899aa1fa78";
+// The identity recorded per vector row: id@revision. A pin change reads as a
+// new model: block vectors and memory_embeddings are re-embedded by the next
+// backfill. The semantic arm has no model column and still mixes revisions.
+export function embeddingModelIdentity(): string {
+  return EMBEDDING_MODEL_ID + "@" + EMBEDDING_MODEL_REVISION;
+}
+
 const CB_THRESHOLD = 3;
+// Test seam: assert model id and revision reach the pipeline without loading it.
+type PipelineFn = (task: string, model: string, opts: Record<string, unknown>) => Promise<unknown>;
+let testPipeline: PipelineFn | null = null;
+
+function pipelineCall(pipeline: PipelineFn): Promise<unknown> {
+  return pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8", revision: EMBEDDING_MODEL_REVISION });
+}
 
 type ExtractorFn = (input: string, opts: { pooling: string; normalize: boolean }) => Promise<{ data: Float32Array }>;
 
@@ -101,12 +121,15 @@ export function embeddingTelemetry(): EmbeddingTelemetry {
 }
 
 async function getExtractor(): Promise<ExtractorFn> {
+  // Both test seams must return before the real load: otherwise the stub is
+  // bypassed and getExtractor() downloads the model.
   if (testExtractor) return testExtractor;
+  if (testPipeline) return pipelineCall(testPipeline) as unknown as ExtractorFn;
   if (!extractorPromise) {
     loads++;
     extractorPromise = loadTransformers().then((mod) => {
       configureEnv(mod);
-      return mod.pipeline("feature-extraction", EMBEDDING_MODEL_ID, { dtype: "q8" });
+      return pipelineCall(mod.pipeline.bind(mod) as unknown as PipelineFn);
     });
   }
   return (await extractorPromise) as unknown as ExtractorFn;
@@ -147,10 +170,14 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 export function __configureEnvForTest(mod: { env: { cacheDir?: string } }): void {
   configureEnv(mod as unknown as TransformersModule);
 }
+export function __setPipelineForTest(fn: PipelineFn | null): void {
+  testPipeline = fn;
+}
 export function __setExtractorForTest(fn: ExtractorFn | null): void {
   testExtractor = fn;
 }
 export function __resetEmbeddingState(): void {
+  testPipeline = null;
   testExtractor = null;
   extractorPromise = null;
   transformersPromise = null;

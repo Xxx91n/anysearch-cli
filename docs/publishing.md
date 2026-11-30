@@ -7,6 +7,12 @@
 OIDC handshake itself and emits sigstore provenance. **No `NPM_TOKEN` exists
 anywhere.**
 
+The npm CLI itself comes from the lockfile: the root `package.json` has
+`npm@11.6.1` as a devDependency, and the publish job runs it as
+`pnpm exec npm ...`. The registry-installed `npm i -g npm@...` step is gone, so
+the job that holds `id-token: write` runs an executable whose `integrity` hash
+comes from `pnpm-lock.yaml`, not whatever the registry serves at publish time.
+
 ### Maintainer setup (one time, fill it in exactly)
 
 Do this for each current publishable package (`@anysearch-cli/cli`,
@@ -235,3 +241,34 @@ never turn the gate off to get a green.
 Registry manifest check (versions / dist-tags.latest / access / repository):
 
     npm view @anysearch-cli/cli@0.0.3 --json | jq '{version,license,repository}'
+
+## Dependency updates (dependabot)
+
+`.github/dependabot.yml` has both channels: `github-actions` and `npm`. The npm
+side has exactly one entry, at `/`: dependabot looks for a lockfile in the
+directory it is given, and the root `pnpm-lock.yaml` covers every workspace
+importer. A per-package entry has no lockfile of its own, so it reports "no
+lockfile" and opens nothing. `scripts/test/dependabot-coverage.test.mjs` pins
+both facts: the npm entry stays at the root, and every package is an importer
+in the lockfile. The entry is weekly, groups minor/patch into one PR, keeps at
+most two PRs open, and uses `versioning-strategy: lockfile-only` so the
+`save-exact` pins in `package.json` are never rewritten. Its
+`cooldown.default-days: 3` sits one day above `minimumReleaseAge` (2 days), so
+a PR that arrives is already installable instead of stalling on the age gate.
+Majors open one at a time for a human to read.
+
+A dependabot lockfile PR is not trusted because it is a bot: it must pass
+`pnpm gate` like any other change. If a lockfile PR is broken, close the
+channel for that ecosystem and keep the age gate; do not merge a red lockfile
+to keep the bot quiet.
+
+`pnpm-workspace.yaml` also pins two supply-chain policies. `blockExoticSubdeps:
+true` is pnpm 11's default, written out so a future default change cannot
+silently let `file:`/`git+`/`tarball:` subdependencies in. `trustPolicy:
+no-downgrade` rejects a version that drops provenance/trusted-publisher
+evidence that an earlier version of the same package had. Two historical
+entries are excluded by exact version
+(`trustPolicyExclude`): `chokidar@4.0.3` and `undici-types@6.21.0`. Both are
+older releases with no attestation while a sibling release has one; replacing
+them is a dependency-upgrade ticket, not a policy change. New versions of
+either package are checked again.

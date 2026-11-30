@@ -221,8 +221,22 @@ jobs:
         with:
           detect-changes: false
 
-      - name: npm CLI >= 11.5.1 (required for trusted publishing)
-        run: npm i -g npm@11.6.1
+      - name: npm CLI comes from the lockfile (trusted publishing needs >= 11.5.1)
+        run: |
+          v="$(pnpm exec npm --version 2>/dev/null || true)"
+          v="${v%%$'\n'*}"
+          echo "npm CLI: ${v:-<empty>}"
+          # Fail here, before build and pack, if the lockfile ever stops
+          # providing an npm new enough for OIDC trusted publishing.
+          if [ -z "$v" ]; then
+            echo "::error::pnpm exec npm printed no version; npm did not install from the lockfile"
+            exit 1
+          fi
+          lowest="$(printf '%s\n' "11.5.1" "$v" | sort -V | head -1)"
+          if [ "$lowest" != "11.5.1" ]; then
+            echo "::error::lockfile npm is $v; trusted publishing needs >= 11.5.1"
+            exit 1
+          fi
 
       - name: build
         run: pnpm build
@@ -250,12 +264,12 @@ jobs:
           publish_one() {
             local tgz="$1" spec out
             spec="$(spec_of "$tgz")"
-            if npm view "$spec" version >/dev/null 2>&1; then
+            if pnpm exec npm view "$spec" version >/dev/null 2>&1; then
               echo "::notice::skip $spec — already published"
               return 0
             fi
             echo "==> npm publish $tgz ($spec)"
-            if ! out="$(npm publish "$tgz" --provenance --access public 2>&1)"; then
+            if ! out="$(pnpm exec npm publish "$tgz" --provenance --access public 2>&1)"; then
               if printf '%s' "$out" | grep -qiE 'cannot publish over|EPUBLISHCONFLICT|already published'; then
                 echo "::notice::skip $spec — registry reports already published"
                 return 0

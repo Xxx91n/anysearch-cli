@@ -10,6 +10,7 @@ import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSyn
 import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
+import { assertDomainName, tryDomainName } from "./domain-name";
 import { isDomainNotFoundError } from "./domain-schema";
 import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
@@ -116,20 +117,24 @@ export function domainTomlPath(
   extraDomainsDirs: string[] = [],
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const effectiveName = name ?? (env.ANS_DOMAIN || "default");
+  // The name comes from env/config here, not just argv; validate before any
+  // join so a bad declaration cannot point the loader outside the domains dir.
+  // Callers that serve requests catch this and answer the same "invalid name"
+  // error the CLI prints, instead of silently reading another domain's rules.
+  const domainName = assertDomainName(name ?? (env.ANS_DOMAIN?.trim() || "default"));
   // Same chain-head order as defaultDomainsDirs: ANS_DOMAINS_DIR first, then
   // the caller's dirs (which already carry env + project + root/package).
   const envDir = env.ANS_DOMAINS_DIR?.trim();
   if (envDir) {
-    const envPath = join(envDir, effectiveName + ".toml");
+    const envPath = join(envDir, domainName + ".toml");
     if (existsSync(envPath)) return envPath;
   }
   for (const dir of extraDomainsDirs) {
     if (!dir) continue;
-    const candidate = join(dir, effectiveName + ".toml");
+    const candidate = join(dir, domainName + ".toml");
     if (existsSync(candidate)) return candidate;
   }
-  return join(ansProjectDomainsDir(cwd), effectiveName + ".toml");
+  return join(ansProjectDomainsDir(cwd), domainName + ".toml");
 }
 
 // D4/D5 structured atomic write: tmp + rename.
@@ -201,11 +206,16 @@ export function walkDomainChain(
   try { cur = loadRawDomain(tomlPath); } catch { cur = undefined; }
   const seen = new Set<string>();
   while (cur?.base) {
-    if (seen.has(cur.base)) break;
-    seen.add(cur.base);
+    // A path-shaped `base` cannot name a parent file; stop walking and let the
+    // loader report the config fault. Throwing here used to abort the reloader
+    // (and domainSourceVersions) instead of reaching `kind: "failed"`.
+    const baseName = tryDomainName(cur.base);
+    if (!baseName) break;
+    if (seen.has(baseName)) break;
+    seen.add(baseName);
     let found: { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined;
     for (const d of dirs) {
-      const candidate = join(d, cur.base + ".toml");
+      const candidate = join(d, baseName + ".toml");
       probed.push(candidate);
       let raw: ReturnType<typeof loadRawDomain> | undefined;
       try { raw = tryLoadRawDomain(candidate); } catch { raw = {} as ReturnType<typeof loadRawDomain>; }
@@ -382,9 +392,13 @@ export function createDomainReloader(
   // watched files are exactly the files that would be loaded (grandparent in a
   // different dir would otherwise be missed). Reuse tryLoadRawDomain for the
   // ENOENT-vs-fail-fast distinction.
-  const tryResolveParent = (base: string, searchDirs: string[]): { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined => {
+  const tryResolveParent = (base: unknown, searchDirs: string[]): { path: string; raw: ReturnType<typeof loadRawDomain> } | undefined => {
+    // Undefined keeps the existing "parent not found" contract, which loadDomain
+    // turns into `Domain schema: Base domain not found: <base>`.
+    const baseName = tryDomainName(base);
+    if (!baseName) return undefined;
     for (const d of searchDirs) {
-      const cand = join(d, base + ".toml");
+      const cand = join(d, baseName + ".toml");
       const raw = tryLoadRawDomain(cand);
       if (raw) return { path: cand, raw };
     }

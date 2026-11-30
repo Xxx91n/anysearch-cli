@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveDomainConstraint } from "@anysearch-cli/kernel";
+import { describeDomainFailure, resolveDomainConstraint } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { runDomain } from "../src/commands/domain.js";
 import { runSearch } from "../src/commands/search.js";
@@ -160,6 +160,35 @@ test("an explicitly empty ANS_DOMAIN means 'no domain', not 'read the file'", as
   resetSelection();
 });
 
+test("a path-shaped name is refused before any lookup (#722)", async () => {
+  resetSelection();
+  const r = await runDomainCaptured(["a/../../x"]);
+  assert.equal(r.code, 2, "the command refuses it as a shape error");
+  assert.match(r.err, /不带路径的单名/, "the CLI prints the store's rule wording");
+  assert.match(r.err, /a\/\.\.\/\.\.\/x/, "the rejected value is named");
+  assert.equal(process.env.ANS_DOMAIN, undefined, "nothing was selected");
+
+  const c = resolveDomainConstraint({ name: "a/../../x", dirs: [domainsDir] });
+  assert.equal(c.state, "failed");
+  if (c.state !== "failed") return;
+  assert.equal(c.fault, "invalid", "the constraint names the name, not the TOML");
+  assert.match(describeDomainFailure(c), /名字不合法/);
+  assert.doesNotMatch(describeDomainFailure(c), /配置读不出来/);
+});
+
+test("blank and dot-only names are refused at argv (#722)", async () => {
+  resetSelection();
+  // NUL cannot travel through execve argv, so the argv layer covers the shapes
+  // it can actually receive; the rule itself (including NUL) is pinned in
+  // packages/store/test/domain-loader.test.ts.
+  for (const bad of ["   ", " .. "]) {
+    const r = await runDomainCaptured([bad]);
+    assert.equal(r.code, 2, JSON.stringify(bad) + " is a shape error");
+    assert.match(r.err, /不带路径的单名/);
+    assert.equal(process.env.ANS_DOMAIN, undefined, "nothing was selected");
+  }
+});
+
 test("ans domain <good> persists only after the domain resolves", async () => {
   resetSelection();
   const r = await runDomainCaptured(["good"]);
@@ -217,6 +246,17 @@ test("a write that fails at the temp file leaves the old selection intact", asyn
   assert.equal(readFileSync(configFile, "utf8"), before, "the file still holds the previous selection");
   assert.equal(resolveActiveDomain().name, "good", "the previous persisted selection stays in effect");
   rmSync(configFile + ".tmp", { recursive: true, force: true });
+});
+
+test("ans search stops on a path-shaped ANS_DOMAIN as an invalid name (#722)", async () => {
+  resetSelection();
+  process.env.ANS_DOMAIN = "a/../../x";
+  await assert.rejects(
+    () => runSearch(["q"]),
+    (e: Error) => /名字不合法/.test(e.message) && !/配置读不出来/.test(e.message),
+    "the CLI's env entry must name the invalid name, not blame a TOML",
+  );
+  resetSelection();
 });
 
 test("ans search stops on a declared domain that cannot be built", async () => {
