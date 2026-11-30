@@ -76,9 +76,18 @@ async function waitForServer(base: string): Promise<void> {
 
 function stopProcess(proc: ReturnType<typeof spawn>): Promise<void> {
   return new Promise((resolve) => {
+    if (proc.exitCode !== null) { resolve(); return; }
+    // Windows: taskkill's own exit does not mean the child has terminated yet;
+    // the temp dir is deleted right after, and an unreleased sqlite handle
+    // turns that rmSync into EBUSY. Wait for the child itself.
     if (proc.pid && process.platform === "win32") {
       spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" })
-        .once("exit", () => resolve());
+        .once("exit", () => {
+          if (proc.exitCode !== null) { resolve(); return; }
+          const timer = setTimeout(resolve, 5000);
+          timer.unref();
+          proc.once("exit", () => { clearTimeout(timer); resolve(); });
+        });
       return;
     }
     if (proc.pid) { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* gone */ } }

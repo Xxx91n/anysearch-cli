@@ -57,6 +57,10 @@ const PKG_DIRS = [
   "apps/dsh-plugin",
 ];
 
+// The runtime floor published packages declare; verify-installed-product.mjs
+// asserts the same value on the installed `ans` manifest.
+const NODE_FLOOR = ">=22.19.0";
+
 // MCP server entry (ans-mcp bin). Step 5 spawns this over stdio.
 const MCP_MAIN = "apps/mcp/dist/index.js";
 
@@ -224,32 +228,24 @@ function stepStaticAssertions() {
   step1TaskParity();
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. workspace package versions must be pinned
+  // 1a. workspace package versions pinned; published packages share the floor.
+  const published = [];
   for (const rel of PKG_DIRS) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8")
-    );
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
     // due-chore: hard pin — every workspace package must be exactly the
     // release version (the release candidate), not merely "not 0.0.0".
     // Bump this pin in the same commit as the package version bump.
     if (pkg.version !== "0.2.0") {
       fail(`${rel}/package.json not pinned at 0.2.0 (got ${pkg.version}) — release pin`);
     }
+    if (pkg.private === true) continue;
+    published.push(rel);
+    if (pkg.engines?.node !== NODE_FLOOR) {
+      fail(`${rel}/package.json engines.node != ${JSON.stringify(NODE_FLOOR)} (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
+    }
   }
   report("pass", `all ${PKG_DIRS.length} packages pinned at 0.2.0`);
-
-  // 1a2. 发布出去的那几个包，Node 下限必须和安装时断言的一致；私有包不管。
-  {
-    const floors = [];
-    for (const rel of PKG_DIRS) {
-      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
-      if (pkg.private === true) continue;
-      floors.push(rel);
-      if (pkg.engines?.node !== ">=22.19.0") {
-        fail(`${rel}/package.json engines.node != ">=22.19.0" (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
-      }
-    }
-    report("pass", `published runtime floor >=22.19.0 (${floors.join(", ")})`);
-  }
+  report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
 
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")

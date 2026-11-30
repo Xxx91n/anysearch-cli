@@ -7,7 +7,7 @@
 import { rankKnowledge } from "./knowledge-ranking";
 import { knowledgeFtsSql } from "./knowledge-fts";
 import Database from "better-sqlite3";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import {
   beginInit,
   endInit,
@@ -696,13 +696,8 @@ export function readMemoryVectorBacklogFile(dbPath: string, model: string): numb
     if (!tables.has("retrieval_results") || !tables.has("memory_embeddings")) return null;
     // Older files and files the session store has not opened yet miss these
     // columns; report "no readable backlog" instead of throwing out of doctor.
-    const columns = (table: string): Set<string> => new Set(
-      (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((c) => c.name),
-    );
-    const resultColumns = columns("retrieval_results");
-    if (["title", "snippet", "archived"].some((c) => !resultColumns.has(c))) return null;
-    const vectorColumns = columns("memory_embeddings");
-    if (["memory_id", "model"].some((c) => !vectorColumns.has(c))) return null;
+    if (!tableHasColumns(db, "retrieval_results", ["title", "snippet", "archived"])) return null;
+    if (!tableHasColumns(db, "memory_embeddings", ["memory_id", "model"])) return null;
     return (db.prepare(
       "SELECT COUNT(*) AS n FROM retrieval_results r " +
       "LEFT JOIN memory_embeddings m ON m.memory_id = r.id " +

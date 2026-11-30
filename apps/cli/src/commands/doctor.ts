@@ -1183,14 +1183,15 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
       }
     }
     // 块向量补到哪了。有积压不是坏，关键词那条照常能搜；读真库时只读打开，
-    // 不用构造器，免得 doctor 顺手迁移或做备份。
+    // 不用构造器，免得 doctor 顺手迁移或做备份。两个积压各报各的名字，
+    // 同一个模型身份只算一次。
     if (dbPath !== ":memory:" && existsSync(dbPath)) {
+      // 按当前模型统计；没装包时按任意模型统计，保留真实已补数。
+      const model = await embeddingModelId();
       try {
-        // 按当前模型统计；没装包时按任意模型统计，保留真实已补数。
-        const chunkModel = await embeddingModelId();
         const backlog = readChunkVectorBacklogFile(
           dbPath,
-          chunkModel === EMBEDDING_MODEL_UNAVAILABLE ? undefined : chunkModel,
+          model === EMBEDDING_MODEL_UNAVAILABLE ? undefined : model,
         );
         if (!backlog) {
           report.add({
@@ -1201,7 +1202,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             detail: "库里还没有可读的块表或正文列（新库还没被会话库补全，或是旧库）；下次 ans 打开时建表，老正文跑 ans memory backfill-vectors 补块",
           });
         } else {
-          const chunk = chunkBacklogReport(backlog, chunkModel);
+          const chunk = chunkBacklogReport(backlog, model);
           report.add({
             layer: "data",
             name: "正文块向量",
@@ -1219,12 +1220,10 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
           detail: errorText(error).slice(0, 160),
         });
       }
-    }
-    // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
-    // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
-    if (dbPath !== ":memory:" && existsSync(dbPath)) {
+      // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
+      // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
       try {
-        const staleMemories = readMemoryVectorBacklogFile(dbPath, await embeddingModelId());
+        const staleMemories = readMemoryVectorBacklogFile(dbPath, model);
         if (staleMemories !== null && staleMemories > 0) {
           report.add({
             layer: "data",

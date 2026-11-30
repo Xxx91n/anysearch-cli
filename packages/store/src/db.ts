@@ -24,6 +24,18 @@ export function openDatabase(dbPath: string, options?: Database.Options): Databa
 }
 
 /**
+ * True when `table` exposes every one of `columns`. Readers use this before a
+ * SELECT: a file first created by another component can have the table but
+ * not the session store's later columns.
+ */
+export function tableHasColumns(db: Database.Database, table: string, columns: string[]): boolean {
+  const present = new Set(
+    (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  return columns.every((column) => present.has(column));
+}
+
+/**
  * Registers an already-constructed handle with the exit path.
  *
  * `close()` becomes idempotent for the handle's whole lifetime: a second close is
