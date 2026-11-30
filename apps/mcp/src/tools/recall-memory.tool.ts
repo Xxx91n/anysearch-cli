@@ -91,7 +91,6 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
           };
         }
         const lim = limit ?? 5;
-        const host = hostSnapshot(eng);
         // FTS5 memory recall with time decay.
         const { isTimeSensitive, isEvergreen } = await import("@anysearch-cli/store");
         // search the research archive (retrieval_results_fts), not messages.
@@ -125,6 +124,7 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
         if (hits.length < lim) {
+          const host = hostSnapshot(eng);
           const projectRecall = await recallProjectIndex(
             query,
             lim - hits.length,

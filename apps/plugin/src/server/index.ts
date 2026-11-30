@@ -39,7 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { ansDurableDbPath, ansProjectPolicyPath, buildId, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
+import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
 // parseAndValidateHeaders lives in the hook bundle module so the wire format
 // stays single-source across hook outbound and server inbound.
 import { parseAndValidateHeaders } from "../hooks/propagation.js";
@@ -120,12 +120,13 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // long-lived process too, or the URL gate keeps enforcing the domain the user
   // left while the cache check compares "default" to "default" and passes.
   const domainName = resolveActiveDomain(process.env).name;
-  const tomlPath = domainTomlPath(projectRoot, domainName, undefined, process.env);
-  const cachePath = ansProjectPolicyPath(projectRoot);
   const sourceOpts = { env: process.env, cwd: projectRoot };
+  const dirs = defaultDomainsDirs(sourceOpts.env, projectRoot);
+  const tomlPath = domainTomlPath(projectRoot, domainName, dirs, process.env);
+  const cachePath = ansProjectPolicyPath(projectRoot);
   if (existsSync(tomlPath)) {
     try {
-      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, sourceOpts), tomlExists: true };
+      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: true };
     } catch (e) {
       const cached = readPolicyCacheEnvelope(cachePath);
       if (cached) {
@@ -142,7 +143,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // No TOML at all: nobody declared a URL policy for this project, which is a
   // legal state — an empty allowlist makes the hook ask about every URL rather
   // than inventing rules from a cache for a file that is gone.
-  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, undefined, sourceOpts), tomlExists: false };
+  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project
 // whose rules changed.

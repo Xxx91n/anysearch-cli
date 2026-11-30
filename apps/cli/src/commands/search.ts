@@ -4,7 +4,7 @@
 import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, type CredentialSources, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, type CredentialSources, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine, domainSearchDirs } from "../db";
 import { currentCliTask } from "../cli-task-context";
@@ -164,19 +164,21 @@ export async function runSearch(args: string[]): Promise<number> {
     return 2;
   }
 
+  const host = captureHostEnv();
+
   // decision 3A: createEngine factory with domain filtering.
   // #306: an unset ANS_DOMAIN is "nobody declared a domain" — the legal
   // no-filtering default. A set one is a declaration, and createEngine stops
   // the command when it cannot be honoured instead of fanning out to every
   // provider with the operator's allowlist silently gone.
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(host.env);
   // draft: ANS_PROVIDERS env-gated provider subset filter —
   // eval channel for arm-isolated measurement (the paired delta runner runs
   // ANS_PROVIDERS=anysearch to measure that arm alone). Absent = full fanout, unchanged.
-  const providersSel = process.env.ANS_PROVIDERS?.split(",").map((s) => s.trim()).filter(Boolean);
+  const providersSel = host.env.ANS_PROVIDERS?.split(",").map((s) => s.trim()).filter(Boolean);
   // 评测专用：只有这条命令读它，chat 和 MCP 都不读 —— 评测要一口更长的钟，
   // 用户口径的 4 秒不能跟着变。显式 --deadline 是用户自己的选择，优先。
-  const evalTimeoutRaw = process.env.ANS_EVAL_REQUEST_TIMEOUT_MS;
+  const evalTimeoutRaw = host.env.ANS_EVAL_REQUEST_TIMEOUT_MS;
   let timeoutOpts: { requestTimeoutMs: number; requestTimeoutCapMs?: number } | undefined;
   if (requestTimeoutMs !== undefined) {
     // The flag carries its own 60s ceiling; the eval default is 15s.
@@ -184,7 +186,7 @@ export async function runSearch(args: string[]): Promise<number> {
   } else if (evalTimeoutRaw !== undefined) {
     timeoutOpts = { requestTimeoutMs: Number(evalTimeoutRaw) };
   }
-  const engine = createPersistentEngine(active.declaredName, timeoutOpts);
+  const engine = createPersistentEngine(active.declaredName, { ...timeoutOpts, host });
   if (requestTimeoutMs !== undefined && evalTimeoutRaw !== undefined) {
     process.stderr.write(
       "[ans search] --deadline " + requestTimeoutMs + " ms 优先，这次忽略 ANS_EVAL_REQUEST_TIMEOUT_MS=" +
@@ -329,7 +331,7 @@ export async function runSearch(args: string[]): Promise<number> {
         // default --json contract. The paired delta runner reads
         // fusion.labels/lists for per-arm result sets (pre-truncation,
         // post-gate) instead of reverse-engineering arms out of fused rows.
-        ...(process.env.ANS_ARM_SNAPSHOT === "1" ? { fusion: envelope.metadata?.fusion ?? null } : {}),
+        ...(host.env.ANS_ARM_SNAPSHOT === "1" ? { fusion: envelope.metadata?.fusion ?? null } : {}),
       };
       process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       return searchExitCode({ outcome: envelope.metadata.outcome, failOnAbstain });
@@ -375,7 +377,7 @@ export async function runSearch(args: string[]): Promise<number> {
       for (const a of pa.length > 0 ? pa : envelope.answers.map(t => ({ provider: "unknown", text: t }))) {
         // answers pass through at full length on CLI; if terminal rendering needs
         // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
-        const cap = Number(process.env.ANSWER_CLI_TRUNCATE);
+        const cap = Number(host.env.ANSWER_CLI_TRUNCATE);
         const truncated = Number.isFinite(cap) && cap > 0 && a.text.length > cap;
         const text = truncated ? a.text.slice(0, cap) + "..." : a.text;
         console.log("  [" + a.provider + "] " + text + (truncated ? " (truncated; unset ANSWER_CLI_TRUNCATE for full text)" : ""));

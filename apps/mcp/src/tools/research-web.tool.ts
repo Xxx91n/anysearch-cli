@@ -63,10 +63,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // before this assignment), so the table can still be an earlier round's.
         let lastRoundProviderElapsedMs: Record<string, number> = {};
         let lastEnvelope: any = null;
-        // #715: the credential generation the last round actually used. It is
-        // tracked separately from lastEnvelope because an earlier round can be
-        // the last one whose arm lists were readable; credentials must follow
-        // the last round, not that earlier envelope.
+        // The credential generation follows the last round that actually ran,
+        // not an earlier envelope whose arm lists happened to be readable.
         let lastCredentialSources: EnvelopeCredentialSources | null = null;
         let lastProviderBuildErrors: Record<string, string> = {};
         // Any completed round that was cut short means the merged pool is
@@ -174,7 +172,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             return toolFailure(allProvidersFailedText("research_web", failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds));
           }
           // Partial success: at least one arm answered in some round.
-          // #715: build errors and credential labels travel with the last round
+          // Build errors and credential labels travel with the last round
           // that actually ran, even when its arm lists were unreadable or the
           // caller aborted it.
           const providerFailures = providerFailureMetadata(lastProviderBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);

@@ -29,7 +29,6 @@ import * as path from "node:path";
 import type { AttributionCalibration } from "./calibrate";
 import { credentialFileNotice } from "./credential-file-notice";
 import type { CredentialSourceLabel, CredentialSources } from "./credential-sources";
-export type { CredentialSources, CredentialSourceLabel } from "./credential-sources";
 import type { HostEnv } from "./host-env";
 import {
   describeDomainFallback,

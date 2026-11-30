@@ -472,7 +472,7 @@ export interface PiAgentRuntimeOptions {
    * ANS_PI_LOCK_TIMEOUT_MS by piSessionOptions.
    */
   sessionLock?: SessionLockWindows;
-  /** Working directory for the PI session, reloader and resource loader. Defaults to process cwd captured at construction. */
+  /** Working directory for the PI session, reloader, resource loader and HITL queue. Defaults to process cwd captured at construction. */
   cwd?: string;
   /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. Defaults to process.env. */
   env?: NodeJS.ProcessEnv;

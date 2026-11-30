@@ -48,7 +48,7 @@ export function createPersistentEngine(
   // default, so a missing TOML keeps the old no-filtering fallback instead of
   // stopping the command. Omitted means the name is a real declaration.
   opts?: {
-    /** #710: one frozen environment per assembly; omitted captures the current process. */
+    /** One frozen environment per assembly; omitted captures the current process. */
     host?: HostEnv;
     domainDeclared?: boolean;
     /**

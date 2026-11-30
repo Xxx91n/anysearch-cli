@@ -163,10 +163,7 @@ export function loadDomainByNameIn(
 // directly), then the CWD convention dir. Callers with package-shipped or
 // repo-root fallback dirs append them after this list (see hostDomainsDirs) —
 // the env → cwd head order is the single shared contract.
-export function defaultDomainsDirs(
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
-): string[] {
+export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const dirs: string[] = [];
   if (env.ANS_DOMAINS_DIR?.trim()) dirs.push(env.ANS_DOMAINS_DIR.trim());
   dirs.push(ansProjectDomainsDir(cwd));

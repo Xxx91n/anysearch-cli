@@ -48,9 +48,9 @@ export interface ProjectIndexRecall {
  * index unavailable.
  */
 export function resolveRecallProjects(
-  explicit: readonly string[] = [],
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  explicit: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): { projects: string[]; notes: string[] } {
   const requested = [...new Set(
     explicit
@@ -91,9 +91,9 @@ export function resolveRecallProjects(
 export async function recallProjectIndex(
   query: string,
   limit: number,
-  explicitProjects: readonly string[] = [],
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  explicitProjects: readonly string[],
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): Promise<ProjectIndexRecall> {
   const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd);
   if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };

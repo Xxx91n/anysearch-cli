@@ -376,7 +376,8 @@ export function createDomainReloader(
 ): () => DomainReloadResult {
   const env = opts?.env ?? process.env;
   const cwd = opts?.cwd ?? process.cwd();
-  const getSearchDirs = (): string[] => (domainsDirs ? domainsDirs : defaultChainDirs(tomlPath, env, cwd));
+  const getSearchDirs = (): string[] =>
+    domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath, env, cwd);
   // Single shared dir order — collectChain and lookupFor must agree so the
   // watched files are exactly the files that would be loaded (grandparent in a
   // different dir would otherwise be missed). Reuse tryLoadRawDomain for the

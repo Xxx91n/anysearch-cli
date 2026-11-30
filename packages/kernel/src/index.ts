@@ -10,6 +10,7 @@ export * from "./provider-error-hints";
 export * from "./credential-file-notice";
 // One frozen environment per assembly, captured at the host boundary.
 export * from "./host-env";
+export * from "./credential-sources";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";

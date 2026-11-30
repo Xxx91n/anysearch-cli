@@ -107,6 +107,12 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
     assert(ownDirs.includes(join(box, ".ans", "domains")), "the operator's .ans/domains stays in the chain");
     assert(ownDirs.includes(join(box, "domains")), "the repo root still joins after it");
 
+    const otherCwd = join(box, "other-project");
+    mkdirSync(otherCwd, { recursive: true });
+    const cwdDirs = hostDomainsDirs(sourceSelf, {}, otherCwd);
+    assert(cwdDirs.includes(join(otherCwd, ".ans", "domains")),
+      "an explicit cwd replaces the live process cwd in the chain");
+
     const bundleSelf = join(box, "apps", "cli", "mcp", "dist");
     mkdirSync(bundleSelf, { recursive: true });
     const bundleDirs = hostDomainsDirs(bundleSelf, {});

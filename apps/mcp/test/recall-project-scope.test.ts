@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.js";
+import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
 
 function project(tag: string): string {
@@ -55,13 +56,13 @@ test("recall fallback sends the current project and parses the hits", async () =
   process.env.ANS_SERVER_URL = server.url;
   process.env.ANS_SERVER_TOKEN = "mcp-scope-token";
   try {
-    const single = await recallProjectIndex("Knicks Finals", 3);
+    const single = await recallProjectIndex("Knicks Finals", 3, [], process.env, process.cwd());
     assert.equal(single.hits.length, 1);
     assert.equal(single.hits[0]!.title, "Knicks win 2026 NBA Finals");
     assert.equal(server.bodies[0]!.projectPath, realpathSync(current), "one project is the default scope");
     assert.deepEqual(single.projects, [realpathSync(current)]);
 
-    const cross = await recallProjectIndex("Knicks Finals", 3, [other]);
+    const cross = await recallProjectIndex("Knicks Finals", 3, [other], process.env, process.cwd());
     assert.deepEqual(
       server.bodies[1]!.projects,
       [realpathSync(other)],
@@ -111,6 +112,47 @@ test("recall fallback reads project and server identity from the explicit env sn
   }
 });
 
+test("recall_memory uses the engine host snapshot for project identity", async () => {
+  const current = project("recall-host");
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-scope-recall-home-"));
+  const server = await fakePluginServer([]);
+  const previous = { url: process.env.ANS_SERVER_URL, token: process.env.ANS_SERVER_TOKEN };
+  const host = makeHostEnv({
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      ANS_SERVER_URL: server.url,
+      ANS_SERVER_TOKEN: "recall-host-token",
+    },
+    cwd: current,
+  });
+  process.env.ANS_SERVER_URL = "http://127.0.0.1:1";
+  process.env.ANS_SERVER_TOKEN = "stale-token";
+  try {
+    const handlers: Record<string, (args: unknown) => Promise<any>> = {};
+    const engine = {
+      host,
+      store: { searchMemory: async () => [] },
+      observation: { recordOperation: async (_o: unknown, cb: (s: unknown) => unknown) => cb({}) },
+    } as unknown as CompositionResult;
+    registerRecallMemory({
+      registerTool: (name: string, _config: unknown, handler: (args: unknown) => Promise<any>) => {
+        handlers[name] = handler;
+      },
+    } as any, engine);
+    const result = await handlers.recall_memory!({ query: "anything", limit: 5 });
+    assert.notEqual(result?.isError, true);
+    assert.equal(server.bodies.length, 1, "the host snapshot reached the plugin server");
+    assert.equal((server.bodies[0] as Record<string, unknown>).projectPath, realpathSync(current));
+  } finally {
+    if (previous.url === undefined) delete process.env.ANS_SERVER_URL; else process.env.ANS_SERVER_URL = previous.url;
+    if (previous.token === undefined) delete process.env.ANS_SERVER_TOKEN; else process.env.ANS_SERVER_TOKEN = previous.token;
+    await server.close();
+    rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("recall fallback reports an unknown project instead of borrowing one", async () => {
   const plain = mkdtempSync(join(tmpdir(), "ans-mcp-scope-plain-"));
   const home = mkdtempSync(join(tmpdir(), "ans-mcp-scope-home-"));
@@ -129,7 +171,7 @@ test("recall fallback reports an unknown project instead of borrowing one", asyn
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   try {
-    const recall = await recallProjectIndex("anything", 3);
+    const recall = await recallProjectIndex("anything", 3, [], process.env, process.cwd());
     assert.equal(recall.hits.length, 0);
     assert.match(recall.note ?? "", /project index unavailable/);
   } finally {
@@ -152,23 +194,23 @@ test("explicit project paths: one bad path makes the whole scope unavailable", (
   const good = project("scope-good");
   const plain = mkdtempSync(join(tmpdir(), "ans-mcp-scope-plain-"));
   try {
-    const mixed = resolveRecallProjects([good, plain]);
+    const mixed = resolveRecallProjects([good, plain], process.env, process.cwd());
     assert.deepEqual(mixed.projects, [], "a bad path must not produce partial results");
     assert.match(mixed.notes.join("; "), /project index unavailable/);
 
-    const relative = resolveRecallProjects(["."]);
+    const relative = resolveRecallProjects(["."], process.env, process.cwd());
     assert.deepEqual(relative.projects, [], "relative paths are refused like the server does");
     assert.match(relative.notes.join("; "), /must be absolute/);
 
     assert.deepEqual(
-      resolveRecallProjects([good, good, " " + good + " "]).projects,
+      resolveRecallProjects([good, good, " " + good + " "], process.env, process.cwd()).projects,
       [realpathSync(good)],
       "exact duplicates are one scope before the cap counts",
     );
 
     const many = Array.from({ length: 11 }, (_value, index) => project("scope-many-" + index));
     try {
-      const tooMany = resolveRecallProjects(many);
+      const tooMany = resolveRecallProjects(many, process.env, process.cwd());
       assert.deepEqual(tooMany.projects, []);
       assert.match(tooMany.notes.join("; "), /max 10/);
     } finally {

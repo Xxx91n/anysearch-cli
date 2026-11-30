@@ -34,12 +34,12 @@ export function canonical(value: unknown): string {
 }
 
 export interface RpcHarness {
-  rpc: (method: string, params?: unknown) => Promise<any>;
+  rpc: (method: string, params?: unknown) => Promise<unknown>;
   notify: (method: string, params?: unknown) => void;
 }
 
 export interface HttpHarness {
-  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: any }>;
+  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: unknown }>;
   close: () => Promise<void>;
 }
 

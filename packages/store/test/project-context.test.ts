@@ -41,11 +41,20 @@ test("project identity: the user root is not a project, even with ~/.ans/config.
     const child = join(home, "scratch");
     mkdirSync(child, { recursive: true });
     assert.equal(resolveProjectContext(child).root, null, "a directory below it");
+    // A decoy user root in the live environment: if the explicit env is
+    // ignored, `home` stops being the user root and its .ans/config.toml makes
+    // it a project.
+    const decoy = mkdtempSync(join(tmpdir(), "ans-home-decoy-"));
+    mkdirSync(join(decoy, ".ans"), { recursive: true });
+    writeFileSync(join(decoy, ".ans", "config.toml"), "");
+    process.env.USERPROFILE = decoy;
+    process.env.HOME = decoy;
     const explicitEnv = { HOME: home, USERPROFILE: home };
     assert.equal(resolveProjectContext(home, explicitEnv).root, null,
       "an explicit env snapshot is used instead of process.env");
     assert.equal(resolveProjectContext(child, explicitEnv).root, null,
       "the explicit snapshot also covers directories below it");
+    rmSync(decoy, { recursive: true, force: true });
   } finally {
     if (previous.USERPROFILE === undefined) delete process.env.USERPROFILE;
     else process.env.USERPROFILE = previous.USERPROFILE;

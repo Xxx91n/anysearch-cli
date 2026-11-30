@@ -59,8 +59,7 @@ export async function runChat(argv: string[]): Promise<number> {
   }
   const printOnly = options.print || options.retryInterrupted;
   const logProgress = printOnly ? console.error : console.log;
-  // #710: one frozen environment for the whole chat run. Every env/home/cwd
-  // read below comes from this snapshot, not from a later process.env write.
+  // One frozen environment for the whole chat run; env/home/cwd reads below come from it.
   const host = captureHostEnv();
   const project = resolveProjectContext(host.cwd, host.env);
 
@@ -102,7 +101,7 @@ export async function runChat(argv: string[]): Promise<number> {
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
     });
-    domain = engine.config || loadDomainByNameIn(domainName, domainSearchDirs(host.env, host.cwd)) as DomainConfigPort;
+    domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs ?? domainSearchDirs(host.env, host.cwd)) as DomainConfigPort;
   } catch (e: any) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the
@@ -289,7 +288,8 @@ export async function runChat(argv: string[]): Promise<number> {
       // Same windows the run lock reads, so a shortened stale window applies to
       // an abandoned lease too.
       sessionLock: sessionWiring.sessionLock,
-      onBusy: printOnly ? undefined : chooseChatCollision,
+      onBusy: printOnly ? undefined : (sessionId) =>
+        chooseChatCollision(sessionId, { isTTY: Boolean(process.stdin.isTTY) && !host.env.ANS_NO_INTERACTIVE }),
     }, async (attempt) => {
       startedAttempt = attempt;
       if (attempt.sessionId && attempt.sessionId !== memory.sessionId) {

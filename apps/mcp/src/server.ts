@@ -45,9 +45,9 @@ export const PKG_VERSION: string =
 // Half-fixing it (refreshing the URL policy alone) would apply the domain
 // filter only partially, which is worse than the current state.
 export function createDefaultEngine(): CompositionResult {
-  // #710: the server's startup environment is one frozen snapshot. A later
-  // process.env write must not leak into a long-lived assembly; the credential
-  // file itself is still reread before every search (#715).
+  // The server's startup environment is one frozen snapshot. A later process.env
+  // write must not leak into a long-lived assembly; the credential file itself
+  // is still reread before every search.
   const host = captureHostEnv();
   // a cold HOME has no ~/.ans dir yet; tighten permissions before
   // better-sqlite3 opens it (CWE-732, same as apps/cli/src/db.ts).

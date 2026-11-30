@@ -58,7 +58,7 @@ interface Scenario { policy: () => UrlPolicy; providers: SearchProvider[] }
 
 // Real docs.toml policy — same loader the CLI wiring uses.
 function docsPolicy(): () => UrlPolicy {
-  const dirs = defaultDomainsDirs();
+  const dirs = defaultDomainsDirs(process.env, process.cwd());
   dirs.push(join(root, "domains"));
   const schema = loadDomainByNameIn("docs", dirs);
   const policy = resolvePolicyFromSchema(schema) as UrlPolicy;

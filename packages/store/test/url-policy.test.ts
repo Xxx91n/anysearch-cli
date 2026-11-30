@@ -18,6 +18,8 @@ import {
   atomicWriteFile,
   createDomainReloader,
   domainTomlPath,
+  walkDomainChain,
+  domainSourceVersions,
 } from "../src/url-policy";
 
 let passed = 0;
@@ -170,6 +172,62 @@ assert("reloader: repaired TOML -> reloaded again", rel().kind === "reloaded");
   if (savedEnv === undefined) delete process.env.ANS_DOMAINS_DIR;
   else process.env.ANS_DOMAINS_DIR = savedEnv;
 }
+
+// --- explicit env/cwd beat the live process environment ---
+// The chain walker and the cache envelope must use the same env/cwd snapshot;
+// a live process env pointing elsewhere is the regression this pins.
+{
+  const chainRoot = join(tmpDir, "chain");
+  const explicitDir = join(chainRoot, "explicit");
+  const decoyDir = join(chainRoot, "decoy");
+  mkdirSync(explicitDir, { recursive: true });
+  mkdirSync(decoyDir, { recursive: true });
+  const chainToml = join(chainRoot, "main.toml");
+  writeFileSync(chainToml, 'base = "parent"\nname = "main"\n', "utf8");
+  writeFileSync(join(explicitDir, "parent.toml"), 'name = "explicit-parent"\n', "utf8");
+  writeFileSync(join(decoyDir, "parent.toml"), 'name = "decoy-parent"\n', "utf8");
+  const explicitEnv = { ANS_DOMAINS_DIR: explicitDir } as NodeJS.ProcessEnv;
+  const previousDomainsDir = process.env.ANS_DOMAINS_DIR;
+  process.env.ANS_DOMAINS_DIR = decoyDir;
+  try {
+    const walk = walkDomainChain(chainToml, [], explicitEnv, chainRoot);
+    assert("chain walker: empty dirs falls back to the explicit env chain, not process.env",
+      walk.probed.includes(join(explicitDir, "parent.toml")) &&
+      !walk.probed.includes(join(decoyDir, "parent.toml")));
+    const versions = domainSourceVersions(chainToml, [], { env: explicitEnv, cwd: chainRoot });
+    assert("domainSourceVersions: same explicit env chain",
+      versions.some((entry) => entry.path === join(explicitDir, "parent.toml")) &&
+      !versions.some((entry) => entry.path === join(decoyDir, "parent.toml")));
+
+    // The inline bug: `[]` used to mean "no search dirs" for the reloader
+    // while the walker meant "the default chain", so the reloader failed to
+    // resolve a base its own cache envelope claimed to watch.
+    const full = (name: string, base?: string) => [
+      'name = "' + name + '"',
+      ...(base ? ['base = "' + base + '"'] : []),
+      "[skills]",
+      'active = ["search"]',
+      "[sources]",
+      'enabled = []',
+      "[rag]",
+      'adapter = "none"',
+      "[hooks]",
+      'toolWhitelist = ["search"]',
+      "",
+    ].join("\n");
+    const reloadMain = join(chainRoot, "reload-main.toml");
+    writeFileSync(reloadMain, full("reload-main", "parent"), "utf8");
+    writeFileSync(join(explicitDir, "parent.toml"), full("explicit-parent"), "utf8");
+    const reload = createDomainReloader(reloadMain, [], { env: explicitEnv, cwd: chainRoot, forceFirst: true });
+    const reloaded = reload();
+    assert("empty dirs reloader resolves the same explicit env chain as the walker",
+      reloaded.kind === "reloaded");
+  } finally {
+    if (previousDomainsDir === undefined) delete process.env.ANS_DOMAINS_DIR;
+    else process.env.ANS_DOMAINS_DIR = previousDomainsDir;
+  }
+}
+
 rmSync(tmpDir, { recursive: true, force: true });
 
 console.log("url-policy tests: " + passed + " passed, " + failed + " failed");

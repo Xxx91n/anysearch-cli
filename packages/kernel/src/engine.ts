@@ -828,7 +828,7 @@ export class RetroaererdEngine {
         observational: { webProviderLedger },
         // The one judgment every surface reads (see outcome.ts).
         outcome,
-        // #715: the generation this fanout used. A tool reports these two, not
+        // The generation this fanout used. A tool reports these two, not
         // the engine's live fields, because another request may have swapped the
         // generation while this search was running.
         credentialSources: generation.credentialSources ?? null,
