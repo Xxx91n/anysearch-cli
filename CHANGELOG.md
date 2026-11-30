@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。
+- **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。`evidence.command` 现在是纯命令：`docs-bc0001` 那条只在 docs 域下成立——不设 `ANS_DOMAIN` 时域会回退到 `~/.ans/config.env` 里存过的值（没有才落 `default`），照原命令重跑不一定是那条坏例；这层环境说明写在这里，不塞进命令字段。
 - **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
 - **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。这条现在写入口自己就卡（见下一条），不只靠事后测试。
 - **写入口也卡这条结论**（`scripts/badcase-backfill.mjs`）：`observed.verdict` 必须在 `answer|abstain` 里，而且不能等于要挂上的那行的 `expected.verdict`——`--new` 比的是它要新建的那行，`--into` 和 ref 命中的重跑比的是被点名的行。两边一样就退 2，不让一条什么都没测出区别的记录进语料。

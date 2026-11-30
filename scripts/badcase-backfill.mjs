@@ -145,6 +145,9 @@ function attach(targetId, why) {
   // The crash-recovery path lands on a row this script already wrote, whose
   // notes already carry the observation; a second stamp would only repeat it.
   const stamp = "badcase " + id + " observed " + bc.observed.results + " results (expected " + bc.expected.verdict + ")";
+  if (target.notes !== undefined && typeof target.notes !== "string") {
+    fail(targetId + " notes must be a string, got: " + typeof target.notes);
+  }
   if (!(target.notes ?? "").includes("badcase " + id)) {
     target.notes = (target.notes ? target.notes + " | " : "") + stamp;
   }
@@ -238,8 +241,7 @@ if (into) {
     dimensions: tags,
     ...(bc.stability_class ? { stability_class: bc.stability_class } : {}),
     provenance: { type: "internal-dogfood", ref: refFor, harvestedAt },
-    // store's eval-docs-golden test matches this ref to catch an open badcase
-    // whose row already landed; change the shape and that guard goes quiet.
+    // Shape comes from backfillRef; store's contract test matches the same string.
     notes: "backfilled from badcase " + id + "; observed " + bc.observed.results + " results via '" + bc.evidence.command + "'",
   };
   const expected = entry.expected;

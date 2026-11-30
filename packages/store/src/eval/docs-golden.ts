@@ -164,10 +164,8 @@ export interface DocsGoldenExpected {
 // contract test's job (existsSync), not this function's.
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
-  // Design: a committed file may name the row inside it with "#"
-  // ("eval-badcases.json#docs-bc0001") — the backfill matches that ref to
-  // recognise a rerun of a row it already wrote, and a separate field would be
-  // a second place holding the same fact.
+  // A committed file may name the row inside it with "#"
+  // ("eval-badcases.json#docs-bc0001"); the shape is backfillRef's call.
   ref: string;         // repo path / external URL
   harvestedAt: string; // ISO date (YYYY-MM-DD)
   // (vi): constructed/llm-assisted entries carry the reviewer and

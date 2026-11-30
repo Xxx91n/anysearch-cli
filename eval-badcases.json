@@ -14,7 +14,7 @@
         "topHost": "developer.cloud.tencent.cn"
       },
       "evidence": {
-        "command": "ANS_DOMAIN=docs ans search 'tokio::JoinSet 怎么给检索 fanout 做结构化并发'  # 干净环境里不设 ANS_DOMAIN 会落到 default 域，同样的命令就不算坏例",
+        "command": "ANS_DOMAIN=docs ans search 'tokio::JoinSet 怎么给检索 fanout 做结构化并发'",
         "runAt": "2026-09-14"
       },
       "status": "promoted",
