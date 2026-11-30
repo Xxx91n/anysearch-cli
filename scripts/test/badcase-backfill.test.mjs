@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA } from "../golden-shape.mjs";
+import { GOLDEN_DIMENSION_VALUES, GOLDEN_FILE, GOLDEN_SCHEMA, backfillRef } from "../golden-shape.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(REPO, "scripts", "badcase-backfill.mjs");
@@ -68,7 +68,7 @@ function badcase() {
     status: "open",
     question: QUESTION,
     domain: "docs",
-    observed: { results: 3 },
+    observed: { verdict: "abstain", results: 3 },
     evidence: { command: "ans search --domain docs 'install widget'", runAt: "2026-11-27" },
     expected: expected(),
     intent: "howto",
@@ -243,8 +243,23 @@ const REJECTS = [
   {
     name: "--new rejects an abstain verdict, which needs a kernel fixture",
     file: "eval-badcases.json",
-    edit: (b) => { b.badcases[0].expected.verdict = "abstain"; },
+    edit: (b) => {
+      b.badcases[0].expected.verdict = "abstain";
+      b.badcases[0].observed.verdict = "answer";
+    },
     pattern: /only builds an answer row/,
+  },
+  {
+    name: "--new rejects a badcase with no observed verdict",
+    file: "eval-badcases.json",
+    edit: (b) => { delete b.badcases[0].observed.verdict; },
+    pattern: /observed\.verdict must be answer\|abstain/,
+  },
+  {
+    name: "--new rejects an observation that matches its own expectation",
+    file: "eval-badcases.json",
+    edit: (b) => { b.badcases[0].observed.verdict = "answer"; },
+    pattern: /same as expected — that run was not a badcase/,
   },
   {
     name: "--new rejects empty mustNotHitPaths",
@@ -554,7 +569,9 @@ test("--new writes the next docs row and promotes the badcase", { skip: validato
   const entry = g.entries.at(-1);
   assert.equal(entry.id, "docs-g0002");
   assert.equal(g.scopes["docs-g0002"], "live");
-  assert.equal(entry.provenance.ref, "eval-badcases.json");
+  // The ref names the row this badcase came from; a rerun of --new finds it and
+  // attaches instead of writing a second row.
+  assert.equal(entry.provenance.ref, backfillRef("docs-bc0001"));
   // The pass-through proof: a row whose harvestedAt became `new Date()` would
   // still satisfy every other assertion here.
   assert.equal(entry.provenance.harvestedAt, "2026-11-27");
@@ -638,6 +655,183 @@ test("a valid --new writes an entry the store validator accepts", { skip: valida
   );
 });
 
+test("--new refuses a corpus that reaches outside the docs allowlist", { skip: validatorSkip }, (t) => {
+  // The badcase's own anchors pass the field checks; the row already in the
+  // corpus does not. That is the whole-file check's job, and only this case
+  // reaches it.
+  expectFail(
+    t,
+    (dir) => {
+      editJson(join(dir, GOLDEN_FILE), (g) => {
+        g.entries[0].expected.mustHitHosts = ["evil.example"];
+      });
+    },
+    /outside the docs allowlist/,
+    ["--id", "docs-bc0001", "--new"],
+  );
+});
+
+// A hand-copied row or a leftover from an earlier shape: two rows claiming the
+// same badcase make the corpus ambiguous for either mode.
+function duplicateRefCorpus(dir) {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+    g.entries[1].provenance.ref = backfillRef("docs-bc0001");
+    g.scopes["docs-g0002"] = "live";
+  });
+}
+
+// The row a badcase was backfilled into got tombstoned afterwards. A live row
+// stays so the scope map is not empty — an all-tombstone file is a different
+// refusal (empty scopes), which would hide this one.
+function retiredRefCorpus(dir) {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    // A tombstoned row keeps only verdict|minResults; the lane-only anchors go
+    // away with the scope.
+    g.entries[0].tombstone = tombstone();
+    g.entries[0].expected = { verdict: "answer" };
+    delete g.scopes["docs-g0001"];
+    g.entries.push(liveRow("docs-g0002", "How do I uninstall the widget?"));
+    g.scopes["docs-g0002"] = "live";
+  });
+}
+
+// The crash window: the row landed with the ref, the badcase is still open.
+function refLandedCorpus(dir) {
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    g.entries.push(liveRow("docs-g0002", QUESTION));
+    g.scopes["docs-g0002"] = "live";
+  });
+}
+
+test("two rows carrying the same ref stop the rerun", (t) => {
+  expectFail(
+    t,
+    duplicateRefCorpus,
+    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
+    ["--id", "docs-bc0001", "--new"],
+  );
+});
+
+test("--into refuses the same duplicated ref", (t) => {
+  // The ambiguity belongs to the corpus, not to the mode: an attach run reads
+  // the same two rows and would keep the duplicate alive.
+  expectFail(
+    t,
+    duplicateRefCorpus,
+    /more than one row carries eval-badcases\.json#docs-bc0001 \(docs-g0001, docs-g0002\)/,
+    ["--id", "docs-bc0001", "--into", "docs-g0001"],
+  );
+});
+
+test("--into refuses a row that would leave another row claiming the ref", (t) => {
+  expectFail(
+    t,
+    refLandedCorpus,
+    /--into docs-g0002 would leave docs-g0001 still claiming eval-badcases\.json#docs-bc0001 — attach to docs-g0001 instead/,
+    ["--id", "docs-bc0001", "--into", "docs-g0002"],
+  );
+});
+
+test("--new refuses a ref-matched row that was retired", (t) => {
+  // Reviving a retired cell would silently re-open it, so the rerun stops and
+  // says so.
+  expectFail(t, retiredRefCorpus, /is a tombstone — record a new badcase/, ["--id", "docs-bc0001", "--new"]);
+});
+
+test("--into to another row is refused while the ref row is retired", (t) => {
+  // attach() refuses a tombstoned row, so this check has to run before the
+  // leftover-ref advice: that advice would name a row the same run rejects.
+  expectFail(
+    t,
+    retiredRefCorpus,
+    /\(docs-g0001\) is a tombstone — record a new badcase/,
+    ["--id", "docs-bc0001", "--into", "docs-g0002"],
+  );
+});
+
+test("--into accepts the row that already carries the ref", (t) => {
+  // Naming the row that already carries the ref is the recovery, so the
+  // leftover-ref guard has to let it through.
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  refLandedCorpus(dir);
+  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
+  assert.equal(r.status, 0, r.stderr);
+  const b = readJson(dir, "eval-badcases.json");
+  assert.equal(b.badcases[0].status, "promoted");
+  assert.equal(b.badcases[0].promotedTo, "docs-g0001");
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.match(g.entries[0].notes, /badcase docs-bc0001 observed 3 results \(expected answer\)/);
+});
+
+test("--into refuses non-string notes instead of crashing", (t) => {
+  // A hand-edited row can carry a number here; the stamp check would call
+  // .includes on it, and a stack trace says less than this sentence.
+  expectFail(
+    t,
+    (dir) => {
+      refLandedCorpus(dir);
+      editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].notes = 123; });
+    },
+    /docs-g0001 notes must be a string or null, got: number/,
+    ["--id", "docs-bc0001", "--into", "docs-g0001"],
+    { goldenQuestion: QUESTION },
+  );
+});
+
+test("--into treats null notes as absent and stamps them", (t) => {
+  // A hand-edited row can carry null, which is "no notes" rather than a
+  // non-string; refusing it would block the recovery the run exists for.
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  refLandedCorpus(dir);
+  editJson(join(dir, GOLDEN_FILE), (g) => { g.entries[0].notes = null; });
+  const r = run(dir, ["--id", "docs-bc0001", "--into", "docs-g0001"]);
+  assert.equal(r.status, 0, r.stderr);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.match(g.entries[0].notes, /badcase docs-bc0001 observed 3 results \(expected answer\)/);
+});
+
+test("--new run twice keeps one row and refuses the finished badcase", { skip: validatorSkip }, (t) => {
+  const dir = tree(t);
+  const first = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(first.status, 0, first.stderr);
+  const afterFirst = LEDGERS.map((file) => ledgerText(dir, file));
+  const second = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(second.status, 2, second.stdout + second.stderr);
+  assert.match(second.stderr, /is not open \(status=promoted\)/);
+  const g = readJson(dir, GOLDEN_FILE);
+  assert.equal(g.entries.length, 2, "the rerun adds no second row");
+  assert.equal(g.entries.filter((e) => e.provenance.ref === backfillRef("docs-bc0001")).length, 1);
+  assert.equal(g.scopes["docs-g0003"], undefined, "no third id was minted");
+  expectLedgersUnchanged(dir, afterFirst, "on the refused rerun");
+});
+
+// No validatorSkip here: the attach path never loads the store validator, so
+// this case runs on every node, not just the ones that can strip types.
+test("--new attaches when a half-finished run already wrote the row", (t) => {
+  // The golden side landed (ref stamped, notes written), the badcase is still
+  // open: the rerun attaches to that row instead of failing on "question already
+  // exists", and does not stamp the same observation twice.
+  const dir = tree(t, { goldenQuestion: QUESTION });
+  const crashedNotes = "backfilled from badcase docs-bc0001; observed 3 results via 'ans search --domain docs'";
+  editJson(join(dir, GOLDEN_FILE), (g) => {
+    g.entries[0].provenance.ref = backfillRef("docs-bc0001");
+    g.entries[0].notes = crashedNotes;
+  });
+  const r = run(dir, ["--id", "docs-bc0001", "--new"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /attached docs-bc0001 -> docs-g0001/);
+  assert.match(r.stdout, /promoted \(attach\)/, "the closing line names the branch that ran");
+  assert.equal(readJson(dir, GOLDEN_FILE).entries.length, 1, "the row is reused, not rebuilt");
+  assert.equal(readJson(dir, GOLDEN_FILE).entries[0].notes, crashedNotes, "the observation is stamped once");
+  const b = readJson(dir, "eval-badcases.json");
+  assert.equal(b.badcases[0].status, "promoted");
+  assert.equal(b.badcases[0].promotedTo, "docs-g0001");
+});
+
 test("--new rejects a question already in the golden corpus", (t) => {
   // expectFail also asserts both ledgers are byte-identical after the refusal.
   expectFail(t, () => {}, /use --into/, ["--id", "docs-bc0001", "--new"], { goldenQuestion: QUESTION });
@@ -653,6 +847,7 @@ test("--new starts at docs-g0001 when the corpus has no docs rows", { skip: vali
   });
   const r = run(dir, ["--id", "docs-bc0001", "--new"]);
   assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /promoted \(create\)/, "the closing line names the branch that ran");
   const g = readJson(dir, GOLDEN_FILE);
   assert.equal(g.entries.at(-1).id, "docs-g0001");
   assert.equal(g.scopes["docs-g0001"], "live");
@@ -662,61 +857,86 @@ test("--into and --new together are a usage error", (t) => {
   expectFail(t, () => {}, /--into and --new are exclusive/, ["--id", "docs-bc0001", "--into", "docs-g0001", "--new"]);
 });
 
-test("a validator that reports problems stops the write", (t) => {
+test("an --id outside docs-bcNNNN names the rule", (t) => {
   const dir = tree(t);
-  // Plain .mjs so this case also runs on nodes that cannot import the .ts
-  // validator. The dimension list is the shared one, so a ninth dimension
-  // reaches the stub too; the gate reads only dimensions and status.
-  writeFileSync(
-    join(dir, "forced-validator.mjs"),
-    "const DIMENSIONS = " + JSON.stringify(Object.keys(GOLDEN_DIMENSION_VALUES)) + ";\n" +
+  const r = run(dir, ["--id", "docs-bc1", "--new"]);
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /badcase id must be docs-bcNNNN, got docs-bc1/);
+});
+
+// One substituted validator per refusal. The script's own checks are looser
+// than the store validator, so these refusals are the only thing between a bad
+// row and the corpus. Plain .mjs stubs keep them runnable on nodes that cannot
+// import the .ts validator; the forced one takes the shared dimension list, so
+// a ninth dimension reaches it too.
+const VALIDATOR_STUBS = [
+  {
+    name: "a validator that reports problems stops the write",
+    file: "forced-validator.mjs",
+    source:
+      "const DIMENSIONS = " + JSON.stringify(Object.keys(GOLDEN_DIMENSION_VALUES)) + ";\n" +
       "export function docsGoldenCoverage() {\n" +
       "  return { dimensions: DIMENSIONS.map((dimension) => ({ dimension, status: 'covered', columns: { total: 1, perCommit: 1, weekly: 0, localOnly: 0 }, classes: {} })) };\n" +
       "}\n" +
       "export function validateDocsGoldenEntry() { return ['forced problem']; }\n",
-    "utf8",
-  );
-  const before = LEDGERS.map((file) => ledgerText(dir, file));
-  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
-    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "forced-validator.mjs")).href,
-  });
-  // The script's own checks are looser than the store validator, so this refusal
-  // is the only thing standing between a bad row and the corpus.
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /would fail the store validator: forced problem/);
-  expectLedgersUnchanged(dir, before, "despite the validator refusal");
-});
+    pattern: /would fail the store validator: forced problem/,
+    why: "despite the validator refusal",
+  },
+  {
+    name: "a validator without docsGoldenCoverage stops the run",
+    file: "half-validator.mjs",
+    source: "export function validateDocsGoldenEntry() { return []; }\n",
+    pattern: /the store validator does not export docsGoldenCoverage/,
+    why: "despite the missing export",
+  },
+  {
+    name: "a coverage report missing a dimension stops the run",
+    file: "partial-coverage.mjs",
+    source:
+      "export function docsGoldenCoverage() {\n" +
+      "  return { dimensions: ['intent', 'lang'].map((dimension) => ({ dimension, status: 'covered' })) };\n" +
+      "}\n" +
+      "export function validateDocsGoldenEntry() { return []; }\n",
+    pattern: /the coverage report has no dimension 'source-tier'/,
+    why: "despite the missing dimension",
+  },
+  {
+    name: "a deferred dimension without an owner stops the run",
+    file: "ownerless-deferred.mjs",
+    source:
+      "export function docsGoldenCoverage() {\n" +
+      "  return { dimensions: [\n" +
+      "    { dimension: 'intent', status: 'covered' },\n" +
+      "    { dimension: 'lang', status: 'covered' },\n" +
+      "    { dimension: 'source-tier', status: 'deferred' },\n" +
+      "    { dimension: 'attribution', status: 'covered' },\n" +
+      "  ] };\n" +
+      "}\n" +
+      "export function validateDocsGoldenEntry() { return []; }\n",
+    pattern: /dimension 'source-tier' is deferred without an entryTrigger\/owner/,
+    why: "despite the ownerless promise",
+  },
+  {
+    name: "a validator that cannot load stops the run before anything is written",
+    file: "no-such-validator.ts",
+    pattern: /^badcase-backfill: cannot load the store validator .*ERR_MODULE_NOT_FOUND/,
+    why: "despite the validator failure",
+  },
+];
 
-test("a validator without docsGoldenCoverage stops the run", (t) => {
-  const dir = tree(t);
-  // The gate reads the coverage report, so a validator that only validates is
-  // not enough: without the report it cannot tell deferred from covered.
-  writeFileSync(
-    join(dir, "half-validator.mjs"),
-    "export function validateDocsGoldenEntry() { return []; }\n",
-    "utf8",
-  );
-  const before = LEDGERS.map((file) => ledgerText(dir, file));
-  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
-    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "half-validator.mjs")).href,
+for (const c of VALIDATOR_STUBS) {
+  test(c.name, (t) => {
+    const dir = tree(t);
+    if (c.source) writeFileSync(join(dir, c.file), c.source, "utf8");
+    const before = LEDGERS.map((file) => ledgerText(dir, file));
+    const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
+      ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, c.file)).href,
+    });
+    assert.equal(r.status, 2, r.stdout + r.stderr);
+    assert.match(r.stderr, c.pattern);
+    expectLedgersUnchanged(dir, before, c.why);
   });
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /the store validator does not export docsGoldenCoverage/);
-  expectLedgersUnchanged(dir, before, "despite the missing export");
-});
-
-test("a validator that cannot load stops the run before anything is written", (t) => {
-  const dir = tree(t);
-  const before = LEDGERS.map((file) => ledgerText(dir, file));
-  const r = run(dir, ["--id", "docs-bc0001", "--new"], [], {
-    ANS_BACKFILL_VALIDATOR: pathToFileURL(join(dir, "no-such-validator.ts")).href,
-  });
-  // A missing or unloadable validator stops the write on every node, and the
-  // script says so itself instead of letting the import's stack trace out.
-  assert.equal(r.status, 2, r.stdout + r.stderr);
-  assert.match(r.stderr, /^badcase-backfill: cannot load the store validator .*ERR_MODULE_NOT_FOUND/);
-  expectLedgersUnchanged(dir, before, "despite the validator failure");
-});
+}
 
 test("--into attaches to the same-question row", (t) => {
   const dir = tree(t, { goldenQuestion: QUESTION });
@@ -854,6 +1074,14 @@ test("--into rejects a badcase that names no verdict", (t) => {
   expectFail(t, (dir) => {
     editJson(join(dir, "eval-badcases.json"), (b) => { delete b.badcases[0].expected.verdict; });
   }, /expected\.verdict must be answer\|abstain/, ["--id", "docs-bc0001", "--into", "docs-g0001"], { goldenQuestion: QUESTION });
+});
+
+test("--into rejects an observation that matches the target row", (t) => {
+  // A run that ended the way the row expects is not evidence of anything; the
+  // write step has to say so instead of attaching it.
+  expectFail(t, (dir) => {
+    editJson(join(dir, "eval-badcases.json"), (b) => { b.badcases[0].observed.verdict = "answer"; });
+  }, /same as the row it would be evidence for/, ["--id", "docs-bc0001", "--into", "docs-g0001"], { goldenQuestion: QUESTION });
 });
 
 test("--new rejects a badcase missing its classification fields", (t) => {

@@ -59,7 +59,7 @@ ans-plugin-server     # 127.0.0.1:33333 by default, Bearer token auto-generated
 
 On `≤0.0.3` there is no bin. Start it by hand:
 `node "$(npm root -g)/@anysearch-cli/plugin/dist/server/index.cjs"`.
-The server writes one 0600 token to `~/.ans/server-token`
+The server writes one owner-only token to `~/.ans/server-token`
 (`%USERPROFILE%` on Windows) and publishes the address it actually bound in
 `~/.ans/server.json`. Every hook reads those two files, so one
 server serves every project; when 33333 is taken the server binds a free

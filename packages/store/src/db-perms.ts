@@ -1,42 +1,122 @@
-// Reusable helper: tighten SQLite store files to owner-only permissions.
-// Extracted from apps/cli/src/db.ts so MCP and plugin server can share the
-// same CWE-732 mitigation without duplicating the logic.
+// Tighten SQLite store files to owner-only permissions.
 //
-// Design: the DB holds recalled research + preferences, so it is owner-only
-// (dir 0700, file 0600). Only tighten the directory when THIS call creates it:
-// ANS_DB_PATH may point into cwd, $HOME or /tmp, and chmod-ing a pre-existing
-// directory would strip group access from something we do not own.
-//
-// Best-effort throughout: Windows ignores POSIX modes and a foreign-owned
-// file must not fail the command.
+// Windows: inside a healthy user root, the root's inheritable DACL is the
+// boundary and this does nothing. When the root pass cannot protect the DB (no
+// root yet, or the pass failed) or the DB lives at a custom path, the main DB
+// and any sidecars present get a file ACL once per process. An already-existing
+// custom DB is rewritten the same way, so a shared ANS_DB_PATH loses the other
+// readers it used to allow. A failure only warns (what `.permissions.json`
+// records is the root-pass result, not a DB-file failure). POSIX: chmod each
+// file 0600 and its sidecars 0600.
 
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
+import { ansHomeDir, isPathInside, legacyHomeDirs } from "./ans-paths.js";
+import { applyOwnerOnly, errorText, warnOwnerOnlyOnce } from "./file-protection.js";
+import { SQLITE_SIDECAR_SUFFIXES } from "./migration-backup.js";
+import { ensureUserRootProtected } from "./user-root-permissions.js";
+
+// A custom-path DB has no record to read, so do the ACL work for each path at
+// most once per process instead of spawning whoami/icacls on every open.
+const verifiedCustomDbPaths = new Set<string>();
+
+function warnDbOnce(path: string, reason: string): void {
+  warnOwnerOnlyOnce("db:" + path,
+    "[anysearch] 数据库文件 " + path + " 没能收紧权限（" + reason + "）；同机其他账户可能读得到它。");
+}
 
 /**
  * Ensure the directory and DB file for `dbPath` are owner-only.
  *
- * - Directory: 0700 when created by this call; pre-existing directories are
- *   left untouched (no group-permission stripping on dirs we don't own).
- * - Main DB file: created 0600 if absent; existing file tightened to 0600.
- * - Sidecar files (`-wal`, `-shm`): tightened to 0600 if present.
- *
  * Call this BEFORE the store opens the SQLite client: SQLite creates the main
- * file (and later -wal/-shm) itself, so tightening after createEngine leaves a
- * window where the file exists with the umask mode.
+ * file (and later its sidecars) itself, so tightening after `createEngine` leaves
+ * a window where the file exists with the umask mode.
  */
-export function ensureOwnerOnlyDb(dbPath: string): void {
+export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = process.env): void {
+  // A memory database has no file and no directory to protect.
+  if (dbPath === ":memory:") return;
   const dir = dirname(dbPath);
+  const userRoot = ansHomeDir(env);
+  // A legacy root (~/.anysearch) is still a user root: the DB may live there
+  // while the new one does not exist yet, so both roots count when deciding
+  // whether a root DACL covers this DB.
+  const userRoots = [userRoot, ...legacyHomeDirs(env)];
+  const insideRoot = userRoots.some((root) => isPathInside(dbPath, root));
+  const rootExisted = existsSync(userRoot);
   const dirExisted = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (!dirExisted) {
-    try { chmodSync(dir, 0o700); } catch { /* best-effort (Windows / not owner) */ }
+    try { chmodSync(dir, 0o700); } catch { /* Windows ACL path, or not ours */ }
   }
+
+  // The root's boundary is the primary fix. On Windows always make sure it has
+  // run (a healthy record is a cheap file read, no subprocess). On POSIX only
+  // when this call created the root: pre-existing modes are reported by
+  // `ans doctor --fix-permissions`, not rewritten here.
+  let rootUnprotected = false;
+  if (insideRoot && (process.platform === "win32" || !rootExisted)) {
+    const protection = ensureUserRootProtected(env);
+    // Missing root or a failed pass both mean the root DACL does not cover this
+    // DB; fall through and give the file its own ACL instead of trusting the root.
+    rootUnprotected = protection.missingRoot === true || !protection.ok;
+  }
+
+  if (process.platform === "win32") {
+    if (insideRoot && !rootUnprotected) {
+      // The root's inheritable DACL covers this DB and every sidecar SQLite
+      // creates later.
+      return;
+    }
+    // Custom path, or an inside-root DB whose root pass could not protect it
+    // (no root yet, or the pass failed): a root DACL cannot cover it, so fall
+    // through to a file ACL below. Set the ACL once per process (or when this
+    // call creates the file). Never touch the operator's directory.
+    const created = !existsSync(dbPath);
+    const unprotectedRoot = insideRoot && rootUnprotected;
+    // Sidecars that exist now are covered; ones SQLite creates later follow the
+    // directory. If the root is the untightened one, those later files inherit it.
+    const protectDbFiles = (): void => {
+      const applied = applyOwnerOnly(dbPath, "file");
+      if (!applied.ok) warnDbOnce(dbPath, applied.reason);
+      for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+        const sidecar = dbPath + suffix;
+        if (!existsSync(sidecar)) continue;
+        const appliedSidecar = applyOwnerOnly(sidecar, "file");
+        if (!appliedSidecar.ok) warnDbOnce(sidecar, appliedSidecar.reason);
+      }
+    };
+    try {
+      if (created) {
+        closeSync(openSync(dbPath, "a", 0o600));
+        verifiedCustomDbPaths.add(dbPath);
+        protectDbFiles();
+      } else if (!verifiedCustomDbPaths.has(dbPath)) {
+        // A pre-existing DB (custom path, or inside a root we could not tighten):
+        // rewrite only these files' DACLs, never the operator's directory, once per
+        // process. The sidecar warning is only for the case where the root itself
+        // is the hole, because later sidecars inherit that untightened root.
+        verifiedCustomDbPaths.add(dbPath);
+        protectDbFiles();
+        if (unprotectedRoot) {
+          warnOwnerOnlyOnce("db-sidecars:" + dbPath,
+            "[anysearch] 数据库 " + dbPath + " 所在的根没能收紧；这次只补了现有文件，" +
+            "之后新建的 -wal/-shm/-journal 会继承一个没收紧的目录。");
+        }
+      }
+    } catch (error) {
+      warnDbOnce(dbPath, errorText(error));
+    }
+    return;
+  }
+
+  // POSIX: the mode bits are the boundary. Keep the existing 0600 contract, and
+  // cover `-journal` as well as `-wal` / `-shm`.
   try {
     if (!existsSync(dbPath)) closeSync(openSync(dbPath, "a", 0o600));
     chmodSync(dbPath, 0o600);
   } catch { /* best-effort */ }
-  for (const sidecar of [dbPath + "-wal", dbPath + "-shm"]) {
+  for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+    const sidecar = dbPath + suffix;
     try { if (existsSync(sidecar)) chmodSync(sidecar, 0o600); } catch { /* best-effort */ }
   }
 }

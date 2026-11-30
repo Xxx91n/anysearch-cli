@@ -82,7 +82,7 @@ ans auth repair                # a broken file: keep the keys it can still give 
 - An explicit env value still wins: `ANS_LLM_API_KEY`, or the provider's own `*_API_KEY`.
 - Each entry is bound to one provider; a model key is also bound to the endpoint it was entered for. Change the endpoint or the provider and the key is not sent — enter it again.
 - A broken file (not JSON, wrong shape, one unreadable record) is never rewritten by `set` or `remove`: both refuse and name the file, and `ans auth` marks every provider it cannot see as `[BROKEN]` instead of `not set`, exiting 1. `ans auth repair` is the way out: it keeps the records it can read and drops only the ones it cannot.
-- Access protection is established and then checked on the platform's own terms: mode 600 on POSIX, a parsed Windows DACL on Windows (a POSIX mode is never accepted as a stand-in). If protection cannot be established, the write fails instead of landing a readable copy.
+- Access protection is established and then checked on the platform's own terms: mode 600 on POSIX, a parsed Windows DACL on Windows (a POSIX mode is never accepted as a stand-in). If protection cannot be established, the write fails instead of landing a readable copy. The user root itself (`~/.ans`) gets one inheritable owner-only boundary on Windows, so the databases and their SQLite sidecars inherit it; the database and the installation token are best-effort — a failure warns once and `ans doctor` reports it, but never blocks the command.
 
 ## Domains & Abstain
 

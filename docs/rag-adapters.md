@@ -77,8 +77,12 @@ note = "内部 wiki：https://wiki.intra/ ；代理端口 8080"
   同一个 store 里所有还有效（没归档、没隔离、没失效）的调研资料都能被查出来。这和
   `recall_memory` 一样，`fts` 只是在它外面包了一层。
 - 真正隔开数据的单位是 store 自己：默认 `~/.ans/anysearch.db`，MCP HTTP
-  只绑 `127.0.0.1`。CLI 的持久库路径会尽量把权限收紧到 0700/0600（能做就做；Windows 不认
-  POSIX 权限位）；MCP 冷启动和 plugin server 的 `GET /policy` 审计库路径也调用同一个 `ensureOwnerOnlyDb`（#156）：本次新建的目录收紧到 0700，主库和附属文件收紧到 0600，全都是能做就做；`POST /index` 用的 project index 库不走这个 helper。会话和域只是检索时的
+  只绑 `127.0.0.1`。POSIX 上 CLI 的持久库路径尽量收紧到 0700/0600（能做就做）；
+  Windows 上给用户根做一次可继承的 owner-only ACL（本人 + SYSTEM + Administrators），
+  主库和 `-wal`/`-shm`/`-journal` 跟着继承（#703 / #711）。MCP 冷启动、plugin server 的
+  `GET /policy` 审计库和 `POST /index` 的 project index 都调用同一个
+  `ensureOwnerOnlyDb`（#156）。自定义 `ANS_DB_PATH` 指到用户根外面时只在主库新建时补一次
+  文件 ACL，之后 SQLite 建的附属文件跟那个目录走，不保证。会话和域只是检索时的
   **小范围**（L1/L2 存档点、域配置、工具白名单），不是「哪个使用方」的分界线；不同使用方应该用不同 store
   （`ANS_DB_PATH`）。
 - 作为对照：`SessionStore.searchFts5(sessionId, …)` 是只查某段会话的 `messages`；

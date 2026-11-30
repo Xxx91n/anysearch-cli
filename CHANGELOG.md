@@ -19,6 +19,48 @@
 - 手动注册臂：`credential-refresh` 有一例带刷新钩子的引擎，注册后换整代，下一次搜索仍带上这支臂。
 - 自定义宿主：`failure-semantics` 用一份不写代次字段的 envelope，验 `search_web` / `research_web` 都退回引擎记录。
 - 旧断言同步：`credential-wiring` / `failure-semantics` / `e2e` 的 `restart` 改 `next search`；组合测试改用 `withHost()` 传 host。
+## Unreleased — #711: Windows 上用户根、数据库与安装令牌真的只有本人能读
+
+一句话说清：**Windows 上 `chmod 0600` 只是写了个没人看的位；现在用户根（`~/.ans` 和还在的旧根）做一次可继承的 owner-only ACL（本人 + SYSTEM + Administrators），数据库和 SQLite 的 `-wal`/`-shm`/`-journal` 跟着继承，凭据继续 fail-closed，数据库和令牌 best-effort + 每进程只告警一次；`ans doctor` 的数据层读这次 pass 的结果，`--fix-permissions` 可重跑。**
+
+### Changed
+
+- **一份共用原语**（`packages/store/src/file-protection.ts`）：`applyOwnerOnly(path, "file" | "directory")`、`verifyOwnerOnly(path, subject, { allowInherited })`、`currentUserSid()`；`SystemRoot` 只认盘符绝对路径（UNC / `..` 退回 `C:\Windows`），SDDL 的 ACE flags 按两字母 token 解析（`OICI` 不是继承，`ID` 才是），文件 `(F)`、目录 `(OI)(CI)(F)`。凭据的 fail-closed 外壳留在 `credentials.ts`。
+- **用户根 pass**（`packages/store/src/user-root-permissions.ts`）：每个还在的用户根做一次 `/inheritance:r` + `/grant:r` 本人/SYSTEM/Administrators；结果写 `<root>/.permissions.json`，热启动只读这个文件，不再起 `whoami`/`icacls`。
+- **数据库**（`db-perms.ts`）：根内靠继承，不逐条命令跑 ACL；根外（自定义 `ANS_DB_PATH`）对主库和现有 sidecar 补文件 ACL，已存在的库也重写一次。POSIX 的 0600/0700 不变，`-journal` 也补上了。
+- **安装令牌**（`local-service.ts`）：建空临时文件 → 设 ACL → 核对 → 写 token → 发布 → 再核对；读到旧 token 只核对不拒绝，问题只告警一次并提示 `ANS_SERVER_TOKEN` / 轮换。
+- **`ans doctor`**：数据层新增「数据访问保护」，读 `.permissions.json`；非 owner-only / 未跑过算“未检查”，`--strict` 失败，`--fix-permissions` 强制重跑（POSIX 上顺手把根设回 0700）。
+- **文档**：`docs/limitations.md`、`docs/rag-adapters.md`、各集成文档的「0600 token」说法、README 的访问保护段，以及 `docs/research/windows-acl-owner-only.md` 的成熟项目对照。
+
+### Tests
+
+- 新增 `packages/store/test/file-protection.test.ts`：System32 路径拒绝 UNC/`..`，SDDL 的 OICI/ID/OI+CI/文件继承位/宽受托人/非 allow/不给自己授权。
+- 新增 `packages/store/test/db-perms.test.ts`：POSIX 目录/文件/`-journal`，Windows 根 DACL 与子文件继承、预置 Everyone 被清掉、>260 字符长路径、健康记录不跑子进程。
+- `apps/plugin/test/server-discovery.test.ts` 加 Windows 令牌 DACL；`scripts/installed-acceptance.mjs` 把凭据 ACL 检查扩到根、数据库与令牌。
+
+## Unreleased — #663: 坏例闭环证明自己转得动
+
+一句话说清：**坏例账本以前只有一条记录，出生就是 promoted，回灌脚本要 open 的行，所以这个环一次都没转过。现在它能转了：`eval-badcases.json` 删掉四个没人读的字段，kernel 的离线夹具不再拿 `?? 10` 兜底、真的去读记录里的 `observed.results`，并钉住「观测到的结论必须和期望不一样」；回灌脚本的 `--new` 先看 `provenance.ref`，同一个坏例再跑一次只把坏例标成 promoted，不重复建行。**
+
+### Changed
+
+- **坏例文件删四个死字段**（`eval-badcases.json`）：`observed.providersQueried`、`observed.allowlistHits`、`evidence.surface`、`notes` 都没人读，留着只会让人以为它们承重。`observed.verdict` 留着——它现在有断言在用（见下）。`evidence.command` 现在是纯命令：`docs-bc0001` 那条只在 docs 域下成立——不设 `ANS_DOMAIN` 时域会回退到 `~/.ans/config.env` 里存过的值（没有才落 `default`），照原命令重跑不一定是那条坏例；这层环境说明写在这里，不塞进命令字段。
+- **夹具真的读记录**（`packages/kernel/test/eval-looks-stub.test.ts`）：`docs-g0007` 的观测结果数从 `bc?.observed?.results ?? 10` 改成只认记录里的数，读不到就红并点名是哪个坏例缺了什么；删掉 `eval-badcases.json` 或删掉那条坏例，测试当场红。
+- **坏例得是真坏例**：每条挂了 `promotedTo` 的坏例，`observed.verdict` 必须是 `answer|abstain`，而且不能等于对应语料行的 `expected.verdict`。两边一样就不是坏例，是墙上的装饰画。这条现在写入口自己就卡（见下一条），不只靠事后测试。
+- **写入口也卡这条结论**（`scripts/badcase-backfill.mjs`）：`observed.verdict` 必须在 `answer|abstain` 里，而且不能等于要挂上的那行的 `expected.verdict`——`--new` 比的是它要新建的那行，`--into` 和 ref 命中的重跑比的是被点名的行。两边一样就退 2，不让一条什么都没测出区别的记录进语料。
+- **`--new` 靠 `provenance.ref` 认自己写过什么**（`scripts/badcase-backfill.mjs`）：新建的行把出处写成 `eval-badcases.json#<坏例 id>`，同一个 `--id` 再跑 `--new` 时先找这条 ref——找到就只把坏例标成 promoted（上次跑到一半崩了也走这条路），找不到才建新行。`--into` 和这条走同一段检查，所以「重跑」不会附到第一次会被拒的行上。
+- **id 和状态的口径写进代码**：脚本先按 `^docs-bc\d{4}$` 卡 `--id`，报错直接说规则；`packages/store/test/eval-docs-golden.test.ts` 钉住状态只有 `open | promoted`，并改成按 `provenance.ref === "eval-badcases.json#<id>"` 判「open 的坏例不许已经有回灌行」——原来那版靠 notes 里的字，换个措辞就失效。
+- **出处可以指向文件里的一行**（`packages/store/src/eval/docs-golden.ts` 的 `DocsGoldenProvenance.ref`）：`ref` 允许写成 `<已提交文件>#<行>`，落盘检查只看 `#` 前面那个文件在不在。校验器和 `scripts/golden-shape.mjs` 同时加一条——只许一个 `#`，前后都不能空，也不能带前后空白。少了这道，`#docs-bc0001` 会解析成仓库根目录、照样通过落盘检查；尾巴多一格空白的 `...#docs-bc0001 ` 能过校验但整串比较永远匹配不上，护栏同样会哑；`eval-badcases.json#docs-bc0001#` 这种多一个 `#` 的能过校验，但回灌拿整串 ref 做相等比较永远匹配不上，open 坏例那道护栏就被绕过去了。这个字符串现在只有 `scripts/golden-shape.mjs` 的 `backfillRef(id)` 一处拼，脚本和两份测试都从它取。`#` 那两条只管文件型的 ref——URL 里的 `#` 是它自己的片段，从来不跟这条 ref 比。空白是另一条：任何位置出现空白都拒，不只首尾——`file #row`、`file# row` 中间夹一格空格照样让整串比较认不出自己写过的行，只卡首尾等于漏一半。写法是第三条：非 URL 的 ref 必须是仓库相对、拼一次就那个样子——`./`、`..`、`//`、打头的 `/` 全部拒，因为 `eval-badcases.json#./docs-bc0001` 这种拼法落盘检查认得出文件、整串比较却永远认不出，护栏还是哑。字符是第四条，直接写白名单：非 URL 的 ref 整串只许 `[A-Za-z0-9._/#-]`——`\s` 不认从聊天里抄来的零宽空格（U+200B），控制字符同理会溜过去，靠「列出坏形状」永远补不完；反斜杠也不在集合里，`..\outside.md` 这种 win 风格分隔符一样被拒。重跑找行改成先 `filter`：`--new` 和 `--into` 都先查一遍，语料里有两条挂着同一个 ref 就退 2 并点名是哪几行，不再静默挑第一条。
+
+### Tests
+
+- `scripts/test/badcase-backfill.test.mjs` 的用例：同一个坏例跑两次 `--new` 只剩一行、第二次按 `is not open (status=promoted)` 拒；上次崩在中间（golden 有行、坏例还 open）时重跑走 attach、不重建行；`--id` 不是 `docs-bcNNNN` 时点名规则；坏例缺 `observed.verdict`、观测结论和它自己的期望一样、`--into` 时观测结论和目标行一样，三条都退 2；整份语料落在白名单外时 `--into` 和 `--new` 都拒；同一个 ref 挂两行时两种模式都拒。
+- `packages/kernel/test/eval-looks-stub.test.ts` 的坏例断言跑在每次 `pnpm -C packages/kernel test` 里，CI 的 `check-build` 覆盖它。
+
+### Deferred
+
+- 脚本没加 `--root`：它从 `ANS_BACKFILL_ROOT` 拿根目录（#655 拆文件时加的），900 行的夹具测试全靠它跑临时目录，「能测」这件事已经成立；再加一个同义开关只会多一个「谁优先」的问题。
+- 跑完的坏例再跑一次 `--new` 会按 `is not open (status=promoted)` 退出 2，不会写任何文件。真正幂等的是「状态」——行只有一条、坏例只被标一次；命令本身不做「无事可做，退 0」，因为那会把「已经关掉的环」和「刚跑完」说成同一件事。
 
 ## Unreleased — #717: 状态码与 retry-after 扫描改静态正则，findTag 只留注释
 
