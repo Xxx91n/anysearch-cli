@@ -1,15 +1,11 @@
-import type { CompositionResult, HostEnv } from "@anysearch-cli/kernel";
+import { captureHostEnv, type HostEnv } from "@anysearch-cli/kernel";
 
 /**
- * Production always uses `eng.host`, which CompositionResult requires. A
- * hand-built test double may omit it; that fallback hands back the live
- * process environment, not a snapshot.
+ * Production always uses `eng.host`; hand-built test doubles may omit it.
+ * The fallback is a frozen capture of the current process, not a live view:
+ * a test that rotates the process environment between calls still sees each
+ * call's value, and both branches return the same HostEnv shape.
  */
-export function hostSnapshot(eng: CompositionResult): { env: NodeJS.ProcessEnv; cwd: string; home?: string } {
-  const host = eng.host as HostEnv | undefined;
-  return {
-    env: host?.env ?? process.env,
-    cwd: host?.cwd ?? process.cwd(),
-    ...(host ? { home: host.home } : {}),
-  };
+export function hostSnapshot(eng: { host?: HostEnv }): HostEnv {
+  return eng.host ?? captureHostEnv();
 }

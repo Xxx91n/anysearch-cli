@@ -7,6 +7,12 @@
 // 只做类型导入，运行时擦除。标签类型在 kernel/composition；本模块还管
 // `Providers failed` 行的来源标注和 doctor 共用的「免费额度」/凭据措辞。
 import type { CredentialSourceLabel, CredentialSources } from "@anysearch-cli/kernel";
+import type { EnvelopeCredentialSources } from "@anysearch-cli/retriever";
+// The envelope and the kernel describe the same generation with different
+// closed/open fault shapes; display code only reads status, labels and whether
+// a file fault exists, so either record is fine.
+export type CredentialSourcesForDisplay = CredentialSources | EnvelopeCredentialSources;
+
 // 同样只做类型导入；provider 联合由 store 拥有，这里不复制一份。新增
 // provider 时下面的 Record 会编译失败，直到补上它没配 key 时的说法。
 import type { SearchProviderId } from "@anysearch-cli/store";
@@ -46,7 +52,7 @@ export function formatProviderHintLines(hints: Record<string, string>): string[]
 // table lives in the kernel and this module stays free of runtime imports.
 export function formatFailedArmLines(input: {
   providersFailed: readonly string[];
-  credentialSources?: CredentialSources;
+  credentialSources?: CredentialSourcesForDisplay;
   hints: Record<string, string>;
 }): string[] {
   if (input.providersFailed.length === 0) return [];
@@ -127,7 +133,10 @@ export function describeUnconfiguredSource(provider: SearchProviderId, brokenFil
  * Providers failed 那一行：括号里写各臂的 key 来源；解析没跑成、或记录里
  * 没这个臂，就什么都不写（不编来源）。
  */
-function sourceNote(id: string, sources: Extract<CredentialSources, { status: "resolved" }>): string | undefined {
+function sourceNote(
+  id: string,
+  sources: Extract<CredentialSources, { status: "resolved" }> | Extract<EnvelopeCredentialSources, { status: "resolved" }>,
+): string | undefined {
   // 文件坏了的时候，哪条臂都不可能有存着的 key，不能说成「没配」（#533）。
   const noKeyPhrase = sources.credentialFileFault ? BROKEN_FILE_LABEL : NO_KEY_LABEL;
   // tavily / exa 的端点是固定的，没配 key 就走默认服务上的免费额度，失败行可以说全。
@@ -166,7 +175,7 @@ export function formatResultsLine(count: number, partial: boolean): string {
 
 export function formatProvidersFailedLine(
   providersFailed: readonly string[],
-  sources?: CredentialSources,
+  sources?: CredentialSourcesForDisplay,
 ): string {
   return "Providers failed: " + providersFailed
     .map((id) => {

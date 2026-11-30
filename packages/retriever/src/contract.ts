@@ -461,10 +461,11 @@ export interface FusedEnvelope {
       webProviderLedger?: WebProviderLedger;
     };
     // The credential generation this fanout used. `credentialSources` is the
-    // resolution record or `null` when no credential seam was configured;
-    // `providerBuildErrors` maps a provider id to the safe reason its arm never
-    // built. Both are written once per fanout, so a later swap cannot relabel
-    // this result.
+    // resolution record; an absent field means this retriever did not report a
+    // generation (consumers fall back to the engine's own record), while an
+    // explicit `null` means the engine has no credential seam. `providerBuildErrors`
+    // maps a provider id to the safe reason its arm never built. Both are written
+    // once per fanout, so a later swap cannot relabel this result.
     credentialSources?: EnvelopeCredentialSources | null;
     providerBuildErrors?: Record<string, string>;
     // five-value search outcome, written by the kernel on every search it

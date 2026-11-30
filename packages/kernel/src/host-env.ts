@@ -3,7 +3,7 @@
 // captured snapshot is frozen so a later mutation cannot leak into a search
 // that has already resolved its credentials.
 
-import { resolveConfigHome } from "@anysearch-cli/store";
+import { homedir, userInfo } from "node:os";
 
 export interface HostEnv {
   /** The environment this assembly sees. Frozen; later process.env writes do not reach it. */
@@ -40,14 +40,24 @@ export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?:
 /**
  * The one boundary constructor. Reads the global environment once and freezes
  * it; CLI command entries and the MCP startup path are the only callers.
- * `resolveConfigHome` falls back to `os.homedir()` when neither HOME nor
- * USERPROFILE is set, so the snapshot pins that home and writes it into both
+ * When neither HOME nor USERPROFILE names a real directory (unset, empty, or
+ * whitespace-only), the OS account home is the fallback. `os.homedir()` is not
+ * enough there: on Windows it reads USERPROFILE and errors on whitespace, so
+ * ask the account database instead. The snapshot pins that home into both
  * names; `host.home` is never invented by `makeHostEnv` itself.
  */
 export function captureHostEnv(): HostEnv {
   return makeHostEnv({
     env: process.env,
     cwd: process.cwd(),
-    home: resolveConfigHome(undefined, process.env),
+    home: envHome(process.env) ?? accountHome(),
   });
+}
+
+function accountHome(): string {
+  try {
+    return userInfo().homedir;
+  } catch {
+    return homedir();
+  }
 }

@@ -246,7 +246,7 @@ function classifyCredentialFault(error: unknown): string {
 
 export interface CompositionResult {
   retriever: RetrieverPort;
-  /** #710: the frozen environment this assembly was built in. */
+  /** The frozen environment this assembly was built in. */
   host: HostEnv;
   config?: DomainConfigPort;
   store: SessionStorePort;
@@ -548,7 +548,7 @@ function buildGeneration(
 
 export interface CreateEngineOptions {
   /**
-   * #710: the environment this assembly sees, captured once at the host
+   * The environment this assembly sees, captured once at the host
    * boundary. Its `env` is the frozen snapshot credential resolution uses on
    * every search; a later process.env change cannot reach a running engine.
    */
@@ -601,7 +601,7 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   let providerIds: string[] = Object.keys(PROVIDER_CONSTRUCTORS);
   let fetchProviderIds: string[] = Object.keys(FETCH_PROVIDER_CONSTRUCTORS);
 
-  // #301/#715: resolve every search key once for this build. A warning about the
+  // Resolve every search key once for this build. A warning about the
   // credential file goes straight to stderr (MCP keeps stdout protocol-pure)
   // and never carries a key value. The resolution is fail-open like every other
   // arm of this build: a throwing resolver (an unreadable file, a permission
@@ -757,6 +757,29 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
         fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
         currentGeneration = next;
         return next;
+      })
+      .catch(() => {
+        // An unexpected fault in the refresh chain must not fail the user's
+        // search. Never install the previous generation here: it can still hold
+        // a retired key. Rebuild from environment-only keys instead.
+        try {
+          const fallback = resolveCredentials(
+            (fallbackEnv) => resolveSearchCredentials(fallbackEnv ?? env, { credentialsFile: { bindings: [] } }),
+            env,
+            1,
+          );
+          const next = buildGeneration(providerIds, fetchProviderIds, fallback);
+          engine?.replaceProviders(next);
+          fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
+          currentGeneration = next;
+          writeStderrDiagnostic("[anysearch] credential refresh failed unexpectedly; using environment keys only\n");
+          return next;
+        } catch {
+          // Even the environment-only rebuild failed. Keeping the last
+          // generation is the only way to answer; the next search retries.
+          writeStderrDiagnostic("[anysearch] credential refresh failed; the previous generation is still in use\n");
+          return currentGeneration;
+        }
       })
       .finally(() => { refreshing = undefined; });
     return refreshing;

@@ -3,6 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { userInfo } from "node:os";
 import { captureHostEnv, makeHostEnv } from "../src/host-env";
 
 test("makeHostEnv aligns the home keys and freezes the snapshot", () => {
@@ -30,6 +31,22 @@ test("makeHostEnv treats an empty home key as absent", () => {
   const host = makeHostEnv({ env: { HOME: "/home", USERPROFILE: "" }, cwd: "/project" });
   assert.equal(host.home, "/home");
   assert.equal(host.env.USERPROFILE, "/home");
+});
+
+test("captureHostEnv treats whitespace-only home names as absent", () => {
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const expected = userInfo().homedir;
+  process.env.HOME = "   ";
+  process.env.USERPROFILE = " ";
+  try {
+    const host = captureHostEnv();
+    assert.equal(host.home, expected, "falls back to the OS account home instead of throwing");
+    assert.equal(host.env.HOME, host.home);
+    assert.equal(host.env.USERPROFILE, host.home);
+  } finally {
+    if (previous.HOME === undefined) delete process.env.HOME; else process.env.HOME = previous.HOME;
+    if (previous.USERPROFILE === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = previous.USERPROFILE;
+  }
 });
 
 test("captureHostEnv stops seeing process.env writes", () => {

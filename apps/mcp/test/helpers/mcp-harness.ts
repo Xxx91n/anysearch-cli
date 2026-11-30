@@ -33,34 +33,42 @@ export function canonical(value: unknown): string {
   return JSON.stringify(sortKeys(value));
 }
 
+/** JSON-RPC response; `result` stays open because each test reads its own shape. */
+export interface JsonRpcResponse {
+  id?: number;
+  result?: any;
+  error?: { code?: number; message?: string };
+  [key: string]: unknown;
+}
+
 export interface RpcHarness {
-  rpc: (method: string, params?: unknown) => Promise<unknown>;
+  rpc: (method: string, params?: unknown) => Promise<JsonRpcResponse>;
   notify: (method: string, params?: unknown) => void;
 }
 
 export interface HttpHarness {
-  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: unknown }>;
+  post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse }>;
   close: () => Promise<void>;
 }
 
 function makePending() {
-  const pending = new Map<number, (m: any) => void>();
+  const pending = new Map<number, (m: JsonRpcResponse) => void>();
   let nextId = 1;
-  const dispatch = (m: any) => {
+  const dispatch = (m: JsonRpcResponse) => {
     if (m && m.id !== undefined && pending.has(m.id)) {
       const resolve = pending.get(m.id)!;
       pending.delete(m.id);
       resolve(m);
     }
   };
-  const rpc = (method: string, params: unknown, send: (msg: any) => void, label: string) =>
-    new Promise<any>((resolve, reject) => {
+  const rpc = (method: string, params: unknown, send: (msg: unknown) => void, label: string) =>
+    new Promise<JsonRpcResponse>((resolve, reject) => {
       const id = nextId++;
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(label + " timeout: " + method));
       }, 5000);
-      pending.set(id, (m) => {
+      pending.set(id, (m: JsonRpcResponse) => {
         clearTimeout(timer);
         resolve(m);
       });

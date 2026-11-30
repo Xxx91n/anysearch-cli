@@ -178,8 +178,8 @@ export function defaultDomainsDirs(env: NodeJS.ProcessEnv, cwd: string): string[
 // well as apps/*/src and apps/*/dist.
 export function hostDomainsDirs(
   self: string,
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): string[] {
   const dirs = defaultDomainsDirs(env, cwd);
   const repoRoot = findRepoCheckoutRoot(self);

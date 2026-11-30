@@ -131,7 +131,7 @@ test("project identity: the hook copy matches the store resolver", () => {
   try {
     for (const dir of [gitProject, nested, configured, plain]) {
       const hook = resolveHookProject(dir);
-      const store = resolveProjectContext(dir);
+      const store = resolveProjectContext(dir, process.env);
       assert.equal(hook.root, store.root, "same root for " + dir);
       assert.equal(hook.source, store.source, "same source for " + dir);
       assert.equal(hook.reason, "reason" in store ? store.reason : undefined, "same reason for " + dir);
@@ -152,7 +152,7 @@ test("project identity: the hook copy matches the store resolver", () => {
     process.env.HOME = home;
     try {
       assert.equal(resolveHookProject(underHome).root, null, "the hook does not take the home directory as a project");
-      assert.equal(resolveProjectContext(underHome).root, null, "the store does not either");
+      assert.equal(resolveProjectContext(underHome, process.env).root, null, "the store does not either");
     } finally {
       process.env.USERPROFILE = saved.USERPROFILE;
       process.env.HOME = saved.HOME;

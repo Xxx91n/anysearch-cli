@@ -89,7 +89,7 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
       'toolWhitelist = ["search", "fetch"]',
     ].join("\n") + "\n");
 
-    const sourceDirs = hostDomainsDirs(sourceSelf, {});
+    const sourceDirs = hostDomainsDirs(sourceSelf, {}, process.cwd());
     assert(sourceDirs.includes(join(sourceSelf, "..", "domains")), "the package domains dir stays in the chain");
     assert(sourceDirs.includes(join(box, "domains")), "the monorepo layout adds the repo-root domains fallback");
     assert(
@@ -98,12 +98,12 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
     );
     assert(loadDomainByNameIn("docs", sourceDirs).name === "docs", "the fallback loads a repo-root TOML");
 
-    const envDirs = hostDomainsDirs(sourceSelf, { ANS_DOMAINS_DIR: join(box, "domains") });
+    const envDirs = hostDomainsDirs(sourceSelf, { ANS_DOMAINS_DIR: join(box, "domains") }, process.cwd());
     assert(envDirs[0] === join(box, "domains"), "an explicit ANS_DOMAINS_DIR stays at the chain head");
 
     mkdirSync(join(box, ".ans", "domains"), { recursive: true });
     writeFileSync(join(box, ".ans", "domains", "own.toml"), 'name = "own"\ndescription = "operator domain"\n');
-    const ownDirs = hostDomainsDirs(sourceSelf, {});
+    const ownDirs = hostDomainsDirs(sourceSelf, {}, process.cwd());
     assert(ownDirs.includes(join(box, ".ans", "domains")), "the operator's .ans/domains stays in the chain");
     assert(ownDirs.includes(join(box, "domains")), "the repo root still joins after it");
 
@@ -115,14 +115,14 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
 
     const bundleSelf = join(box, "apps", "cli", "mcp", "dist");
     mkdirSync(bundleSelf, { recursive: true });
-    const bundleDirs = hostDomainsDirs(bundleSelf, {});
+    const bundleDirs = hostDomainsDirs(bundleSelf, {}, process.cwd());
     assert(bundleDirs.includes(join(box, "domains")), "the bundled ans-mcp entry finds the repo root too");
     assert(loadDomainByNameIn("docs", bundleDirs).name === "docs", "the bundled entry loads a repo-root TOML");
 
     const packagedSelf = join(box, "node_modules", "@anysearch-cli", "mcp", "dist");
     mkdirSync(join(box, "node_modules", "domains"), { recursive: true });
     writeFileSync(join(box, "node_modules", "domains", "default.toml"), 'name = "default"\ndescription = "decoy"\n');
-    const packagedDirs = hostDomainsDirs(packagedSelf, {});
+    const packagedDirs = hostDomainsDirs(packagedSelf, {}, process.cwd());
     assert(!packagedDirs.includes(join(box, "node_modules", "domains")), "an installed package does not read node_modules/domains");
   } finally {
     process.chdir(before);

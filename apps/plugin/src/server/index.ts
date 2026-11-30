@@ -119,14 +119,14 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // The persisted selection counts: `ans domain research` must reach this
   // long-lived process too, or the URL gate keeps enforcing the domain the user
   // left while the cache check compares "default" to "default" and passes.
-  const domainName = resolveActiveDomain(process.env).name;
   const sourceOpts = { env: process.env, cwd: projectRoot };
-  const dirs = defaultDomainsDirs(sourceOpts.env, projectRoot);
-  const tomlPath = domainTomlPath(projectRoot, domainName, dirs, process.env);
+  const domainName = resolveActiveDomain(sourceOpts.env).name;
+  const dirs = defaultDomainsDirs(sourceOpts.env, sourceOpts.cwd);
+  const tomlPath = domainTomlPath(sourceOpts.cwd, domainName, dirs, sourceOpts.env);
   const cachePath = ansProjectPolicyPath(projectRoot);
   if (existsSync(tomlPath)) {
     try {
-      return { policy: loadPolicyFromToml(tomlPath, process.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: true };
+      return { policy: loadPolicyFromToml(tomlPath, sourceOpts.env), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: true };
     } catch (e) {
       const cached = readPolicyCacheEnvelope(cachePath);
       if (cached) {

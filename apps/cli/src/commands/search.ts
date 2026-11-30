@@ -4,7 +4,7 @@
 import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, type CredentialSources, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine, domainSearchDirs } from "../db";
 import { currentCliTask } from "../cli-task-context";
@@ -14,6 +14,7 @@ import {
   formatAbstainLine,
   formatFailedArmLines,
   formatProviderAbsentLine,
+  type CredentialSourcesForDisplay,
   formatProvidersCancelledLine,
   formatResultsLine,
 } from "./search-abstain";
@@ -32,7 +33,7 @@ function printFailedArms(
     providerErrorClasses?: Record<string, ProviderErrorClass>;
     providerErrorRetryAfterSeconds?: Record<string, number>;
   },
-  credentialSources?: CredentialSources,
+  credentialSources?: CredentialSourcesForDisplay,
 ): void {
   const hints = providerErrorHints(
     failed,
@@ -203,7 +204,7 @@ export async function runSearch(args: string[]): Promise<number> {
         " 没有原样生效，这次按 " + armedDeadlineMs + " ms 跑\n",
     );
   }
-  const { retriever, observation, providerBuildErrors, store, config, credentialSources } = engine;
+  const { retriever, observation, store, config } = engine;
   // #304: this execution is its own task. The Active Domain's [budget] caps
   // this run, not a session (a bare search has none). A declared budget that
   // cannot be established stops before any provider request; an undeclared one
@@ -227,7 +228,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // the default domain's [budget] still has to be attached.
   const defaultDomain = config
     ? null
-    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs(engine.host.env, engine.host.cwd) });
+    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs(host.env, host.cwd) });
   if (defaultDomain?.state === "failed" && defaultDomain.fatal) {
     throw new DomainConstraintError(defaultDomain);
   }
@@ -252,7 +253,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // chain lines below ("Providers queried" / "Providers failed") — undefined
   // when every enabled arm built, so the healthy path adds zero noise. The
   // category wording is the kernel's safe message verbatim (CWE-532).
-  const providerAbsentLine = formatProviderAbsentLine(providerBuildErrors);
+  const startupProviderAbsentLine = formatProviderAbsentLine(engine.providerBuildErrors);
 
   try {
     const envelope = await observation.recordOperation(
@@ -278,6 +279,15 @@ export async function runSearch(args: string[]): Promise<number> {
     const cancelledProviders = arms.cancelled;
     // A cut arm means the pool is shorter than the fanout that was asked.
     const partial = isPartialPool(cancelledProviders);
+    // This run's generation, not the engine's startup fields: a credential
+    // refresh swaps those while this search is in flight.
+    const generation = {
+      credentialSources: envelope.metadata?.credentialSources === undefined
+        ? engine.credentialSources ?? null
+        : envelope.metadata.credentialSources,
+      providerBuildErrors: envelope.metadata?.providerBuildErrors ?? engine.providerBuildErrors,
+    };
+    const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
 
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
@@ -311,9 +321,9 @@ export async function runSearch(args: string[]): Promise<number> {
         // with the runtime providersFailed chain above — the audit surface for
         // "which arm never entered the fanout, and why" (#180). Additive; {}
         // when every enabled arm built.
-        providerBuildErrors,
-        // credentialSources 由引擎给出、原样透出；没接凭据时是 null。
-        credentialSources: credentialSources ?? null,
+        providerBuildErrors: generation.providerBuildErrors,
+        // 这一跑实际用的代次；没接凭据时是 null。
+        credentialSources: generation.credentialSources,
         answers: envelope.answers,
         sufficiency: envelope.metadata?.sufficiency ?? null,
         attribution: envelope.attribution ?? null,
@@ -348,7 +358,7 @@ export async function runSearch(args: string[]): Promise<number> {
       console.log("Providers queried: " + arms.queried.join(", "));
       // Reachable: the gate dropped arrivals while another arm failed, which is
       // still a refusal — and the failed arm's remedy belongs beside it.
-      printFailedArms(arms.failed, envelope.metadata, credentialSources);
+      printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
       // 这条分支不打 cancelled：拒答本身就要求没有臂被掐断（有一条被掐，
       // 再说「这个域里没有」就说得太满），所以这里的 cancelled 恒为空表。
       if (providerAbsentLine) console.log(providerAbsentLine);
@@ -391,7 +401,7 @@ export async function runSearch(args: string[]): Promise<number> {
     }
 
     console.log("Providers queried: " + arms.queried.join(", "));
-    printFailedArms(arms.failed, envelope.metadata, credentialSources);
+    printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
     // This command passes no caller signal, so a cut arm here can only be the
     // request deadline — the wording the formatter prints.
     const cancelledLine = formatProvidersCancelledLine(cancelledProviders);
@@ -415,7 +425,7 @@ export async function runSearch(args: string[]): Promise<number> {
     // above never render. The construction-absence note is the self-service
     // diagnostic for exactly this case — stderr, so the --json stdout contract
     // stays pure even on the error path.
-    if (providerAbsentLine) console.error(providerAbsentLine);
+    if (startupProviderAbsentLine) console.error(startupProviderAbsentLine);
     return 1;
   }
 }
