@@ -6,6 +6,7 @@
 
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
 import { chmodSync, existsSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { join, resolve, toNamespacedPath } from "node:path";
 
@@ -41,8 +42,6 @@ export const fileProtectionSeam: {
   readSddl?: (path: string) => string;
 } = {};
 
-/** Broad principals a private ACL must never name: Everyone, Authenticated Users, Users. */
-const BROAD_SIDS = ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"] as const;
 const SYSTEM_SID = "S-1-5-18";
 const ADMINISTRATORS_SID = "S-1-5-32-544";
 
@@ -141,9 +140,8 @@ export function applyOwnerOnly(
     const args = [
       pathArg,
       "/inheritance:r",
-      // /inheritance:r drops only inherited ACEs; /grant:r replaces only the
-      // named principal, so a broad explicit grant is removed by literal SID.
-      ...BROAD_SIDS.flatMap((broad) => ["/remove:g", "*" + broad]),
+      // After /reset + /inheritance:r the only ACEs left are the ones granted
+      // below; a stale broad explicit ACE was already dropped by /reset.
       "/grant:r", "*" + sid + ":" + perm,
       "/grant:r", "*" + SYSTEM_SID + ":" + perm,
       "/grant:r", "*" + ADMINISTRATORS_SID + ":" + perm,
@@ -183,9 +181,9 @@ function readWindowsSddl(path: string): string {
   if (fileProtectionSeam.readSddl) return fileProtectionSeam.readSddl(path);
   const target = toNamespacedPath(resolve(path));
   const tmp = join(
-    // /save writes next to the file it is given; a unique name in the temp dir
-    // keeps the read side effect away from the credential directory.
-    process.env.TEMP || process.env.TMP || ".",
+    // /save writes the DACL into the output file we name (its second argument);
+    // put it in the OS temp dir so nothing lands beside the credential.
+    tmpdir(),
     "ans-acl-" + process.pid + "-" + randomBytes(6).toString("hex") + ".acl",
   );
   try {

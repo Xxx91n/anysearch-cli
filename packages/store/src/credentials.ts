@@ -24,7 +24,6 @@
 // ACL. If protection cannot be established or verified, the write fails and no
 // unprotected copy of the secret is left on disk.
 
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
@@ -41,7 +40,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { ansCredentialsPathFor, resolveConfigHome } from "./ans-paths.js";
-import { applyOwnerOnly, fileProtectionSeam, verifyOwnerOnly } from "./file-protection.js";
+import { applyOwnerOnly, currentUserSid, fileProtectionSeam, verifyOwnerOnly } from "./file-protection.js";
 
 export { resolveConfigHome };
 
@@ -767,33 +766,6 @@ function sleepMs(ms: number): void {
  */
 export const credentialProtectionSeam = fileProtectionSeam;
 
-/** Run a System32 tool by absolute path - a PATH entry must never impersonate icacls. */
-function system32Tool(name: string): string {
-  const root = process.env.SystemRoot || process.env.windir || "C:\\Windows";
-  return join(root, "System32", name);
-}
-
-function runTool(file: string, args: string[]): string {
-  if (credentialProtectionSeam.run) return credentialProtectionSeam.run(file, args);
-  return execFileSync(file, args, { encoding: "utf8", windowsHide: true, maxBuffer: 1024 * 1024 });
-}
-
-let cachedSid: string | undefined;
-
-/** The current account's SID, read from whoami; cached for the process. */
-export function currentUserSid(): string {
-  if (cachedSid) return cachedSid;
-  const raw = runTool(system32Tool("whoami.exe"), ["/user", "/fo", "csv", "/nh"]).trim();
-  // "\"domain\\user\",\"S-1-5-21-...\"" - the CSV second field is the SID.
-  const fields = raw.split('","').map((s) => s.replace(/^"|"$/g, ""));
-  const sid = fields[1] ?? "";
-  if (!/^S-\d+(-\d+)+$/.test(sid)) {
-    throw new Error("cannot determine the current Windows account SID (whoami said: " + raw.slice(0, 80) + ")");
-  }
-  cachedSid = sid;
-  return sid;
-}
-
 /** Lock the file to the current account. Windows: replace the DACL; POSIX: 0600. */
 function applyProtection(path: string, platform: NodeJS.Platform): void {
   const result = applyOwnerOnly(path, "file", platform);
@@ -805,8 +777,10 @@ function applyProtection(path: string, platform: NodeJS.Platform): void {
  * notion of access control. Throws with a plain reason when it is not.
  */
 export function verifyFileProtection(path: string, platform: NodeJS.Platform = process.platform): void {
-  // A credential is a regular file: a directory at this path is not protected.
-  if (platform !== "win32" && !lstatSync(path).isFile()) throw new Error("it is not a regular file");
+  // A credential is a regular file: a directory at this path is not protected on
+  // any platform (on Windows a tightened directory would otherwise pass the DACL
+  // check, so this guard must not be limited to POSIX).
+  if (!lstatSync(path).isFile()) throw new Error("it is not a regular file");
   if (fileProtectionSeam.verify) {
     // Keep the seam a full substitution: check the shape first, then let a stub
     // stand in for the platform ACL read without a real whoami/icacls call.

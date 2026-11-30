@@ -11,18 +11,13 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { ansHomeDir, isPathInside, legacyHomeDirs } from "./ans-paths.js";
-import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
+import { applyOwnerOnly, errorText, warnOwnerOnlyOnce } from "./file-protection.js";
 import { SQLITE_SIDECAR_SUFFIXES } from "./migration-backup.js";
 import { ensureUserRootProtected } from "./user-root-permissions.js";
 
-// A custom-path DB has no record to read, so verify each path at most once per
-// process instead of spawning whoami/icacls on every open.
+// A custom-path DB has no record to read, so do the ACL work for each path at
+// most once per process instead of spawning whoami/icacls on every open.
 const verifiedCustomDbPaths = new Set<string>();
-
-/** Tests only: forget the per-process custom-DB verification memo between cases. */
-export function resetDbPermsForTest(): void {
-  verifiedCustomDbPaths.clear();
-}
 
 function warnDbOnce(path: string, reason: string): void {
   warnOwnerOnlyOnce("db:" + path,
@@ -96,21 +91,20 @@ export function ensureOwnerOnlyDb(dbPath: string, env: NodeJS.ProcessEnv = proce
         protectDbFiles();
       } else if (unprotectedRoot && !verifiedCustomDbPaths.has(dbPath)) {
         // The DB lives under a root we could not tighten. Set the file ACL once
-        // per process so a long-failing root does not cost icacls on every open;
-        // later sidecars still inherit the root, as with any custom path.
+        // per process so a long-failing root does not cost icacls on every open.
+        // Existing sidecars are covered too; sidecars created later will inherit
+        // the untightened root, which this round does not cover.
         verifiedCustomDbPaths.add(dbPath);
         protectDbFiles();
+        warnOwnerOnlyOnce("db-sidecars:" + dbPath,
+          "[anysearch] 数据库 " + dbPath + " 所在的根没能收紧；这次只补了现有文件，" +
+          "之后新建的 -wal/-shm/-journal 会继承一个没收紧的目录。");
       } else if (!unprotectedRoot && !verifiedCustomDbPaths.has(dbPath)) {
-        // A pre-existing custom DB is never rewritten (only a DB this call
-        // creates gets an ACL); verify it once per process so an unprotected one
-        // is not silent, and allow inherited-but-safe DACLs.
+        // A pre-existing custom DB is tightened here too: applyOwnerOnly rewrites
+        // only these files' DACLs, never the operator's directory. Done once per
+        // process; a failure only warns.
         verifiedCustomDbPaths.add(dbPath);
-        try {
-          const verified = verifyOwnerOnly(dbPath, currentUserSid(), { allowInherited: true }, "win32");
-          if (!verified.ok) warnDbOnce(dbPath, verified.reason);
-        } catch (error) {
-          warnDbOnce(dbPath, errorText(error));
-        }
+        protectDbFiles();
       }
     } catch (error) {
       warnDbOnce(dbPath, errorText(error));

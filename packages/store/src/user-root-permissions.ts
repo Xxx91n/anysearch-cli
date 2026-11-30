@@ -125,13 +125,9 @@ function applyWindowsRoots(roots: string[]): OwnerOnlyResult {
   for (const root of roots) {
     const applied = applyOwnerOnly(root, "directory", "win32");
     if (!applied.ok) return { ok: false, reason: root + ": " + applied.reason };
-    let subject: string;
-    try {
-      subject = currentUserSid();
-    } catch (error) {
-      return { ok: false, reason: root + ": " + errorText(error) };
-    }
-    const verified = verifyOwnerOnly(root, subject, {}, "win32");
+    // applyOwnerOnly already resolved and cached the SID; a second currentUserSid()
+    // here cannot throw, so verify with it directly.
+    const verified = verifyOwnerOnly(root, currentUserSid(), {}, "win32");
     if (!verified.ok) return { ok: false, reason: root + ": " + verified.reason };
   }
   return { ok: true };

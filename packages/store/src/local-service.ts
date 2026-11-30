@@ -20,15 +20,13 @@ import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, unlinkSync, 
 import { dirname, join } from "node:path";
 import {
   ansConfigEnvPath,
-  ansHomeDir,
   ansProjectIndexDbPath,
   ansServerRegistryPath,
   ansServerTokenPath,
-  isPathInside,
 } from "./ans-paths.js";
 import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, warnOwnerOnlyOnce } from "./file-protection.js";
 import { pidIsAlive } from "./process-liveness.js";
-import { ensureUserRootProtected, permissionsRecordUsable, readPermissionsRecord } from "./user-root-permissions.js";
+import { ensureUserRootProtected } from "./user-root-permissions.js";
 
 export const DEFAULT_SERVER_URL = "http://127.0.0.1:33333";
 
@@ -139,6 +137,20 @@ function tokenProtectionWarning(path: string, reason: string): void {
     "设 ANS_SERVER_TOKEN 可以绕过这个文件，或删掉它让下次运行重新生成。");
 }
 
+/**
+ * On Windows the SID whose ACE the token must keep; "" on POSIX (mode bits are
+ * the boundary). Null means the SID could not be read and the caller was warned.
+ */
+function tokenSubject(displayPath: string): string | null {
+  if (process.platform !== "win32") return "";
+  try {
+    return currentUserSid();
+  } catch (error) {
+    tokenProtectionWarning(displayPath, errorText(error));
+    return null;
+  }
+}
+
 /** Apply and verify owner-only on a token file; best-effort, never throws. */
 function protectTokenFile(path: string, displayPath: string = path): void {
   const applied = applyOwnerOnly(path, "file");
@@ -146,49 +158,29 @@ function protectTokenFile(path: string, displayPath: string = path): void {
     tokenProtectionWarning(displayPath, applied.reason);
     return;
   }
-  let subject = "";
-  if (process.platform === "win32") {
-    try {
-      subject = currentUserSid();
-    } catch (error) {
-      tokenProtectionWarning(displayPath, errorText(error));
-      return;
-    }
-  }
+  const subject = tokenSubject(displayPath);
+  if (subject === null) return;
   const verified = verifyOwnerOnly(path, subject);
   if (!verified.ok) tokenProtectionWarning(displayPath, verified.reason);
 }
 
-/**
- * A healthy, fresh record written by this account means the token inherits a
- * verified boundary, so a hook process does not spawn whoami/icacls per event.
- */
-function tokenInheritsVerifiedRoot(path: string, env: NodeJS.ProcessEnv): boolean {
-  const record = readPermissionsRecord(ansHomeDir(env));
-  if (!record || !record.ok || !permissionsRecordUsable(record)) return false;
-  return record.roots.some((root) => isPathInside(path, root));
-}
+// Token paths already checked in this process. Hooks are separate processes, but
+// one event loop resolves the token many times; without this an unhealthy record
+// would spawn icacls on every call.
+const verifiedTokenPaths = new Set<string>();
 
 /**
- * Verify an existing token without changing it. A token written before the ACL
- * pass must not be rejected - refusing would break every hook on a FAT or a
- * roaming home. It is reported once, with the rotation route.
+ * Verify an existing token without changing it, once per process. A token written
+ * before the ACL pass must not be rejected - refusing would break every hook on a
+ * FAT or a roaming home. An inherited DACL counts as safe (the root may be the
+ * boundary); an explicit broad ACE on the file itself is still reported.
  */
-function verifyExistingToken(path: string, env: NodeJS.ProcessEnv): void {
-  if (tokenInheritsVerifiedRoot(path, env)) return;
-  if (process.platform === "win32") {
-    let subject: string;
-    try {
-      subject = currentUserSid();
-    } catch (error) {
-      tokenProtectionWarning(path, errorText(error));
-      return;
-    }
-    const result = verifyOwnerOnly(path, subject);
-    if (!result.ok) tokenProtectionWarning(path, result.reason);
-    return;
-  }
-  const result = verifyOwnerOnly(path, "");
+function verifyExistingToken(path: string): void {
+  if (verifiedTokenPaths.has(path)) return;
+  verifiedTokenPaths.add(path);
+  const subject = tokenSubject(path);
+  if (subject === null) return;
+  const result = verifyOwnerOnly(path, subject, { allowInherited: true });
   if (!result.ok) tokenProtectionWarning(path, result.reason);
 }
 
@@ -202,7 +194,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
   if (existsSync(path)) {
     const existing = readFileSync(path, "utf8").trim();
     if (existing) {
-      verifyExistingToken(path, env);
+      verifyExistingToken(path);
       return { token: existing, generated: false, path };
     }
   }
@@ -228,7 +220,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
     writeFileSync(tmp, token + "\n", { encoding: "utf8" });
     try {
       linkSync(tmp, path);
-      verifyExistingToken(path, env);
+      verifyExistingToken(path);
       return { token, generated: true, path };
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
@@ -238,7 +230,7 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
           // crashed first write to another process.
           writeFileSync(path, token + "\n", { encoding: "utf8", mode: 0o600, flag: "wx" });
           protectTokenFile(path);
-          verifyExistingToken(path, env);
+          verifyExistingToken(path);
           return { token, generated: true, path };
         } catch (fallbackError) {
           if ((fallbackError as NodeJS.ErrnoException)?.code !== "EEXIST") throw fallbackError;
@@ -246,13 +238,13 @@ export function resolveServerToken(env: NodeJS.ProcessEnv = process.env): Resolv
       }
       const existing = readFileSync(path, "utf8").trim();
       if (existing) {
-        verifyExistingToken(path, env);
+        verifyExistingToken(path);
         return { token: existing, generated: false, path };
       }
       // An empty file is a crashed first write; protect it, then replace it.
       protectTokenFile(path);
       writeFileSync(path, token + "\n", { encoding: "utf8" });
-      verifyExistingToken(path, env);
+      verifyExistingToken(path);
       return { token, generated: true, path };
     }
   } finally {
