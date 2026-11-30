@@ -304,9 +304,10 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // count (providerErrorText writes `status=<n>`, and real statuses are three
 // digits). The separator must stay `\s*(?:[:=]\s*)?`: written as
 // `\s*[:=]?\s*`, both `\s*` claim the same run of spaces, and an input with
-// no separator backtracks quadratically. This constant is shared; matchAll
-// copies its lastIndex into the internal clone, so never exec/test it
-// elsewhere — the clone would start mid-string and status codes go missing.
+// no separator backtracks quadratically.
+// This is a module-level /g constant; matchAll copies its lastIndex into
+// the internal clone, so never exec/test it elsewhere — the clone would
+// start mid-string and status codes go missing.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
 // Classifies the String(err) seam form — Error names ride inside the string
@@ -383,7 +384,8 @@ function unitSeconds(unit: string): number {
 }
 
 // Same constraints as STATUS_CODE_RE: matchAll only, never exec/test; and
-// do not write the separator back into its quadratic shape.
+// do not write the separator as two `\s*` claiming the same spaces — that
+// backtracks quadratically.
 const RETRY_AFTER_RE =
   /retry[ -]?after\s*(?:[:=]\s*)?(\d+(?:\.\d+)?)\s*(ms|milliseconds?|seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?/gi;
 
