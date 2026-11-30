@@ -116,9 +116,9 @@ export async function askFetchTrust(request: FetchTrustRequest, signal?: AbortSi
 }
 
 // Headless deny path: queue the blocked URL for `ans hitl review` recovery.
-export function enqueueHitl(record: { url: string; host: string; toolName: string; reason: string; at?: string }): void {
+export function enqueueHitl(record: { url: string; host: string; toolName: string; reason: string; at?: string }, cwd: string): void {
   try {
-    const file = ansProjectHitlPath(process.cwd());
+    const file = ansProjectHitlPath(cwd);
     mkdirSync(dirname(file), { recursive: true });
     appendFileSync(
       file,
@@ -1449,7 +1449,7 @@ export class PiAgentRuntime {
             host,
             toolName: String(event.toolName ?? "unknown"),
             reason: "retrieved-derived URL blocked pending human review",
-          });
+          }, this.cwd);
           return {
             block: true,
             reason: "Blocked retrieved-derived URL " + url + " (queued for `ans hitl review`)",
