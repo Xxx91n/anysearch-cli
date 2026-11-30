@@ -466,8 +466,15 @@ export async function runCase(spec: CaseSpec, makeStore: StoreFactory = defaultF
           }
           case "correct": {
             let last = 0;
-            for (let i = 0; i < op.times; i++) last = (await store.recordCorrectionOnPreference(op.key, op.scope)).correctionCount;
-            mark({ op: opIndex, kind: op.op, stage: op.stage, ok: last === op.expectCount, detail: "count=" + last });
+            let rejection: "secret" | null = null;
+            for (let i = 0; i < op.times; i++) {
+              const r = await store.recordCorrectionOnPreference(op.key, op.scope);
+              if ("rejected" in r) { rejection = r.rejected; break; }
+              last = r.correctionCount;
+            }
+            const rejectedOk = rejection !== null && op.expectRejectedReason === rejection && op.expectCount === undefined;
+            const countOk = rejection === null && op.expectCount !== undefined && last === op.expectCount;
+            mark({ op: opIndex, kind: op.op, stage: op.stage, ok: rejectedOk || countOk, detail: rejection ? "rejected=" + rejection : "count=" + last });
             break;
           }
           case "listPrefs": {

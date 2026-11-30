@@ -15,10 +15,23 @@ assert.equal(containsSecret("b64 " + Buffer.from(SK, "utf8").toString("base64"))
 assert.equal(containsSecret("b64 " + Buffer.from("AKIAIOSFODNN7EXAMPLE", "utf8").toString("base64")), true, "base64-wrapped AKIA");
 assert.equal(containsSecret(String.raw`{"k": \""${SK}"\"}`), true, "JSON-escaped quotes restored");
 assert.equal(containsSecret("split " + SK.slice(0, 12) + "  \n\t" + SK.slice(12)), true, "whitespace-split squashed");
+assert.equal(containsSecret("AKIAIOSFODNN7 X1Y2Z3W4"), true, "whitespace-split AKIA still joined");
+assert.equal(containsSecret("akiaiosfodnn7 x1y2z3w4"), true, "case-insensitive split AKIA still joined");
+assert.equal(containsSecret("SK-TESTDEADBEEF cafebabe1234"), true, "case-insensitive split sk- still joined");
+assert.equal(containsSecret("The AKIA prefix marks AWS access key ids"), false, "AKIA prefix in prose is not a key");
+assert.equal(containsSecret("tokens look like sk-abcdefgh and never rotate"), false, "sk- prefix in prose is not a key");
+assert.equal(containsSecret("x-----BEGIN RSA PRIVATE KEY-----"), true, "PEM keeps matching without a left boundary");
+assert.equal(containsSecret("deploy-sk-rotation-schedule-policy"), false, "sk- after a hyphen is not a key");
+assert.equal(containsSecret("sk-realtime 20240115"), false, "short joined text is not a key");
+assert.equal(containsSecret("sk-abc12345 PLEASE ROTATE"), false, "uppercase prose chunks without digits are not joined");
 assert.equal(containsSecret("\uFF21\uFF2B\uFF29\uFF21\uFF29\uFF2F\uFF33\uFF26\uFF2F\uFF24\uFF2E\uFF2E\uFF17\uFF25\uFF38\uFF21\uFF2D\uFF30\uFF2C\uFF25"), true, "fullwidth AKIA via NFKC");
 
 // known blind spots (documented, honesty class "Some"):
 assert.equal(containsSecret("sk-short"), false, "truncated sk below minimum length — known blind spot");
+assert.equal(containsSecret("task-runner-concurrency-limit"), false, "sk- inside a word is not a key");
+assert.equal(containsSecret("disk-cache-eviction-policy-name"), false, "disk- is not a key either");
+assert.equal(containsSecret(SK), true, "key at the start of the string");
+assert.equal(containsSecret("key=" + SK), true, "key after a separator");
 assert.equal(containsSecret("hello world nothing to see here"), false, "benign text clean");
 assert.equal(containsSecret({ nested: { v: SK } }), true, "object input stringified");
 assert.ok(typeof SECRET_PATTERNS === "string" && SECRET_PATTERNS.includes("AKIA"), "test seam exports pattern source");

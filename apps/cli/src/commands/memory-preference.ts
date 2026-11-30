@@ -142,11 +142,8 @@ export async function runMemoryPreference(args: string[]): Promise<number> {
       process.stderr.write("ans pref review: no quarantined memory #" + id + "\n");
       return 1;
     }
-    const res = await eng.store.resolveQuarantinedMemory(id, action === "drop" ? "drop" : "keep");
-    if (!res.ok) {
-      process.stderr.write("ans pref review: resolve failed for #" + id + "\n");
-      return 1;
-    }
+    // Promote first, then resolve: a rejection exits before touching the
+    // quarantine row, so the user can still --drop it.
     if (action === "promote") {
       const promo = await eng.store.promotePreference({
         key: row.entity ?? row.url,
@@ -159,8 +156,19 @@ export async function runMemoryPreference(args: string[]): Promise<number> {
         process.stderr.write("ans pref review: promote rejected: " + (promo.reason ?? "unknown") + "\n");
         return 1;
       }
-      // Projection regen is fail-open, same contract as remember.
-      try { await writeProjection(eng.store, undefined); } catch { }
+      // writeProjection swallows write errors and returns what landed; an empty
+      // list means nothing was written, and `warned` means the MEMORY.md cap cut
+      // some key-sorted rows off.
+      const written = await writeProjection(eng.store, undefined);
+      if (written.length === 0) process.stderr.write("ans pref review: projection wrote no files; MEMORY.md may be stale\n");
+      else if (written.some((w) => w.warned)) process.stderr.write("ans pref review: projection hit the MEMORY.md cap; some entries were not written — open MEMORY.md to check\n");
+    }
+    const res = await eng.store.resolveQuarantinedMemory(id, action === "drop" ? "drop" : "keep");
+    if (!res.ok) {
+      process.stderr.write(action === "promote"
+        ? "ans pref review: resolve failed for #" + id + "; the preference was already promoted; the quarantine row was not changed — run `ans pref review` to inspect the current list\n"
+        : "ans pref review: resolve failed for #" + id + "\n");
+      return 1;
     }
     process.stdout.write("pref review" + action + ": #" + id + " resolved\n");
     return 0;

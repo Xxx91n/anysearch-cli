@@ -32,15 +32,32 @@ async function main() {
   assert(rows[0].source === "explicit", "source=explicit");
   assert(rows[0].scope === projectScope, "scope=project");
 
+  // 1b. Secret guard on the preference write entry (#729): the shared
+  // containsSecret check runs after the source gate and before the insert.
+  const secretValue = await store.promotePreference({
+    key: "api.token", value: "sk-abcdefghijklmnop", scope: projectScope, source: "explicit",
+  });
+  assert(secretValue.action === "rejected" && secretValue.reason === "secret",
+    "secret value: rejected with reason=secret");
+  assert(store.dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM t0_preferences WHERE key = ?", "api.token")[0]!.n === 0,
+    "secret value: no row written");
+  const secretKey = await store.promotePreference({
+    key: "sk-abcdefghijklmnop", value: "plain", scope: projectScope, source: "explicit",
+  });
+  assert(secretKey.action === "rejected" && secretKey.reason === "secret",
+    "secret-shaped key: rejected with reason=secret");
+  assert(store.dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM t0_preferences WHERE key = ?", "sk-abcdefghijklmnop")[0]!.n === 0,
+    "secret-shaped key: no row written");
+
   // 2. T0 promote correction-count channel: 1st correction inserts placeholder row (count=1, no promote)
   let c = await store.recordCorrectionOnPreference("tone", "global");
-  assert(c.correctionCount === 1, "1st correction: count=1 row inserted");
+  assert("correctionCount" in c && c.correctionCount === 1, "1st correction: count=1 row inserted");
   rows = await store.listPreferences();
   assert(rows.length === 1, "1st correction: not promoted yet (count < 2)");
 
   // 2nd correction → count=2 → promote eligible
   c = await store.recordCorrectionOnPreference("tone", "global");
-  assert(c.correctionCount === 2, "2nd correction: count=2");
+  assert("correctionCount" in c && c.correctionCount === 2, "2nd correction: count=2");
 
   // Simulate the caller promoting after count>=2 (gate lives in caller)
   await store.promotePreference({
@@ -122,6 +139,21 @@ async function main() {
   const tableKeys = rows.map(r => r.key).sort();
   const projKeys = projRows.map(r => r.key).sort();
   assert(JSON.stringify(tableKeys) === JSON.stringify(projKeys), "projection set matches live table rows");
+
+  // 11. A word that merely contains the letters `sk-` is not a key (false positive
+  // found in review): `task-runner-...` used to trip the case-insensitive pattern.
+  const hyphenated = await store.promotePreference({
+    key: "task-runner-concurrency-limit", value: "4", scope: "global", source: "explicit",
+  });
+  assert(hyphenated.action === "promoted", "hyphenated word containing sk- still promotes");
+
+  // 12. The correction channel writes a key-only placeholder, so a secret-shaped
+  // key must not start one either.
+  const secretCorrection = await store.recordCorrectionOnPreference("sk-abcdefghijklmnop", "global");
+  assert("rejected" in secretCorrection && secretCorrection.rejected === "secret",
+    "secret-shaped key: correction channel refuses with an explicit reason");
+  assert(store.dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM t0_preferences WHERE key = ?", "sk-abcdefghijklmnop")[0]!.n === 0,
+    "secret-shaped key: no correction placeholder row");
 
   store.close();
   rmSync(tmpDir, { recursive: true, force: true });

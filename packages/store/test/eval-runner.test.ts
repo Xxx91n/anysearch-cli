@@ -63,6 +63,16 @@ async function main() {
   const r = await runCase(broken[0]!);
   assert(!r.passed && r.failedStage === "retrieve", "retrieve failure attributed to retrieve stage (got " + r.failedStage + ")");
 
+  // A secret-shaped correction key is an expected rejection, not a silent zero.
+  const secretCorrection = [{
+    id: "t_secret_correction", group: "supersession" as const, description: "secret correction is rejected",
+    ops: [
+      { op: "correct" as const, stage: "adjudicate" as const, key: "sk-abcdefghijklmnop", scope: "global", times: 1, expectRejectedReason: "secret" as const },
+    ],
+  }];
+  const rejectedRun = await runCase(secretCorrection[0]!);
+  assert(rejectedRun.passed, "secret correction is an expected rejection (got failed=" + rejectedRun.failedStage + ")");
+
   // Metrics: supersession success counts only supersede-expected ops.
   const m = computeMetrics(offlineCases(), report.cases);
   assert(m.supersessionSuccess === 1, "supersessionSuccess 1.0");
