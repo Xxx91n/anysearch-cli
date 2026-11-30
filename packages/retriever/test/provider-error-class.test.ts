@@ -61,6 +61,15 @@ const cases: Array<[string, string]> = [
   // never says "HTTP 500" would land in `unknown` and get no hint at all.
   ["ExaError: upstream exploded (status=500)", "transient"],
   ["ExaError: no such route (status=404)", "permanent-protocol"],
+  // #717: the status shapes the static scan must keep recognizing — with a
+  // space, with no separator at all, in caps, with tabs — and the 4-digit
+  // form that must NOT read as a status (only real 3-digit HTTP codes count).
+  ["ExaError: upstream refused (status 403)", "permanent-auth"],
+  ["ExaError: upstream refused (statusCode403)", "permanent-auth"],
+  ["ExaError: upstream refused (STATUS: 403)", "permanent-auth"],
+  ["ExaError: upstream refused (status=4012)", "unknown"],
+  ["ExaError: no such route (status: 404)", "permanent-protocol"],
+  ["ExaError: busy (status\t\t429)", "transient"],
   // Exa's short-window 429 stays transient (#449): a throttle, not a used-up
   // allowance, and #455 deliberately left that classification alone.
   ["Error: Exa MCP tools/call JSON-RPC error -32000: rate limit exceeded (retry-after=1)", "transient"],
@@ -130,6 +139,27 @@ function expectValue<T>(got: T, want: T, label: string) {
   // The seam appends the SDK's own value; a number the body mentioned first
   // must not win over it.
   expectValue(retryAfterSeconds("Error: body said retry after 2 seconds (retry-after=3600)"), 3600, "the appended SDK wait outranks the body text");
+}
+
+// #717: the old `\s*[:=]?\s*` shape was quadratic when the separator was
+// missing — "status" + 50k spaces took 16 s, 100k took >20 s (#706), stalling
+// the event loop where the engine's Promise deadline cannot reach. The static
+// scan is linear; the 1000 ms bound is loose on purpose so CI jitter cannot
+// flake it (the fixed code runs these in single-digit ms).
+{
+  const hostileStatus = "status" + " ".repeat(200_000) + "x";
+  const statusStart = performance.now();
+  const statusClass = classifyProviderError(hostileStatus);
+  const statusMs = performance.now() - statusStart;
+  expectValue(statusClass, "unknown", "a hostile space run reads as unknown, not a crash or a misclass");
+  expectValue(statusMs < 1000, true, "a hostile space run classifies in under a second (got " + statusMs.toFixed(1) + " ms)");
+
+  const hostileRetry = "retry after" + " ".repeat(200_000) + "x";
+  const retryStart = performance.now();
+  const retryWait = retryAfterSeconds(hostileRetry);
+  const retryMs = performance.now() - retryStart;
+  expectValue(retryWait, null, "a hostile space run carries no retry wait");
+  expectValue(retryMs < 1000, true, "a hostile space run reads no wait in under a second (got " + retryMs.toFixed(1) + " ms)");
 }
 
 // #494: the class an adapter already knows is declared on the error object and
