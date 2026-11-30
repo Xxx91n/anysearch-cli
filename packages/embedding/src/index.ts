@@ -92,6 +92,8 @@ export function embeddingModelIdentity(): string {
 
 const CB_THRESHOLD = 3;
 // Test seam: assert model id and revision reach the pipeline without loading it.
+// The stub must not depend on transformers.js (an optional dependency), so
+// getExtractor() checks it before loadTransformers().
 type PipelineFn = (task: string, model: string, opts: Record<string, unknown>) => Promise<unknown>;
 let testPipeline: PipelineFn | null = null;
 
@@ -122,7 +124,6 @@ export function embeddingTelemetry(): EmbeddingTelemetry {
 
 async function getExtractor(): Promise<ExtractorFn> {
   if (testExtractor) return testExtractor;
-  // 桩不能依赖 transformers.js（可选依赖），所以不能放进 loadTransformers() 里。
   if (testPipeline) return pipelineCall(testPipeline) as unknown as ExtractorFn;
   if (!extractorPromise) {
     loads++;

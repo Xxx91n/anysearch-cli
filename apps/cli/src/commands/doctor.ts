@@ -1210,24 +1210,34 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             detail: chunk.detail,
           });
         }
-        // 记忆向量只读真库统计：doctor 上面那行 vector arm 用的是内存库，
-        // 那里的计数恒为 0，不能拿来判断升级后要不要补。
-        if (chunkModel !== EMBEDDING_MODEL_UNAVAILABLE) {
-          const staleMemories = readMemoryVectorBacklogFile(dbPath, chunkModel);
-          if (staleMemories !== null && staleMemories > 0) {
-            report.add({
-              layer: "data",
-              name: "记忆向量",
-              state: "unconfigured",
-              mode: "offline",
-              detail: `${staleMemories} 条记忆向量属于旧模型或还没写，跑 ${BACKFILL_COMMAND} 重算`,
-            });
-          }
-        }
       } catch (error) {
         report.add({
           layer: "data",
           name: "正文块向量",
+          state: "failed",
+          mode: "offline",
+          detail: errorText(error).slice(0, 160),
+        });
+      }
+    }
+    // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
+    // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
+    if (dbPath !== ":memory:" && existsSync(dbPath)) {
+      try {
+        const staleMemories = readMemoryVectorBacklogFile(dbPath, await embeddingModelId());
+        if (staleMemories !== null && staleMemories > 0) {
+          report.add({
+            layer: "data",
+            name: "记忆向量",
+            state: "unconfigured",
+            mode: "offline",
+            detail: `${staleMemories} 条记忆向量属于旧模型或还没写，跑 ${BACKFILL_COMMAND} 重算`,
+          });
+        }
+      } catch (error) {
+        report.add({
+          layer: "data",
+          name: "记忆向量",
           state: "failed",
           mode: "offline",
           detail: errorText(error).slice(0, 160),

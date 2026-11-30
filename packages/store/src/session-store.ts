@@ -694,12 +694,21 @@ export function readMemoryVectorBacklogFile(dbPath: string, model: string): numb
       (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
     );
     if (!tables.has("retrieval_results") || !tables.has("memory_embeddings")) return null;
+    // Older files and files the session store has not opened yet miss these
+    // columns; report "no readable backlog" instead of throwing out of doctor.
+    const columns = (table: string): Set<string> => new Set(
+      (db.prepare("PRAGMA table_info(" + table + ")").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    const resultColumns = columns("retrieval_results");
+    if (["title", "snippet", "archived"].some((c) => !resultColumns.has(c))) return null;
+    const vectorColumns = columns("memory_embeddings");
+    if (["memory_id", "model"].some((c) => !vectorColumns.has(c))) return null;
     return (db.prepare(
       "SELECT COUNT(*) AS n FROM retrieval_results r " +
       "LEFT JOIN memory_embeddings m ON m.memory_id = r.id " +
       "WHERE r.archived = 0 " +
       "AND trim(coalesce(r.title, '') || ' ' || coalesce(r.snippet, '')) <> '' " +
-      "AND (m.memory_id IS NULL OR m.model <> ?)",
+      "AND (m.memory_id IS NULL OR m.model IS NULL OR m.model <> ?)",
     ).get(model) as { n: number }).n;
   } finally {
     db.close();

@@ -237,6 +237,20 @@ function stepStaticAssertions() {
   }
   report("pass", `all ${PKG_DIRS.length} packages pinned at 0.2.0`);
 
+  // 1a2. 发布出去的那几个包，Node 下限必须和安装时断言的一致；私有包不管。
+  {
+    const floors = [];
+    for (const rel of PKG_DIRS) {
+      const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
+      if (pkg.private === true) continue;
+      floors.push(rel);
+      if (pkg.engines?.node !== ">=22.19.0") {
+        fail(`${rel}/package.json engines.node != ">=22.19.0" (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
+      }
+    }
+    report("pass", `published runtime floor >=22.19.0 (${floors.join(", ")})`);
+  }
+
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")
   ).exports ?? {};
