@@ -165,7 +165,8 @@ export interface DocsGoldenExpected {
 export interface DocsGoldenProvenance {
   type: "internal-dogfood" | "external-community" | "constructed" | "llm-assisted";
   // A committed file may name the row inside it with "#"
-  // ("eval-badcases.json#docs-bc0001"); the shape is backfillRef's call.
+  // ("eval-badcases.json#docs-bc0001"). backfillRef in scripts/golden-shape.mjs
+  // owns the exact shape; the checks below enforce it here.
   ref: string;         // repo path / external URL
   harvestedAt: string; // ISO date (YYYY-MM-DD)
   // (vi): constructed/llm-assisted entries carry the reviewer and
