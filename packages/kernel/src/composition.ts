@@ -282,11 +282,6 @@ export interface CompositionResult {
   // base TOML in a host-specific dir stays resolvable on a live re-read.
   domainsDirs: string[];
   ledger?: BudgetLedgerPort;
-  // Key record of the generation this engine started on (env vs user credential
-  // file), so a degraded arm can say "no key" instead of only "construction
-  // failed". Never carries a secret value. A refresh does not rewrite this
-  // field; per-search results carry their own generation in envelope metadata.
-  // Undefined when no seam was passed.
   /**
    * The startup credential generation. A refresh swaps the engine's live arms
    * and envelope metadata; this field is frozen at construction. Read

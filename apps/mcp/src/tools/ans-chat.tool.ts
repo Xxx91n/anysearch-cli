@@ -223,12 +223,10 @@ export function registerAnsChat(
       inputSchema: fromJsonSchema(KernelJsonSchemas.ans_chat),
     },
     async (args: unknown, ctx?: ServerContext) => {
-      // Per call: a long-lived engine hands out its frozen host; the helper owns
-      // the test-double fallback.
+      const host = hostSnapshot(eng);
       // Collect the resolver's warnings and surface them on the observation as
       // well as stderr, so a broken TOML or a dropped key is never invisible —
       // an otherwise-valid env config must not make a bad file read as "fine".
-      const host = hostSnapshot(eng);
       const configWarnings: string[] = [];
       let cfg: ResolvedLlmConfig;
       try {

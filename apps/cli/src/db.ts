@@ -88,8 +88,8 @@ export function createPersistentEngine(
     domainsDirs: domainSearchDirs(host.env, host.cwd),
     searchCredentials: searchCredentialSeam(credentialsFile),
     ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
-    ...(opts?.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
-    ...(opts?.requestTimeoutCapMs !== undefined ? { requestTimeoutCapMs: opts.requestTimeoutCapMs } : {}),
+    ...(opts.requestTimeoutMs !== undefined ? { requestTimeoutMs: opts.requestTimeoutMs } : {}),
+    ...(opts.requestTimeoutCapMs !== undefined ? { requestTimeoutCapMs: opts.requestTimeoutCapMs } : {}),
   });
   registerTeardown(() => {
     (result.store as { close?: () => void }).close?.();

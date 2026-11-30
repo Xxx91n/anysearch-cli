@@ -43,8 +43,8 @@ export async function runDomain(args: string[]): Promise<number> {
   // The persisted selection is already in the env (index.ts rehydrates it), so
   // `resolveActiveDomain` sees exactly what every other command sees. readConfig
   // is only here to say WHERE the selection came from.
-  const persisted = readConfig();
   const host = captureHostEnv();
+  const persisted = readConfig(host.env);
   const dirs = domainSearchDirs(host.env, host.cwd);
   const active = resolveActiveDomain(host.env);
   const current = active.name;
@@ -57,7 +57,7 @@ export async function runDomain(args: string[]): Promise<number> {
     });
     console.log("当前领域：" + current + (active.declared ? "" : "（没指定，用默认）"));
     if (persisted.ANS_DOMAIN) {
-      console.log("  记在 " + configPath() + " 里");
+      console.log("  记在 " + configPath(host.env) + " 里");
     }
     if (constraint.state === "failed") {
       // #306: a declared domain that will stop every command is a failure to
@@ -108,7 +108,7 @@ export async function runDomain(args: string[]): Promise<number> {
     // switch too: only the saved config counts, so a failed write changes
     // nothing.
     try {
-      writeConfig("ANS_DOMAIN", newDomain);
+      writeConfig("ANS_DOMAIN", newDomain, host.env);
     } catch (e) {
       process.stderr.write(
         "没换成 " + newDomain + "。配置写不进去（" + (e instanceof Error ? e.message : String(e)) + "），" +
@@ -120,7 +120,7 @@ export async function runDomain(args: string[]): Promise<number> {
     // env keeps any later same-process read on the new name too.
     process.env.ANS_DOMAIN = newDomain;
     console.log("领域已换成：" + newDomain);
-    console.log("  记在 " + configPath() + " 里，下次也用它");
+    console.log("  记在 " + configPath(host.env) + " 里，下次也用它");
     printResolved(constraint);
     return 0;
   }

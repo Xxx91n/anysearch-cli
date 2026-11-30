@@ -47,7 +47,6 @@ export interface RpcHarness {
 }
 
 export interface HttpHarness {
-  base: string;
   post: (body: unknown, extraHeaders?: Record<string, string>) => Promise<{ status: number; json: JsonRpcResponse | null }>;
   close: () => Promise<void>;
 }
@@ -151,5 +150,5 @@ export async function httpStateless(makeServer: () => McpServer): Promise<HttpHa
       // Drop any keep-alive sockets so the test process exits promptly.
       httpServer.closeAllConnections?.();
     });
-  return { base, post, close };
+  return { post, close };
 }

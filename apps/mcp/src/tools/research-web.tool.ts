@@ -174,7 +174,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // Build errors and credential labels travel with the last round
           // that actually ran, even when its arm lists were unreadable or the
           // caller aborted it.
-          const providerFailures = providerFailureMetadata(lastProviderBuildErrors ?? eng.providerBuildErrors, failedProvidersList, providerErrorClasses, providerErrorRetryAfterSeconds);
+          const providerFailures = providerFailureMetadata(failedProvidersList, lastProviderBuildErrors ?? eng.providerBuildErrors, providerErrorClasses, providerErrorRetryAfterSeconds);
           const credentialSources = lastCredentialSources;
 
           // Re-derive attribution over the MERGED result set so claim

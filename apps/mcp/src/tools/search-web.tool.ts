@@ -85,7 +85,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           // from this envelope; a custom RetrieverPort that omits it falls back
           // to the engine's own record, and the helper keeps the key present.
           const generation = envelopeGeneration(envelope, eng);
-          const providerFailures = providerFailureMetadata(generation.providerBuildErrors, failedProviders, providerErrorClasses, providerErrorRetryAfter);
+          const providerFailures = providerFailureMetadata(failedProviders, generation.providerBuildErrors, providerErrorClasses, providerErrorRetryAfter);
           const credentialSources = generation.credentialSources;
           const partial = isPartialPool(cancelledProviders);
           const topResults = envelope.results.slice(0, 10);

@@ -48,7 +48,7 @@ export interface ProjectIndexRecall {
  * index unavailable.
  */
 export function resolveRecallProjects(
-  explicit: readonly string[] = [],
+  explicit: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
 ): { projects: string[]; notes: string[] } {
