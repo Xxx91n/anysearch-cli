@@ -1,5 +1,5 @@
 // PI session-record location, compaction thresholds, and the cross-process
-// session lock windows (#258, #266).
+// session lock windows.
 //
 // The kernel reads no env, so each host (CLI, MCP) passes its own env in. The
 // contract lives here once instead of being copied into both roots.
@@ -15,7 +15,7 @@ import type { SessionLockWindows } from "./session-lock";
  * `pi-sessions/` under the layout root, next to the durable DB only when one was
  * named explicitly (`ANS_DB_PATH`); `ANS_PI_SESSION_DIR` overrides both.
  */
-export function resolvePiSessionDir(env: NodeJS.ProcessEnv = process.env): string {
+export function resolvePiSessionDir(env: NodeJS.ProcessEnv): string {
   const override = env.ANS_PI_SESSION_DIR?.trim();
   if (override) return override;
   // An explicit database path keeps its records beside it; otherwise the
@@ -78,7 +78,7 @@ function readPiSessionId(file: string): string {
  * Three outcomes, kept apart because they need three different answers. The old
  * shape threw from the index and made every caller re-derive which case it was,
  * and those re-derivations disagreed — a list could say "fine" while a resume
- * refused (#316). One structured answer is what keeps them identical.
+ * refused. One structured answer is what keeps them identical.
  */
 type PiSessionRecordClaim =
   /** No file claims this handle. */
@@ -171,11 +171,11 @@ export function findPiSessionRecord(dir: string, key: string): string | undefine
 }
 
 /**
- * The newest session-record format this build understands (#316).
+ * The newest session-record format this build understands.
  *
  * PI's own `CURRENT_SESSION_VERSION` is 3 for the 1.5.1 release we run. The
  * constant is copied rather than imported because importing the SDK at module
- * load would pay its multi-second evaluation for every command (#258); the
+ * load would pay its multi-second evaluation for every command; the
  * test suite pins the two values together so a PI bump shows up as a failure
  * instead of a silently wrong answer.
  */
@@ -419,7 +419,7 @@ function verdictFromClaim(claim: PiSessionRecordClaim, key: string): PiSessionRe
   // The name claims this handle but the header could not be read. The path is
   // still reported: a caller asking "does this session have a transcript?" must
   // see "yes, and it is damaged", or it would start a fresh empty conversation
-  // under a handle that already has one (#316).
+  // under a handle that already has one.
   if (claim.unreadable !== undefined) {
     const message = (claim.unreadable as any)?.message || String(claim.unreadable);
     return { path: claim.path, verdict: refuse("unreadable", message) };
@@ -491,7 +491,7 @@ function piCompactionFromEnv(env: NodeJS.ProcessEnv): { reserveTokens?: number; 
 }
 
 /**
- * Cross-process session lock windows (#266). `ANS_PI_LOCK_STALE_MS` bounds how
+ * Cross-process session lock windows. `ANS_PI_LOCK_STALE_MS` bounds how
  * long a lock whose owner this machine cannot confirm is kept (default
  * 10 min); `ANS_PI_LOCK_TIMEOUT_MS` is the same-session wait cap before the
  * run fails with "session busy" (default 0, no automatic wait). Both exist so tests can
@@ -512,7 +512,7 @@ function sessionLockWindowsFromEnv(env: NodeJS.ProcessEnv): SessionLockWindows {
  * where the session records live, how PI compacts, the credential the provider
  * registration needs, and the working directory the session and resource loader
  * use. Both roots call this, so the contract has one definition instead of two
- * copies drifting apart (#258).
+ * copies drifting apart.
  */
 export function piSessionOptions(
   sessionId: string | undefined,

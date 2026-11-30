@@ -472,7 +472,7 @@ export interface PiAgentRuntimeOptions {
    * ANS_PI_LOCK_TIMEOUT_MS by piSessionOptions.
    */
   sessionLock?: SessionLockWindows;
-  /** Working directory for the PI session and resource loader. Defaults to cwd. */
+  /** Working directory for the PI session, reloader and resource loader. Defaults to process cwd captured at construction. */
   cwd?: string;
   /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. Defaults to process.env. */
   env?: NodeJS.ProcessEnv;
@@ -733,6 +733,7 @@ function displaySourceUrl(result: NormalizedResult): string {
 export class PiAgentRuntime {
   private opts: PiAgentRuntimeOptions;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly cwd: string;
   private readonly taskBudgetSettlements = new Set<Promise<void>>();
   private readonly domainReloader: (() => DomainReloadResult) | null;
 
@@ -793,9 +794,11 @@ export class PiAgentRuntime {
 
   constructor(opts: PiAgentRuntimeOptions) {
     const env = opts.env ?? process.env;
+    const cwd = opts.cwd ?? process.cwd();
     this.env = env;
+    this.cwd = cwd;
     this.domainReloader = opts.domainTomlPath
-      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd: opts.cwd, env })
+      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd, env })
       : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
@@ -1159,7 +1162,7 @@ export class PiAgentRuntime {
     // call back through the caller's streamFn, so auth/baseUrl stay owned by
     // llm-init while session persistence, resume, compaction and accounting come
     // from pi-coding-agent (#258).
-    const cwd = this.opts.cwd ?? process.cwd();
+    const cwd = this.cwd;
     const baseModel = (model ?? {}) as any;
     const modelId = typeof baseModel.id === "string" && baseModel.id ? baseModel.id : "anysearch-model";
     const api = typeof baseModel.api === "string" && baseModel.api ? baseModel.api : "openai-completions";
