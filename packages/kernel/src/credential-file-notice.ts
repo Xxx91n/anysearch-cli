@@ -25,12 +25,11 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
 }
 
 /**
- * A one-shot search command, a running MCP server and each `ans_chat` call
- * reread the file before using it, so a repair takes effect on the next search
- * or call — no restart. A CLI `ans chat` session is the exception: it hands its
- * startup parse to the engine and keeps that snapshot for the session.
+ * Why the fix is not a restart: every search/call path rereads the file. A CLI
+ * `ans chat` session keeps its startup parse, which is why this notice is only
+ * shown by MCP paths.
  */
-const NEXT_SEARCH = "the next search or call rereads this file, so no restart is needed; a CLI ans chat session keeps the snapshot it started with";
+const REREAD_NOTE = "the next search rereads this file, so no restart is needed";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`
@@ -42,18 +41,18 @@ const NEXT_SEARCH = "the next search or call rereads this file, so no restart is
 export const CREDENTIAL_FILE_HINTS: Record<CredentialFileNoticeKind, string> = {
   "not-json":
     "the user credential file is not valid JSON — the keys in it are not in use; " +
-    FIX_OR_REPLACE + " (" + NEXT_SEARCH + ")",
+    FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
   "invalid-structure":
     "the user credential file is not a valid key file — the keys in it are not in use; " +
-    FIX_OR_REPLACE + " (" + NEXT_SEARCH + ")",
+    FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
   "invalid-record":
     "one record in the user credential file cannot be read, so none of its keys are in use; " +
-    FIX_OR_REPLACE + ", " + KEEP_KEYS + " (" + NEXT_SEARCH + ")",
+    FIX_OR_REPLACE + ", " + KEEP_KEYS + " (" + REREAD_NOTE + ")",
   unreadable:
     "the user credential file could not be read{errno} — the keys in it are not in use; " +
-    "{remedy} (" + NEXT_SEARCH + ")",
+    "{remedy} (" + REREAD_NOTE + ")",
   unknown:
-    "the user credential file could not be used; " + FIX_OR_REPLACE + " (" + NEXT_SEARCH + ")",
+    "the user credential file could not be used; " + FIX_OR_REPLACE + " (" + REREAD_NOTE + ")",
 };
 
 export function credentialFileNotice(fault: CredentialFileFault): CredentialFileNotice {

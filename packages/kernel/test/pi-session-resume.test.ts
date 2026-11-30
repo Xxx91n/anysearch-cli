@@ -107,6 +107,8 @@ async function main() {
       const session = await store.createSession("chat");
       const first = provider("FIRST-ANSWER");
       const r1 = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: first.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -118,6 +120,8 @@ async function main() {
       // A second runtime instance is exactly what a process restart looks like.
       const second = provider("SECOND-ANSWER");
       const r2 = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: second.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -142,6 +146,8 @@ async function main() {
       const other = await store.createSession("chat");
       const third = provider("OTHER-ANSWER");
       const r3 = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: third.fn as any,
         store, sessionId: other.id, piSessionDir: piDir,
@@ -163,6 +169,8 @@ async function main() {
       forkChatSession(piDir, session.id, fork.id);
       const forkProvider = provider("SECOND-ANSWER");
       const forkRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: forkProvider.fn as any,
         store, sessionId: fork.id, piSessionDir: piDir,
@@ -190,6 +198,7 @@ async function main() {
       const session = await store.createSession("chat");
       const firstProvider = provider("FIRST-ANSWER");
       const r1 = new PiAgentRuntime({
+        env: process.env,
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: firstProvider.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -200,6 +209,7 @@ async function main() {
 
       const secondProvider = provider("SECOND-ANSWER");
       const r2 = new PiAgentRuntime({
+        env: process.env,
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: secondProvider.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -226,6 +236,8 @@ async function main() {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.012, totalFromProvider: true },
       });
       const r = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: reported.fn as any,
       });
@@ -336,6 +348,8 @@ async function main() {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       const r = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: p.fn as any,
         contextWindow: 1048000,
@@ -370,6 +384,8 @@ async function main() {
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
       const r = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: p.fn as any,
       });

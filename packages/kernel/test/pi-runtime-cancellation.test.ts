@@ -109,6 +109,8 @@ async function main() {
     let streamCalls = 0;
     let streamSignal: AbortSignal | undefined;
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -151,6 +153,8 @@ async function main() {
       settleUsd: () => { },
     };
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -181,6 +185,8 @@ async function main() {
     const caller = new AbortController();
     let started = 0;
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -203,6 +209,8 @@ async function main() {
     preAborted.abort("cancelled before run");
     let startedEarly = 0;
     const silentRuntime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -223,6 +231,8 @@ async function main() {
     let streamCalls = 0;
     const events: AgentEvent[] = [];
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -269,6 +279,8 @@ async function main() {
       settleUsd: () => { usdSettles++; },
     };
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       domain: mockDomain,
       model,
@@ -358,6 +370,8 @@ async function main() {
       saveAnchor: () => { anchors++; return Promise.resolve(); },
     };
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: new MockRetriever(),
       // Force the cold-path decision past the watermark, so the anchor write
       // would happen if shouldStopAfterTurn did not stop on the abort signal.

@@ -39,7 +39,7 @@ export function makeHostEnv(input: { env: NodeJS.ProcessEnv; cwd: string; home?:
 
 /**
  * The one boundary constructor. Reads the global environment once and freezes
- * it; CLI command entries and the MCP startup path are the only callers.
+ * it; CLI/MCP startup paths call it, and MCP's test-double fallback may too.
  * When neither HOME nor USERPROFILE names a real directory (unset, empty, or
  * whitespace-only), the OS account home is the fallback. `os.homedir()` is not
  * enough there: on Windows it reads USERPROFILE and errors on whitespace, so

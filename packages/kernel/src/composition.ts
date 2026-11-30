@@ -277,9 +277,9 @@ export interface CompositionResult {
   // `domainName` so a long-lived host cannot re-read the env later and pair one
   // call's `declared` with an engine built for another name.
   domainDeclared?: boolean;
-  // #188: the same domain dirs the loader used, passed on to runtime reloaders
-  // so a base TOML in a host-specific dir stays resolvable on a live re-read.
-  domainsDirs?: string[];
+  // The same domain dirs the loader used, passed on to runtime reloaders so a
+  // base TOML in a host-specific dir stays resolvable on a live re-read.
+  domainsDirs: string[];
   ledger?: BudgetLedgerPort;
   // Key record of the generation this engine started on (env vs user credential
   // file), so a degraded arm can say "no key" instead of only "construction
@@ -548,9 +548,9 @@ function buildGeneration(
 
 export interface CreateEngineOptions {
   /**
-   * The environment this assembly sees, captured once at the host
-   * boundary. Its `env` is the frozen snapshot credential resolution uses on
-   * every search; a later process.env change cannot reach a running engine.
+   * The environment this assembly sees, captured once at the host boundary.
+   * Credential resolution uses this frozen snapshot on every search; arm
+   * constructors may still read their own process-env fallback.
    */
   host: HostEnv;
   dbPath?: string;
@@ -735,12 +735,9 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
   // searches that both notice a change wait on the same promise, so provider
   // constructors and the one stderr report run once.
   let refreshing: Promise<BuiltGeneration> | undefined;
-  let engine: RetroaererdEngine | undefined;
+  let engine!: RetroaererdEngine;
   const installGeneration = (next: BuiltGeneration): void => {
-    // The refresh hook only runs from a search, which only exists after the
-    // engine is constructed. Throwing here is better than a silent half-swap
-    // where fetch arms and the recorded generation move but the search arms do not.
-    if (!engine) throw new Error("credential refresh ran before the engine was constructed");
+    // The refresh hook only runs from an engine search, so the engine exists.
     engine.replaceProviders(next);
     fetchProviders.splice(0, fetchProviders.length, ...next.fetchProviders);
     currentGeneration = next;
@@ -763,21 +760,6 @@ export function createEngine(domain: string | undefined, opts: CreateEngineOptio
         // to the previous generation: a retired secret may be the leaked value
         // this whole path exists to stop sending.
         installGeneration(next);
-        return next;
-      })
-      .catch(() => {
-        // An unexpected fault in the refresh chain must not fail the user's
-        // search and must not keep the previous generation. Install keyless
-        // arms instead: the arm constructors still read their own env fallback.
-        const fallback: CredentialResolution = {
-          creds: undefined,
-          credentialSources: { status: "failed", error: "credential refresh failed unexpectedly" },
-          fingerprint: credentialFingerprint("failed", undefined, "credential refresh failed unexpectedly"),
-          warnings: [],
-        };
-        const next = buildGeneration(providerIds, fetchProviderIds, fallback);
-        installGeneration(next);
-        writeStderrDiagnostic("[anysearch] credential refresh failed unexpectedly; rebuilding without stored keys\n");
         return next;
       })
       .finally(() => { refreshing = undefined; });

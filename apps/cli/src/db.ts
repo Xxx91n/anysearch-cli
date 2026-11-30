@@ -43,13 +43,13 @@ export function searchCredentialSeam(
 }
 
 export function createPersistentEngine(
-  domain?: string,
+  domain: string | undefined,
   // #306: `domainDeclared: false` says the name is the caller's convention
   // default, so a missing TOML keeps the old no-filtering fallback instead of
   // stopping the command. Omitted means the name is a real declaration.
-  opts?: {
-    /** One frozen environment per assembly; omitted captures the current process. */
-    host?: HostEnv;
+  opts: {
+    /** One frozen environment per assembly. */
+    host: HostEnv;
     domainDeclared?: boolean;
     /**
      * Design: the caller's one parse of the user credential file, handed in
@@ -71,7 +71,7 @@ export function createPersistentEngine(
     requestTimeoutCapMs?: number;
   },
 ): CompositionResult {
-  const host = opts?.host ?? captureHostEnv();
+  const host = opts.host;
   const dbPath = resolveDbPath(host.env);
   // Owner-only permissions (dir 0700, file 0600) — CWE-732 mitigation.
   // #129 moved `ans chat` onto this store, which made the wider default umask

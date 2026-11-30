@@ -225,6 +225,8 @@ async function main() {
     hooks: { toolWhitelist: [] }, rag: { adapter: "none" },
   };
   const wiredRuntime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: captureRetriever, store: {} as any, sessionId: "wired-session",
     domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
   });
@@ -234,6 +236,8 @@ async function main() {
   assert((wiredRuntime as unknown as { gate?: { deps?: { retriever?: unknown } } }).gate?.deps?.retriever
     === (wiredRuntime as unknown as { scopedRetriever: unknown }).scopedRetriever, "8: sufficiency gate shares the scoped retriever");
   const halfRuntime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever: captureRetriever, sessionId: "orphan-session",
     domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
   });

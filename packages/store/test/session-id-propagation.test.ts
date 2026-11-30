@@ -206,7 +206,7 @@ async function main() {
     const policy = resolveUrlPolicy({ tomlHosts: ["a.example", "b.example"], denyHosts: ["evil.example"] });
 
     // T9 (a): writePolicyCache stamps materialized_at ISO-8601
-    writePolicyCache(cache, policy, { projectRoot: dir, domainName: "pol", sources: domainSourceVersions(toml) });
+    writePolicyCache(cache, policy, { projectRoot: dir, domainName: "pol", sources: domainSourceVersions(toml, undefined, { env: process.env, cwd: process.cwd() }) });
     const envelope = readPolicyCacheEnvelope(cache);
     check("T9(a): envelope not null", envelope !== null);
     check("T9(a): allow list persisted", JSON.stringify(envelope?.allow) === JSON.stringify(policy.allow));

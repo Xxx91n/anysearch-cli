@@ -6,8 +6,9 @@
 // the output schema stay separate. A partial search (at least one arm answered)
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import type { EnvelopeCredentialSources, FusedEnvelope, ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
-import { providerErrorHints, type CompositionResult } from "@anysearch-cli/kernel";
+import type { ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
+import { providerErrorHints } from "@anysearch-cli/kernel";
+export { envelopeGeneration } from "@anysearch-cli/kernel";
 
 /** Execution-failure result: isError true, text content, no structuredContent. */
 export function toolFailure(text: string): CallToolResult {
@@ -34,24 +35,6 @@ export interface ProviderFailureMetadata {
   providerErrorClasses: Record<string, ProviderErrorClass>;
   providerErrorHints?: Record<string, string>;
   providerBuildErrors: Record<string, string>;
-}
-
-/**
- * The credential generation this fanout used, read from its envelope. A custom
- * RetrieverPort may omit both fields; fall back to the engine's own record
- * (the startup generation for a host that never refreshes). Always returns a
- * present `credentialSources` so the result shape cannot lose the key.
- */
-export function envelopeGeneration(
-  envelope: FusedEnvelope,
-  engine: Pick<CompositionResult, "credentialSources" | "providerBuildErrors">,
-): { credentialSources: EnvelopeCredentialSources | null; providerBuildErrors: Record<string, string> } {
-  return {
-    credentialSources: envelope.metadata?.credentialSources === undefined
-      ? engine.credentialSources ?? null
-      : envelope.metadata.credentialSources,
-    providerBuildErrors: envelope.metadata?.providerBuildErrors ?? engine.providerBuildErrors,
-  };
 }
 
 /**

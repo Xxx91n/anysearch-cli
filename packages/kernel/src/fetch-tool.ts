@@ -153,19 +153,19 @@ class FetchRunState {
   // same id, and those must get their own first attempt.
   readonly deadProviders = new Set<FetchProvider>();
   // 同一家连续撞超时墙的次数：单次慢不拉黑，连续两次就当本轮卡死了。
-  readonly consecutiveTimeouts = new Map<string, number>();
+  readonly consecutiveTimeouts = new Map<FetchProvider, number>();
 
   noteCall(provider: string): void {
     this.calls.set(provider, (this.calls.get(provider) ?? 0) + 1);
   }
 
-  noteTimeout(provider: string): number {
+  noteTimeout(provider: FetchProvider): number {
     const next = (this.consecutiveTimeouts.get(provider) ?? 0) + 1;
     this.consecutiveTimeouts.set(provider, next);
     return next;
   }
 
-  clearTimeouts(provider: string): void {
+  clearTimeouts(provider: FetchProvider): void {
     this.consecutiveTimeouts.delete(provider);
   }
 
@@ -657,7 +657,7 @@ async function runProviders(
         if (timedOut) {
           // 单页慢不废掉整家，但同一家连撞两次超时墙（比如按 1 个 URL 切分片撞上彻底
           // 无响应的源）就当本轮卡死了，立刻摘掉，别排着队把后面分片都等一遍。
-          if (state.noteTimeout(provider.id) >= MAX_CONSECUTIVE_TIMEOUTS) {
+          if (state.noteTimeout(provider) >= MAX_CONSECUTIVE_TIMEOUTS) {
             state.deadProviders.add(provider);
             continue providerLoop;
           }
@@ -700,9 +700,9 @@ async function runProviders(
       // 这一批已经读到的页留着，没读的（包括这一页）交给下一家。
       let armDown = false;
       if (batchTimedOut) {
-        if (state.noteTimeout(provider.id) >= MAX_CONSECUTIVE_TIMEOUTS) armDown = true;
+        if (state.noteTimeout(provider) >= MAX_CONSECUTIVE_TIMEOUTS) armDown = true;
       } else {
-        state.clearTimeouts(provider.id);
+        state.clearTimeouts(provider);
       }
       for (const failure of envelope.failures) {
         const identity = normalizeUrlIdentity(failure.url);

@@ -78,6 +78,8 @@ async function main() {
     const session = await store.createSession("chat");
     const ledger = recordingLedger();
     const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: { search: async () => ({}) } as any,
       domain,
       model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
@@ -131,6 +133,8 @@ async function main() {
 
     // A runtime with no pipeline has nothing to settle and must not throw.
     const bare = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
       retriever: { search: async () => ({}) } as any,
       domain,
       model: { id: "probe-model" } as any,

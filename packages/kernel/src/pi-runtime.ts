@@ -472,10 +472,10 @@ export interface PiAgentRuntimeOptions {
    * ANS_PI_LOCK_TIMEOUT_MS by piSessionOptions.
    */
   sessionLock?: SessionLockWindows;
-  /** Working directory for the PI session, reloader, resource loader and HITL queue. Defaults to process cwd captured at construction. */
-  cwd?: string;
-  /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. Defaults to process.env. */
-  env?: NodeJS.ProcessEnv;
+  /** Working directory for the PI session, reloader, resource loader and HITL queue. */
+  cwd: string;
+  /** Environment for the domain policy, URL gate and reloader; hosts pass their frozen snapshot. */
+  env: NodeJS.ProcessEnv;
   /** PI auto-compaction thresholds (enabled unless explicitly disabled). */
   piCompaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
   tools?: AgentTool[]; // extra tools beyond search
@@ -793,6 +793,8 @@ export class PiAgentRuntime {
   private readonly billingScope: TaskBudgetScope | undefined;
 
   constructor(opts: PiAgentRuntimeOptions) {
+    // Hand-built test doubles may omit these through a cast; production hosts
+    // are type-checked to pass their frozen env/cwd.
     const env = opts.env ?? process.env;
     const cwd = opts.cwd ?? process.cwd();
     this.env = env;

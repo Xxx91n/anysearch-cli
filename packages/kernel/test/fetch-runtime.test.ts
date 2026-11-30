@@ -136,6 +136,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever,
         domain,
         model,
@@ -177,6 +179,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever,
         domain,
         model,
@@ -215,6 +219,8 @@ async function main() {
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "ok" }], "stop"));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id, fetchProviders: [fetchProvider],
       });
       await drain(runtime.run("读 https://example.com/page"));
@@ -222,6 +228,8 @@ async function main() {
         "a pasted URL becomes a user ticket when fetch registers");
 
       const noFetch = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
       });
       await drain(noFetch.run("读 https://example.com/other"));
@@ -272,6 +280,8 @@ async function main() {
         return assistantMessage([{ type: "text", text: "ok" }], "stop");
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
         fetchProviders: [fetchProvider],
         interactive: false,
@@ -326,6 +336,7 @@ async function main() {
       return assistantMessage([{ type: "text", text: "answered" }], "stop");
     });
     const runtime = new PiAgentRuntime({
+      env: process.env,
       retriever: { async search() { return searchEnvelope; } },
       domain,
       model,

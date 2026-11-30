@@ -164,6 +164,8 @@ async function main() {
           ? assistantMessage([{ type: "toolCall", id: "s1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "WRITER-DONE" }], "stop", 100));
       const writerRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: domainWith("none"),
         model,
@@ -204,6 +206,8 @@ async function main() {
       const readerProvider = scriptedProvider(() =>
         assistantMessage([{ type: "text", text: "READER-ANSWER" }], "stop", 100));
       const readerRuntime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: readerRetriever as any,
         domain: domainWith("fts"),
         model,
@@ -233,6 +237,8 @@ async function main() {
           ? assistantMessage([{ type: "toolCall", id: "n1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "NONE-ANSWER" }], "stop", 100));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: domainWith("none"),
         model,
@@ -256,6 +262,8 @@ async function main() {
       const provider = scriptedProvider(() =>
         assistantMessage([{ type: "text", text: "FRAMING-ANSWER" }], "stop", 100));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: domainWith("fts"),
         model,
@@ -288,6 +296,8 @@ async function main() {
           ? assistantMessage([{ type: "toolCall", id: "st1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "STALE-ANSWER" }], "stop", 100));
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: domainWith("fts"),
         model,
@@ -327,6 +337,8 @@ async function main() {
         },
       };
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: slowRetriever as any,
         domain: domainWith("none"),
         model,
@@ -390,6 +402,8 @@ async function main() {
         return assistantMessage([{ type: "text", text: "REROUND-DONE" }], "stop", 100);
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
         model,
@@ -459,6 +473,8 @@ async function main() {
         return assistantMessage([{ type: "text", text: "outer" }], "stop", 100);
       });
       const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: retriever as any,
         domain: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
         model,

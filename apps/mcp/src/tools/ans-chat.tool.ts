@@ -24,6 +24,7 @@ import {
   fallbackAgentDomain,
   type ChatAttemptOutcome,
   type CredentialFileNotice,
+  type HostEnv,
   emptyRunUsage,
   createConsolidationSeams,
   isConsolidationBudgetError,
@@ -139,7 +140,7 @@ export function registerAnsChat(
   // start paths, so a user/project TOML is seen by all three and `sources` can
   // be reported back (#300). ANS_LLM_CONTEXT_WINDOW stays an env-only input
   // (#113): it is a request-budget window, not a TOML model setting.
-  async function getLlmSession(cfg: ResolvedLlmConfig, host: ReturnType<typeof hostSnapshot>, modelOverride?: string): Promise<LlmSession> {
+  async function getLlmSession(cfg: ResolvedLlmConfig, host: HostEnv, modelOverride?: string): Promise<LlmSession> {
     const providerName = cfg.provider ?? "";
     const modelName = cfg.model ?? "";
     // Custom endpoint trio now comes from the same resolution as the CLI. The
@@ -222,11 +223,8 @@ export function registerAnsChat(
       inputSchema: fromJsonSchema(KernelJsonSchemas.ans_chat),
     },
     async (args: unknown, ctx?: ServerContext) => {
-      // A real engine carries one frozen host; a hand-built test double may
-      // omit it, so capture per call. Resolve once per CALL, not registration:
-      // a host that edits its user/project TOML is picked up next call — a host that
-      // edits its user/project TOML is picked up next call, and the standalone
-      // MCP and `ans mcp` take the same path into this one shared resolver (#300).
+      // Capture per call: production gets the engine's frozen host, while a
+      // hand-built test double without one gets the current process snapshot.
       // Collect the resolver's warnings and surface them on the observation as
       // well as stderr, so a broken TOML or a dropped key is never invisible —
       // an otherwise-valid env config must not make a bad file read as "fine".

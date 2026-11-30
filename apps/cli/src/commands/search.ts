@@ -4,9 +4,9 @@
 import type { Mode, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { createPersistentEngine, domainSearchDirs } from "../db";
+import { createPersistentEngine } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
 import {
@@ -228,7 +228,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // the default domain's [budget] still has to be attached.
   const defaultDomain = config
     ? null
-    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: domainSearchDirs(host.env, host.cwd) });
+    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: engine.domainsDirs });
   if (defaultDomain?.state === "failed" && defaultDomain.fatal) {
     throw new DomainConstraintError(defaultDomain);
   }
@@ -279,16 +279,9 @@ export async function runSearch(args: string[]): Promise<number> {
     const cancelledProviders = arms.cancelled;
     // A cut arm means the pool is shorter than the fanout that was asked.
     const partial = isPartialPool(cancelledProviders);
-    // This run's generation, not the engine's startup fields: a credential
-    // refresh swaps those while this search is in flight. Real engines always
-    // write both metadata fields; the undefined branch only serves hand-built
-    // test envelopes and falls back to the startup record.
-    const generation = {
-      credentialSources: envelope.metadata?.credentialSources === undefined
-        ? engine.credentialSources ?? null
-        : envelope.metadata.credentialSources,
-      providerBuildErrors: envelope.metadata?.providerBuildErrors ?? engine.providerBuildErrors,
-    };
+    // One helper shared with the MCP tools; real engines write both metadata
+    // fields, while the fallback serves hand-built test envelopes.
+    const generation = envelopeGeneration(envelope, engine);
     const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
 
     // --json pure — single JSON document on stdout, nothing else.

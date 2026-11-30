@@ -58,7 +58,9 @@ test("agent loop: a model that keeps searching stale results is stopped and stil
     if (/no new results|search limit/i.test(lastText) || turns > 30) return fauxAssistantMessage(fauxText("final answer"));
     return fauxAssistantMessage(fauxToolCall("search", { query: "same question " + turns }), { stopReason: "toolUse" });
   }));
-  const runtime = new PiAgentRuntime({ retriever, domain, model: faux.getModel(), streamFn: faux.streamSimple });
+  const runtime = new PiAgentRuntime({
+  env: process.env,
+  cwd: process.cwd(), retriever, domain, model: faux.getModel(), streamFn: faux.streamSimple });
   let text = "";
   for await (const ev of runtime.run("adversarial question")) if (ev.type === "text") text += ev.content;
   assert.ok(calls <= 3, "searches executed before saturation stop: " + calls);

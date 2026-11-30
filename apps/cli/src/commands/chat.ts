@@ -11,7 +11,7 @@
 import { PiAgentRuntime, PROGRAM_REQUEST_TIMEOUT_MS, askFetchTrust, captureHostEnv, createLlmSession, parseContextWindow, piSessionOptions, formatSummaryRebuildLine, resolvePiSessionDir, runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, type HostEnv } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
-import { createPersistentEngine, domainSearchDirs, searchCredentialSeam } from "../db";
+import { createPersistentEngine, searchCredentialSeam } from "../db";
 import { createEngine } from "../composition";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
 import { credentialFileWarning, domainTomlPath, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type BudgetBalance, type CredentialFileContents } from "@anysearch-cli/store";
@@ -101,7 +101,7 @@ export async function runChat(argv: string[]): Promise<number> {
       domainDeclared: active.declared,
       credentialsFile: credentialFile,
     });
-    domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs ?? domainSearchDirs(host.env, host.cwd)) as DomainConfigPort;
+    domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs) as DomainConfigPort;
   } catch (e: any) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the

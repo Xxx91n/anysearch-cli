@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChat } from "../src/commands/chat.js";
 import { createPersistentEngine } from "../src/db.js";
+import { captureHostEnv } from "@anysearch-cli/kernel";
 import { readUserCredentials } from "@anysearch-cli/store";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-370-chat-"));
@@ -108,7 +109,7 @@ test("a pre-parsed broken file still reaches the engine record", () => {
   // not "never configured".
   const file = readUserCredentials({ home: dir });
   assert.equal(file.fault?.kind, "not-json", "the fixture really is a broken file");
-  const engine = createPersistentEngine(undefined, { domainDeclared: false, credentialsFile: file });
+  const engine = createPersistentEngine(undefined, { host: captureHostEnv(), domainDeclared: false, credentialsFile: file });
   const sources = engine.credentialSources;
   assert.equal(sources?.status, "resolved");
   assert.equal(

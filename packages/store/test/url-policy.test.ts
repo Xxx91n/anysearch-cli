@@ -107,7 +107,7 @@ assert("atomicWriteFile materializes content, no .tmp left",
   readFileSync(atomicPath, "utf8") === "{\"allow\":[]}" && !existsSync(atomicPath + ".tmp"));
 
 // --- mtime reloader (D5) ---
-const rel = createDomainReloader(tomlPath);
+const rel = createDomainReloader(tomlPath, undefined, { env: process.env, cwd: process.cwd() });
 assert("reloader: unchanged mtime -> unchanged", rel().kind === "unchanged");
 writeFileSync(tomlPath, readFileSync(tomlPath, "utf8").replace("ok.example.com", "ok2.example.com"), "utf8");
 const future = Date.now() / 1000 + 2;
@@ -118,7 +118,7 @@ assert("reloader: changed mtime -> reloaded schema",
 // #188: forceFirst returns the current file on the first probe even when the
 // mtime matches the construction snapshot (per-request runtime built after an
 // edit), then falls back to the normal unchanged contract.
-const forcedRel = createDomainReloader(tomlPath, undefined, { forceFirst: true });
+const forcedRel = createDomainReloader(tomlPath, undefined, { forceFirst: true, env: process.env, cwd: process.cwd() });
 const forced = forcedRel();
 assert("reloader: forceFirst returns the current schema on the first probe",
   forced.kind === "reloaded" && (forced.schema.sources.urlAllowlist ?? []).join(",") === "ok2.example.com");

@@ -133,7 +133,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
         const applies = policyCacheApplies(cached, { projectRoot, domainName });
         if (applies.ok) {
           process.stderr.write("[anysearch] WARN: domain TOML parse failed; using cached policy materialized_at=" + cached.materialized_at + ": " + (e instanceof Error ? e.message : String(e)) + "\n");
-          return { policy: resolveUrlPolicy({ tomlHosts: cached.allow, denyHosts: cached.deny }), tomlPath, cachePath, domainName, sources: cached.sources, tomlExists: true };
+          return { policy: resolveUrlPolicy({ tomlHosts: cached.allow, denyHosts: cached.deny, env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: cached.sources, tomlExists: true };
         }
         process.stderr.write("[anysearch] cached policy rejected (" + applies.reason + "); refusing to answer for " + projectRoot + "\n");
       }
@@ -143,7 +143,7 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
   // No TOML at all: nobody declared a URL policy for this project, which is a
   // legal state — an empty allowlist makes the hook ask about every URL rather
   // than inventing rules from a cache for a file that is gone.
-  return { policy: resolveUrlPolicy({ tomlHosts: [] }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
+  return { policy: resolveUrlPolicy({ tomlHosts: [], env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project
 // whose rules changed.

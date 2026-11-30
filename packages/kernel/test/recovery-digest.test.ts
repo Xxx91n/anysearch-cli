@@ -346,6 +346,8 @@ function runtimeStore(anchors: any[]) {
 test("runtime: transformContext puts the digest in the model prompt and done carries it", async () => {
   const seen: any[][] = [];
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever,
     domain,
     model: { id: "test-model", provider: "test" } as any,
@@ -370,6 +372,8 @@ test("runtime: transformContext puts the digest in the model prompt and done car
 test("runtime: a mint-new session leaves both prompt and done clean", async () => {
   const seen: any[][] = [];
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever,
     domain,
     model: { id: "test-model", provider: "test" } as any,
@@ -417,6 +421,8 @@ test("runtime: the digest stays in the follow-up prompt after a search tool call
     };
   };
   const runtime = new PiAgentRuntime({
+    env: process.env,
+    cwd: process.cwd(),
     retriever,
     domain,
     model: { id: "test-model", provider: "test" } as any,

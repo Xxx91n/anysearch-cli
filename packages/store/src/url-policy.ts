@@ -190,9 +190,9 @@ export interface DomainChainWalk {
 // breakage this list exists to notice.
 export function walkDomainChain(
   tomlPath: string,
-  domainsDirs?: string[],
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
+  domainsDirs: string[] | undefined,
+  env: NodeJS.ProcessEnv,
+  cwd: string,
 ): DomainChainWalk {
   const dirs = domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath, env, cwd);
   const chain: string[] = [tomlPath];
@@ -223,10 +223,10 @@ export function walkDomainChain(
 // the one the declaration says?" without parsing TOML in a dependency-free hook.
 export function domainSourceVersions(
   tomlPath: string,
-  domainsDirs?: string[],
-  opts?: { env?: NodeJS.ProcessEnv; cwd?: string },
+  domainsDirs: string[] | undefined,
+  opts: { env: NodeJS.ProcessEnv; cwd: string },
 ): PolicySourceVersion[] {
-  const walk = walkDomainChain(tomlPath, domainsDirs, opts?.env, opts?.cwd);
+  const walk = walkDomainChain(tomlPath, domainsDirs, opts.env, opts.cwd);
   // Probed-but-absent candidates belong in the envelope too: a `base` that
   // appears in a higher-priority dir later shadows the one recorded here, and
   // without its "-1" the recorded files would all still match while the policy
@@ -371,11 +371,11 @@ export type DomainReloadResult =
 
 export function createDomainReloader(
   tomlPath: string,
-  domainsDirs?: string[],
-  opts?: { forceFirst?: boolean; env?: NodeJS.ProcessEnv; cwd?: string },
+  domainsDirs: string[] | undefined,
+  opts: { forceFirst?: boolean; env: NodeJS.ProcessEnv; cwd: string },
 ): () => DomainReloadResult {
-  const env = opts?.env ?? process.env;
-  const cwd = opts?.cwd ?? process.cwd();
+  const env = opts.env;
+  const cwd = opts.cwd;
   const getSearchDirs = (): string[] =>
     domainsDirs && domainsDirs.length > 0 ? domainsDirs : defaultChainDirs(tomlPath, env, cwd);
   // Single shared dir order — collectChain and lookupFor must agree so the
@@ -413,7 +413,7 @@ export function createDomainReloader(
   let mtimes = new Map<string, string>();
   for (const pp of watched) mtimes.set(pp, fileVersion(pp));
   let warnedSig = "";
-  let forcedFirst = opts?.forceFirst === true;
+  let forcedFirst = opts.forceFirst === true;
 
   return () => {
     const forced = forcedFirst;

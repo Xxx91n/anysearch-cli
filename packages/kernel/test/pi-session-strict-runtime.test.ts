@@ -108,6 +108,8 @@ async function main() {
       const session = await store.createSession("chat");
       const first = provider("FIRST-ANSWER");
       await drain(new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: first.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -125,6 +127,8 @@ async function main() {
 
       const second = provider("SECOND-ANSWER");
       const events = await drain(new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: second.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -185,6 +189,8 @@ async function main() {
       const session = await store.createSession("chat");
       const seed = provider("SEED-ANSWER");
       await drain(new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: seed.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -198,6 +204,8 @@ async function main() {
 
       const neverCalled = provider("MUST-NOT-ANSWER");
       const events = await drain(new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: neverCalled.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,
@@ -221,6 +229,8 @@ async function main() {
       const session = await store.createSession("chat");
       const neverCalled = provider("MUST-NOT-ANSWER");
       const events = await drain(new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
         retriever: new NoopRetriever() as any,
         domain, model, streamFn: neverCalled.fn as any,
         store, sessionId: session.id, piSessionDir: piDir,

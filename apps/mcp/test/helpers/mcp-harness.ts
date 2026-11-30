@@ -85,7 +85,7 @@ export async function inMemoryRpc(server: McpServer): Promise<RpcHarness> {
   await server.connect(serverT);
   await clientT.start();
   return {
-    rpc: (method, params) => rpc(method, params, (msg) => { clientT.send(msg).catch(() => {}); }, "in-memory"),
+    rpc: (method, params) => rpc(method, params, (msg) => { clientT.send(msg as Parameters<typeof clientT.send>[0]).catch(() => {}); }, "in-memory"),
     notify: (method, params) => { clientT.send({ jsonrpc: "2.0", method, ...(params !== undefined ? { params } : {}) }).catch(() => {}); },
   };
 }

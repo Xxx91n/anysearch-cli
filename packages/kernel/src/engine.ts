@@ -286,9 +286,8 @@ export class RetroaererdEngine {
     this.beforeSearch = opts?.beforeSearch;
   }
 
-  // Internal convenience, not on RetrieverPort. A manually added arm survives
-  // credential swaps; if a swapped generation carries the same id, the manual
-  // arm wins, matching the old "replace by id" behaviour.
+  // Test-only helper: production adds arms by constructing a generation and
+  // calling replaceProviders. A manually added arm survives credential swaps.
   private registerProvider(provider: SearchProvider): void {
     const without = this.manualProviders.filter((p) => p.id !== provider.id);
     this.manualProviders = [...without, provider];
@@ -321,16 +320,11 @@ export class RetroaererdEngine {
   // decision 1A: implements RetrieverPort.
   // decision 1B: accepts Query (superset with provider filter + kernel-side extras).
   async search(q: Query): Promise<FusedEnvelope> {
-    // Reread credentials before every fanout, and take the generation this
-    // call must use. The hook returns the whole snapshot, so a concurrent swap
-    // between the reread and the provider snapshot cannot pair new providers
-    // with the previous credential record. `undefined` means no credential seam
-    // was configured, so the engine's own current generation is the answer.
-    // The refresh runs before the fanout clock: a local file reread and a
-    // provider rebuild are request preparation, not provider work, so they
-    // do not consume the request deadline. A caller that is already cancelled
-    // skips the refresh; the fanout still runs once so each arm observes the
-    // aborted signal.
+    // Reread credentials before every fanout, outside the request deadline:
+    // that is request preparation, not provider work. An already-cancelled
+    // call skips the refresh; the fanout still runs so each arm sees the abort.
+    // The hook returns one whole generation, so providers and their credential
+    // record cannot come from different snapshots.
     const baseGeneration = (q.signal?.aborted || !this.beforeSearch
       ? undefined
       : await this.beforeSearch()) ?? this.currentGeneration;
