@@ -742,9 +742,8 @@ test("--new refuses a ref-matched row that was retired", (t) => {
 });
 
 test("--into never points at the retired row that carries the ref", (t) => {
-  // The leftover-ref guard used to answer "attach to docs-g0001 instead", and
-  // attach() refuses that same row — two messages pointing at each other with no
-  // way out.
+  // attach() refuses a tombstoned row, so this check has to run before the
+  // leftover-ref advice: that advice would name a row the same run rejects.
   expectFail(
     t,
     retiredRefCorpus,

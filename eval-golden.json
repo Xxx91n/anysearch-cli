@@ -407,7 +407,7 @@
         "ref": "packages/store/test/eval-abstain.test.ts",
         "harvestedAt": "2026-09-14"
       },
-      "notes": "real out-of-corpus question: a TS codebase's working notes claimed tokio::JoinSet (that file is no longer tracked); tokio docs outside allowlist → expect abstain | badcase docs-bc0001 observed 10 results (expected abstain)"
+      "notes": "real out-of-corpus question: CONTEXT.md:9 claimed tokio::JoinSet for a TS codebase (CONTEXT.md was removed from the tree in 5593fe05); tokio docs outside allowlist → expect abstain | badcase docs-bc0001 observed 10 results (expected abstain)"
     },
     {
       "id": "docs-g0008",
