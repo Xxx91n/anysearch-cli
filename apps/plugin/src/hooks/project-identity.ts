@@ -21,9 +21,6 @@ export interface HookProject {
 }
 
 export function resolveHookProject(cwd: string, env: NodeJS.ProcessEnv): HookProject {
-  // The hook boundary passes process.env. A JS caller that omits it must fail
-  // loudly instead of silently using the live env behind a checked type.
-  if (!env) throw new TypeError("resolveHookProject requires env");
   try {
     let root = realpathSync(cwd);
     if (!statSync(root).isDirectory()) throw new Error("not a directory");

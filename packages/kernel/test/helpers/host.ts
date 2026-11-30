@@ -44,6 +44,9 @@ type TestEngineOptions = Omit<CreateEngineOptions, "host"> & {
  */
 export function withHost(opts: TestEngineOptions): CreateEngineOptions {
   const { env, cwd, ...rest } = opts;
-  const host = env === undefined && cwd === undefined ? captureHostEnv() : testHost(env ?? process.env, cwd);
+  if (cwd !== undefined && env === undefined) {
+    throw new TypeError("withHost requires env when cwd is supplied");
+  }
+  const host = env === undefined ? captureHostEnv() : testHost(env, cwd);
   return { ...rest, host };
 }

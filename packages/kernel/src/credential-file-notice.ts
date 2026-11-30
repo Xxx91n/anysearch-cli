@@ -24,12 +24,8 @@ export interface CredentialFileNotice extends Omit<CredentialFileFault, "kind"> 
   notice: string;
 }
 
-/**
- * Why the fix is not a restart: every search rereads the file. The CLI `ans
- * chat` session is the exception; naming it keeps the sentence from reading as
- * a claim about MCP's `ans_chat`, which re-resolves per call.
- */
-const REREAD_NOTE = "the next search rereads this file, so no restart is needed; a long-running ans chat keeps the copy it started with";
+/** Every search rereads the file; only the CLI `ans chat` process holds its startup parse. */
+const REREAD_NOTE = "the next search rereads this file, so no restart is needed; a running `ans chat` keeps the copy it loaded at start — restart it to pick up the edit";
 
 /**
  * Sentences per kind. `unreadable` is a template with `{errno}` and `{remedy}`

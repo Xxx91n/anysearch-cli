@@ -289,8 +289,8 @@ export interface CompositionResult {
    */
   credentialSources?: CredentialSources;
   // This engine's per-request deadline in ms — 4000 by default, 8000 for MCP
-  // and `ans chat` (#654), or raised by `--deadline` / eval. Optional only for
-  // hand-built mocks; every createEngine result supplies it.
+  // and `ans chat`, or raised by `--deadline` / eval. Optional only for hand-built
+  // mocks; every createEngine result supplies it.
   requestTimeoutMs?: number;
 }
 
