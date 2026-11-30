@@ -73,9 +73,9 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // failed, instead of parsed out of a reporter.
 //
 // Design: a full run covers the shared judgments too — the gate is the only
-// mechanical stop before a push, so a broken change policy, workflow checker or
-// backfill fixture check should not wait for CI to notice. Incremental pushes
-// skip all of it.
+// mechanical stop before a push, so a broken change policy, workflow checker,
+// backfill fixture check or dependabot directory check should not wait for CI to
+// notice. Incremental pushes skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.

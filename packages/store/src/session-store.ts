@@ -680,6 +680,32 @@ function splitContentHits(hits: MemoryHit[]): { lexical: MemoryHit[]; vector: Me
   };
 }
 
+/**
+ * Memory rows whose vector is missing or belongs to another model identity, read
+ * from the real database in read-only mode. Matches backfillEmbeddings' `owes`
+ * predicate (archived = 0 + has text), so running the backfill really drives
+ * this to zero; rows the backfill cannot embed are not counted.
+ */
+export function readMemoryVectorBacklogFile(dbPath: string, model: string): number | null {
+  if (model === EMBEDDING_MODEL_UNAVAILABLE) return null;
+  const db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    const tables = new Set(
+      (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name),
+    );
+    if (!tables.has("retrieval_results") || !tables.has("memory_embeddings")) return null;
+    return (db.prepare(
+      "SELECT COUNT(*) AS n FROM retrieval_results r " +
+      "LEFT JOIN memory_embeddings m ON m.memory_id = r.id " +
+      "WHERE r.archived = 0 " +
+      "AND trim(coalesce(r.title, '') || ' ' || coalesce(r.snippet, '')) <> '' " +
+      "AND (m.memory_id IS NULL OR m.model <> ?)",
+    ).get(model) as { n: number }).n;
+  } finally {
+    db.close();
+  }
+}
+
 export class SqliteSessionStore implements SessionStore {
   private db: Database.Database;
   // #187: one ledger over the store's single connection. Registration refreshes
@@ -2300,16 +2326,10 @@ export class SqliteSessionStore implements SessionStore {
   }
   // vector arm telemetry + breaker state (report-only).
   // async — arm presence requires the optional-import probe.
-  public async vectorTelemetry(): Promise<{ writes: number; pendingVectors: number; armQueries: number; armHits: number; embeds: number; failures: number; circuitOpen: boolean; absent: boolean; fromDb: number; staleModel: number }> {
+  public async vectorTelemetry(): Promise<{ writes: number; pendingVectors: number; armQueries: number; armHits: number; embeds: number; failures: number; circuitOpen: boolean; absent: boolean; fromDb: number }> {
     const pkg = await armTelemetry();
-    const model = await embeddingModelId();
-    // Rows written under another identity are invisible to the filtered arm;
-    // report them so "arm is fine" never hides a pin upgrade that needs a run.
-    const staleModel = model === EMBEDDING_MODEL_UNAVAILABLE ? 0 : (this.db.prepare(
-      "SELECT COUNT(*) AS n FROM memory_embeddings WHERE model IS NULL OR model <> ?",
-    ).get(model) as { n: number }).n;
     return { ...this.embedTel, embeds: pkg.embeds, failures: pkg.failures, circuitOpen: pkg.circuitOpen, absent: pkg.absent,
-      fromDb: (this.db.prepare("SELECT COUNT(*) as n FROM memory_embeddings").get() as { n: number }).n, staleModel };
+      fromDb: (this.db.prepare("SELECT COUNT(*) as n FROM memory_embeddings").get() as { n: number }).n };
   }
 
   // synchronous embed at write; failure records pendingVector (recoverable via backfill-vectors).

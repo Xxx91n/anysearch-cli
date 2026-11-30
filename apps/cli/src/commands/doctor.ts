@@ -31,6 +31,7 @@ import {
   permissionsRecordCovers,
   embeddingModelId,
   EMBEDDING_MODEL_UNAVAILABLE,
+  readMemoryVectorBacklogFile,
   readMigrationStatus,
   type ChunkVectorBacklog,
   type MigrationLayoutStatus,
@@ -543,9 +544,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             name: "vector arm",
             state: "ready",
             mode: "offline",
-            detail: `present embeds=${telemetry.embeds} failures=${telemetry.failures}`
-              + (telemetry.staleModel > 0 ? ` staleModel=${telemetry.staleModel} (run ${BACKFILL_COMMAND})` : "")
-              + (telemetry.circuitOpen ? " circuitOpen" : ""),
+            detail: `present embeds=${telemetry.embeds} failures=${telemetry.failures}${telemetry.circuitOpen ? " circuitOpen" : ""}`,
           });
         }
       } catch (error) {
@@ -1210,6 +1209,20 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             mode: "offline",
             detail: chunk.detail,
           });
+        }
+        // 记忆向量只读真库统计：doctor 上面那行 vector arm 用的是内存库，
+        // 那里的计数恒为 0，不能拿来判断升级后要不要补。
+        if (chunkModel !== EMBEDDING_MODEL_UNAVAILABLE) {
+          const staleMemories = readMemoryVectorBacklogFile(dbPath, chunkModel);
+          if (staleMemories !== null && staleMemories > 0) {
+            report.add({
+              layer: "data",
+              name: "记忆向量",
+              state: "unconfigured",
+              mode: "offline",
+              detail: `${staleMemories} 条记忆向量属于旧模型或还没写，跑 ${BACKFILL_COMMAND} 重算`,
+            });
+          }
         }
       } catch (error) {
         report.add({

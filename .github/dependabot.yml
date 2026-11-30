@@ -15,13 +15,9 @@ updates:
           - "minor"
           - "patch"
 
-  # npm: one entry, at the repo root. dependabot reads the lockfile in the
-  # directory it is given; pnpm-lock.yaml at the root covers every workspace
-  # importer, and per-package entries have no lockfile of their own (they would
-  # report "no lockfile" and open nothing). The 3-day cooldown sits one day
-  # above minimumReleaseAge (2 days), so an arriving PR is installable without a
-  # fresh-resolution stall. versioning-strategy: lockfile-only keeps the
-  # save-exact pins in package.json; the bot may only move the lockfile.
+  # npm 只留根目录一条：根 pnpm-lock.yaml 覆盖所有 workspace importer，
+  # 子目录条目没有自己的 lockfile，开了也不出 PR。weekly / minor+patch 合并 /
+  # 3 天 cooldown（比 2 天龄期门禁多一天）/ 只动 lockfile。
   - package-ecosystem: "npm"
     directory: "/"
     versioning-strategy: lockfile-only

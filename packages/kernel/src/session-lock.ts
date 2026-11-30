@@ -91,31 +91,36 @@ export const SESSION_LOCKS_DIRNAME = "locks";
  */
 export const SESSION_LEASE_DIRNAME = "leases";
 
+let warnedLooseSessionDir = false;
+
 /**
  * The session record directory is private: the raw JSONL holds whatever the
  * user pasted. A new directory is created 0700; an existing one left at a
  * looser mode by an older build is tightened too, but only when this process
  * owns it — ANS_PI_SESSION_DIR may point at a directory someone else created.
  * Tightening a directory the user opened deliberately (a shared group dir) is
- * announced first, because another account loses access. Best effort on
- * Windows, where POSIX modes are no-ops; ACLs are #711's job.
+ * announced once, because another account loses access. Windows has no POSIX
+ * modes; its ACL pass is elsewhere.
  */
 export function ensurePrivateSessionDir(dir: string): void {
   const existed = existsSync(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  if (!existed) return;
+  if (!existed || process.platform === "win32") return;
   try {
     const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
     if (uid !== undefined && statSync(dir).uid !== uid) return;
     const mode = statSync(dir).mode & 0o777;
     if (mode & 0o077) {
-      process.stderr.write(
-        "[anysearch] WARN: session dir " + dir + " is " + mode.toString(8) +
-        ", tightening to 0700 (other accounts on this machine lose access)\n",
-      );
+      if (!warnedLooseSessionDir) {
+        warnedLooseSessionDir = true;
+        process.stderr.write(
+          "[anysearch] WARN: session dir " + dir + " is " + mode.toString(8) +
+          ", tightening to 0700 (other accounts on this machine lose access; shown once per process)\n",
+        );
+      }
       chmodSync(dir, 0o700);
     }
-  } catch { /* best effort: not the owner, or the platform has no POSIX modes */ }
+  } catch { /* best effort: not the owner, or the mode cannot be changed */ }
 }
 
 const POLL_MS = 50;

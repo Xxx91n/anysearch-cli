@@ -201,6 +201,7 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
 export function __setEmbeddingModuleForTest(m: EmbeddingModule | null | "auto"): void {
   forced = m === "auto" ? undefined : m;
   modPromise = undefined;
+  warnedBareModelId = false; // the one-time notice is part of the module identity
 }
 
 // ponytail: test-only seam — run the cache-dir handoff against a stand-in module.

@@ -21,10 +21,8 @@ import { resolveHookProject } from "./project-identity.js";
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
 import { ansProjectPolicyPath } from "@anysearch-cli/store/paths";
 
-// Server-provided strings can carry control characters; flatten them before
-// they reach stderr so a value cannot forge a log line. Newlines become spaces
-// so a multi-line body still reads as one line. Same rule as clean() in
-// packages/kernel/src/pi-runtime.ts — keep the two in step.
+// 控制字符能把一行日志伪造成两行，这里先压平；换行换成空格，正文仍读得成
+// 一行。规则与 kernel 的 clean() 相似但不同（那边连制表符一起删），别互相照抄。
 function cleanLogText(value: string): string {
   return value
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "")
