@@ -12,10 +12,12 @@ Wayfinder 票 #97。每张等上游的票写一段：出现什么具体事实就
 `packages/embedding/package.json`）在自己的 `dependencies`/`peerDependencies` 里
 声明了 `onnxruntime-common`——也就是 `transformers.node.cjs` 里的
 `require("onnxruntime-common")` 不再是没声明的外部依赖。确认方法：看新版本发布出来
-的包清单；确认后删掉三样东西——作用域内的 `Module._resolveFilename` 补丁
-（`patchOnnxruntimeCommonResolve`，`packages/embedding/src/index.ts`），以及
-我们自己声明的 `onnxruntime-common@1.30.0` optionalDependency 和
-`packages/embedding/test/transformers-ghost-dep.test.ts`。
+的包清单；确认后删掉作用域内的 `Module._resolveFilename` 补丁
+（`patchOnnxruntimeCommonResolve`，`packages/embedding/src/index.ts`）和我们自己
+声明的 `onnxruntime-common@1.30.0` optionalDependency，再删掉
+`packages/embedding/test/transformers-ghost-dep.test.ts` 里的 guard (b)（配对断言）。
+guard (a) 跟 ghost dep 无关——它守的是「src 里禁止直接 import transformers」，
+静态引入会让 tsup 的 CJS 打包崩、fail-open 也没了——留着。
 
 状态更新 (2026-12-01): 对着 npm registry 上 4.3.2 的包清单核过，仍然只有 sharp /
 onnxruntime-node / onnxruntime-web / jinja / tokenizers，没有 `onnxruntime-common`；
