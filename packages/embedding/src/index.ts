@@ -25,10 +25,13 @@ let envConfigured = false;
 // our copy. The require() entry (transformers.node.cjs) is what the patch can
 // reach; the .mjs path uses the ESM resolver which cannot be scoped without
 // loader hooks. Patch is process-global but idempotent + single-callsite.
-// Bump rule: check the new manifest first. If it declares onnxruntime-common,
-// delete the optionalDependency named onnxruntime-common, this patch and the
-// block above, guard (b) in transformers-ghost-dep.test.ts (keep guard (a)),
-// and the now-dead Module import, ResolveFilename type and resolverPatched.
+// Bump rule: if the new manifest declares onnxruntime-common, delete the
+// optionalDependency named onnxruntime-common, this patch and the block above,
+// its call in loadTransformers, guard (b) in transformers-ghost-dep.test.ts
+// (with transformersEntry, effectiveOrtCommonVersion and the existsSync import;
+// keep guard (a)), plus Module, ResolveFilename and resolverPatched.
+// If it still does not declare it, re-pin onnxruntime-common to the
+// onnxruntime-node version the new transformers pins.
 type ResolveFilename = (request: string, parent: { filename?: string } | undefined, ...rest: unknown[]) => string;
 const selfRequire = createRequire(import.meta.url);
 let resolverPatched = false;
