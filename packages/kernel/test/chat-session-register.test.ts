@@ -299,19 +299,12 @@ async function main() {
       "M3: two handle-less calls get distinct sessions");
   }
 
-  // ---------- M4: malformed handles are refused before the store sees them ----------
+  // ---------- M4: the handle rule ----------
   {
-    let ensured = 0;
-    const store = {
-      createSession: async () => {
-        throw new Error("must not mint on an invalid supplied handle");
-      },
-      ensureSession: async () => { ensured++; },
-    } as unknown as ChatRegistrationStore;
     // The handle rule has one home (the kernel predicate) and one enforcement
     // point (the MCP tool, which refuses to thread a malformed handle at all);
-    // registration itself must not re-decide it.
-    check(ensured === 0, "M4: registration alone never runs ensureSession");
+    // registration itself must not re-decide it, so this block pins the
+    // predicate only.
     check(isValidSessionHandle("a"), "M4: 1 visible ASCII char is accepted");
     check(isValidSessionHandle("0123456789abcdef"), "M4: 32-hex (CLI anchor shape) accepted");
     check(isValidSessionHandle("8f14e45f-ea0f-4f3a-9c1b-2c3d4e5f6a7b"), "M4: UUID shape accepted");

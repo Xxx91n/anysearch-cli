@@ -18,25 +18,21 @@ import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUse
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
-
-/** One guarded stderr write: a dead stderr must not break the command. */
-function writeStderr(line: string): void {
-  try { process.stderr.write(line); } catch { /* stderr unavailable */ }
-}
+import { writeStderrDiagnostic } from "@anysearch-cli/retriever";
 
 /**
  * Design: the two sentences a session fault produces live here, beside their
  * only writer — `chat.ts` is where a CLI user reads them.
  */
 function warnCliSessionFault(fault: ChatSessionFault): void {
-  writeStderr(
+  writeStderrDiagnostic(
     "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
     fault.message + " — continuing without memory anchors\n",
   );
 }
 
 function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): void {
-  writeStderr(
+  writeStderrDiagnostic(
     fault.kind === "init-missing"
       ? "[warn] session store lacks initBudget — continuing unmetered\n"
       : "[warn] budget sync failed for " + fault.sessionId + ": " +
@@ -99,10 +95,10 @@ export function createChatEngine(
 export async function runChat(argv: string[]): Promise<number> {
   let flags, options;
   try { ({ flags, options } = parseChatArgv(argv)); }
-  catch (error: any) { writeStderr(error.message + "\n"); return 2; }
+  catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 2; }
   const query = options.retryInterrupted ? undefined : options.query;
   if (!options.retryInterrupted && !options.list && !(options.print ? query?.trim() : query)) {
-    writeStderr('用法：ans chat [-p] [--continue | --session ID] "问题"\n接着问被打断的那轮：ans chat -c [--session ID]\n查看会话：ans chat --list [--unassigned]\n');
+    writeStderrDiagnostic('用法：ans chat [-p] [--continue | --session ID] "问题"\n接着问被打断的那轮：ans chat -c [--session ID]\n查看会话：ans chat --list [--unassigned]\n');
     return 2;
   }
   const printOnly = options.print || options.retryInterrupted;
@@ -132,7 +128,7 @@ export async function runChat(argv: string[]): Promise<number> {
   // warning names that path.
   const credentialFile = readUserCredentials({ home: host.home });
   const credentialFault = credentialFileWarning(credentialFile);
-  if (credentialFault) writeStderr("[config] " + credentialFault + "\n");
+  if (credentialFault) writeStderrDiagnostic("[config] " + credentialFault + "\n");
 
   let engine: CompositionResult;
   let domain: DomainConfigPort;
@@ -220,7 +216,7 @@ export async function runChat(argv: string[]): Promise<number> {
     requestedSessionId = selectChatSession(store, options, project.root,
       printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
-  } catch (error: any) { writeStderr(error.message + "\n"); return 1; }
+  } catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
   const cfg = resolveLlmConfig({ home: host.home, env: host.env, cwd: host.cwd, flags, credentialsFile: credentialFile });
@@ -231,11 +227,11 @@ export async function runChat(argv: string[]): Promise<number> {
     // half config names the missing field instead, except an empty [llm] (no
     // fields at all), which gets both; a broken user file never gets the hint.
     const gap = formatLlmConfigGap(cfg);
-    if (gap) writeStderr(gap + "\n");
+    if (gap) writeStderrDiagnostic(gap + "\n");
     if (needsLlmSetupHint(cfg)) {
-      writeStderr("LLM provider not configured.\n");
-      writeStderr("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath(host.home) + ")\n");
-      writeStderr("Or:       export ANS_LLM_PROVIDER=anthropic ANS_LLM_MODEL=claude-sonnet-4-6\n");
+      writeStderrDiagnostic("LLM provider not configured.\n");
+      writeStderrDiagnostic("Set with: ans llm set anthropic claude-sonnet-4-6  (writes " + userConfigPath(host.home) + ")\n");
+      writeStderrDiagnostic("Or:       export ANS_LLM_PROVIDER=anthropic ANS_LLM_MODEL=claude-sonnet-4-6\n");
     }
     return 3;
   }
@@ -254,7 +250,7 @@ export async function runChat(argv: string[]): Promise<number> {
       contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
   } catch (e: any) {
-    writeStderr("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
+    writeStderrDiagnostic("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
     return 3;
   }
 
@@ -299,7 +295,7 @@ export async function runChat(argv: string[]): Promise<number> {
         // prefix matches the CLI's other warnings; a dead stderr must not abort
         // the command, which is why the write is guarded.
         warn: (m) => {
-          writeStderr("[warn] " + m + "\n");
+          writeStderrDiagnostic("[warn] " + m + "\n");
         },
         fallbackText: "this run falls back to the session account",
         // Best-effort context link: which conversation this task ran under. The
@@ -336,7 +332,7 @@ export async function runChat(argv: string[]): Promise<number> {
             break;
           case "start":
             listenForInterrupt();
-            if (!project.root) writeStderr("[提示] 无法确定当前项目，不能自动选择最近会话。\n");
+            if (!project.root) writeStderrDiagnostic("[提示] 无法确定当前项目，不能自动选择最近会话。\n");
             if (!printOnly) {
               console.log("ans chat: " + query);
               console.log("---");
@@ -390,10 +386,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // Design: a lost memory write means the answer must not be printed as if the
     // turn had been recorded. The kernel carries the answer it cost.
     if (error instanceof ChatTurnDrainError) {
-      if (error.answer) writeStderr("模型已答完，但收尾出错，本次没有输出答案。\n");
+      if (error.answer) writeStderrDiagnostic("模型已答完，但收尾出错，本次没有输出答案。\n");
     }
     if (error instanceof ChatTurnForkError) {
-      writeStderr("新会话登记失败，本次没有发送问题。\n");
+      writeStderrDiagnostic("新会话登记失败，本次没有发送问题。\n");
       return 1;
     }
     throw error;
@@ -404,11 +400,11 @@ export async function runChat(argv: string[]): Promise<number> {
   // Contention, not a crash: the wording (and what it says about clearing a
   // dead lease) comes from the kernel, so both hosts print the same sentence.
   if (result.outcome === "session-busy") {
-    if (result.error?.busy) writeStderr(chatAttemptBusyText(result.error.busy) + "\n");
+    if (result.error?.busy) writeStderrDiagnostic(chatAttemptBusyText(result.error.busy) + "\n");
     return 1;
   }
   if (result.outcome === "session-unavailable") {
-    writeStderr(sessionUnavailableSentence(result.sessionUnavailable));
+    writeStderrDiagnostic(sessionUnavailableSentence(result.sessionUnavailable));
     return 1;
   }
 
@@ -474,7 +470,7 @@ export async function runChat(argv: string[]): Promise<number> {
     // Only `-p` holds an answer back to print. An interactive stop already
     // showed whatever the model streamed, so there is no lost answer to report.
     if (printOnly && !scriptedPrintAnswer(result).missing) {
-      writeStderr("模型已答完，但收尾时被中断，本次没有输出答案。\n");
+      writeStderrDiagnostic("模型已答完，但收尾时被中断，本次没有输出答案。\n");
     }
     return 130;
   }
@@ -482,7 +478,7 @@ export async function runChat(argv: string[]): Promise<number> {
   if (!printOnly) return 0;
   const printed = scriptedPrintAnswer(result);
   if (printed.missing) {
-    writeStderr("模型没有返回答案。\n");
+    writeStderrDiagnostic("模型没有返回答案。\n");
     return 1;
   }
   process.stdout.write(printed.text);

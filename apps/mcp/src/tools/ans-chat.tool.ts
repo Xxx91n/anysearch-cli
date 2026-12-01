@@ -581,12 +581,13 @@ export function registerAnsChat(
           // so the row is read before the turn starts.
           // 会话查询走 ChatSessionPort；具体 store 满足它，所以这是普通赋值。
           const sessionStore: ChatSessionPort = eng.store;
-          const previousChat = typeof requestedSessionId === "string"
-            ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
-          // One verdict, four readers: the record lookup, the warning below, and
-          // the two request fields the kernel reads. Four separate calls could
-          // drift apart and warn about a handle the turn then threads anyway.
+          // One verdict, five readers: the chat-row lookup, the PI record lookup,
+          // the warning below, and the two request fields the kernel reads. Five
+          // separate calls could drift apart and warn about a handle the turn
+          // then threads anyway.
           const handleOk = isValidSessionHandle(requestedSessionId);
+          const previousChat = handleOk
+            ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
           // "This handle has no record" and "I cannot tell what it has" are
           // different answers. Treating the second as the first would let an
           // unregistered handle answer from an empty in-memory session while a

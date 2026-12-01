@@ -16,7 +16,9 @@
 //   R10 a caller that was already gone runs nothing at all;
 //   R11 another attempt holding the conversation is a busy turn, carrying the
 //       lease facts the host words;
-//   R12 a declared [budget] with no task object to hold it stops the run.
+//   R12 a declared [budget] with no task object to hold it stops the run;
+//   R13 a handed-over task object is a billing promise: a scripted run that
+//       established no scope stops, even when the object carries no taskId.
 //
 // The stream is a faux provider in pi-ai's own event union, so these assertions
 // are about the wiring this module owns, not about a model.
@@ -26,7 +28,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runChatTurn, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult } from "../src/chat-turn";
+import { runChatTurn, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type ChatTurnTask } from "../src/chat-turn";
 import { runChatAttempt, type ChatCollisionChoice } from "../src/chat-attempt";
 import { piSessionKey } from "../src/pi-runtime";
 import type { SessionBudgetFault } from "../src/session-budget";
@@ -189,6 +191,7 @@ async function turn(opts: {
   onBusy?: (sessionId: string) => Promise<ChatCollisionChoice>;
   onFault?: (fault: ChatSessionFault) => void;
   onBudgetFault?: (fault: SessionBudgetFault & { sessionId: string }) => void;
+  task?: ChatTurnTask;
 }): Promise<ChatTurnResult> {
   return runChatTurn({
     host: opts.host ?? host,
@@ -208,7 +211,7 @@ async function turn(opts: {
       durableStore: true,
     },
     llm: llmWith(opts.streamFn),
-    task: opts.ledger
+    task: opts.task ?? (opts.ledger
       ? {
           taskId: "task-769",
           prewired: {
@@ -216,7 +219,7 @@ async function turn(opts: {
             taskBudget: { taskId: "task-769", ledger: opts.ledger },
           } as unknown as TaskBudgetWiring,
         }
-      : undefined,
+      : undefined),
     session: {
       syncBudget: true,
       ...(opts.onFault ? { onFault: opts.onFault } : {}),
@@ -466,6 +469,23 @@ async function main() {
     assert(result.error?.kind === "budget" && result.error.reason === "budget-not-established",
       "R12: the stop is a budget fault, not a run failure (got " + JSON.stringify(result.error) + ")");
     assert(result.usage.run === null, "R12: no provider call was made");
+  }
+
+  // ---------- R13: a handed-over task object is a billing promise ----------
+  {
+    // The CLI always hands over a task object; its taskId exists only when the
+    // program registered one. A failed registration must stop a scripted run,
+    // not quietly fall back: that is the pre-#769 CLI behavior.
+    const result = await turn({
+      streamFn: answerStream("should not run"),
+      scripted: true,
+      task: {},
+    });
+    assert(result.outcome === "budget-stopped",
+      "R13: a promised but unestablished task scope stops the run (got " + result.outcome + ")");
+    assert(result.error?.kind === "budget" && result.error.reason === "budget-not-established",
+      "R13: the stop is a budget fault (got " + JSON.stringify(result.error) + ")");
+    assert(result.usage.run === null, "R13: no provider call was made");
   }
 
   console.log("--- chat-turn run tests: " + passed + " passed, " + failed + " failed ---");

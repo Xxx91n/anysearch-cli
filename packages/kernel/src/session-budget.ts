@@ -2,12 +2,16 @@
 //
 // Declared [budget] initializes/refreshes the row's caps; no [budget] releases
 // an existing row to unlimited (spend kept); any fault is reported and the
-// caller drops the ledger (unmetered). Design: the words are NOT built here —
+// caller drops the session ledger. That does not make the run unmetered when a
+// task budget scope is already established — the task row still bills it.
+// Design: the words are NOT built here —
 // the CLI writes one stderr line per run, a resident MCP server dedupes by
 // corner, and the two need the same facts in different sentences.
 //
-// Design: the Active Domain is read once, at registration, so a mid-run domain
-// switch does not re-initialize the caps of a conversation already running.
+// Design: this syncs the caps of the domain object handed over at registration,
+// so a mid-run domain switch does not re-initialize a conversation already
+// running. A TOML edit made later is picked up by the runtime's run-boundary
+// refresh (`PiAgentRuntime`, #188), not here.
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
 import type { SessionPort } from "./ports";
 

@@ -393,6 +393,15 @@ export interface ChatTurnEngine {
   durableStore: boolean;
 }
 
+/**
+ * The host's task-side inputs.
+ *
+ * Passing this object at all is a promise that a SCRIPTED turn is task-backed:
+ * it must end with a task budget scope or a fault. Both current hosts always
+ * pass one; they also use it for warnings and the task-to-session link. A
+ * caller with no task-side inputs may omit it, and only a DECLARED [budget]
+ * stops that scripted run.
+ */
 export interface ChatTurnTask {
   taskId?: string;
   /** Where the budget wiring reports a degraded corner. */
@@ -516,6 +525,10 @@ export interface ChatTurnResult {
  * Design: the CLI must not print an answer whose memory write was lost, and it
  * says so in its own sentence — so the answer travels here instead of being
  * printed and retracted. The MCP host never sees this (its rule is `ignore`).
+ *
+ * Design: the original error rides along as `cause`. This class exists so a
+ * failed write is diagnosable, and flattening it to a message would drop the
+ * code and stack that make it so.
  */
 export class ChatTurnDrainError extends Error {
   constructor(
@@ -523,7 +536,7 @@ export class ChatTurnDrainError extends Error {
     /** The run's answer, so the host can judge what its own sentence costs. */
     readonly answer: string | undefined,
   ) {
-    super(cause instanceof Error ? cause.message : String(cause));
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
     this.name = "ChatTurnDrainError";
   }
 }
@@ -579,11 +592,12 @@ export async function runChatTurn(
     });
     taskBudgetScope = wiring.taskBudget;
     taskBudgetFault = wiring.taskBudgetFault;
-    // A host that asked to bill a task, and got neither a scope nor a fault,
-    // cannot run a scripted turn: the paid request would go unaccounted. A host
-    // that handed over no task at all is billing the session form (or nothing),
-    // which is its own decision — only a DECLARED [budget] is refused there,
-    // and the wiring above already said so.
+    // A host that handed over a task object promised task billing: a scripted
+    // run cannot continue without a scope, or the paid request goes unaccounted.
+    // A caller outside both hosts may omit it (the session form); only a
+    // DECLARED [budget] is refused there, and the wiring above already said so.
+    // Both current hosts always pass one, so a failed CLI task registration
+    // still stops `-p` exactly as it did before #769.
     if (task && input.request.scripted && !taskBudgetFault && !taskBudgetScope) {
       taskBudgetFault = "no task budget scope was established";
     }
