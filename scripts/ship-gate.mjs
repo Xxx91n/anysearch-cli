@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // scripts/ship-gate.mjs
 //
-// — Release smoke gate (blocking). Single-file Node stdlib only.
+// — Release smoke gate (blocking).
+// — Node stdlib plus the product's better-sqlite3 (resolved from packages/store) for schema checks.
 // — asserts all published package versions != "0.0.0".
-// — Ponytail floor: no execa / chalk / external packages.
+// — Ponytail floor: no execa / chalk; no new external packages.
 //
 // Steps:
 // 1. task parity + rg static assertions (workspace + version pin + registry)
@@ -807,18 +808,31 @@ function stepStaticAssertions() {
     try {
       Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
     } catch (err) {
-      fail("1o: better-sqlite3 unavailable (install workspace deps): " + (err instanceof Error ? err.message : String(err)));
+      failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + (err instanceof Error ? err.message : String(err)));
     }
     const db = new Sqlite(":memory:");
+    const problems = [];
     try {
-      db.exec(fs.readFileSync(schemaPath, "utf8"));
-    } catch (err) {
-      fail("1o: schema.sql does not build: " + (err instanceof Error ? err.message : String(err)));
+      try {
+        db.exec(fs.readFileSync(schemaPath, "utf8"));
+      } catch (err) {
+        problems.push("schema.sql does not build: " + (err instanceof Error ? err.message : String(err)));
+      }
+      if (problems.length === 0) {
+        const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
+        if (t0Cols.length === 0) {
+          problems.push("t0_preferences table missing");
+        } else {
+          for (const col of ["source_label", "trace_id"]) {
+            if (!t0Cols.includes(col)) problems.push("t0_preferences schema missing " + col);
+          }
+        }
+      }
+    } finally {
+      db.close();
     }
-    const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
-    if (t0Cols.length === 0) fail("1o: t0_preferences table missing");
+    for (const problem of problems) fail("1o: " + problem);
     for (const col of ["source_label", "trace_id"]) {
-      if (!t0Cols.includes(col)) fail("1o: t0_preferences schema missing " + col);
       if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
         fail("1o: t0_preferences migration missing " + col);
     }
