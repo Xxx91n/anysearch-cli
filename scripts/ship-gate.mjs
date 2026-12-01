@@ -787,8 +787,11 @@ function stepStaticAssertions() {
     for (const tok of ["TaggedGap", "distillGap(messages: any[], fromIdx: number): TaggedGap"])
       if (!pipeline.includes(tok)) fail("1o: memory pipeline missing tagged gap" + tok);
     const store = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
+    // The preference layer moved to its own module; the source gate and the
+    // preference columns live there now.
+    const prefs = fs.readFileSync(path.join(ROOT, "packages/store/src/t0-preferences.ts"), "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
-      if (!store.includes(tok)) fail("1o: session-store missing" + tok);
+      if (!store.includes(tok) && !prefs.includes(tok)) fail("1o: store preference layer missing" + tok);
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
     const chain = fs.readFileSync(path.join(ROOT, "packages/store/src/access-chain.ts"), "utf8");
