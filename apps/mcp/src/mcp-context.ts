@@ -24,6 +24,9 @@ import { CLIENT_INFO_META_KEY, type ServerContext } from "@modelcontextprotocol/
 
 interface McpRequestIdentity {
   clientInfoName?: string;
+  // The raw x-ans-project header the HTTP host sent, if any. Resolved to a
+  // project root only when a tool actually needs the workspace (recall_memory).
+  projectHeader?: string | string[];
   // #209: request-scoped cancellation for the stateless HTTP path. The SDK's
   // handler context signal only aborts via a `notifications/cancelled` on the
   // same connection; stateless HTTP (a fresh server per POST) has no such
@@ -45,6 +48,11 @@ export function currentMcpIdentity(): McpRequestIdentity | undefined {
 
 export function currentRequestSignal(): AbortSignal | undefined {
   return storage.getStore()?.signal;
+}
+
+/** The raw x-ans-project header for this request, if the host sent one. */
+export function currentProjectHeader(): string | string[] | undefined {
+  return storage.getStore()?.projectHeader;
 }
 
 // A client name is untrusted wire data: only a non-empty string is forwarded.

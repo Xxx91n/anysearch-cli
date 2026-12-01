@@ -1,3 +1,37 @@
+## Unreleased — #728: dsh 的工作区改走请求头，不再塞进 projectPaths
+
+一句话说清：**HTTP MCP 没有「每次请求的工作区」，dsh 以前把自己的项目根塞进 `recall_memory` 的 `projectPaths` 参数，和「模型自己选的跨项目范围」挤在同一个字段里；现在宿主的工作区走带外的 `x-ans-project` 请求头，模型传的 `projectPaths` 原样透传，不再被宿主覆盖。头缺失、是相对路径、或指的不是项目根，都按「没有工作区」处理，绝不回退到 server 自己的 cwd。stdio 一点没变：宿主 cwd 就是当前工作区。**
+
+### Changed
+
+- **HTTP 认工作区请求头**（`packages/kernel/src/wire-headers.ts`、`apps/mcp/src/request-workspace.ts`、`apps/mcp/src/http.ts`、`apps/mcp/src/project-index.ts`、`apps/mcp/src/mcp-context.ts`）：头名和值的编解码放进 `@anysearch-cli/kernel/wire-headers`（`ANS_PROJECT_HEADER` + `encodeProjectHeader`/`decodeProjectHeader`），dsh 发、mcp 收各调一个，两端不会写漂；常量只从该子路径导入，避免 barrel 把 store 拖进 dsh 的零依赖 bundle。HTTP 入口只把 `x-ans-project` 的原始值挂在请求上下文上；`recall_memory` 真要查项目索引时才把它解析成项目根，别的工具和「内部命中已够」的调用都不做 fs 探测；模型传了显式 `projectPaths` 时连头都不解析。头值 percent-encode：HTTP 头只能是 ByteString，非 ASCII 项目根直接发会让 fetch 抛错、把调用吞成空。重复头（多个值）、非法 percent 编码、相对路径、或解析不到项目根都算没有工作区，报原来那句 `the HTTP MCP server has no per-request workspace`，不回退到 server cwd，也不回显路径。显式 `projectPaths` 仍然优先，校验报错文案保持原样。校验和显式 `projectPaths` 共用一个 `resolveProjectRoot`，两边不会改漂。
+- **版本耦合**（`docs/mcp-server.md`）：这个头只有带本改动的 ans-mcp 才认；老 ans-mcp 不认识，而 dsh 又不再往 `projectPaths` 塞项目根，所以 dsh 插件和 ans-mcp 要一起升级。已写进文档。
+- **dsh 改发请求头**（`apps/dsh-plugin/src/index.ts`）：`callAnsTool` 删掉把宿主 `projectRoot()` 注入 `projectPaths` 的 `suppliedScope` 逻辑，改为在 `tools/call` 上带 `x-ans-project` 头（值先 percent-encode）；模型自己传的 `projectPaths` 原样发出去，不再被覆盖。
+- **文档**（`docs/mcp-server.md`）：把「dsh adapter passes its own workspace」那段改成请求头口径，写明头缺失、相对路径、非项目根都算没有工作区。
+
+### Tests
+
+- `apps/mcp/test/recall-http-scope.test.ts`：有效头被当成当前项目；缺失、空、相对、非项目根、重复头、非法 percent 编码都落回同一句「没有 per-request workspace」，不回退 cwd；含 `%` 的目录名和 percent-encode 的非 ASCII 路径都能 decode 回项目；一条走真实 `createHttpApp` 的端到端用例，验证「读头 → 请求上下文 → recall_memory 取用」整条链路（带头读对应项目，无头不复用 server cwd）。
+- `apps/dsh-plugin/test/dsh-plugin.test.ts`：`recall_memory` 请求体里没有宿主注入的 `projectPaths`、头里有工作区；模型传 `projectPaths` 时原样保留且头仍带工作区；非 ASCII 项目根经编码后不塌成空结果；项目根未知（cwd 不在项目里）时调用照常、但请求头里没有 `x-ans-project`。
+
+## Unreleased — #729: 偏好 promote 挡密钥，MEMORY.md 不收明文副本
+
+一句话说清：**`ans pref remember` 和 `ans pref review --promote` 在写 `t0_preferences` 之前先过一遍 `containsSecret`，命中就拒，原因报 `secret`；被拒的值既不进表，也不投影到 `MEMORY.md`。会话写入早就这么挡，偏好 promote 现在用同一条规则。**
+
+### Changed
+
+- **`promotePreference` 补密钥闸**（`packages/store/src/session-store.ts`）：现有来源闸（`retrieved` / `memory`）之后、写库之前分别检查 `containsSecret(key)` 和 `containsSecret(value)`，任一命中就返回 `{ action: "rejected", reason: "secret" }`。key 和 value 不拼成一条串，避免「`sk-deploy-notes` + 普通带数字的 value」被拼成假密钥。复用 `packages/store/src/secret.ts`，不新写规则也不引 gitleaks；CLI 原样把原因写到 stderr、退出码 1。历史库不回扫，已知盲区（截断密钥、罕见编码、跨字段拆开的密钥）照旧。
+- **`pref review --promote` 先 promote 再解隔离**（`apps/cli/src/commands/memory-preference.ts`）：被拒时隔离行保持原样，还能继续 `--drop`；成功才清隔离标记、盖掉 counterpart、再重写投影。投影失败会打一行 stderr，不静默；竞态下 resolve 失败时提示偏好已写入，并给出收尾命令。
+- **`recordCorrectionOnPreference` 也认密钥形状的 key**（`packages/store/src/session-store.ts`）：修正计数通道第一次修正会插一行 key-only 占位，密钥形状的 key 现在返回 `{ rejected: "secret" }`，不落 live 行；评测运行器也处理这条拒绝分支。
+- **`containsSecret` 的 `sk-` 加左边界**（`packages/store/src/secret.ts`）：`task-runner-…`、`disk-cache-…` 这类普通词不再被误判成密钥；空白/换行拆开的密钥仍用带边界的拼接候选抓回。会话写入和偏好写入共用同一条规则。
+
+### Tests
+
+- `packages/store/test/t0-preferences.test.ts`：密钥形状的 value 和 key 都返回 `rejected` + `secret`，`t0_preferences` 没有新行；普通值照常 promote；`task-runner-concurrency-limit` 不再误判。
+- `packages/store/test/secret-guard.test.ts`：`task-runner-…` / `disk-cache-…` 不再命中，字符串开头和分隔符后的真 key 仍然命中；空白/换行拆开的密钥仍能拼回；首段不带数字、下一行以 `-` 开头的折行密钥也能拼回。
+- `packages/store/test/eval-runner.test.ts`：`correct` 操作带 `expectRejectedReason: "secret"` 时，拒绝分支判为预期通过；声明了期望却没被拒、或没给 `expectCount` 也没声明拒绝，都会判失败；失败详情写明实际值与期望值。
+- `apps/cli/test/pref-secret.test.ts`：`ans pref remember k sk-…` 退出 1、stderr 带 `secret`、`MEMORY.md` 里没有这个值，普通值照常写出；`ans pref review --promote` 对历史隔离行里的密钥同样退出 1，表里不留行、投影不写、隔离状态不变；普通隔离行 promote 成功时退出 0、隔离标记清空、值进 `MEMORY.md`。
+
 ## Unreleased — #730: conformance runner 用 lockfile 里那一份
 
 一句话说清：**以前 CI 每次用 `npx -y` 从 registry 现解析 conformance runner，版本钉了但完整性没钉；现在它作为根 devDependency 进 lockfile，lane 改用 `pnpm exec conformance`，跑的就是审过、校验过的那一份。**
@@ -9,7 +43,6 @@
 ### Tests
 
 - 无新增测试：这条只换「跑的是哪一份」，lane 的 `continue-on-error`、expected-failures 基线和 spec target 都不变。
-
 ## Unreleased — #715: MCP 改凭据不用重启，按内容指纹整代换 provider
 
 一句话说清：**以前 MCP 只在启动时读一次 `~/.ans/credentials.json`，改 key 就得重启；现在每次搜索前重读一遍，内容指纹没变就什么都不做，变了就只重建搜索臂和读页臂这组 provider。旧代不兜底——解析失败就按「只剩环境变量」建新代，新 key 构造失败就让那臂缺席，绝不把上一代当作可用配置拿回来。已经在跑的搜索继续用旧代跑完，结果里的凭据记录也还是旧代那份。**
