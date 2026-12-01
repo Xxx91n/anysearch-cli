@@ -242,6 +242,7 @@ async function main() {
       return {
         calls,
         store: {
+          createSession: async (domain: string) => ({ id: "c-" + domain, domain, createdAt: "fake" }),
           ensureSession: async (id: string) => { calls.push("ensure:" + id); if (opts.fail) throw new Error("boom"); },
           initBudget: (id: string) => { calls.push("init:" + id); },
           clearBudgetCaps: (id: string) => { calls.push("clear:" + id); },
