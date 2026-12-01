@@ -4,7 +4,7 @@
 
 import type { FusedEnvelope, SearchRequest, SourceTraceLabel } from "@anysearch-cli/retriever";
 import type {
-  SessionStore, BudgetConfig, BudgetCaps, CompactionConfig,
+  BudgetConfig, BudgetCaps, CompactionConfig,
   Session, ChatSessionEntry, MemoryHit, ResumeAnchor, T0PreferenceRow, TaskBudgetLedger,
 } from "@anysearch-cli/store";
 export type { T0PreferenceRow, T0PreferenceInput } from "@anysearch-cli/store";
@@ -55,12 +55,9 @@ export interface RetrieverPort {
   readonly requestTimeoutMs?: number;
 }
 
-// SessionStorePort: re-export from store package (thin alias).
-export type SessionStorePort = SessionStore;
-
 /**
  * Design: 先收窄，假实现才写得出来；假实现就是第二份 adapter。决策 2A 要的第二份，就是它。
- * 这道缝早就开了（原 `SessionStorePort` 是个薄别名），这次不是新开，是改尺寸。
+ * 这道缝早就开了（`ports.ts` 里原来只是个薄别名），这次不是新开，是改尺寸。
  *
  * 一个口只列一个消费方真正用到的方法。口与口之间不互相继承：store 的真实现
  * 本来就同时满足它们，而假的实现只写自己那份。
@@ -277,7 +274,7 @@ export interface SummaryRebuildPlanShape {
     currentId: number | null;
     text: string | null;
   }>;
-  exclusions: Array<{ kind: "task" | "material" | "knowledge"; id: number; reason: "over-budget" | "missing-row" | "no-current-version" }>;
+  exclusions: Array<{ kind: "task" | "material" | "knowledge" | "summary"; id: number; reason: "over-budget" | "missing-row" | "no-current-version" }>;
   complete: boolean;
   reasons: string[];
   recordedSources: number;
