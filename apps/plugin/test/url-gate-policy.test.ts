@@ -113,6 +113,14 @@ async function main() {
     assert.equal(d.permission, "deny", "`.bad.example` names bad.example, so the entry must match");
   });
 
+  await test("an empty allow list is no domain cap, and deny still applies", async () => {
+    useCache([], ["bad.example"]);
+    const denied = await decide("mcp__anysearch__search_web", { query: "看 https://bad.example/x" });
+    assert.equal(denied.permission, "deny", "deny needs no allow list to work");
+    const free = await decide("mcp__anysearch__search_web", { query: "看 https://whatever.example/x" });
+    assert.equal(free.permission, undefined, "an empty allow list caps nothing, so there is nothing to ask");
+  });
+
   await test("a bare domain in the query still asks when it is not on the list", async () => {
     useCache(["good.example"], []);
     const d = await decide("mcp__anysearch__search_web", { query: "查 https://other.example/a" });

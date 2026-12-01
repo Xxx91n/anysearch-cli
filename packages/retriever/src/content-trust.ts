@@ -219,6 +219,8 @@ export function shouldAllowUrl(
     return { allowed: false, requiresHitl: false };
   }
   if (label.source === "user") return { allowed: true, requiresHitl: false };
+  // No entries means no domain cap; only a non-empty list can ask.
+  if (allowlistedHosts.length === 0) return { allowed: true, requiresHitl: false };
   if (allowlistedHosts.some((entry) => hostMatchesEntry(entry, host))) {
     return { allowed: true, requiresHitl: false };
   }

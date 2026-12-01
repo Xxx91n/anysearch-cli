@@ -186,6 +186,9 @@ export function hostMatchesEntry(entry: string, host: string): boolean {
  */
 export function decideHost(candidate: HostCandidate, policy: HostPolicy): HostDecision {
   if (policy.deny.some((entry) => hostMatchesEntry(entry, candidate.host))) return "deny";
+  // An empty allow list is "no domain cap", not "ask about everything": that is
+  // how fetch admission has always read it, and the other two gates follow it.
+  if (policy.allow.length === 0) return "allow";
   if (policy.allow.some((entry) => hostMatchesEntry(entry, candidate.host))) return "allow";
   return "ask";
 }

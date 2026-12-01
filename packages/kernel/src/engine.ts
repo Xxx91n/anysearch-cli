@@ -362,14 +362,18 @@ export class RetroaererdEngine {
     // the single source via a lazy-mtime reloader; nothing is cached in
     // the retriever. Empty allow = policy inactive (fail-open full fanout).
     const domainPolicy = this.urlPolicy?.() ?? null;
-    const domainActive = !!domainPolicy && domainPolicy.allow.length > 0;
+    // A deny list alone still decides something: results from those hosts must be
+    // dropped. An empty allow list is no cap, not an inactive policy.
+    const domainActive = !!domainPolicy && (domainPolicy.allow.length > 0 || domainPolicy.deny.length > 0);
+    // Only a non-empty allow list can be sent to a provider as includeDomains.
+    const domainCapped = !!domainPolicy && domainPolicy.allow.length > 0;
     // Capability-negotiated pre-filter: includeDomains is sent only to providers
     // that declare domainFilterSupported; the rest degrade to post-filter-only
     // and are named in the pre audit event (no faked filtering).
-    const sentProviders = domainActive
+    const sentProviders = domainCapped
       ? allProviders.filter((p) => p.domainFilterSupported).map((p) => p.id)
       : [];
-    const degradedProviders = domainActive
+    const degradedProviders = domainCapped
       ? allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id)
       : [];
     if (domainActive) {
@@ -417,7 +421,7 @@ export class RetroaererdEngine {
     const providerRequest = (p: SearchProvider): SearchRequest => {
       const req: SearchRequest = { query: q.query, mode: q.mode };
       if (q.maxResults !== undefined) req.maxResults = q.maxResults;
-      if (domainActive && p.domainFilterSupported) req.includeDomains = [...domainPolicy.allow];
+      if (domainCapped && p.domainFilterSupported) req.includeDomains = [...domainPolicy.allow];
       // Capability-negotiated vertical passthrough: non-declaring providers keep
       // the general fanout (hint semantics — a lost hint never kills the arm).
       if (verticalActive && p.verticalDomainSupported) req.vertical = resolvedVertical;

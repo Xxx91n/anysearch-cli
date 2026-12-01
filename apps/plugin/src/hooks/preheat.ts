@@ -249,7 +249,10 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
       if (denied) {
         return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
       }
-      const notAllowed = candidates.find(({ host }) => !policy.allow.some((entry) => hostMatchesEntry(entry, host)));
+      // No allow list means no domain cap here either; only a non-empty list asks.
+      const notAllowed = policy.allow.length > 0
+        ? candidates.find(({ host }) => !policy.allow.some((entry) => hostMatchesEntry(entry, host)))
+        : undefined;
       if (notAllowed) {
         return {
           permission: "ask",

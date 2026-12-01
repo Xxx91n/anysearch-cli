@@ -106,6 +106,27 @@ async function main() {
   const r6 = await eng5.search({ query: "q", mode: "fast", span: s6.sink });
   assert(s6.attrs["anysearch.outcome"] === "answer", "outcome=answer on surviving results");
 
+  // 6b. A deny list with no allow list still filters: no domain cap, but the
+  // denied host is dropped and nothing is sent up as includeDomains.
+  const cap6b = mockProvider("cap", ["https://bad.com/x", "https://good.com/y"], true);
+  const eng6b = new RetroaererdEngine([cap6b], {
+    urlPolicy: () => ({ allow: [], deny: ["bad.com"], policyVersion: "deny-only" }),
+    domainName: "docs",
+  });
+  const r6b = await eng6b.search({ query: "q", mode: "fast" });
+  assert(r6b.results.length === 1 && r6b.results[0].url.includes("good.com"),
+    "deny-only policy: the denied host is dropped, the rest survives (got " + JSON.stringify(r6b.results.map((r) => r.url)) + ")");
+  assert((cap6b as any).lastReq?.includeDomains === undefined, "deny-only policy: no includeDomains is sent");
+
+  // 6c. Both lists empty: no cap at all, every result passes.
+  const cap6c = mockProvider("cap", ["https://anything.com/x"], true);
+  const eng6c = new RetroaererdEngine([cap6c], {
+    urlPolicy: () => ({ allow: [], deny: [], policyVersion: "empty" }),
+    domainName: "docs",
+  });
+  const r6c = await eng6c.search({ query: "q", mode: "fast" });
+  assert(r6c.results.length === 1, "empty policy: results untouched");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();
