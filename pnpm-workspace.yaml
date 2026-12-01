@@ -45,6 +45,13 @@ overrides:
   # 精确版本，升级时一起改，改完重生成锁文件。
   'test-exclude>glob': '14.0.6'
   minimatch: '11.0.9'
+  # Dependabot 警报 67：cross-spawn 7.0.6 在 Windows 跑批处理文件时有命令注入洞
+  # （GHSA-ghv9-86vm-4v8m / CVE-2026-137199，7.1.0 修）；7.1.1 补了 7.1.0 漏掉的绕过
+  # （GHSA-w3gc-668g-rf8f），7.1.2 修了 7.1.0 引入的 %~dp0 路径回归。
+  # pi-coding-agent / pi-mcp 精确写死了 7.0.6（目前上游 1.7.0 也没放开），单刷锁文件
+  # 升不掉，所以全树抬到 ^7.1.2；锁在 7.x 避免跨到纯 ESM 的 8.0.0。
+  # 等上游放开到 >=7.1.2 后删掉这条 override。
+  cross-spawn: "^7.1.2"
   '@deepseek-ai/cordis': 'catalog:'
   '@deepseek-ai/dsh-agent': 'catalog:'
   '@deepseek-ai/dsh-brand': 'catalog:'
