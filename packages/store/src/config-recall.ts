@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
-import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
+import { RECALL_MAX_PROJECT_PATHS, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
@@ -88,6 +88,11 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
     }
     if (CONTROL_CHARACTER.test(entry)) {
       notes.push(note("skipping [recall].projects entry " + shown + " — contains a control character"));
+      continue;
+    }
+    if (projects.length >= RECALL_MAX_PROJECT_PATHS) {
+      notes.push(note("skipping [recall].projects entry " + shown
+        + " — more than " + RECALL_MAX_PROJECT_PATHS + " entries"));
       continue;
     }
     projects.push(resolve(entry));

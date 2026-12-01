@@ -44,6 +44,20 @@ test("entries are normalized: trailing slashes and .. collapse", () => {
   }
 });
 
+test("the config file is capped at the same entry count as the tool argument", () => {
+  const box = makeHome();
+  const entries = Array.from({ length: 11 }, (_, i) => join(box.home, "p" + i));
+  try {
+    writeConfig(box.configPath, `[recall]\nprojects = ${JSON.stringify(entries)}\n`);
+    const allow = readRecallAllowlist(box.env);
+    assert.deepEqual(allow.projects, entries.slice(0, 10));
+    assert.equal(allow.notes.length, 1);
+    assert.match(allow.notes[0]!, /p10.*more than 10 entries/);
+  } finally {
+    rmSync(box.home, { recursive: true, force: true });
+  }
+});
+
 test("bad entries are skipped and named; the good ones still apply", () => {
   const box = makeHome();
   const good = join(box.home, "good");
