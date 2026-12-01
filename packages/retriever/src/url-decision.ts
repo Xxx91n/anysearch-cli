@@ -194,7 +194,7 @@ export function hostCandidates(text: string): HostCandidate[] {
  * host. No prose heuristics apply here — a field is not a sentence, so `.py` or a
  * bare IP in a site field is a host, not a file or a version.
  */
-export function hostFieldCandidates(value: string): HostCandidate[] {
+function hostFieldCandidates(value: string): HostCandidate[] {
   const raw = value.trim();
   if (raw.length === 0) return [];
   const hosts: string[] = [];

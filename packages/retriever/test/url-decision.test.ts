@@ -9,7 +9,6 @@ import { test } from "node:test";
 import {
   decideHost,
   hostCandidates,
-  hostFieldCandidates,
   hostMatchesEntry,
   routingFieldCandidates,
 } from "../src/url-decision";
@@ -110,27 +109,20 @@ test("a URL the parser rejects still yields the host it names", () => {
   assert.equal(decideHost("bad.com", { allow: [], deny: ["bad.com"] }), "deny");
 });
 
-test("a site field is parsed as a host, not as prose", () => {
-  assert.deepEqual(hostFieldCandidates("https://bad.com/x").map((c) => c.host), ["bad.com"]);
-  assert.deepEqual(hostFieldCandidates("bad.com/path").map((c) => c.host), ["bad.com"]);
-  assert.deepEqual(hostFieldCandidates("example.com:8080").map((c) => c.host), ["example.com"]);
-  // A `.py` suffix is a file in prose; in a field that names a site it is a host.
-  assert.deepEqual(hostFieldCandidates("script.py").map((c) => c.host), ["script.py"]);
-  // A vertical id is a word, not a host.
-  assert.deepEqual(hostFieldCandidates("finance"), []);
-  assert.deepEqual(hostFieldCandidates(""), []);
-});
-
 test("a routing-id field names a host only when it is URL-shaped", () => {
   // `ip.global` is a real `ip` sub-domain id and `global` is a real TLD; treating
   // it as a bare host asks about a site the user never named. `finance` and
-  // `script.py` are ids too. A URL written in the field still names a host.
+  // `script.py` are ids too, and so is an id-shaped `bad.com`: the provider routes
+  // on the value, it does not fetch it. A URL or a path written in the field still
+  // names a host.
   assert.deepEqual(routingFieldCandidates("ip.global"), []);
   assert.deepEqual(routingFieldCandidates("finance.calendar"), []);
   assert.deepEqual(routingFieldCandidates("finance"), []);
   assert.deepEqual(routingFieldCandidates("script.py"), []);
+  assert.deepEqual(routingFieldCandidates("bad.com"), []);
   assert.deepEqual(routingFieldCandidates("https://bad.com/x").map((c) => c.host), ["bad.com"]);
   assert.deepEqual(routingFieldCandidates("bad.com/path").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(routingFieldCandidates("example.com:8080").map((c) => c.host), ["example.com"]);
   const [prose] = routingFieldCandidates("see bad.com");
   assert.equal(prose?.host, "bad.com");
   assert.equal(prose?.from, "field");

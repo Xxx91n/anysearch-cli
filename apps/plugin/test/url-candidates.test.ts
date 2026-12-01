@@ -170,6 +170,7 @@ test("a vertical id is not a host; a URL written in that field is", () => {
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "finance" }), []);
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "ip.global" }), []);
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "bad.com" }), []);
   assert.deepEqual(
     toolInputCandidates("search_web", { query: "x", verticalDomain: "https://bad.com/x" }).map((c) => c.host),
     ["bad.com"],

@@ -1,9 +1,9 @@
 // Which fields of an ans_* tool call carry hosts off this machine.
 //
-// Design: the host recognition itself lives in
-// @anysearch-cli/retriever/url-decision, shared with the in-process gate, so the
-// two cannot drift into different rules again. What stays here is the part only
-// a hook can know: which fields of this tool's input leave the machine.
+// Design: the host recognition itself lives in @anysearch-cli/retriever/url-decision,
+// shared with the in-process gate — one rule, so the two cannot drift apart again.
+// What stays here is the part only a hook can know: which fields of this tool's
+// input leave the machine.
 
 import { hostCandidates, routingFieldCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 
@@ -16,7 +16,7 @@ interface ToolFields {
   verticalParams?: true;
 }
 
-// Design: one row per tool names every field that leaves the machine, so a tool is
+// Design: one row per tool names every field that leaves the machine — a tool is
 // added in one place. `recall_memory` and `query_knowledge` are absent on purpose:
 // they read the local index, so no host is contacted for them, and their queries
 // match token by token, which any added text would change. The routing-id fields

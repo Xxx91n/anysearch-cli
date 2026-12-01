@@ -430,6 +430,9 @@ export interface EnvelopeFailedCredentialSources {
 export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
 
 // Fused envelope: the output of RRF consensus fusion across N providers.
+/** Why the domain policy left nothing: an allow list was in force, or a deny-only list dropped every arrival. */
+export type AbstainReason = "domain_filter_empty" | "domain_filter_denied";
+
 export interface FusedEnvelope {
   results: NormalizedResult[];
   answers: string[];
@@ -496,7 +499,7 @@ export interface FusedEnvelope {
       abstain: true;
       // `domain_filter_empty`: an allow list was in force (or nothing arrived).
       // `domain_filter_denied`: a deny-only policy dropped every arrival.
-      reason: "domain_filter_empty" | "domain_filter_denied";
+      reason: AbstainReason;
       domain?: string;
       preFiltered: number;
       postFiltered: number;

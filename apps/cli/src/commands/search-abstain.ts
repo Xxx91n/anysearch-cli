@@ -12,7 +12,7 @@ import type { CredentialSourceLabel, CredentialSources } from "@anysearch-cli/ke
 import type { SearchProviderId } from "@anysearch-cli/store";
 // 判据只有一份，在 retriever 的 outcome 模块里。这里只借 SearchOutcome
 // 类型 —— 退出码表读的就是引擎写进信封的那个值。
-import type { SearchOutcome } from "@anysearch-cli/retriever";
+import type { AbstainReason, SearchOutcome } from "@anysearch-cli/retriever";
 
 // Exit codes: 0 = ok (including abstain), 1 = generic failure, all providers
 // failed, or zero results that are not an abstain (empty), 2 = usage error,
@@ -27,7 +27,7 @@ export function searchExitCode(input: { outcome: SearchOutcome; failOnAbstain: b
 // One-line structured abstain message: domain, pre/post gate
 // counts, and which gate left the pool empty. Single line so it survives pipes.
 export function formatAbstainLine(abstain: {
-  reason: "domain_filter_empty" | "domain_filter_denied";
+  reason: AbstainReason;
   domain?: string;
   preFiltered: number;
   postFiltered: number;
