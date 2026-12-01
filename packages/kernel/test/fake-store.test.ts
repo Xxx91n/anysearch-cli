@@ -7,9 +7,9 @@ import { anchorRow, fakePipelineStore, fakeRuntimeStore, memoryHit } from "./hel
 
 test("a replaced anchors array is what getAnchors reads", async () => {
   const store = fakePipelineStore();
-  store.anchors = [anchorRow("rolling_summary", { summary: "first" })];
+  store.anchors = [anchorRow("rolling_summary", { summary: "first" }, "s")];
   assert.equal((await store.getAnchors("s")).length, 1);
-  store.anchors = [anchorRow("rolling_summary", { summary: "second" })];
+  store.anchors = [anchorRow("rolling_summary", { summary: "second" }, "s")];
   const [row] = await store.getAnchors("s");
   assert.deepEqual(row?.payload, { summary: "second" });
 });

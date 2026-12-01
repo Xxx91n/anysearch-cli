@@ -46,11 +46,8 @@ import {
 import { createWarnOnce } from "./stderr.js";
 
 /**
- * Design: 这一段自己只调 `SessionPort` 那几口（开会话、登记预算），同时把
- * store 原样交给 PiAgentRuntime 和 runChatAttempt，所以写三者的交集：少了
- * `SessionPort` 这里编不过，少了 `RuntimeStorePort` runtime 传不进去，少了
- * `ChatSessionPort` 会话租约传不进去。不写 `CompositionResult["store"]`，
- * 免得宿主反过来依赖装配结果的字段类型。
+ * 这里要三份类型：自己只用 `SessionPort`，同一份对象还要原样交给
+ * `PiAgentRuntime`（`RuntimeStorePort`）和 `runChatAttempt`（`ChatSessionPort`）。
  */
 export interface AnsChatSessionWiring {
   store?: SessionPort & RuntimeStorePort & ChatSessionPort;

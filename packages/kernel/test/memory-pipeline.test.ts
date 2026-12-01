@@ -190,7 +190,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: inject with L1 summary anchor prepends [Session Memory].
 {
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("rolling_summary", { summary: "test summary" }));
+  store.anchors.push(anchorRow("rolling_summary", { summary: "test summary" }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -212,8 +212,8 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // once wired it was reachable and string-only, which dropped the question.
 {
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("rolling_summary", { summary: "block summary" }));
-  store.anchors.push(anchorRow("l2_recall", { hits: "block recall" }));
+  store.anchors.push(anchorRow("rolling_summary", { summary: "block summary" }, "s1"));
+  store.anchors.push(anchorRow("l2_recall", { hits: "block recall" }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -237,7 +237,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: a user turn with no text channel is left untouched (never replaced).
 {
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("rolling_summary", { summary: "s" }));
+  store.anchors.push(anchorRow("rolling_summary", { summary: "s" }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -256,7 +256,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: inject with L2 recall anchor prepends [Research Recall].
 {
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("l2_recall", { hits: "recall data" }));
+  store.anchors.push(anchorRow("l2_recall", { hits: "recall data" }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -275,7 +275,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 {
   const longSummary = "x".repeat(5000);
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("rolling_summary", { summary: longSummary }));
+  store.anchors.push(anchorRow("rolling_summary", { summary: longSummary }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -295,7 +295,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 {
   const longHits = "y".repeat(2000);
   const store = fakePipelineStore();
-  store.anchors.push(anchorRow("l2_recall", { hits: longHits }));
+  store.anchors.push(anchorRow("l2_recall", { hits: longHits }, "s1"));
   const pipeline = new MemoryPipeline({
     store,
     retriever: new MockRetriever(),
@@ -314,8 +314,8 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 {
   const store = fakePipelineStore();
   store.anchors.push(
-    anchorRow("rolling_summary", { summary: "old" }),
-    anchorRow("rolling_summary", { summary: "new" }),
+    anchorRow("rolling_summary", { summary: "old" }, "s1"),
+    anchorRow("rolling_summary", { summary: "new" }, "s1"),
   );
   const pipeline = new MemoryPipeline({
     store,
@@ -936,7 +936,7 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
 // leading/trailing non-user messages must not receive injections.
 {
   const store = fakePipelineStore();
-  store.anchors = [anchorRow("rolling_summary", { summary: "sys-safe summary" })];
+  store.anchors = [anchorRow("rolling_summary", { summary: "sys-safe summary" }, "sess-role")];
   const pipeline = new MemoryPipeline({
     store, retriever: new MockRetriever(), domain: mockDomain,
     model: {} as any, streamFn: mockStreamFn("compress"), sessionId: "sess-role",

@@ -78,7 +78,6 @@ function errText(e: unknown): string {
 }
 
 export function wireTaskBudget(
-  // 只用账本这一口，形参按实际用法取。
   store: Pick<SessionPort, "createTaskBudgetLedger"> | undefined,
   taskId: string | undefined,
   budget: BudgetConfig | undefined,

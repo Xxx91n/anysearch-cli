@@ -17,6 +17,7 @@ import type {
   SummarySourceRef,
   T0PreferenceRow,
 } from "@anysearch-cli/store";
+import type { RunRecordPort } from "../../src/pi-runtime";
 
 /** 开会话：test 里只要一个稳定、唯一的 id。 */
 export class FakeSessionIds {
@@ -49,8 +50,8 @@ export class FakeAnchors {
   anchors: ResumeAnchor[] = [];
   saveAnchorCalls: Array<{ type: string; payload: unknown }> = [];
 
-  async getAnchors(_sessionId: string): Promise<ResumeAnchor[]> {
-    return [...this.anchors];
+  async getAnchors(sessionId: string): Promise<ResumeAnchor[]> {
+    return this.anchors.filter((anchor) => anchor.sessionId === sessionId);
   }
 
   async saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void> {
@@ -93,12 +94,6 @@ export class FakeChatLease {
     return this.rows.get(sessionId);
   }
 
-  listChatSessions(projectRoot: string | null): ChatSessionEntry[] {
-    return [...this.rows.values()]
-      .filter((row) => row.projectRoot === projectRoot)
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }
-
   recordChatProject(sessionId: string, projectRoot: string | null, completed = true): void {
     this.rows.set(sessionId, {
       id: sessionId,
@@ -133,10 +128,10 @@ export class FakeRecall {
 
 /** 摘要出处的可写缝：默认「不记得任何出处」。 */
 export class FakeSummarySeams {
-  suspended = new Set<number>();
+  suspendedBySession = new Map<string, Set<number>>();
 
-  suspendedSummaryAnchorIds(_sessionId: string): Set<number> {
-    return new Set(this.suspended);
+  suspendedSummaryAnchorIds(sessionId: string): Set<number> {
+    return new Set(this.suspendedBySession.get(sessionId) ?? []);
   }
 
   resolveSummarySources(_urls: string[]): SummarySourceRef[] {
@@ -202,9 +197,7 @@ export function fakePipelineStore(): FakeAnchors & FakeRecall {
 }
 
 /** 一份满足 PiAgentRuntime 那几口的假 store：运行记录 + 页/票据 + 记忆 + 摘要出处。 */
-export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & FakeRecall & FakeSummarySeams & {
-  append: (sessionId: string, message: unknown) => Promise<void>;
-  saveResults: (sessionId: string, results: unknown[]) => Promise<void>;
+export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & FakeRecall & FakeSummarySeams & Pick<RunRecordPort, "append" | "saveResults"> & {
   close: () => void;
 } {
   const store = composeFakes(
@@ -212,8 +205,8 @@ export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & F
   );
   return Object.assign(store, {
     // 运行记录目前没有断言需要：只占位，别把「跑过」当成「验过」。
-    append: async (_sessionId: string, _message: unknown) => {},
-    saveResults: async (_sessionId: string, _results: unknown[]) => {},
+    append: async () => {},
+    saveResults: async () => {},
     close: () => {},
   });
 }
