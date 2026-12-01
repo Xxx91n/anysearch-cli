@@ -15,7 +15,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeRuntimeStore } from "./helpers/fake-store";
 import { parseContextWindow } from "../src/llm-init";
 import { piSessionKey, PiAgentRuntime } from "../src/pi-runtime";
 import { forkChatSession } from "../src/fork-session";
@@ -99,7 +99,7 @@ async function drain(run: AsyncIterable<any>) {
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "ans-258-resume-"));
   const piDir = join(workDir, "pi-sessions");
-  const store = new SqliteSessionStore(join(workDir, "anysearch.db"));
+  const store = fakeRuntimeStore();
 
   try {
     // ---------- R1a an old 0755 directory is tightened on open ----------

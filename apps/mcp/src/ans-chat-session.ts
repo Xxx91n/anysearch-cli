@@ -29,7 +29,9 @@ import type {
   CredentialFileNotice,
   RunUsage,
   BudgetStopReason,
-  SessionStorePort,
+  SessionPort,
+  RuntimeStorePort,
+  ChatSessionPort,
   SummaryUsage,
 } from "@anysearch-cli/kernel";
 import {
@@ -43,8 +45,13 @@ import {
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
 
+/**
+ * 三份类型都要：本文件用的是 `SessionPort` 里开会话、登记会话、登记/释放额度
+ * 那几口；同一份对象还要原样交给 `PiAgentRuntime`（`RuntimeStorePort`）和
+ * `runChatAttempt`（`ChatSessionPort`）。
+ */
 export interface AnsChatSessionWiring {
-  store?: SessionStorePort;
+  store?: SessionPort & RuntimeStorePort & ChatSessionPort;
   sessionId?: string;
   // Design: the ledger travels only with a registered session row whose budget
   // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
@@ -140,7 +147,7 @@ export function resetAnsChatSessionWarnings(): void {
  * (a store with no task registry, so the run has no task to bill) and the
  * direct callers/tests of `resolveAnsChatSession` that read the session form.
  */
-function registerSessionBudget(store: SessionStorePort, sessionId: string, budget?: BudgetConfig): boolean {
+function registerSessionBudget(store: SessionPort, sessionId: string, budget?: BudgetConfig): boolean {
   if (budget) {
     const init = store.initBudget;
     if (!init) {
@@ -193,7 +200,7 @@ export async function resolveAnsChatSession(
 ): Promise<AnsChatSessionWiring> {
   const store = eng.store;
   const sessionBudget = opts.sessionBudget !== false;
-  // SessionStorePort guarantees these, but a hand-built mock engine may not; a
+  // SessionPort guarantees these, but a hand-built mock engine may not; a
   // loud fallback beats a TypeError in the tool handler.
   if (!store || typeof store.createSession !== "function" || typeof store.ensureSession !== "function") {
     warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");

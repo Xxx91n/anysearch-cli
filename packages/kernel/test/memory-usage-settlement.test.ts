@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeRuntimeStore } from "./helpers/fake-store";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import type { BudgetLedgerPort } from "../src/ports";
 
@@ -73,7 +73,7 @@ function summaryStream() {
 
 async function main() {
   const dir = mkdtempSync(join(tmpdir(), "ans-258-memsettle-"));
-  const store = new SqliteSessionStore(join(dir, "anysearch.db"));
+  const store = fakeRuntimeStore();
   try {
     const session = await store.createSession("chat");
     const ledger = recordingLedger();
