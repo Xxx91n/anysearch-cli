@@ -5,6 +5,7 @@
 
 import { isIP } from "node:net";
 import { FETCH_MAX_URLS_PER_CALL, hostMatchesEntry, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
+import type { HostPolicy } from "@anysearch-cli/retriever/url-decision";
 import { containsSecret, HTTP_TICKET_PREFIX, type FetchTicketKind } from "@anysearch-cli/store";
 
 export const FETCH_LIMITS = {
@@ -19,10 +20,8 @@ export const FETCH_LIMITS = {
   maxCharacters: 4000,
 } as const;
 
-export interface FetchPolicy {
-  allow: readonly string[];
-  deny: readonly string[];
-}
+/** The same two lists the URL gates read — one shape, so the rooms cannot drift. */
+export type FetchPolicy = HostPolicy;
 
 export type FetchRejectReason =
   | "no_ticket"

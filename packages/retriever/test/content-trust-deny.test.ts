@@ -1,4 +1,4 @@
-// golden: deny is a first-class channel, evaluated LAST, unbypassable.
+// golden: deny is a first-class channel — checked first, beats any allow and the user label.
 // Run: npx tsx packages/retriever/test/content-trust-deny.test.ts
 import { shouldAllowUrl } from "../src/content-trust";
 
@@ -20,6 +20,10 @@ assert("deny also matches a URL host with a trailing dot",
 assert("unrelated deny entry does not leak: allow still wins", shouldAllowUrl("https://good.com/", retrieved, ["good.com"], ["evil.com"]).allowed === true);
 assert("no allow match still requiresHitl", shouldAllowUrl("https://unknown.com/", retrieved, ["good.com"], ["evil.com"]).requiresHitl === true);
 assert("unparseable URL denied without deny match", shouldAllowUrl("not-a-url", retrieved, ["x.com"], ["x.com"]).allowed === false);
+{ // An empty allow list is no domain cap (nobody declared one), not a question for every host.
+  const open = shouldAllowUrl("https://x.com/", retrieved, []);
+  assert("empty allow list allows without HITL", open.allowed === true && open.requiresHitl === false);
+}
 
 console.log("content-trust deny tests: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

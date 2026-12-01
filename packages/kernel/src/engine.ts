@@ -238,8 +238,9 @@ export class RetroaererdEngine {
   // root (which owns the revision-root file I/O). Absent = legacy 0.6 floor.
   private attributionCalibration?: AttributionCalibration;
   // request-time domain URL policy resolver (allow/deny/
-  // policyVersion) + active domain name for audit attributes. Absent resolver or
-  // empty allow = domain filtering inactive (full fanout, legacy behavior). The
+  // policyVersion) + active domain name for audit attributes. Absent resolver =
+  // filtering inactive (full fanout, legacy behavior); a deny list alone still
+  // counts as active, and an empty allow list is no cap rather than an off switch. The
   // resolver is invoked inside every search() — no cached policy snapshot lives
   // in the retriever (AFR tag-freshness lesson: 9.7% re-leak on stale snapshots).
   private urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string };
@@ -372,9 +373,14 @@ export class RetroaererdEngine {
     const sentProviders = domainCapped
       ? allProviders.filter((p) => p.domainFilterSupported).map((p) => p.id)
       : [];
+    // Design: with no allow list there is nothing to send as includeDomains, so
+    // every provider filters afterwards — naming them keeps a deny-only audit row
+    // from reading as "nothing was filtered".
     const degradedProviders = domainCapped
       ? allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id)
-      : [];
+      : domainActive
+        ? allProviders.map((p) => p.id)
+        : [];
     if (domainActive) {
       q.span?.addEvent("retrieval.domain_filter.pre", {
         "anysearch.domain": this.domainName ?? "",

@@ -141,8 +141,8 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
     }
   }
   // No TOML at all: nobody declared a URL policy for this project, which is a
-  // legal state — an empty allowlist makes the hook ask about every URL rather
-  // than inventing rules from a cache for a file that is gone.
+  // legal state — no allow list means no domain cap, so the hook judges by deny
+  // alone rather than inventing rules from a cache for a file that is gone.
   return { policy: resolveUrlPolicy({ tomlHosts: [], env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project

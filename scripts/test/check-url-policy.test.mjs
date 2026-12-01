@@ -13,16 +13,14 @@ import { fileURLToPath } from "node:url";
 const CLI = fileURLToPath(new URL("../check-url-policy.mjs", import.meta.url));
 
 /** Run the guard against one throwaway checkout, by repo-relative file name. */
-function check(files, { args = Object.keys(files), root = true } = {}) {
+function check(files, { args = Object.keys(files) } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "ans-url-policy-check-"));
   try {
     for (const [name, body] of Object.entries(files)) {
       mkdirSync(path.join(dir, path.dirname(name)), { recursive: true });
       writeFileSync(path.join(dir, name), body, "utf8");
     }
-    const env = { ...process.env };
-    if (root) env.ANS_CHECK_URL_POLICY_ROOT = dir;
-    else delete env.ANS_CHECK_URL_POLICY_ROOT;
+    const env = { ...process.env, ANS_CHECK_URL_POLICY_ROOT: dir };
     const result = spawnSync(process.execPath, [CLI, ...args], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
     return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
   } finally {

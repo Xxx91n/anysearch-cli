@@ -5,27 +5,27 @@
 // two cannot drift into different rules again. What stays here is the part only
 // a hook can know: which fields of this tool's input leave the machine.
 
-export { hostCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 import { hostCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 
-// Design: only fields whose text leaves the machine toward a provider or an agent
-// are scanned — `recall_memory` and `query_knowledge` read the local index, so no
-// host is contacted for them, and their queries match token by token, which any
-// added text would change.
-const SCANNED_FIELDS: Record<string, readonly string[]> = {
-  search_web: ["query"],
-  research_web: ["question"],
-  ans_chat: ["message"],
-};
-const VERTICAL_PARAM_TOOLS: Record<string, true> = { search_web: true, research_web: true };
-// Design: scan verticalDomain/verticalSubDomain too — they reach the provider
-// verbatim (tool-schemas.ts → engine's vertical passthrough) and name a site, so a
-// host written there leaves the machine just as surely as one in the query. The
-// whole value is the field rather than prose around it, which is what
-// `from: "field"` records.
-const HOST_FIELDS: Record<string, readonly string[]> = {
-  search_web: ["verticalDomain", "verticalSubDomain"],
-  research_web: ["verticalDomain", "verticalSubDomain"],
+interface ToolFields {
+  /** Free-text fields whose content leaves the machine toward a provider. */
+  text: readonly string[];
+  /** Fields whose whole value names a site itself; recorded as `from: "field"`. */
+  hosts?: readonly string[];
+  /** `verticalParams` values reach the provider verbatim too. */
+  verticalParams?: true;
+}
+
+// Design: one row per tool names every field that leaves the machine, so a tool is
+// added in one place. `recall_memory` and `query_knowledge` are absent on purpose:
+// they read the local index, so no host is contacted for them, and their queries
+// match token by token, which any added text would change. The host fields reach
+// the provider verbatim (tool-schemas.ts → engine's vertical passthrough), which is
+// why a site written there is judged like one in prose.
+const TOOL_FIELDS: Record<string, ToolFields> = {
+  search_web: { text: ["query"], hosts: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
+  research_web: { text: ["question"], hosts: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
+  ans_chat: { text: ["message"] },
 };
 
 /** Every string inside a value, however deeply nested. */
@@ -43,22 +43,22 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
   // `mcp__anysearch__search_web`), so a name matches exactly or after one or two
   // underscores — the same shapes `isAnsTool` accepts. Matching by suffix keeps
   // `ans_chat` working as a tool name in its own right.
-  const base = Object.keys(SCANNED_FIELDS).find((name) => toolName === name || toolName.endsWith("_" + name)) ?? "";
-  const fields = SCANNED_FIELDS[base];
+  const base = Object.keys(TOOL_FIELDS).find((name) => toolName === name || toolName.endsWith("_" + name)) ?? "";
+  const fields = TOOL_FIELDS[base];
   if (!fields) return [];
   // Free text first: when the same host is written twice, the prose form is the
   // one the user will recognize in the reason.
   const texts: Array<{ text: string; from: HostCandidate["from"] | null }> = [];
-  for (const field of fields) {
+  for (const field of fields.text) {
     const value = toolInput[field];
     if (typeof value === "string") texts.push({ text: value, from: null });
   }
-  if (VERTICAL_PARAM_TOOLS[base] === true) {
+  if (fields.verticalParams === true) {
     const params: string[] = [];
     collectStrings(toolInput.verticalParams, params);
     for (const text of params) texts.push({ text, from: null });
   }
-  for (const field of HOST_FIELDS[base] ?? []) {
+  for (const field of fields.hosts ?? []) {
     const value = toolInput[field];
     if (typeof value === "string") texts.push({ text: value, from: "field" });
   }

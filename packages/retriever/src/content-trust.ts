@@ -200,9 +200,8 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// Design: this stays as the outward shape engine and fetch call, and forwards the
-// verdict to decideHost — two booleans could not tell "refused" from "ask", which
-// is how the three gates drifted apart in the first place.
+// Design: the verdict is decided in url-decision.ts; this only translates it into
+// the {allowed, requiresHitl} pair engine and fetch already consume.
 export function shouldAllowUrl(
   url: string,
   label: SourceTraceLabel,

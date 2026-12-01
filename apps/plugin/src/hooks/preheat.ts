@@ -4,9 +4,8 @@
 // memories go in before the call, so the agent has context first.
 // URL authorization policy comes from the server's single parse point
 // (GET /policy) or the materialized cache — hooks NEVER read ANS_URL_ALLOWLIST directly.
-// It judges hosts written in the fields that leave the machine (see
-// url-candidates.ts): search_web.query, research_web.question, ans_chat.message
-// and verticalParams, bare domains included.
+// It judges hosts written in the fields that leave the machine — the table in
+// url-candidates.ts is the list; bare domains are read there too.
 //
 // Both the policy and the recall belong to the explicit project this hook runs
 // in. When that project cannot be identified, the hook says the project-scoped
@@ -15,8 +14,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAnsTool, callServer, type HookInput, type HookDecision } from "./core.js";
-import { toolInputCandidates, type HostCandidate } from "./url-candidates.js";
-import { decideHost } from "@anysearch-cli/retriever/url-decision";
+import { toolInputCandidates } from "./url-candidates.js";
+import { decideHost, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 import { resolveHookProject } from "./project-identity.js";
 // the server never runs open; resolve the installation token and published address.
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";

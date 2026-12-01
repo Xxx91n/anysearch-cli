@@ -9,7 +9,8 @@
 // Run: npx tsx apps/plugin/test/url-candidates.test.ts
 
 import assert from "node:assert/strict";
-import { hostCandidates, toolInputCandidates } from "../src/hooks/url-candidates.js";
+import { hostCandidates } from "@anysearch-cli/retriever/url-decision";
+import { toolInputCandidates } from "../src/hooks/url-candidates.js";
 import { TLD_SNAPSHOT, TLD_SNAPSHOT_VERSION } from "@anysearch-cli/retriever/tlds.generated";
 
 let passed = 0;

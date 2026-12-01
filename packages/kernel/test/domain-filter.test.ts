@@ -113,10 +113,17 @@ async function main() {
     urlPolicy: () => ({ allow: [], deny: ["bad.com"], policyVersion: "deny-only" }),
     domainName: "docs",
   });
-  const r6b = await eng6b.search({ query: "q", mode: "fast" });
+  const s6b = fakeSink();
+  const r6b = await eng6b.search({ query: "q", mode: "fast", span: s6b.sink });
   assert(r6b.results.length === 1 && r6b.results[0].url.includes("good.com"),
     "deny-only policy: the denied host is dropped, the rest survives (got " + JSON.stringify(r6b.results.map((r) => r.url)) + ")");
   assert((cap6b as any).lastReq?.includeDomains === undefined, "deny-only policy: no includeDomains is sent");
+  const pre6b = s6b.events.find((e) => e.name === "retrieval.domain_filter.pre");
+  const sent6b = pre6b?.attributes?.["anysearch.domain_filter.sent"];
+  assert(Array.isArray(sent6b) && sent6b.length === 0, "deny-only audit: nothing went down as includeDomains");
+  const degraded6b = pre6b?.attributes?.["anysearch.domain_filter.degraded"] as string[] | undefined;
+  assert(Array.isArray(degraded6b) && degraded6b.join(",") === "cap",
+    "deny-only audit: every provider is named as post-filter-only (got " + JSON.stringify(degraded6b) + ")");
 
   // 6c. Both lists empty: no cap at all, every result passes.
   const cap6c = mockProvider("cap", ["https://anything.com/x"], true);

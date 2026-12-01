@@ -11,10 +11,8 @@
 // same today. Fixing it means teaching the bare pass IDN, which is a new rule for
 // the gates, not a tidy-up — tracked as #781.
 //
-// Zero dependencies on purpose. This module is bundled into hook processes and
-// read on every tool call; pulling the retriever barrel in would drag typebox
-// (measured at ≈104 KB) into a hook bundle that was 58,092 B before this change
-// (ticket #773). The post-change size is not recorded here — CI builds it.
+// No dependencies on purpose: this module is bundled into hook processes, and
+// importing the retriever barrel would drag typebox into every hook bundle.
 
 import { TLD_SNAPSHOT } from "./tlds.generated.js";
 
@@ -123,9 +121,8 @@ function bareHost(candidate: string): HostCandidate | null {
   return { host, raw, from: "bare" };
 }
 
-/** Hosts mentioned in one piece of text, one entry per host. Explicit URLs are read
- *  first, then bare domains; the first host the policy refuses is the one the
- *  reason names. */
+/** Hosts mentioned in one piece of text, one entry per host: explicit URLs first,
+ *  then bare domains. */
 export function hostCandidates(text: string): HostCandidate[] {
   const seen = new Set<string>();
   const out: HostCandidate[] = [];
@@ -163,7 +160,9 @@ export function hostCandidates(text: string): HostCandidate[] {
     // either. Only those listed schemes skip the host — an unknown scheme
     // (`x://bad.com`) is exactly the bypass a bare `site:bad.com` used to be, so
     // it gets read and judged. A bare `//` matches no scheme and is read too.
-    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(0, start));
+    // A scheme name is short: reading 32 characters back is enough, and slicing
+    // the whole prefix would copy the entire text once per host.
+    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(Math.max(0, start - 32), start));
     if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
     add(bareHost(match[0]));
   }
@@ -181,8 +180,8 @@ export function hostCandidates(text: string): HostCandidate[] {
  */
 export function hostMatchesEntry(entry: string, host: string): boolean {
   const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
-  const bareHost = host.toLowerCase().replace(/\.$/, "");
-  return normalized.length > 0 && (bareHost === normalized || bareHost.endsWith("." + normalized));
+  const normalizedHost = host.toLowerCase().replace(/\.$/, "");
+  return normalized.length > 0 && (normalizedHost === normalized || normalizedHost.endsWith("." + normalized));
 }
 
 /**
