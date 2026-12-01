@@ -66,7 +66,7 @@ const DENY_NOTE = "project index unavailable: project_not_allowlisted "
 export function normalizeProjectPaths(explicit: readonly string[]): string[] {
   return [...new Set(
     explicit
-      .map((value) => (typeof value === "string" ? value.trim() : ""))
+      .map((value) => value.trim())
       .filter((value) => value.length > 0),
   )];
 }
@@ -202,7 +202,7 @@ export async function recallProjectIndex(
   try {
     // An explicit list is always sent as a list, so "the current project" and
     // "the projects the caller named" stay distinguishable on the wire.
-    const explicitScope = explicitProjects.some((value) => typeof value === "string" && value.trim().length > 0);
+    const explicitScope = normalizeProjectPaths(explicitProjects).length > 0;
     const body: Record<string, unknown> = explicitScope
       ? { query, projects, limit }
       : { query, projectPath: projects[0], limit };

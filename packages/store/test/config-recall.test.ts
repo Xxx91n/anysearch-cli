@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { readRecallAllowlist } from "../src/config-recall.js";
@@ -138,4 +138,10 @@ test("the allowlist is reread on every call, so an edit needs no restart", () =>
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }
+});
+
+test("the limits leaf stays import-free", () => {
+  const source = readFileSync(new URL("../src/limits.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^\s*import\b/m, "the limits leaf must not import anything");
+  assert.doesNotMatch(source, /\brequire\(/, "the limits leaf must not require anything");
 });
