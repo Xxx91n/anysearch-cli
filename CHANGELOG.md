@@ -12,7 +12,7 @@
 
 ### Tests
 
-- `packages/store/test/config-recall.test.ts`：缺文件是空清单；绝对项归一化并去重后返回（尾斜杠、`..` 折叠，`/p` 和 `/p/` 只留一条）；相对路径/非字符串/空串坏条目跳过并点名、好条目照常，201 条时只收前 200 条且只提示一次；TOML 坏掉空清单且不回落文件内容；`[recall]` 不是表、`projects` 不是数组都失败关闭；改写文件后下一次调用立刻生效，证明没有缓存。
+- `packages/store/test/config-recall.test.ts`：缺文件是空清单；绝对项归一化后返回（尾斜杠、`..` 折叠）；相对路径/非字符串/空串坏条目跳过并点名、好条目照常，201 条时只收前 200 条且只提示一次；TOML 坏掉空清单且不回落文件内容；`[recall]` 不是表、`projects` 不是数组都失败关闭；改写文件后下一次调用立刻生效，证明没有缓存。
 - `apps/mcp/test/recall-project-scope.test.ts`：清单内可读、清单外整组拒绝且无部分结果、原因码稳定；相对路径、`..`、同名前缀兄弟、符号链接、重复写法、当前工作区免登记、项目级配置不能自我授权、坏条目跳过、坏文件失败关闭、热改写；显式跨界调用在观测行里留允许/拒绝各一行审计，拒绝时不向插件服务发请求。
 - `apps/mcp/test/recall-http-scope.test.ts`：HTTP 下显式清单必须是用户级清单里的项目，未列出时不会拿 cwd 兜底。
 - `packages/kernel/test/tool-schemas.test.ts`：断言 `maxItems` / 每项 `maxLength` / 非空白 `pattern`、重复路径可以通过、description 里的清单名，以及文案不再写死配置文件路径。

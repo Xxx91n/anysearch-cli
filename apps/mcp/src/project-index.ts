@@ -88,8 +88,6 @@ export function resolveRecallProjects(
   cwd: string,
   requestWorkspace?: string,
 ): { projects: string[]; notes: string[]; audit?: ProjectIndexScopeAudit } {
-  // The file in use right now, old layout included; a refusal must name it.
-  const configPath = ansUserConfigPathFor(resolveConfigHome(undefined, env));
   const requested = normalizeProjectPaths(explicit);
   if (requested.length > 0) {
     // Reread for every call (no process cache) so an edit takes effect on the
@@ -109,7 +107,7 @@ export function resolveRecallProjects(
     const deny = (failedPath?: string): { projects: string[]; notes: string[]; audit: ProjectIndexScopeAudit } => ({
       projects: [],
       notes: [...allow.notes, "project index unavailable: project_not_allowlisted "
-        + "(add the project to " + RECALL_ALLOWLIST_SECTION + " in " + configPath + ")"],
+        + "(add the project to " + RECALL_ALLOWLIST_SECTION + " in " + allow.path + ")"],
       audit: {
         decision: "deny", source: "allowlist", paths: requested,
         ...(failedPath ? { failedPath } : {}), reason: "project_not_allowlisted",
@@ -158,6 +156,7 @@ export function resolveRecallProjects(
   if (!hasPerConnectionWorkspace()) {
     // HTTP: the host's validated x-ans-project header is the only workspace.
     // Missing or unusable means "no workspace", never the server's own cwd.
+    const configPath = ansUserConfigPathFor(resolveConfigHome(undefined, env));
     if (requestWorkspace && requestWorkspace.length > 0) {
       return { projects: [requestWorkspace], notes: [] };
     }

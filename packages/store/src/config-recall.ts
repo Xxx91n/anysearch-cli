@@ -14,7 +14,9 @@ import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_ALLOWLIST_ENTRIES, RECALL_MAX_PROJ
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 export interface RecallAllowlist {
-  /** Absolute, normalized entries; one spelling per root. Comparison still canonicalizes with `samePath`. */
+  /** The config file this call read (or tried to read); notes and the MCP refusal name it. */
+  path: string;
+  /** Absolute, normalized entries. Comparison still canonicalizes with `samePath`. */
   projects: string[];
   /** Config faults and skipped entries, shown in the tool result's note line. */
   notes: string[];
@@ -32,18 +34,20 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   try {
     raw = readFileSync(path, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { projects: [], notes: [] };
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { path, projects: [], notes: [] };
     const message = error instanceof Error ? error.message : String(error);
     return {
+      path,
       projects: [],
       notes: [note("could not read the file (" + message + "); the cross-project allowlist is empty")],
     };
   }
-  if (raw.trim() === "") return { projects: [], notes: [] };
+  if (raw.trim() === "") return { path, projects: [], notes: [] };
 
   const parsed = parseTomlRoot(raw);
   if ("error" in parsed) {
     return {
+      path,
       projects: [],
       notes: [note("TOML parse failed (" + tomlParseDetail(parsed.error)
         + "); the cross-project allowlist is empty")],
@@ -52,18 +56,20 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   const root = parsed.root;
 
   const section = root["recall"];
-  if (section === undefined) return { projects: [], notes: [] };
+  if (section === undefined) return { path, projects: [], notes: [] };
   // Arrays and datetimes are objects too; a non-table `[recall]` is not a list.
   if (typeof section !== "object" || Array.isArray(section) || section instanceof Date) {
     return {
+      path,
       projects: [],
       notes: [note("[recall] must be a table; the cross-project allowlist is empty")],
     };
   }
   const value = (section as Record<string, unknown>)["projects"];
-  if (value === undefined) return { projects: [], notes: [] };
+  if (value === undefined) return { path, projects: [], notes: [] };
   if (!Array.isArray(value)) {
     return {
+      path,
       projects: [],
       notes: [note(RECALL_ALLOWLIST_SECTION + " must be an array of absolute paths; "
         + "the cross-project allowlist is empty")],
@@ -72,7 +78,6 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
 
   const projects: string[] = [];
   const notes: string[] = [];
-  const seen = new Set<string>();
   let overCap = 0;
   for (const entry of value) {
     // JSON.stringify names the entry and escapes control characters; a quoted
@@ -94,16 +99,11 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
       notes.push(skip(shown, "contains a control character"));
       continue;
     }
-    const normalized = resolve(entry);
-    // One root, one entry: `/p` and `/p/` are the same project, and the
-    // allowlist is the user's registry, not a per-call argument list.
-    if (seen.has(normalized)) continue;
-    seen.add(normalized);
     if (projects.length >= RECALL_MAX_ALLOWLIST_ENTRIES) {
       overCap++;
       continue;
     }
-    projects.push(normalized);
+    projects.push(resolve(entry));
   }
   if (overCap > 0) {
     // One line, never one note per dropped path: a large file must not flood
@@ -112,5 +112,5 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
       + " over the " + RECALL_MAX_ALLOWLIST_ENTRIES + "-entry cap and ignored; the allowlist keeps the first "
       + RECALL_MAX_ALLOWLIST_ENTRIES));
   }
-  return { projects, notes };
+  return { path, projects, notes };
 }

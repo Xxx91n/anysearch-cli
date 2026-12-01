@@ -6,9 +6,7 @@
 export const EXPAND_MAX_CHARS = 8000;
 
 /** The per-call `recall_memory` scope: the most roots one accepted call may
- * name. Every project-list validator enforces it — currently the wire schema,
- * the MCP gate, and the plugin server; grep RECALL_MAX_PROJECT_PATHS for the
- * exact sites. */
+ * name. Every project-list validator enforces it; change one, change them all. */
 export const RECALL_MAX_PROJECT_PATHS = 10;
 /** The user config's `[recall].projects` registry: deliberately separate from
  * the per-call limit, because a user may register more projects than one call
