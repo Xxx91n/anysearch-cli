@@ -26,7 +26,8 @@ let envConfigured = false;
 // reach; the .mjs path uses the ESM resolver which cannot be scoped without
 // loader hooks. Patch is process-global but idempotent + single-callsite.
 // Bump rule: check the new manifest first. If it declares onnxruntime-common,
-// delete the optionalDependency and this patch together.
+// delete the optionalDependency, this patch, and transformers-ghost-dep.test.ts
+// together — guard (b) asserts the optionalDependency exists while the patch lives.
 type ResolveFilename = (request: string, parent: { filename?: string } | undefined, ...rest: unknown[]) => string;
 const selfRequire = createRequire(import.meta.url);
 let resolverPatched = false;
