@@ -194,7 +194,9 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
       headers: {
         Accept: MCP_ACCEPT,
         'MCP-Protocol-Version': ch.version,
-        ...(root ? { [ANS_PROJECT_HEADER]: root } : {}),
+        // Percent-encode: HTTP header values are ByteString-only, so a raw
+        // non-ASCII project root would make fetch throw and collapse the call.
+        ...(root ? { [ANS_PROJECT_HEADER]: encodeURIComponent(root) } : {}),
       },
       timeoutMs,
       signal: exec.signal,

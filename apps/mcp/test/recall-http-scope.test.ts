@@ -127,3 +127,17 @@ test("HTTP transport: recall reads the project the header names", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// #728: header values are ByteString-only, so the dsh adapter percent-encodes
+// the workspace. A non-ASCII project root must decode back before validation.
+test("HTTP transport: a percent-encoded non-ASCII header decodes to its project", () => {
+  markHttpTransport();
+  const dir = mkdtempSync(join(tmpdir(), "工作区-"));
+  mkdirSync(join(dir, ".ans"), { recursive: true });
+  writeFileSync(join(dir, ".ans", "config.toml"), "", "utf8");
+  try {
+    assert.equal(resolveRequestWorkspace(encodeURIComponent(dir), process.env), realpathSync(dir));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

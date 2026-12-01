@@ -9,7 +9,8 @@
 // and every per-request buildServer() receives it, so the ans_chat LLM client
 // cache survives across requests instead of rebuilding per request.
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
-import { ANS_PROJECT_HEADER, type CompositionResult } from "@anysearch-cli/kernel";
+import type { CompositionResult } from "@anysearch-cli/kernel";
+import { ANS_PROJECT_HEADER } from "@anysearch-cli/kernel/wire-headers";
 import express, { type Express } from "express";
 import { buildServer, PKG_VERSION } from "./server.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
@@ -101,13 +102,13 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      // #728: the host names its workspace out of band in x-ans-project. A
-      // long-running server's cwd is nobody's project, so a missing or unusable
-      // header means "no workspace" — never a silent fall back to cwd.
-      const projectWorkspace = resolveRequestWorkspace(
-        req.headers[ANS_PROJECT_HEADER],
-        hostSnapshot(engine).env,
-      );
+      // #728: the host names its workspace out of band in x-ans-project. Only a
+      // tools/call can use it (recall_memory), so skip the path probe for
+      // initialize / notifications. A missing or unusable header means "no
+      // workspace" — never a silent fall back to the server's cwd.
+      const projectWorkspace = (req.body as { method?: unknown } | undefined)?.method === "tools/call"
+        ? resolveRequestWorkspace(req.headers[ANS_PROJECT_HEADER], hostSnapshot(engine).env)
+        : undefined;
       await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal, projectWorkspace }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

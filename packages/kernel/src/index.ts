@@ -10,8 +10,6 @@ export * from "./provider-error-hints";
 export * from "./credential-file-notice";
 // One frozen environment per assembly, captured at the host boundary.
 export * from "./host-env";
-// Shared wire header names for the dsh host <-> ans-mcp local IPC.
-export * from "./wire-headers";
 // The credential record as the CLI/MCP tools render it, aliased to retriever's shape.
 export * from "./credential-sources";
 // Pick the per-search generation out of an envelope, falling back to the engine.

@@ -4,14 +4,26 @@
 
 ### Changed
 
-- **HTTP 认工作区请求头**（`packages/kernel/src/wire-headers.ts`、`apps/mcp/src/request-workspace.ts`、`apps/mcp/src/http.ts`、`apps/mcp/src/project-index.ts`、`apps/mcp/src/mcp-context.ts`）：新增共享常量 `ANS_PROJECT_HEADER = "x-ans-project"`。HTTP 入口读出这个头，校验成「绝对路径且 `resolveProjectContext` 能解析出项目根」，把结果放进请求上下文；`recall_memory` 取当前工作区时，隐式分支优先用它。头缺失、相对路径、或目录上方没有 `.git`/`.ans/config.toml` 都当没有工作区，报原来那句 `the HTTP MCP server has no per-request workspace`，不回退到 server cwd。显式 `projectPaths` 仍然优先。
-- **dsh 改发请求头**（`apps/dsh-plugin/src/index.ts`）：`callAnsTool` 删掉把宿主 `projectRoot()` 注入 `projectPaths` 的 `suppliedScope` 逻辑，改为在 `tools/call` 上带 `x-ans-project` 头；模型自己传的 `projectPaths` 原样发出去，不再被覆盖。
+- **HTTP 认工作区请求头**（`packages/kernel/src/wire-headers.ts`、`apps/mcp/src/request-workspace.ts`、`apps/mcp/src/http.ts`、`apps/mcp/src/project-index.ts`、`apps/mcp/src/mcp-context.ts`）：新增共享常量 `ANS_PROJECT_HEADER = "x-ans-project"`（只从 `@anysearch-cli/kernel/wire-headers` 子路径导入，避免 barrel 把 store 拖进 dsh 的零依赖 bundle）。HTTP 入口只在 `tools/call` 上读这个头，校验成「绝对路径且能解析出项目根」，把结果放进请求上下文；`recall_memory` 取当前工作区时隐式分支优先用它。头值走 `encodeURIComponent`/`decodeURIComponent`：HTTP 头只能是 ByteString，非 ASCII 项目根直接发会让 fetch 抛错、把调用吞成空。头缺失、相对路径、或目录上方没有 `.git`/`.ans/config.toml` 都当没有工作区，报原来那句 `the HTTP MCP server has no per-request workspace`，不回退到 server cwd。显式 `projectPaths` 仍然优先。校验和显式 `projectPaths` 共用一个 `resolveProjectRoot`，两边不会改漂。
+- **dsh 改发请求头**（`apps/dsh-plugin/src/index.ts`）：`callAnsTool` 删掉把宿主 `projectRoot()` 注入 `projectPaths` 的 `suppliedScope` 逻辑，改为在 `tools/call` 上带 `x-ans-project` 头（值先 percent-encode）；模型自己传的 `projectPaths` 原样发出去，不再被覆盖。
 - **文档**（`docs/mcp-server.md`）：把「dsh adapter passes its own workspace」那段改成请求头口径，写明头缺失、相对路径、非项目根都算没有工作区。
 
 ### Tests
 
-- `apps/mcp/test/recall-http-scope.test.ts`：有效头被当成当前项目；缺失、空、相对、非项目根都落回同一句「没有 per-request workspace」，不回退 cwd。
-- `apps/dsh-plugin/test/dsh-plugin.test.ts`：`recall_memory` 请求体里没有宿主注入的 `projectPaths`、头里有工作区；模型传 `projectPaths` 时原样保留且头仍带工作区。
+- `apps/mcp/test/recall-http-scope.test.ts`：有效头被当成当前项目；缺失、空、相对、非项目根都落回同一句「没有 per-request workspace」，不回退 cwd；percent-encode 的非 ASCII 路径能 decode 回项目。
+- `apps/dsh-plugin/test/dsh-plugin.test.ts`：`recall_memory` 请求体里没有宿主注入的 `projectPaths`、头里有工作区；模型传 `projectPaths` 时原样保留且头仍带工作区；非 ASCII 项目根经编码后不塌成空结果。
+
+## Unreleased — #730: conformance runner 用 lockfile 里那一份
+
+一句话说清：**以前 CI 每次用 `npx -y` 从 registry 现解析 conformance runner，版本钉了但完整性没钉；现在它作为根 devDependency 进 lockfile，lane 改用 `pnpm exec conformance`，跑的就是审过、校验过的那一份。**
+
+### Changed
+
+- **conformance runner 进 lockfile**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/conformance.yml`）：`@modelcontextprotocol/conformance@0.1.16` 进 devDependencies，流水线从 `npx -y` 改成 `pnpm exec conformance`。版本、bin 和 integrity 都按 lockfile 走；`continue-on-error`、expected-failures 基线、spec target 都不变。
+
+### Tests
+
+- 无新增测试：这条只换「跑的是哪一份」，lane 的 `continue-on-error`、expected-failures 基线和 spec target 都不变。
 
 ## Unreleased — #715: MCP 改凭据不用重启，按内容指纹整代换 provider
 

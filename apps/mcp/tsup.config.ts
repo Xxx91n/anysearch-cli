@@ -22,6 +22,7 @@ export default defineConfig({
   },
   noExternal: [
     "@anysearch-cli/kernel",
+    "@anysearch-cli/kernel/wire-headers",
     "@anysearch-cli/plugin",
     "@anysearch-cli/retriever",
     "@anysearch-cli/store",

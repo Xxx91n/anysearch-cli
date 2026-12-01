@@ -18,10 +18,10 @@
 // All of it is optional. No plugin server, no project identity, or a refused
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
-import { isAbsolute } from "node:path";
 import { resolveProjectContext } from "@anysearch-cli/store";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
+import { resolveProjectRoot } from "./request-workspace.js";
 
 export interface ProjectIndexHit {
   title: string;
@@ -65,10 +65,7 @@ export function resolveRecallProjects(
     }
     const projects: string[] = [];
     for (const candidate of requested) {
-      if (!isAbsolute(candidate)) {
-        return { projects: [], notes: ["project index unavailable: project path must be absolute: " + candidate] };
-      }
-      const resolved = resolveProjectContext(candidate, env);
+      const resolved = resolveProjectRoot(candidate, env);
       if ("reason" in resolved) {
         return { projects: [], notes: ["project index unavailable: " + candidate + ": " + resolved.reason] };
       }

@@ -547,7 +547,7 @@ test('native execute (#728): recall_memory names the workspace in the header, no
     assert.ok(callReq, 'no tools/call on the wire');
     const call = JSON.parse(callReq!.body) as { params: { arguments: Record<string, unknown> } };
     assert.ok(!('projectPaths' in call.params.arguments), 'the host must not inject projectPaths');
-    assert.equal(callReq!.headers['x-ans-project'], realpathSync(tmp), 'the workspace travels in the x-ans-project header');
+    assert.equal(decodeURIComponent(String(callReq!.headers['x-ans-project'])), realpathSync(tmp), 'the workspace travels in the x-ans-project header');
   } finally { mcp.srv.close(); delete process.env.ANS_MCP_URL; }
 });
 
@@ -565,10 +565,40 @@ test('native execute (#728): a model-supplied projectPaths passes through untouc
     assert.ok(callReq, 'no tools/call on the wire');
     const call = JSON.parse(callReq!.body) as { params: { arguments: Record<string, unknown> } };
     assert.deepEqual(call.params.arguments.projectPaths, [other], 'the model projectPaths is not overwritten');
-    assert.equal(callReq!.headers['x-ans-project'], realpathSync(tmp), 'the header still names the host workspace');
+    assert.equal(decodeURIComponent(String(callReq!.headers['x-ans-project'])), realpathSync(tmp), 'the header still names the host workspace');
   } finally {
     mcp.srv.close();
     delete process.env.ANS_MCP_URL;
     rmSync(other, { recursive: true, force: true });
+  }
+});
+
+// #728: a non-ASCII project root must survive the HTTP header. Header values are
+// ByteString-only; sending the raw path makes fetch throw, which callServer
+// swallows into an empty result. Percent-encoding keeps it ASCII on the wire.
+test('native execute (#728): a non-ASCII project root survives the header', async () => {
+  const unicode = mkdtempSync(join(tmpdir(), 'ans-dsh-中文-'));
+  mkdirSync(join(unicode, '.ans'), { recursive: true });
+  writeFileSync(join(unicode, '.ans', 'config.toml'), '', 'utf8');
+  const prev = process.cwd();
+  process.chdir(unicode);
+  const mcp = await fakeMcpServer({ content: [{ type: 'text', text: JSON.stringify({ hitsCount: 0 }) }], isError: false });
+  process.env.ANS_MCP_URL = mcp.url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_recall_memory not registered');
+    await def!.execute({ query: 'q' }, execCtx(mockAgent('sess-728u')));
+    const callReq = mcp.reqs.find((r) => r.body.includes('"tools/call"'));
+    assert.ok(callReq, 'the call must reach the server, not collapse on a bad header');
+    const header = String(callReq!.headers['x-ans-project']);
+    assert.match(header, /^[\x20-\x7e]+$/, 'the header value stays ByteString-safe');
+    assert.equal(decodeURIComponent(header), realpathSync(unicode));
+  } finally {
+    process.chdir(prev);
+    mcp.srv.close();
+    delete process.env.ANS_MCP_URL;
+    rmSync(unicode, { recursive: true, force: true });
   }
 });
