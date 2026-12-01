@@ -8,7 +8,7 @@
 // Design: the module writes nothing to the terminal and prints nothing — every
 // sentence it produces is returned, and the host decides where it goes.
 import { randomUUID } from "node:crypto";
-import { domainTomlPath, type BudgetBalance, type BudgetConfig, type TaskBudgetLedger } from "@anysearch-cli/store";
+import { domainTomlPath, type BudgetBalance, type BudgetConfig, type TaskBudgetBalance, type TaskBudgetLedger } from "@anysearch-cli/store";
 import type {
   BudgetLedgerPort,
   DomainConfigPort,
@@ -50,8 +50,12 @@ export interface ChatTurnSettlement {
   memoryUsage: SummaryUsage | null;
   /** Rebuild attempts of a suspended summary, read after the drain. */
   summaryRebuilds: SummaryRebuildReport[];
-  /** This execution's budget row, with the balance read after the drain. */
-  taskBudget: { taskId: string; balance: BudgetBalance } | null;
+  /**
+   * This execution's budget row, with the balance read after the drain. The
+   * task row's own shape, not the conversation's: it is keyed by task, so it
+   * carries `taskId` and no `sessionId` (#302).
+   */
+  taskBudget: { taskId: string; balance: TaskBudgetBalance } | null;
   /** The conversation's own budget row. Null when it has none. */
   sessionBudget: BudgetBalance | null;
 }
@@ -127,7 +131,9 @@ export async function settleChatTurn(
   let taskBudget: ChatTurnSettlement["taskBudget"] = null;
   if (collected.taskBudget) {
     const { taskId, ledger } = collected.taskBudget;
-    const balance = ledger.getBalance(taskId);
+    // The wiring hands over a real TaskBudgetLedger, but a hand-built one may
+    // omit the read seam; that is "no row to report", not a crash.
+    const balance = typeof ledger.getBalance === "function" ? ledger.getBalance(taskId) : null;
     if (balance) taskBudget = { taskId, balance };
   }
 
@@ -501,7 +507,7 @@ export interface ChatTurnResult {
   /** Present only when the host asked for the late settlement. */
   lateSettlement?: "settled" | "still-running" | "failed";
   /** This execution's budget row, read after the drain. */
-  taskBudget: { taskId: string; balance: BudgetBalance } | null;
+  taskBudget: { taskId: string; balance: TaskBudgetBalance } | null;
   /** The conversation's own row, read after the drain. */
   sessionBudget: BudgetBalance | null;
 }
