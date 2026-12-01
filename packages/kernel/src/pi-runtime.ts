@@ -41,13 +41,12 @@ import {
   CONTENT_TRUST_SCHEMA_VERSION,
   RETRIEVAL_CONTENT_SCHEMA_URL,
   isPositiveWholeInt,
-  shouldAllowUrl,
   wrapRetrieved,
   type NormalizedResult,
   type RetrievalContent,
-  type SourceTraceLabel,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
+import { decideHost, hostCandidates } from "@anysearch-cli/retriever/url-decision";
 import { ENV_ALLOW_OVERRIDE, ENV_URL_ALLOWLIST, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult } from "@anysearch-cli/store";
 import type { RetrieverPort, SessionStorePort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
@@ -57,7 +56,7 @@ import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
 
-// HITL gate helpers for shouldAllowUrl (TTY ask / headless deny-first).
+// HITL gate helpers for decideHost (TTY ask / headless deny-first).
 // Kernel reads no env config (r94 discipline): the wiring passes
 // `interactive` in PiAgentRuntimeOptions; this helper is the TTY capability check only.
 export function isInteractive(): boolean {
@@ -1445,28 +1444,28 @@ export class PiAgentRuntime {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
         }
-        const urls: string[] = JSON.stringify(event.input ?? {}).match(/https?:\/\/[^\s"'<>\\)]+/g) ?? [];
-        for (const url of urls) {
-          const label: SourceTraceLabel = typeof input === "string" && input.includes(url)
-            ? { source: "user", traceId: "user-input" }
-            : { source: "retrieved", traceId: "tool-call" };
-          const verdict = shouldAllowUrl(url, label, policy.allow, policy.deny);
-          if (verdict.allowed) continue;
-          if (!verdict.requiresHitl) {
-            return { block: true, reason: "URL rejected by trust boundary: " + url, terminate: true };
+        // Hosts, not just URLs: a bare domain is how `site:bad.com` gets around a
+        // list that only reads `http(s)://`. Deny is decided before the user-label
+        // shortcut, so a site the user typed is still denied when the list says so.
+        const candidates = hostCandidates(JSON.stringify(event.input ?? {}));
+        for (const candidate of candidates) {
+          const decision = decideHost(candidate, policy);
+          if (decision === "allow") continue;
+          if (decision === "deny") {
+            return { block: true, reason: "URL rejected by trust boundary: " + candidate.raw, terminate: true };
           }
-          if ((this.opts.interactive ?? false) && isInteractive() && (await askAllowUrl(url))) continue;
-          let host = "";
-          try { host = new URL(url).hostname; } catch { /* keep empty */ }
+          // The user wrote this host themselves; their own text is the permission.
+          if (typeof input === "string" && input.includes(candidate.raw)) continue;
+          if ((this.opts.interactive ?? false) && isInteractive() && (await askAllowUrl(candidate.raw))) continue;
           enqueueHitl({
-            url,
-            host,
+            url: candidate.raw,
+            host: candidate.host,
             toolName: String(event.toolName ?? "unknown"),
             reason: "retrieved-derived URL blocked pending human review",
           }, this.cwd);
           return {
             block: true,
-            reason: "Blocked retrieved-derived URL " + url + " (queued for `ans hitl review`)",
+            reason: "Blocked retrieved-derived URL " + candidate.raw + " (queued for `ans hitl review`)",
             terminate: true,
           };
         }

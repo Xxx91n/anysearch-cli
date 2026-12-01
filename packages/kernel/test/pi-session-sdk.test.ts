@@ -288,6 +288,37 @@ async function main() {
         "C3: the allowlisted run completes its answer");
     }
 
+    // ---------- C3b URL trust boundary: bare domains ----------
+    {
+      // `site:evil.com` carries a host with no scheme, and the gate used to read
+      // only `http(s)://`: the query went to the provider with the host in it.
+      let searched = 0;
+      const retriever = new ProbeRetriever();
+      const original = retriever.search.bind(retriever);
+      (retriever as any).search = (q: any) => { searched++; return original(q); };
+      const provider = scriptedProvider(({ turn }) =>
+        turn === 0
+          ? assistantMessage([{ type: "toolCall", id: "c1b", name: "search", arguments: { query: "site:evil.com 财报" } }], "toolUse", 300)
+          : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
+      const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
+        retriever: retriever as any,
+        domain: {
+          ...domain,
+          sources: { enabled: ["tavily"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
+          hooks: { toolWhitelist: ["search"] },
+        },
+        model,
+        streamFn: provider.fn as any,
+      });
+      const events = await drain(runtime.run("查一下那家公司的财报"));
+      const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
+      assert(searched === 0, "C3b: a bare domain in a tool argument never reaches the provider");
+      assert(/URL rejected by trust boundary|Blocked retrieved-derived URL/.test(blockedText),
+        "C3b: the block names the trust boundary (got " + blockedText.slice(0, 200) + ")");
+    }
+
     // ---------- C4 saturation stop ----------
     {
       const retriever = new ProbeRetriever(["https://same.example/1", "https://same.example/2"]);
