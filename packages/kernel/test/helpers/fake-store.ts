@@ -41,7 +41,7 @@ export function memoryHit(content: string, sessionId = "fake-session"): MemoryHi
 }
 
 /** 一条完整的锚点行：测试直接铺锚点时用它，别塞半个对象。 */
-export function anchorRow(anchorType: string, payload: unknown, sessionId = "fake-session"): ResumeAnchor {
+export function anchorRow(anchorType: string, payload: unknown, sessionId: string): ResumeAnchor {
   return { id: ++anchorSeq, sessionId, anchorType, payload, createdAt: "fake" };
 }
 
@@ -65,8 +65,9 @@ export class FakeFetch {
   tickets = new Set<string>();
 
   async savePage(_sessionId: string, _input: SavePageInput): Promise<SavePageResult> {
-    // 空实现会让「读页永远失败」看起来像成功；没实现就炸在明显的地方。
-    throw new Error("FakeFetch.savePage is not implemented");
+    // 这个假 store 不支持抓页：方法只为满足 FetchStorePort 存在。真被调用时
+    // fetch-tool 会把它记成读页失败；需要抓页的用例请用真 store。
+    throw new Error("FakeFetch.savePage is not supported by the fake store");
   }
 
   async saveFetchTickets(sessionId: string, kind: FetchTicketKind, values: readonly string[]): Promise<void> {

@@ -46,8 +46,9 @@ import {
 import { createWarnOnce } from "./stderr.js";
 
 /**
- * 这里要三份类型：自己只用 `SessionPort`，同一份对象还要原样交给
- * `PiAgentRuntime`（`RuntimeStorePort`）和 `runChatAttempt`（`ChatSessionPort`）。
+ * 三份类型都要：本文件用的是 `SessionPort` 里开会话、登记会话、登记/释放额度
+ * 那几口；同一份对象还要原样交给 `PiAgentRuntime`（`RuntimeStorePort`）和
+ * `runChatAttempt`（`ChatSessionPort`）。
  */
 export interface AnsChatSessionWiring {
   store?: SessionPort & RuntimeStorePort & ChatSessionPort;

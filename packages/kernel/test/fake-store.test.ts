@@ -38,6 +38,13 @@ test("fakeRuntimeStore carries the run-record seams the runtime calls", async ()
   await store.saveResults("s", []);
 });
 
+test("suspended anchors are scoped to their session", () => {
+  const store = fakeRuntimeStore();
+  store.suspendedBySession.set("a", new Set([1, 2]));
+  assert.deepEqual([...store.suspendedSummaryAnchorIds("a")].sort(), [1, 2]);
+  assert.equal(store.suspendedSummaryAnchorIds("b").size, 0);
+});
+
 test("searchMemoryMulti keeps the query variants and returns a copy", async () => {
   const store = fakePipelineStore();
   store.memoryHits = [memoryHit("hit")];
