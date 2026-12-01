@@ -156,14 +156,14 @@ export function resolveRecallProjects(
   if (!hasPerConnectionWorkspace()) {
     // HTTP: the host's validated x-ans-project header is the only workspace.
     // Missing or unusable means "no workspace", never the server's own cwd.
-    const configPath = ansUserConfigPathFor(resolveConfigHome(undefined, env));
     if (requestWorkspace && requestWorkspace.length > 0) {
       return { projects: [requestWorkspace], notes: [] };
     }
     return {
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only "
-        + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in " + configPath],
+        + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in "
+        + ansUserConfigPathFor(resolveConfigHome(undefined, env))],
     };
   }
   const current = resolveProjectContext(cwd, env);
