@@ -15,6 +15,7 @@ import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.
 import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
 import { allowlistHome } from "./helpers/recall-fixtures.js";
+import { samePath } from "@anysearch-cli/store";
 
 function project(tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ans-mcp-scope-" + tag + "-"));
@@ -251,7 +252,12 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
       const drive = allowed.charAt(0);
       const cased = (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase())
         + allowed.slice(1);
-      assert.deepEqual(resolveRecallProjects([cased], env, process.cwd()).projects, [realpathSync(allowed)]);
+      const casedProjects = resolveRecallProjects([cased], env, process.cwd()).projects;
+      assert.equal(casedProjects.length, 1);
+      assert.ok(
+        samePath(casedProjects[0]!, realpathSync(allowed)),
+        "a drive-letter case difference names the same project (realpath keeps the input casing)",
+      );
     }
 
     // Duplicate spellings resolve to one scope before any cap.
