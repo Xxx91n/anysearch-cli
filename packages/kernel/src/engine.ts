@@ -5,7 +5,7 @@
 // JS adaptation: Promise.all + Promise.race + AbortController; the deadline runs from fan-out.
 
 import type { SearchProvider, SearchRequest, NormalizedResult, FusedEnvelope, SufficiencySignal, ProviderAnswer, WebProviderLedger, ProviderEnvelope, ProviderErrorClass, AbstainReason } from "@anysearch-cli/retriever";
-import { rrfRank, FUSION_REGISTRY, SCORE_KIND, sanitizeRetrieved, shouldAllowUrl, canonicalizeVertical, classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, classifySearchOutcome, isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
+import { rrfRank, FUSION_REGISTRY, SCORE_KIND, sanitizeRetrieved, decideUrlPolicy, type UrlPolicyDecision, canonicalizeVertical, classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, classifySearchOutcome, isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
 import { randomUUID } from "node:crypto";
 import type { Query, RetrieverPort } from "./ports";
 import type { BudgetLedgerPort, ResumeAnchorsPort } from "./ports";
@@ -201,22 +201,17 @@ function computeVariance(values: number[]): number {
   return values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
 }
 
-// post-filter adjudication — reuses shouldAllowUrl so the gate
+// post-filter adjudication — reuses decideUrlPolicy so the gate
 // shares the store-level policy semantics (deny evaluated first; an allow entry
-// matches host or subdomain suffix; the user-labelled early-allow branch is
-// irrelevant because the label here is always "retrieved"). Scheme-less
-// normalized URLs get an https:// prefix so URL parsing sees the same host.
+// matches host or subdomain suffix; the label here is always "retrieved", so
+// every verdict but "allow" drops). Scheme-less normalized URLs get an https://
+// prefix so URL parsing sees the same host.
 function adjudicateUrlPolicy(
   url: string,
   policy: { allow: readonly string[]; deny: readonly string[] },
-): boolean {
+): UrlPolicyDecision {
   const withScheme = url.includes("://") ? url : "https://" + url;
-  return shouldAllowUrl(
-    withScheme,
-    { source: "retrieved", traceId: "domain-filter" },
-    policy.allow,
-    policy.deny,
-  ).allowed;
+  return decideUrlPolicy(withScheme, policy.allow, policy.deny);
 }
 
 export class RetroaererdEngine {
@@ -528,6 +523,7 @@ export class RetroaererdEngine {
     // gate removals (dedup collapse must not inflate it); survivors = allResults.size.
     let gateIn = 0;
     let gateDropped = 0;
+    let gateDenied = 0;
     let gateSurvivors = 0;
     // Request-level deadline: the clock starts at fan-out, not when enough
     // results arrive. Unsettled arms are aborted at the deadline; if every arm
@@ -656,8 +652,15 @@ export class RetroaererdEngine {
             };
             // authoritative egress gate — adjudicated on the
             // sanitized result URL so out-of-domain entries never reach fusion,
-            // MVSS, attribution, or output. Deny wins (shouldAllowUrl order).
-            if (domainActive && !adjudicateUrlPolicy(r.url, domainPolicy)) { gateDropped += 1; continue; }
+            // MVSS, attribution, or output. Deny wins (decideUrlPolicy order).
+            if (domainActive) {
+              const verdict = adjudicateUrlPolicy(r.url, domainPolicy);
+              if (verdict !== "allow") {
+                gateDropped += 1;
+                if (verdict === "deny") gateDenied += 1;
+                continue;
+              }
+            }
             gateSurvivors += 1;
             const norm = normalizeUrlIdentity(r.url);
             if (!allResults.has(norm)) {
@@ -812,13 +815,18 @@ export class RetroaererdEngine {
         ...armCounts,
       });
     }
-    // A deny-only policy that dropped arrivals is not "outside the allowed
-    // domains": there is no allowlist. Name that case so the CLI/MCP line does
-    // not say the allowlist had nothing when the denylist emptied the pool.
+    // Attribute the drop only when one list accounts for every removal. A deny
+    // match is not "outside the allowed domains": the denylist overrode the
+    // allowlist. When both lists contributed, the gate cannot pick one, so the
+    // reason stays neutral and the CLI/MCP line names neither.
     const abstainReason: AbstainReason =
-      domainPolicy && domainPolicy.allow.length === 0 && gateDropped > 0
-        ? "domain_filter_denied"
-        : "domain_filter_empty";
+      !domainPolicy || gateDropped === 0
+        ? "domain_filter_empty"
+        : gateDenied === gateDropped
+          ? "domain_filter_denied"
+          : gateDenied > 0
+            ? "domain_filter_blocked"
+            : "domain_filter_empty";
 
     const envelope: FusedEnvelope = {
       results: rankedResults,

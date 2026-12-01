@@ -148,6 +148,19 @@ async function main() {
   assert(r6d.metadata.abstain?.reason === "domain_filter_denied", "deny-only abstain: reason names the denylist");
   assert(r6d.metadata.abstain?.gate === "post", "deny-only abstain: gate=post");
 
+  // 6e. Both lists set and every arrival dropped: the gate cannot say which
+  // list did it, so the reason names neither and the CLI must not blame the
+  // allowlist when the denylist may have done it.
+  const cap6e = mockProvider("cap", ["https://bad.docs.example/x", "https://other.com/y"], true);
+  const eng6e = new RetroaererdEngine([cap6e], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: ["bad.docs.example"], policyVersion: "both" }),
+    domainName: "docs",
+  });
+  const r6e = await eng6e.search({ query: "q", mode: "fast" });
+  assert(r6e.results.length === 0, "both lists: every arrival dropped");
+  assert(r6e.metadata.abstain?.reason === "domain_filter_blocked", "both lists: reason does not pick a list");
+  assert(r6e.metadata.abstain?.gate === "post", "both lists: gate=post");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();

@@ -61,6 +61,11 @@ async function main() {
   assert(denied.includes("denylist"), "deny-only line says the denylist did it");
   assert(!denied.includes("allowed"), "deny-only line does not claim an allowlist");
   assert(denied.includes("pre-filtered 4"), "deny-only line still carries the counts");
+  const blocked = formatAbstainLine({ reason: "domain_filter_blocked", domain: "docs", preFiltered: 2, postFiltered: 0, gate: "post" });
+  assert(blocked.includes("blocked by the domain policy"), "both-list line names the policy, not one list");
+  assert(!blocked.includes("allowed"), "both-list line does not blame the allowlist");
+  assert(!blocked.includes("denylist"), "both-list line does not blame only the denylist");
+  assert(blocked.includes("pre-filtered 2"), "both-list line still carries the counts");
 
   // 3. Provider build-failure absence line (#180): id + safe category per
   // absent arm on one line, undefined when the record is empty (zero-noise

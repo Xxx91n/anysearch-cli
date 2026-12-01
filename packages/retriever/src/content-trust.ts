@@ -4,7 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { decideHost } from "./url-decision.js";
+import { decideHost, type HostDecision } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -197,23 +197,35 @@ export function sameHostname(a: string, b: string): boolean {
 
 // Design: the verdict is decided in url-decision.ts — this only translates it into
 // the {allowed, requiresHitl} pair engine's result filter already consumes.
+export type UrlPolicyDecision = HostDecision | "invalid";
+
+/** The raw host verdict, before the label translation. One parse for both
+ * shouldAllowUrl and the engine gate, so they cannot disagree. */
+export function decideUrlPolicy(
+  url: string,
+  allowlistedHosts: readonly string[],
+  denylistedHosts: readonly string[] = [],
+): UrlPolicyDecision {
+  if (!url) return "invalid";
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\./, "");
+  } catch {
+    return "invalid";
+  }
+  return decideHost(host, { allow: allowlistedHosts, deny: denylistedHosts });
+}
+
 export function shouldAllowUrl(
   url: string,
   label: SourceTraceLabel,
   allowlistedHosts: readonly string[],
   denylistedHosts: readonly string[] = [],
 ): { allowed: boolean; requiresHitl: boolean } {
-  if (!url) return { allowed: false, requiresHitl: false };
-  let host = "";
-  try {
-    host = new URL(url).hostname.toLowerCase().replace(/^\./, "");
-  } catch {
-    return { allowed: false, requiresHitl: false };
-  }
-  const decision = decideHost(host, { allow: allowlistedHosts, deny: denylistedHosts });
+  const decision = decideUrlPolicy(url, allowlistedHosts, denylistedHosts);
   // deny is a first-class channel — it overrides any allow, including a
   // user-source label (Cedar forbid-overrides-permit).
-  if (decision === "deny") return { allowed: false, requiresHitl: false };
+  if (decision === "deny" || decision === "invalid") return { allowed: false, requiresHitl: false };
   if (decision === "allow") return { allowed: true, requiresHitl: false };
   // No list decided. A URL the user wrote is theirs to open, so there is nobody
   // to ask; anything else is a question for a human.

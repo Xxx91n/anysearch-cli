@@ -430,7 +430,7 @@ export interface EnvelopeFailedCredentialSources {
 export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
 
 /** Why the domain policy left nothing. */
-export type AbstainReason = "domain_filter_empty" | "domain_filter_denied";
+export type AbstainReason = "domain_filter_empty" | "domain_filter_denied" | "domain_filter_blocked";
 
 // Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
@@ -497,12 +497,14 @@ export interface FusedEnvelope {
     // one-line message (exit 0) and MCP structuredContent.abstain (isError:false).
     abstain?: {
       abstain: true;
-      // `domain_filter_empty`: the allowlist (or no allowlist at all) left
-      // nothing; `gate: "pre"` means the providers returned nothing. When allow
-      // and deny are both set and the denylist drops every arrival, this still
-      // reports `domain_filter_empty` — the gate counts drops, not which list
-      // caused them.
-      // `domain_filter_denied`: a deny-only policy dropped every arrival.
+      // `domain_filter_empty`: the allowlist left nothing, or no policy list
+      // existed; `gate: "pre"` means the providers returned nothing.
+      // `domain_filter_denied`: the denylist dropped every arrival — a
+      // deny-only policy, or a mixed policy where every drop was a deny match.
+      // `domain_filter_blocked`: allow and deny are both set, at least one
+      // arrival was dropped by the denylist and at least one by the allowlist;
+      // the gate cannot attribute the empty pool to one list, so callers must
+      // not blame the allowlist.
       reason: AbstainReason;
       domain?: string;
       preFiltered: number;
