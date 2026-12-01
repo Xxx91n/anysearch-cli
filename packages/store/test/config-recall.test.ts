@@ -32,13 +32,13 @@ test("missing user config is an empty allowlist, not a fault", () => {
   }
 });
 
-test("absolute entries are returned as written; a path outside the list is not this reader's job", () => {
+test("entries are normalized: trailing slashes and .. collapse", () => {
   const box = makeHome();
-  const first = join(box.home, "p1");
-  const second = join(box.home, "p2");
+  const base = join(box.home, "p1");
   try {
-    writeConfig(box.configPath, `[recall]\nprojects = [${JSON.stringify(first)}, ${JSON.stringify(second)}]\n`);
-    assert.deepEqual(readRecallAllowlist(box.env), { projects: [first, second], notes: [] });
+    writeConfig(box.configPath,
+      `[recall]\nprojects = [${JSON.stringify(base + "/")}, ${JSON.stringify(join(base, "..", "p1"))}]\n`);
+    assert.deepEqual(readRecallAllowlist(box.env).projects, [base, base]);
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }

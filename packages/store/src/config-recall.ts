@@ -6,7 +6,7 @@
 // also an empty list, with a note saying why. A bad entry is skipped and named;
 // the remaining entries still apply.
 import { readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
@@ -14,7 +14,7 @@ import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 export interface RecallAllowlist {
-  /** Absolute entries as written. Comparison canonicalizes with `samePath`. */
+  /** Absolute, normalized entries. Comparison still canonicalizes with `samePath`. */
   projects: string[];
   /** Config faults and skipped entries, shown in the tool result's note line. */
   notes: string[];
@@ -23,6 +23,8 @@ export interface RecallAllowlist {
 /** Read the user-level `[recall].projects` list. Never caches. */
 export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): RecallAllowlist {
   const path = ansUserConfigPathFor(resolveConfigHome(undefined, env));
+  /** Every note names the file once; the prefix lives here, not at each branch. */
+  const note = (msg: string) => "[config] " + path + ": " + msg;
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
@@ -31,8 +33,7 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
     const message = error instanceof Error ? error.message : String(error);
     return {
       projects: [],
-      notes: ["[config] " + path + ": could not read the file (" + message
-        + "); the cross-project allowlist is empty"],
+      notes: [note("could not read the file (" + message + "); the cross-project allowlist is empty")],
     };
   }
   if (raw.trim() === "") return { projects: [], notes: [] };
@@ -41,8 +42,8 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   if ("error" in parsed) {
     return {
       projects: [],
-      notes: ["[config] " + path + ": TOML parse failed (" + tomlParseDetail(parsed.error)
-        + "); the cross-project allowlist is empty"],
+      notes: [note("TOML parse failed (" + tomlParseDetail(parsed.error)
+        + "); the cross-project allowlist is empty")],
     };
   }
   const root = parsed.root;
@@ -53,7 +54,7 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   if (typeof section !== "object" || Array.isArray(section) || section instanceof Date) {
     return {
       projects: [],
-      notes: ["[config] " + path + ": [recall] must be a table; the cross-project allowlist is empty"],
+      notes: [note("[recall] must be a table; the cross-project allowlist is empty")],
     };
   }
   const value = (section as Record<string, unknown>)["projects"];
@@ -61,8 +62,8 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   if (!Array.isArray(value)) {
     return {
       projects: [],
-      notes: ["[config] " + path + ": [recall].projects must be an array of absolute paths; "
-        + "the cross-project allowlist is empty"],
+      notes: [note("[recall].projects must be an array of absolute paths; "
+        + "the cross-project allowlist is empty")],
     };
   }
 
@@ -73,26 +74,23 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
     // TOML key or value can carry ESC, and this note reaches a terminal.
     const shown = JSON.stringify(entry);
     if (typeof entry !== "string") {
-      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
-        + " — entries must be strings");
+      notes.push(note("skipping [recall].projects entry " + shown + " — entries must be strings"));
       continue;
     }
     if (!isAbsolute(entry)) {
-      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
-        + " — not an absolute path");
+      notes.push(note("skipping [recall].projects entry " + shown + " — not an absolute path"));
       continue;
     }
     if (entry.length > RECALL_MAX_PROJECT_PATH_LENGTH) {
-      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
-        + " — longer than " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters");
+      notes.push(note("skipping [recall].projects entry " + shown
+        + " — longer than " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters"));
       continue;
     }
     if (CONTROL_CHARACTER.test(entry)) {
-      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
-        + " — contains a control character");
+      notes.push(note("skipping [recall].projects entry " + shown + " — contains a control character"));
       continue;
     }
-    projects.push(entry);
+    projects.push(resolve(entry));
   }
   return { projects, notes };
 }
