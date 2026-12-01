@@ -1,0 +1,39 @@
+// 假 store 的自检：composeFakes 的方法绑定是这份辅助文件里唯一的真逻辑。
+// 上一轮 CI 红在「替换数组对读方法不生效」，这里留一条直接断言守住它。
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { anchorRow, fakePipelineStore, fakeRuntimeStore, memoryHit } from "./helpers/fake-store";
+
+test("a replaced anchors array is what getAnchors reads", async () => {
+  const store = fakePipelineStore();
+  store.anchors = [anchorRow("rolling_summary", { summary: "first" })];
+  assert.equal((await store.getAnchors("s")).length, 1);
+  store.anchors = [anchorRow("rolling_summary", { summary: "second" })];
+  const [row] = await store.getAnchors("s");
+  assert.deepEqual(row?.payload, { summary: "second" });
+});
+
+test("a replaced memoryHits array is what searchMemory reads", async () => {
+  const store = fakePipelineStore();
+  store.memoryHits = [memoryHit("hit one")];
+  assert.equal((await store.searchMemory("q"))[0]?.content, "hit one");
+  store.memoryHits = [memoryHit("hit two")];
+  assert.equal((await store.searchMemory("q"))[0]?.content, "hit two");
+});
+
+test("saveAnchor stores a complete ResumeAnchor row", async () => {
+  const store = fakePipelineStore();
+  await store.saveAnchor("session-1", "rolling_summary", { summary: "x" });
+  const [row] = await store.getAnchors("session-1");
+  assert.ok(row);
+  assert.equal(row.sessionId, "session-1");
+  assert.equal(row.anchorType, "rolling_summary");
+  assert.ok(Number.isInteger(row.id) && row.id > 0, "the anchor carries a real id");
+});
+
+test("fakeRuntimeStore carries the run-record seams the runtime calls", async () => {
+  const store = fakeRuntimeStore();
+  await store.append("s", { role: "user", content: "x" } as never);
+  await store.saveResults("s", []);
+});

@@ -30,18 +30,32 @@ export class FakeSessionIds {
   async ensureSession(_sessionId: string, _domain: string): Promise<void> {}
 }
 
+let anchorSeq = 0;
+
+let hitSeq = 0;
+
+/** 一条完整的召回命中行；半截对象在真 store 里不存在。 */
+export function memoryHit(content: string, sessionId = "fake-session"): MemoryHit {
+  return { rowid: ++hitSeq, sessionId, role: "user", content };
+}
+
+/** 一条完整的锚点行：测试直接铺锚点时用它，别塞半个对象。 */
+export function anchorRow(anchorType: string, payload: unknown, sessionId = "fake-session"): ResumeAnchor {
+  return { id: ++anchorSeq, sessionId, anchorType, payload, createdAt: "fake" };
+}
+
 /** 恢复锚点：写进数组，读出来还是这些。 */
 export class FakeAnchors {
-  anchors: any[] = [];
+  anchors: ResumeAnchor[] = [];
   saveAnchorCalls: Array<{ type: string; payload: unknown }> = [];
 
   async getAnchors(_sessionId: string): Promise<ResumeAnchor[]> {
     return this.anchors;
   }
 
-  async saveAnchor(_sessionId: string, anchorType: string, payload: unknown): Promise<void> {
+  async saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void> {
     this.saveAnchorCalls.push({ type: anchorType, payload });
-    this.anchors.push({ anchorType, payload });
+    this.anchors.push(anchorRow(anchorType, payload, sessionId));
   }
 }
 
@@ -50,7 +64,8 @@ export class FakeFetch {
   tickets = new Set<string>();
 
   async savePage(_sessionId: string, _input: SavePageInput): Promise<SavePageResult> {
-    return { id: null, action: "empty" };
+    // 空实现会让「读页永远失败」看起来像成功；没实现就炸在明显的地方。
+    throw new Error("FakeFetch.savePage is not implemented");
   }
 
   async saveFetchTickets(sessionId: string, kind: FetchTicketKind, values: readonly string[]): Promise<void> {
@@ -97,8 +112,8 @@ export class FakeChatLease {
 
 /** 记忆读：召回和偏好都是可以直接替换的数组。 */
 export class FakeRecall {
-  memoryHits: any[] = [];
-  preferences: any[] = [];
+  memoryHits: MemoryHit[] = [];
+  preferences: T0PreferenceRow[] = [];
 
   async searchMemory(_query: string, _limit?: number): Promise<MemoryHit[]> {
     return this.memoryHits;
@@ -188,6 +203,7 @@ export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & F
     new FakeSessionIds(), new FakeAnchors(), new FakeFetch(), new FakeRecall(), new FakeSummarySeams(),
   );
   return Object.assign(store, {
+    // 运行记录目前没有断言需要：只占位，别把「跑过」当成「验过」。
     append: async () => {},
     saveResults: async () => {},
     close: () => {},
