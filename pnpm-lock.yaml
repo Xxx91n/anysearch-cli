@@ -226,7 +226,7 @@ overrides:
   '@deepseek-ai/dsh-util-values': 0.2.2-rc.1
   '@deepseek-ai/dsh-workspace': 0.2.2-rc.1
   test-exclude>glob: ^14.0.6
-  minimatch: ^11.0.5
+  minimatch: ^11.0.7
 
 importers:
 

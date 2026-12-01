@@ -60,13 +60,13 @@ overrides:
   '@deepseek-ai/dsh-workspace': 'catalog:'
   # #740：c8 覆盖率链把 minimatch 10.2.6 带进树里（GHSA-g3hv-75wg-m249，<11.0.1 全中）。
   # 两个源头：glob 13 钉 minimatch ^10.2.2，test-exclude 自己也直接钉 ^10.2.2。
-  # glob 14 起才换成 minimatch ^11.0.5，所以先换 glob；glob 必须跟 minimatch 同代——
-  # glob 13 的解析器读 minimatch 10 的 set 结构，硬塞 11 会读坏。
+  # glob 14 换到 minimatch 11（14.0.5 起 ^11.0.5），所以先换 glob；glob 必须跟
+  # minimatch 同代——glob 13 的解析器读 minimatch 10 的 set 结构，硬塞 11 会读坏。
   # test-exclude 最新就是 8.0.0（2026-02），没有能自然解开的版本，只能 override。
   # minimatch 用全树 override 而不是只抬 test-exclude：pi-coding-agent 精确钉 11.0.3，
   # 而 11.0.0–11.0.6 有长通配符二次编译时间的洞（11.0.7 修），一起抬到同一份。
   'test-exclude>glob': '^14.0.6'
-  minimatch: '^11.0.5'
+  minimatch: '^11.0.7'
 
 # /: dsh 上游依赖族钉版——catalog 单点承载版本号，overrides 逐名枚举
 # 把全树（直接+传递）强制收敛到 catalog 值。直接依赖在 apps/dsh-plugin 用 catalog: 引用。
