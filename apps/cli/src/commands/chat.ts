@@ -155,10 +155,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // the fallback below.
     if (isDomainSchemaError(e) || isDomainConstraintError(e)) throw e;
     if (printOnly) {
-      console.error("读取领域或打开持久库失败。 " + (e?.message || String(e)));
+      writeStderrDiagnostic("读取领域或打开持久库失败。 " + (e?.message || String(e)) + "\n");
       return 1;
     }
-    console.error("[warn] Domain load failed: " + (e?.message || String(e)) + ", using fallback.");
+    writeStderrDiagnostic("[warn] Domain load failed: " + (e?.message || String(e)) + ", using fallback.\n");
     // Fallback: tools are still filtered (search, plus the fetch placeholder);
     // the engine is built without a domain, so every search source stays
     // available and no budget cap applies. Still on the durable DB so memory
@@ -176,8 +176,8 @@ export async function runChat(argv: string[]): Promise<number> {
       });
     } catch (e2: any) {
       persistentOk = false;
-      console.error("[warn] Durable database unavailable (" + (e2?.message || String(e2)) +
-        "); continuing with an in-memory store — memory will NOT persist across runs.");
+      writeStderrDiagnostic("[warn] Durable database unavailable (" + (e2?.message || String(e2)) +
+        "); continuing with an in-memory store — memory will NOT persist across runs.\n");
       // Design: 这条兜底也把解析好的 key 递给引擎 — exa 的工厂只按传进来的值分岔
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
       // 那一份解析结果，不再读第二次。
@@ -339,7 +339,7 @@ export async function runChat(argv: string[]): Promise<number> {
             }
             break;
           case "recovery":
-            console.error(event.notice);
+            writeStderrDiagnostic(event.notice + "\n");
             break;
           case "text":
             if (!printOnly) process.stdout.write(event.content);
@@ -377,7 +377,7 @@ export async function runChat(argv: string[]): Promise<number> {
             }
             break;
           case "error":
-            console.error("\n[error] " + event.message);
+            writeStderrDiagnostic("\n[error] " + event.message + "\n");
             break;
         }
       },

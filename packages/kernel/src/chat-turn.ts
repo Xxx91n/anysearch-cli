@@ -398,9 +398,9 @@ export interface ChatTurnEngine {
  *
  * Passing this object at all is a promise that a SCRIPTED turn is task-backed:
  * it must end with a task budget scope or a fault. Both current hosts always
- * pass one; they also use it for warnings and the task-to-session link. A
- * caller with no task-side inputs may omit it, and only a DECLARED [budget]
- * stops that scripted run.
+ * pass one; the CLI also uses it for warning text, and both use it for the
+ * task-to-session link. A caller with no task-side inputs may omit it, and only
+ * a DECLARED [budget] stops that scripted run.
  */
 export interface ChatTurnTask {
   taskId?: string;
@@ -592,12 +592,9 @@ export async function runChatTurn(
     });
     taskBudgetScope = wiring.taskBudget;
     taskBudgetFault = wiring.taskBudgetFault;
-    // A host that handed over a task object promised task billing: a scripted
-    // run cannot continue without a scope, or the paid request goes unaccounted.
-    // A caller outside both hosts may omit it (the session form); only a
-    // DECLARED [budget] is refused there, and the wiring above already said so.
-    // Both current hosts always pass one, so a failed CLI task registration
-    // still stops `-p` exactly as it did before #769.
+    // A handed-over task object promises task billing: a scripted run needs a
+    // scope or a fault. Omitting the object is the session form, where only a
+    // DECLARED [budget] stops (the wiring above already said so).
     if (task && input.request.scripted && !taskBudgetFault && !taskBudgetScope) {
       taskBudgetFault = "no task budget scope was established";
     }
