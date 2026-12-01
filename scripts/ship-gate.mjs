@@ -796,10 +796,9 @@ function stepStaticAssertions() {
     // t0_preferences column migrations.
     const schema = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
     const sessionStoreSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
-    const t0Start = schema.indexOf("CREATE TABLE IF NOT EXISTS t0_preferences (");
-    if (t0Start < 0) fail("1o: t0_preferences schema block missing");
-    const t0Next = schema.indexOf("CREATE TABLE ", t0Start + 1);
-    const t0Schema = schema.slice(t0Start, t0Next > t0Start ? t0Next : schema.length);
+    const t0Match = schema.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\([\s\S]*?\n\s*\)\s*;/);
+    if (!t0Match) fail("1o: t0_preferences schema block missing");
+    const t0Schema = t0Match[0];
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
       if (!sessionStoreSrc.includes("t0_preferences." + col)) fail("1o: t0_preferences migration missing " + col);
