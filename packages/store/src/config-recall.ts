@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
-import { RECALL_MAX_PROJECT_PATHS, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
+import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_PROJECT_PATHS, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
@@ -25,6 +25,9 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   const path = ansUserConfigPathFor(resolveConfigHome(undefined, env));
   /** Every note names the file once; the prefix lives here, not at each branch. */
   const note = (msg: string) => "[config] " + path + ": " + msg;
+  /** One wording for every skipped entry; only the reason changes. */
+  const skip = (shown: string, why: string) =>
+    note("skipping " + RECALL_ALLOWLIST_SECTION + " entry " + shown + " — " + why);
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
@@ -62,7 +65,7 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
   if (!Array.isArray(value)) {
     return {
       projects: [],
-      notes: [note("[recall].projects must be an array of absolute paths; "
+      notes: [note(RECALL_ALLOWLIST_SECTION + " must be an array of absolute paths; "
         + "the cross-project allowlist is empty")],
     };
   }
@@ -74,25 +77,23 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
     // TOML key or value can carry ESC, and this note reaches a terminal.
     const shown = JSON.stringify(entry);
     if (typeof entry !== "string") {
-      notes.push(note("skipping [recall].projects entry " + shown + " — entries must be strings"));
+      notes.push(skip(shown, "entries must be strings"));
       continue;
     }
     if (!isAbsolute(entry)) {
-      notes.push(note("skipping [recall].projects entry " + shown + " — not an absolute path"));
+      notes.push(skip(shown, "not an absolute path"));
       continue;
     }
     if (entry.length > RECALL_MAX_PROJECT_PATH_LENGTH) {
-      notes.push(note("skipping [recall].projects entry " + shown
-        + " — longer than " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters"));
+      notes.push(skip(shown, "longer than " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters"));
       continue;
     }
     if (CONTROL_CHARACTER.test(entry)) {
-      notes.push(note("skipping [recall].projects entry " + shown + " — contains a control character"));
+      notes.push(skip(shown, "contains a control character"));
       continue;
     }
     if (projects.length >= RECALL_MAX_PROJECT_PATHS) {
-      notes.push(note("skipping [recall].projects entry " + shown
-        + " — more than " + RECALL_MAX_PROJECT_PATHS + " entries"));
+      notes.push(skip(shown, "more than " + RECALL_MAX_PROJECT_PATHS + " entries"));
       continue;
     }
     projects.push(resolve(entry));

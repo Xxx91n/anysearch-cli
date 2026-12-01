@@ -38,7 +38,7 @@ test("entries are normalized: trailing slashes and .. collapse", () => {
   try {
     writeConfig(box.configPath,
       `[recall]\nprojects = [${JSON.stringify(base + "/")}, ${JSON.stringify(join(base, "..", "p1"))}]\n`);
-    assert.deepEqual(readRecallAllowlist(box.env).projects, [base, base]);
+    assert.deepEqual(readRecallAllowlist(box.env), { projects: [base, base], notes: [] });
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }
