@@ -4,7 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { decideHost, hostMatchesEntry } from "./url-decision.js";
+import { decideHost } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -188,9 +188,6 @@ export function assertLlamaInput(content: unknown): asserts content is Retrieval
 export function isRetrievedOrMemoryLabel(label: SourceTraceLabel | undefined): boolean {
   return label?.source === "retrieved" || label?.source === "memory";
 }
-
-// The rule lives in url-decision.ts; re-exported so the barrel has it.
-export { hostMatchesEntry };
 
 /** Same host after folding case, trailing dots and a leading www. */
 export function sameHostname(a: string, b: string): boolean {

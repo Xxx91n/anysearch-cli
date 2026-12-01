@@ -22,9 +22,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Design: the full suite alone is 6–9 min on Windows; install, build, pack
-    # and the two smokes need cold-cache headroom, while the default 360 would
-    # hold a wedged runner for six hours.
+    # 30 min: this job runs the full suite on top of build, pack and the two
+    # smokes, so it gets more room than install-smoke's 20; the cap only stops a
+    # wedged runner.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

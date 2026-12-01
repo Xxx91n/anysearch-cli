@@ -51,7 +51,7 @@ async function main() {
     assert(line.includes(tok), "abstain line missing token: " + tok);
   }
   const cold = formatAbstainLine({ reason: "domain_filter_empty", domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
-  assert(cold.includes("no results came back"), "zero arrivals does not blame an allowlist");
+  assert(cold.includes("no results came back for cold domain"), "zero arrivals names the checked domain");
   assert(!cold.includes("within allowed"), "zero arrivals has no allowed domain to name");
   assert(cold.includes("gate pre"), "cold-domain line reports gate=pre");
   const denyOnlyEmpty = formatAbstainLine({ reason: "domain_filter_empty", preFiltered: 0, postFiltered: 0, gate: "pre" });
@@ -269,7 +269,7 @@ async function main() {
       });
       const def = await run([]);
       assert(def.code === 0, "stub abstain default exit 0 (got " + def.code + ") out=" + def.out.slice(-300));
-      assert(/abstain: no results came back/.test(def.out), "zero arrivals does not blame the allowlist");
+      assert(/abstain: no results came back for cold domain/.test(def.out), "zero arrivals names the checked domain");
       assert(!/within allowed/.test(def.out), "zero arrivals names no allowed domain");
       const strict = await run(["--fail-on-abstain"]);
       assert(strict.code === 3, "stub abstain --fail-on-abstain exit 3 (got " + strict.code + ")");
