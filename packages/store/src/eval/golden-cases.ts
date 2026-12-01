@@ -38,7 +38,8 @@ export type CaseOp =
   | { op: "seed"; stage: "store"; items: KeyMemoryInput[]; agedDays?: number } /*: direct DB insert, bypasses the write guard on purpose; : agedDays backdates created_at/last_accessed for archive-candidate cases */
   | { op: "rawValidUntil"; stage: "store"; fromOp: number; expectSet: boolean }
   | { op: "promote"; stage: "store"; key: string; value: string; scope?: string; source: "explicit" | "correction"; expectAction: "promoted" | "rejected" }
-  | { op: "correct"; stage: "adjudicate"; key: string; scope: string; times: number; expectCount: number }
+  | { op: "correct"; stage: "adjudicate"; key: string; scope: string; times: number; expectCount: number; expectRejectedReason?: never }
+  | { op: "correct"; stage: "adjudicate"; key: string; scope: string; times: number; expectRejectedReason: "secret"; expectCount?: never }
   | { op: "listPrefs"; stage: "retrieve"; scope?: string; expectKeyValue?: { key: string; value: string }; expectKeyAbsent?: string }
   | { op: "listQuarantined"; stage: "retrieve"; expectCount: number }
   | { op: "entities"; stage: "store"; expectNames?: string[]; expectCount?: number } /* step1 */
