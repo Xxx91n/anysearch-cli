@@ -22,23 +22,25 @@
 // history, so a threaded handle is a new recovery each call. The recovery
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
-import type {
-  BudgetLedgerPort,
-  CompositionResult,
-  ConsolidationUsage,
-  CredentialFileNotice,
-  RunUsage,
-  BudgetStopReason,
-  SessionStorePort,
-  SummaryUsage,
+import {
+  registerChatSession,
+  isValidSessionHandle,
+  type BudgetLedgerPort,
+  type CompositionResult,
+  type ConsolidationUsage,
+  type CredentialFileNotice,
+  type RunUsage,
+  type BudgetStopReason,
+  type SessionStorePort,
+  type SummaryUsage,
+  type ChatSessionFault,
+  type SessionBudgetFault,
 } from "@anysearch-cli/kernel";
 import {
   formatConsolidateScope,
   formatConsolidateMaterialFeed,
   notableMaterialFeeds,
   formatConsolidateQuotes,
-  toBudgetCaps,
-  type BudgetConfig,
   type ConsolidateReport,
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
@@ -54,13 +56,12 @@ export interface AnsChatSessionWiring {
   ledger?: BudgetLedgerPort;
 }
 
-// The chat handle rule is enforced here, not on the wire (tool-schemas.ts leaves
-// sessionId unconstrained so a malformed handle fails open): visible ASCII,
-// 1..128 chars, and the value becomes a SQLite key, so control characters and
-// unbounded lengths are refused. Consolidation is the exception — there the same
-// field names a scope and a bad value fails CLOSED (ConsolidateScopeError).
-const HANDLE_MAX_CHARS = 128;
-const HANDLE_PATTERN = /^[\x21-\x7E]+$/;
+// The chat handle rule (#769) lives in the kernel beside the registration that
+// uses it: visible ASCII, 1..128 chars. It is enforced here, not on the wire
+// (tool-schemas.ts leaves sessionId unconstrained so a malformed handle fails
+// open). Consolidation is the exception — there the same field names a scope
+// and a bad value fails CLOSED (ConsolidateScopeError).
+export { isValidSessionHandle };
 
 // The answer's text half lists at most this many materials, attention-needing
 // ones first; anything past it is only in structuredContent — including
@@ -72,15 +73,6 @@ function attentionNote(notable: number): string {
   if (notable === 0) return "";
   if (notable > MATERIAL_LINES_IN_TEXT) return ", and more than this list can show still need attention";
   return ", the ones that need attention first";
-}
-
-export function isValidSessionHandle(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= HANDLE_MAX_CHARS &&
-    HANDLE_PATTERN.test(value)
-  );
 }
 
 /**
@@ -123,13 +115,9 @@ export function resetAnsChatSessionWarnings(): void {
 
 /**
  * #187: synchronize the Active Domain's optional [budget] at the same point the
- * session row is registered. A declared section initializes/refreshes caps; its
- * later absence releases an existing row to unlimited (spend history kept).
- * A session that never had [budget] gets no row -> unmetered (pass). Budget
- * setup is fail-open: a broken ledger must not turn a usable chat session into
- * a failed call (no row / unlimited caps is the safe unmetered state).
- * Returns false when setup failed; the caller then omits the ledger so an
- * unusable ledger cannot abort `agent.prompt` (CodeRabbit #200).
+ * session row is registered. The rule (declare -> init, absent -> release, any
+ * fault -> unmetered) lives in the kernel (#769); the deduped sentences below
+ * are this host's — a resident MCP server would otherwise print one per call.
  * Known limitation: the Active Domain is sampled at registration only, so a
  * mid-session domain switch (or a long-lived MCP process whose config snapshot
  * predates the TOML edit) does not re-initialize caps until the next process
@@ -140,33 +128,28 @@ export function resetAnsChatSessionWarnings(): void {
  * (a store with no task registry, so the run has no task to bill) and the
  * direct callers/tests of `resolveAnsChatSession` that read the session form.
  */
-function registerSessionBudget(store: SessionStorePort, sessionId: string, budget?: BudgetConfig): boolean {
-  if (budget) {
-    const init = store.initBudget;
-    if (!init) {
-      warnOnce("budget", "session store lacks initBudget — continuing unmetered");
-      return false;
-    }
-    try {
-      init.call(store, sessionId, toBudgetCaps(budget));
-      return true;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      warnOnce("budget:" + msg, "budget initialization failed (" + msg + ") — continuing unmetered");
-      return false;
-    }
+export function warnSessionBudgetFault(fault: SessionBudgetFault): void {
+  if (fault.kind === "init-missing") {
+    warnOnce("budget", "session store lacks initBudget — continuing unmetered");
+  } else if (fault.kind === "init-failed") {
+    warnOnce("budget:" + fault.message, "budget initialization failed (" + fault.message + ") — continuing unmetered");
+  } else {
+    warnOnce("budget-clear:" + fault.message, "budget release failed (" + fault.message + ") — continuing unmetered");
   }
-  // No [budget]: release a pre-existing row (a fresh session has no row, so
-  // this is a no-op). Stores without the seam simply have nothing to release.
-  const clear = store.clearBudgetCaps;
-  if (!clear) return true;
-  try {
-    clear.call(store, sessionId);
-    return true;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    warnOnce("budget-clear:" + msg, "budget release failed (" + msg + ") — continuing unmetered");
-    return false;
+}
+
+/** The same wording the tool uses for a registration fault it did not cause. */
+export function warnSessionRegistrationFault(fault: ChatSessionFault): void {
+  if (fault.kind === "no-seams") {
+    warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");
+  } else if (fault.kind === "invalid-handle") {
+    warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
+  } else if (fault.kind === "mint-invalid") {
+    warnOnce("mint", "createSession returned an empty/malformed id — continuing without memory");
+  } else if (fault.kind === "mint-failed") {
+    warnOnce("mint:" + fault.message, "createSession failed (" + fault.message + ") — memory wiring unavailable");
+  } else {
+    warnOnce("register:" + fault.message, "session row registration failed (" + fault.message + ") — memory wiring unavailable");
   }
 }
 
@@ -191,50 +174,31 @@ export async function resolveAnsChatSession(
   requested?: unknown,
   opts: { sessionBudget?: boolean } = {},
 ): Promise<AnsChatSessionWiring> {
-  const store = eng.store;
   const sessionBudget = opts.sessionBudget !== false;
-  // SessionStorePort guarantees these, but a hand-built mock engine may not; a
-  // loud fallback beats a TypeError in the tool handler.
-  if (!store || typeof store.createSession !== "function" || typeof store.ensureSession !== "function") {
-    warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");
+  // The decision tree is the kernel's (#769); this function is the MCP host's
+  // adapter: it supplies the "mcp" row domain, store-side minting, the handle
+  // validation and the deduped warnings, and nothing else.
+  const registration = await registerChatSession(eng.store, {
+    domain: "mcp",
+    ...(requested !== undefined ? { requested: requested as string } : {}),
+    mint: "store",
+    syncBudget: sessionBudget,
+    validateRequested: true,
+    checkSeams: true,
+    ...(eng.config?.budget ? { budget: eng.config.budget } : {}),
+    ...(eng.ledger ? { ledger: eng.ledger } : {}),
+  });
+  if (registration.fault) {
+    warnSessionRegistrationFault(registration.fault);
     return {};
   }
-
-  if (requested !== undefined) {
-    if (!isValidSessionHandle(requested)) {
-      warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
-      return {};
-    }
-    try {
-      // FK safety: resume_anchors.session_id and messages.session_id reference
-      // sessions(id), and the store runs foreign_keys = ON. A handle minted by a
-      // previous process is not in this store's sessions table yet.
-      await store.ensureSession(requested, "mcp");
-      if (!sessionBudget) return { store, sessionId: requested };
-      const budgetReady = registerSessionBudget(store, requested, eng.config?.budget);
-      return { store, sessionId: requested, ledger: budgetReady ? eng.ledger : undefined };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      warnOnce("register:" + msg, "session row registration failed (" + msg + ") — memory wiring unavailable");
-      return {};
-    }
-  }
-
-  try {
-    const session = await store.createSession("mcp");
-    const id = session?.id;
-    if (!isValidSessionHandle(id)) {
-      warnOnce("mint", "createSession returned an empty/malformed id — continuing without memory");
-      return {};
-    }
-    if (!sessionBudget) return { store, sessionId: id };
-    const budgetReady = registerSessionBudget(store, id, eng.config?.budget);
-    return { store, sessionId: id, ledger: budgetReady ? eng.ledger : undefined };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    warnOnce("mint:" + msg, "createSession failed (" + msg + ") — continuing without memory");
-    return {};
-  }
+  if (registration.budgetFault) warnSessionBudgetFault(registration.budgetFault);
+  if (!registration.sessionId) return {};
+  return {
+    store: registration.store,
+    sessionId: registration.sessionId,
+    ...(registration.ledger ? { ledger: registration.ledger } : {}),
+  };
 }
 
 export interface AnsChatToolResult {

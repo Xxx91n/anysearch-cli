@@ -38,6 +38,8 @@ import {
   KernelToolDescriptions,
   formatSummaryRebuildLine,
   wireTaskBudget,
+  runChatTurn,
+  type BudgetStopReason,
   type ConsolidationMetering,
   type LlmSession,
   type RuntimeErrorReason,
@@ -64,6 +66,8 @@ import {
   resolveAnsChatSession,
   isValidSessionHandle,
   classifyContinuation,
+  warnSessionRegistrationFault,
+  warnSessionBudgetFault,
   type AnsChatToolResult,
 } from "../ans-chat-session.js";
 import { currentMcpTask, withMcpTask } from "../mcp-task.js";
@@ -568,24 +572,19 @@ export function registerAnsChat(
           // being built leaves no budget row behind. A declared budget that
           // cannot be established stops here, before the session mint and any
           // provider call, and the answer stays machine-distinguishable from an
-          // upstream failure.
+          // upstream failure. Memoized: the consolidate branch of this handler
+          // (exactly one branch runs per call) reads the same decision.
           const chatBudget = budgetWiring();
           if (chatBudget.taskBudgetFault) {
             return buildAnsChatBudgetResult(chatBudget.taskBudgetFaultReason ?? "budget-not-established", hostFailure(chatBudget.taskBudgetFault), {
               ...(task ? { taskId: task.taskId } : {}),
             });
           }
-          const taskBudgetScope = chatBudget.taskBudget;
           const domain = eng.config ?? fallbackAgentDomain();
           // #132: explicit server-minted session handle (MCP 2026-07-28 /
           // SEP-2567). A caller that threads the handle from a previous
           // structuredContent.sessionId resumes the same L1/L2 anchors; omitting
           // it is the explicit single-shot mode (fresh session each call).
-          // Either half missing leaves the runtime's `store && sessionId` gate
-          // closed, which warnMissingMemoryWiring names on stderr.
-          // #178: the resolver also returns the engine's ledger on success —
-          // the same connection that holds the session's [budget] row — so the
-          // agent loop's token/USD usage settles on the production path.
           // Capture the old state before the resolver can register a new handle.
           // An already tracked chat must never silently create a fresh record.
           const previousChat = typeof requestedSessionId === "string"
@@ -605,241 +604,151 @@ export function registerAnsChat(
           // #265's recovery path answers it — `summary-rebuild-mcp.test.ts`
           // seeds exactly that shape and requires it to work.
           const mustResume = continuation.mustResume;
-          // Design: #303 — the handle restores context only. With a task
-          // registered, the session's own [budget] row is neither refreshed nor
-          // released; this run bills its task and the conversation's history
-          // stays untouched (S5: a handle no longer doubles as the execution's
-          // quota owner). Without a task (degraded registry) the old session
-          // form runs unchanged.
-          const memory = await resolveAnsChatSession(eng, requestedSessionId, { sessionBudget: !taskBudgetScope });
-          // Design: refuse a tracked continuation when wiring fails — #132's
-          // fail-open path would otherwise answer without its recorded history.
-          if (mustResume && (!memory.store || memory.sessionId !== requestedSessionId)) {
+
+          // #769: the turn itself — session registration, task budget, runtime,
+          // event loop, settlement — lives in the kernel. This host keeps the
+          // engine, the cached LLM client, how a fault is worded, and the result
+          // shape. Store-side minting and the "mcp" row domain are the two
+          // inputs that differ from the CLI.
+          const turn = await runChatTurn({
+            host,
+            request: {
+              query: chatMessage,
+              // A malformed handle fails open (single-shot), never a rejected
+              // call and never a fake resume — the resolver's old rule.
+              ...(isValidSessionHandle(requestedSessionId) ? { sessionId: requestedSessionId } : {}),
+              mustResume,
+              attemptProject: previousChat?.projectRoot ?? null,
+              drainFailure: "ignore",
+            },
+            engine: { engine: eng, domain, sessionDomain: "mcp", durableStore: true },
+            llm: session,
+            task: {
+              ...(task ? { taskId: task.taskId } : {}),
+              prewired: chatBudget,
+              // A degraded corner (no ledger to bill) must not look like a
+              // healthy unmetered run; the wiring warns here and the run keeps
+              // the session form. Deduped: this process is long-lived.
+              warn: (warning, key) => warnOnce(key, warning),
+              fallbackText: "this run falls back to the session account",
+              // Best-effort context link: which conversation this task ran under.
+              // The task bills on its own, but diagnostics and upgrade admission
+              // (#309) read this off the task record.
+              attachSession: (id) => { if (task) task.attachSession(id); },
+            },
+            session: {
+              // A task-backed run bills its own row; the handle restores context
+              // only (S5). A degraded call keeps the session form, unchanged.
+              syncBudget: !chatBudget.taskBudget,
+              validateHandle: true,
+              mint: "store",
+              checkSeams: true,
+              // A resident MCP server would print the wiring's degradation line
+              // on EVERY call while the store stays broken, so dedupe by the
+              // corner the wiring names. One wording, shared with the resolver.
+              onFault: warnSessionRegistrationFault,
+              onBudgetFault: warnSessionBudgetFault,
+            },
+            runtime: { span, awaitLateSettlement: true },
+          }, {
+            signal,
+            progress: async (event) => {
+              if (event.kind !== "recovery") return;
+              // #189: the one-shot recovery summary reaches a host that only
+              // listens to progress, and it still rides the final result.
+              recoveryNotice = event.notice;
+              const progressToken = ctx?.mcpReq?._meta?.progressToken;
+              if (ctx && progressToken !== undefined) {
+                await ctx.mcpReq.notify({
+                  method: "notifications/progress",
+                  params: { progressToken, progress: 1, message: event.notice },
+                }).catch(() => {}); // The final result still carries the notice.
+              }
+            },
+          });
+
+          if (turn.outcome === "cancelled") return buildAnsChatCancelledResult();
+          if (turn.outcome === "session-unavailable") {
+            // Design: refuse a tracked continuation when wiring fails — #132's
+            // fail-open path would otherwise answer without its recorded history.
             return toolFailure("ans_chat: 会话恢复失败，本次没有发送问题。");
           }
-          // Best-effort context link: which conversation this task ran under.
-          // The task bills on its own, but diagnostics and upgrade admission
-          // (#309) read this off the task record.
-          if (task && memory.sessionId) task.attachSession(memory.sessionId);
-          // The attempt's lease and the runtime's run lock guard the same
-          // session, so they read the SAME windows: a shortened
-          // ANS_PI_LOCK_STALE_MS applies to an abandoned lease too.
-          const sessionWiring = piSessionOptions(memory.sessionId, session.apiKey, host.env, host.cwd);
-          // Filled in when the attempt starts; the runtime's onRunStart reads it.
-          let startedAttempt: { markStarted(): void } | undefined;
-          // ponytail: models undefined fix — pass session.models instead of undefined.
-          const runtime = new PiAgentRuntime({
-            retriever: eng.retriever,
-            domain,
-            fetchProviders: eng.fetchProviders,
-            ...memory,
-            domainTomlPath: domainTomlPath(host.cwd, eng.domainName ?? "default", eng.domainsDirs, host.env),
-            // The flag and the path both come from the engine: an engine built
-            // with no domain name never declared one, so a missing TOML is the
-            // legal fallback even if the host sets ANS_DOMAIN after startup.
-            domainDeclared: eng.domainName !== undefined && eng.domainDeclared === true,
-            // #188: same dirs the engine loaded the domain from, so a base TOML
-            // in the packaged domains dir stays resolvable on a live re-read.
-            domainsDirs: eng.domainsDirs,
-            model: session.model,
-            // #113: the real window for the L0 watermark. The pipeline is built
-            // whenever `memory` carries store + sessionId (a minted or threaded
-            // handle); the watermark is skipped only when wiring failed open.
-            // The env still sets the custom model's request-budget window via
-            // the session.
-            contextWindow: session.contextWindow,
-            streamFn: session.streamFn,
-            models: session.models,
-            getApiKey: async () => session.apiKey,
-            // PI's own session record resumes the conversation; the same handle
-            // keys both the record and the SQLite anchors (#258).
-            ...sessionWiring,
-            requirePiSessionRecord: mustResume,
-            // #299: record the attempt from the moment the provider is reached,
-            // not from the first token. A request cancelled before its first
-            // token still ran; one refused before the prompt (cancelled caller,
-            // exhausted budget) still records nothing. Read through this slot
-            // because the attempt context arrives after this object is built.
-            onRunStart: () => startedAttempt?.markStarted(),
-            // one-line observation wiring — the ans_chat span
-            // receives the engine's retrieval.domain_filter.* audit events.
-            span,
-            // #211: cancellation of the MCP request aborts this agent run.
-            signal,
-            // This execution's own budget: the agent loop, compaction, the
-            // memory pipeline and the late settlement all bill the task's row.
-            // Absent on a degraded call, which runs the session form.
-            taskBudget: taskBudgetScope,
-          });
-          let output = "";
-          let runtimeError: string | undefined;
-          // #303: the runtime's own classification of a budget stop, so this
-          // surface never has to match on message text.
-          let runtimeErrorReason: RuntimeErrorReason | undefined;
-          let runUsage: unknown;
-          let runContext: unknown;
-          // A `done` event is the runtime's own signal that the loop finished.
-          // Its absence after an otherwise clean stream means the run was cut
-          // short (cancellation, a closed generator), and partial text must not
-          // be presented as a completed answer.
-          let completed = false;
-          // #264 (D9): the rebuild attempts of this run, reported in metadata so
-          // a host reading structuredContent can see them too.
-          let summaryRebuilds: SummaryRebuildReport[] = [];
-          // Retrieval/tool work is counted separately from LLM usage: a search
-          // spends provider quota, not model tokens.
-          const toolCalls: Record<string, number> = {};
-          // #299: the whole attempt runs under this session's lease, so the
-          // "began" and "finished" writes cannot interleave with another attempt
-          // on the same session. The runtime still takes its own run lock
-          // inside; this wraps it rather than moving it.
-          // Design: a resumed session keeps the project it already belongs to;
-          // only a session without one takes the server's directory (which is
-          // why an unowned session is never assigned here).
-          const attemptProject = previousChat?.projectRoot ?? null;
-          let attemptResult: ChatAttemptOutcome;
-          try {
-            attemptResult = await runChatAttempt({
-              store: memory.store,
-              sessionId: memory.sessionId,
-              projectRoot: attemptProject,
-              piSessionDir: sessionWiring.piSessionDir,
-              // Same windows the run lock reads (#299 review).
-              sessionLock: sessionWiring.sessionLock,
-            }, async (attempt) => {
-              startedAttempt = attempt;
-              for await (const event of runtime.run(chatMessage, attempt)) {
-                if (event.type === "session_recovery") {
-                  recoveryNotice = event.notice;
-                  const progressToken = ctx?.mcpReq?._meta?.progressToken;
-                  if (ctx && progressToken !== undefined) {
-                    await ctx.mcpReq.notify({
-                      method: "notifications/progress",
-                      params: { progressToken, progress: 1, message: event.notice },
-                    }).catch(() => {}); // The final result still carries the notice.
-                  }
-                } else if (event.type === "text") {
-                  output += event.content;
-                } else if (event.type === "tool_call") {
-                  toolCalls[event.name] = (toolCalls[event.name] ?? 0) + 1;
-                } else if (event.type === "done") {
-                  completed = true;
-                  output += "\n" + event.summary;
-                  runUsage = event.usage ?? null;
-                  runContext = event.context ?? null;
-                  // #189: the one-shot recovery summary stays visible to the caller.
-                  if (event.recovery) output += "\n" + event.recovery;
-                } else if (event.type === "error") {
-                  runtimeError = event.message;
-                  runtimeErrorReason = event.reason;
-                }
-              }
-              // A run that ended before the provider was ever called (a
-              // cancellation during setup) has nothing to record: markStarted
-              // was never reached, so this attempt leaves the row untouched.
-              return { completed };
-            });
-          } catch (error) {
-            if (error instanceof ChatAttemptBusyError) {
-              // #587 keeps the lease nameable; #582 keeps the machine path out
-              // of host text, so MCP names `leases/<file>` under the known root
-              // (the CLI still prints the absolute path).
-              return toolFailure(chatAttemptBusyText(error, "ans_chat: ", { leasePathStyle: "session-relative" }));
-            }
-            throw error;
+          if (turn.outcome === "session-busy") {
+            // #587 keeps the lease nameable; #582 keeps the machine path out of
+            // host text, so MCP names `leases/<file>` under the known root (the
+            // CLI still prints the absolute path).
+            return toolFailure(chatAttemptBusyText(turn.error!.busy!, "ans_chat: ", { leasePathStyle: "session-relative" }));
           }
-          // Background summary calls already ran on this session's behalf, so
-          // their spend belongs on the ledger whatever ended the turn. Drain
-          // before every exit path — an error or a cancellation must not leave
-          // real spend unrecorded and later read as free. Fail-open: a drain
-          // fault is reported by the runtime, never turned into a tool failure.
-          await runtime.flushMemory().catch(() => {});
-          // #264 (D9): read the rebuild attempts ONLY after the drain — a rebuild
-          // is background work flushMemory() waits for, so reading earlier would
-          // describe an attempt that had not run.
-          summaryRebuilds = runtime.getSummaryRebuilds();
-          // #264 (D9): say what happened to each suspended summary in the answer
-          // text too. A host that only reads `content` must still learn that a
-          // memory block is missing because a rebuild failed, not because the
-          // session never had a summary.
-          for (const r of summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
-          // An error is a failure even when background summary work completed.
-          // The attempt already recorded itself as unfinished on the way out, so
-          // nothing here needs to write that state a second time.
-          if (runtimeError !== undefined) {
+
+          // The answer text, composed exactly as this host has always shown it:
+          // the streamed text, then the run's summary, its recovery line, and
+          // the rebuild notes the drain produced.
+          let output = turn.text;
+          if (turn.summary !== undefined) output += "\n" + turn.summary;
+          if (turn.recovery) output += "\n" + turn.recovery;
+          for (const r of turn.summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
+
+          if (turn.outcome === "domain-stopped") {
+            // Not a budget answer: nothing was called and the fix is to repair
+            // the TOML. Its reason quotes that file and the parser text, so it
+            // is host text like any other; stderr keeps the whole reason.
+            return toolDomainStop("ans_chat", hostFailure(turn.error!.detail), {
+              ...(task ? { taskId: task.taskId } : {}),
+              usage: {
+                run: emptyRunUsage(["run usage: the run stopped before any model call"]),
+                memorySummary: turn.usage.memorySummary,
+              },
+            });
+          }
+          if (turn.outcome === "budget-stopped") {
             // #303: a stop the runtime decided is a budget answer, not an
             // upstream failure. The classification travels in
             // structuredContent.errorKind so a host can tell them apart without
             // reading the message — and the spend already incurred is still
             // reported under `usage`, never hidden behind the error.
-            if (runtimeErrorReason === "domain-not-established") {
-              // Not a budget answer: nothing was called and the fix is to repair
-              // the TOML. Its reason quotes that file and the parser text, so it
-              // is host text like any other; stderr keeps the whole reason.
-              return toolDomainStop("ans_chat", hostFailure(runtimeError), {
-                ...(task ? { taskId: task.taskId } : {}),
-                usage: {
-                  run: emptyRunUsage(["run usage: the run stopped before any model call"]),
-                  memorySummary: runtime.getMemoryUsage(),
-                },
-              });
-            }
-            if (runtimeErrorReason !== undefined) {
-              // A stop can land mid-stream, so wait for the late settlement
-              // before this call's task row is closed; no tail is a no-op.
-              await runtime.drainLateSettlement();
-              return buildAnsChatBudgetResult(runtimeErrorReason, hostFailure(runtimeError), {
-                ...(task ? { taskId: task.taskId } : {}),
-                usage: {
-                  // The accounting this call can speak for: a budget stop ends
-                  // the run without a settled figure, and the task row still
-                  // holds whatever was actually spent.
-                  run: emptyRunUsage(["run usage: the budget stop ended the run without a settled figure"]),
-                  memorySummary: runtime.getMemoryUsage(),
-                },
-              });
-            }
-            return buildAnsChatErrorResult(modelFailure("run", runtimeError), summaryRebuilds, formatSummaryRebuildLine, recoveryNotice);
+            return buildAnsChatBudgetResult((turn.error!.reason ?? "budget-rejected") as BudgetStopReason, hostFailure(turn.error!.detail), {
+              ...(task ? { taskId: task.taskId } : {}),
+              usage: {
+                // The accounting this call can speak for: a budget stop ends
+                // the run without a settled figure, and the task row still
+                // holds whatever was actually spent.
+                run: emptyRunUsage(["run usage: the budget stop ended the run without a settled figure"]),
+                memorySummary: turn.usage.memorySummary,
+              },
+            });
           }
-          // An interrupted request keeps its handle and reports unknown usage.
-          if (!attemptResult.completed) {
-            // #303: give the late settlement a bounded window before closing the
-            // task. A tail can only exist here: it is scheduled when a run ends
-            // with its provider stream still open (#188), which is exactly an
-            // interrupted run. A pre-prompt stop (budget refusal) never started a
-            // prompt, and a completed/errored run's prompt settled — both have
-            // no tail, so no other branch pays this wait. When the window closes
-            // first the answer says so instead of claiming the row stopped
-            // moving (the generic error path can name no such field — #204 —
-            // and the runtime logs a failed late write instead).
-            const lateSettled = await runtime.drainLateSettlement();
-            return buildAnsChatResult("", memory.sessionId, {
+          if (turn.outcome === "failed") {
+            return buildAnsChatErrorResult(modelFailure("run", turn.error!.detail), turn.summaryRebuilds, formatSummaryRebuildLine, recoveryNotice);
+          }
+          if (turn.outcome === "interrupted") {
+            // An interrupted request keeps its handle and reports unknown usage.
+            return buildAnsChatResult("", turn.sessionId, {
               usage: {
                 run: emptyRunUsage(INTERRUPTED_RUN_MISSING),
-                memorySummary: runtime.getMemoryUsage(),
+                memorySummary: turn.usage.memorySummary,
               },
               interrupted: true,
               // #303: whether the provider's final usage already landed on the
               // task row ("settled"), is still on its way because the stream
               // never closed ("still-running"), or the write itself failed
               // ("failed" — the row is ended but the spend was not booked).
-              lateSettlement: lateSettled,
+              ...(turn.lateSettlement ? { lateSettlement: turn.lateSettlement } : {}),
               // #264: the background rebuild did finish, so its outcome is a fact
               // about this call, not part of the dropped answer text.
-              ...(summaryRebuilds.length > 0 ? { summaryRebuilds } : {}),
+              ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
             }, recoveryNotice);
           }
           // Every call reports what it spent. A run that produced no accounting
           // still returns the full shape with every dimension named missing,
           // never a partial object that renders as a free run.
-          return buildAnsChatResult(output, memory.sessionId, {
+          return buildAnsChatResult(output, turn.sessionId, {
             usage: {
-              run: runUsage ?? emptyRunUsage(["run usage"]),
-              memorySummary: runtime.getMemoryUsage(),
+              run: turn.usage.run ?? emptyRunUsage(["run usage"]),
+              memorySummary: turn.usage.memorySummary,
             },
-            context: runContext,
-            toolCalls,
-            ...(summaryRebuilds.length > 0 ? { summaryRebuilds } : {}),
+            context: turn.context,
+            toolCalls: turn.toolCalls,
+            ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
           }, recoveryNotice);
         } catch (e) {
           const raw = e instanceof Error ? e.message : String(e);

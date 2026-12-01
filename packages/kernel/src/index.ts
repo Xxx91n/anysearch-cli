@@ -27,6 +27,10 @@ export * from "./session-lock";
 // One chat attempt = lease -> record start -> run -> record result. Both
 // hosts call this instead of writing completion state themselves.
 export * from "./chat-attempt";
+// One chat turn's pipeline, shared by `ans chat` and MCP `ans_chat` (#769).
+export * from "./chat-turn";
+// The session [budget] rule both hosts apply at registration (#769 step 2a).
+export * from "./session-budget";
 export * from "./memory-pipeline";
 // Rebuild a suspended summary from current sources plus the user's
 // own stored turns.

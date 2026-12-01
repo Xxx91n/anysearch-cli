@@ -3,9 +3,8 @@
 // Lives in its own module so the wiring can be tested without loading `chat.ts`,
 // which pulls the kernel, the engine and process-level I/O this helper does not
 // need.
-import { randomUUID } from "node:crypto";
-import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
-import type { BudgetLedgerPort, SessionStorePort } from "@anysearch-cli/kernel";
+import { registerChatSession, type BudgetLedgerPort, type SessionStorePort } from "@anysearch-cli/kernel";
+import type { BudgetConfig } from "@anysearch-cli/store";
 
 export interface ChatMemoryWiring {
   store?: SessionStorePort;
@@ -25,13 +24,15 @@ export interface ChatMemoryWiring {
  * user-wide anchor silently carried another task’s full conversation into a
  * new launch. Explicit handles still resume it; readSessionId() keeps its
  * separate observation role.
- * Budget setup below keeps its existing contract (#300 handles task budgets).
+ *
+ * #769: the decision tree (mint, register, sync [budget], drop the ledger on a
+ * fault) lives in the kernel beside the MCP copy. This function is the CLI's
+ * adapter: a UUID handle, the domain the caller really ran, always syncing the
+ * session row, and one stderr line per fault.
  *
  * Returns store + sessionId (and #178's ledger) only when registration and
  * budget setup succeeded; an empty object leaves the runtime's
  * `store && sessionId` gate closed, and the runtime then names the gap itself.
- * A failed budget setup omits the ledger even though memory stays wired, so an
- * unusable ledger cannot abort `agent.prompt` (CodeRabbit #200).
  */
 export async function wireChatMemory(
   store: SessionStorePort,
@@ -40,51 +41,42 @@ export async function wireChatMemory(
   ledger?: BudgetLedgerPort,
   requestedSessionId?: string,
 ): Promise<ChatMemoryWiring> {
-  const sessionId = requestedSessionId ?? randomUUID();
-  try {
-    await store.ensureSession(sessionId, domain);
-    // #187: synchronize the budget row at the same session-registration point.
-    // A declared [budget] initializes/refreshes caps; its later absence
-    // releases an existing row to unlimited (spend history kept). A session
-    // that never had [budget] gets no row -> unmetered (pass). Known
-    // limitation: the domain is sampled once here, so switching domains
-    // mid-session does not re-initialize caps.
-    let budgetReady = true;
-    const syncBudget = budget ? store.initBudget : store.clearBudgetCaps;
-    if (syncBudget) {
-      try {
-        if (budget) store.initBudget!(sessionId, toBudgetCaps(budget));
-        else store.clearBudgetCaps!(sessionId);
-      } catch (e: any) {
-        // Budget setup is fail-open: a broken ledger must not disable memory
-        // either. No row (or unlimited caps) is the safe unmetered default
-        // rather than an accidental rejection. stderr itself is guarded for
-        // the same reason (a closed pipe must not reject the wiring).
-        budgetReady = false;
-        try {
-          process.stderr.write(
-            "[warn] budget sync failed for " + sessionId + ": " +
-            (e?.message || String(e)) + " — continuing unmetered\n",
-          );
-        } catch { /* stderr unavailable */ }
-      }
-    } else if (budget) {
-      // A declared [budget] whose store cannot initialize caps is not a usable
-      // budget wiring: omit the ledger so reserve/settle cannot throw into the
-      // chat before agent.prompt (CodeRabbit #200).
-      budgetReady = false;
-      try {
-        process.stderr.write("[warn] session store lacks initBudget — continuing unmetered\n");
-      } catch { /* stderr unavailable */ }
-    }
-    return { store, sessionId, ledger: budgetReady ? ledger : undefined };
-  } catch (e: any) {
+  const registration = await registerChatSession(store, {
+    domain,
+    ...(requestedSessionId !== undefined ? { requested: requestedSessionId } : {}),
+    mint: "uuid",
+    syncBudget: true,
+    ...(budget ? { budget } : {}),
+    ...(ledger ? { ledger } : {}),
+  });
+
+  if (registration.fault) {
+    // stderr is guarded: a closed pipe must not reject the wiring.
     try {
       process.stderr.write(
-        "[warn] session row registration failed for " + sessionId + ": " +
-        (e?.message || String(e)) + " — continuing without memory anchors\n",
+        "[warn] session row registration failed for " + (registration.fault.sessionId ?? "") + ": " +
+        registration.fault.message + " — continuing without memory anchors\n",
       );
     } catch { /* stderr unavailable */ }
-    return {};
   }
+  if (registration.budgetFault) {
+    // Budget setup is fail-open: a broken ledger must not disable memory either.
+    // No row (or unlimited caps) is the safe unmetered default rather than an
+    // accidental rejection.
+    try {
+      process.stderr.write(
+        registration.budgetFault.kind === "init-missing"
+          ? "[warn] session store lacks initBudget — continuing unmetered\n"
+          : "[warn] budget sync failed for " + registration.budgetFault.sessionId + ": " +
+            registration.budgetFault.message + " — continuing unmetered\n",
+      );
+    } catch { /* stderr unavailable */ }
+  }
+
+  if (!registration.sessionId) return {};
+  return {
+    store: registration.store,
+    sessionId: registration.sessionId,
+    ...(registration.ledger ? { ledger: registration.ledger } : {}),
+  };
 }
