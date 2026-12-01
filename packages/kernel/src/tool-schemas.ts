@@ -86,7 +86,7 @@ export const RecallMemoryInput = Type.Object({
   projectPaths: Type.Optional(
     Type.Array(Type.String({ minLength: 1, maxLength: RECALL_MAX_PROJECT_PATH_LENGTH, pattern: "\\S" }), {
       maxItems: RECALL_MAX_PROJECT_PATHS,
-      description: "Absolute project roots the user listed under " + RECALL_ALLOWLIST_SECTION + " in their user config. Omit to search only the current project. A path outside that list and the current workspace is refused. Duplicate paths are merged; more than " + RECALL_MAX_PROJECT_PATHS + " paths is an argument error; each path is at most " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters.",
+      description: "Absolute project roots the user listed under " + RECALL_ALLOWLIST_SECTION + " in their user config. Omit to search only the current project. A path outside that list and the current workspace is refused. Whitespace-only paths are rejected. The " + RECALL_MAX_PROJECT_PATHS + "-path limit counts the paths passed, before duplicate paths are merged; each path is at most " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters.",
     })
   ),
   // Read a stored page back by section instead of searching. Only a positive
