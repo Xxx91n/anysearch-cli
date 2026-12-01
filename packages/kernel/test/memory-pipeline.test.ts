@@ -9,25 +9,12 @@ import { accumulateUsage, emptyUsageTotals, toSummaryUsage } from "../src/usage"
 import { IR_CUSTOM_INSTRUCTIONS, IR_SUMMARY_SECTIONS } from "../src/ir-schema";
 import type { RetrieverPort, DomainConfigPort, Query } from "../src/ports";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
+import { fakePipelineStore } from "./helpers/fake-store";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
   if (!cond) { failed++; console.error("FAIL: " + msg); return false; }
   passed++; return true;
-}
-
-// Mock store.
-class MockStore {
-  anchors: any[] = [];
-  memoryHits: any[] = [];
-  saveAnchorCalls: any[] = [];
-  getAnchors() { return this.anchors; }
-  saveAnchor(_s: string, type: string, payload: any) {
-    this.saveAnchorCalls.push({ type, payload });
-    this.anchors.push({ anchorType: type, payload });
-    return Promise.resolve();
-  }
-  searchMemory(_q: string, _n: number) { return Promise.resolve(this.memoryHits); }
 }
 
 // Mock retriever.
@@ -185,9 +172,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: inject with no anchors returns messages unchanged.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -202,10 +189,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: inject with L1 summary anchor prepends [Session Memory].
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "rolling_summary", payload: { summary: "test summary" } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -224,11 +211,11 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Before #129 this path was unreachable (the pipeline was never constructed);
 // once wired it was reachable and string-only, which dropped the question.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "rolling_summary", payload: { summary: "block summary" } });
   store.anchors.push({ anchorType: "l2_recall", payload: { hits: "block recall" } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -249,10 +236,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: a user turn with no text channel is left untouched (never replaced).
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "rolling_summary", payload: { summary: "s" } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -268,10 +255,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: inject with L2 recall anchor prepends [Research Recall].
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "l2_recall", payload: { hits: "recall data" } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -287,10 +274,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: inject L1 budget cap = 4000 chars.
 {
   const longSummary = "x".repeat(5000);
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "rolling_summary", payload: { summary: longSummary } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -307,10 +294,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: inject L2 budget cap = 1500 chars.
 {
   const longHits = "y".repeat(2000);
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push({ anchorType: "l2_recall", payload: { hits: longHits } });
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -325,13 +312,13 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: inject reads LATEST anchor (D12).
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.anchors.push(
     { anchorType: "rolling_summary", payload: { summary: "old" } },
     { anchorType: "rolling_summary", payload: { summary: "new" } },
   );
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -351,9 +338,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: low watermark bypasses adjudication (streamFn NOT called for adjudication).
 {
   const callLog = { count: 0 };
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined, // no models -> fireCompress is no-op, but trigger logic still runs.
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -370,10 +357,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // A later turn can summarize an earlier interrupted answer. Keep its tools,
 // but ensure the half-finished answer cannot be copied into session memory.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const requests: import("@earendil-works/pi-ai").TranscriptContext[] = [];
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: { getModel: () => undefined },
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -413,9 +400,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: post-search (below watermark) triggers adjudication (streamFn called).
 {
   const callLog = { count: 0 };
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined,
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -433,9 +420,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // adjudication slice has the numbers and the summary slice stays at 0, so a
 // judgment never reads as a summary the summarizer did not make.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined, // no summarize path can fire
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -470,9 +457,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // and when other calls had already set cache/cost the MISSING line could vanish
 // entirely (#273 review).
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined,
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -496,9 +483,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: consecutive REUSE cap = 3 forces direct COMPRESS (D8) — no adjudication on 4th.
 {
   const callLog = { count: 0 };
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined,
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -565,9 +552,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // signalSearchTurn deleted, replaced by hasRetrievalEvidence parameter.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -587,9 +574,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // passed by the wiring (LlmSession.contextWindow). A trigger writes
 // consolidation_state; a skip returns before any anchor write.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: { ...mockDomain, compaction: { lowWatermark: { fraction: 0.1 } } },
     model: { id: "wide" } as any,
@@ -604,9 +591,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
     "#113 shell: 0.1 x 1M resolves to 100K and triggers at 120K (old 128K would skip)");
 }
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: { ...mockDomain, compaction: { lowWatermark: { fraction: 0.5 } } },
     model: { id: "wide" } as any,
@@ -621,9 +608,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Unknown window must use the ABSOLUTE 128000 watermark, never scale the
 // custom endpoint's 128000 placeholder into 12800 (AC2).
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     retriever: new MockRetriever(),
     domain: { ...mockDomain, compaction: { lowWatermark: { fraction: 0.1 } } },
     model: { id: "custom", contextWindow: 128000 } as any, // pi-ai placeholder, NOT a known window
@@ -637,10 +624,10 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 
 // Test: L2 FTS5 recall writes l2_recall anchor.
 {
-  const store = new MockStore();
+  const store = fakePipelineStore();
   store.memoryHits = [{ content: "recall hit 1" }];
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: undefined,
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -711,9 +698,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
   });
   // generateSummaryWithUsage is only reached through fireCompress; count via the
   // models seam by giving the pipeline a store that records compress writes.
-  const store = new MockStore();
+  const store = fakePipelineStore();
   const pipeline = new MemoryPipeline({
-    store: store as any,
+    store,
     models: { getModel: () => ({ id: "summary-model" }), streamSimple: () => failingStreamFn() } as any,
     retriever: new MockRetriever(),
     domain: mockDomain,
@@ -742,7 +729,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: MemoryPipeline constructs with all deps.
 {
   const pipeline = new MemoryPipeline({
-    store: new MockStore() as any,
+    store: fakePipelineStore(),
     retriever: new MockRetriever(),
     domain: mockDomain,
     model: { id: "test" } as any,
@@ -911,9 +898,9 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
 }
 
 // T0 user_preferences injection position assertion.
-// MockStore gets listPreferences via type cast (injected for this test block only).
+// The fake's listPreferences is replaced for this test block only.
 {
-  const mock = new MockStore() as any;
+  const mock = fakePipelineStore();
   mock.listPreferences = async (scope?: string) => [{
     key: "output.language", value: "Chinese",
     scope: scope ?? "global",
@@ -948,7 +935,7 @@ console.log("consolidateState pure function tests: " + passed + " assertions pas
 
 // leading/trailing non-user messages must not receive injections.
 {
-  const store = new MockStore() as any;
+  const store = fakePipelineStore();
   store.anchors = [{ anchorType: "rolling_summary", payload: { summary: "sys-safe summary" } }];
   const pipeline = new MemoryPipeline({
     store, retriever: new MockRetriever(), domain: mockDomain,

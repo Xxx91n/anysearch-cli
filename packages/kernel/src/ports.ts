@@ -208,23 +208,12 @@ export interface ResumeAnchorsPort {
 }
 
 /**
- * #263 (D9): which summary anchors a correction has suspended.
- *
- * Optional on the port: a hand-built/embedded store may not track suspensions,
- * and the pipeline then injects what it always injected. The real store
- * implements it, and that is the path the product uses.
- */
-export interface SummarySuspensionPort {
-  suspendedSummaryAnchorIds(sessionId: string): Set<number>;
-}
-
-/**
  * #264 (D9): rebuilding a suspended summary from current sources.
  *
- * Split from `SummarySuspensionPort` because the two halves answer different
- * questions and a store may implement one without the other: reading "what is
- * suspended" is cheap and synchronous, planning and committing a rebuild touches
- * the archive and the session's own message log.
+ * Split from the provenance port (`memory-pipeline.ts`): the two halves answer
+ * different questions and a store may implement one without the other — reading
+ * "what is suspended" is cheap and synchronous, planning and committing a
+ * rebuild touches the archive and the session's own message log.
  *
  * The plan is computed WITHOUT a model call, so a rebuild that cannot succeed
  * (no recorded sources, no user records, no current version, over budget) costs

@@ -29,7 +29,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDomainFromString } from "@anysearch-cli/store";
-import type { DomainConfigPort, RetrieverPort, SessionStorePort } from "../src/ports";
+import type { DomainConfigPort, RetrieverPort } from "../src/ports";
+import type { MemoryPipelineStorePort } from "../src/memory-pipeline";
+import { fakePipelineStore } from "./helpers/fake-store";
 
 const retriever: RetrieverPort = {
   search: async () => ({ query: "", mode: "fast", results: [] }) as any,
@@ -45,21 +47,20 @@ function domain(rag: DomainConfigPort["rag"]): DomainConfigPort {
   };
 }
 
-// Minimal store double: only the recall surface the fts adapter touches.
-function storeWith(hits: any[], opts: { throwOnSearch?: boolean; spies?: any } = {}): SessionStorePort {
-  return {
-    getAnchors: async () => [],
-    saveAnchor: async () => {},
-    listPreferences: async () => [],
-    searchMemory: async (q: string, limit?: number) => {
-      if (opts.spies) { opts.spies.calls++; opts.spies.query = q; opts.spies.limit = limit; }
-      if (opts.throwOnSearch) throw new Error("fts exploded");
-      return hits;
-    },
-  } as any;
+// Minimal store double: the fts adapter's recall surface plus what MemoryPipeline
+// needs to construct.
+function storeWith(hits: any[], opts: { throwOnSearch?: boolean; spies?: any } = {}): MemoryPipelineStorePort {
+  const store = fakePipelineStore();
+  store.memoryHits = hits;
+  store.searchMemory = async (q: string, limit?: number) => {
+    if (opts.spies) { opts.spies.calls++; opts.spies.query = q; opts.spies.limit = limit; }
+    if (opts.throwOnSearch) throw new Error("fts exploded");
+    return hits;
+  };
+  return store;
 }
 
-function pipelineWith(rag: DomainConfigPort["rag"], store: SessionStorePort) {
+function pipelineWith(rag: DomainConfigPort["rag"], store: MemoryPipelineStorePort) {
   return new MemoryPipeline({
     store,
     retriever,

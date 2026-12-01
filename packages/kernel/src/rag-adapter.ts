@@ -21,10 +21,11 @@
 // (`fts`, see DYNAMIC_RAG_ADAPTERS) on the latest USER message.
 
 import { sanitizeText, type SourceTraceLabel } from "@anysearch-cli/retriever";
-import type { DomainConfigPort, RagAdapterPort, RagRetrievalResult, SessionStorePort } from "./ports";
+import type { DomainConfigPort, MemoryRecallPort, RagAdapterPort, RagRetrievalResult } from "./ports";
 
-// The port types live in ./ports (all kernel ports stay in one file); this
-// module holds the concrete adapters and the registry that selects one.
+// The shared port types live in ./ports; a port only one module uses lives in
+// that module. This file holds the concrete adapters and the registry that
+// selects one.
 
 export const RAG_ADAPTER_NONE = "none";
 export const RAG_ADAPTER_NOTE = "note";
@@ -143,7 +144,7 @@ export function createNoteRagAdapter(note: string): RagAdapterPort {
  * @returns An adapter whose `retrieve` yields null when nothing is worth
  *   injecting (blank query, no hits, or only blank rows).
  */
-export function createFtsRagAdapter(store: SessionStorePort): RagAdapterPort {
+export function createFtsRagAdapter(store: MemoryRecallPort): RagAdapterPort {
   return {
     id: RAG_ADAPTER_FTS,
     async retrieve(query: string, limit: number = RAG_DEFAULT_LIMIT): Promise<RagRetrievalResult | null> {
@@ -179,7 +180,7 @@ export function createFtsRagAdapter(store: SessionStorePort): RagAdapterPort {
 }
 
 export interface RagAdapterRegistryDeps {
-  store?: SessionStorePort;
+  store?: MemoryRecallPort;
   /**
    * Sink for the deduped fail-open warnings; defaults to process.stderr (stdout
    * stays reserved for the MCP protocol). The key is the dedupe reason — a

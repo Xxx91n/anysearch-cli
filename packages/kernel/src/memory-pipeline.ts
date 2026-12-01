@@ -40,7 +40,7 @@ const COMPACTION_RESERVE_TOKENS = 16_384;
 const BACKGROUND_SUMMARY_TIMEOUT_MS = 90_000;
 import { IR_CUSTOM_INSTRUCTIONS } from "./ir-schema";
 import { accumulateUsage, emptyUsageTotals, toSummaryUsage, type SummaryUsage } from "./usage";
-import type { RetrieverPort, SessionStorePort, DomainConfigPort, SummarySuspensionPort } from "./ports";
+import type { AnchorPort, DomainConfigPort, MemoryRecallPort, PreferenceReadPort, RetrieverPort, SummaryRebuildPort } from "./ports";
 import { rebuildSuspendedSummary, type SummaryRebuildAttempt } from "./summary-rebuild";
 import { RagAdapterRegistry, RAG_CONTEXT_TAG, RAG_DEFAULT_LIMIT, RAG_QUERY_MAX_CHARS, isDynamicRagAdapter } from "./rag-adapter";
 import { buildRecoveryDigest, RECOVERY_DIGEST_TAG } from "./recovery-digest";
@@ -54,7 +54,7 @@ import { rewriteQuery, classifyQdf } from "./query-rewrite";
 // applies the cap itself.
 import {
   isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS, signedRowIdRef,
-  type LegacySummaryState, type CompactionConfig,
+  type LegacySummaryState, type CompactionConfig, type SummarySourceRef, type SummaryRead,
 } from "@anysearch-cli/store"; // no inline regex copies
 import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { LlmRewriteFn } from "./query-rewrite";
@@ -81,8 +81,31 @@ export interface TaggedGap {
   traceId: string;
 }
 
+/**
+ * #263: 摘要的依赖出处。7 个方法全可选：不记出处的 store 保持 #263 之前的行为
+ * （摘要照旧注入），pipeline 用之前先探一下在不在。
+ */
+export interface SummaryProvenancePort {
+  suspendedSummaryAnchorIds?(sessionId: string): Set<number>;
+  resolveSummarySources?(urls: string[]): SummarySourceRef[];
+  resolveSummarySourcesFromReads?(reads: SummaryRead[]): SummarySourceRef[];
+  summarySourcesForAnchor?(anchorId: number): SummarySourceRef[];
+  prepareLegacySummary?(sessionId: string, anchorId: number): LegacySummaryState | null;
+  claimLegacySummary?(sessionId: string, anchorId: number, evidenceKey: string): boolean;
+  finishLegacySummary?(sessionId: string, anchorId: number, evidenceKey: string,
+    result: { outcome: string; reasons: string[]; newAnchorId: number | null; usage?: unknown }): void;
+}
+
+/**
+ * Design: pipeline 只声明自己用到的那几个口。重建摘要的 plan/write 已经在
+ * `SummaryRebuildPort` 上，这里用 Partial 并进来，才能把 `hasRebuildSeam`
+ * 的探测 cast 去掉；假 store 不实现它们时照样能跑。
+ */
+export type MemoryPipelineStorePort =
+  AnchorPort & MemoryRecallPort & PreferenceReadPort & SummaryProvenancePort & Partial<SummaryRebuildPort>;
+
 export interface MemoryPipelineDeps {
-  store: SessionStorePort;
+  store: MemoryPipelineStorePort;
   models?: any; // Models object for generateSummaryWithUsage
   retriever: RetrieverPort;
   domain: DomainConfigPort;
@@ -900,8 +923,8 @@ export class MemoryPipeline {
 
   /** Does the store expose the rebuild seams at all? */
   private hasRebuildSeam(): boolean {
-    const probe = this.deps.store as unknown as { planSummaryRebuild?: unknown; writeRebuiltSummaryAnchor?: unknown };
-    return typeof probe?.planSummaryRebuild === "function" && typeof probe?.writeRebuiltSummaryAnchor === "function";
+    return typeof this.deps.store.planSummaryRebuild === "function"
+      && typeof this.deps.store.writeRebuiltSummaryAnchor === "function";
   }
 
   /**
@@ -1148,7 +1171,7 @@ export class MemoryPipeline {
       // exists to stop. So the two summary slots are skipped for this turn.
       let suspended: Set<number> = new Set();
       let suspensionUnknown = false;
-      const readSuspended = (store as unknown as SummarySuspensionPort).suspendedSummaryAnchorIds;
+      const readSuspended = store.suspendedSummaryAnchorIds;
       if (typeof readSuspended === "function") {
         try {
           suspended = readSuspended.call(store, sessionId);
