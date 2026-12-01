@@ -1,8 +1,5 @@
-// T0 durable preference layer.
-//
-// #732: moved out of session-store.ts with no behavior change. Every method
-// borrows the store's single Database handle; this module opens no connection
-// of its own, the same rule BudgetLedger and TaskRegistry follow.
+// T0 durable preference layer: the five preference methods over the store's
+// shared Database handle. This module opens no connection of its own.
 
 import type Database from "better-sqlite3";
 import { containsSecret } from "./secret.js";
@@ -30,8 +27,7 @@ export interface T0PreferenceRow {
   provenance: string | null;
 }
 
-// The SELECT aliases every column to its snake_case name; map them once here
-// instead of leaving the read untyped.
+// listPreferences selects these snake_case columns; name the row shape once.
 interface T0PreferenceDbRow {
   key: string;
   value: string;
@@ -102,12 +98,13 @@ export class T0Preferences {
   }
 
   // listPreferences: key-level override merge (project wins same-key, distinct keys merge).
-  // Deterministic: order by key asc after merge.
+  // Order: SQL puts global rows first, then project rows; an overridden key keeps
+  // its first slot, so project-only keys follow the global keys.
   async listPreferences(projectScope?: string): Promise<T0PreferenceRow[]> {
     const sql = `
-      SELECT key, value, scope, modified as modified, last_accessed as last_accessed,
-             source, invalid_at as invalid_at, demote_reason as demote_reason,
-             correction_count as correction_count, provenance
+      SELECT key, value, scope, modified, last_accessed,
+             source, invalid_at, demote_reason,
+             correction_count, provenance
       FROM t0_preferences
       WHERE invalid_at IS NULL AND (scope = 'global' OR scope = ?)
       ORDER BY CASE WHEN scope = 'global' THEN 0 ELSE 1 END, key ASC
