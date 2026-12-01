@@ -34,6 +34,6 @@ test("saveAnchor stores a complete ResumeAnchor row", async () => {
 
 test("fakeRuntimeStore carries the run-record seams the runtime calls", async () => {
   const store = fakeRuntimeStore();
-  await store.append("s", { role: "user", content: "x" } as never);
+  await store.append("s", { role: "user", content: "x" });
   await store.saveResults("s", []);
 });

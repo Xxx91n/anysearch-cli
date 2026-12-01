@@ -195,8 +195,8 @@ export function fakePipelineStore(): FakeAnchors & FakeRecall {
 
 /** 一份满足 PiAgentRuntime 那几口的假 store：运行记录 + 页/票据 + 记忆 + 摘要出处。 */
 export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & FakeRecall & FakeSummarySeams & {
-  append: () => Promise<void>;
-  saveResults: () => Promise<void>;
+  append: (sessionId: string, message: unknown) => Promise<void>;
+  saveResults: (sessionId: string, results: unknown[]) => Promise<void>;
   close: () => void;
 } {
   const store = composeFakes(
@@ -204,8 +204,8 @@ export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & F
   );
   return Object.assign(store, {
     // 运行记录目前没有断言需要：只占位，别把「跑过」当成「验过」。
-    append: async () => {},
-    saveResults: async () => {},
+    append: async (_sessionId: string, _message: unknown) => {},
+    saveResults: async (_sessionId: string, _results: unknown[]) => {},
     close: () => {},
   });
 }
