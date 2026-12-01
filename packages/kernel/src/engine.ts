@@ -823,12 +823,14 @@ export class RetroaererdEngine {
     // both lists contributing, or an arrival whose URL did not parse — cannot
     // be pinned on one list, so the reason stays neutral and the CLI/MCP line
     // names neither.
-    const abstainReason: AbstainReason =
-      !domainPolicy || gateDropped === 0 || gateAllowMissed === gateDropped
-        ? "domain_filter_empty"
-        : gateDenied === gateDropped
-          ? "domain_filter_denied"
-          : "domain_filter_blocked";
+    let abstainReason: AbstainReason;
+    if (!domainPolicy || gateDropped === 0 || gateAllowMissed === gateDropped) {
+      abstainReason = "domain_filter_empty";
+    } else if (gateDenied === gateDropped) {
+      abstainReason = "domain_filter_denied";
+    } else {
+      abstainReason = "domain_filter_blocked";
+    }
 
     const envelope: FusedEnvelope = {
       results: rankedResults,
