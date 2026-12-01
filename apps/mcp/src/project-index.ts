@@ -19,8 +19,8 @@
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
-import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/kernel";
 import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/recall-limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
 import { resolveProjectRoot } from "./request-workspace.js";
@@ -78,6 +78,8 @@ export function resolveRecallProjects(
   cwd: string,
   requestWorkspace?: string,
 ): { projects: string[]; notes: string[]; audit?: ProjectIndexScopeAudit } {
+  // The MCP schema rejects duplicate paths; direct callers can still pass the
+  // same root twice or with surrounding whitespace, and one scope is enough.
   const requested = [...new Set(
     explicit
       .map((value) => (typeof value === "string" ? value.trim() : ""))
@@ -172,9 +174,15 @@ export async function recallProjectIndex(
   env: NodeJS.ProcessEnv,
   cwd: string,
   requestWorkspace?: string,
+  opts: { scopeOnly?: boolean } = {},
 ): Promise<ProjectIndexRecall> {
   const { projects, notes, audit } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
   const auditField = audit ? { audit } : {};
+  if (opts.scopeOnly) {
+    // The internal hits already filled the limit; this call only decides the
+    // named scope and records its audit. It never contacts the plugin server.
+    return { hits: [], projects, note: notes.join("; "), ...auditField };
+  }
   if (projects.length === 0) {
     return { hits: [], projects, note: notes.join("; "), ...auditField };
   }

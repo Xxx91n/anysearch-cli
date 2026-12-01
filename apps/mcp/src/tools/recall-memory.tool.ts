@@ -125,21 +125,27 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectHits: Array<{ title: string; url: string; snippet: string; source: string; rank: number; createdAt: string; projectPath?: string }> = [];
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
-        if (hits.length < lim) {
-          const host = hostSnapshot(eng);
-          const explicitProjects = projectPaths ?? [];
-          const projectRecall = await recallProjectIndex(
-            query,
-            lim - hits.length,
-            explicitProjects,
-            host.env,
-            host.cwd,
-            // HTTP: the workspace named by x-ans-project; stdio leaves this
-            // undefined and uses host.cwd.
-            resolveRequestWorkspace(currentProjectHeader(), host.env),
-          );
-          // #731: one audit line per explicit cross-project attempt. It rides
-          // on this recall's existing observation row, not a second database.
+        const host = hostSnapshot(eng);
+        const explicitProjects = projectPaths ?? [];
+        const needsFallback = hits.length < lim;
+        // An explicit scope is checked even when the internal hits already fill
+        // the limit, so a refusal and the audit line never depend on fallback.
+        const projectRecall = needsFallback || explicitProjects.length > 0
+          ? await recallProjectIndex(
+              query,
+              needsFallback ? lim - hits.length : 0,
+              explicitProjects,
+              host.env,
+              host.cwd,
+              // HTTP: the workspace named by x-ans-project; stdio leaves this
+              // undefined and uses host.cwd.
+              resolveRequestWorkspace(currentProjectHeader(), host.env),
+              { scopeOnly: !needsFallback },
+            )
+          : undefined;
+        if (projectRecall) {
+          // One audit line per explicit cross-project attempt. It rides on
+          // this recall's existing observation row, not a second database.
           if (projectRecall.audit) {
             const audit = projectRecall.audit;
             span.addEvent("project_index.recall", {
@@ -151,17 +157,20 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
               ...(audit.reason ? { "project.index.reason": audit.reason } : {}),
             });
           }
-          projectHits = projectRecall.hits.map((hit) => ({
-            title: hit.title,
-            url: hit.url,
-            snippet: hit.snippet,
-            source: hit.source,
-            rank: hit.rank,
-            createdAt: hit.createdAt ?? "",
-            ...(hit.projectPath ? { projectPath: hit.projectPath } : {}),
-          }));
-          projectIndexNote = projectRecall.note;
-          projectScope = projectRecall.projects;
+          if (needsFallback) {
+            projectHits = projectRecall.hits.map((hit) => ({
+              title: hit.title,
+              url: hit.url,
+              snippet: hit.snippet,
+              source: hit.source,
+              rank: hit.rank,
+              createdAt: hit.createdAt ?? "",
+              ...(hit.projectPath ? { projectPath: hit.projectPath } : {}),
+            }));
+            projectScope = projectRecall.projects;
+          }
+          // A refused scope and a config fault both stay visible on the note line.
+          if (projectRecall.note) projectIndexNote = projectRecall.note;
         }
         // no attribution — recall_memory reads from memory store, not provider envelopes.
         const summary = JSON.stringify({

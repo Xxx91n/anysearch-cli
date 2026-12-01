@@ -9,8 +9,8 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
+import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./recall-limits.js";
 
-const MAX_ENTRY_LENGTH = 1024;
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 export interface RecallAllowlist {
@@ -82,9 +82,9 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
         + " — not an absolute path");
       continue;
     }
-    if (entry.length > MAX_ENTRY_LENGTH) {
+    if (entry.length > RECALL_MAX_PROJECT_PATH_LENGTH) {
       notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
-        + " — longer than " + MAX_ENTRY_LENGTH + " characters");
+        + " — longer than " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters");
       continue;
     }
     if (CONTROL_CHARACTER.test(entry)) {

@@ -6,7 +6,7 @@
 
 - **用户级允许清单**（`packages/store/src/config-recall.ts`，新文件；`packages/store/src/index.ts`）：`[recall].projects` 只读用户级 `config.toml`，项目里的 `.ans/config.toml` 一律不读。每次跨界调用现读、不做进程缓存；文件不存在是空清单，读不了或 TOML 坏了也是空清单并给出原因（fail closed）。单条不是绝对路径就跳过并点名，其余条目照常生效；跳过不放行。解析错误的文案复用 `tomlParseDetail`，不回显文件内容。
 - **召回闸**（`apps/mcp/src/project-index.ts`）：显式 `projectPaths` 先按 `resolveProjectContext` 找到项目根，再和清单、当前工作区各比一次 `samePath`；不做前缀匹配，`..`、符号链接、Windows 大小写/短路径、`/allowed-evil` 冒充 `/allowed` 都过不去。清单外任一条即整组拒绝，原因码 `project_not_allowlisted`；对外文案不区分「存在但没列」和「根本不存在」，只附一句到哪登记。当前工作区（stdio cwd 或 `x-ans-project` 头）不用登记。
-- **审计**（`apps/mcp/src/tools/recall-memory.tool.ts`）：显式跨界召回在本次调用的既有观测行上加一个 `project_index.recall` 事件，记允许/拒绝、目标路径、决定来自清单还是当前工作区；不为它另开数据库。HTTP 的 `x-ans-project` 头现在即使传了显式清单也会解析，因为「等于当前工作区」的路径要按工作区放行。
+- **审计**（`apps/mcp/src/tools/recall-memory.tool.ts`）：显式跨界召回在本次调用的既有观测行上加一个 `project_index.recall` 事件，记允许/拒绝、目标路径、实际放行根、失败路径、决定来自清单还是当前工作区；内部命中已经填满 `limit`、根本不查项目索引时也照样判一次；不为它另开数据库。HTTP 的 `x-ans-project` 头现在即使传了显式清单也会解析，因为「等于当前工作区」的路径要按工作区放行。
 - **schema**（`packages/kernel/src/tool-schemas.ts`）：`projectPaths` 补上 `maxItems: 10`、`uniqueItems: true`、每项 `maxLength: 1024`，`description` 和工具描述都点名 `~/.ans/config.toml` 的 `[recall].projects`、数量/长度上限和「超限或重复由 schema 当参数错误拒绝」。
 - **文档**（`docs/mcp-server.md`、`GLOSSARY.md`）：`recall_memory` 行改成清单口径，新增允许清单的比较规则、fail closed、坏条目、当前工作区、审计和 token 边界的说明；词表新增「跨项目允许清单」，并把「项目索引」的跨项目句改成用户级清单。
 

@@ -388,6 +388,30 @@ test("explicit cross-project recall leaves one audit event, and a refusal sends 
         "project.index.reason": "project_not_allowlisted",
       },
     }]);
+
+    // Internal hits already fill the limit: the explicit scope is still
+    // checked, refused, and audited; no project request is made.
+    events.length = 0;
+    Object.assign(engine.store, {
+      searchMemory: async () => [{
+        role: "user", content: "internal hit", rank: 1, sessionId: "s", rowid: 1,
+        url: null, fetchedAt: null, hasContent: false, sections: [],
+      }],
+    });
+    const filled = await handlers.recall_memory!({ query: "q", limit: 1, projectPaths: [unlisted] });
+    const filledBody = JSON.parse(filled.content[0].text) as { projectIndexNote?: string };
+    assert.match(filledBody.projectIndexNote ?? "", /project_not_allowlisted/);
+    assert.equal(server.bodies.length, 1, "the filled recall never reads the project index");
+    assert.deepEqual(events, [{
+      name: "project_index.recall",
+      attributes: {
+        "project.index.decision": "deny",
+        "project.index.source": "allowlist",
+        "project.index.paths": JSON.stringify([unlisted]),
+        "project.index.failedPath": unlisted,
+        "project.index.reason": "project_not_allowlisted",
+      },
+    }]);
   } finally {
     process.chdir(previousCwd);
     await server.close();

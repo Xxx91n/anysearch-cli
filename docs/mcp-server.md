@@ -121,7 +121,8 @@ list refuses the whole project-index fallback (no partial project results) with
 the stable code `project_not_allowlisted`; the wording does not distinguish
 "exists but is not listed" from "does not exist". Each explicit cross-project
 attempt records one audit event on the
-recall's existing observation row (`project_index.recall`: allowed or denied,
+recall's existing observation row, even when internal hits already fill the
+limit and the project index is not queried (`project_index.recall`: allowed or denied,
 requested paths, the resolved roots when allowed, the first failing path when
 denied, and whether the allowlist or the current workspace decided). The
 plugin server's token is still the local boundary; this list decides only

@@ -7,6 +7,10 @@
 
 import { Type } from "@sinclair/typebox";
 import { EXPAND_MAX_CHARS } from "@anysearch-cli/store/expand-limits";
+import {
+  RECALL_MAX_PROJECT_PATH_LENGTH,
+  RECALL_MAX_PROJECT_PATHS,
+} from "@anysearch-cli/store/recall-limits";
 
 // query-level vertical — when verticalDomain is
 // present the three args form a complete spec that REPLACES the repo-level
@@ -73,19 +77,16 @@ export type ResearchWebInput = {
   verticalParams?: Record<string, unknown>;
 };
 
-/** The runtime and the model-facing schema share one cap. */
-export const RECALL_MAX_PROJECT_PATHS = 10;
-
 export const RecallMemoryInput = Type.Object({
   query: Type.String({ minLength: 1, description: "The memory recall query; expand ignores it but the tool still requires it" }),
   limit: Type.Optional(
     Type.Integer({ minimum: 1, description: "Max results to return (default 5)" })
   ),
   projectPaths: Type.Optional(
-    Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), {
+    Type.Array(Type.String({ minLength: 1, maxLength: RECALL_MAX_PROJECT_PATH_LENGTH }), {
       maxItems: RECALL_MAX_PROJECT_PATHS,
       uniqueItems: true,
-      description: "Absolute project roots the user listed in ~/.ans/config.toml under [recall].projects. Omit to search only the current project. A path outside that list and the current workspace is refused. Up to " + RECALL_MAX_PROJECT_PATHS + " unique paths of at most 1024 characters each; the MCP schema rejects more or duplicates as an argument error. The runtime repeats the " + RECALL_MAX_PROJECT_PATHS + "-path check for direct callers.",
+      description: "Absolute project roots the user listed in ~/.ans/config.toml under [recall].projects. Omit to search only the current project. A path outside that list and the current workspace is refused. At most " + RECALL_MAX_PROJECT_PATHS + " unique paths of " + RECALL_MAX_PROJECT_PATH_LENGTH + " characters or fewer; more paths or duplicates are an argument error.",
     })
   ),
   // Read a stored page back by section instead of searching. Only a positive
