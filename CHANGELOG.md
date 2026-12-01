@@ -1,6 +1,6 @@
 ## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
 
-一句话说清：**`[recall].projects` 只认用户级 `~/.ans/config.toml`；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次跨界调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**
+一句话说清：**`[recall].projects` 只认用户级 `config.toml`（当前 `~/.ans/config.toml`，老布局 `~/.anysearch-cli/config.toml`）；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次跨界调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**
 
 ### Changed
 
