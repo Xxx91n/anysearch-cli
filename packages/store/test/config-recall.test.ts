@@ -75,6 +75,19 @@ test("broken TOML fails closed with a note and never echoes the file body", () =
   }
 });
 
+test("an unreadable config fails closed with a note", () => {
+  const box = makeHome();
+  try {
+    mkdirSync(box.configPath, { recursive: true });
+    const allow = readRecallAllowlist(box.env);
+    assert.deepEqual(allow.projects, []);
+    assert.equal(allow.notes.length, 1);
+    assert.match(allow.notes[0]!, /could not read the file/);
+  } finally {
+    rmSync(box.home, { recursive: true, force: true });
+  }
+});
+
 test("[recall] that is not a table, or projects that is not an array, is an empty list plus a note", () => {
   const box = makeHome();
   try {

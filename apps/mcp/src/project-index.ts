@@ -157,16 +157,20 @@ export async function recallProjectIndex(
   requestWorkspace?: string,
 ): Promise<ProjectIndexRecall> {
   const { projects, notes, audit } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
+  const auditField = audit ? { audit } : {};
   if (projects.length === 0) {
-    return { hits: [], projects, note: notes.join("; "), ...(audit ? { audit } : {}) };
+    return { hits: [], projects, note: notes.join("; "), ...auditField };
   }
+  // Config notes (a skipped entry, a broken file) stay visible beside a
+  // server-side failure: the user asked why, and one line must not erase the other.
+  const withNotes = (message: string) => [...notes, message].join("; ");
   const token = readServerToken(env);
   if (!token) {
     return {
       hits: [],
       projects,
-      note: "project index unavailable: the plugin server has not run for this installation",
-      ...(audit ? { audit } : {}),
+      note: withNotes("project index unavailable: the plugin server has not run for this installation"),
+      ...auditField,
     };
   }
   try {
@@ -186,21 +190,21 @@ export async function recallProjectIndex(
       return {
         hits: [],
         projects,
-        note: "project index unavailable: plugin server returned HTTP " + response.status,
-        ...(audit ? { audit } : {}),
+        note: withNotes("project index unavailable: plugin server returned HTTP " + response.status),
+        ...auditField,
       };
     }
     const parsed = await response.json() as { hits?: unknown };
     const hits = Array.isArray(parsed.hits)
       ? (parsed.hits as ProjectIndexHit[]).filter((hit) => hit && typeof hit.title === "string")
       : [];
-    return { hits, projects, ...(notes.length ? { note: notes.join("; ") } : {}), ...(audit ? { audit } : {}) };
+    return { hits, projects, ...(notes.length ? { note: notes.join("; ") } : {}), ...auditField };
   } catch (error) {
     return {
       hits: [],
       projects,
-      note: "project index unavailable: " + (error instanceof Error ? error.message : String(error)),
-      ...(audit ? { audit } : {}),
+      note: withNotes("project index unavailable: " + (error instanceof Error ? error.message : String(error))),
+      ...auditField,
     };
   }
 }

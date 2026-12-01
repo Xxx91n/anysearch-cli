@@ -1,10 +1,10 @@
 // #731: the user's cross-project allowlist for `recall_memory`.
 //
-// One reader, one file: `[recall].projects` in the user-level `~/.ans/config.toml`.
-// A project's own `.ans/config.toml` is never consulted — a repository can be
-// committed by someone else, and it must not hand itself a read pass. The
-// reader is deliberately uncached: every recall call rereads the file, so an
-// edit takes effect on the next call without restarting the MCP server.
+// Design: read only the user-level `~/.ans/config.toml`, never a project's
+// `.ans/config.toml` — a repository can be committed by someone else, and it
+// must not hand itself a read pass. Every explicit cross-project recall
+// rereads the file (no process cache), so an edit takes effect on the next
+// call without restarting the MCP server.
 //
 // Fail closed: a missing file is an empty list (the ordinary "no cross-project
 // reads" state). A file that cannot be read or parsed is also an empty list,

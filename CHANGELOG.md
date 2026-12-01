@@ -1,10 +1,10 @@
 ## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
 
-一句话说清：**`[recall].projects` 只认用户级 `~/.ans/config.toml`；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**
+一句话说清：**`[recall].projects` 只认用户级 `~/.ans/config.toml`；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次跨界调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**
 
 ### Changed
 
-- **用户级允许清单**（`packages/store/src/config-recall.ts`，新文件；`packages/store/src/index.ts`）：`[recall].projects` 只读用户级 `config.toml`，项目里的 `.ans/config.toml` 一律不读。每次调用现读、不做进程缓存；文件不存在是空清单，读不了或 TOML 坏了也是空清单并给出原因（fail closed）。单条不是绝对路径就跳过并点名，其余条目照常生效；跳过不放行。解析错误的文案复用 `tomlParseDetail`，不回显文件内容。
+- **用户级允许清单**（`packages/store/src/config-recall.ts`，新文件；`packages/store/src/index.ts`）：`[recall].projects` 只读用户级 `config.toml`，项目里的 `.ans/config.toml` 一律不读。每次跨界调用现读、不做进程缓存；文件不存在是空清单，读不了或 TOML 坏了也是空清单并给出原因（fail closed）。单条不是绝对路径就跳过并点名，其余条目照常生效；跳过不放行。解析错误的文案复用 `tomlParseDetail`，不回显文件内容。
 - **召回闸**（`apps/mcp/src/project-index.ts`）：显式 `projectPaths` 先按 `resolveProjectContext` 找到项目根，再和清单、当前工作区各比一次 `samePath`；不做前缀匹配，`..`、符号链接、Windows 大小写/短路径、`/allowed-evil` 冒充 `/allowed` 都过不去。清单外任一条即整组拒绝，原因码 `project_not_allowlisted`；对外文案不区分「存在但没列」和「根本不存在」，并明确劝模型别换路径写法重试。当前工作区（stdio cwd 或 `x-ans-project` 头）不用登记。
 - **审计**（`apps/mcp/src/tools/recall-memory.tool.ts`）：显式跨界召回在本次调用的既有观测行上加一个 `project_index.recall` 事件，记允许/拒绝、目标路径、决定来自清单还是当前工作区；不为它另开数据库。HTTP 的 `x-ans-project` 头现在即使传了显式清单也会解析，因为「等于当前工作区」的路径要按工作区放行。
 - **schema**（`packages/kernel/src/tool-schemas.ts`）：`projectPaths` 补上 `maxItems: 10`、`uniqueItems: true`、每项 `maxLength: 1024`，description 和工具描述都点名 `~/.ans/config.toml` 的 `[recall].projects` 与「不要换写法重试」。

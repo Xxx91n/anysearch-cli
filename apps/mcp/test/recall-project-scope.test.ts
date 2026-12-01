@@ -14,24 +14,13 @@ import { basename, join } from "node:path";
 import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.js";
 import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
+import { allowlistHome } from "./helpers/recall-fixtures.js";
 
 function project(tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ans-mcp-scope-" + tag + "-"));
   mkdirSync(join(dir, ".ans"), { recursive: true });
   writeFileSync(join(dir, ".ans", "config.toml"), "", "utf8");
   return dir;
-}
-
-/** A temp user root whose `[recall].projects` names exactly `entries`. */
-function allowlistHome(tag: string, entries: readonly string[]): string {
-  const home = mkdtempSync(join(tmpdir(), "ans-mcp-scope-" + tag + "-home-"));
-  mkdirSync(join(home, ".ans"), { recursive: true });
-  writeFileSync(
-    join(home, ".ans", "config.toml"),
-    "[recall]\nprojects = [" + entries.map((entry) => JSON.stringify(entry)).join(", ") + "]\n",
-    "utf8",
-  );
-  return home;
 }
 
 async function fakePluginServer(
@@ -60,7 +49,7 @@ async function fakePluginServer(
 test("recall fallback sends the current project and parses the hits", async () => {
   const current = project("current");
   const other = project("other");
-  const home = allowlistHome("cross", [other]);
+  const home = allowlistHome([other]);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
@@ -214,7 +203,7 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
   const evil = project("scope-allowed-evil");
   const other = project("scope-other");
   const current = project("scope-current");
-  const home = allowlistHome("gate", [allowed]);
+  const home = allowlistHome([allowed]);
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   const configPath = join(home, ".ans", "config.toml");
   const link = join(home, "allowed-alias");
@@ -256,6 +245,14 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     assert.deepEqual(resolveRecallProjects([evil], env, process.cwd()).projects, []);
     symlinkSync(allowed, link, process.platform === "win32" ? "junction" : "dir");
     assert.deepEqual(resolveRecallProjects([link], env, process.cwd()).projects, [realpathSync(allowed)]);
+    if (process.platform === "win32") {
+      // Windows compares case-insensitively after canonicalization; a different
+      // drive-letter case is the same project, not an unlisted one.
+      const drive = allowed.charAt(0);
+      const cased = (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase())
+        + allowed.slice(1);
+      assert.deepEqual(resolveRecallProjects([cased], env, process.cwd()).projects, [realpathSync(allowed)]);
+    }
 
     // Duplicate spellings resolve to one scope before any cap.
     assert.deepEqual(
@@ -313,7 +310,7 @@ test("explicit cross-project recall leaves one audit event, and a refusal sends 
   const current = project("audit-current");
   const other = project("audit-other");
   const unlisted = project("audit-unlisted");
-  const home = allowlistHome("audit", [other]);
+  const home = allowlistHome([other]);
   const server = await fakePluginServer([]);
   const previousCwd = process.cwd();
   process.chdir(current);

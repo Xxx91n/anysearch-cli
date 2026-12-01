@@ -20,7 +20,7 @@
 | `anysearch.db` | 持久库：会话、消息、预算账、任务登记、观测 |
 | `project-index.db` | 所有项目共用的项目索引，按 `project_path` 列分开 |
 | `config.env` | `ans domain` 写下的当前领域（`ANS_DOMAIN`） |
-| `config.toml` | 用户级 `[llm]` 配置 |
+| `config.toml` | 用户级 `[llm]` 与 `[recall]` 配置 |
 | `credentials.json` | 明文、仅本人可读的 provider 密钥 |
 | `server-token` | 本机安装的那一个服务令牌 |
 | `server.json` | 插件服务实际监听的地址 |

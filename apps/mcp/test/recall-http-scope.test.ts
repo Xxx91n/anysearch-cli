@@ -15,6 +15,7 @@ import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.
 import { resolveRequestWorkspace } from "../src/request-workspace.js";
 import { markHttpTransport } from "../src/transport-mode.js";
 import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
+import { allowlistHome } from "./helpers/recall-fixtures.js";
 
 function project(tag: string): string {
   const dir = mkdtempSync(join(tmpdir(), "ans-mcp-http-" + tag + "-"));
@@ -23,22 +24,10 @@ function project(tag: string): string {
   return dir;
 }
 
-/** A temp user root whose `[recall].projects` names exactly `entries`. */
-function allowlistHome(tag: string, entries: readonly string[]): string {
-  const home = mkdtempSync(join(tmpdir(), "ans-mcp-http-" + tag + "-home-"));
-  mkdirSync(join(home, ".ans"), { recursive: true });
-  writeFileSync(
-    join(home, ".ans", "config.toml"),
-    "[recall]\nprojects = [" + entries.map((entry) => JSON.stringify(entry)).join(", ") + "]\n",
-    "utf8",
-  );
-  return home;
-}
-
 test("HTTP transport: implicit scope is unavailable, explicit projectPaths still works", () => {
   const previousCwd = process.cwd();
   const current = project("scope");
-  const home = allowlistHome("scope", [current]);
+  const home = allowlistHome([current]);
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   process.chdir(current);
   markHttpTransport();
