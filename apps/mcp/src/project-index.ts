@@ -20,7 +20,7 @@
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
 import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
-import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/expand-limits";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
 import { resolveProjectRoot } from "./request-workspace.js";
@@ -59,6 +59,19 @@ const DENY_NOTE = "project index unavailable: project_not_allowlisted "
   + "(add the project to ~/.ans/config.toml [recall].projects)";
 
 /**
+ * Normalize a model-supplied path list: trim, drop empty entries, and collapse
+ * duplicate spellings. The MCP schema rejects duplicates before this runs;
+ * direct callers still get one scope.
+ */
+export function normalizeProjectPaths(explicit: readonly string[]): string[] {
+  return [...new Set(
+    explicit
+      .map((value) => (typeof value === "string" ? value.trim() : ""))
+      .filter((value) => value.length > 0),
+  )];
+}
+
+/**
  * Resolve the projects this recall may read. An explicit list is the whole
  * scope: the caller named exactly the roots it wants, each one must resolve to
  * a project root that is either the current workspace or on the user's
@@ -78,13 +91,7 @@ export function resolveRecallProjects(
   cwd: string,
   requestWorkspace?: string,
 ): { projects: string[]; notes: string[]; audit?: ProjectIndexScopeAudit } {
-  // The MCP schema rejects duplicate paths; direct callers can still pass the
-  // same root twice or with surrounding whitespace, and one scope is enough.
-  const requested = [...new Set(
-    explicit
-      .map((value) => (typeof value === "string" ? value.trim() : ""))
-      .filter((value) => value.length > 0),
-  )];
+  const requested = normalizeProjectPaths(explicit);
   if (requested.length > 0) {
     // Reread for every call (no process cache) so an edit takes effect on the
     // next call without restarting MCP. Config notes stay visible even when

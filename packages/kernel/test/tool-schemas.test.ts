@@ -37,7 +37,7 @@ for (const name of ["tool-schemas.ts", "tool-json-schemas.ts"]) {
   const source = readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
   const storeSpecs = [...source.matchAll(/from\s+["'](@anysearch-cli\/store(?:\/[^"']*)?)["']/g)].map((m) => m[1]);
   for (const spec of storeSpecs) {
-    assert.equal(spec, "@anysearch-cli/store/expand-limits", `${name} may only import the native-free store subpath, not ${spec}`);
+    assert.equal(spec, "@anysearch-cli/store/limits", `${name} may only import the native-free store subpath, not ${spec}`);
   }
 }
 

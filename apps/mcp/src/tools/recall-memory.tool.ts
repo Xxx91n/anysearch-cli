@@ -9,7 +9,7 @@ import { observeTool } from "./observation.js";
 import { hostSnapshot } from "./host-snapshot.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
-import { recallProjectIndex, resolveRecallProjects } from "../project-index.js";
+import { normalizeProjectPaths, recallProjectIndex, resolveRecallProjects } from "../project-index.js";
 import { resolveRequestWorkspace } from "../request-workspace.js";
 import { currentProjectHeader } from "../mcp-context.js";
 import type { MemoryExpandErrorCode, MemoryExpandRequest } from "@anysearch-cli/store";
@@ -126,12 +126,14 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
         const host = hostSnapshot(eng);
-        const explicitProjects = (projectPaths ?? [])
-          .filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+        const explicitProjects = normalizeProjectPaths(projectPaths ?? []);
         const needsFallback = hits.length < lim;
         // HTTP: the workspace named by x-ans-project; stdio leaves this
-        // undefined and uses host.cwd.
-        const workspace = resolveRequestWorkspace(currentProjectHeader(), host.env);
+        // undefined and uses host.cwd. Resolve it only when a scope check or
+        // fallback will use it.
+        const workspace = explicitProjects.length > 0 || needsFallback
+          ? resolveRequestWorkspace(currentProjectHeader(), host.env)
+          : undefined;
         // An explicit scope is checked even when the internal hits already fill
         // the limit, so a refusal and the audit line never depend on fallback.
         const gate = !needsFallback && explicitProjects.length > 0

@@ -10,7 +10,7 @@ import {
   EXPAND_MAX_CHARS,
   RECALL_MAX_PROJECT_PATH_LENGTH,
   RECALL_MAX_PROJECT_PATHS,
-} from "@anysearch-cli/store/expand-limits";
+} from "@anysearch-cli/store/limits";
 
 // query-level vertical — when verticalDomain is
 // present the three args form a complete spec that REPLACES the repo-level
