@@ -230,7 +230,7 @@
 - **项目索引**:钩子把 MCP 工具的输出存进本地库，读写都带上明确项目；默认只看本项目，跨项目时只能读用户在用户级配置里列过的项目（代码里叫 ProjectIndexStore）。
   _Avoid_: Project Index、项目级索引
 
-- **跨项目允许清单**:用户在用户级 `~/.ans/config.toml` 的 `[recall].projects` 里列出的项目路径，是模型能点名跨项目读的全部范围；当前工作区永远放行，项目里的配置不算数（代码里叫 `[recall].projects`，拒绝原因码 `project_not_allowlisted`）。
+- **跨项目允许清单**:用户在用户级 `config.toml`（当前布局 `~/.ans/config.toml`，老布局 `~/.anysearch-cli/config.toml`）的 `[recall].projects` 里列出的项目路径，是模型能点名跨项目读的全部范围；当前工作区永远放行，项目里的配置不算数（代码里叫 `[recall].projects`，拒绝原因码 `project_not_allowlisted`）。
   _Avoid_: Project Allowlist、允许列表、白名单、跨项目信任
 
 - **两套数据库**:项目索引和内部记忆分两个库，先查内部，不够再查项目索引；项目索引是一个用户级库，靠 project_path 列分项目（代码里叫 SessionStore 和 ProjectIndexStore）。

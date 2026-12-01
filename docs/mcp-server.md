@@ -91,7 +91,8 @@ by the ans-mcp release that introduced it; an older ans-mcp ignores it, so
 update the dsh adapter and the ans-mcp server together. The project index is
 never widened on its own.
 
-The cross-project list lives only in the user-level `~/.ans/config.toml` under
+The cross-project list lives only in the user-level `config.toml` (current
+layout `~/.ans/config.toml`, old layout `~/.anysearch-cli/config.toml`) under
 `[recall].projects`:
 
 ```toml
