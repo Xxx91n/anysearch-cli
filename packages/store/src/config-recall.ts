@@ -6,7 +6,7 @@
 // also an empty list, with a note saying why. A bad entry is skipped and named;
 // the remaining entries still apply.
 import { readFileSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_ALLOWLIST_ENTRIES, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
@@ -16,15 +16,20 @@ const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 export interface RecallAllowlist {
   /** The config file this call read (or tried to read); notes and the MCP refusal name it. */
   path: string;
-  /** Absolute, normalized entries. Comparison still canonicalizes with `samePath`. */
+  /** Absolute entries as written. Comparison canonicalizes with `samePath`. */
   projects: string[];
   /** Config faults and skipped entries, shown in the tool result's note line. */
   notes: string[];
 }
 
+/** The user config file this allowlist lives in; the MCP refusal note names the same file. */
+export function recallAllowlistPath(env: NodeJS.ProcessEnv = process.env): string {
+  return ansUserConfigPathFor(resolveConfigHome(undefined, env));
+}
+
 /** Read the user-level `[recall].projects` list. Never caches. */
 export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): RecallAllowlist {
-  const path = ansUserConfigPathFor(resolveConfigHome(undefined, env));
+  const path = recallAllowlistPath(env);
   /** Every note names the file once; the prefix lives here, not at each branch. */
   const note = (msg: string) => "[config] " + path + ": " + msg;
   /** One wording for every skipped entry; only the reason changes. */
@@ -103,7 +108,7 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
       overCap++;
       continue;
     }
-    projects.push(resolve(entry));
+    projects.push(entry);
   }
   if (overCap > 0) {
     // One line, never one note per dropped path: a large file must not flood

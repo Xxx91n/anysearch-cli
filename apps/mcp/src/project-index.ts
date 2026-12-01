@@ -19,7 +19,7 @@
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
-import { ansUserConfigPathFor, readRecallAllowlist, resolveConfigHome, resolveProjectContext, samePath } from "@anysearch-cli/store";
+import { readRecallAllowlist, recallAllowlistPath, resolveProjectContext, samePath } from "@anysearch-cli/store";
 import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
@@ -163,7 +163,7 @@ export function resolveRecallProjects(
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only "
         + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in "
-        + ansUserConfigPathFor(resolveConfigHome(undefined, env))],
+        + recallAllowlistPath(env)],
     };
   }
   const current = resolveProjectContext(cwd, env);
