@@ -792,10 +792,16 @@ function stepStaticAssertions() {
     const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
       if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
+    if (!prefs.replace(/\s+/g, "").includes('sourceLabel==="retrieved"||sourceLabel==="memory"'))
+      fail("1o: source gate condition missing");
     // New databases get the columns from schema.sql; old ones get them from the
     // t0_preferences column migrations.
-    const schema = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
-    const sessionStoreSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
+    const schemaPath = path.join(ROOT, "packages/store/src/schema.sql");
+    if (!fs.existsSync(schemaPath)) fail("1o: schema.sql missing");
+    const migrationPath = path.join(ROOT, "packages/store/src/session-store.ts");
+    if (!fs.existsSync(migrationPath)) fail("1o: session-store migrations missing");
+    const schema = fs.readFileSync(schemaPath, "utf8");
+    const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     const t0Start = schema.search(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\(/m);
     if (t0Start < 0) fail("1o: t0_preferences schema block missing");
     const nextTableRe = /^CREATE\s+TABLE/mg;
@@ -805,7 +811,8 @@ function stepStaticAssertions() {
     const t0Schema = schema.slice(t0Start, t0Next.index);
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
-      if (!sessionStoreSrc.includes("t0_preferences." + col)) fail("1o: t0_preferences migration missing " + col);
+      if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
+        fail("1o: t0_preferences migration missing " + col);
     }
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
