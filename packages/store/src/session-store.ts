@@ -421,16 +421,18 @@ export interface SessionStore {
   // Caller supplies quarantine check readiness (peer-conflict scan split into its own stmt).
   adjudicateMemory(sessionId: string, keyMemories: KeyMemoryInput[]): Promise<AdjudicationResultItem[]>;
   // T0 durable preference layer.
-  // promotePreference: deterministic write gated by caller (T0 promote channels: /remember explicit, correction-count>=2).
-  // demotePreference: conflict(d-i)/user(d-iii)/eviction(d-ii); sets invalid_at only (never drop, recoverable).
+  // promotePreference: deterministic write; the source gate runs only here,
+  // the secret gate here and in the correction channel.
+  // demotePreference: reason is free text; `ans pref forget` passes "user:/forget"; sets invalid_at only (never drop, recoverable).
   // touchPreference: updates last_accessed (eviction order base).
   // listPreferences: live entries for MEMORY.md projection (global+project scopes, project wins same-key).
   promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }>;
   demotePreference(key: string, scope: string, reason: string): Promise<void>;
   touchPreference(key: string, scope: string): Promise<void>;
   listPreferences(projectScope?: string): Promise<T0PreferenceRow[]>;
-  // adjudication hook — correction-count increment + conditional promote.
-  recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number }>;
+  // adjudication hook - correction-count increment only; promoting at the threshold is the caller's call.
+  // A secret-shaped key returns { rejected: "secret" } and writes nothing.
+  recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }>;
   // equal-conflict review channel over retrieval_results.quarantine.
   listQuarantinedMemories(): Promise<QuarantinedMemory[]>;
   // keep: new value wins (clear quarantine, supersede live counterpart). drop: keep quarantined, mark resolved_drop.
@@ -515,7 +517,7 @@ export interface SessionStore {
 
 // +: secret guard lives in ./secret.ts (shared containsSecret) —
 // covers case-insensitive / JSON-escape / whitespace-collapse / NFKC / bounded-base64 variants
-// at all 4 write entries and both search exits. Known blind spots: truncated secrets, novel encodings.
+// at every write entry and both search exits. Blind spots: see ./secret.ts (top comment).
 
 // one unresolved candidate row in the entity review list.
 export interface EntityReviewRow {
@@ -1114,13 +1116,21 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // T0 durable preference methods.
-  // All writes are deterministic; gate logic lives in caller (A+C+B, not here).
+  // This layer writes directly: it does not judge the source or the threshold.
+  // promotePreference gates source and secret; recordCorrectionOnPreference
+  // gates only a secret-shaped key.
 
   async promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }> {
     const sourceLabel = input.sourceLabel ?? "user";
     // A: retrieved-derived and memory-derived content never promote T0.
     if (sourceLabel === "retrieved" || sourceLabel === "memory") {
       return { action: "rejected", reason: "source-gate" };
+    }
+    // Source first, then secret: the reasons stay distinct. Key and value are
+    // probed separately: joining them would let a prefix-like key fuse with a
+    // digit-bearing value into a false key.
+    if (containsSecret(input.key) || containsSecret(input.value)) {
+      return { action: "rejected", reason: "secret" };
     }
     const scope = input.scope ?? "global";
     const now = new Date().toISOString();
@@ -1191,9 +1201,12 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // T0 promote correction-count channel.
-  // Increment correction_count; if >=2 and not already promoted, promote implicitly.
-  // Returns current count for caller to decide projection trigger.
-  async recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number }> {
+  // Increment correction_count only; promoting at the threshold is the caller's call.
+  // Returns the current count, or `{ rejected: "secret" }` without writing a row.
+  async recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }> {
+    // Only a key-only placeholder (value is empty) is written here, so checking
+    // the key is enough; a refusal leaves no live row.
+    if (containsSecret(key)) return { rejected: "secret" };
     const row = this.db
       .prepare("SELECT correction_count FROM t0_preferences WHERE key = ? AND scope = ? AND invalid_at IS NULL LIMIT 1")
       .get(key, scope) as { correction_count: number } | undefined;
