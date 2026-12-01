@@ -579,9 +579,12 @@ export async function runChatTurn(
     });
     taskBudgetScope = wiring.taskBudget;
     taskBudgetFault = wiring.taskBudgetFault;
-    // Scripted mode needs a budget it can bill per call: with a durable store
-    // but no scope, a paid request would run unaccounted.
-    if (input.request.scripted && !taskBudgetFault && !taskBudgetScope) {
+    // A host that asked to bill a task, and got neither a scope nor a fault,
+    // cannot run a scripted turn: the paid request would go unaccounted. A host
+    // that handed over no task at all is billing the session form (or nothing),
+    // which is its own decision — only a DECLARED [budget] is refused there,
+    // and the wiring above already said so.
+    if (task && input.request.scripted && !taskBudgetFault && !taskBudgetScope) {
       taskBudgetFault = "no task budget scope was established";
     }
   };

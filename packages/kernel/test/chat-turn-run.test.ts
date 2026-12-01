@@ -395,6 +395,9 @@ async function main() {
         store,
         sessionId: "held-handle",
         host: forkHost,
+        // The domain declares caps, so the run needs a task to hold them (R12);
+        // this run has one. Its subject is the fork's session-budget fault.
+        ledger: new RecordingLedger(),
         domain: { ...domain, budget: { tokenCap: 1000 } },
         onBusy: async () => ({ fork: "forked-handle" }),
         onBudgetFault: (fault) => budgetFaults.push(fault),
