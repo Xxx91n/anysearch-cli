@@ -1,3 +1,15 @@
+## Unreleased — #730: conformance runner 用 lockfile 里那一份
+
+一句话说清：**以前 CI 每次用 `npx -y` 从 registry 现解析 conformance runner，版本钉了但完整性没钉；现在它作为根 devDependency 进 lockfile，lane 改用 `pnpm exec conformance`，跑的就是审过、校验过的那一份。**
+
+### Changed
+
+- **conformance runner 进 lockfile**（根 `package.json`、`pnpm-lock.yaml`、`.github/workflows/conformance.yml`）：`@modelcontextprotocol/conformance@0.1.16` 进 devDependencies，流水线从 `npx -y` 改成 `pnpm exec conformance`。版本、bin 和 integrity 都按 lockfile 走；`continue-on-error`、expected-failures 基线、spec target 都不变。
+
+### Tests
+
+- 无新增测试：这条只换「跑的是哪一份」，lane 的 `continue-on-error`、expected-failures 基线和 spec target 都不变。
+
 ## Unreleased — #715: MCP 改凭据不用重启，按内容指纹整代换 provider
 
 一句话说清：**以前 MCP 只在启动时读一次 `~/.ans/credentials.json`，改 key 就得重启；现在每次搜索前重读一遍，内容指纹没变就什么都不做，变了就只重建搜索臂和读页臂这组 provider。旧代不兜底——解析失败就按「只剩环境变量」建新代，新 key 构造失败就让那臂缺席，绝不把上一代当作可用配置拿回来。已经在跑的搜索继续用旧代跑完，结果里的凭据记录也还是旧代那份。**
