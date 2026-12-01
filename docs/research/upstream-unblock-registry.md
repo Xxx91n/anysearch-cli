@@ -8,14 +8,18 @@ Wayfinder 票 #97。每张等上游的票写一段：出现什么具体事实就
 
 ## #18 transformers.js 没声明外部依赖（onnxruntime-common）——上游声明后就把补丁删掉
 
-解除信号: `@huggingface/transformers` 的某个版本（现在钉的是 `^3.7.0`，
+解除信号: `@huggingface/transformers` 的某个版本（现在钉的是 `^4.3.2`，
 `packages/embedding/package.json`）在自己的 `dependencies`/`peerDependencies` 里
 声明了 `onnxruntime-common`——也就是 `transformers.node.cjs` 里的
 `require("onnxruntime-common")` 不再是没声明的外部依赖。确认方法：看新版本发布出来
 的包清单；确认后删掉三样东西——作用域内的 `Module._resolveFilename` 补丁
 （`patchOnnxruntimeCommonResolve`，`packages/embedding/src/index.ts`），以及
-我们自己声明的 `onnxruntime-common@1.21.0` optionalDependency 和
+我们自己声明的 `onnxruntime-common@1.30.0` optionalDependency 和
 `packages/embedding/test/transformers-ghost-dep.test.ts`。
+
+状态更新 (2026-12-01): 4.3.2 的包清单仍然只有 sharp / onnxruntime-node /
+onnxruntime-web / jinja / tokenizers，没有 `onnxruntime-common`；补丁继续留着，
+配对版本按 onnxruntime-node@1.30.0 抬到 1.30.0。
 
 登记状态: absent — 建议只留票，不补进 `docs/limitations.md`。理由：这个补丁完全在
 内部，用户看不见——它正常工作时用户那边没有任何缺口（pnpm 隔离安装现在也能正确
