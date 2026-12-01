@@ -791,7 +791,19 @@ function stepStaticAssertions() {
     // The source gate and the trust columns of the preference write path.
     const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
-      if (!prefs.includes(tok)) fail("1o: store preference layer missing" + tok);
+      if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
+    // New databases get the columns from schema.sql; old ones get them from the
+    // t0_preferences column migrations.
+    const schema = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
+    const store = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
+    const t0Start = schema.indexOf("CREATE TABLE IF NOT EXISTS t0_preferences (");
+    const t0End = schema.indexOf("\n);", t0Start);
+    const t0Schema = t0Start >= 0 && t0End > t0Start ? schema.slice(t0Start, t0End) : "";
+    if (!t0Schema) fail("1o: t0_preferences schema block missing");
+    for (const col of ["source_label", "trace_id"]) {
+      if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
+      if (!store.includes("t0_preferences." + col)) fail("1o: t0_preferences migration missing " + col);
+    }
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
     const chain = fs.readFileSync(path.join(ROOT, "packages/store/src/access-chain.ts"), "utf8");
