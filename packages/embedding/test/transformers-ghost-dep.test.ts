@@ -1,5 +1,5 @@
 // static guardrails for the transformers ghost-dep patch.
-// The upstream trigger half-fired (4.3.0 still ships a top-level bare
+// The upstream trigger half-fired (4.3.2 still ships a top-level bare
 // require("onnxruntime-common") with no manifest declaration), so the scoped
 // Module._resolveFilename patch in src/index.ts stays — and the two invariants it
 // depends on are asserted here instead of living as comments:

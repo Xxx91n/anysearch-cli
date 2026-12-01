@@ -8,14 +8,26 @@ Wayfinder 票 #97。每张等上游的票写一段：出现什么具体事实就
 
 ## #18 transformers.js 没声明外部依赖（onnxruntime-common）——上游声明后就把补丁删掉
 
-解除信号: `@huggingface/transformers` 的某个版本（现在钉的是 `^3.7.0`，
+解除信号: `@huggingface/transformers` 的某个版本（现在钉的是 `4.3.2`，
 `packages/embedding/package.json`）在自己的 `dependencies`/`peerDependencies` 里
 声明了 `onnxruntime-common`——也就是 `transformers.node.cjs` 里的
 `require("onnxruntime-common")` 不再是没声明的外部依赖。确认方法：看新版本发布出来
-的包清单；确认后删掉三样东西——作用域内的 `Module._resolveFilename` 补丁
-（`patchOnnxruntimeCommonResolve`，`packages/embedding/src/index.ts`），以及
-我们自己声明的 `onnxruntime-common@1.21.0` optionalDependency 和
-`packages/embedding/test/transformers-ghost-dep.test.ts`。
+的包清单；确认后删掉作用域内的 `Module._resolveFilename` 补丁
+（`patchOnnxruntimeCommonResolve`，`packages/embedding/src/index.ts`）和我们自己
+声明的 `onnxruntime-common@1.30.0` optionalDependency，再删掉
+`packages/embedding/test/transformers-ghost-dep.test.ts` 里的 guard (b)（配对断言）。
+guard (a) 跟 ghost dep 无关——它守的是「src 里禁止直接 import transformers」，
+静态引入会让 tsup 的 CJS 打包崩、fail-open 也没了——留着。补丁周围的说明注释、
+`loadTransformers` 里的调用点、测试里只服务 guard (b) 的 `transformersEntry` /
+`effectiveOrtCommonVersion` 和 `existsSync` 导入、`ResolveFilename` 类型和
+`Module` 导入都一起清掉，别留死代码。反过来，上游继续不声明时，把
+`onnxruntime-common` 对齐到新 transformers 钉的 `onnxruntime-node` 版本。
+
+状态更新 (2026-12-01): 对着 npm registry 上 4.3.2 的包清单核过，仍然只有 sharp /
+onnxruntime-node / onnxruntime-web / jinja / tokenizers，没有 `onnxruntime-common`；
+补丁继续留着，配对版本按 onnxruntime-node@1.30.0 抬到 1.30.0（仓库 lockfile 解析到
+4.3.2 / 1.30.0）。版本用精确的 `4.3.2`，不写 `^`：配对只在 4.3.2 钉的
+onnxruntime-node 1.30.0 上成立，消费者装到后续 4.x 就可能漂。
 
 登记状态: absent — 建议只留票，不补进 `docs/limitations.md`。理由：这个补丁完全在
 内部，用户看不见——它正常工作时用户那边没有任何缺口（pnpm 隔离安装现在也能正确

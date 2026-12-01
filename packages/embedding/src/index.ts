@@ -14,17 +14,24 @@ type TransformersModule = typeof import("@huggingface/transformers");
 let transformersPromise: Promise<TransformersModule> | null = null;
 let envConfigured = false;
 
-// transformers@3.x ships transformers.node.cjs with
+// transformers@4.3.x still ships transformers.node.cjs with
 // require("onnxruntime-common") as an UNDECLARED external — npm's flat hoisting
 // masks it; pnpm's isolated per-package scopes expose it (spike: pnpm-global
 // arm failed "Cannot find module 'onnxruntime-common'"). Two moves repair it
-// without upstream surgery: (a) we declare onnxruntime-common@1.21.0 ourselves
-// (optionalDependencies — matches the onnxruntime-node@1.21.0 exact pin in
-// transformers 3.8.x); (b) a scoped _resolveFilename patch — only that
+// without upstream surgery: (a) we declare onnxruntime-common@1.30.0 ourselves
+// (optionalDependencies — matches the onnxruntime-node@1.30.0 exact pin in
+// transformers 4.3.x); (b) a scoped _resolveFilename patch — only that
 // specifier, only from @huggingface/transformers parents — aliases the miss to
 // our copy. The require() entry (transformers.node.cjs) is what the patch can
 // reach; the .mjs path uses the ESM resolver which cannot be scoped without
 // loader hooks. Patch is process-global but idempotent + single-callsite.
+// Bump rule: if the new manifest declares onnxruntime-common, delete the
+// optionalDependency named onnxruntime-common, this patch and the block above,
+// its call in loadTransformers, guard (b) in transformers-ghost-dep.test.ts
+// (with transformersEntry, effectiveOrtCommonVersion and the existsSync import;
+// keep guard (a)), plus Module, ResolveFilename and resolverPatched.
+// If it still does not declare it, re-pin onnxruntime-common to the
+// onnxruntime-node version the new transformers pins.
 type ResolveFilename = (request: string, parent: { filename?: string } | undefined, ...rest: unknown[]) => string;
 const selfRequire = createRequire(import.meta.url);
 let resolverPatched = false;
