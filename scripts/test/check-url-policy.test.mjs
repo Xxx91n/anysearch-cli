@@ -30,6 +30,16 @@ function check(files, { args = Object.keys(files) } = {}) {
 
 const GATE = "apps/plugin/src/hooks/gate.ts";
 
+/** A throwaway git repository with one gate file already staged. */
+function repoWith(dir, name, body) {
+  mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+  writeFileSync(path.join(dir, name), body, "utf8");
+  const init = spawnSync("git", ["init", "--quiet"], { cwd: dir, encoding: "utf8" });
+  assert.equal(init.status, 0, init.stderr);
+  const add = spawnSync("git", ["add", "--", "."], { cwd: dir, encoding: "utf8" });
+  assert.equal(add.status, 0, add.stderr);
+}
+
 test("a second suffix comparison exits 1 and names the line", () => {
   const run = check({ [GATE]: 'const hit = host === entry || host.endsWith("." + entry);\n' });
   assert.equal(run.status, 1, run.stderr);
@@ -57,6 +67,34 @@ test("the owning module may hold both rules, named or discovered", () => {
 test("discovery with no Git cannot run, and says so instead of passing", () => {
   const run = check({ [GATE]: "export const x = 1;\n" }, { args: [] });
   assert.equal(run.status, 2, run.stdout + run.stderr);
+});
+
+test("an inherited GIT_DIR does not decide which repository is scanned", (t) => {
+  // The push gate exports GIT_DIR/GIT_WORK_TREE; a guard that honoured them would
+  // list the decoy repository and never see the copy staged in this one.
+  const base = mkdtempSync(path.join(os.tmpdir(), "ans-url-policy-gitdir-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, "root");
+  const decoy = path.join(base, "decoy");
+  mkdirSync(root, { recursive: true });
+  mkdirSync(decoy, { recursive: true });
+  repoWith(root, GATE, 'const hit = host === entry || host.endsWith("." + entry);\n');
+  // The decoy holds a clean gate at a path this checkout does not have: listing it
+  // instead of the real tree is how a run reports zero violations on the wrong repo.
+  repoWith(decoy, "packages/retriever/src/clean.ts", "export const nothing = true;\n");
+  const run = spawnSync(process.execPath, [CLI], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      ANS_CHECK_URL_POLICY_ROOT: root,
+      GIT_DIR: path.join(decoy, ".git"),
+      GIT_WORK_TREE: decoy,
+    },
+  });
+  assert.equal(run.status, 1, String(run.stderr) + String(run.stdout));
+  assert.match(String(run.stdout), /gate\.ts:1: entry-to-host suffix comparison/);
 });
 
 test("a named file that is not there exits 2", () => {

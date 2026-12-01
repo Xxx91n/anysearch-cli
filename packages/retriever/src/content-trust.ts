@@ -201,7 +201,7 @@ export function sameHostname(a: string, b: string): boolean {
 }
 
 // Design: the verdict is decided in url-decision.ts; this only translates it into
-// the {allowed, requiresHitl} pair engine and fetch already consume.
+// the {allowed, requiresHitl} pair engine's result filter already consumes.
 export function shouldAllowUrl(
   url: string,
   label: SourceTraceLabel,

@@ -34,20 +34,17 @@ jobs:
       - name: Validate calibration labels
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/eval-labels.mjs validate
-      - name: Preflight selection tests
+      # Design: one directory glob — a new scripts/test/*.test.mjs runs without
+      # anyone remembering to add a step, and every file here is stdlib node:test.
+      - name: Script tests — preflight rules, change policy, workflow checker, guards
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test "scripts/test/preflight-*.test.mjs"
+        run: node --test "scripts/test/*.test.mjs"
       - name: Skill spec check — every SKILL.md, same rules as ans skill validate
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/check-skills.mjs
       - name: URL policy check — one host rule, one file
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/check-url-policy.mjs
-      # Design: one glob per naming family instead of a step per file — a new
-      # `check-*.test.mjs` runs without anyone remembering to add a step.
-      - name: Script check tests — change policy, workflow checker, backfill, dependabot, both guards
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test "scripts/test/check-*.test.mjs" "scripts/test/badcase-*.test.mjs" "scripts/test/ci-*.test.mjs" "scripts/test/dependabot-*.test.mjs"
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"

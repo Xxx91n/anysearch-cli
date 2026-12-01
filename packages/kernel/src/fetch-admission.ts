@@ -4,8 +4,8 @@
 // in the tool because it reads the store; these three are pure.
 
 import { isIP } from "node:net";
-import { FETCH_MAX_URLS_PER_CALL, hostMatchesEntry, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
-import type { HostPolicy } from "@anysearch-cli/retriever/url-decision";
+import { FETCH_MAX_URLS_PER_CALL, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
+import { decideHost, type HostPolicy } from "@anysearch-cli/retriever/url-decision";
 import { containsSecret, HTTP_TICKET_PREFIX, type FetchTicketKind } from "@anysearch-cli/store";
 
 export const FETCH_LIMITS = {
@@ -20,7 +20,7 @@ export const FETCH_LIMITS = {
   maxCharacters: 4000,
 } as const;
 
-/** The same two lists the URL gates read — one shape, so the rooms cannot drift. */
+/** The same two lists the URL gates read — one type, so a field rename moves both. */
 export type FetchPolicy = HostPolicy;
 
 export type FetchRejectReason =
@@ -164,14 +164,14 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
 }
 
 /**
- * Domain gate: deny first and for every source; then an allowlist that is a
- * hard cap. An empty allowlist means no domain cap (deny still applies).
+ * Domain gate: the shared verdict, translated into fetch's two refusal reasons.
+ * `ask` is a refusal here — fetch never prompts, it only reports the host as not
+ * allowlisted and lets the tool ask for a trust ticket.
  */
 export function checkFetchDomain(host: string, policy: FetchPolicy): { ok: true } | { ok: false; reason: "denied" | "not_allowlisted" } {
-  if (policy.deny.some((entry) => hostMatchesEntry(entry, host))) return { ok: false, reason: "denied" };
-  if (policy.allow.length > 0 && !policy.allow.some((entry) => hostMatchesEntry(entry, host))) {
-    return { ok: false, reason: "not_allowlisted" };
-  }
+  const verdict = decideHost({ host, raw: host, from: "scheme" }, policy);
+  if (verdict === "deny") return { ok: false, reason: "denied" };
+  if (verdict === "ask") return { ok: false, reason: "not_allowlisted" };
   return { ok: true };
 }
 
