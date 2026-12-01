@@ -160,6 +160,24 @@ test("non-text fields and opaque handles are not scanned", () => {
   assert.deepEqual(toolInputCandidates("mcp__anysearch__ans_chat", { sessionId: "example.com/a" }), []);
 });
 
+test("a site field is parsed as a host, and a vertical id is not one", () => {
+  // verticalDomain is a routed id (`academic`, `finance`), so a bare word there
+  // must not become a host; the same field written as a site still leaves the
+  // machine and is judged. A `.py` suffix is a file in prose, a host in a field.
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "finance" }), []);
+  assert.deepEqual(
+    toolInputCandidates("search_web", { query: "x", verticalDomain: "https://bad.com/x" }).map((c) => c.host),
+    ["bad.com"],
+  );
+  assert.deepEqual(
+    toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }).map((c) => c.host),
+    ["script.py"],
+  );
+  // verticalParams is a tool parameter, so its text is reported as a field too.
+  const [param] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "example.com/a" } });
+  assert.equal(param?.from, "field");
+});
+
 test("a country or brand TLD used as a file suffix is read as a host on purpose", () => {
   // `.app`, `.in` and `.la` are real, common TLDs. Blacklisting them would hide
   // `cash.app`, `amazon.in` and real `.la` sites, so the file form asks instead.

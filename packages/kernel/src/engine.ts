@@ -376,11 +376,12 @@ export class RetroaererdEngine {
     // Design: with no allow list there is nothing to send as includeDomains, so
     // every provider filters afterwards — naming them keeps a deny-only audit row
     // from reading as "nothing was filtered".
-    const degradedProviders = domainCapped
-      ? allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id)
-      : domainActive
-        ? allProviders.map((p) => p.id)
-        : [];
+    let degradedProviders: string[] = [];
+    if (domainCapped) {
+      degradedProviders = allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id);
+    } else if (domainPolicy) {
+      degradedProviders = allProviders.map((p) => p.id);
+    }
     if (domainActive) {
       q.span?.addEvent("retrieval.domain_filter.pre", {
         "anysearch.domain": this.domainName ?? "",

@@ -5,7 +5,7 @@
 // two cannot drift into different rules again. What stays here is the part only
 // a hook can know: which fields of this tool's input leave the machine.
 
-import { hostCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
+import { hostCandidates, hostFieldCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 
 interface ToolFields {
   /** Free-text fields whose content leaves the machine toward a provider. */
@@ -56,14 +56,19 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
   if (fields.verticalParams === true) {
     const params: string[] = [];
     collectStrings(toolInput.verticalParams, params);
-    for (const text of params) texts.push({ text, from: null });
+    for (const text of params) texts.push({ text, from: "field" });
   }
+  // A site field holds a host, so it is parsed as one: the prose heuristics that
+  // keep `main.py` a file do not apply to a value that is the site itself.
+  const out: HostCandidate[] = [];
   for (const field of fields.hosts ?? []) {
     const value = toolInput[field];
-    if (typeof value === "string") texts.push({ text: value, from: "field" });
+    if (typeof value !== "string") continue;
+    const parsed = hostFieldCandidates(value);
+    if (parsed.length > 0) out.push(...parsed);
+    else texts.push({ text: value, from: "field" });
   }
-  const seen = new Set<string>();
-  const out: HostCandidate[] = [];
+  const seen = new Set<string>(out.map((candidate) => candidate.host));
   for (const { text, from } of texts) {
     for (const candidate of hostCandidates(text)) {
       if (seen.has(candidate.host)) continue;

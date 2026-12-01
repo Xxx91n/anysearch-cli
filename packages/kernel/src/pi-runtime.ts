@@ -1444,10 +1444,9 @@ export class PiAgentRuntime {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
         }
-        // Design: judge hosts, not just URLs — a bare domain is how `site:bad.com`
-        // gets around a list that only reads `http(s)://`. Deny is decided across
-        // every host before any ask or user-label shortcut: one pass would let a
-        // denied site ride along behind the first host that only needs a question.
+        // Deny is decided across every host before any ask or user-label shortcut:
+        // one pass would let a denied site ride along behind the first host that
+        // only needs a question.
         const candidates = hostCandidates(JSON.stringify(event.input ?? {}));
         const denied = candidates.find((candidate) => decideHost(candidate, policy) === "deny");
         if (denied) {

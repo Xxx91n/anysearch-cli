@@ -236,19 +236,27 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
           (policy.materialized_at ?? "更早") + " 写下的，服务没连上），不是当前项目的实时规则。";
       }
       if (policy === null) {
+        // Fail-closed asks for the whole call, so it names every host it is
+        // asking about rather than the first one.
         return {
           permission: "ask",
-          permissionReason: "URL policy unavailable (server unreachable, no cache) — asking for: " + candidates[0].raw,
+          permissionReason: "URL policy unavailable (server unreachable, no cache) — asking for: " +
+            candidates.map((candidate) => candidate.raw).join(", "),
         };
       }
       // Design: one verdict per host from the shared rule, deny looked up across
       // every host first — asking about the first unlisted one would let the
       // others, a denied one included, ride along once the user says yes.
-      const denied = candidates.find((candidate) => decideHost(candidate, policy) === "deny");
+      let denied: HostCandidate | undefined;
+      let notAllowed: HostCandidate | undefined;
+      for (const candidate of candidates) {
+        const verdict = decideHost(candidate, policy);
+        if (verdict === "deny") { denied = candidate; break; }
+        if (verdict === "ask" && !notAllowed) notAllowed = candidate;
+      }
       if (denied) {
         return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
       }
-      const notAllowed = candidates.find((candidate) => decideHost(candidate, policy) === "ask");
       if (notAllowed) {
         return {
           permission: "ask",

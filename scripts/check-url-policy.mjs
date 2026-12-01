@@ -78,7 +78,9 @@ function gateFiles() {
 /** Paths from the command line, as repo-relative names; the owner stays exempt. */
 function argumentFiles(args) {
   return args.map((arg) => {
-    const absolute = path.resolve(arg);
+    // ROOT, not the process cwd: tests point ROOT at a throwaway checkout while
+    // running from somewhere else, and a relative argument names a file in that checkout.
+    const absolute = path.resolve(ROOT, arg);
     if (!fs.existsSync(absolute)) throw new Error("no such file: " + absolute);
     return path.relative(ROOT, absolute).split(path.sep).join("/");
   }).filter((file) => file !== OWNER);

@@ -42,8 +42,12 @@ jobs:
       - name: Skill spec check — every SKILL.md, same rules as ans skill validate
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/check-skills.mjs
-      - name: URL policy check — one host rule, one file
+      # Design: whole checkout, not the change set — the tripwire asks "does a
+      # second copy exist", which a diff cannot answer. `shell: bash` keeps the
+      # step identical on the windows leg; node parses `git ls-files -z` itself.
+      - name: URL policy check — one host rule, one file (whole checkout)
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
+        shell: bash
         run: node scripts/check-url-policy.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check

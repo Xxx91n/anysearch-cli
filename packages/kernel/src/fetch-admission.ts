@@ -5,7 +5,7 @@
 
 import { isIP } from "node:net";
 import { FETCH_MAX_URLS_PER_CALL, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
-import { decideHost, type HostPolicy } from "@anysearch-cli/retriever/url-decision";
+import { decideHostName, type HostPolicy } from "@anysearch-cli/retriever/url-decision";
 import { containsSecret, HTTP_TICKET_PREFIX, type FetchTicketKind } from "@anysearch-cli/store";
 
 export const FETCH_LIMITS = {
@@ -169,7 +169,7 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
  * allowlisted and lets the tool ask for a trust ticket.
  */
 export function checkFetchDomain(host: string, policy: FetchPolicy): { ok: true } | { ok: false; reason: "denied" | "not_allowlisted" } {
-  const verdict = decideHost({ host, raw: host, from: "scheme" }, policy);
+  const verdict = decideHostName(host, policy);
   if (verdict === "deny") return { ok: false, reason: "denied" };
   if (verdict === "ask") return { ok: false, reason: "not_allowlisted" };
   return { ok: true };

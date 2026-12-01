@@ -72,6 +72,15 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 const BARE_DOMAIN =
   /(?<![A-Za-z0-9@._-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?(?:\/[^\s<>"'`\u0080-\uffff]*)?/g;
 
+/** Index where the `scheme:` prefix of the match at `start` begins (or `start` itself). */
+function schemePrefixStart(text: string, start: number): number {
+  let from = start;
+  while (from > 0 && text[from - 1] === "/") from--;
+  if (from > 0 && text[from - 1] === ":") from--;
+  while (from > 0 && /[A-Za-z0-9+.-]/.test(text[from - 1])) from--;
+  return from;
+}
+
 /** Drops sentence punctuation a URL picked up by sitting in prose (GFM autolink rules). */
 function trimPunctuation(candidate: string): string {
   let text = candidate;
@@ -79,11 +88,7 @@ function trimPunctuation(candidate: string): string {
     const last = text.slice(-1);
     if (/[.,;:!?'"]/.test(last)) { text = text.slice(0, -1); continue; }
     const open = BRACKET_OPEN[last];
-    if (open !== undefined) {
-      const closes = text.split(last).length - 1;
-      const opens = text.split(open).length - 1;
-      if (closes > opens) { text = text.slice(0, -1); continue; }
-    }
+    if (open !== undefined && text.lastIndexOf(last) > text.lastIndexOf(open)) { text = text.slice(0, -1); continue; }
     return text;
   }
 }
@@ -160,13 +165,45 @@ export function hostCandidates(text: string): HostCandidate[] {
     // either. Only those listed schemes skip the host — an unknown scheme
     // (`x://bad.com`) is exactly the bypass a bare `site:bad.com` used to be, so
     // it gets read and judged. A bare `//` matches no scheme and is read too.
-    // A scheme name is short: reading 32 characters back is enough, and slicing
-    // the whole prefix would copy the entire text once per host.
-    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(Math.max(0, start - 32), start));
+    // Walk back over the scheme's own characters instead of a fixed window: a
+    // scheme name has no length limit, and slicing the whole prefix would copy
+    // the text once per host.
+    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(schemePrefixStart(text, start), start));
     if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
     add(bareHost(match[0]));
   }
   return out;
+}
+
+/** The verdict for a host that is already parsed — fetch and content-trust hold a host, not a candidate. */
+export function decideHostName(host: string, policy: HostPolicy): HostDecision {
+  return decideHost({ host: normalizeHost(host), raw: host, from: "field" }, policy);
+}
+
+/**
+ * Hosts named by a structured field whose whole value is a site: a URL, or a bare
+ * host. No prose heuristics apply here — a field is not a sentence, so `.py` or a
+ * bare IP in a site field is a host, not a file or a version.
+ */
+export function hostFieldCandidates(value: string): HostCandidate[] {
+  const raw = value.trim();
+  if (raw.length === 0) return [];
+  const hosts: string[] = [];
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw)) {
+    try {
+      hosts.push(new URL(raw).hostname);
+    } catch {
+      // A URL the parser rejects (bad port, stray characters) still names a host.
+      const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#\s]+)/.exec(raw)?.[1] ?? "";
+      hosts.push(authority.replace(/^[^@]*@/, "").replace(/:\d+$/, ""));
+    }
+  } else {
+    hosts.push(raw.split(/[/?#]/)[0].replace(/:\d+$/, ""));
+  }
+  return hosts
+    .map(normalizeHost)
+    .filter(validHost)
+    .map((host) => ({ host, raw, from: "field" as const }));
 }
 
 /**

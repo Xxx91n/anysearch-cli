@@ -25,5 +25,7 @@ jobs:
         with:
           node-version: 24
 
+      # A red run here means the snapshot is stale: refresh it with the same
+      # script without `--check` (node packages/retriever/scripts/gen-tlds.mjs).
       - name: compare the committed snapshot with IANA
         run: node packages/retriever/scripts/gen-tlds.mjs --check

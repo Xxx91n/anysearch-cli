@@ -4,7 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { decideHost, hostMatchesEntry } from "./url-decision.js";
+import { decideHostName, hostMatchesEntry } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -215,10 +215,7 @@ export function shouldAllowUrl(
   } catch {
     return { allowed: false, requiresHitl: false };
   }
-  const decision = decideHost(
-    { host, raw: url, from: "scheme" },
-    { allow: allowlistedHosts, deny: denylistedHosts },
-  );
+  const decision = decideHostName(host, { allow: allowlistedHosts, deny: denylistedHosts });
   // deny is a first-class channel — it overrides any allow, including a
   // user-source label (Cedar forbid-overrides-permit).
   if (decision === "deny") return { allowed: false, requiresHitl: false };

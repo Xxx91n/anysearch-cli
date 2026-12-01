@@ -23,6 +23,11 @@ assert("unparseable URL denied without deny match", shouldAllowUrl("not-a-url", 
 { // An empty allow list is no domain cap (nobody declared one), not a question for every host.
   const open = shouldAllowUrl("https://x.com/", retrieved, []);
   assert("empty allow list allows without HITL", open.allowed === true && open.requiresHitl === false);
+  // #755 decided this for every gate, retrieved content included: with a deny list
+  // and no allow list, a host the deny list does not name is allowed, not asked.
+  const denyOnly = shouldAllowUrl("https://x.com/", retrieved, [], ["evil.com"]);
+  assert("empty allow + a deny list allows a host the deny list does not name",
+    denyOnly.allowed === true && denyOnly.requiresHitl === false);
 }
 
 console.log("content-trust deny tests: " + passed + " passed, " + failed + " failed");

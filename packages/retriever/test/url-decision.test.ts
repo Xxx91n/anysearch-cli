@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   decideHost,
   hostCandidates,
+  hostFieldCandidates,
   hostMatchesEntry,
   type HostCandidate,
 } from "../src/url-decision";
@@ -89,4 +90,32 @@ test("a bare scheme-less host in prose is judged like a URL", () => {
   assert.deepEqual(hostCandidates("site:bad.com 财报").map((c) => c.host), ["bad.com"]);
   // A real non-http scheme stays out of scope.
   assert.deepEqual(hostCandidates("ftp://bad.com/a"), []);
+});
+
+test("a file name, an address and a version stay out of the bare pass", () => {
+  // Each of these is a heuristic in `bareHost`; without a row here, deleting one
+  // brings back a wave of false asks and CI stays green.
+  assert.deepEqual(hostCandidates("user@example.com"), []);
+  assert.deepEqual(hostCandidates("main.py"), []);
+  assert.deepEqual(hostCandidates("main.py/a").map((c) => c.host), ["main.py"]);
+  assert.deepEqual(hostCandidates("example.com:8080").map((c) => c.host), ["example.com"]);
+  assert.deepEqual(hostCandidates("1.2.3.4"), []);
+});
+
+test("a scheme longer than any fixed window is still read", () => {
+  // The prefix scan follows the scheme's own characters, so length is not a limit.
+  const long = "x-" + "a".repeat(40);
+  assert.deepEqual(hostCandidates(long + "://bad.com/a").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("mailto:someone@bad.com"), []);
+});
+
+test("a site field is parsed as a host, not as prose", () => {
+  assert.deepEqual(hostFieldCandidates("https://bad.com/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostFieldCandidates("bad.com/path").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostFieldCandidates("example.com:8080").map((c) => c.host), ["example.com"]);
+  // A `.py` suffix is a file in prose; in a field that names a site it is a host.
+  assert.deepEqual(hostFieldCandidates("script.py").map((c) => c.host), ["script.py"]);
+  // A vertical id is a word, not a host.
+  assert.deepEqual(hostFieldCandidates("finance"), []);
+  assert.deepEqual(hostFieldCandidates(""), []);
 });
