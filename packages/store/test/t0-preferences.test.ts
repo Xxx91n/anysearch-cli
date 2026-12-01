@@ -147,6 +147,13 @@ async function main() {
   });
   assert(hyphenated.action === "promoted", "hyphenated word containing sk- still promotes");
 
+  // 11b. Key and value are probed separately: a prefix-like key plus an ordinary
+  // digit-bearing value must not fuse into a secret and get rejected.
+  const separated = await store.promotePreference({
+    key: "sk-deploy-notes", value: "rotation-schedule-2024", scope: "global", source: "explicit",
+  });
+  assert(separated.action === "promoted", "a prefix-like key does not fuse with the value");
+
   // 12. The correction channel writes a key-only placeholder, so a secret-shaped
   // key must not start one either.
   const secretCorrection = await store.recordCorrectionOnPreference("sk-abcdefghijklmnop", "global");

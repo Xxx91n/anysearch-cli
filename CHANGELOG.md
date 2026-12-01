@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **`promotePreference` 补密钥闸**（`packages/store/src/session-store.ts`）：现有来源闸（`retrieved` / `memory`）之后、写库之前检查 `containsSecret(key + " " + value)`，返回 `{ action: "rejected", reason: "secret" }`。复用 `packages/store/src/secret.ts`，不新写规则也不引 gitleaks；CLI 原样把原因写到 stderr、退出码 1。历史库不回扫，已知盲区（截断密钥、罕见编码）照旧。
+- **`promotePreference` 补密钥闸**（`packages/store/src/session-store.ts`）：现有来源闸（`retrieved` / `memory`）之后、写库之前分别检查 `containsSecret(key)` 和 `containsSecret(value)`，任一命中就返回 `{ action: "rejected", reason: "secret" }`。key 和 value 不拼成一条串，避免「`sk-deploy-notes` + 普通带数字的 value」被拼成假密钥。复用 `packages/store/src/secret.ts`，不新写规则也不引 gitleaks；CLI 原样把原因写到 stderr、退出码 1。历史库不回扫，已知盲区（截断密钥、罕见编码、跨字段拆开的密钥）照旧。
 - **`pref review --promote` 先 promote 再解隔离**（`apps/cli/src/commands/memory-preference.ts`）：被拒时隔离行保持原样，还能继续 `--drop`；成功才清隔离标记、盖掉 counterpart、再重写投影。投影失败会打一行 stderr，不静默；竞态下 resolve 失败时提示偏好已写入，并给出收尾命令。
 - **`recordCorrectionOnPreference` 也认密钥形状的 key**（`packages/store/src/session-store.ts`）：修正计数通道第一次修正会插一行 key-only 占位，密钥形状的 key 现在返回 `{ rejected: "secret" }`，不落 live 行；评测运行器也处理这条拒绝分支。
 - **`containsSecret` 的 `sk-` 加左边界**（`packages/store/src/secret.ts`）：`task-runner-…`、`disk-cache-…` 这类普通词不再被误判成密钥；空白/换行拆开的密钥仍用带边界的拼接候选抓回。会话写入和偏好写入共用同一条规则。

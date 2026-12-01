@@ -16,11 +16,10 @@ import { Buffer } from "node:buffer";
 //   (`sk-test\nDEADBEEF…`, `AKIA\nIOSF…`) is not rejoined
 // - a joined split shorter than sk- + 20 characters (or 20 characters for AKIA)
 //   is not rejoined, even though a shorter raw key would still match
+// - a secret split across a preference key and value is not rejoined; each is
+//   probed on its own so a prefix-like key cannot fuse with a plain value
 // - novel encodings (rot13, chunked base64 across rows, unicode-private use) not covered
 // This is a heuristic, not a rule pack; importing gitleaks/trufflehog is the upgrade path.
-// The left boundary is what keeps the case-insensitive `sk-` arm out of ordinary
-// words like `task-runner-…` or `disk-cache-…`; a key fused to a preceding
-// alphanumeric or hyphen is missed on purpose.
 const SECRET_RE = /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![A-Za-z0-9-])(?:sk-[A-Za-z0-9][A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}))/i;
 
 const BASE64_CANDIDATE_RE = /[A-Za-z0-9+/]{24,}={0,2}/g;

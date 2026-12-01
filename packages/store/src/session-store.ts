@@ -423,7 +423,7 @@ export interface SessionStore {
   // T0 durable preference layer.
   // promotePreference: deterministic write; the source gate runs only here,
   // the secret gate here and in the correction channel.
-  // demotePreference: reason is free text; current callers pass conflict(d-i)/user(d-iii)/eviction(d-ii); sets invalid_at only (never drop, recoverable).
+  // demotePreference: reason is free text; `ans pref forget` passes "user:/forget"; sets invalid_at only (never drop, recoverable).
   // touchPreference: updates last_accessed (eviction order base).
   // listPreferences: live entries for MEMORY.md projection (global+project scopes, project wins same-key).
   promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }>;
@@ -1126,9 +1126,10 @@ export class SqliteSessionStore implements SessionStore {
     if (sourceLabel === "retrieved" || sourceLabel === "memory") {
       return { action: "rejected", reason: "source-gate" };
     }
-    // Source first, then secret: the reasons stay distinct. One probe covers
-    // key and value; the space keeps the key tail from fusing with the value head.
-    if (containsSecret(input.key + " " + input.value)) {
+    // Source first, then secret: the reasons stay distinct. Key and value are
+    // probed separately: joining them would let a prefix-like key fuse with a
+    // digit-bearing value into a false key.
+    if (containsSecret(input.key) || containsSecret(input.value)) {
       return { action: "rejected", reason: "secret" };
     }
     const scope = input.scope ?? "global";
