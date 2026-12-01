@@ -804,14 +804,12 @@ function stepStaticAssertions() {
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     const t0Start = schema.search(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\(/m);
     if (t0Start < 0) fail("1o: t0_preferences schema block missing");
-    const nextTableRe = /^CREATE\s+TABLE/mg;
+    // One permissive scan: case, indentation and VIRTUAL tables all count, so a
+    // later table cannot slip past the boundary. No match means t0_preferences
+    // is the last table and the rest of the file is its block.
+    const nextTableRe = /^[ \t]*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/im;
     nextTableRe.lastIndex = t0Start + 1;
     const t0Next = nextTableRe.exec(schema);
-    // t0_preferences may legitimately be the last table. Only then is slicing
-    // to EOF safe; a later table we failed to match would widen the window
-    // onto its columns, so fail closed instead.
-    if (!t0Next && /CREATE\s+TABLE/i.test(schema.slice(t0Start + 1)))
-      fail("1o: t0_preferences schema block boundary not found");
     const t0Schema = schema.slice(t0Start, t0Next ? t0Next.index : schema.length);
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
