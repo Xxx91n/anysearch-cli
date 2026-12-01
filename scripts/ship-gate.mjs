@@ -795,14 +795,14 @@ function stepStaticAssertions() {
     // New databases get the columns from schema.sql; old ones get them from the
     // t0_preferences column migrations.
     const schema = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
-    const store = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
+    const sessionStoreSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
     const t0Start = schema.indexOf("CREATE TABLE IF NOT EXISTS t0_preferences (");
-    const t0End = schema.indexOf("\n);", t0Start);
-    const t0Schema = t0Start >= 0 && t0End > t0Start ? schema.slice(t0Start, t0End) : "";
-    if (!t0Schema) fail("1o: t0_preferences schema block missing");
+    if (t0Start < 0) fail("1o: t0_preferences schema block missing");
+    const t0Next = schema.indexOf("CREATE TABLE ", t0Start + 1);
+    const t0Schema = schema.slice(t0Start, t0Next > t0Start ? t0Next : schema.length);
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
-      if (!store.includes("t0_preferences." + col)) fail("1o: t0_preferences migration missing " + col);
+      if (!sessionStoreSrc.includes("t0_preferences." + col)) fail("1o: t0_preferences migration missing " + col);
     }
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
