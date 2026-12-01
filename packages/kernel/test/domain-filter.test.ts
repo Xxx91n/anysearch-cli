@@ -172,6 +172,19 @@ async function main() {
   assert(r6f.results.length === 0, "both lists, all denied: every arrival dropped");
   assert(r6f.metadata.abstain?.reason === "domain_filter_denied", "both lists, all denied: reason names the denylist");
 
+  // 6g. An arrival whose URL cannot be parsed is neither an allowlist miss nor
+  // a deny match. The reason must stay neutral instead of blaming a whitelist
+  // that never saw a valid host.
+  const cap6g = mockProvider("cap", ["javascript:alert(1)"], true);
+  const eng6g = new RetroaererdEngine([cap6g], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: [], policyVersion: "invalid-url" }),
+    domainName: "docs",
+  });
+  const r6g = await eng6g.search({ query: "q", mode: "fast" });
+  assert(r6g.results.length === 0, "invalid url: dropped");
+  assert(r6g.metadata.abstain?.reason === "domain_filter_blocked", "invalid url: reason does not blame the allowlist");
+  assert(r6g.metadata.abstain?.gate === "post", "invalid url: gate=post");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();
