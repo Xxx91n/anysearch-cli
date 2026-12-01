@@ -1,13 +1,12 @@
 // One chat turn: a user message goes in, an answer and its accounting come out.
 //
-// #769 (C1, decisions in #752): `ans chat` and MCP `ans_chat` used to write the
-// same pipeline twice — engine, credentials, model, session registration, task
-// budget, runtime, run, settle. This module owns the pipeline; the hosts keep
-// what is really theirs: argument parsing, the engine they built, the model
-// client they cached, and rendering.
+// `ans chat` and MCP `ans_chat` used to write this pipeline twice — engine,
+// credentials, model, session registration, task budget, runtime, run, settle.
+// This module owns it; the hosts keep what is really theirs: argument parsing,
+// the engine they built, the model client they cached, and rendering.
 //
-// Design: the module writes nothing to the terminal and prints nothing. Every
-// sentence it produces is returned; the host decides where it goes.
+// Design: the module writes nothing to the terminal and prints nothing — every
+// sentence it produces is returned, and the host decides where it goes.
 import { randomUUID } from "node:crypto";
 import { domainTomlPath, type BudgetBalance, type BudgetConfig } from "@anysearch-cli/store";
 import type {
@@ -57,7 +56,7 @@ export interface ChatTurnSettlement {
 
 export interface SettleChatTurnCollected {
   /** The task this run bills (#302). Absent when no task budget was established. */
-  taskBudget?: { taskId: string; ledger: BudgetLedgerPort } | TaskBudgetScope;
+  taskBudget?: TaskBudgetScope;
   /** The conversation handle, for the session-row balance. */
   sessionId?: string;
   /** The engine's ledger (the one bound to the conversation row). */
@@ -74,6 +73,15 @@ export interface SettleChatTurnOptions {
    * real answer into a tool failure.
    */
   drainFailure?: "throw" | "ignore";
+}
+
+/**
+ * A budget row, read through the seam the concrete ledger has and the port does
+ * not: billing call sites never read a row, so the port declares no reader.
+ */
+function readBalance(ledger: BudgetLedgerPort, id: string): BudgetBalance | null {
+  const read = ledger as unknown as Partial<BudgetBalanceReader>;
+  return typeof read.getBalance === "function" ? read.getBalance(id) : null;
 }
 
 /**
@@ -110,16 +118,13 @@ export async function settleChatTurn(
   let taskBudget: ChatTurnSettlement["taskBudget"] = null;
   if (collected.taskBudget) {
     const { taskId, ledger } = collected.taskBudget;
-    const read = ledger as unknown as Partial<BudgetBalanceReader>;
-    const balance = typeof read.getBalance === "function" ? read.getBalance(taskId) : null;
+    const balance = readBalance(ledger, taskId);
     if (balance) taskBudget = { taskId, balance };
   }
 
-  let sessionBudget: BudgetBalance | null = null;
-  if (collected.sessionId && collected.sessionLedger) {
-    const read = collected.sessionLedger as unknown as Partial<BudgetBalanceReader>;
-    sessionBudget = typeof read.getBalance === "function" ? read.getBalance(collected.sessionId) : null;
-  }
+  const sessionBudget = collected.sessionId && collected.sessionLedger
+    ? readBalance(collected.sessionLedger, collected.sessionId)
+    : null;
 
   return { memoryUsage, summaryRebuilds, taskBudget, sessionBudget };
 }
@@ -151,7 +156,6 @@ export function isValidSessionHandle(value: unknown): value is string {
 
 export type ChatSessionFaultKind =
   | "no-seams"
-  | "invalid-handle"
   | "mint-invalid"
   | "mint-failed"
   | "register-failed";
@@ -189,8 +193,6 @@ export interface RegisterChatSessionOptions {
   syncBudget?: boolean;
   budget?: BudgetConfig;
   ledger?: BudgetLedgerPort;
-  /** Validate a caller-supplied handle before use (the MCP rule). */
-  validateRequested?: boolean;
   /** Check the store's seams before use (the MCP rule). */
   checkSeams?: boolean;
 }
@@ -210,14 +212,17 @@ function errText(e: unknown): string {
  * Register the conversation row and apply its [budget] — the decision tree the
  * CLI and MCP hosts used to write twice.
  *
- * Design: the five differences between those two copies are inputs, not forks:
+ * Design: the differences between those two copies are inputs, not forks:
  * who mints a new handle (`mint`), what domain the row records (`domain`),
- * whether a supplied handle is validated (`validateRequested`), whether the
- * [budget] row is touched at all (`syncBudget`), and whether the store's seams
- * are checked first (`checkSeams`). Everything else — ensure before reuse, the
- * ledger rides only a successful budget setup, fail-open on any fault — is one
- * copy. The words for a fault are the caller's: the CLI writes one stderr line,
- * a resident MCP server dedupes by corner.
+ * whether the [budget] row is touched at all (`syncBudget`), and whether the
+ * store's seams are checked first (`checkSeams`). Everything else — ensure
+ * before reuse, the ledger rides only a successful budget setup, fail-open on
+ * any fault — is one copy. The words for a fault are the caller's: the CLI
+ * writes one stderr line, a resident MCP server dedupes by corner.
+ *
+ * The handle rule itself stays at the boundary that owns it: the MCP tool
+ * validates before threading a handle, and the CLI's resume path goes through
+ * `selectChatSession`; neither asks registration to re-decide.
  */
 export async function registerChatSession(
   store: SessionStorePort | undefined,
@@ -247,15 +252,6 @@ export async function registerChatSession(
   };
 
   if (opts.requested !== undefined) {
-    if (opts.validateRequested === true && !isValidSessionHandle(opts.requested)) {
-      return {
-        fault: {
-          kind: "invalid-handle",
-          message: "sessionId must be 1..128 visible ASCII characters",
-          sessionId: opts.requested,
-        },
-      };
-    }
     try {
       // FK safety: resume_anchors.session_id and messages.session_id reference
       // sessions(id) under foreign_keys = ON. A handle minted by a previous
@@ -315,8 +311,27 @@ export type ChatTurnOutcome =
   | "domain-stopped"
   | "session-unavailable";
 
+/** Which error class a runtime stop belongs to. */
+function failureKindOf(reason: RuntimeErrorReason | undefined): ChatTurnError["kind"] {
+  if (isBudgetStopReason(reason)) return "budget";
+  if (reason === "domain-not-established") return "domain";
+  return "run";
+}
+
+const FAILURE_OUTCOME: Record<ChatTurnError["kind"], ChatTurnOutcome> = {
+  busy: "session-busy",
+  run: "failed",
+  budget: "budget-stopped",
+  domain: "domain-stopped",
+};
+
 export interface ChatTurnRequest {
-  query: string;
+  /**
+   * The question. Absent means "re-ask the one the interrupted turn stored":
+   * `ans chat -c` resumes a run whose prompt never reached the provider, and the
+   * runtime reads that question back from the record itself.
+   */
+  query?: string;
   /** The handle to resume. Absent means a new conversation. */
   sessionId?: string;
   /** Refuse to answer when a known conversation cannot be wired (the MCP rule). */
@@ -372,18 +387,12 @@ export interface ChatTurnTask {
   prewired?: TaskBudgetWiring;
 }
 
-export interface ChatTurnSessionOptions {
-  /**
-   * Touch the session's [budget] row at registration. False when this call
-   * already bills its own task: the handle then only restores context.
-   */
-  syncBudget: boolean;
-  /** Refuse a malformed handle instead of using it (the MCP rule). */
-  validateRequested?: boolean;
-  /** How a brand-new handle is minted: a UUID here, or the store's own. */
-  mint?: "uuid" | "store";
-  /** Check the store's session seams before use (the MCP rule). */
-  checkSeams?: boolean;
+/**
+ * The host's registration switches are the kernel's own fields: one set of
+ * names, so a new switch cannot be added here and silently ignored there.
+ */
+export interface ChatTurnSessionOptions
+  extends Pick<RegisterChatSessionOptions, "syncBudget" | "mint" | "checkSeams"> {
   /** A registration fault, worded by the host (the CLI prints once; MCP dedupes). */
   onFault?: (fault: ChatSessionFault) => void;
   /** A [budget] fault at registration, worded by the host. */
@@ -449,25 +458,20 @@ export interface ChatTurnResult {
   /** True when the caller's signal was aborted by the time the turn ended. */
   aborted: boolean;
   sessionId?: string;
-  /** The answer as the model produced it, with no host framing. */
-  text: string;
   /**
-   * The answer to show. Always filled: the provider's final answer when the run
-   * asked for one (scripted mode), the streamed text otherwise. Hosts print
-   * this; the module does not frame it.
+   * The answer to show. Scripted mode takes only the provider's final answer:
+   * a run whose last message was a tool call returns "" there, so the host can
+   * say nothing was answered instead of passing narration off as the answer.
+   * Every other mode streams text, which is what that host shows.
    */
   answer: string;
   sources?: string[];
   summary?: string;
   recovery?: string;
-  /** Notices the caller should surface, in order (recovery digests). */
-  notices: string[];
   usage: { run: RunUsage | null; memorySummary: SummaryUsage | null };
   context: RunContextUsage | null;
   toolCalls: Record<string, number>;
   summaryRebuilds: SummaryRebuildReport[];
-  /** Whether the provider was ever reached — decides the attempt row. */
-  started: boolean;
   /** Set with `session-unavailable`: could not resume, or could not save. */
   sessionUnavailable?: "resume" | "save";
   error?: ChatTurnError;
@@ -477,8 +481,6 @@ export interface ChatTurnResult {
   taskBudget: { taskId: string; balance: BudgetBalance } | null;
   /** The conversation's own row, read after the drain. */
   sessionBudget: BudgetBalance | null;
-  /** A declared budget that could not be established. */
-  taskBudgetFault?: string;
 }
 
 /**
@@ -522,14 +524,11 @@ export async function runChatTurn(
   const empty: ChatTurnResult = {
     outcome: "answered",
     aborted: signal?.aborted === true,
-    notices: [],
-    text: "",
     answer: "",
     usage: { run: null, memorySummary: null },
     context: null,
     toolCalls: {},
     summaryRebuilds: [],
-    started: false,
     taskBudget: null,
     sessionBudget: null,
   };
@@ -560,7 +559,6 @@ export async function runChatTurn(
     domain: input.engine.sessionDomain,
     syncBudget: input.session.syncBudget,
     ...(input.session.mint ? { mint: input.session.mint } : {}),
-    ...(input.session.validateRequested ? { validateRequested: true } : {}),
     ...(input.session.checkSeams ? { checkSeams: true } : {}),
     ...(input.engine.domain.budget ? { budget: input.engine.domain.budget } : {}),
     ...(engine.ledger ? { ledger: engine.ledger } : {}),
@@ -602,12 +600,10 @@ export async function runChatTurn(
   let sources: string[] | undefined;
   let summary: string | undefined;
   let recovery: string | undefined;
-  const notices: string[] = [];
   let runUsage: RunUsage | null = null;
   let context: RunContextUsage | null = null;
   let doneSeen = false;
   let runtimeError: { message: string; reason?: RuntimeErrorReason } | undefined;
-  let started = false;
   let runtime: PiAgentRuntime | undefined;
   let settlement: ChatTurnSettlement | undefined;
 
@@ -637,6 +633,8 @@ export async function runChatTurn(
           ...registerOptions,
           requested: attempt.sessionId,
         });
+        if (fork.fault) input.session.onFault?.(fork.fault);
+        if (fork.budgetFault) input.session.onBudgetFault?.(fork.budgetFault);
         if (fork.sessionId !== attempt.sessionId) {
           throw new ChatTurnForkError("session row registration failed for the forked handle");
         }
@@ -682,7 +680,7 @@ export async function runChatTurn(
         ...(input.request.scripted ? { sessionLock: { ...sessionWiring.sessionLock, waitMs: 0 } } : {}),
         requirePiSessionRecord: input.request.mustResume === true,
         // #299: the attempt is recorded from the moment the provider is reached.
-        onRunStart: () => { started = true; attempt.markStarted(); },
+        onRunStart: () => { attempt.markStarted(); },
         ...(taskBudgetScope ? { taskBudget: taskBudgetScope } : {}),
         ...(taskBudgetFault ? { taskBudgetFault } : {}),
         enforceTaskBudgetPerCall: input.request.scripted === true,
@@ -696,7 +694,6 @@ export async function runChatTurn(
         for await (const event of activeRuntime.run(input.request.query, attempt)) {
           switch (event.type) {
             case "session_recovery":
-              notices.push(event.notice);
               await emit({ kind: "recovery", notice: event.notice });
               break;
             case "text":
@@ -780,22 +777,10 @@ export async function runChatTurn(
   }
 
   // One classification, read by both the outcome and the error it carries.
-  const failureKind: ChatTurnError["kind"] | undefined = runtimeError
-    ? isBudgetStopReason(runtimeError.reason)
-      ? "budget"
-      : runtimeError.reason === "domain-not-established"
-        ? "domain"
-        : "run"
-    : undefined;
+  const failureKind = runtimeError ? failureKindOf(runtimeError.reason) : undefined;
   const outcome: ChatTurnOutcome = failureKind
-    ? failureKind === "budget"
-      ? "budget-stopped"
-      : failureKind === "domain"
-        ? "domain-stopped"
-        : "failed"
-    : doneSeen
-      ? "answered"
-      : "interrupted";
+    ? FAILURE_OUTCOME[failureKind]
+    : doneSeen ? "answered" : "interrupted";
 
   // A stop or a cut-off run can still have a late settlement in flight; the MCP
   // host must not close its task row before that lands (#303).
@@ -809,21 +794,17 @@ export async function runChatTurn(
     outcome,
     aborted: signal?.aborted === true,
     ...(sessionId ? { sessionId } : {}),
-    text,
-    answer: answer ?? text,
+    answer: answer ?? (input.request.scripted ? "" : text),
     ...(sources !== undefined ? { sources } : {}),
     ...(summary !== undefined ? { summary } : {}),
     ...(recovery !== undefined ? { recovery } : {}),
-    notices,
     usage: { run: runUsage, memorySummary: settlement?.memoryUsage ?? null },
     context,
     toolCalls,
     summaryRebuilds: settlement?.summaryRebuilds ?? [],
     taskBudget: settlement?.taskBudget ?? null,
     sessionBudget: settlement?.sessionBudget ?? null,
-    started,
     ...(lateSettlement !== undefined ? { lateSettlement } : {}),
-    ...(taskBudgetFault !== undefined ? { taskBudgetFault } : {}),
     ...(runtimeError && failureKind
       ? {
           error: {

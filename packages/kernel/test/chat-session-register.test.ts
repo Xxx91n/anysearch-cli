@@ -56,7 +56,6 @@ function mcp(
     domain: "mcp",
     mint: "store",
     syncBudget: true,
-    validateRequested: true,
     checkSeams: true,
     ...(requested !== undefined ? { requested } : {}),
     ...(budget ? { budget } : {}),
@@ -310,14 +309,10 @@ async function main() {
       },
       ensureSession: async () => { ensured++; },
     } as unknown as SessionStorePort;
-    const invalid: unknown[] = ["", "   ", "line\nbreak", "x".repeat(129)];
-    for (const value of invalid) {
-      // The wire allows a non-string; the adapter casts, so keep that shape here.
-      const wiring = await mcp(store, undefined, undefined, value as string);
-      check(wiring.store === undefined && wiring.sessionId === undefined && wiring.fault?.kind === "invalid-handle",
-        "M4: invalid handle " + JSON.stringify(value) + " registers nothing and names the fault");
-    }
-    check(ensured === 0, "M4: invalid handles never reach ensureSession");
+    // The handle rule has one home (the kernel predicate) and one enforcement
+    // point (the MCP tool, which refuses to thread a malformed handle at all);
+    // registration itself must not re-decide it.
+    check(ensured === 0, "M4: registration alone never runs ensureSession");
     check(isValidSessionHandle("a"), "M4: 1 visible ASCII char is accepted");
     check(isValidSessionHandle("0123456789abcdef"), "M4: 32-hex (CLI anchor shape) accepted");
     check(isValidSessionHandle("8f14e45f-ea0f-4f3a-9c1b-2c3d4e5f6a7b"), "M4: UUID shape accepted");

@@ -34,11 +34,10 @@ import {
   formatSummaryRebuildLine,
   wireTaskBudget,
   runChatTurn,
+  isValidSessionHandle,
   type BudgetStopReason,
   type ConsolidationMetering,
   type LlmSession,
-  type RuntimeErrorReason,
-  type SummaryRebuildReport,
 } from "@anysearch-cli/kernel";
 import {
   formatLlmConfigGap,
@@ -57,7 +56,6 @@ import {
   buildAnsChatErrorResult,
   buildAnsChatResult,
   withCredentialFileFault,
-  isValidSessionHandle,
   classifyContinuation,
   warnSessionRegistrationFault,
   warnSessionBudgetFault,
@@ -623,13 +621,9 @@ export function registerAnsChat(
             engine: { engine: eng, domain, sessionDomain: "mcp", durableStore: true },
             llm: session,
             task: {
-              ...(task ? { taskId: task.taskId } : {}),
+              // The wiring is already decided above; the kernel must not decide
+              // again (its own warning path is the CLI's, not this server's).
               prewired: chatBudget,
-              // A degraded corner (no ledger to bill) must not look like a
-              // healthy unmetered run; the wiring warns here and the run keeps
-              // the session form. Deduped: this process is long-lived.
-              warn: (warning, key) => warnOnce(key, warning),
-              fallbackText: "this run falls back to the session account",
               // Best-effort context link: which conversation this task ran under.
               // The task bills on its own, but diagnostics and upgrade admission
               // (#309) read this off the task record.
@@ -639,7 +633,6 @@ export function registerAnsChat(
               // A task-backed run bills its own row; the handle restores context
               // only (S5). A degraded call keeps the session form, unchanged.
               syncBudget: !chatBudget.taskBudget,
-              validateRequested: true,
               mint: "store",
               checkSeams: true,
               // A resident MCP server would print the wiring's degradation line

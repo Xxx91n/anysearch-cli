@@ -19,28 +19,29 @@ import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } fr
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
 
+/** One guarded stderr write: a dead stderr must not break the command. */
+function writeStderr(line: string): void {
+  try { process.stderr.write(line); } catch { /* stderr unavailable */ }
+}
+
 /**
  * Design: the two sentences a session fault produces live here, beside their
- * only writer — `chat.ts` is where a CLI user reads them (#769).
+ * only writer — `chat.ts` is where a CLI user reads them.
  */
 function warnCliSessionFault(fault: ChatSessionFault): void {
-  try {
-    process.stderr.write(
-      "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
-      fault.message + " — continuing without memory anchors\n",
-    );
-  } catch { /* stderr unavailable */ }
+  writeStderr(
+    "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
+    fault.message + " — continuing without memory anchors\n",
+  );
 }
 
 function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): void {
-  try {
-    process.stderr.write(
-      fault.kind === "init-missing"
-        ? "[warn] session store lacks initBudget — continuing unmetered\n"
-        : "[warn] budget sync failed for " + fault.sessionId + ": " +
-          fault.message + " — continuing unmetered\n"
-    );
-  } catch { /* stderr unavailable */ }
+  writeStderr(
+    fault.kind === "init-missing"
+      ? "[warn] session store lacks initBudget — continuing unmetered\n"
+      : "[warn] budget sync failed for " + fault.sessionId + ": " +
+        fault.message + " — continuing unmetered\n"
+  );
 }
 
 /** One terminal-interactivity rule for collision prompts and the agent run. */
@@ -48,11 +49,24 @@ function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
   return Boolean(process.stdin.isTTY) && !env.ANS_NO_INTERACTIVE;
 }
 
-/** Scripted mode's printable answer: the text, then its sources. */
-function composePrintAnswer(answer: string | undefined, sources: string[] | undefined): string {
-  if (!answer?.trim()) return "";
-  const tail = sources?.length ? "\n\n来源\n- " + sources.join("\n- ") : "";
-  return answer.trimEnd() + tail + "\n";
+/**
+ * What `-p` prints for a finished turn, and whether anything came back at all.
+ * An empty or whitespace-only answer counts as nothing: the caller asked for an
+ * answer, so printing nothing would read as a silent success.
+ */
+export function scriptedPrintAnswer(
+  result: Pick<ChatTurnResult, "answer" | "sources">,
+): { text: string; missing: boolean } {
+  if (!result.answer?.trim()) return { text: "", missing: true };
+  const tail = result.sources?.length ? "\n\n来源\n- " + result.sources.join("\n- ") : "";
+  return { text: result.answer.trimEnd() + tail + "\n", missing: false };
+}
+
+/** Why a wired turn could not be sent: resume refused, or the record unsavable. */
+export function sessionUnavailableSentence(reason: ChatTurnResult["sessionUnavailable"]): string {
+  return reason === "resume"
+    ? "会话恢复失败，本次没有发送问题。\n"
+    : "无法保存这段会话，本次没有发送问题。\n";
 }
 
 /**
@@ -180,7 +194,7 @@ export async function runChat(argv: string[]): Promise<number> {
     sessionDomain = "default";
     domain = fallbackAgentDomain();
   }
-  const { retriever, store } = engine;
+  const { store } = engine;
 
   let requestedSessionId: string | undefined;
   try {
@@ -268,7 +282,7 @@ export async function runChat(argv: string[]): Promise<number> {
     result = await runChatTurn({
       host,
       request: {
-        query: query as string,
+        query,
         ...(requestedSessionId !== undefined ? { sessionId: requestedSessionId } : {}),
         mustResume: !!requestedSessionId,
         scripted: printOnly,
@@ -285,7 +299,7 @@ export async function runChat(argv: string[]): Promise<number> {
         // prefix matches the CLI's other warnings; a dead stderr must not abort
         // the command, which is why the write is guarded.
         warn: (m) => {
-          try { process.stderr.write("[warn] " + m + "\n"); } catch { /* a dead stderr must not break the run */ }
+          writeStderr("[warn] " + m + "\n");
         },
         fallbackText: "this run falls back to the session account",
         // Best-effort context link: which conversation this task ran under. The
@@ -298,7 +312,6 @@ export async function runChat(argv: string[]): Promise<number> {
       session: {
         syncBudget: true,
         mint: "uuid",
-        // One wording with the standalone memory wiring: same sentences, one copy.
         onFault: warnCliSessionFault,
         onBudgetFault: warnCliBudgetFault,
       },
@@ -395,9 +408,7 @@ export async function runChat(argv: string[]): Promise<number> {
     return 1;
   }
   if (result.outcome === "session-unavailable") {
-    process.stderr.write(result.sessionUnavailable === "resume"
-      ? "会话恢复失败，本次没有发送问题。\n"
-      : "无法保存这段会话，本次没有发送问题。\n");
+    writeStderr(sessionUnavailableSentence(result.sessionUnavailable));
     return 1;
   }
 
@@ -457,17 +468,18 @@ export async function runChat(argv: string[]): Promise<number> {
     );
   }
 
+  const printed = printOnly ? scriptedPrintAnswer(result) : { text: "", missing: false };
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
   if (result.aborted) {
-    if (result.answer) process.stderr.write("模型已答完，但收尾时被中断，本次没有输出答案。\n");
+    if (!printed.missing) writeStderr("模型已答完，但收尾时被中断，本次没有输出答案。\n");
     return 130;
   }
   if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") return 1;
-  if (printOnly && !result.answer) {
-    process.stderr.write("模型没有返回答案。\n");
+  if (printOnly && printed.missing) {
+    writeStderr("模型没有返回答案。\n");
     return 1;
   }
-  if (printOnly && result.answer) process.stdout.write(composePrintAnswer(result.answer, result.sources));
+  if (printed.text) process.stdout.write(printed.text);
   return 0;
 }

@@ -36,13 +36,6 @@ import {
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
 
-// The chat handle rule (#769) lives in the kernel beside the registration that
-// uses it: visible ASCII, 1..128 chars. It is enforced here, not on the wire
-// (tool-schemas.ts leaves sessionId unconstrained so a malformed handle fails
-// open). Consolidation is the exception — there the same field names a scope
-// and a bad value fails CLOSED (ConsolidateScopeError).
-export { isValidSessionHandle };
-
 // The answer's text half lists at most this many materials, attention-needing
 // ones first; anything past it is only in structuredContent — including
 // attention-needing materials when there are more than this many.
@@ -120,8 +113,6 @@ export function warnSessionBudgetFault(fault: SessionBudgetFault): void {
 export function warnSessionRegistrationFault(fault: ChatSessionFault): void {
   if (fault.kind === "no-seams") {
     warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");
-  } else if (fault.kind === "invalid-handle") {
-    warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
   } else if (fault.kind === "mint-invalid") {
     warnOnce("mint", "createSession returned an empty/malformed id — continuing without memory");
   } else if (fault.kind === "mint-failed") {

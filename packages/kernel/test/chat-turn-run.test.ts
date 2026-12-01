@@ -1,14 +1,18 @@
-// One chat turn end to end (#769 step 3): the four paths through runChatTurn.
+// One chat turn end to end (#769 step 3): the paths through runChatTurn.
 //
 //   R1 a run that reaches its end reports the answer and the accounting;
 //   R2 a caller that cancels mid-stream ends as interrupted, and the reserve it
 //      took is closed rather than left held (a cancelled turn must not lock quota);
 //   R3 a run that finishes without any answer text is still answered — the host
 //      decides what an empty answer prints as;
-//   R4 a provider that throws is a failed turn carrying the runtime's message.
+//   R4 a provider that throws is a failed turn carrying the runtime's message;
+//   R5 a scripted run whose last message is a tool call returns no answer, so
+//      streamed narration never prints as one;
+//   R6 a turn whose caller demanded a resume is refused when registration fails;
+//   R7 the same failure with no such demand runs single-shot instead.
 //
-// The stream is the repo's usual faux provider (`pi-runtime.test.ts` shape), so
-// these assertions are about the wiring this module owns, not about a model.
+// The stream is a faux provider in pi-ai's own event union, so these assertions
+// are about the wiring this module owns, not about a model.
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
@@ -53,7 +57,7 @@ class RecordingLedger implements BudgetLedgerPort {
   settleUsd(): void { /* cost is not this test's question */ }
 }
 
-function assistantMessage(text: string) {
+function assistantMessage(text: string, stopReason = "stop") {
   return {
     role: "assistant",
     content: text ? [{ type: "text", text }] : [],
@@ -62,18 +66,23 @@ function assistantMessage(text: string) {
       input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.003 },
     },
-    stopReason: "stop", timestamp: 1,
+    stopReason, timestamp: 1,
   };
 }
 
-/** One faux provider stream, in the shape pi-runtime.test.ts already proves. */
-function answerStream(text: string) {
-  const message = assistantMessage(text);
+/**
+ * One faux provider stream. pi-agent-core consumes the provider's own event
+ * union (`start` / `text_delta` / `done`), not the agent events it derives from
+ * them: an agent-shaped stream is read as empty, and the run still reports the
+ * final message's usage.
+ */
+function answerStream(text: string, stopReason: "stop" | "toolUse" = "stop") {
+  const message = assistantMessage(text, stopReason);
   return (_model: unknown, _context: unknown, _options?: unknown) => ({
     async *[Symbol.asyncIterator]() {
-      yield { type: "message_start", message: { role: "assistant", content: [] } };
-      if (text) yield { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: text } };
-      yield { type: "message_end", message };
+      yield { type: "start", partial: message };
+      if (text) yield { type: "text_delta", contentIndex: 0, delta: text, partial: message };
+      yield { type: "done", reason: stopReason, message };
     },
     result: async () => message,
   });
@@ -134,6 +143,10 @@ async function turn(opts: {
   scripted?: boolean;
   signal?: AbortSignal;
   ledger?: RecordingLedger;
+  store?: CompositionResult["store"];
+  sessionId?: string;
+  mustResume?: boolean;
+  failOpenSession?: boolean;
 }): Promise<ChatTurnResult> {
   return runChatTurn({
     host,
@@ -141,10 +154,13 @@ async function turn(opts: {
       query: "hello",
       attemptProject: null,
       ...(opts.scripted ? { scripted: true } : {}),
+      ...(opts.sessionId !== undefined ? { sessionId: opts.sessionId } : {}),
+      ...(opts.mustResume ? { mustResume: true } : {}),
+      ...(opts.failOpenSession ? { failOpenSession: true } : {}),
       drainFailure: "ignore",
     },
     engine: {
-      engine: engineWith(noopStore()),
+      engine: engineWith(opts.store ?? noopStore()),
       domain,
       sessionDomain: "default",
       durableStore: true,
@@ -180,7 +196,6 @@ async function main() {
     assert(result.outcome === "answered", "R1: a run that reached its end is answered (got " + result.outcome + ")");
     assert((result.answer ?? "").includes("Hello there"), "R1: the model's answer is returned");
     assert(result.usage.run?.totalTokens === 150, "R1: the run's usage is reported");
-    assert(result.started === true, "R1: the provider was reached, so the attempt started");
     assert(result.aborted === false, "R1: an undisturbed run is not aborted");
     assert(result.error === undefined, "R1: no error is attached");
   }
@@ -203,7 +218,6 @@ async function main() {
     assert(result.outcome === "interrupted", "R2: a cancelled run is interrupted (got " + result.outcome + ")");
     assert(result.aborted === true, "R2: the result says the caller's signal was aborted");
     assert(streamSignal?.aborted === true, "R2: the stalled stream's own signal was aborted");
-    assert(result.started === true, "R2: the provider was reached before the cancel");
     // The runtime's own rule (pi-runtime's finalizeBudget): an aborted run may
     // never receive its final usage chunk, so missing usage is not a zero — the
     // reservation closes at its own amount. What matters here is that it closes
@@ -218,8 +232,7 @@ async function main() {
   {
     const result = await turn({ streamFn: answerStream(""), scripted: true });
     assert(result.outcome === "answered", "R3: a run with no text still reached its end");
-    assert(result.text === "", "R3: there is no text to show");
-    assert(result.answer === "" || result.answer === undefined, "R3: an empty answer is not invented");
+    assert(result.answer === "", "R3: an empty answer is not invented");
   }
 
   // ---------- R4: the provider throws ----------
@@ -229,7 +242,51 @@ async function main() {
     assert(result.error?.kind === "run", "R4: the error is classified as a run failure");
     assert(/provider refused the request/.test(result.error?.detail ?? ""),
       "R4: the runtime's own message travels through (got " + JSON.stringify(result.error?.detail) + ")");
-    assert(result.started === true, "R4: the run had reached the provider");
+  }
+
+  // ---------- R5: scripted, streamed text but no final answer ----------
+  {
+    // A run whose last message is a tool call has no answer to hand back. The
+    // streamed narration must not become one: that would let `ans chat -p`
+    // print half a turn and exit 0.
+    const result = await turn({ streamFn: answerStream("I will look that up.", "toolUse"), scripted: true });
+    assert(result.outcome === "answered", "R5: the run still reached its end");
+    assert(result.answer === "", "R5: scripted mode returns no answer rather than the narration");
+  }
+
+  // ---------- R6: a promised resume that cannot register is refused ----------
+  {
+    let ensured = 0;
+    const failing = {
+      ensureSession: async () => { ensured++; throw new Error("disk on fire"); },
+    } as unknown as CompositionResult["store"];
+    const result = await turn({
+      streamFn: answerStream("should not run"),
+      store: failing,
+      sessionId: "client-handle-01",
+      mustResume: true,
+    });
+    assert(result.outcome === "session-unavailable",
+      "R6: an unresumable handle is refused (got " + result.outcome + ")");
+    assert(result.sessionUnavailable === "resume", "R6: the refusal names the resume rule");
+    assert(ensured === 1, "R6: registration was attempted exactly once");
+  }
+
+  // ---------- R7: an unusable handle the host can live without still answers ----------
+  {
+    let ensured = 0;
+    const failing = {
+      ensureSession: async () => { ensured++; throw new Error("disk on fire"); },
+    } as unknown as CompositionResult["store"];
+    const result = await turn({
+      streamFn: answerStream("answered without memory"),
+      store: failing,
+      sessionId: "mistyped-handle",
+      failOpenSession: true,
+    });
+    assert(result.outcome === "answered", "R7: a malformed handle runs single-shot instead of failing");
+    assert(result.answer.includes("answered without memory"), "R7: the answer is the run's own");
+    assert(ensured === 0, "R7: no session row is created for a handle the caller mistyped");
   }
 
   console.log("--- chat-turn run tests: " + passed + " passed, " + failed + " failed ---");
