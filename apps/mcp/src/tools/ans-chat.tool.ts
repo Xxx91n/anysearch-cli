@@ -63,7 +63,6 @@ import {
   buildAnsChatErrorResult,
   buildAnsChatResult,
   withCredentialFileFault,
-  resolveAnsChatSession,
   isValidSessionHandle,
   classifyContinuation,
   warnSessionRegistrationFault,
@@ -604,6 +603,9 @@ export function registerAnsChat(
           // #265's recovery path answers it — `summary-rebuild-mcp.test.ts`
           // seeds exactly that shape and requires it to work.
           const mustResume = continuation.mustResume;
+          if (requestedSessionId !== undefined && !isValidSessionHandle(requestedSessionId)) {
+            warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
+          }
 
           // #769: the turn itself — session registration, task budget, runtime,
           // event loop, settlement — lives in the kernel. This host keeps the
@@ -615,8 +617,10 @@ export function registerAnsChat(
             request: {
               query: chatMessage,
               // A malformed handle fails open (single-shot), never a rejected
-              // call and never a fake resume — the resolver's old rule.
+              // call and never a fake resume — and never a session row minted
+              // for a handle the caller mistyped.
               ...(isValidSessionHandle(requestedSessionId) ? { sessionId: requestedSessionId } : {}),
+              failOpenSession: requestedSessionId !== undefined && !isValidSessionHandle(requestedSessionId),
               mustResume,
               attemptProject: previousChat?.projectRoot ?? null,
               drainFailure: "ignore",
@@ -640,7 +644,7 @@ export function registerAnsChat(
               // A task-backed run bills its own row; the handle restores context
               // only (S5). A degraded call keeps the session form, unchanged.
               syncBudget: !chatBudget.taskBudget,
-              validateHandle: true,
+              validateRequested: true,
               mint: "store",
               checkSeams: true,
               // A resident MCP server would print the wiring's degradation line

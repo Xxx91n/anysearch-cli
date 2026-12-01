@@ -124,9 +124,6 @@ export async function settleChatTurn(
   return { memoryUsage, summaryRebuilds, taskBudget, sessionBudget };
 }
 
-/** Re-exported here so a host reporting the settlement never imports the store. */
-export type { BudgetBalance };
-
 // ---------------------------------------------------------------------------
 // Session registration
 // ---------------------------------------------------------------------------
@@ -326,6 +323,12 @@ export interface ChatTurnRequest {
   /** The project an attempt records when the conversation has none of its own. */
   attemptProject: string | null;
   /**
+   * The caller supplied a handle that cannot be used. The MCP rule is to run
+   * without memory instead of minting a fresh conversation for it — a typo in
+   * a handle must not create a row the caller never asked for.
+   */
+  failOpenSession?: boolean;
+  /**
    * Which rule decides the attempt row's "finished" flag. `done` is the MCP
    * rule (the loop reached its end). `strict` is the CLI's: also not failed and
    * not cancelled — a run that errored keeps the unfinished row.
@@ -352,12 +355,6 @@ export interface ChatTurnTask {
   warn?: (message: string, key: string) => void;
   /** The sentence after the dash when no task budget can be attached. */
   fallbackText?: string;
-  /**
-   * Stop before the session row when a declared budget cannot be established
-   * (the MCP rule). Off, the run starts and the runtime refuses at its own
-   * boundary, which is what the CLI has always printed.
-   */
-  haltOnFault?: boolean;
   /** Best-effort link from the task record to the conversation it ran under. */
   attachSession?: (sessionId: string) => void;
   /**
@@ -375,7 +372,7 @@ export interface ChatTurnSessionOptions {
    */
   syncBudget: boolean;
   /** Refuse a malformed handle instead of using it (the MCP rule). */
-  validateHandle?: boolean;
+  validateRequested?: boolean;
   /** How a brand-new handle is minted: a UUID here, or the store's own. */
   mint?: "uuid" | "store";
   /** Check the store's session seams before use (the MCP rule). */
@@ -447,7 +444,10 @@ export interface ChatTurnResult {
   sessionId?: string;
   /** The answer as the model produced it, with no host framing. */
   text: string;
-  /** Scripted mode's printable answer, or undefined when there is nothing to print. */
+  /**
+   * The model's final answer (scripted mode only: that is the mode whose run
+   * asks the provider for it). Hosts print it; this module does not frame it.
+   */
   answer?: string;
   sources?: string[];
   summary?: string;
@@ -481,19 +481,16 @@ export interface ChatTurnResult {
  * printed and retracted. The MCP host never sees this (its rule is `ignore`).
  */
 export class ChatTurnDrainError extends Error {
-  constructor(readonly drainCause: unknown, readonly answer: string | undefined) {
+  constructor(
+    readonly drainCause: unknown,
+    /** The run's answer, so the host can judge what its own sentence costs. */
+    readonly answer: string | undefined,
+    readonly sources: string[] | undefined,
+  ) {
     super(drainCause instanceof Error ? drainCause.message : String(drainCause));
     this.name = "ChatTurnDrainError";
   }
 }
-
-/** Scripted mode's printable answer: the text, then its sources. */
-function composeScriptedAnswer(answer: string | undefined, sources: string[] | undefined): string {
-  if (!answer?.trim()) return "";
-  const tail = sources?.length ? "\n\n来源\n- " + sources.join("\n- ") : "";
-  return answer.trimEnd() + tail + "\n";
-}
-
 
 /**
  * Run one chat turn: register the conversation, wire the budget, build the
@@ -550,33 +547,17 @@ export async function runChatTurn(
     }
   };
 
-  // Design: the MCP host resolves the budget BEFORE registering a session, so a
-  // declared cap that cannot be established leaves no row behind. The CLI wires
-  // it after registration and lets the runtime refuse, which is the same stop
-  // reported from a different place.
-  if (task?.haltOnFault) {
-    wireBudget();
-    if (taskBudgetFault) {
-      return {
-        ...empty,
-        outcome: "budget-stopped",
-        error: { kind: "budget", reason: "budget-not-established", detail: taskBudgetFault },
-        taskBudgetFault,
-      };
-    }
-  }
-
   const registerOptions: RegisterChatSessionOptions = {
     domain: input.engine.sessionDomain,
     syncBudget: input.session.syncBudget,
     ...(input.session.mint ? { mint: input.session.mint } : {}),
-    ...(input.session.validateHandle ? { validateRequested: true } : {}),
+    ...(input.session.validateRequested ? { validateRequested: true } : {}),
     ...(input.session.checkSeams ? { checkSeams: true } : {}),
     ...(input.engine.domain.budget ? { budget: input.engine.domain.budget } : {}),
     ...(engine.ledger ? { ledger: engine.ledger } : {}),
   };
 
-  const registration = input.engine.durableStore
+  const registration = input.engine.durableStore && input.request.failOpenSession !== true
     ? await registerChatSession(store, {
         ...registerOptions,
         ...(input.request.sessionId !== undefined ? { requested: input.request.sessionId } : {}),
@@ -604,7 +585,7 @@ export async function runChatTurn(
   }
   if (sessionId) await emit({ kind: "session", sessionId });
 
-  if (!task?.haltOnFault) wireBudget();
+  wireBudget();
 
   const toolCalls: Record<string, number> = {};
   let text = "";
@@ -734,7 +715,7 @@ export async function runChatTurn(
               context = event.context ?? null;
               if (input.request.scripted) {
                 sources = event.sources;
-                answer = composeScriptedAnswer(event.answer, event.sources);
+                answer = event.answer;
               }
               await emit({ kind: "done", summary: event.summary, recovery: event.recovery, usage: runUsage, context });
               break;
@@ -764,7 +745,8 @@ export async function runChatTurn(
         } catch (drainError) {
           throw new ChatTurnDrainError(
             drainError,
-            input.request.scripted ? composeScriptedAnswer(answer, sources) : undefined,
+            input.request.scripted ? answer : undefined,
+            input.request.scripted ? sources : undefined,
           );
         }
       }

@@ -17,11 +17,19 @@ import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath
 import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
+import { warnCliSessionFault, warnCliBudgetFault } from "./chat-memory";
 import { chooseChatCollision } from "./chat-collision";
 
 /** One terminal-interactivity rule for collision prompts and the agent run. */
 function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
   return Boolean(process.stdin.isTTY) && !env.ANS_NO_INTERACTIVE;
+}
+
+/** Scripted mode's printable answer: the text, then its sources. */
+function composePrintAnswer(answer: string | undefined, sources: string[] | undefined): string {
+  if (!answer?.trim()) return "";
+  const tail = sources?.length ? "\n\n来源\n- " + sources.join("\n- ") : "";
+  return answer.trimEnd() + tail + "\n";
 }
 
 /**
@@ -267,24 +275,9 @@ export async function runChat(argv: string[]): Promise<number> {
       session: {
         syncBudget: true,
         mint: "uuid",
-        onFault: (fault) => {
-          try {
-            process.stderr.write(
-              "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
-              fault.message + " — continuing without memory anchors\n",
-            );
-          } catch { /* stderr unavailable */ }
-        },
-        onBudgetFault: (fault) => {
-          try {
-            process.stderr.write(
-              fault.kind === "init-missing"
-                ? "[warn] session store lacks initBudget — continuing unmetered\n"
-                : "[warn] budget sync failed for " + fault.sessionId + ": " +
-                  fault.message + " — continuing unmetered\n",
-            );
-          } catch { /* stderr unavailable */ }
-        },
+        // One wording with the standalone memory wiring: same sentences, one copy.
+        onFault: warnCliSessionFault,
+        onBudgetFault: warnCliBudgetFault,
       },
       runtime: {
         // CLI is the place that decides TTY; kernel decides isInteractive itself.

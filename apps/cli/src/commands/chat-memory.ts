@@ -1,10 +1,39 @@
 // #129 — the memory-wiring decision behind `ans chat`.
 //
-// Lives in its own module so the wiring can be tested without loading `chat.ts`,
-// which pulls the kernel, the engine and process-level I/O this helper does not
-// need.
-import { registerChatSession, type BudgetLedgerPort, type SessionStorePort } from "@anysearch-cli/kernel";
+// Lives in its own module for two reasons that still hold: the wiring can be
+// tested without loading `chat.ts` (which pulls the engine and process-level
+// I/O), and the two stderr sentences below are shared with `chat.ts` so a fault
+// is worded once (#769).
+import {
+  registerChatSession,
+  type BudgetLedgerPort,
+  type ChatSessionFault,
+  type SessionBudgetFault,
+  type SessionStorePort,
+} from "@anysearch-cli/kernel";
 import type { BudgetConfig } from "@anysearch-cli/store";
+
+/** What this host says when a session row could not be registered. */
+export function warnCliSessionFault(fault: ChatSessionFault): void {
+  try {
+    process.stderr.write(
+      "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
+      fault.message + " — continuing without memory anchors\n",
+    );
+  } catch { /* stderr unavailable */ }
+}
+
+/** What this host says when the [budget] row could not be applied. */
+export function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): void {
+  try {
+    process.stderr.write(
+      fault.kind === "init-missing"
+        ? "[warn] session store lacks initBudget — continuing unmetered\n"
+        : "[warn] budget sync failed for " + fault.sessionId + ": " +
+          fault.message + " — continuing unmetered\n"
+    );
+  } catch { /* stderr unavailable */ }
+}
 
 export interface ChatMemoryWiring {
   store?: SessionStorePort;
@@ -50,28 +79,11 @@ export async function wireChatMemory(
     ...(ledger ? { ledger } : {}),
   });
 
-  if (registration.fault) {
-    // stderr is guarded: a closed pipe must not reject the wiring.
-    try {
-      process.stderr.write(
-        "[warn] session row registration failed for " + (registration.fault.sessionId ?? "") + ": " +
-        registration.fault.message + " — continuing without memory anchors\n",
-      );
-    } catch { /* stderr unavailable */ }
-  }
-  if (registration.budgetFault) {
-    // Budget setup is fail-open: a broken ledger must not disable memory either.
-    // No row (or unlimited caps) is the safe unmetered default rather than an
-    // accidental rejection.
-    try {
-      process.stderr.write(
-        registration.budgetFault.kind === "init-missing"
-          ? "[warn] session store lacks initBudget — continuing unmetered\n"
-          : "[warn] budget sync failed for " + registration.budgetFault.sessionId + ": " +
-            registration.budgetFault.message + " — continuing unmetered\n",
-      );
-    } catch { /* stderr unavailable */ }
-  }
+  // Budget setup is fail-open: a broken ledger must not disable memory either.
+  // No row (or unlimited caps) is the safe unmetered default rather than an
+  // accidental rejection.
+  if (registration.fault) warnCliSessionFault(registration.fault);
+  if (registration.budgetFault) warnCliBudgetFault(registration.budgetFault);
 
   if (!registration.sessionId) return {};
   return {
