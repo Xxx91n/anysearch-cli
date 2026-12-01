@@ -39,6 +39,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { ansDurableDbPath, ansProjectPolicyPath, buildId, defaultDomainsDirs, domainTomlPath, domainSourceVersions, emitConfigChangeAudit, ensureAnsLayoutOrExit, ensureOwnerOnlyDb, isInvalidDomainNameError, loadPolicyFromToml, policyCacheApplies, readBuildInfo, resolveProjectContext, resolveUrlPolicy, writePolicyCache, readPolicyCacheEnvelope, type PolicySourceVersion, type UrlPolicy } from "@anysearch-cli/store";
 // parseAndValidateHeaders lives in the hook bundle module so the wire format
 // stays single-source across hook outbound and server inbound.
@@ -243,7 +244,9 @@ function resolveRecallScope(body: Record<string, unknown>): { ok: true; roots: s
     if (!roots.includes(resolved.root)) roots.push(resolved.root);
   }
   if (roots.length === 0) return { ok: false, error: "project identity required" };
-  if (roots.length > 10) return { ok: false, error: "too many projects in one recall (max 10)" };
+  if (roots.length > RECALL_MAX_PROJECT_PATHS) {
+    return { ok: false, error: "too many projects in one recall (max " + RECALL_MAX_PROJECT_PATHS + ")" };
+  }
   return { ok: true, roots };
 }
 
