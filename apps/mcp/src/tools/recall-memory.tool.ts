@@ -127,16 +127,20 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectScope: string[] = [];
         if (hits.length < lim) {
           const host = hostSnapshot(eng);
+          const explicitProjects = projectPaths ?? [];
+          // An explicit list makes resolveRecallProjects ignore the current
+          // workspace, so only pay for the header's path probe when it matters.
+          const hasExplicitScope = explicitProjects.some((value) => typeof value === "string" && value.trim().length > 0);
           const projectRecall = await recallProjectIndex(
             query,
             lim - hits.length,
-            projectPaths ?? [],
+            explicitProjects,
             host.env,
             host.cwd,
             // HTTP: the workspace the host named in x-ans-project. stdio has no
-            // header here (this is always undefined); its current workspace comes
-            // from host.cwd through the per-connection branch.
-            resolveRequestWorkspace(currentProjectHeader(), host.env),
+            // header here (always undefined); its current workspace comes from
+            // host.cwd through the per-connection branch.
+            hasExplicitScope ? undefined : resolveRequestWorkspace(currentProjectHeader(), host.env),
           );
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,

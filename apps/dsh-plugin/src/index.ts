@@ -36,7 +36,7 @@ import type {
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { randomUUID } from 'node:crypto';
 import { KernelJsonSchemas, KernelToolDescriptions, type KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
-import { ANS_PROJECT_HEADER } from '@anysearch-cli/kernel/wire-headers';
+import { ANS_PROJECT_HEADER, encodeProjectHeader } from '@anysearch-cli/kernel/wire-headers';
 import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type HookInput } from '@anysearch-cli/plugin/hooks/core';
 import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
 import { makePostToolUseDecision } from '@anysearch-cli/plugin/hooks/distill';
@@ -194,7 +194,7 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
         'MCP-Protocol-Version': ch.version,
         // Percent-encode: HTTP header values are ByteString-only, so a raw
         // non-ASCII project root would make fetch throw and collapse the call.
-        ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeURIComponent(root) }),
+        ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeProjectHeader(root) }),
       },
       timeoutMs,
       signal: exec.signal,

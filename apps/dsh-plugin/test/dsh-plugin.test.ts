@@ -602,3 +602,28 @@ test('native execute (#728): a non-ASCII project root survives the header', asyn
     rmSync(unicode, { recursive: true, force: true });
   }
 });
+
+// #728: when the project root is unknown (cwd is not inside a project), the
+// call still goes out but carries no workspace header.
+test('native execute (#728): an unknown project root sends no header', async () => {
+  const plain = mkdtempSync(join(tmpdir(), 'ans-dsh-plain-'));
+  const prev = process.cwd();
+  process.chdir(plain);
+  const mcp = await fakeMcpServer({ content: [{ type: 'text', text: JSON.stringify({ hitsCount: 0 }) }], isError: false });
+  process.env.ANS_MCP_URL = mcp.url;
+  try {
+    const ctx = mockCtx();
+    apply(ctx as unknown as Context);
+    const def = ctx.tools.get('ans_recall_memory') as { execute(a: unknown, e: unknown): Promise<{ content: Array<{ text?: string }> }> } | undefined;
+    assert.ok(def, 'ans_recall_memory not registered');
+    await def!.execute({ query: 'q' }, execCtx(mockAgent('sess-728n')));
+    const callReq = mcp.reqs.find((r) => r.body.includes('"tools/call"'));
+    assert.ok(callReq, 'the call still reaches the server');
+    assert.ok(!('x-ans-project' in callReq!.headers), 'no workspace header when the root is unknown');
+  } finally {
+    process.chdir(prev);
+    mcp.srv.close();
+    delete process.env.ANS_MCP_URL;
+    rmSync(plain, { recursive: true, force: true });
+  }
+});

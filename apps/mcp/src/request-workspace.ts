@@ -3,6 +3,7 @@
 // undecodable header means "no workspace"; it never falls back to the server
 // cwd.
 import { isAbsolute } from "node:path";
+import { decodeProjectHeader } from "@anysearch-cli/kernel/wire-headers";
 import { resolveProjectContext } from "@anysearch-cli/store";
 
 /** Resolve a candidate path to its project root, or a message saying why not. */
@@ -13,24 +14,6 @@ export function resolveProjectRoot(
   if (!isAbsolute(candidate)) return { reason: "project path must be absolute: " + candidate };
   const resolved = resolveProjectContext(candidate, env);
   return "reason" in resolved ? { reason: candidate + ": " + resolved.reason } : { root: resolved.root };
-}
-
-/**
- * Decode a project header value back to a filesystem path. Two or more values
- * for one header are ambiguous and count as none; a value that is not valid
- * percent-encoding also counts as none (never used raw, so a bad encoding cannot
- * slip through as a path).
- */
-export function decodeProjectHeader(raw: string | string[] | undefined): string | undefined {
-  if (Array.isArray(raw) && raw.length !== 1) return undefined;
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  const candidate = typeof value === "string" ? value.trim() : "";
-  if (candidate.length === 0) return undefined;
-  try {
-    return decodeURIComponent(candidate);
-  } catch {
-    return undefined;
-  }
 }
 
 /**
