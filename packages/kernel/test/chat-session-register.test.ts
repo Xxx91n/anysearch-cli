@@ -412,6 +412,9 @@ async function main() {
         model: { id: "test-model" } as never,
         streamFn: (() => ({ async *[Symbol.asyncIterator]() {} })) as never,
         ...second,
+        // Registration's port is the four methods it touches; the runtime
+        // builds the memory pipeline, so it needs the concrete store.
+        store,
       });
       check((runtime as any).pipeline !== undefined,
         "M6: store + threaded handle constructs MemoryPipeline");
