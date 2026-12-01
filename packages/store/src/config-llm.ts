@@ -26,6 +26,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { parse as tomlParse, stringify as tomlStringify, TomlError } from "smol-toml";
+import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
 import { configWriteSeam } from "./config-llm-seam.js";
 import { sweepStaleWorkFiles } from "./stale-work-files.js";
 import { ansCredentialsPathFor, ansProjectConfigPath, ansUserConfigPathFor } from "./ans-paths.js";
@@ -407,42 +408,28 @@ interface LoadedLlmFile extends Omit<LlmConfigFileState, "displayPath"> {
   config: LlmFileConfig;
 }
 
-/**
- * Design: only the diagnostic head of a TOML parse error is shown, plus the
- * line and column `TomlError` records — never the snippet, which can be
- * `api_key = "sk-…"`. Every surface that prints or forwards this text (CLI
- * warnings, MCP stderr, a write refusal) takes the same rule. Shared with the
- * `[recall]` reader (#731), so neither reader can leak a config snippet.
- */
-export function tomlParseDetail(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const head = message.split("\n")[0].trim() || "invalid TOML";
-  if (error instanceof TomlError) return head + " at line " + error.line + ", column " + error.column;
-  return head;
-}
-
 function parseLlmTomlResult(
   toml: string,
   level: "user" | "project",
   filePath: string,
   warn: (msg: string) => void,
 ): LoadedLlmFile {
-  let root: Record<string, unknown>;
-  try {
-    root = tomlParse(toml) as Record<string, unknown>;
-  } catch (e) {
-    const detail = tomlParseDetail(e);
+  const parsed = parseTomlRoot(toml);
+  if ("error" in parsed) {
+    const error = parsed.error;
+    const detail = tomlParseDetail(error);
     warn("[config] " + filePath + ": TOML parse failed (" + detail + "); ignoring file");
     const fault: LlmFileFault = {};
-    if (e instanceof TomlError) {
-      fault.line = e.line;
-      fault.column = e.column;
+    if (error instanceof TomlError) {
+      fault.line = error.line;
+      fault.column = error.column;
     }
     return {
       layer: level, config: {}, fault, status: "broken", present: [],
       diagnostics: [{ kind: "invalid-toml" }],
     };
   }
+  const root = parsed.root;
   const section = root["llm"];
   if (section === undefined || section === null) {
     return { layer: level, config: {}, status: "no-llm", present: [], diagnostics: [] };

@@ -214,7 +214,7 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     assert.deepEqual(ok.projects, [realpathSync(allowed)]);
     assert.deepEqual(ok.notes, []);
     assert.deepEqual(ok.audit, {
-      decision: "allow", source: "allowlist", paths: [allowed],
+      decision: "allow", source: "allowlist", paths: [allowed], projects: [realpathSync(allowed)],
     });
 
     // One unlisted path rejects the whole scope: no partial results.
@@ -222,7 +222,8 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     assert.deepEqual(mixed.projects, [], "a bad path must not produce partial results");
     assert.match(mixed.notes.join("; "), /project_not_allowlisted/);
     assert.deepEqual(mixed.audit, {
-      decision: "deny", source: "allowlist", paths: [allowed, other], reason: "project_not_allowlisted",
+      decision: "deny", source: "allowlist", paths: [allowed, other], failedPath: other,
+      reason: "project_not_allowlisted",
     });
     assert.equal(mixed.notes.length, 1, "one refusal line, not one per path");
 
@@ -293,7 +294,9 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     assert.deepEqual(withBadEntry.projects, [realpathSync(allowed)]);
     assert.match(withBadEntry.notes.join("; "), /^\[config\]/);
     assert.match(withBadEntry.notes.join("; "), /"relative\/dir".*not an absolute path/);
-    assert.deepEqual(withBadEntry.audit, { decision: "allow", source: "allowlist", paths: [allowed] });
+    assert.deepEqual(withBadEntry.audit, {
+      decision: "allow", source: "allowlist", paths: [allowed], projects: [realpathSync(allowed)],
+    });
 
     // Broken user config fails closed with its own note and the stable code.
     writeFileSync(configPath, `[recall\nprojects = [${JSON.stringify(allowed)}]\n`, "utf8");
@@ -308,9 +311,12 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
 
     const many = Array.from({ length: 11 }, (_value, index) => project("scope-many-" + index));
     try {
+      // A config fault stays visible even when the path count alone rejects.
+      writeFileSync(configPath, `[recall]\nprojects = ["relative/dir"]\n`, "utf8");
       const tooMany = resolveRecallProjects(many, env, process.cwd());
       assert.deepEqual(tooMany.projects, []);
       assert.match(tooMany.notes.join("; "), /max 10/);
+      assert.match(tooMany.notes.join("; "), /"relative\/dir".*not an absolute path/);
       assert.equal(tooMany.audit?.reason, "too_many_projects");
     } finally {
       for (const dir of many) rmSync(dir, { recursive: true, force: true });
@@ -361,6 +367,7 @@ test("explicit cross-project recall leaves one audit event, and a refusal sends 
         "project.index.decision": "allow",
         "project.index.source": "allowlist",
         "project.index.paths": JSON.stringify([other]),
+        "project.index.projects": JSON.stringify([realpathSync(other)]),
       },
     }]);
 
@@ -377,6 +384,7 @@ test("explicit cross-project recall leaves one audit event, and a refusal sends 
         "project.index.decision": "deny",
         "project.index.source": "allowlist",
         "project.index.paths": JSON.stringify([other, unlisted]),
+        "project.index.failedPath": unlisted,
         "project.index.reason": "project_not_allowlisted",
       },
     }]);

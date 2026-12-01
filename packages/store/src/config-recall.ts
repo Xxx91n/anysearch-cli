@@ -1,64 +1,54 @@
-// #731: the user's cross-project allowlist for `recall_memory`.
+// Reads the user-level `~/.ans/config.toml` `[recall].projects` allowlist.
+// Never reads a project's `.ans/config.toml`, and rereads the file on every
+// call so an edit takes effect without restarting the MCP server.
 //
-// Design: read only the user-level `~/.ans/config.toml`, never a project's
-// `.ans/config.toml` — a repository can be committed by someone else, and it
-// must not hand itself a read pass. Every explicit cross-project recall
-// rereads the file (no process cache), so an edit takes effect on the next
-// call without restarting the MCP server.
-//
-// Fail closed: a missing file is an empty list (the ordinary "no cross-project
-// reads" state). A file that cannot be read or parsed is also an empty list,
-// and the note says why, so the tool result can explain the refusal instead of
-// silently granting nothing. A single bad entry is skipped and named; the
-// remaining entries still apply. Skipping an entry never allows it.
-//
-// This is not the plugin server's token boundary: the token still isolates the
-// local service. This list only says which projects the user has let a model
-// name; an allowlisted path is not a sandbox grant.
-
-import { existsSync, readFileSync } from "node:fs";
+// A missing file is an empty list. A file that cannot be read or parsed is
+// also an empty list, with a note saying why. A bad entry is skipped and named;
+// the remaining entries still apply.
+import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { parse as tomlParse } from "smol-toml";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
-import { tomlParseDetail } from "./config-llm.js";
+import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
+
+const MAX_ENTRY_LENGTH = 1024;
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 export interface RecallAllowlist {
   /** Absolute entries as written. Comparison canonicalizes with `samePath`. */
   projects: string[];
-  /** Config faults and skipped entries, phrased for `projectIndexNote`. */
+  /** Config faults and skipped entries, shown in the tool result's note line. */
   notes: string[];
 }
 
 /** Read the user-level `[recall].projects` list. Never caches. */
 export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): RecallAllowlist {
   const path = ansUserConfigPathFor(resolveConfigHome(undefined, env));
-  if (!existsSync(path)) return { projects: [], notes: [] };
-
   let raw: string;
   try {
     raw = readFileSync(path, "utf8");
-  } catch (e) {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { projects: [], notes: [] };
+    const message = error instanceof Error ? error.message : String(error);
     return {
       projects: [],
-      notes: ["[config] " + path + ": could not read the file (" + (e as Error).message
+      notes: ["[config] " + path + ": could not read the file (" + message
         + "); the cross-project allowlist is empty"],
     };
   }
   if (raw.trim() === "") return { projects: [], notes: [] };
 
-  let root: Record<string, unknown>;
-  try {
-    root = tomlParse(raw) as Record<string, unknown>;
-  } catch (e) {
+  const parsed = parseTomlRoot(raw);
+  if ("error" in parsed) {
     return {
       projects: [],
-      notes: ["[config] " + path + ": TOML parse failed (" + tomlParseDetail(e)
+      notes: ["[config] " + path + ": TOML parse failed (" + tomlParseDetail(parsed.error)
         + "); the cross-project allowlist is empty"],
     };
   }
+  const root = parsed.root;
 
   const section = root["recall"];
-  if (section === undefined || section === null) return { projects: [], notes: [] };
+  if (section === undefined) return { projects: [], notes: [] };
   // Arrays and datetimes are objects too; a non-table `[recall]` is not a list.
   if (typeof section !== "object" || Array.isArray(section) || section instanceof Date) {
     return {
@@ -90,6 +80,16 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
     if (!isAbsolute(entry)) {
       notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
         + " — not an absolute path");
+      continue;
+    }
+    if (entry.length > MAX_ENTRY_LENGTH) {
+      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
+        + " — longer than " + MAX_ENTRY_LENGTH + " characters");
+      continue;
+    }
+    if (CONTROL_CHARACTER.test(entry)) {
+      notes.push("[config] " + path + ": skipping [recall].projects entry " + shown
+        + " — contains a control character");
       continue;
     }
     projects.push(entry);

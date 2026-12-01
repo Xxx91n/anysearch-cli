@@ -61,6 +61,25 @@ test("bad entries are skipped and named; the good ones still apply", () => {
   }
 });
 
+test("an entry with a control character or over the length cap is skipped", () => {
+  const box = makeHome();
+  const good = join(box.home, "good");
+  const bad = join(box.home, "bad\tpath");
+  const long = join(box.home, "a".repeat(1100));
+  try {
+    writeConfig(
+      box.configPath,
+      `[recall]\nprojects = [${JSON.stringify(good)}, ${JSON.stringify(bad)}, ${JSON.stringify(long)}]\n`,
+    );
+    const allow = readRecallAllowlist(box.env);
+    assert.deepEqual(allow.projects, [good], "the usable entry still applies");
+    assert.match(allow.notes.join("; "), /contains a control character/);
+    assert.match(allow.notes.join("; "), /longer than 1024 characters/);
+  } finally {
+    rmSync(box.home, { recursive: true, force: true });
+  }
+});
+
 test("broken TOML fails closed with a note and never echoes the file body", () => {
   const box = makeHome();
   try {

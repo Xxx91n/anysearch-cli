@@ -114,13 +114,16 @@ Each requested path resolves to its nearest project root before comparison, so
 a path inside the current workspace is a current-workspace read rather than a
 new grant. Comparison is equality after `realpath`/canonicalization (`samePath`),
 never a prefix match: symlinks, `..`, Windows short names and case variants, and
-siblings such as `/allowed-evil` cannot borrow `/allowed`. A path outside the
+siblings such as `/allowed-evil` cannot borrow `/allowed`. The MCP schema
+rejects more than 10 paths or duplicate paths before the handler runs; the
+runtime repeats the 10-path check for direct callers. A path outside the
 list refuses the whole project-index fallback (no partial project results) with
 the stable code `project_not_allowlisted`; the wording does not distinguish
 "exists but is not listed" from "does not exist". Each explicit cross-project
 attempt records one audit event on the
 recall's existing observation row (`project_index.recall`: allowed or denied,
-target paths, and whether the allowlist or the current workspace decided). The
+requested paths, the resolved roots when allowed, the first failing path when
+denied, and whether the allowlist or the current workspace decided). The
 plugin server's token is still the local boundary; this list decides only
 whether the model may name a project, not whether the OS lets it read.
 

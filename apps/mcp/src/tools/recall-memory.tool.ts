@@ -134,21 +134,21 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             explicitProjects,
             host.env,
             host.cwd,
-            // HTTP: the workspace the host named in x-ans-project. stdio has no
-            // header here (always undefined); its current workspace comes from
-            // host.cwd through the per-connection branch. The header is read
-            // even for an explicit list: a path that resolves to the current
-            // workspace is allowed without an allowlist entry.
+            // HTTP: the workspace named by x-ans-project; stdio leaves this
+            // undefined and uses host.cwd.
             resolveRequestWorkspace(currentProjectHeader(), host.env),
           );
           // #731: one audit line per explicit cross-project attempt. It rides
           // on this recall's existing observation row, not a second database.
           if (projectRecall.audit) {
+            const audit = projectRecall.audit;
             span.addEvent("project_index.recall", {
-              "project.index.decision": projectRecall.audit.decision,
-              "project.index.source": projectRecall.audit.source,
-              "project.index.paths": JSON.stringify(projectRecall.audit.paths),
-              ...(projectRecall.audit.reason ? { "project.index.reason": projectRecall.audit.reason } : {}),
+              "project.index.decision": audit.decision,
+              "project.index.source": audit.source,
+              "project.index.paths": JSON.stringify(audit.paths),
+              ...(audit.projects ? { "project.index.projects": JSON.stringify(audit.projects) } : {}),
+              ...(audit.failedPath ? { "project.index.failedPath": audit.failedPath } : {}),
+              ...(audit.reason ? { "project.index.reason": audit.reason } : {}),
             });
           }
           projectHits = projectRecall.hits.map((hit) => ({

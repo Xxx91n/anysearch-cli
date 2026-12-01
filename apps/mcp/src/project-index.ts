@@ -19,6 +19,7 @@
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/kernel";
 import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
@@ -47,10 +48,15 @@ export interface ProjectIndexScopeAudit {
   source: "allowlist" | "current_workspace" | "none";
   /** The paths the model asked for, as written (trimmed). */
   paths: string[];
+  /** The resolved roots this call may read; present when allowed. */
+  projects?: string[];
+  /** The first path that failed the gate; present when denied. */
+  failedPath?: string;
   reason?: "project_not_allowlisted" | "too_many_projects";
 }
 
-const DENY_NOTE = "project index unavailable: project_not_allowlisted";
+const DENY_NOTE = "project index unavailable: project_not_allowlisted "
+  + "(add the project to ~/.ans/config.toml [recall].projects)";
 
 /**
  * Resolve the projects this recall may read. An explicit list is the whole
@@ -78,21 +84,27 @@ export function resolveRecallProjects(
       .filter((value) => value.length > 0),
   )];
   if (requested.length > 0) {
-    if (requested.length > 10) {
+    // Reread for every call (no process cache) so an edit takes effect on the
+    // next call without restarting MCP. Config notes stay visible even when
+    // the path count alone rejects the scope.
+    const allow = readRecallAllowlist(env);
+    if (requested.length > RECALL_MAX_PROJECT_PATHS) {
       return {
         projects: [],
-        notes: ["project index unavailable: too many project paths (max 10)"],
+        notes: [
+          ...allow.notes,
+          "project index unavailable: too many project paths (max " + RECALL_MAX_PROJECT_PATHS + ")",
+        ],
         audit: { decision: "deny", source: "none", paths: requested, reason: "too_many_projects" },
       };
     }
-
-    // Reread for every call (no process cache) so an edit takes effect without
-    // restarting MCP. A broken file is an empty list plus a note, never a pass.
-    const allow = readRecallAllowlist(env);
-    const deny = (): { projects: string[]; notes: string[]; audit: ProjectIndexScopeAudit } => ({
+    const deny = (failedPath?: string): { projects: string[]; notes: string[]; audit: ProjectIndexScopeAudit } => ({
       projects: [],
       notes: [...allow.notes, DENY_NOTE],
-      audit: { decision: "deny", source: "allowlist", paths: requested, reason: "project_not_allowlisted" },
+      audit: {
+        decision: "deny", source: "allowlist", paths: requested,
+        ...(failedPath ? { failedPath } : {}), reason: "project_not_allowlisted",
+      },
     });
 
     // The current workspace is always allowed and is not a cross-project read.
@@ -110,9 +122,9 @@ export function resolveRecallProjects(
       // A relative path can never be on the absolute allowlist, and refusing it
       // here keeps the wording the same as "not listed" — the answer must not
       // reveal whether a candidate exists.
-      if (!isAbsolute(candidate)) return deny();
+      if (!isAbsolute(candidate)) return deny(candidate);
       const resolved = resolveProjectRoot(candidate, env);
-      if ("reason" in resolved) return deny();
+      if ("reason" in resolved) return deny(candidate);
       const root = resolved.root;
       // Every candidate resolves to its nearest project root, so a path inside
       // the current workspace is a current-workspace read, not a new grant.
@@ -120,14 +132,17 @@ export function resolveRecallProjects(
       // root, and a subdirectory entry does not grant its parent.
       const isCurrent = currentRoot !== undefined && samePath(root, currentRoot);
       const listed = allow.projects.some((entry) => samePath(entry, root));
-      if (!isCurrent && !listed) return deny();
+      if (!isCurrent && !listed) return deny(candidate);
       if (!isCurrent) usedAllowlist = true;
       if (!projects.includes(root)) projects.push(root);
     }
     return {
       projects,
       notes: allow.notes,
-      audit: { decision: "allow", source: usedAllowlist ? "allowlist" : "current_workspace", paths: requested },
+      audit: {
+        decision: "allow", source: usedAllowlist ? "allowlist" : "current_workspace",
+        paths: requested, projects,
+      },
     };
   }
 
@@ -163,8 +178,8 @@ export async function recallProjectIndex(
   if (projects.length === 0) {
     return { hits: [], projects, note: notes.join("; "), ...auditField };
   }
-  // Config notes (a skipped entry, a broken file) stay visible beside a
-  // server-side failure: the user asked why, and one line must not erase the other.
+  // Config notes (a skipped entry, a broken file) and the server-side failure
+  // both go on the note line; neither erases the other.
   const withNotes = (message: string) => [...notes, message].join("; ");
   const token = readServerToken(env);
   if (!token) {
