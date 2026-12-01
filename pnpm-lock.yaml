@@ -490,7 +490,7 @@ importers:
         version: 5.6.2
     optionalDependencies:
       '@huggingface/transformers':
-        specifier: ^4.3.2
+        specifier: 4.3.2
         version: 4.3.2(@types/node@22.20.1)
       onnxruntime-common:
         specifier: 1.30.0

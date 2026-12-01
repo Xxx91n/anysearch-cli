@@ -14,7 +14,7 @@ type TransformersModule = typeof import("@huggingface/transformers");
 let transformersPromise: Promise<TransformersModule> | null = null;
 let envConfigured = false;
 
-// transformers@4.x still ships transformers.node.cjs with
+// transformers@4.3.x still ships transformers.node.cjs with
 // require("onnxruntime-common") as an UNDECLARED external — npm's flat hoisting
 // masks it; pnpm's isolated per-package scopes expose it (spike: pnpm-global
 // arm failed "Cannot find module 'onnxruntime-common'"). Two moves repair it
@@ -25,6 +25,8 @@ let envConfigured = false;
 // our copy. The require() entry (transformers.node.cjs) is what the patch can
 // reach; the .mjs path uses the ESM resolver which cannot be scoped without
 // loader hooks. Patch is process-global but idempotent + single-callsite.
+// Bump rule: check the new manifest first. If it declares onnxruntime-common,
+// delete the optionalDependency and this patch together.
 type ResolveFilename = (request: string, parent: { filename?: string } | undefined, ...rest: unknown[]) => string;
 const selfRequire = createRequire(import.meta.url);
 let resolverPatched = false;
