@@ -18,7 +18,6 @@
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
 import {
-  isValidSessionHandle,
   type ConsolidationUsage,
   type CredentialFileNotice,
   type RunUsage,

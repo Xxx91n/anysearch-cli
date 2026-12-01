@@ -468,18 +468,23 @@ export async function runChat(argv: string[]): Promise<number> {
     );
   }
 
-  const printed = printOnly ? scriptedPrintAnswer(result) : { text: "", missing: false };
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
   if (result.aborted) {
-    if (!printed.missing) writeStderr("模型已答完，但收尾时被中断，本次没有输出答案。\n");
+    // Only `-p` holds an answer back to print. An interactive stop already
+    // showed whatever the model streamed, so there is no lost answer to report.
+    if (printOnly && !scriptedPrintAnswer(result).missing) {
+      writeStderr("模型已答完，但收尾时被中断，本次没有输出答案。\n");
+    }
     return 130;
   }
   if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") return 1;
-  if (printOnly && printed.missing) {
+  if (!printOnly) return 0;
+  const printed = scriptedPrintAnswer(result);
+  if (printed.missing) {
     writeStderr("模型没有返回答案。\n");
     return 1;
   }
-  if (printed.text) process.stdout.write(printed.text);
+  process.stdout.write(printed.text);
   return 0;
 }

@@ -146,6 +146,32 @@ test("Ctrl-C during the model call: exit 130", async () => {
   }
 });
 
+test("Ctrl-C in an interactive run only reports an answer it held back", async () => {
+  const f = isolate();
+  const endpoint = await stallingEndpoint(() => {
+    process.emit("SIGINT");
+  });
+  const realErr = process.stderr.write.bind(process.stderr);
+  let stderr = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    pointAtModel(endpoint.port);
+    // No -p: the answer streams as it arrives, so nothing is buffered and no
+    // "the model answered but the close-out was interrupted" line is owed.
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["hello"]));
+    assert.equal(code, 130);
+    assert.ok(!stderr.includes("模型已答完"),
+      "an interrupted interactive run must not claim a buffered answer: " + JSON.stringify(stderr));
+  } finally {
+    process.stderr.write = realErr;
+    await endpoint.close();
+    f.restore();
+  }
+});
+
 test("a broken user config plus env still reaches the model", async () => {
   const f = isolate();
   writeFileSync(join(f.home, ".ans", "config.toml"), "[llm\n");

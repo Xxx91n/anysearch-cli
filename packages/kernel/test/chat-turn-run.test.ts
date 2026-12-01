@@ -9,14 +9,23 @@
 //   R5 a scripted run whose last message is a tool call returns no answer, so
 //      streamed narration never prints as one;
 //   R6 a turn whose caller demanded a resume is refused when registration fails;
-//   R7 the same failure with no such demand runs single-shot instead.
+//   R7 the same failure with no such demand runs single-shot instead;
+//   R8 a fork whose registration fails hands the fault to the host and stops
+//      (the caller chose fork, so a silent single-shot would lose the record);
+//   R9 a fork whose budget sync fails still answers, and says so once.
 //
 // The stream is a faux provider in pi-ai's own event union, so these assertions
 // are about the wiring this module owns, not about a model.
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { runChatTurn, type ChatTurnResult } from "../src/chat-turn";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runChatTurn, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult } from "../src/chat-turn";
+import { runChatAttempt, type ChatCollisionChoice } from "../src/chat-attempt";
+import { piSessionKey } from "../src/pi-runtime";
+import type { SessionBudgetFault } from "../src/session-budget";
 import { makeHostEnv } from "../src/host-env";
 import type { TaskBudgetWiring } from "../src/task-budget";
 import type { CompositionResult } from "../src/composition";
@@ -138,6 +147,30 @@ function engineWith(store: CompositionResult["store"]): CompositionResult {
 
 const host = makeHostEnv({ env: { ...process.env }, cwd: process.cwd() });
 
+/**
+ * A PI record for `sessionId`, plus a lease another attempt is holding right
+ * now. The next turn on that handle is refused the lease, which is the fork
+ * path; `finish()` releases the holder.
+ */
+async function heldLease(dir: string, sessionId: string): Promise<{ finish: () => Promise<void> }> {
+  const key = piSessionKey(sessionId);
+  writeFileSync(
+    join(dir, "2026-01-01_" + key + ".jsonl"),
+    JSON.stringify({ type: "session", version: 3, id: key, cwd: "/project", timestamp: "2026-01-01T00:00:00Z" }) + "\n",
+  );
+  const entered = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const holder = runChatAttempt({ sessionId, piSessionDir: dir, projectRoot: null }, async () => {
+    entered.resolve();
+    await held.promise;
+    return { completed: true };
+  });
+  await entered.promise;
+  return {
+    finish: async () => { held.resolve(); await holder; },
+  };
+}
+
 async function turn(opts: {
   streamFn: unknown;
   scripted?: boolean;
@@ -147,9 +180,14 @@ async function turn(opts: {
   sessionId?: string;
   mustResume?: boolean;
   failOpenSession?: boolean;
+  domain?: DomainConfigPort;
+  host?: ReturnType<typeof makeHostEnv>;
+  onBusy?: (sessionId: string) => Promise<ChatCollisionChoice>;
+  onFault?: (fault: ChatSessionFault) => void;
+  onBudgetFault?: (fault: SessionBudgetFault & { sessionId: string }) => void;
 }): Promise<ChatTurnResult> {
   return runChatTurn({
-    host,
+    host: opts.host ?? host,
     request: {
       query: "hello",
       attemptProject: null,
@@ -161,7 +199,7 @@ async function turn(opts: {
     },
     engine: {
       engine: engineWith(opts.store ?? noopStore()),
-      domain,
+      domain: opts.domain ?? domain,
       sessionDomain: "default",
       durableStore: true,
     },
@@ -175,9 +213,14 @@ async function turn(opts: {
           } as unknown as TaskBudgetWiring,
         }
       : undefined,
-    session: { syncBudget: true },
+    session: {
+      syncBudget: true,
+      ...(opts.onFault ? { onFault: opts.onFault } : {}),
+      ...(opts.onBudgetFault ? { onBudgetFault: opts.onBudgetFault } : {}),
+    },
   }, {
     ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.onBusy ? { onBusy: opts.onBusy } : {}),
   });
 }
 
@@ -287,6 +330,82 @@ async function main() {
     assert(result.outcome === "answered", "R7: a malformed handle runs single-shot instead of failing");
     assert(result.answer.includes("answered without memory"), "R7: the answer is the run's own");
     assert(ensured === 0, "R7: no session row is created for a handle the caller mistyped");
+  }
+
+  // ---------- R8: a fork whose registration fails hands the fault to the host ----------
+  {
+    const dir = mkdtempSync(join(tmpdir(), "ans-769-fork-"));
+    const busy = await heldLease(dir, "held-handle");
+    try {
+      const faults: ChatSessionFault[] = [];
+      const budgetFaults: Array<SessionBudgetFault & { sessionId: string }> = [];
+      let ensured = 0;
+      const store = {
+        ...(noopStore() as unknown as Record<string, unknown>),
+        ensureSession: async () => { ensured++; if (ensured === 2) throw new Error("disk on fire"); },
+      } as unknown as CompositionResult["store"];
+      const forkHost = makeHostEnv({ env: { ...process.env, ANS_PI_SESSION_DIR: dir }, cwd: process.cwd() });
+      let forkError: unknown;
+      try {
+        await turn({
+          streamFn: answerStream("should not run"),
+          store,
+          sessionId: "held-handle",
+          host: forkHost,
+          onBusy: async () => ({ fork: "forked-handle" }),
+          onFault: (fault) => faults.push(fault),
+          onBudgetFault: (fault) => budgetFaults.push(fault),
+        });
+      } catch (e) {
+        forkError = e;
+      }
+      assert(forkError instanceof ChatTurnForkError,
+        "R8: a forked handle that cannot register stops the turn (got " + String(forkError) + ")");
+      assert(ensured === 2, "R8: the source row and the forked row are each registered once (got " + ensured + ")");
+      assert(faults.length === 1 && faults[0].kind === "register-failed",
+        "R8: the fork's registration fault reaches the host (got " + JSON.stringify(faults) + ")");
+      // Registration bailed before the [budget] step, so inventing a budget
+      // fault here would leave the host warning about work nobody attempted.
+      assert(budgetFaults.length === 0,
+        "R8: no budget fault is invented for a registration that never applied one");
+    } finally {
+      await busy.finish();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // ---------- R9: a fork whose budget sync fails still answers ----------
+  {
+    const dir = mkdtempSync(join(tmpdir(), "ans-769-fork-budget-"));
+    const busy = await heldLease(dir, "held-handle");
+    try {
+      const budgetFaults: Array<SessionBudgetFault & { sessionId: string }> = [];
+      let inits = 0;
+      const store = {
+        ...(noopStore() as unknown as Record<string, unknown>),
+        initBudget: () => { inits++; if (inits === 2) throw new Error("budget row on fire"); },
+      } as unknown as CompositionResult["store"];
+      const forkHost = makeHostEnv({ env: { ...process.env, ANS_PI_SESSION_DIR: dir }, cwd: process.cwd() });
+      const result = await turn({
+        streamFn: answerStream("forked answer"),
+        store,
+        sessionId: "held-handle",
+        host: forkHost,
+        domain: { ...domain, budget: { tokenCap: 1000 } },
+        onBusy: async () => ({ fork: "forked-handle" }),
+        onBudgetFault: (fault) => budgetFaults.push(fault),
+      });
+      assert(result.outcome === "answered",
+        "R9: a fork whose budget could not be synced still answers (got " + result.outcome + ")");
+      assert(result.sessionId === "forked-handle", "R9: the turn continues on the forked handle");
+      assert(budgetFaults.length === 1 && budgetFaults[0].kind === "init-failed"
+        && budgetFaults[0].sessionId === "forked-handle",
+        "R9: the fork's budget fault reaches the host once, naming the forked handle (got "
+          + JSON.stringify(budgetFaults) + ")");
+    } finally {
+      await busy.finish();
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   console.log("--- chat-turn run tests: " + passed + " passed, " + failed + " failed ---");

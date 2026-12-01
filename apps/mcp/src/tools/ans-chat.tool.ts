@@ -600,11 +600,12 @@ export function registerAnsChat(
           }
 
           // Design: the turn itself — session registration, task budget,
-          // runtime, event loop, settlement — lives in the kernel (#769). This
-          // host keeps the engine, the cached LLM client, how a fault is
-          // worded, and the result shape. Four session inputs differ from the
-          // CLI's: the store mints the handle, the row records "mcp", a handle
-          // is validated, and the store's seams are checked first.
+          // runtime, event loop, settlement — lives in the kernel. This host
+          // keeps the engine, the cached LLM client, how a fault is worded, and
+          // the result shape. Three session inputs differ from the CLI's: the
+          // store mints the handle, the row records "mcp", and the store's
+          // seams are checked first. The handle itself was validated above, so
+          // only a well-formed id reaches the kernel.
           const turn = await runChatTurn({
             host,
             request: {

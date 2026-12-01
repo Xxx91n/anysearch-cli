@@ -390,14 +390,19 @@ export interface ChatTurnTask {
 /**
  * The host's registration switches are the kernel's own fields: one set of
  * names, so a new switch cannot be added here and silently ignored there.
+ *
+ * `syncBudget` is required here even though registration defaults it to on:
+ * a host that forgot it would silently spend the conversation's account.
  */
-export interface ChatTurnSessionOptions
-  extends Pick<RegisterChatSessionOptions, "syncBudget" | "mint" | "checkSeams"> {
-  /** A registration fault, worded by the host (the CLI prints once; MCP dedupes). */
-  onFault?: (fault: ChatSessionFault) => void;
-  /** A [budget] fault at registration, worded by the host. */
-  onBudgetFault?: (fault: SessionBudgetFault & { sessionId: string }) => void;
-}
+export type ChatTurnSessionOptions =
+  & Required<Pick<RegisterChatSessionOptions, "syncBudget">>
+  & Pick<RegisterChatSessionOptions, "mint" | "checkSeams">
+  & {
+    /** A registration fault, worded by the host (the CLI prints once; MCP dedupes). */
+    onFault?: (fault: ChatSessionFault) => void;
+    /** A [budget] fault at registration, worded by the host. */
+    onBudgetFault?: (fault: SessionBudgetFault & { sessionId: string }) => void;
+  };
 
 export interface ChatTurnRuntimeOptions {
   /** A person is at the terminal: trust prompts are allowed to ask. */
