@@ -17,6 +17,8 @@ import {
   buildAnsChatResult,
   classifyContinuation,
   resetAnsChatSessionWarnings,
+  warnSessionBudgetFault,
+  warnSessionRegistrationFault,
 } from "../src/ans-chat-session.js";
 
 let passed = 0;
@@ -31,18 +33,25 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-function engineWith(
-  store: unknown,
-  config?: CompositionResult["config"],
-  ledger?: CompositionResult["ledger"],
-): CompositionResult {
-  return {
-    retriever: {},
-    store,
-    observation: {},
-    ...(config ? { config } : {}),
-    ...(ledger ? { ledger } : {}),
-  } as unknown as CompositionResult;
+/** Capture what this module writes to stderr, so a dedupe can be counted. */
+function captureStderr(): { text: () => string; restore: () => void } {
+  const target = process.stderr as unknown as {
+    write: (chunk: unknown, callback?: (error?: Error | null) => void) => boolean;
+  };
+  const real = target.write;
+  let text = "";
+  target.write = (chunk, callback) => {
+    text += String(chunk);
+    // writeStderr removes its error listener in this callback; skipping it
+    // would pile listeners up on the real stream.
+    if (typeof callback === "function") callback(null);
+    return true;
+  };
+  return { text: () => text, restore: () => { target.write = real; } };
+}
+
+function count(haystack: string, needle: string): number {
+  return haystack.split(needle).length - 1;
 }
 
 async function main() {
@@ -116,6 +125,58 @@ async function main() {
     // 既没登记也没记录：新对话。
     const untracked = classifyContinuation(undefined, false);
     assert(untracked.mustResume === false && !untracked.block, "no handle, no row: a new conversation");
+  }
+
+  // ---------- 预算故障：一句话，按角落去重 ----------
+  // 这些句子是用户唯一能看到的线索：说错成「init 失败」会让人去查错地方，两条不同
+  // 故障共用一个 key 会让第二条永远不打印。
+  {
+    resetAnsChatSessionWarnings();
+    const sink = captureStderr();
+    try {
+      warnSessionBudgetFault({ kind: "init-missing", message: "" });
+      warnSessionBudgetFault({ kind: "init-missing", message: "" });
+      assert(count(sink.text(), "lacks initBudget") === 1,
+        "budget: a missing init seam is said once (got " + JSON.stringify(sink.text()) + ")");
+      warnSessionBudgetFault({ kind: "init-failed", message: "row locked" });
+      warnSessionBudgetFault({ kind: "init-failed", message: "row locked" });
+      assert(count(sink.text(), "budget initialization failed (row locked)") === 1,
+        "budget: the same failure is deduped by its own key");
+      assert(count(sink.text(), "continuing unmetered") === 2,
+        "budget: a different corner still prints its own line");
+      warnSessionBudgetFault({ kind: "clear-failed", message: "no such table" });
+      assert(count(sink.text(), "budget release failed (no such table)") === 1,
+        "budget: a failed release has its own sentence");
+      resetAnsChatSessionWarnings();
+      warnSessionBudgetFault({ kind: "init-missing", message: "" });
+      assert(count(sink.text(), "lacks initBudget") === 2,
+        "budget: the reset hook lets a warning print again");
+    } finally {
+      sink.restore();
+    }
+  }
+
+  // ---------- 登记故障：每种角落一句，文本各自独立 ----------
+  {
+    resetAnsChatSessionWarnings();
+    const sink = captureStderr();
+    try {
+      warnSessionRegistrationFault({ kind: "no-seams", message: "" });
+      assert(count(sink.text(), "lacks createSession/ensureSession") === 1,
+        "registration: a store with no seams is named as such");
+      warnSessionRegistrationFault({ kind: "mint-invalid", message: "" });
+      assert(count(sink.text(), "malformed id") === 1,
+        "registration: a malformed mint is not reported as a failed one");
+      warnSessionRegistrationFault({ kind: "register-failed", message: "disk on fire" });
+      warnSessionRegistrationFault({ kind: "register-failed", message: "disk on fire" });
+      assert(count(sink.text(), "registration failed (disk on fire)") === 1,
+        "registration: the store's own text travels through, once");
+      warnSessionRegistrationFault({ kind: "register-failed", message: "other fault" });
+      assert(count(sink.text(), "registration failed (other fault)") === 1,
+        "registration: a different failure is not swallowed by the first key");
+    } finally {
+      sink.restore();
+    }
   }
 
   console.log("--- ans_chat session tests: " + passed + " passed, " + failed + " failed ---");

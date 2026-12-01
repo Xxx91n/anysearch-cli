@@ -12,7 +12,11 @@
 //   R7 the same failure with no such demand runs single-shot instead;
 //   R8 a fork whose registration fails hands the fault to the host and stops
 //      (the caller chose fork, so a silent single-shot would lose the record);
-//   R9 a fork whose budget sync fails still answers, and says so once.
+//   R9 a fork whose budget sync fails still answers, and says so once;
+//   R10 a caller that was already gone runs nothing at all;
+//   R11 another attempt holding the conversation is a busy turn, carrying the
+//       lease facts the host words;
+//   R12 a declared [budget] with no task object to hold it stops the run.
 //
 // The stream is a faux provider in pi-ai's own event union, so these assertions
 // are about the wiring this module owns, not about a model.
@@ -406,6 +410,59 @@ async function main() {
       await busy.finish();
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  // ---------- R10: a caller that was already gone runs nothing ----------
+  {
+    const caller = new AbortController();
+    caller.abort("caller went away");
+    const result = await turn({ streamFn: answerStream("should not run"), signal: caller.signal, scripted: true });
+    assert(result.outcome === "cancelled",
+      "R10: an already-aborted caller is cancelled (got " + result.outcome + ")");
+    assert(result.answer === "" && result.usage.run === null,
+      "R10: nothing ran, so there is no answer and no usage");
+  }
+
+  // ---------- R11: another attempt holds the conversation ----------
+  {
+    const dir = mkdtempSync(join(tmpdir(), "ans-769-busy-"));
+    const busy = await heldLease(dir, "held-handle");
+    try {
+      const busyHost = makeHostEnv({ env: { ...process.env, ANS_PI_SESSION_DIR: dir }, cwd: process.cwd() });
+      // No onBusy is the scripted rule: never wait on another process. The turn
+      // reports the collision and the host words it.
+      const result = await turn({
+        streamFn: answerStream("should not run"),
+        sessionId: "held-handle",
+        host: busyHost,
+        scripted: true,
+      });
+      assert(result.outcome === "session-busy",
+        "R11: a held lease is a busy turn (got " + result.outcome + ")");
+      assert(result.error?.kind === "busy" && !!result.error.busy,
+        "R11: the busy error carries the lease facts the host words (got " + JSON.stringify(result.error) + ")");
+      assert(result.sessionId === "held-handle", "R11: the answer names the conversation that was busy");
+    } finally {
+      await busy.finish();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // ---------- R12: a declared [budget] with nothing to hold it ----------
+  {
+    // No task object at all. The domain declares caps, so the wiring must still
+    // refuse: a paid request nobody can bill is the silent corner this rule
+    // exists for, and the host's own forgetfulness must not open it.
+    const result = await turn({
+      streamFn: answerStream("should not run"),
+      domain: { ...domain, budget: { tokenCap: 1000 } },
+      scripted: true,
+    });
+    assert(result.outcome === "budget-stopped",
+      "R12: a declared budget with no task stops the run (got " + result.outcome + ")");
+    assert(result.error?.kind === "budget" && result.error.reason === "budget-not-established",
+      "R12: the stop is a budget fault, not a run failure (got " + JSON.stringify(result.error) + ")");
+    assert(result.usage.run === null, "R12: no provider call was made");
   }
 
   console.log("--- chat-turn run tests: " + passed + " passed, " + failed + " failed ---");

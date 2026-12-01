@@ -193,7 +193,6 @@ export type ChatRegistrationStore =
   Pick<SessionPort, "createSession" | "ensureSession" | "initBudget" | "clearBudgetCaps">;
 
 export interface ChatSessionRegistration {
-  store?: ChatRegistrationStore;
   sessionId?: string;
   /**
    * The engine ledger, only when registration and budget setup both succeeded.
@@ -265,12 +264,11 @@ export async function registerChatSession(
   }
 
   const apply = (sessionId: string): ChatSessionRegistration => {
-    if (!syncBudget) return { store, sessionId };
+    if (!syncBudget) return { sessionId };
     const budget = syncSessionBudget(store, sessionId, opts.budget);
     return {
-      store,
       sessionId,
-      ledger: budget.ready ? opts.ledger : undefined,
+      ledger: budget.fault ? undefined : opts.ledger,
       ...(budget.fault ? { budgetFault: { ...budget.fault, sessionId } } : {}),
     };
   };
@@ -521,12 +519,11 @@ export interface ChatTurnResult {
  */
 export class ChatTurnDrainError extends Error {
   constructor(
-    readonly drainCause: unknown,
+    cause: unknown,
     /** The run's answer, so the host can judge what its own sentence costs. */
     readonly answer: string | undefined,
-    readonly sources: string[] | undefined,
   ) {
-    super(drainCause instanceof Error ? drainCause.message : String(drainCause));
+    super(cause instanceof Error ? cause.message : String(cause));
     this.name = "ChatTurnDrainError";
   }
 }
@@ -571,11 +568,14 @@ export async function runChatTurn(
   const task = input.task;
   let taskBudgetScope: { taskId: string; ledger: TaskBudgetLedger } | undefined;
   let taskBudgetFault: string | undefined;
+  // Design: the wiring runs even when the host handed over no task object. It
+  // owns the three states (undeclared, established, declared-but-failed), so a
+  // declared [budget] with nothing to hold it still stops the run — a host that
+  // forgot the task must not quietly turn a paid call unmetered.
   const wireBudget = (): void => {
-    if (!task) return;
-    const wiring = task.prewired ?? wireTaskBudget(store, task.taskId, input.engine.domain.budget, {
-      ...(task.fallbackText !== undefined ? { fallbackText: task.fallbackText } : {}),
-      ...(task.warn ? { warn: task.warn } : {}),
+    const wiring = task?.prewired ?? wireTaskBudget(store, task?.taskId, input.engine.domain.budget, {
+      ...(task?.fallbackText !== undefined ? { fallbackText: task.fallbackText } : {}),
+      ...(task?.warn ? { warn: task.warn } : {}),
     });
     taskBudgetScope = wiring.taskBudget;
     taskBudgetFault = wiring.taskBudgetFault;
@@ -783,7 +783,6 @@ export async function runChatTurn(
           throw new ChatTurnDrainError(
             drainError,
             input.request.scripted ? answer : undefined,
-            input.request.scripted ? sources : undefined,
           );
         }
       }
@@ -809,9 +808,9 @@ export async function runChatTurn(
 
   // One classification, read by both the outcome and the error it carries.
   const failureKind = runtimeError ? failureKindOf(runtimeError.reason) : undefined;
-  const outcome: ChatTurnOutcome = failureKind
-    ? FAILURE_OUTCOME[failureKind]
-    : doneSeen ? "answered" : "interrupted";
+  let outcome: ChatTurnOutcome;
+  if (failureKind) outcome = FAILURE_OUTCOME[failureKind];
+  else outcome = doneSeen ? "answered" : "interrupted";
 
   // A stop or a cut-off run can still have a late settlement in flight; the MCP
   // host must not close its task row before that lands (#303).

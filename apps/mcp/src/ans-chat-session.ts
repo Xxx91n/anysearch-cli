@@ -86,17 +86,11 @@ export function resetAnsChatSessionWarnings(): void {
 }
 
 /**
- * #187: synchronize the Active Domain's optional [budget] at the same point the
- * session row is registered. The rule (declare -> init, absent -> release, any
- * fault -> unmetered) lives in the kernel (#769); the deduped sentences below
- * are this host's — a resident MCP server would otherwise print one per call.
- * Known limitation: the Active Domain is sampled at registration only, so a
- * mid-session domain switch (or a long-lived MCP process whose config snapshot
- * predates the TOML edit) does not re-initialize caps until the next process
- * start.
- *
- * #303: used only on the degraded path — a store with no task registry, so the
- * run has no task of its own to bill and the session row is the account.
+ * The host's words for a [budget] fault at registration. The rule itself
+ * (declare -> init, absent -> release, any fault -> unmetered) lives in the
+ * kernel; what differs per host is the sentence and when it may repeat, so a
+ * resident MCP server dedupes by the corner instead of printing one line per
+ * call.
  */
 export function warnSessionBudgetFault(fault: SessionBudgetFault): void {
   if (fault.kind === "init-missing") {

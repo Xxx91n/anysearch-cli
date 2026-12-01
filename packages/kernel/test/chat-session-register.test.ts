@@ -82,8 +82,8 @@ async function main() {
     const writerLedger = writer.createBudgetLedger();
     try {
       const wiring = await cli(writer, { tokenCap: 1234, callCap: 7 }, writerLedger);
-      check(Boolean(wiring.store) && typeof wiring.sessionId === "string" && wiring.sessionId.length > 0,
-        "C1: registration returns store + a non-empty sessionId");
+      check(typeof wiring.sessionId === "string" && wiring.sessionId.length > 0,
+        "C1: registration returns a non-empty sessionId");
       // #178: the ledger rides with the successful registration, so the runtime
       // receives the engine's own instance instead of a dead port.
       check(wiring.ledger === writerLedger,
@@ -131,7 +131,7 @@ async function main() {
     } as unknown as ChatRegistrationStore;
     const brokenLedger = { reserveCalls: () => true } as unknown as BudgetLedgerPort;
     const wiring = await cli(broken, undefined, brokenLedger);
-    check(wiring.store === undefined && wiring.sessionId === undefined && wiring.ledger === undefined,
+    check(wiring.sessionId === undefined && wiring.ledger === undefined,
       "C3: a failed ensureSession yields no wiring, including no ledger (the runtime gate stays closed)");
     check(wiring.fault?.kind === "register-failed" && /disk on fire/.test(wiring.fault.message),
       "C3: the fault carries the store's own message (the host words it, not this module)");
@@ -145,7 +145,7 @@ async function main() {
     } as unknown as ChatRegistrationStore;
     const budgetLedger = { reserveCalls: () => true } as unknown as BudgetLedgerPort;
     const wiring = await cli(budgetBroken, { callCap: 1 }, budgetLedger);
-    check(wiring.store === budgetBroken && typeof wiring.sessionId === "string",
+    check(typeof wiring.sessionId === "string",
       "C3b: a failed budget setup keeps the registration");
     check(wiring.ledger === undefined,
       "C3b: a failed budget setup omits the ledger (reserve cannot abort chat)");
@@ -262,7 +262,6 @@ async function main() {
     const ledger = {} as BudgetLedgerPort;
     const wiring = await mcp(store, undefined, ledger);
     check(wiring.sessionId === "mcp-mint-0001", "M1: mint returns the created session id");
-    check(wiring.store === store, "M1: mint returns the same store handle");
     // #178: the ledger rides with the registered session.
     check(wiring.ledger === ledger, "M1: mint path returns the engine ledger");
     check(calls.length === 1 && calls[0] === "mcp", "M1: createSession called once with domain mcp");

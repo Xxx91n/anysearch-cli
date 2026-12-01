@@ -1,16 +1,13 @@
 // The session's [budget] row: one rule, two hosts (#769 step 2a).
 //
-// `ans chat` and MCP `ans_chat` both register the Active Domain's optional
-// [budget] at the same point they register the session row. The rule is the
-// same on both sides and getting it wrong spends money, so it lives here once:
+// Declared [budget] initializes/refreshes the row's caps; no [budget] releases
+// an existing row to unlimited (spend kept); any fault is reported and the
+// caller drops the ledger (unmetered). Design: the words are NOT built here —
+// the CLI writes one stderr line per run, a resident MCP server dedupes by
+// corner, and the two need the same facts in different sentences.
 //
-//   declared [budget]  -> initialize/refresh the row's caps
-//   no [budget]        -> release an existing row to unlimited (spend kept)
-//   any fault          -> report it; the caller drops the ledger (unmetered)
-//
-// Design: the message is NOT built here. The CLI writes one stderr line per
-// run; a long-lived MCP server dedupes by corner. Both need the same facts and
-// different words, so this returns a fault kind plus the store's own text.
+// Design: the Active Domain is read once, at registration, so a mid-run domain
+// switch does not re-initialize the caps of a conversation already running.
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
 import type { SessionPort } from "./ports";
 
@@ -24,11 +21,11 @@ export interface SessionBudgetFault {
 
 export interface SessionBudgetResult {
   /**
-   * False means: do not hand the ledger on. A budget that could not be
-   * established must not be able to settle against an absent row or abort
-   * `agent.prompt` (CodeRabbit #200). Memory itself stays wired.
+   * Present when the row could not be applied, and the caller must therefore
+   * not hand the ledger on: a budget that could not be established must not
+   * settle against an absent row or abort `agent.prompt`. Memory itself stays
+   * wired.
    */
-  ready: boolean;
   fault?: SessionBudgetFault;
 }
 
@@ -42,8 +39,8 @@ function errText(e: unknown): string {
  * Design: fail-open, always. A broken ledger must not turn a usable chat
  * session into a failed one: no row (or unlimited caps) is the safe unmetered
  * state, and the caller says so once. `store.initBudget` also sweeps a
- * reservation left by a killed run (#275), which is why registration — not any
- * later read — is the point that calls it.
+ * reservation left by a killed run, which is why registration — not any later
+ * read — is the point that calls it.
  */
 export function syncSessionBudget(
   store: Pick<SessionPort, "initBudget" | "clearBudgetCaps">,
@@ -52,22 +49,22 @@ export function syncSessionBudget(
 ): SessionBudgetResult {
   if (budget) {
     const init = store.initBudget;
-    if (!init) return { ready: false, fault: { kind: "init-missing", message: "" } };
+    if (!init) return { fault: { kind: "init-missing", message: "" } };
     try {
       init.call(store, sessionId, toBudgetCaps(budget));
-      return { ready: true };
+      return {};
     } catch (e) {
-      return { ready: false, fault: { kind: "init-failed", message: errText(e) } };
+      return { fault: { kind: "init-failed", message: errText(e) } };
     }
   }
   // No [budget]: release a pre-existing row (a fresh session has no row, so
   // this is a no-op). Stores without the seam simply have nothing to release.
   const clear = store.clearBudgetCaps;
-  if (!clear) return { ready: true };
+  if (!clear) return {};
   try {
     clear.call(store, sessionId);
-    return { ready: true };
+    return {};
   } catch (e) {
-    return { ready: false, fault: { kind: "clear-failed", message: errText(e) } };
+    return { fault: { kind: "clear-failed", message: errText(e) } };
   }
 }

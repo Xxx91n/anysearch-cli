@@ -577,17 +577,21 @@ export function registerAnsChat(
           // SEP-2567). A caller that threads the handle from a previous
           // structuredContent.sessionId resumes the same L1/L2 anchors; omitting
           // it is the explicit single-shot mode (fresh session each call).
-          // Capture the old state before the resolver can register a new handle.
-          // An already tracked chat must never silently create a fresh record.
+          // An already tracked chat must never silently create a fresh record,
+          // so the row is read before the turn starts.
           // 会话查询走 ChatSessionPort；具体 store 满足它，所以这是普通赋值。
           const sessionStore: ChatSessionPort = eng.store;
           const previousChat = typeof requestedSessionId === "string"
             ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
+          // One verdict, four readers: the record lookup, the warning below, and
+          // the two request fields the kernel reads. Four separate calls could
+          // drift apart and warn about a handle the turn then threads anyway.
+          const handleOk = isValidSessionHandle(requestedSessionId);
           // "This handle has no record" and "I cannot tell what it has" are
           // different answers. Treating the second as the first would let an
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
-          const recordLookup = isValidSessionHandle(requestedSessionId)
+          const recordLookup = handleOk
             ? lookupPiSessionRecord(resolvePiSessionDir(host.env), piSessionKey(requestedSessionId))
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);
@@ -598,7 +602,7 @@ export function registerAnsChat(
           // #265's recovery path answers it — `summary-rebuild-mcp.test.ts`
           // seeds exactly that shape and requires it to work.
           const mustResume = continuation.mustResume;
-          if (requestedSessionId !== undefined && !isValidSessionHandle(requestedSessionId)) {
+          if (requestedSessionId !== undefined && !handleOk) {
             warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
           }
 
@@ -616,8 +620,8 @@ export function registerAnsChat(
               // A malformed handle fails open (single-shot), never a rejected
               // call and never a fake resume — and never a session row minted
               // for a handle the caller mistyped.
-              ...(isValidSessionHandle(requestedSessionId) ? { sessionId: requestedSessionId } : {}),
-              failOpenSession: requestedSessionId !== undefined && !isValidSessionHandle(requestedSessionId),
+              ...(handleOk ? { sessionId: requestedSessionId } : {}),
+              failOpenSession: requestedSessionId !== undefined && !handleOk,
               mustResume,
               attemptProject: previousChat?.projectRoot ?? null,
               drainFailure: "ignore",
@@ -641,7 +645,7 @@ export function registerAnsChat(
               checkSeams: true,
               // A resident MCP server would print the wiring's degradation line
               // on EVERY call while the store stays broken, so dedupe by the
-              // corner the wiring names. One wording, shared with the resolver.
+              // corner: these two functions own that key and their own wording.
               onFault: warnSessionRegistrationFault,
               onBudgetFault: warnSessionBudgetFault,
             },
@@ -676,14 +680,6 @@ export function registerAnsChat(
             return toolFailure(chatAttemptBusyText(turn.error!.busy!, "ans_chat: ", { leasePathStyle: "session-relative" }));
           }
 
-          // The answer text, composed exactly as this host has always shown it:
-          // the streamed text, then the run's summary, its recovery line, and
-          // the rebuild notes the drain produced.
-          let output = turn.answer;
-          if (turn.summary !== undefined) output += "\n" + turn.summary;
-          if (turn.recovery) output += "\n" + turn.recovery;
-          for (const r of turn.summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
-
           if (turn.outcome === "domain-stopped") {
             // Not a budget answer: nothing was called and the fix is to repair
             // the TOML. Its reason quotes that file and the parser text, so it
@@ -702,7 +698,11 @@ export function registerAnsChat(
             // structuredContent.errorKind so a host can tell them apart without
             // reading the message — and the spend already incurred is still
             // reported under `usage`, never hidden behind the error.
-            return buildAnsChatBudgetResult((turn.error!.reason ?? "budget-rejected") as BudgetStopReason, hostFailure(turn.error!.detail), {
+            // `budget-stopped` means the kernel's own classification already ran
+            // `isBudgetStopReason` on this reason, so it is a budget reason —
+            // the cast says that, and there is no fallback to invent.
+            const stopReason = turn.error!.reason as BudgetStopReason;
+            return buildAnsChatBudgetResult(stopReason, hostFailure(turn.error!.detail), {
               ...(task ? { taskId: task.taskId } : {}),
               usage: {
                 // The accounting this call can speak for: a budget stop ends
@@ -737,6 +737,15 @@ export function registerAnsChat(
           // Every call reports what it spent. A run that produced no accounting
           // still returns the full shape with every dimension named missing,
           // never a partial object that renders as a free run.
+          //
+          // The answer text is composed exactly as this host has always shown
+          // it: the streamed text, then the run's summary, its recovery line,
+          // and the rebuild notes the drain produced. Only this branch shows it,
+          // so it is built here.
+          let output = turn.answer;
+          if (turn.summary !== undefined) output += "\n" + turn.summary;
+          if (turn.recovery) output += "\n" + turn.recovery;
+          for (const r of turn.summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
           return buildAnsChatResult(output, turn.sessionId, {
             usage: {
               run: turn.usage.run ?? emptyRunUsage(["run usage"]),
