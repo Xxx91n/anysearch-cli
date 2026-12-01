@@ -1,0 +1,191 @@
+// Which hosts a piece of text names, and what the URL policy says about them.
+//
+// Design: both halves live here — "which hosts does this text touch" and "is
+// this host allowed" — so the three gates share one rule and only translate its
+// answer into their own return shape. A bare domain counts as a host: if only
+// `http(s)://` counted, `site:bad.com` would be a way around the list.
+//
+// Zero dependencies on purpose. This module is bundled into hook processes and
+// read on every tool call; pulling the retriever barrel in would drag typebox
+// (≈104 KB) into a 58 KB hook bundle.
+
+import { TLD_SNAPSHOT } from "./tlds.generated.js";
+
+export interface HostCandidate {
+  /** Host as the policy compares it: lowercased, punycoded, no port. */
+  host: string;
+  /** The text this came from, for the user-facing reason — never rewritten in place. */
+  raw: string;
+  /**
+   * How the host was read: `scheme` an explicit http(s) URL, `bare` a domain
+   * inferred from prose, `field` a structured tool field that names a site
+   * itself. The gates use it to say where the host came from.
+   */
+  from: "scheme" | "bare" | "field";
+}
+
+/** The two lists a URL decision reads. An empty allow list means no domain cap. */
+export interface HostPolicy {
+  allow: readonly string[];
+  deny: readonly string[];
+}
+
+/** What the policy alone can say: deny wins, allow covers, and the rest is a human's call. */
+export type HostDecision = "deny" | "allow" | "ask";
+
+// Real TLDs that are also common source or build artifacts. The question for each
+// entry is which use dominates the text this gate sees: `.so`, `.cc`, `.sh` and
+// `.md` are overwhelmingly files, so they stay. A country or brand TLD used by real
+// sites — `.in`, `.pl`, `.la`, `.org`, `.app` — does not: blacklisting it would let
+// `amazon.in` or `cash.app` written without a path, port or `www.` slip past unseen.
+// Those therefore ask. `Makefile.in`, `libfoo.la` and `script.pl` asking too is the
+// price, and an explicit scheme or any path still catches the site form.
+const FILE_EXT_TLDS: Record<string, true> = {
+  ac: true, am: true, as: true, cc: true, cr: true, inc: true, java: true, map: true, md: true,
+  mk: true, ml: true, mm: true, mov: true, mo: true, ninja: true, pm: true, ps: true, py: true,
+  rs: true, sh: true, so: true, sv: true, tf: true, zip: true,
+};
+const PLACEHOLDER_TLDS: Record<string, true> = { bar: true, foo: true };
+const BRACKET_OPEN: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+// Schemes the gate does not cover. `site:` is deliberately absent: it is a search
+// operator, and its host must be judged like any other.
+const NON_HTTP_SCHEMES: Record<string, true> = {
+  mailto: true, ftp: true, ftps: true, ssh: true, git: true, file: true, javascript: true,
+  data: true, tel: true, urn: true, ws: true, wss: true, magnet: true, news: true, irc: true,
+  xmpp: true, sms: true, mms: true,
+};
+
+// Explicit http(s) URLs. The lookbehind keeps `xhttps://` out and the character
+// class stops at whitespace, quotes and angle brackets.
+const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
+// Bare candidates: at least two dot-separated runs, ASCII only, optional port and
+// path. The path stops at any non-ASCII byte, so `看example.com/a这个` yields
+// `example.com/a` rather than swallowing the CJK that follows it. The lookbehinds
+// are load-bearing: they keep the match from starting mid-host and from reading
+// the domain half of an email address. Labels are only shape-matched here;
+// `bareHost` is what decides whether the shape is a host.
+const BARE_DOMAIN =
+  /(?<![A-Za-z0-9@._-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?(?:\/[^\s<>"'`\u0080-\uffff]*)?/g;
+
+/** Drops sentence punctuation a URL picked up by sitting in prose (GFM autolink rules). */
+function trimPunctuation(candidate: string): string {
+  let text = candidate;
+  for (;;) {
+    const last = text.slice(-1);
+    if (/[.,;:!?'"]/.test(last)) { text = text.slice(0, -1); continue; }
+    const open = BRACKET_OPEN[last];
+    if (open !== undefined) {
+      const closes = text.split(last).length - 1;
+      const opens = text.split(open).length - 1;
+      if (closes > opens) { text = text.slice(0, -1); continue; }
+    }
+    return text;
+  }
+}
+
+/** Lowercases and drops the trailing dots an FQDN may carry, so `example.com.` matches `example.com`. */
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.+$/, "");
+}
+
+/** Structural check for a host we inferred ourselves: LDH labels, no empties, sane lengths. */
+function validHost(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+}
+
+function bareHost(candidate: string): HostCandidate | null {
+  const raw = trimPunctuation(candidate);
+  const [authority] = raw.split(/[/?#]/);
+  // An `@` means email or userinfo; neither is a host we gate here.
+  if (authority.includes("@")) return null;
+  const withoutPort = authority.replace(/:\d+$/, "");
+  // A port, a path or a `www.` prefix is the text saying "this is a URL", which
+  // is what lets `main.py/a` through while `main.py` stays a file.
+  const urlMarked = withoutPort !== authority || raw.length > authority.length || withoutPort.toLowerCase().startsWith("www.");
+  const host = normalizeHost(withoutPort);
+  if (!validHost(host)) return null;
+  // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
+  // far more often a version than an address.
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+  const tld = host.slice(host.lastIndexOf(".") + 1);
+  if (!TLD_SNAPSHOT.has(tld)) return null;
+  if (!urlMarked && (FILE_EXT_TLDS[tld] === true || PLACEHOLDER_TLDS[tld] === true)) return null;
+  return { host, raw, from: "bare" };
+}
+
+/** Hosts mentioned in one piece of text, one entry per host. Explicit URLs are read
+ *  first, then bare domains; the first host the policy refuses is the one the
+ *  reason names. */
+export function hostCandidates(text: string): HostCandidate[] {
+  const seen = new Set<string>();
+  const out: HostCandidate[] = [];
+  const add = (candidate: HostCandidate | null) => {
+    if (!candidate || seen.has(candidate.host)) return;
+    seen.add(candidate.host);
+    out.push(candidate);
+  };
+  const schemeRanges: Array<[number, number]> = [];
+  for (const match of text.matchAll(SCHEME_URL)) {
+    const raw = trimPunctuation(match[0]);
+    let candidate: HostCandidate | null = null;
+    try {
+      const host = normalizeHost(new URL(raw).hostname);
+      // `new URL("https://../")` parses with a hostname of `..`, which is not a host.
+      if (host.length > 0 && host !== ".") candidate = { host, raw, from: "scheme" };
+    } catch {
+      // A URL the parser rejects (bad port, stray characters) still names a host.
+      // Read the authority straight out of the text so it is judged, not dropped.
+      const authority = /^https?:\/\/([^/?#\s]+)/i.exec(raw)?.[1] ?? "";
+      const host = normalizeHost(authority.replace(/^[^@]*@/, "").replace(/:\d+$/, ""));
+      if (host.length > 0) candidate = { host, raw, from: "scheme" };
+    }
+    add(candidate);
+    // Only a range that produced a host counts as covered; a failed parse must not
+    // hide the text from the bare pass as well.
+    if (candidate) schemeRanges.push([match.index, match.index + match[0].length]);
+  }
+  for (const match of text.matchAll(BARE_DOMAIN)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
+    // `ftp://example.com`, `mailto:example.com` and friends are out of scope: the
+    // gate is about http(s) hosts, so the bare pass must not pick their host up
+    // either. A `//` or a known non-http scheme before the match is what says so;
+    // a bare `//` or a search operator like `site:` must not skip the host.
+    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(0, start));
+    if (scheme && (scheme[0].endsWith("//") || NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true)) continue;
+    add(bareHost(match[0]));
+  }
+  return out;
+}
+
+/**
+ * Does one policy entry cover this host? The entry loses a leading dot and a
+ * trailing dot, so `.example.com` and `example.com.` written in a TOML file mean
+ * the same site, and a subdomain matches its parent.
+ *
+ * Argument order is (entry, host) — the reverse reads almost the same and the
+ * suffix rule is symmetric for plain hosts, so a swapped call can still pass a
+ * naive test.
+ */
+export function hostMatchesEntry(entry: string, host: string): boolean {
+  const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
+  const bareHost = host.toLowerCase().replace(/\.$/, "");
+  return normalized.length > 0 && (bareHost === normalized || bareHost.endsWith("." + normalized));
+}
+
+/**
+ * What the policy says about one host: deny → allow → ask, in that order.
+ * `ask` is not a refusal and not a permission — it means no list decided, so the
+ * gate that called this has to get a human's answer. Deny is checked first and
+ * for every host, including a host the user wrote themselves: a denied site is
+ * denied however it got into the text.
+ */
+export function decideHost(candidate: HostCandidate, policy: HostPolicy): HostDecision {
+  if (policy.deny.some((entry) => hostMatchesEntry(entry, candidate.host))) return "deny";
+  if (policy.allow.some((entry) => hostMatchesEntry(entry, candidate.host))) return "allow";
+  return "ask";
+}

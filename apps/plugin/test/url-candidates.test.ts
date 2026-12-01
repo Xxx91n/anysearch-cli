@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { hostCandidates, toolInputCandidates } from "../src/hooks/url-candidates.js";
-import { TLD_SNAPSHOT, TLD_SNAPSHOT_VERSION } from "../src/hooks/tlds.generated.js";
+import { TLD_SNAPSHOT, TLD_SNAPSHOT_VERSION } from "@anysearch-cli/retriever/tlds.generated";
 
 let passed = 0;
 let failed = 0;
@@ -28,7 +28,7 @@ function hosts(text: string): string[] {
 }
 
 test("a bare domain with a path is a host", () => {
-  assert.deepEqual(hostCandidates("查一下 example.com/a"), [{ host: "example.com", raw: "example.com/a" }]);
+  assert.deepEqual(hostCandidates("查一下 example.com/a"), [{ host: "example.com", raw: "example.com/a", from: "bare" }]);
 });
 
 test("port, uppercase, trailing dot and punycode all resolve to the same host", () => {
@@ -42,7 +42,7 @@ test("port, uppercase, trailing dot and punycode all resolve to the same host", 
 });
 
 test("an explicit http(s) URL is a host, path and query stripped", () => {
-  assert.deepEqual(hostCandidates("看 https://Example.COM/a?b=1#c 这个"), [{ host: "example.com", raw: "https://Example.COM/a?b=1#c" }]);
+  assert.deepEqual(hostCandidates("看 https://Example.COM/a?b=1#c 这个"), [{ host: "example.com", raw: "https://Example.COM/a?b=1#c", from: "scheme" }]);
   assert.deepEqual(hosts("http://example.com"), ["example.com"]);
 });
 
@@ -116,7 +116,7 @@ test("trailing punctuation is trimmed, paired brackets inside the path are kept"
 });
 
 test("CJK glued to the URL is not swallowed", () => {
-  assert.deepEqual(hostCandidates("看example.com/a这个"), [{ host: "example.com", raw: "example.com/a" }]);
+  assert.deepEqual(hostCandidates("看example.com/a这个"), [{ host: "example.com", raw: "example.com/a", from: "bare" }]);
 });
 
 test("the same host twice is reported once", () => {

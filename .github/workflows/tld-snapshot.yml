@@ -26,4 +26,4 @@ jobs:
           node-version: 24
 
       - name: compare the committed snapshot with IANA
-        run: node apps/plugin/scripts/gen-tlds.mjs --check
+        run: node packages/retriever/scripts/gen-tlds.mjs --check

@@ -7,11 +7,14 @@
     ".": "./src/index.ts",
     "./canonical-json": "./src/canonical-json.ts",
     "./num": "./src/num.ts",
+    "./url-decision": "./src/url-decision.ts",
+    "./tlds.generated": "./src/tlds.generated.ts",
     "./providers": "./src/providers/index.ts"
   },
   "scripts": {
     "test": "node --import tsx --test \"test/**/*.test.ts\" \"test/**/*.test.mjs\" --test-timeout=30000",
     "check": "tsc --noEmit",
+    "gen:tlds": "node scripts/gen-tlds.mjs",
     "test:online": "node --import tsx --test \"test/online/**/*.online.ts\" --test-timeout=60000"
   },
   "devDependencies": {

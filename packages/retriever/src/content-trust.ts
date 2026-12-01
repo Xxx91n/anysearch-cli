@@ -4,6 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { hostMatchesEntry } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -188,11 +189,10 @@ export function isRetrievedOrMemoryLabel(label: SourceTraceLabel | undefined): b
   return label?.source === "retrieved" || label?.source === "memory";
 }
 
-export function hostMatchesEntry(entry: string, host: string): boolean {
-  const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
-  const bareHost = host.toLowerCase().replace(/\.$/, "");
-  return normalized.length > 0 && (bareHost === normalized || bareHost.endsWith("." + normalized));
-}
+// The rule itself lives in url-decision.ts, where the hook gates and the policy
+// verdict share it. Re-exported here because every caller already imports it
+// from this module (and from the package barrel).
+export { hostMatchesEntry };
 
 /** Same host after folding case, trailing dots and a leading www. */
 export function sameHostname(a: string, b: string): boolean {

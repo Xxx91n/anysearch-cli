@@ -118,7 +118,7 @@ written there is not judged — widening or rewriting those queries would change
 which rows come back. A bare domain counts as a host when its last label is a real
 TLD; file names (`main.py`), versions (`v1.2`), bare IPs, emails and `localhost`
 are left alone. That list is a committed IANA snapshot refreshed by
-`node apps/plugin/scripts/gen-tlds.mjs`.
+`node packages/retriever/scripts/gen-tlds.mjs`.
 
 On the rewrite channel: `updatedInput` replaces the tool's whole input object,
 so whatever sets it has to send the unchanged fields along. It works without a
