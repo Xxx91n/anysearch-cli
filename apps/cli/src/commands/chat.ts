@@ -221,8 +221,8 @@ export async function runChat(argv: string[]): Promise<number> {
     return 3;
   }
 
-  // Stable session id + FK registration (#129) — the decision tree lives in the
-  // kernel now (#769); this host only says where its warnings go.
+  // Design: the session-registration decision tree lives in the kernel (#769);
+  // this host keeps only the sentence a CLI user reads when it faults.
   const previousSession = requestedSessionId ? store.getChatSession?.(requestedSessionId) : undefined;
   // The attempt's project. A resumed conversation keeps the project it already
   // belongs to; a new one takes the directory it started in.
@@ -441,6 +441,6 @@ export async function runChat(argv: string[]): Promise<number> {
     process.stderr.write("模型没有返回答案。\n");
     return 1;
   }
-  if (printOnly && result.answer) process.stdout.write(result.answer);
+  if (printOnly && result.answer) process.stdout.write(composePrintAnswer(result.answer, result.sources));
   return 0;
 }

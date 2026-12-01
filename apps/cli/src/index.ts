@@ -165,8 +165,8 @@ const handler = handlers[cmd];
 // is automatically visible to upgrade admission (#309). A broken registry
 // warns on stderr and the command still runs; the one place that then stops is
 // a chat whose domain declares [budget] (a declared budget that cannot be
-// established must not turn into uncontrolled calls — see
-// commands/chat-task-budget.ts).
+// established must not turn into uncontrolled calls — see the kernel's
+// `wireTaskBudget`).
 const tracking = trackCliCommand(cmd);
 
 // Exit path — explicit native teardown BEFORE exit. The old

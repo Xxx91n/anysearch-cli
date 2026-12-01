@@ -1,9 +1,10 @@
 // #302 — the CLI wiring really connects the per-execution task budget.
 //
-// Drives the exact helpers `runChat`/index.ts call: wireChatTaskBudget against
-// a real SqliteSessionStore whose task_records rows were written by the real
-// registry, and trackCliCommand against a temp ANS_DB_PATH. A budget row that
-// cannot be established must surface as a fault, never as an unmetered run.
+// Drives the exact seam `runChat` reaches through `runChatTurn` (the kernel's
+// wireTaskBudget) against a real SqliteSessionStore whose task_records rows were
+// written by the real registry, and trackCliCommand against a temp ANS_DB_PATH.
+// A budget row that cannot be established must surface as a fault, never as an
+// unmetered run.
 //
 // Deliberately NOT imported: ../src/commands/chat (ESM-only pi-agent-core).
 //
@@ -13,7 +14,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore, openTaskRegistry } from "@anysearch-cli/store";
-import { wireChatTaskBudget } from "../src/commands/chat-task-budget";
+import { wireTaskBudget } from "@anysearch-cli/kernel";
 import { trackCliCommand, cliTaskKind, cliTaskRole, tryRegister } from "../src/cli-task-tracking";
 import { currentCliTask, runWithCliTask } from "../src/cli-task-context";
 
@@ -34,7 +35,7 @@ async function main() {
     // 1. Declared + registered task: the budget row lands on the task.
     {
       const task = registry.registerTask({ kind: cliTaskKind("chat"), role: cliTaskRole("chat"), entry: "cli" });
-      const wiring = wireChatTaskBudget(store, task.taskId, budget);
+      const wiring = wireTaskBudget(store, task.taskId, budget);
       check(wiring.taskBudget !== undefined && wiring.taskBudgetFault === undefined,
         "1: a declared budget over a registered task establishes");
       check(wiring.taskBudget!.taskId === task.taskId, "1: the scope names the task");
@@ -50,7 +51,7 @@ async function main() {
 
     // 2. Declared but the task was never registered: a fault, not unmetered.
     {
-      const wiring = wireChatTaskBudget(store, "cli-never-registered", budget);
+      const wiring = wireTaskBudget(store, "cli-never-registered", budget);
       check(wiring.taskBudget === undefined && typeof wiring.taskBudgetFault === "string",
         "2: an unregistered task id is a fault");
       check(/establishment failed/.test(wiring.taskBudgetFault ?? ""),
@@ -59,7 +60,7 @@ async function main() {
 
     // 3. Declared, no task id at all (registry broken / context absent).
     {
-      const wiring = wireChatTaskBudget(store, undefined, budget);
+      const wiring = wireTaskBudget(store, undefined, budget);
       check(wiring.taskBudget === undefined && /registered no task/.test(wiring.taskBudgetFault ?? ""),
         "3: a declared budget with no registered task is a fault");
     }
@@ -68,12 +69,12 @@ async function main() {
     //     store, not a missing seam — the two point a debugger at different
     //     places (review finding on the shared kernel wiring, #303).
     {
-      const wiring = wireChatTaskBudget(undefined, "cli-no-store", budget);
+      const wiring = wireTaskBudget(undefined, "cli-no-store", budget);
       check(wiring.taskBudget === undefined && /no session store/.test(wiring.taskBudgetFault ?? ""),
         "3b: a missing store is named as such (got " + JSON.stringify(wiring.taskBudgetFault) + ")");
       check(!/createTaskBudgetLedger/.test(wiring.taskBudgetFault ?? ""),
         "3b: it does not blame a missing seam");
-      const undeclared = wireChatTaskBudget(undefined, "cli-no-store", undefined);
+      const undeclared = wireTaskBudget(undefined, "cli-no-store", undefined);
       check(undeclared.taskBudget === undefined && undeclared.taskBudgetFault === undefined,
         "3b: an undeclared domain with no store is still the unmetered session form");
     }
@@ -84,14 +85,14 @@ async function main() {
     {
       const lines: string[] = [];
       const noSeamStore = {} as never;
-      const wiring = wireChatTaskBudget(noSeamStore, "cli-no-ledger", undefined, {
+      const wiring = wireTaskBudget(noSeamStore, "cli-no-ledger", undefined, {
         warn: (m: string) => lines.push(m),
       });
       check(wiring.taskBudget === undefined && wiring.taskBudgetFault === undefined,
         "3c: undeclared + no ledger seam stays the unmetered session form");
       check(lines.length === 1 && /no ledger seam/.test(lines[0] ?? ""),
         "3c: and it warns once instead of looking healthy (got " + JSON.stringify(lines) + ")");
-      const declared = wireChatTaskBudget(noSeamStore, "cli-no-ledger", budget, { warn: () => {} });
+      const declared = wireTaskBudget(noSeamStore, "cli-no-ledger", budget, { warn: () => {} });
       check(/lacks createTaskBudgetLedger/.test(declared.taskBudgetFault ?? ""),
         "3c: a declared budget in the same corner is still the seam fault");
     }
@@ -100,7 +101,7 @@ async function main() {
     //    unmetered for this task, and never a fall-back to the session form.
     {
       const task = registry.registerTask({ kind: "cli.chat", role: "business", entry: "cli" });
-      const wiring = wireChatTaskBudget(store, task.taskId, undefined);
+      const wiring = wireTaskBudget(store, task.taskId, undefined);
       check(wiring.taskBudget !== undefined && wiring.taskBudgetFault === undefined,
         "4: an undeclared domain still wires the task scope");
       check(wiring.taskBudget!.ledger.getBalance(task.taskId) === null,
@@ -110,7 +111,7 @@ async function main() {
 
     // 5. Undeclared + no task: nothing to establish, nothing to fault on.
     {
-      const wiring = wireChatTaskBudget(store, undefined, undefined);
+      const wiring = wireTaskBudget(store, undefined, undefined);
       check(wiring.taskBudget === undefined && wiring.taskBudgetFault === undefined,
         "5: undeclared + unregistered stays quiet");
     }
@@ -118,10 +119,10 @@ async function main() {
     // 6. A store without the seam (hand-built): declared → fault; undeclared → quiet.
     {
       const bare = { createTaskBudgetLedger: undefined } as any;
-      const declared = wireChatTaskBudget(bare, "cli-x", budget);
+      const declared = wireTaskBudget(bare, "cli-x", budget);
       check(/createTaskBudgetLedger/.test(declared.taskBudgetFault ?? ""),
         "6: a store lacking the seam faults on a declared budget");
-      const quiet = wireChatTaskBudget(bare, "cli-x", undefined);
+      const quiet = wireTaskBudget(bare, "cli-x", undefined);
       check(quiet.taskBudget === undefined && quiet.taskBudgetFault === undefined,
         "6: the same store stays quiet when nothing was declared");
     }

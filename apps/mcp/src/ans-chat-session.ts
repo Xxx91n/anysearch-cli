@@ -9,11 +9,6 @@
 // Design: no handle means a fresh single-shot session; a threaded handle is
 // ensureSession()-ed and reused — that is the only path to L1/L2 continuity.
 //
-// Design: the resolver returns no wiring for malformed or unregisterable
-// handles — a failed mint is not cached, so a later call retries. The tool
-// stops when a known conversation cannot be wired (#299); otherwise the
-// original fail-open behavior remains available for new and unknown handles.
-//
 // Design: callers that deliberately thread one handle share its anchors; the
 // last write wins. Isolation is a different handle, and the store (not the
 // handle) is the principal boundary (#130).
@@ -23,15 +18,11 @@
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
 import {
-  registerChatSession,
   isValidSessionHandle,
-  type BudgetLedgerPort,
-  type CompositionResult,
   type ConsolidationUsage,
   type CredentialFileNotice,
   type RunUsage,
   type BudgetStopReason,
-  type SessionStorePort,
   type SummaryUsage,
   type ChatSessionFault,
   type SessionBudgetFault,
@@ -44,17 +35,6 @@ import {
   type ConsolidateReport,
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
-
-export interface AnsChatSessionWiring {
-  store?: SessionStorePort;
-  sessionId?: string;
-  // Design: the ledger travels only with a registered session row whose budget
-  // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
-  // neither a fail-open registration nor a failed budget setup may leave a
-  // ledger that could settle against an absent row or abort `agent.prompt`
-  // (#178, CodeRabbit #200).
-  ledger?: BudgetLedgerPort;
-}
 
 // The chat handle rule (#769) lives in the kernel beside the registration that
 // uses it: visible ASCII, 1..128 chars. It is enforced here, not on the wire
@@ -123,10 +103,8 @@ export function resetAnsChatSessionWarnings(): void {
  * predates the TOML edit) does not re-initialize caps until the next process
  * start.
  *
- * #303: `ans_chat` no longer calls this on the normal path — its runs bill the
- * call's own task (`wireTaskBudget`). What remains here is the degraded path
- * (a store with no task registry, so the run has no task to bill) and the
- * direct callers/tests of `resolveAnsChatSession` that read the session form.
+ * #303: used only on the degraded path — a store with no task registry, so the
+ * run has no task of its own to bill and the session row is the account.
  */
 export function warnSessionBudgetFault(fault: SessionBudgetFault): void {
   if (fault.kind === "init-missing") {
@@ -151,54 +129,6 @@ export function warnSessionRegistrationFault(fault: ChatSessionFault): void {
   } else {
     warnOnce("register:" + fault.message, "session row registration failed (" + fault.message + ") — memory wiring unavailable");
   }
-}
-
-/**
- * Resolve the store/sessionId pair handed to PiAgentRuntime.
- *
- * @param eng - Composition result carrying the session store.
- * @param requested - `AnsChatInput.sessionId`, already type-checked by AJV; the
- *   runtime guard here also covers direct callers and non-string test input.
- * @param opts.sessionBudget - false when this call already has its own task
- *   budget: the handle then only restores context, and the session's [budget]
- *   row is neither initialized nor released. Defaults to true (the session
- *   form every unmigrated caller still runs).
- * @returns the store and handle when they are usable. On the session form the
- *   engine ledger travels with them (#178); on the context form the ledger is
- *   undefined and the run bills its own task instead. With no usable handle,
- *   store and sessionId are absent, which closes the runtime's
- *   store-and-sessionId gate (single-shot / no memory).
- */
-export async function resolveAnsChatSession(
-  eng: CompositionResult,
-  requested?: unknown,
-  opts: { sessionBudget?: boolean } = {},
-): Promise<AnsChatSessionWiring> {
-  const sessionBudget = opts.sessionBudget !== false;
-  // The decision tree is the kernel's (#769); this function is the MCP host's
-  // adapter: it supplies the "mcp" row domain, store-side minting, the handle
-  // validation and the deduped warnings, and nothing else.
-  const registration = await registerChatSession(eng.store, {
-    domain: "mcp",
-    ...(requested !== undefined ? { requested: requested as string } : {}),
-    mint: "store",
-    syncBudget: sessionBudget,
-    validateRequested: true,
-    checkSeams: true,
-    ...(eng.config?.budget ? { budget: eng.config.budget } : {}),
-    ...(eng.ledger ? { ledger: eng.ledger } : {}),
-  });
-  if (registration.fault) {
-    warnSessionRegistrationFault(registration.fault);
-    return {};
-  }
-  if (registration.budgetFault) warnSessionBudgetFault(registration.budgetFault);
-  if (!registration.sessionId) return {};
-  return {
-    store: registration.store,
-    sessionId: registration.sessionId,
-    ...(registration.ledger ? { ledger: registration.ledger } : {}),
-  };
 }
 
 export interface AnsChatToolResult {

@@ -200,8 +200,8 @@ function errText(e: unknown): string {
 }
 
 /**
- * Register the conversation row and apply its [budget] — the one decision tree
- * `wireChatMemory` (CLI) and `resolveAnsChatSession` (MCP) used to write twice.
+ * Register the conversation row and apply its [budget] — the decision tree the
+ * CLI and MCP hosts used to write twice.
  *
  * Design: the five differences between those two copies are inputs, not forks:
  * who mints a new handle (`mint`), what domain the row records (`domain`),
@@ -323,15 +323,15 @@ export interface ChatTurnRequest {
   /** The project an attempt records when the conversation has none of its own. */
   attemptProject: string | null;
   /**
-   * The caller supplied a handle that cannot be used. The MCP rule is to run
-   * without memory instead of minting a fresh conversation for it — a typo in
-   * a handle must not create a row the caller never asked for.
+   * Design: the caller supplied a handle that cannot be used, so run without
+   * memory instead of minting a fresh conversation — a typo in a handle must
+   * not create a row the caller never asked for.
    */
   failOpenSession?: boolean;
   /**
-   * Which rule decides the attempt row's "finished" flag. `done` is the MCP
-   * rule (the loop reached its end). `strict` is the CLI's: also not failed and
-   * not cancelled — a run that errored keeps the unfinished row.
+   * Design: `done` is the MCP rule (the loop reached its end); `strict` is the
+   * CLI's (also not failed and not cancelled, so a run that errored keeps the
+   * unfinished row). The two hosts really do disagree about that row.
    */
   attemptCompletion?: "done" | "strict";
   /** What a failed drain does; see `settleChatTurn`. */
@@ -770,10 +770,18 @@ export async function runChatTurn(
     throw error;
   }
 
-  const outcome: ChatTurnOutcome = runtimeError
+  // One classification, read by both the outcome and the error it carries.
+  const failureKind: ChatTurnError["kind"] | undefined = runtimeError
     ? isBudgetStopReason(runtimeError.reason)
-      ? "budget-stopped"
+      ? "budget"
       : runtimeError.reason === "domain-not-established"
+        ? "domain"
+        : "run"
+    : undefined;
+  const outcome: ChatTurnOutcome = failureKind
+    ? failureKind === "budget"
+      ? "budget-stopped"
+      : failureKind === "domain"
         ? "domain-stopped"
         : "failed"
     : doneSeen
@@ -807,14 +815,10 @@ export async function runChatTurn(
     started,
     ...(lateSettlement !== undefined ? { lateSettlement } : {}),
     ...(taskBudgetFault !== undefined ? { taskBudgetFault } : {}),
-    ...(runtimeError
+    ...(runtimeError && failureKind
       ? {
           error: {
-            kind: isBudgetStopReason(runtimeError.reason)
-              ? "budget"
-              : runtimeError.reason === "domain-not-established"
-                ? "domain"
-                : "run",
+            kind: failureKind,
             ...(runtimeError.reason !== undefined ? { reason: runtimeError.reason } : {}),
             detail: runtimeError.message,
           } as ChatTurnError,

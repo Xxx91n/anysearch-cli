@@ -2,7 +2,7 @@
 //
 //   R1 a run that reaches its end reports the answer and the accounting;
 //   R2 a caller that cancels mid-stream ends as interrupted, and the reserve it
-//      took is released (a cancelled turn must not leave quota held);
+//      took is closed rather than left held (a cancelled turn must not lock quota);
 //   R3 a run that finishes without any answer text is still answered — the host
 //      decides what an empty answer prints as;
 //   R4 a provider that throws is a failed turn carrying the runtime's message.
@@ -204,10 +204,14 @@ async function main() {
     assert(result.aborted === true, "R2: the result says the caller's signal was aborted");
     assert(streamSignal?.aborted === true, "R2: the stalled stream's own signal was aborted");
     assert(result.started === true, "R2: the provider was reached before the cancel");
+    // The runtime's own rule (pi-runtime's finalizeBudget): an aborted run may
+    // never receive its final usage chunk, so missing usage is not a zero — the
+    // reservation closes at its own amount. What matters here is that it closes
+    // exactly once and nothing stays held.
     const settle = ledger.tokenSettles[0];
     assert(ledger.tokenSettles.length === 1, "R2: the reservation is settled exactly once");
     assert(!!settle && settle.reserved > 0 && settle.actual === settle.reserved,
-      "R2: cancellation releases the whole reservation instead of settling it as spend");
+      "R2: cancellation closes the reservation at the conservative estimate — nothing stays reserved");
   }
 
   // ---------- R3: finished, but no answer text ----------

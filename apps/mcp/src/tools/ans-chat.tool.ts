@@ -11,18 +11,13 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import {
-  PiAgentRuntime,
   parseContextWindow,
-  piSessionOptions,
   piSessionKey,
   lookupPiSessionRecord,
   resolvePiSessionDir,
-  runChatAttempt,
-  ChatAttemptBusyError,
   chatAttemptBusyText,
   credentialFileNotice,
   fallbackAgentDomain,
-  type ChatAttemptOutcome,
   type CredentialFileNotice,
   type HostEnv,
   emptyRunUsage,
@@ -46,7 +41,6 @@ import {
   type SummaryRebuildReport,
 } from "@anysearch-cli/kernel";
 import {
-  domainTomlPath,
   formatLlmConfigGap,
   needsLlmSetupHint,
   resolveConsolidateScope,
@@ -607,11 +601,11 @@ export function registerAnsChat(
             warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
           }
 
-          // #769: the turn itself — session registration, task budget, runtime,
-          // event loop, settlement — lives in the kernel. This host keeps the
-          // engine, the cached LLM client, how a fault is worded, and the result
-          // shape. Store-side minting and the "mcp" row domain are the two
-          // inputs that differ from the CLI.
+          // Design: the turn itself — session registration, task budget,
+          // runtime, event loop, settlement — lives in the kernel (#769). This
+          // host keeps the engine, the cached LLM client, how a fault is
+          // worded, and the result shape. Store-side minting and the "mcp" row
+          // domain are the two inputs that differ from the CLI.
           const turn = await runChatTurn({
             host,
             request: {
