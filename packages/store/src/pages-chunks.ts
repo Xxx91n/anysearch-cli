@@ -96,7 +96,7 @@ export class PagesAndChunks {
   // the write path may extend.
   private get liveResultsByUrl(): Database.Statement {
     return (this.liveResultsByUrlStmt ??= this.db.prepare(
-      "SELECT r.id, r.session_id, r.content FROM retrieval_results r WHERE r.url = ? AND" + LIVE_PAGE_SQL + " ORDER BY r.id DESC",
+      "SELECT r.id, r.session_id, r.content FROM retrieval_results r WHERE r.url IN (?, ?) AND" + LIVE_PAGE_SQL + " ORDER BY r.id DESC",
     ));
   }
 
@@ -118,14 +118,9 @@ export class PagesAndChunks {
 
   // Live rows for one URL, newest first. The archive is store-wide, so one URL
   // has one version chain across sessions. A pre-identity row keeps the caller's
-  // spelling, so the lookup can carry both; ids are deduped.
+  // spelling, so the one query takes both.
   private liveRowsFor(url: string, rawUrl?: string): LiveResultRow[] {
-    const rows = this.liveResultsByUrl.all(url) as LiveResultRow[];
-    if (rawUrl !== undefined) {
-      const legacy = this.liveResultsByUrl.all(rawUrl) as LiveResultRow[];
-      for (const row of legacy) if (!rows.some((r) => r.id === row.id)) rows.push(row);
-    }
-    return rows.sort((a, b) => b.id - a.id);
+    return this.liveResultsByUrl.all(url, rawUrl ?? url) as LiveResultRow[];
   }
 
   // Attachment sites only need the row id; reading a body (up to a full page)
