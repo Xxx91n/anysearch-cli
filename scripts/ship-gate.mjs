@@ -806,9 +806,9 @@ function stepStaticAssertions() {
     if (!fs.existsSync(migrationPath)) fail("1o: session-store migrations missing");
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     // Ask the product's SQLite for the real columns and let it build the schema.
-    // Design: a missing better-sqlite3 is a red gate (exit 1), not "could not
-    // check" (exit 2). The dep is declared in packages/store/package.json, so a
-    // failed load means the install is broken; both exits stop CI, so exit 2
+    // Design: treat a missing better-sqlite3 as a red gate (exit 1), not "could
+    // not check" (exit 2) — the dep is declared in packages/store/package.json,
+    // so a failed load means a broken install, and both exits stop CI, so exit 2
     // only blurs "broken install" with "test did not run".
     let Sqlite;
     try {
