@@ -807,7 +807,7 @@ function stepStaticAssertions() {
     // One permissive scan: case, indentation and VIRTUAL tables all count, so a
     // later table cannot slip past the boundary. No match means t0_preferences
     // is the last table and the rest of the file is its block.
-    const nextTableRe = /^[ \t]*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/im;
+    const nextTableRe = /^[ \t]*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/gim;
     nextTableRe.lastIndex = t0Start + 1;
     const t0Next = nextTableRe.exec(schema);
     const t0Schema = schema.slice(t0Start, t0Next ? t0Next.index : schema.length);
