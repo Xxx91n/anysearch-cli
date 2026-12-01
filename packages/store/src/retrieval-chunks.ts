@@ -35,7 +35,11 @@ function inIdBatches<T>(ids: readonly number[], run: (batch: number[]) => T[]): 
   return out;
 }
 
-/** Pages whose read-side state is still live: not expired, quarantined, archived or replaced. */
+/**
+ * Pages whose read-side state is still live: not expired, quarantined, archived
+ * or replaced. Requires `retrieval_results` to be aliased as `r`; the string
+ * starts with a leading space, so concatenate it after an `... AND`.
+ */
 export const LIVE_PAGE_SQL =
   " r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL";
 

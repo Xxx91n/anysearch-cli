@@ -3,12 +3,10 @@
 
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { createEngineForActiveDomain } from "../db";
-import type { RelationRow, BackfillRelationsResult } from "@anysearch-cli/store";
+import type { SqliteSessionStore } from "@anysearch-cli/store";
 
-interface RelationStore {
-  listRelations(opts?: { entity?: string; limit?: number }): Promise<RelationRow[]>;
-  backfillRelations(opts: { apply: boolean; batch?: number; fromId?: number; limit?: number; reprocess?: boolean; fullRefresh?: boolean }): Promise<BackfillRelationsResult>;
-}
+// The store surface this command drives, taken from the concrete store.
+type RelationStore = Pick<SqliteSessionStore, "listRelations" | "backfillRelations">;
 
 function printHelp(): void {
   process.stdout.write(
@@ -43,7 +41,7 @@ export async function runRelation(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") { printHelp(); return 0; }
   const eng = createEngineForActiveDomain();
-  const store = eng.store as unknown as RelationStore;
+  const store: RelationStore = eng.store;
 
   if (sub === "list") {
     const rest = args.slice(1);

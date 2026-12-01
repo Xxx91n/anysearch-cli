@@ -21,7 +21,7 @@ import { mkdirSync, mkdtempSync, rmSync, existsSync, statSync, utimesSync, write
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChatAttempt, ChatAttemptBusyError, chatAttemptBusyText, sessionLeasePath } from "../src/chat-attempt";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeChatStore } from "./helpers/fake-store";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -36,7 +36,7 @@ async function main() {
     // ---------- A1: both writes happen inside the lease, in order ----------
     {
       mkdirSync(join(workDir, "a1"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a1", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("s1", "default");
       const piDir = join(workDir, "a1", "pi");
       const seen: Array<{ at: string; leased: boolean }> = [];
@@ -80,7 +80,7 @@ async function main() {
     // ---------- A2: another session's row is untouched ----------
     {
       mkdirSync(join(workDir, "a2"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a2", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("mine", "default");
       await store.ensureSession("theirs", "default");
       store.recordChatProject("theirs", "/p", true);
@@ -101,7 +101,7 @@ async function main() {
     // ---------- A3: a failed body records unfinished and releases ----------
     {
       mkdirSync(join(workDir, "a3"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a3", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("s3", "default");
       const piDir = join(workDir, "a3", "pi");
       let threw = false;
@@ -123,7 +123,7 @@ async function main() {
     // ---------- A4: an attempt that never starts records nothing ----------
     {
       mkdirSync(join(workDir, "a4"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a4", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("s4", "default");
       // A finished conversation, already the most recent in its project.
       store.recordChatProject("s4", "/p", true);
@@ -145,7 +145,7 @@ async function main() {
     // ---------- A5: a second attempt on a leased session fails at once ----------
     {
       mkdirSync(join(workDir, "a5"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a5", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("s5", "default");
       const piDir = join(workDir, "a5", "pi");
 
@@ -212,7 +212,7 @@ async function main() {
       assert(noHandle.completed === true, "A6: an attempt with no handle still runs (in-memory chat)");
 
       mkdirSync(join(workDir, "a6"), { recursive: true });
-      const store = new SqliteSessionStore(join(workDir, "a6", "data.db"));
+      const store = fakeChatStore();
       await store.ensureSession("s6", "default");
       const noDir = await runChatAttempt({ store, sessionId: "s6", projectRoot: "/p" }, async (attempt) => {
         attempt.markStarted();

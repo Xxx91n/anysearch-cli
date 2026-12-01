@@ -48,10 +48,10 @@ import {
   type SourceTraceLabel,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
-import { ENV_ALLOW_OVERRIDE, ENV_URL_ALLOWLIST, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult } from "@anysearch-cli/store";
-import type { RetrieverPort, SessionStorePort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
+import { ENV_ALLOW_OVERRIDE, ENV_URL_ALLOWLIST, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult, type Message } from "@anysearch-cli/store";
+import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
-import { MemoryPipeline } from "./memory-pipeline";
+import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline";
 import { SufficiencyEvaluator } from "./sufficiency-gate";
 import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
@@ -261,7 +261,7 @@ async function writeSearchTickets(
 }
 
 async function indexSearchResults(
-  writer: { store: SessionStorePort; sessionId: string } | undefined,
+  writer: { store: RunRecordPort; sessionId: string } | undefined,
   results: unknown[] | null | undefined,
   signal?: AbortSignal,
 ): Promise<Array<number | null> | undefined> {
@@ -321,7 +321,7 @@ export function createSearchTool(
   onResults?: (urls: string[], results: NormalizedResult[]) => void,
   // #259: the archive writer for this session, or absent when the runtime has
   // no wired session (nothing is indexed then).
-  archive?: { store: SessionStorePort; sessionId: string },
+  archive?: { store: ArchiveStorePort; sessionId: string },
   /** Stamp m: handles and write tickets only when the fetch tool is registered. */
   fetchRegistered = false,
 ): AgentTool {
@@ -365,7 +365,7 @@ export function createSearchTool(
       const archiveIds = await indexSearchResults(archive, rawEnvelope.results, signal);
       let ticketWriteOk = true;
       if (fetchRegistered && archive && archiveIds) {
-        ticketWriteOk = await writeSearchTickets(archive.store as FetchStorePort, archive.sessionId, archiveIds);
+        ticketWriteOk = await writeSearchTickets(archive.store, archive.sessionId, archiveIds);
       }
       const envelope = stampArchiveRowIds(rawEnvelope, archiveIds, fetchRegistered && ticketWriteOk);
       // every retrieved payload crosses the LLM boundary through wrapRetrieved
@@ -432,9 +432,28 @@ function domainAllowsTool(domain: DomainConfigPort, name: string): boolean {
   return (whitelist.size === 0 || whitelist.has(name)) && allowed.has(name);
 }
 
+/** 一次运行自己写的行：消息记录 + 研究档案。 */
+export interface RunRecordPort {
+  append(sessionId: string, message: Message): Promise<void>;
+  saveResults(sessionId: string, results: NormalizedResult[]): Promise<void>;
+  // #263: 同一次写，顺便带回每行落进哪个档案 id。可选：没有这条缝的 store
+  // 只写不回报，摘要的依赖退化成 URL 桥。
+  saveResultsWithIds?(sessionId: string, results: NormalizedResult[]): Promise<Array<number | null>>;
+}
+
+/** 运行存档的写口：运行记录 + 页/票据。三处用它，写一次名字比抄三遍交集省心。 */
+export type ArchiveStorePort = RunRecordPort & FetchStorePort;
+
+/**
+ * Design: runtime 自己只写运行记录和页/票据，但它也是 memory pipeline 的
+ * 构造点，所以把 pipeline 那几口一并带上。pipeline 的 deps 因此可以保持
+ * 只列自己用到的口，不用为了「传得进来」而放宽。
+ */
+export type RuntimeStorePort = ArchiveStorePort & MemoryPipelineStorePort;
+
 export interface PiAgentRuntimeOptions {
   retriever: RetrieverPort;
-  store?: SessionStorePort;
+  store?: RuntimeStorePort;
   domain: DomainConfigPort;
   // when set, the allow/deny lists are re-read lazily per tool call via mtime.
   domainTomlPath?: string;
@@ -780,7 +799,7 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: { store: SessionStorePort; sessionId: string };
+  private readonly archive?: { store: ArchiveStorePort; sessionId: string };
   // How much of the memory pipeline's own spend has already been settled, so a
   // repeated flushMemory adds only the new delta instead of billing twice.
   private settledMemoryTokens = 0;
@@ -895,7 +914,7 @@ export class PiAgentRuntime {
       if (isPositiveWholeInt(id) && items[index]) items[index].archiveRowId = id;
     });
     if (!this.fetchEligible()) return;
-    const store = this.archive!.store as FetchStorePort;
+    const store = this.archive!.store;
     if (!await writeSearchTickets(store, this.archive!.sessionId, ids)) return;
     ids.forEach((id, index) => {
       if (isPositiveWholeInt(id) && items[index]) items[index].handle = searchHandle(id);
@@ -908,7 +927,7 @@ export class PiAgentRuntime {
     collision: boolean;
     store?: FetchStorePort;
   } {
-    const store = this.archive?.store as FetchStorePort | undefined;
+    const store = this.archive?.store;
     const allowed = domainAllowsTool(this.opts.domain, BUILTIN_FETCH_TOOL);
     const collision = (this.opts.tools ?? []).some((tool) => tool.name === BUILTIN_FETCH_TOOL);
     const wiring = !!store

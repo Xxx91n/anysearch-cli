@@ -18,7 +18,9 @@
 // All of it is optional. No plugin server, no project identity, or a refused
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
-import { resolveProjectContext } from "@anysearch-cli/store";
+import { isAbsolute } from "node:path";
+import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
 import { resolveProjectRoot } from "./request-workspace.js";
@@ -37,43 +39,120 @@ export interface ProjectIndexRecall {
   hits: ProjectIndexHit[];
   projects: string[];
   note?: string;
+  /** One line for the local audit trail when the call named an explicit scope. */
+  audit?: ProjectIndexScopeAudit;
+}
+
+export interface ProjectIndexScopeAudit {
+  decision: "allow" | "deny";
+  source: "allowlist" | "current_workspace" | "none";
+  /** The paths the model asked for, as written (trimmed). */
+  paths: string[];
+  /** The resolved roots this call may read; present when allowed. */
+  projects?: string[];
+  /** The first path that failed the gate; present when denied. */
+  failedPath?: string;
+  reason?: "project_not_allowlisted" | "too_many_projects";
+}
+
+const DENY_NOTE = "project index unavailable: project_not_allowlisted "
+  + "(add the project to ~/.ans/config.toml [recall].projects)";
+
+/**
+ * Normalize a model-supplied path list: trim, drop empty entries, and collapse
+ * duplicate spellings. The MCP schema rejects duplicates before this runs;
+ * direct callers still get one scope.
+ */
+export function normalizeProjectPaths(explicit: readonly string[]): string[] {
+  return [...new Set(
+    explicit
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0),
+  )];
 }
 
 /**
  * Resolve the projects this recall may read. An explicit list is the whole
- * scope: the caller named exactly the roots it wants, each one is validated,
- * and one bad path makes the scope unknown (the same answer the server gives)
- * rather than returning partial results. Without a list, stdio uses its host
- * workspace; the HTTP transport uses the workspace its host named in the
- * x-ans-project header (`requestWorkspace`), and reports the index unavailable
- * when that header is missing or unusable — it never borrows the server's cwd.
- * `requestWorkspace` is expected to be a project root already validated by
- * `resolveRequestWorkspace`; this function does not re-resolve it.
+ * scope: the caller named exactly the roots it wants, each one must resolve to
+ * a project root that is either the current workspace or on the user's
+ * `[recall].projects` allowlist, and one failing path rejects the scope whole
+ * rather than returning partial results. The allowlist is reread on every
+ * call; it lives only in the user-level config, never in a project file.
+ * Without a list, stdio uses its host workspace; the HTTP transport uses the
+ * workspace its host named in the x-ans-project header (`requestWorkspace`),
+ * and reports the index unavailable when that header is missing or unusable —
+ * it never borrows the server's cwd. `requestWorkspace` is expected to be a
+ * project root already validated by `resolveRequestWorkspace`; this function
+ * does not re-resolve it.
  */
 export function resolveRecallProjects(
   explicit: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
   requestWorkspace?: string,
-): { projects: string[]; notes: string[] } {
-  const requested = [...new Set(
-    explicit
-      .map((value) => (typeof value === "string" ? value.trim() : ""))
-      .filter((value) => value.length > 0),
-  )];
+): { projects: string[]; notes: string[]; audit?: ProjectIndexScopeAudit } {
+  const requested = normalizeProjectPaths(explicit);
   if (requested.length > 0) {
-    if (requested.length > 10) {
-      return { projects: [], notes: ["project index unavailable: too many project paths (max 10)"] };
+    // Reread for every call (no process cache) so an edit takes effect on the
+    // next call without restarting MCP. Config notes stay visible even when
+    // the path count alone rejects the scope.
+    const allow = readRecallAllowlist(env);
+    if (requested.length > RECALL_MAX_PROJECT_PATHS) {
+      return {
+        projects: [],
+        notes: [
+          ...allow.notes,
+          "project index unavailable: too many project paths (max " + RECALL_MAX_PROJECT_PATHS + ")",
+        ],
+        audit: { decision: "deny", source: "none", paths: requested, reason: "too_many_projects" },
+      };
     }
+    const deny = (failedPath?: string): { projects: string[]; notes: string[]; audit: ProjectIndexScopeAudit } => ({
+      projects: [],
+      notes: [...allow.notes, DENY_NOTE],
+      audit: {
+        decision: "deny", source: "allowlist", paths: requested,
+        ...(failedPath ? { failedPath } : {}), reason: "project_not_allowlisted",
+      },
+    });
+
+    // The current workspace is always allowed and is not a cross-project read.
+    let currentRoot: string | undefined;
+    if (hasPerConnectionWorkspace()) {
+      const current = resolveProjectContext(cwd, env);
+      if ("root" in current && current.root) currentRoot = current.root;
+    } else if (requestWorkspace) {
+      currentRoot = requestWorkspace;
+    }
+
     const projects: string[] = [];
+    let usedAllowlist = false;
     for (const candidate of requested) {
+      // A relative path can never be on the absolute allowlist, and refusing it
+      // here keeps the wording the same as "not listed" — the answer must not
+      // reveal whether a candidate exists.
+      if (!isAbsolute(candidate)) return deny(candidate);
       const resolved = resolveProjectRoot(candidate, env);
-      if ("reason" in resolved) {
-        return { projects: [], notes: ["project index unavailable: " + resolved.reason] };
-      }
-      if (!projects.includes(resolved.root)) projects.push(resolved.root);
+      if ("reason" in resolved) return deny(candidate);
+      const root = resolved.root;
+      // Every candidate resolves to its nearest project root, so a path inside
+      // the current workspace is a current-workspace read, not a new grant.
+      // List entries are compared as written: an entry must itself be a project
+      // root, and a subdirectory entry does not grant its parent.
+      const isCurrent = currentRoot !== undefined && samePath(root, currentRoot);
+      const listed = allow.projects.some((entry) => samePath(entry, root));
+      if (!isCurrent && !listed) return deny(candidate);
+      if (!isCurrent) usedAllowlist = true;
+      if (!projects.includes(root)) projects.push(root);
     }
-    return { projects, notes: [] };
+    return {
+      projects,
+      notes: allow.notes,
+      audit: {
+        decision: "allow", source: usedAllowlist ? "allowlist" : "current_workspace",
+        paths: requested, projects,
+      },
+    };
   }
 
   if (!hasPerConnectionWorkspace()) {
@@ -84,7 +163,8 @@ export function resolveRecallProjects(
     }
     return {
       projects: [],
-      notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths"],
+      notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only "
+        + "for projects the user listed in ~/.ans/config.toml [recall].projects"],
     };
   }
   const current = resolveProjectContext(cwd, env);
@@ -102,16 +182,27 @@ export async function recallProjectIndex(
   cwd: string,
   requestWorkspace?: string,
 ): Promise<ProjectIndexRecall> {
-  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
-  if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };
+  const { projects, notes, audit } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
+  const auditField = audit ? { audit } : {};
+  if (projects.length === 0) {
+    return { hits: [], projects, note: notes.join("; "), ...auditField };
+  }
+  // Config notes (a skipped entry, a broken file) and the server-side failure
+  // both go on the note line; neither erases the other.
+  const withNotes = (message: string) => [...notes, message].join("; ");
   const token = readServerToken(env);
   if (!token) {
-    return { hits: [], projects, note: "project index unavailable: the plugin server has not run for this installation" };
+    return {
+      hits: [],
+      projects,
+      note: withNotes("project index unavailable: the plugin server has not run for this installation"),
+      ...auditField,
+    };
   }
   try {
     // An explicit list is always sent as a list, so "the current project" and
     // "the projects the caller named" stay distinguishable on the wire.
-    const explicitScope = explicitProjects.some((value) => typeof value === "string" && value.trim().length > 0);
+    const explicitScope = normalizeProjectPaths(explicitProjects).length > 0;
     const body: Record<string, unknown> = explicitScope
       ? { query, projects, limit }
       : { query, projectPath: projects[0], limit };
@@ -122,18 +213,24 @@ export async function recallProjectIndex(
       signal: AbortSignal.timeout(3000),
     });
     if (!response.ok) {
-      return { hits: [], projects, note: "project index unavailable: plugin server returned HTTP " + response.status };
+      return {
+        hits: [],
+        projects,
+        note: withNotes("project index unavailable: plugin server returned HTTP " + response.status),
+        ...auditField,
+      };
     }
     const parsed = await response.json() as { hits?: unknown };
     const hits = Array.isArray(parsed.hits)
       ? (parsed.hits as ProjectIndexHit[]).filter((hit) => hit && typeof hit.title === "string")
       : [];
-    return { hits, projects, ...(notes.length ? { note: notes.join("; ") } : {}) };
+    return { hits, projects, ...(notes.length ? { note: notes.join("; ") } : {}), ...auditField };
   } catch (error) {
     return {
       hits: [],
       projects,
-      note: "project index unavailable: " + (error instanceof Error ? error.message : String(error)),
+      note: withNotes("project index unavailable: " + (error instanceof Error ? error.message : String(error))),
+      ...auditField,
     };
   }
 }

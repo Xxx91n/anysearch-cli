@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { SessionStorePort } from "./ports";
+import type { PreferenceReadPort } from "./ports";
 import { ansProjectMemoryPath, ansUserMemoryPath, type T0PreferenceRow } from "@anysearch-cli/store";
 
 const MAX_CHARS = 1500;
@@ -63,7 +63,7 @@ export function renderMerged(
 
 // Write single merged MEMORY.md (FSync + rename). Fail-open on FS errors.
 export async function writeProjection(
-  store: SessionStorePort,
+  store: PreferenceReadPort,
   projectScope?: string,
 ): Promise<{ path: string; warned: boolean }[]> {
   const results: { path: string; warned: boolean }[] = [];

@@ -9,7 +9,7 @@ import { TavilyProvider, AnySearchProvider, createExaProvider, createExaFetchPro
 import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type EnvelopeCredentialProviderId, type FetchProvider, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
 import { createHash } from "node:crypto";
 import { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, RetroaererdEngine, type ProviderGeneration } from "./engine";
-import type { RetrieverPort, DomainConfigPort, SessionStorePort, BudgetLedgerPort } from "./ports";
+import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort } from "./ports";
 import {
   ansAttributionRoot,
   ansDurableDbPath,
@@ -249,7 +249,11 @@ export interface CompositionResult {
   /** The frozen environment this assembly was built in. */
   host: HostEnv;
   config?: DomainConfigPort;
-  store: SessionStorePort;
+  /**
+   * 具体类：装配根是唯一知道 store 实现的地方，需要窄化的模块自己声明端口。
+   * 宿主可直接 `const s: SessionPort = eng.store`，不用 cast。
+   */
+  store: SqliteSessionStore;
   /**
    * Page-read arms this engine built, in preference order. The same array lives
    * for the engine; a credential refresh splices its contents, so a session

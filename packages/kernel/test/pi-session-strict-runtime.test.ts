@@ -17,7 +17,7 @@
 import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeRuntimeStore } from "./helpers/fake-store";
 import { PI_SESSION_FORMAT_VERSION } from "../src/pi-session";
 import { PiAgentRuntime, piSessionKey } from "../src/pi-runtime";
 
@@ -100,7 +100,7 @@ function recordPath(piDir: string, sessionId: string): string {
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "ans-316-runtime-"));
   const piDir = join(workDir, "pi-sessions");
-  const store = new SqliteSessionStore(join(workDir, "anysearch.db"));
+  const store = fakeRuntimeStore();
 
   try {
     // ---------- R1: a torn tail is cut, and the conversation continues ----------

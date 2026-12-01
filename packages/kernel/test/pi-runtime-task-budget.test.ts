@@ -11,7 +11,7 @@
 
 import { PiAgentRuntime } from "../src/pi-runtime";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query } from "../src/ports";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeRuntimeStore } from "./helpers/fake-store";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -310,76 +310,70 @@ async function main() {
 
   // --- 6. The memory pipeline's summary spend settles on the task's budget ---
   {
-    const dir = mkdtempSync(join(tmpdir(), "ans-302-tasksettle-"));
-    const store = new SqliteSessionStore(join(dir, "anysearch.db"));
-    try {
-      const session = await store.createSession("chat");
-      const taskLedger = new ScopeLedger();
-      const message = {
-        role: "assistant",
-        content: [{ type: "text", text: "SUMMARY: condensed history." }],
-        api: "openai-completions", provider: "probe", model: "probe-model",
-        usage: {
-          input: 900, output: 100, cacheRead: 200, cacheWrite: 0, totalTokens: 1200,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, totalFromProvider: false },
-        },
-        stopReason: "stop", timestamp: Date.now(),
-      };
-      const summaryStream = () => ({
-        async *[Symbol.asyncIterator]() {
-          yield { type: "start", partial: { ...message, content: [] } };
-          yield { type: "text_delta", contentIndex: 0, delta: "SUMMARY: condensed history.", partial: message };
-          yield { type: "done", reason: "stop", message };
-        },
-        result: async () => message,
-      });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: { search: async () => ({}) } as any,
-        domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
-        model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
-        streamFn: summaryStream as any,
-        models: { getModel: () => undefined } as any,
-        store,
-        sessionId: session.id,
-        getApiKey: async () => "probe-key",
-        taskBudget: { taskId: "t-302-memory", ledger: taskLedger },
-      });
-      const pipeline = (runtime as any).pipeline;
-      assert(!!pipeline, "the runtime built a memory pipeline for this session");
-      await pipeline.consolidate(
-        [
-          { role: "assistant", content: [{ type: "tool_use", name: "search", input: { query: "probe query" } }] },
-          { role: "user", content: "plenty of material" },
-          { role: "user", content: "plenty of material" },
-        ] as any,
-        900_000,
-        true,
-      );
-      await runtime.flushMemory();
-      const tokenSettles = taskLedger.settles.filter(s => s.dim === "tokens" && s.actual > 0);
-      assert(tokenSettles.length >= 1 && tokenSettles.every(s => s.scope === "t-302-memory"),
-        "the summary spend settles on the TASK ledger (got " + JSON.stringify(tokenSettles) + ")");
-      // The tail is not lost at flush end: the summary's tokens are on the same
-      // task row the main run reserved against (both scopes are the task id).
-      const mainRun = new ScopeLedger();
-      for await (const _ev of new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: { search: async () => ({}) } as any,
-        domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
-        model: { id: "m" } as any,
-        streamFn: usageStreamFn(150, 0) as any,
-        taskBudget: { taskId: "t-302-bare", ledger: mainRun },
-      }).run("bare")) { /* drain */ }
-      const bareTokenSettle = mainRun.settles.find(s => s.dim === "tokens");
-      assert(bareTokenSettle?.scope === "t-302-bare" && bareTokenSettle.actual === 150,
-        "a store-less task run still bills and settles its own task (compaction-free path)");
-    } finally {
-      try { store.close?.(); } catch { /* already closed */ }
-      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }
-    }
+    const store = fakeRuntimeStore();
+    const session = await store.createSession("chat");
+    const taskLedger = new ScopeLedger();
+    const message = {
+      role: "assistant",
+      content: [{ type: "text", text: "SUMMARY: condensed history." }],
+      api: "openai-completions", provider: "probe", model: "probe-model",
+      usage: {
+        input: 900, output: 100, cacheRead: 200, cacheWrite: 0, totalTokens: 1200,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, totalFromProvider: false },
+      },
+      stopReason: "stop", timestamp: Date.now(),
+    };
+    const summaryStream = () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: "start", partial: { ...message, content: [] } };
+        yield { type: "text_delta", contentIndex: 0, delta: "SUMMARY: condensed history.", partial: message };
+        yield { type: "done", reason: "stop", message };
+      },
+      result: async () => message,
+    });
+    const runtime = new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
+      retriever: { search: async () => ({}) } as any,
+      domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
+      model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
+      streamFn: summaryStream as any,
+      models: { getModel: () => undefined } as any,
+      store,
+      sessionId: session.id,
+      getApiKey: async () => "probe-key",
+      taskBudget: { taskId: "t-302-memory", ledger: taskLedger },
+    });
+    const pipeline = (runtime as any).pipeline;
+    assert(!!pipeline, "the runtime built a memory pipeline for this session");
+    await pipeline.consolidate(
+      [
+        { role: "assistant", content: [{ type: "tool_use", name: "search", input: { query: "probe query" } }] },
+        { role: "user", content: "plenty of material" },
+        { role: "user", content: "plenty of material" },
+      ] as any,
+      900_000,
+      true,
+    );
+    await runtime.flushMemory();
+    const tokenSettles = taskLedger.settles.filter(s => s.dim === "tokens" && s.actual > 0);
+    assert(tokenSettles.length >= 1 && tokenSettles.every(s => s.scope === "t-302-memory"),
+      "the summary spend settles on the TASK ledger (got " + JSON.stringify(tokenSettles) + ")");
+    // The tail is not lost at flush end: the summary's tokens are on the same
+    // task row the main run reserved against (both scopes are the task id).
+    const mainRun = new ScopeLedger();
+    for await (const _ev of new PiAgentRuntime({
+      env: process.env,
+      cwd: process.cwd(),
+      retriever: { search: async () => ({}) } as any,
+      domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
+      model: { id: "m" } as any,
+      streamFn: usageStreamFn(150, 0) as any,
+      taskBudget: { taskId: "t-302-bare", ledger: mainRun },
+    }).run("bare")) { /* drain */ }
+    const bareTokenSettle = mainRun.settles.find(s => s.dim === "tokens");
+    assert(bareTokenSettle?.scope === "t-302-bare" && bareTokenSettle.actual === 150,
+      "a store-less task run still bills and settles its own task (compaction-free path)");
   }
 
   // --- 7. #303: the late settlement window is bounded, and says which happened ---

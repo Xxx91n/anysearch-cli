@@ -3,13 +3,13 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import type { CompositionResult, MemoryRecallPort } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
 import { hostSnapshot } from "./host-snapshot.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
-import { recallProjectIndex } from "../project-index.js";
+import { normalizeProjectPaths, recallProjectIndex, resolveRecallProjects } from "../project-index.js";
 import { resolveRequestWorkspace } from "../request-workspace.js";
 import { currentProjectHeader } from "../mcp-context.js";
 import type { MemoryExpandErrorCode, MemoryExpandRequest } from "@anysearch-cli/store";
@@ -44,6 +44,9 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
       // (index writes) say which request caused it (#307).
       return withMcpTask(eng, "recall_memory", () => observeTool(eng, "recall_memory", ctx, async (span) => {
       try {
+        // 召回只吃 MemoryRecallPort；expandMemory / resolveQueryObject 是这台
+        // 机器上真 store 才有的读缝，留在具体对象上。
+        const store: MemoryRecallPort = eng.store;
         const { query, limit, projectPaths, expand } = args as {
           query: string; limit?: number; projectPaths?: string[]; expand?: MemoryExpandRequest;
         };
@@ -96,7 +99,7 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         // FTS5 memory recall with time decay.
         const { isTimeSensitive, isEvergreen } = await import("@anysearch-cli/store");
         // search the research archive (retrieval_results_fts), not messages.
-        const hits = await eng.store.searchMemory(query, lim);
+        const hits = await store.searchMemory(query, lim);
         // #277: which object the query named, and whether that could be told.
         // The store already holds the knowledge lane to the object; this is the
         // honest report the caller needs, because "object undetermined" and
@@ -125,23 +128,44 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectHits: Array<{ title: string; url: string; snippet: string; source: string; rank: number; createdAt: string; projectPath?: string }> = [];
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
-        if (hits.length < lim) {
-          const host = hostSnapshot(eng);
-          const explicitProjects = projectPaths ?? [];
-          // An explicit list makes resolveRecallProjects ignore the current
-          // workspace, so only pay for the header's path probe when it matters.
-          const hasExplicitScope = explicitProjects.some((value) => typeof value === "string" && value.trim().length > 0);
-          const projectRecall = await recallProjectIndex(
-            query,
-            lim - hits.length,
-            explicitProjects,
-            host.env,
-            host.cwd,
-            // HTTP: the workspace the host named in x-ans-project. stdio has no
-            // header here (always undefined); its current workspace comes from
-            // host.cwd through the per-connection branch.
-            hasExplicitScope ? undefined : resolveRequestWorkspace(currentProjectHeader(), host.env),
-          );
+        const host = hostSnapshot(eng);
+        const explicitProjects = normalizeProjectPaths(projectPaths ?? []);
+        const needsFallback = hits.length < lim;
+        // HTTP: the workspace named by x-ans-project; stdio leaves this
+        // undefined and uses host.cwd. Resolve it only when a scope check or
+        // fallback will use it.
+        const workspace = explicitProjects.length > 0 || needsFallback
+          ? resolveRequestWorkspace(currentProjectHeader(), host.env)
+          : undefined;
+        // An explicit scope is checked even when the internal hits already fill
+        // the limit, so a refusal and the audit line never depend on fallback.
+        const gate = !needsFallback && explicitProjects.length > 0
+          ? resolveRecallProjects(explicitProjects, host.env, host.cwd, workspace)
+          : undefined;
+        const projectRecall = needsFallback
+          ? await recallProjectIndex(
+              query,
+              lim - hits.length,
+              explicitProjects,
+              host.env,
+              host.cwd,
+              workspace,
+            )
+          : undefined;
+        // One audit line per explicit cross-project attempt. It rides on
+        // this recall's existing observation row, not a second database.
+        const audit = projectRecall?.audit ?? gate?.audit;
+        if (audit) {
+          span.addEvent("project_index.recall", {
+            "project.index.decision": audit.decision,
+            "project.index.source": audit.source,
+            "project.index.paths": JSON.stringify(audit.paths),
+            ...(audit.projects ? { "project.index.projects": JSON.stringify(audit.projects) } : {}),
+            ...(audit.failedPath ? { "project.index.failedPath": audit.failedPath } : {}),
+            ...(audit.reason ? { "project.index.reason": audit.reason } : {}),
+          });
+        }
+        if (projectRecall) {
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,
             url: hit.url,
@@ -151,8 +175,11 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             createdAt: hit.createdAt ?? "",
             ...(hit.projectPath ? { projectPath: hit.projectPath } : {}),
           }));
-          projectIndexNote = projectRecall.note;
           projectScope = projectRecall.projects;
+          // A refused scope and a config fault both stay visible on the note line.
+          if (projectRecall.note) projectIndexNote = projectRecall.note;
+        } else if (gate?.notes.length) {
+          projectIndexNote = gate.notes.join("; ");
         }
         // no attribution — recall_memory reads from memory store, not provider envelopes.
         const summary = JSON.stringify({

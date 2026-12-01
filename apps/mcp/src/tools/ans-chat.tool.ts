@@ -38,6 +38,7 @@ import {
   type BudgetStopReason,
   type ConsolidationMetering,
   type LlmSession,
+  type ChatSessionPort,
 } from "@anysearch-cli/kernel";
 import {
   formatLlmConfigGap,
@@ -381,7 +382,7 @@ export function registerAnsChat(
             metering = taskMetering;
           } else {
             metering = await resolveConsolidationMetering({
-              store: store as never,
+              store,
               scope,
               domain: eng.config,
               toCaps: (b) => toBudgetCaps(b as BudgetConfig),
@@ -578,8 +579,10 @@ export function registerAnsChat(
           // it is the explicit single-shot mode (fresh session each call).
           // Capture the old state before the resolver can register a new handle.
           // An already tracked chat must never silently create a fresh record.
+          // 会话查询走 ChatSessionPort；具体 store 满足它，所以这是普通赋值。
+          const sessionStore: ChatSessionPort = eng.store;
           const previousChat = typeof requestedSessionId === "string"
-            ? eng.store?.getChatSession?.(requestedSessionId) : undefined;
+            ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
           // "This handle has no record" and "I cannot tell what it has" are
           // different answers. Treating the second as the first would let an
           // unregistered handle answer from an empty in-memory session while a

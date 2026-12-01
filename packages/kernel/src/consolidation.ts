@@ -23,7 +23,7 @@ import {
   type ConsolidateVerifyVerdict,
 } from "@anysearch-cli/store";
 import { classifyClaim } from "./attribution";
-import type { BudgetLedgerPort } from "./ports";
+import type { BudgetLedgerPort, SessionPort } from "./ports";
 import type { TaskBudgetWiring } from "./task-budget";
 import type { LlmSession } from "./llm-init";
 import type { AliasJudgeFn, AliasJudgeVerdict } from "@anysearch-cli/store";
@@ -1184,16 +1184,6 @@ export function createConsolidationSeams(
   return { summarize, classify, verify, verifyFinal, judgeEntityAlias, usage };
 }
 
-/** The store capabilities metering needs. Structural so kernel keeps no store import. */
-export interface ConsolidationMeteringStore {
-  ensureSession(sessionId: string, domain: string): Promise<void>;
-  // `any` for the caps argument: the concrete store takes its own BudgetCaps
-  // type, and a structural port has to accept that without kernel importing it.
-  initBudget?: (sessionId: string, caps: any) => void;
-  clearBudgetCaps?: (sessionId: string) => void;
-  createBudgetLedger(): BudgetLedgerPort;
-}
-
 /**
  * Prepare metering for one run on the SESSION form: register the session row
  * and its caps, then report whether the run will actually be charged.
@@ -1205,7 +1195,8 @@ export interface ConsolidationMeteringStore {
  * because a broken budget must not turn a usable run into a failure.
  */
 export async function resolveConsolidationMetering(opts: {
-  store: ConsolidationMeteringStore;
+  // 这里只用这四个方法，形参按实际用法取，不用整个 SessionPort。
+  store: Pick<SessionPort, "ensureSession" | "initBudget" | "clearBudgetCaps" | "createBudgetLedger">;
   scope: { by: string; sessionIds: string[] };
   domain?: { budget?: unknown };
   // The wire caps for a declared [budget]. Takes `unknown` because kernel does

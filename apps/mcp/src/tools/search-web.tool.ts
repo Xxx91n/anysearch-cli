@@ -7,7 +7,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type RunRecordPort, type SessionPort } from "@anysearch-cli/kernel";
 import { buildVerticalSpec, isPartialPool } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -145,8 +145,9 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           // signal aborts while the session row is being minted.
           if (!signal?.aborted) {
             try {
-              const session = await eng.store.createSession("mcp");
-              if (!signal?.aborted) await eng.store.saveResults(session.id, envelope.results);
+              const store: SessionPort & RunRecordPort = eng.store;
+              const session = await store.createSession("mcp");
+              if (!signal?.aborted) await store.saveResults(session.id, envelope.results);
             } catch (e) {
               // ponytail: auto-index is best-effort, don't block search response.
               process.stderr.write("search_web auto-index error: " + (e instanceof Error ? e.message : String(e)) + "\n");
