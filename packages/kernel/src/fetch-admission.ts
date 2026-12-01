@@ -20,7 +20,7 @@ export const FETCH_LIMITS = {
   maxCharacters: 4000,
 } as const;
 
-/** The same two lists the URL gates read — one type, so a field rename moves both. */
+/** Design: the same two lists the URL gates read — one type, so a field rename moves both. */
 export type FetchPolicy = HostPolicy;
 
 export type FetchRejectReason =

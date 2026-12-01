@@ -11,8 +11,8 @@
 // same today. Fixing it means teaching the bare pass IDN, which is a new rule for
 // the gates, not a tidy-up — tracked as #781.
 //
-// No dependencies on purpose: this module is bundled into hook processes, and
-// importing the retriever barrel would drag typebox into every hook bundle.
+// Design: no dependencies on purpose — this module is bundled into hook processes,
+// and importing the retriever barrel would drag typebox into every hook bundle.
 
 import { TLD_SNAPSHOT } from "./tlds.generated.js";
 
@@ -64,6 +64,9 @@ const NON_HTTP_SCHEMES: Record<string, true> = {
 // Explicit http(s) URLs. The lookbehind keeps `xhttps://` out and the character
 // class stops at whitespace, quotes and angle brackets.
 const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
+// A scheme prefix at the start of a value (`https://`, `x://`). The character
+// class is the RFC 3986 scheme grammar, so an unknown scheme still counts.
+const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 // Bare candidates: at least two dot-separated runs, ASCII only, optional port and
 // path. The path stops at any non-ASCII byte, so `看example.com/a这个` yields
 // `example.com/a` rather than swallowing the CJK that follows it. The lookbehinds
@@ -89,7 +92,13 @@ function trimPunctuation(candidate: string): string {
     const last = text.slice(-1);
     if (/[.,;:!?'"]/.test(last)) { text = text.slice(0, -1); continue; }
     const open = BRACKET_OPEN[last];
-    if (open !== undefined && text.lastIndexOf(last) > text.lastIndexOf(open)) { text = text.slice(0, -1); continue; }
+    if (open !== undefined) {
+      // A balanced pair inside a path is part of the URL; only the extra closing
+      // brackets a sentence leaves behind are trimmed (GFM autolink rule).
+      const closes = text.split(last).length - 1;
+      const opens = text.split(open).length - 1;
+      if (closes > opens) { text = text.slice(0, -1); continue; }
+    }
     return text;
   }
 }
@@ -109,7 +118,9 @@ function validHost(host: string): boolean {
 
 /** The host part of a URL the parser rejected: authority minus userinfo, port and any `%…` tail. */
 function authorityHost(raw: string): string | null {
-  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#\s]+)/.exec(raw)?.[1] ?? "";
+  const prefix = SCHEME_PREFIX.exec(raw);
+  if (!prefix) return null;
+  const authority = raw.slice(prefix[0].length).split(/[/?#\s]/)[0];
   if (authority.length === 0) return null;
   const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
   const ipv6 = /^\[[0-9A-Fa-f:.]+\]/.exec(hostPort)?.[0];
@@ -198,7 +209,7 @@ function hostFieldCandidates(value: string): HostCandidate[] {
   const raw = value.trim();
   if (raw.length === 0) return [];
   const hosts: string[] = [];
-  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw)) {
+  if (SCHEME_PREFIX.test(raw)) {
     try {
       hosts.push(new URL(raw).hostname);
     } catch {
@@ -219,7 +230,7 @@ const ROUTING_ID = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 
 /** Does this value carry URL syntax — a scheme, path, query, port or `www.`? */
 function urlShaped(value: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value) ||
+  return SCHEME_PREFIX.test(value) ||
     /^www\./i.test(value) || /[/?#]/.test(value) || /:\d+(?:$|[/?#])/.test(value);
 }
 

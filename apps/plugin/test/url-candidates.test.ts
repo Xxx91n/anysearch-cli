@@ -115,7 +115,10 @@ test("a path or a port is a strong signal, so those forms are still read", () =>
 test("trailing punctuation is trimmed, paired brackets inside the path are kept", () => {
   assert.deepEqual(hosts("(example.com/a)."), ["example.com"]);
   assert.deepEqual(hosts("example.com/a,"), ["example.com"]);
-  assert.deepEqual(hosts("see example.com/wiki/Foo_(bar)"), ["example.com"]);
+  // A balanced pair belongs to the path; the reason must not show a mangled URL.
+  assert.deepEqual(hostCandidates("see example.com/wiki/Foo_(bar)"), [
+    { host: "example.com", raw: "example.com/wiki/Foo_(bar)", from: "bare" },
+  ]);
 });
 
 test("CJK glued to the URL is not swallowed", () => {

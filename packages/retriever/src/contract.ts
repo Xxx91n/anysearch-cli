@@ -429,10 +429,10 @@ export interface EnvelopeFailedCredentialSources {
 }
 export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
 
-// Fused envelope: the output of RRF consensus fusion across N providers.
 /** Why the domain policy left nothing: an allow list was in force, or a deny-only list dropped every arrival. */
 export type AbstainReason = "domain_filter_empty" | "domain_filter_denied";
 
+// Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
   results: NormalizedResult[];
   answers: string[];
