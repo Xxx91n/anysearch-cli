@@ -501,10 +501,9 @@ export interface FusedEnvelope {
       // existed; `gate: "pre"` means the providers returned nothing.
       // `domain_filter_denied`: the denylist dropped every arrival — a
       // deny-only policy, or a mixed policy where every drop was a deny match.
-      // `domain_filter_blocked`: allow and deny are both set, at least one
-      // arrival was dropped by the denylist and at least one by the allowlist;
-      // the gate cannot attribute the empty pool to one list, so callers must
-      // not blame the allowlist.
+      // `domain_filter_blocked`: the gate cannot attribute every removal to one
+      // list — the allowlist and denylist each dropped an arrival, or an
+      // arrival's URL did not parse. Callers must not blame the allowlist.
       reason: AbstainReason;
       domain?: string;
       preFiltered: number;

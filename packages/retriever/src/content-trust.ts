@@ -195,8 +195,9 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// Design: the verdict is decided in url-decision.ts — this only translates it into
-// the {allowed, requiresHitl} pair engine's result filter already consumes.
+// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` exposes
+// the host verdict for the engine gate; `shouldAllowUrl` translates it into the
+// {allowed, requiresHitl} pair the HITL/eval callers consume.
 export type UrlPolicyDecision = HostDecision | "invalid";
 
 /** The raw host verdict, before the label translation. One parse for both

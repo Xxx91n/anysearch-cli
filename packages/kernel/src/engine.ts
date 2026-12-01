@@ -203,9 +203,9 @@ function computeVariance(values: number[]): number {
 
 // post-filter adjudication — reuses decideUrlPolicy so the gate
 // shares the store-level policy semantics (deny evaluated first; an allow entry
-// matches host or subdomain suffix; the label here is always "retrieved", so
-// every verdict but "allow" drops). Scheme-less normalized URLs get an https://
-// prefix so URL parsing sees the same host.
+// matches host or subdomain suffix; every verdict but "allow" drops).
+// Scheme-less normalized URLs get an https:// prefix so URL parsing sees the
+// same host.
 function adjudicateUrlPolicy(
   url: string,
   policy: { allow: readonly string[]; deny: readonly string[] },
@@ -524,6 +524,7 @@ export class RetroaererdEngine {
     let gateIn = 0;
     let gateDropped = 0;
     let gateDenied = 0;
+    let gateAllowMissed = 0;
     let gateSurvivors = 0;
     // Request-level deadline: the clock starts at fan-out, not when enough
     // results arrive. Unsettled arms are aborted at the deadline; if every arm
@@ -658,6 +659,7 @@ export class RetroaererdEngine {
               if (verdict !== "allow") {
                 gateDropped += 1;
                 if (verdict === "deny") gateDenied += 1;
+                else if (verdict === "ask") gateAllowMissed += 1;
                 continue;
               }
             }
@@ -815,18 +817,18 @@ export class RetroaererdEngine {
         ...armCounts,
       });
     }
-    // Attribute the drop only when one list accounts for every removal. A deny
+    // Attribute the drop only when one cause accounts for every removal. A deny
     // match is not "outside the allowed domains": the denylist overrode the
-    // allowlist. When both lists contributed, the gate cannot pick one, so the
-    // reason stays neutral and the CLI/MCP line names neither.
+    // allowlist. A pure allowlist miss is the allowlist story. Anything else —
+    // both lists contributing, or an arrival whose URL did not parse — cannot
+    // be pinned on one list, so the reason stays neutral and the CLI/MCP line
+    // names neither.
     const abstainReason: AbstainReason =
-      !domainPolicy || gateDropped === 0
+      !domainPolicy || gateDropped === 0 || gateAllowMissed === gateDropped
         ? "domain_filter_empty"
         : gateDenied === gateDropped
           ? "domain_filter_denied"
-          : gateDenied > 0
-            ? "domain_filter_blocked"
-            : "domain_filter_empty";
+          : "domain_filter_blocked";
 
     const envelope: FusedEnvelope = {
       results: rankedResults,

@@ -161,6 +161,17 @@ async function main() {
   assert(r6e.metadata.abstain?.reason === "domain_filter_blocked", "both lists: reason does not pick a list");
   assert(r6e.metadata.abstain?.gate === "post", "both lists: gate=post");
 
+  // 6f. Both lists set, but every drop is a deny match: the denylist alone
+  // accounts for the empty pool, so the reason may still name it.
+  const cap6f = mockProvider("cap", ["https://bad.docs.example/x"], true);
+  const eng6f = new RetroaererdEngine([cap6f], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: ["bad.docs.example"], policyVersion: "both-deny" }),
+    domainName: "docs",
+  });
+  const r6f = await eng6f.search({ query: "q", mode: "fast" });
+  assert(r6f.results.length === 0, "both lists, all denied: every arrival dropped");
+  assert(r6f.metadata.abstain?.reason === "domain_filter_denied", "both lists, all denied: reason names the denylist");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();

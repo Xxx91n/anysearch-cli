@@ -35,10 +35,10 @@ export function formatAbstainLine(abstain: {
 }): string {
   // A deny-only policy has no allowlist, so "within allowed <domain>" would tell
   // the user the wrong cause: nothing was outside the allowlist, the denylist
-  // dropped every arrival. With both lists contributing drops the gate cannot
-  // attribute them, so the line names neither. `gate: "pre"` means nothing
-  // arrived, so no allowlist emptied the pool either; the domain still names
-  // which policy was checked.
+  // dropped every arrival. When the gate cannot attribute every drop to one
+  // list (both lists contributed, or a URL did not parse), the line names
+  // neither. `gate: "pre"` means nothing arrived, so no allowlist emptied the
+  // pool either; the domain still names which policy was checked.
   const domain = abstain.domain ?? "the";
   let why: string;
   if (abstain.reason === "domain_filter_denied") {
