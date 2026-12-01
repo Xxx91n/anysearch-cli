@@ -791,6 +791,10 @@ function stepStaticAssertions() {
     const prefsPath = path.join(ROOT, "packages/store/src/t0-preferences.ts");
     if (!fs.existsSync(prefsPath)) fail("1o: store preference module missing");
     // The source gate and the trust columns of the preference write path.
+    // These token checks only catch a vanished identifier or column name; the
+    // source-gate behavior is pinned by packages/store/test/t0-preferences.test.ts,
+    // which runs in step 3. --quick skips that step, so a quick gate does not
+    // check it.
     const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
       if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
@@ -803,8 +807,9 @@ function stepStaticAssertions() {
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     // Ask the product's SQLite for the real columns and let it build the schema.
     // Design: a missing better-sqlite3 is a red gate (exit 1), not "could not
-    // check" (exit 2) — the dep is declared in packages/store/package.json, so
-    // absence means a broken install, and exit 2 would let that pass unverified.
+    // check" (exit 2). The dep is declared in packages/store/package.json, so a
+    // failed load means the install is broken; both exits stop CI, so exit 2
+    // only blurs "broken install" with "test did not run".
     let Sqlite;
     try {
       Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
