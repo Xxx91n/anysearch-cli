@@ -1,20 +1,14 @@
-// The HTTP MCP transport has no per-connection workspace. The host driving the
-// tools there (the dsh adapter) names its project in the x-ans-project request
-// header, so it never has to pose as a model argument.
+// x-ans-project: the header a host uses to name its workspace on HTTP MCP
+// requests. The value is the project root, percent-encoded (HTTP header values
+// are ByteString-only, so a raw non-ASCII path would make fetch throw).
 //
 // A usable header is an absolute path that resolves to a project root; a
-// missing, relative, or unrooted header means "no workspace". "No workspace"
-// is a plain answer, not a quiet fallback to the server's own cwd: a
-// long-running server serves many callers, so its start directory is nobody's
-// project.
+// missing, relative, unrooted, ambiguous (duplicate), or undecodable header all
+// mean "no workspace". It never falls back to the server's own cwd.
 import { isAbsolute } from "node:path";
 import { resolveProjectContext } from "@anysearch-cli/store";
 
-/**
- * Resolve a candidate path to the project root it names, or the reason it does
- * not resolve to one. Shared by the x-ans-project validator and the explicit
- * projectPaths check so the two cannot drift.
- */
+/** Resolve a candidate path to its project root, or why it is not one. */
 export function resolveProjectRoot(
   candidate: string,
   env: NodeJS.ProcessEnv,
@@ -25,26 +19,28 @@ export function resolveProjectRoot(
 }
 
 /**
- * Decode a project header value back to a filesystem path. The dsh adapter
- * percent-encodes the path so a non-ASCII project root survives HTTP headers
- * (header values are ByteString-only, and a raw non-ASCII value makes fetch
- * throw). Falls back to the raw value when it is not valid percent-encoding.
+ * Decode a project header value back to a filesystem path. Two or more values
+ * for one header are ambiguous and count as none; a value that is not valid
+ * percent-encoding also counts as none (never used raw, so a bad encoding cannot
+ * slip through as a path).
  */
 export function decodeProjectHeader(raw: string | string[] | undefined): string | undefined {
+  if (Array.isArray(raw) && raw.length !== 1) return undefined;
   const value = Array.isArray(raw) ? raw[0] : raw;
   const candidate = typeof value === "string" ? value.trim() : "";
   if (candidate.length === 0) return undefined;
   try {
     return decodeURIComponent(candidate);
   } catch {
-    return candidate;
+    return undefined;
   }
 }
 
 /**
  * Validate the x-ans-project header and return the project root it names, or
- * undefined when it is absent, relative, or does not resolve to a project root.
- * Never falls back to a default directory.
+ * undefined when it is absent or unusable. The reason is not surfaced: a
+ * rejected header always reads as "no per-request workspace", so a local path
+ * is never echoed back through it.
  */
 export function resolveRequestWorkspace(
   raw: string | string[] | undefined,

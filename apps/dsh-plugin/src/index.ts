@@ -176,11 +176,9 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
 async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
   const base = mcpBaseUrl();
   const token = mcpBearer();
-  // The MCP HTTP transport has no per-request workspace. This host names its
-  // project out of band in the x-ans-project request header, never in the
-  // model's projectPaths argument (#728): the workspace and the model's
-  // cross-project scope are two different things now. A projectPaths the model
-  // chose itself passes through untouched.
+  // The host's workspace rides the x-ans-project request header, percent-encoded
+  // so a non-ASCII project root survives the header. A projectPaths the model
+  // chose itself is sent through untouched.
   const root = projectRoot();
   const key = base + '|' + token;
   for (let attempt = 0; attempt < 2; attempt++) {

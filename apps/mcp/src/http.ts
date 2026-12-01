@@ -102,11 +102,13 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      // #728: the host names its workspace out of band in x-ans-project. Only a
-      // tools/call can use it (recall_memory), so skip the path probe for
-      // initialize / notifications. A missing or unusable header means "no
-      // workspace" — never a silent fall back to the server's cwd.
-      const projectWorkspace = (req.body as { method?: unknown } | undefined)?.method === "tools/call"
+      // #728: only recall_memory reads the workspace, so resolve x-ans-project
+      // just for that call and skip the path probe for every other tool. A
+      // missing or unusable header means "no workspace" — never a silent fall
+      // back to the server's cwd.
+      const rpc = req.body as { method?: unknown; params?: { name?: unknown } } | undefined;
+      const isRecall = rpc?.method === "tools/call" && rpc?.params?.name === "recall_memory";
+      const projectWorkspace = isRecall
         ? resolveRequestWorkspace(req.headers[ANS_PROJECT_HEADER], hostSnapshot(engine).env)
         : undefined;
       await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal, projectWorkspace }, () => t.handleRequest(req, res, req.body));
