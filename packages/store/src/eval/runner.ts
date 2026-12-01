@@ -473,7 +473,7 @@ export async function runCase(spec: CaseSpec, makeStore: StoreFactory = defaultF
               if ("rejected" in r) { rejection = r.rejected; break; }
               last = r.correctionCount;
             }
-            const rejectedOk = rejection !== null && op.expectCount === undefined;
+            const rejectedOk = rejection !== null && rejection === op.expectRejectedReason && op.expectCount === undefined;
             const countOk = rejection === null && op.expectCount !== undefined && last === op.expectCount;
             const expected = op.expectRejectedReason ?? (op.expectCount !== undefined ? "count=" + op.expectCount : "nothing");
             const actual = rejection ? "rejected=" + rejection : "count=" + last;
