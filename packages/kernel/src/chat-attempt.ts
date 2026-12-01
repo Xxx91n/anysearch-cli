@@ -30,7 +30,7 @@ import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import { piSessionKey } from "./pi-runtime";
 import { forkChatSession } from "./fork-session";
 import { recoverPiSessionRecord } from "./pi-session-recovery";
-import type { SessionStorePort } from "./ports";
+import type { ChatSessionPort } from "./ports";
 import {
   SESSION_LEASE_DIRNAME,
   acquireSessionLease,
@@ -115,7 +115,7 @@ export type ChatCollisionChoice = "stop" | "wait" | { fork: string };
 
 export interface ChatAttemptOptions {
   /** Store holding the session row and its chat_projects state. */
-  store?: SessionStorePort;
+  store?: ChatSessionPort;
   /** The handle this attempt belongs to. No handle = nothing to record. */
   sessionId?: string;
   /**
@@ -226,7 +226,7 @@ export async function runChatAttempt(
  */
 async function runBody(
   body: (ctx: ChatAttemptContext) => Promise<ChatAttemptOutcome>,
-  store: SessionStorePort | undefined,
+  store: ChatSessionPort | undefined,
   sessionId: string | undefined,
   projectRoot: string | null,
   recoverInterruptedTurn?: ChatAttemptContext["recoverInterruptedTurn"],

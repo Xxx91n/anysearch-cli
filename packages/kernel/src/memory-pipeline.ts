@@ -40,7 +40,7 @@ const COMPACTION_RESERVE_TOKENS = 16_384;
 const BACKGROUND_SUMMARY_TIMEOUT_MS = 90_000;
 import { IR_CUSTOM_INSTRUCTIONS } from "./ir-schema";
 import { accumulateUsage, emptyUsageTotals, toSummaryUsage, type SummaryUsage } from "./usage";
-import type { RetrieverPort, SessionStorePort, DomainConfigPort, SummarySuspensionPort } from "./ports";
+import type { AnchorPort, DomainConfigPort, MemoryRecallPort, PreferenceReadPort, RetrieverPort, SummaryRebuildPort } from "./ports";
 import { rebuildSuspendedSummary, type SummaryRebuildAttempt } from "./summary-rebuild";
 import { RagAdapterRegistry, RAG_CONTEXT_TAG, RAG_DEFAULT_LIMIT, RAG_QUERY_MAX_CHARS, isDynamicRagAdapter } from "./rag-adapter";
 import { buildRecoveryDigest, RECOVERY_DIGEST_TAG } from "./recovery-digest";
@@ -54,7 +54,7 @@ import { rewriteQuery, classifyQdf } from "./query-rewrite";
 // applies the cap itself.
 import {
   isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS, signedRowIdRef,
-  type LegacySummaryState, type CompactionConfig,
+  type LegacySummaryState, type CompactionConfig, type SummarySourceRef, type SummaryRead,
 } from "@anysearch-cli/store"; // no inline regex copies
 import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { LlmRewriteFn } from "./query-rewrite";
@@ -81,8 +81,32 @@ export interface TaggedGap {
   traceId: string;
 }
 
+/**
+ * #263: 摘要的依赖出处。7 个方法全可选：不记出处的 store 保持 #263 之前的行为
+ * （摘要照旧注入），pipeline 用之前先探一下在不在。真 store 七个都实现，可选
+ * 只是给手工构造的 store 留余地。
+ */
+export interface SummaryProvenancePort {
+  suspendedSummaryAnchorIds?(sessionId: string): Set<number>;
+  resolveSummarySources?(urls: string[]): SummarySourceRef[];
+  resolveSummarySourcesFromReads?(reads: SummaryRead[]): SummarySourceRef[];
+  summarySourcesForAnchor?(anchorId: number): SummarySourceRef[];
+  prepareLegacySummary?(sessionId: string, anchorId: number): LegacySummaryState | null;
+  claimLegacySummary?(sessionId: string, anchorId: number, evidenceKey: string): boolean;
+  finishLegacySummary?(sessionId: string, anchorId: number, evidenceKey: string,
+    result: { outcome: string; reasons: string[]; newAnchorId: number | null; usage?: unknown }): void;
+}
+
+/**
+ * pipeline 用到的几口：锚点、召回、偏好、摘要出处，外加可选的重建摘要
+ * plan/write（`SummaryRebuildPort` 用 Partial 并入——不支持重建的 store
+ * 不实现它们）。
+ */
+export type MemoryPipelineStorePort =
+  AnchorPort & MemoryRecallPort & PreferenceReadPort & SummaryProvenancePort & Partial<SummaryRebuildPort>;
+
 export interface MemoryPipelineDeps {
-  store: SessionStorePort;
+  store: MemoryPipelineStorePort;
   models?: any; // Models object for generateSummaryWithUsage
   retriever: RetrieverPort;
   domain: DomainConfigPort;
@@ -151,7 +175,7 @@ export interface ConsolidateResult {
  * @returns The sources, or `{ok: false}` when a read failed.
  */
 export function readSummarySourcesForWrite(
-  store: unknown,
+  store: SummaryProvenancePort,
   req: {
     gapUrls: Array<string | null | undefined>;
     // #263: the gap's reads with their archive row ids when the search path
@@ -167,14 +191,9 @@ export function readSummarySourcesForWrite(
     previousAnchorId?: number;
   },
 ): { ok: true; sources: Array<{ kind: "material" | "knowledge"; id: number }> } | { ok: false } {
-  const s = store as {
-    resolveSummarySources?: (urls: string[]) => unknown;
-    resolveSummarySourcesFromReads?: (reads: Array<{ url: string; rowId?: number | null }>) => unknown;
-    summarySourcesForAnchor?: (anchorId: number) => unknown;
-  };
-  const hasResolve = typeof s?.resolveSummarySources === "function";
-  const hasReads = typeof s?.resolveSummarySourcesFromReads === "function";
-  const hasInherit = typeof s?.summarySourcesForAnchor === "function";
+  const hasResolve = typeof store.resolveSummarySources === "function";
+  const hasReads = typeof store.resolveSummarySourcesFromReads === "function";
+  const hasInherit = typeof store.summarySourcesForAnchor === "function";
   const inheritIds = [
     ...(req.previousAnchorIds ?? []),
     ...(req.previousAnchorId !== undefined ? [req.previousAnchorId] : []),
@@ -206,14 +225,14 @@ export function readSummarySourcesForWrite(
       reads.push({ url, rowId: hasRowId ? rowId : null });
     }
     if (hasReads && reads.length > 0) {
-      sources.push(...((s.resolveSummarySourcesFromReads!(reads) ?? []) as typeof sources));
+      sources.push(...(store.resolveSummarySourcesFromReads!(reads) ?? []));
     } else if (hasResolve) {
       const urls = (req.gapUrls ?? []).filter((u): u is string => typeof u === "string" && u.length > 0);
-      sources.push(...((s.resolveSummarySources!(urls) ?? []) as typeof sources));
+      sources.push(...(store.resolveSummarySources!(urls) ?? []));
     }
     if (hasInherit) {
       for (const id of inheritIds) {
-        sources.push(...((s.summarySourcesForAnchor!(id) ?? []) as typeof sources));
+        sources.push(...(store.summarySourcesForAnchor!(id) ?? []));
       }
     }
   } catch {
@@ -900,8 +919,8 @@ export class MemoryPipeline {
 
   /** Does the store expose the rebuild seams at all? */
   private hasRebuildSeam(): boolean {
-    const probe = this.deps.store as unknown as { planSummaryRebuild?: unknown; writeRebuiltSummaryAnchor?: unknown };
-    return typeof probe?.planSummaryRebuild === "function" && typeof probe?.writeRebuiltSummaryAnchor === "function";
+    return typeof this.deps.store.planSummaryRebuild === "function"
+      && typeof this.deps.store.writeRebuiltSummaryAnchor === "function";
   }
 
   /**
@@ -1148,10 +1167,9 @@ export class MemoryPipeline {
       // exists to stop. So the two summary slots are skipped for this turn.
       let suspended: Set<number> = new Set();
       let suspensionUnknown = false;
-      const readSuspended = (store as unknown as SummarySuspensionPort).suspendedSummaryAnchorIds;
-      if (typeof readSuspended === "function") {
+      if (typeof store.suspendedSummaryAnchorIds === "function") {
         try {
-          suspended = readSuspended.call(store, sessionId);
+          suspended = store.suspendedSummaryAnchorIds(sessionId);
         } catch {
           suspensionUnknown = true;
         }
@@ -1701,10 +1719,7 @@ export class MemoryPipeline {
           rewriteQuery(l2Query, qdf, this.deps.llmRewriteFn)
             .then((variants) => {
               // Optional call: searchMemoryMulti present on -capable stores. Fall back to single-query.
-              const s: any = store as any;
-              const searchPromise: Promise<any[]> = typeof s.searchMemoryMulti === "function"
-                ? s.searchMemoryMulti(variants, 5)
-                : store.searchMemory(l2Query, 5);
+              const searchPromise = store.searchMemoryMulti?.(variants, 5) ?? store.searchMemory(l2Query, 5);
               return searchPromise.then((hits) => ({ hits, variants }));
             })
             .then(({ hits, variants }) => {

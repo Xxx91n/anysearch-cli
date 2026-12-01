@@ -44,7 +44,9 @@ const mockStore: SessionStore = {
   saveAnchor: async () => {},
   getAnchors: async () => [],
 };
-const mockEngine: CompositionResult = { retriever: mockRetriever, store: mockStore };
+// The engine type names the concrete store (the assembly root is the one place
+// that knows the implementation), so a hand-built double is cast here.
+const mockEngine = { retriever: mockRetriever, store: mockStore } as unknown as CompositionResult;
 
 // Factory pattern: each call returns a fresh server. Non-null / typeof checks
 // were removed here — the McpServer return type guarantees them, and the real

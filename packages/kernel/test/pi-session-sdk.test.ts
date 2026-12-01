@@ -21,7 +21,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
-import { SqliteSessionStore } from "@anysearch-cli/store";
+import { fakeRuntimeStore } from "./helpers/fake-store";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { estimateTranscriptTokens } from "../src/message-text";
 import { PiAgentRuntime, resolveReserveInputTokens } from "../src/pi-runtime";
@@ -167,7 +167,7 @@ async function drain(run: AsyncIterable<any>) {
 
 async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "ans-258-sdk-"));
-  const store = new SqliteSessionStore(join(workDir, "anysearch.db"));
+  const store = fakeRuntimeStore();
 
   try {
     // ---------- C1 zero host-resource discovery ----------
