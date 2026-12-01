@@ -20,7 +20,7 @@
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
 import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
-import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
+import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
 import { resolveProjectRoot } from "./request-workspace.js";
@@ -56,12 +56,12 @@ export interface ProjectIndexScopeAudit {
 }
 
 const DENY_NOTE = "project index unavailable: project_not_allowlisted "
-  + "(add the project to ~/.ans/config.toml [recall].projects)";
+  + "(add the project to " + RECALL_ALLOWLIST_SECTION + " in the user config)";
 
 /**
  * Normalize a model-supplied path list: trim, drop empty entries, and collapse
- * duplicate spellings. The MCP schema rejects duplicates before this runs;
- * direct callers still get one scope.
+ * duplicate spellings. The wire schema caps the raw count; duplicate spellings
+ * collapse here, for the tool call and for direct callers alike.
  */
 export function normalizeProjectPaths(explicit: readonly string[]): string[] {
   return [...new Set(
@@ -137,8 +137,8 @@ export function resolveRecallProjects(
       const root = resolved.root;
       // Every candidate resolves to its nearest project root, so a path inside
       // the current workspace is a current-workspace read, not a new grant.
-      // List entries are compared as written: an entry must itself be a project
-      // root, and a subdirectory entry does not grant its parent.
+      // A list entry must itself be a project root; a subdirectory entry does
+      // not grant its parent.
       const isCurrent = currentRoot !== undefined && samePath(root, currentRoot);
       const listed = allow.projects.some((entry) => samePath(entry, root));
       if (!isCurrent && !listed) return deny(candidate);
@@ -164,7 +164,7 @@ export function resolveRecallProjects(
     return {
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only "
-        + "for projects the user listed in ~/.ans/config.toml [recall].projects"],
+        + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in their user config"],
     };
   }
   const current = resolveProjectContext(cwd, env);
