@@ -810,28 +810,30 @@ function stepStaticAssertions() {
     } catch (err) {
       failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + (err instanceof Error ? err.message : String(err)));
     }
-    const db = new Sqlite(":memory:");
-    const problems = [];
+    let db;
     try {
-      try {
-        db.exec(fs.readFileSync(schemaPath, "utf8"));
-      } catch (err) {
-        problems.push("schema.sql does not build: " + (err instanceof Error ? err.message : String(err)));
-      }
-      if (problems.length === 0) {
-        const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
-        if (t0Cols.length === 0) {
-          problems.push("t0_preferences table missing");
-        } else {
-          for (const col of ["source_label", "trace_id"]) {
-            if (!t0Cols.includes(col)) problems.push("t0_preferences schema missing " + col);
-          }
+      db = new Sqlite(":memory:");
+    } catch (err) {
+      failUnverifiable("1o: better-sqlite3 native binding failed: " + (err instanceof Error ? err.message : String(err)));
+    }
+    let problem;
+    try {
+      db.exec(fs.readFileSync(schemaPath, "utf8"));
+      const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
+      if (t0Cols.length === 0) {
+        problem = "t0_preferences table missing";
+      } else {
+        for (const col of ["source_label", "trace_id"]) {
+          if (!t0Cols.includes(col)) problem ??= "t0_preferences schema missing " + col;
         }
       }
+    } catch (err) {
+      problem = "schema.sql does not build: " + (err instanceof Error ? err.message : String(err));
     } finally {
+      // A live native handle can abort at process exit on macOS.
       db.close();
     }
-    for (const problem of problems) fail("1o: " + problem);
+    if (problem) fail("1o: " + problem);
     for (const col of ["source_label", "trace_id"]) {
       if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
         fail("1o: t0_preferences migration missing " + col);
