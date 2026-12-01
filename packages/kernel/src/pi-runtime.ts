@@ -321,7 +321,7 @@ export function createSearchTool(
   onResults?: (urls: string[], results: NormalizedResult[]) => void,
   // #259: the archive writer for this session, or absent when the runtime has
   // no wired session (nothing is indexed then).
-  archive?: { store: ArchiveStorePort; sessionId: string },
+  archive?: { store: RunRecordPort & FetchStorePort; sessionId: string },
   /** Stamp m: handles and write tickets only when the fetch tool is registered. */
   fetchRegistered = false,
 ): AgentTool {
@@ -365,7 +365,7 @@ export function createSearchTool(
       const archiveIds = await indexSearchResults(archive, rawEnvelope.results, signal);
       let ticketWriteOk = true;
       if (fetchRegistered && archive && archiveIds) {
-        ticketWriteOk = await writeSearchTickets(archive.store as FetchStorePort, archive.sessionId, archiveIds);
+        ticketWriteOk = await writeSearchTickets(archive.store, archive.sessionId, archiveIds);
       }
       const envelope = stampArchiveRowIds(rawEnvelope, archiveIds, fetchRegistered && ticketWriteOk);
       // every retrieved payload crosses the LLM boundary through wrapRetrieved
@@ -441,15 +441,12 @@ export interface RunRecordPort {
   saveResultsWithIds?(sessionId: string, results: NormalizedResult[]): Promise<Array<number | null>>;
 }
 
-/** 搜索归档 + 页/票据写：runtime 自己用的那两半。 */
-type ArchiveStorePort = RunRecordPort & FetchStorePort;
-
 /**
  * Design: runtime 自己只写运行记录和页/票据，但它也是 memory pipeline 的
  * 构造点，所以把 pipeline 那几口一并带上。pipeline 的 deps 因此可以保持
  * 只列自己用到的口，不用为了「传得进来」而放宽。
  */
-export type RuntimeStorePort = ArchiveStorePort & MemoryPipelineStorePort;
+export type RuntimeStorePort = RunRecordPort & FetchStorePort & MemoryPipelineStorePort;
 
 export interface PiAgentRuntimeOptions {
   retriever: RetrieverPort;
@@ -799,7 +796,7 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: { store: ArchiveStorePort; sessionId: string };
+  private readonly archive?: { store: RunRecordPort & FetchStorePort; sessionId: string };
   // How much of the memory pipeline's own spend has already been settled, so a
   // repeated flushMemory adds only the new delta instead of billing twice.
   private settledMemoryTokens = 0;

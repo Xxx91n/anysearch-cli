@@ -57,7 +57,8 @@ export interface RetrieverPort {
 
 /**
  * Design: 先收窄，假实现才写得出来；假实现就是第二份 adapter。决策 2A 要的第二份，就是它。
- * 这道缝早就开了（`ports.ts` 里原来只是个薄别名），这次不是新开，是改尺寸。
+ * （2A 的原话出自已删除的 ADR-0006：「一个实现不算缝，两个才算」。它管的是要不要开缝；
+ * 这道缝早就开了——原来 `SessionStorePort` 只是个薄别名——这次是改尺寸，不是新开。）
  *
  * 一个口只列一个消费方真正用到的方法。口与口之间不互相继承：store 的真实现
  * 本来就同时满足它们，而假的实现只写自己那份。
@@ -200,9 +201,7 @@ export interface TaskBudgetScope {
 // Read-side design is settled in #186 (T8): the kernel memory pipeline reads the
 // last anchor on resume and injects a recovery summary once (#189). The engine
 // itself still only writes.
-export interface ResumeAnchorsPort {
-  saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void>;
-}
+export type ResumeAnchorsPort = Pick<AnchorPort, "saveAnchor">;
 
 /**
  * #264 (D9): rebuilding a suspended summary from current sources.

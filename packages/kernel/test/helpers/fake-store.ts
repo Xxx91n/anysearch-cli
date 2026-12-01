@@ -1,8 +1,8 @@
 // 假 store：kernel 测试用，不开 SQLite。
 //
 // Design: 端口收窄的收据就是这些假实现。每个类只写自己那一口的方法；测试要
-// 把几口拼成一个 store 时用下面两个组合函数。方法写成箭头函数，展开以后 this
-// 仍然指向原来的那个实例，所以数组引用也对得上。
+// 把几口拼成一个 store 时用下面三个组合函数。组合时方法绑到拼出来的对象上，
+// 所以 `store.memoryHits = [...]` 这种替换对 `searchMemory()` 立刻生效。
 
 import type {
   ChatSessionEntry,
@@ -22,12 +22,12 @@ import type {
 export class FakeSessionIds {
   private nextId = 0;
 
-  createSession = async (domain: string): Promise<Session> => {
+  async createSession(domain: string): Promise<Session> {
     const id = "fake-session-" + (++this.nextId);
     return { id, domain, createdAt: "fake" };
-  };
+  }
 
-  ensureSession = async (_sessionId: string, _domain: string): Promise<void> => {};
+  async ensureSession(_sessionId: string, _domain: string): Promise<void> {}
 }
 
 /** 恢复锚点：写进数组，读出来还是这些。 */
@@ -35,29 +35,35 @@ export class FakeAnchors {
   anchors: any[] = [];
   saveAnchorCalls: Array<{ type: string; payload: unknown }> = [];
 
-  getAnchors = async (_sessionId: string): Promise<ResumeAnchor[]> => this.anchors;
+  async getAnchors(_sessionId: string): Promise<ResumeAnchor[]> {
+    return this.anchors;
+  }
 
-  saveAnchor = async (_sessionId: string, anchorType: string, payload: unknown): Promise<void> => {
+  async saveAnchor(_sessionId: string, anchorType: string, payload: unknown): Promise<void> {
     this.saveAnchorCalls.push({ type: anchorType, payload });
     this.anchors.push({ anchorType, payload });
-  };
+  }
 }
 
 /** 页与票据：只记住票，不写页。测试用不到真写页时用它。 */
 export class FakeFetch {
   tickets = new Set<string>();
 
-  savePage = async (_sessionId: string, _input: SavePageInput): Promise<SavePageResult> =>
-    ({ id: null, action: "empty" });
+  async savePage(_sessionId: string, _input: SavePageInput): Promise<SavePageResult> {
+    return { id: null, action: "empty" };
+  }
 
-  saveFetchTickets = async (sessionId: string, kind: FetchTicketKind, values: readonly string[]): Promise<void> => {
+  async saveFetchTickets(sessionId: string, kind: FetchTicketKind, values: readonly string[]): Promise<void> {
     for (const value of values) this.tickets.add(ticketKey(sessionId, kind, value));
-  };
+  }
 
-  hasFetchTicket = (sessionId: string, kind: FetchTicketKind, value: string): boolean =>
-    this.tickets.has(ticketKey(sessionId, kind, value));
+  hasFetchTicket(sessionId: string, kind: FetchTicketKind, value: string): boolean {
+    return this.tickets.has(ticketKey(sessionId, kind, value));
+  }
 
-  searchRowForFetch = (_sessionId: string, _rowId: number): FetchHandleRow | undefined => undefined;
+  searchRowForFetch(_sessionId: string, _rowId: number): FetchHandleRow | undefined {
+    return undefined;
+  }
 }
 
 function ticketKey(sessionId: string, kind: FetchTicketKind, value: string): string {
@@ -68,14 +74,17 @@ function ticketKey(sessionId: string, kind: FetchTicketKind, value: string): str
 export class FakeChatLease {
   rows = new Map<string, ChatSessionEntry>();
 
-  getChatSession = (sessionId: string): ChatSessionEntry | undefined => this.rows.get(sessionId);
+  getChatSession(sessionId: string): ChatSessionEntry | undefined {
+    return this.rows.get(sessionId);
+  }
 
-  listChatSessions = (projectRoot: string | null): ChatSessionEntry[] =>
-    [...this.rows.values()]
+  listChatSessions(projectRoot: string | null): ChatSessionEntry[] {
+    return [...this.rows.values()]
       .filter((row) => row.projectRoot === projectRoot)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
 
-  recordChatProject = (sessionId: string, projectRoot: string | null, completed = true): void => {
+  recordChatProject(sessionId: string, projectRoot: string | null, completed = true): void {
     this.rows.set(sessionId, {
       id: sessionId,
       projectRoot,
@@ -83,7 +92,7 @@ export class FakeChatLease {
       isCompleted: completed ? 1 : 0,
       updatedAt: new Date().toISOString(),
     });
-  };
+  }
 }
 
 /** 记忆读：召回和偏好都是可以直接替换的数组。 */
@@ -91,56 +100,101 @@ export class FakeRecall {
   memoryHits: any[] = [];
   preferences: any[] = [];
 
-  searchMemory = async (_query: string, _limit?: number): Promise<MemoryHit[]> => this.memoryHits;
+  async searchMemory(_query: string, _limit?: number): Promise<MemoryHit[]> {
+    return this.memoryHits;
+  }
 
-  searchMemoryMulti = async (_queries: string[], _limit?: number): Promise<MemoryHit[]> => this.memoryHits;
+  async searchMemoryMulti(_queries: string[], _limit?: number): Promise<MemoryHit[]> {
+    return this.memoryHits;
+  }
 
-  listPreferences = async (_projectScope?: string): Promise<T0PreferenceRow[]> => this.preferences;
+  async listPreferences(_projectScope?: string): Promise<T0PreferenceRow[]> {
+    return this.preferences;
+  }
 }
 
 /** 摘要出处的可写缝：默认「不记得任何出处」。 */
 export class FakeSummarySeams {
   suspended = new Set<number>();
 
-  suspendedSummaryAnchorIds = (): Set<number> => this.suspended;
+  suspendedSummaryAnchorIds(): Set<number> {
+    return this.suspended;
+  }
 
-  resolveSummarySources = (): SummarySourceRef[] => [];
+  resolveSummarySources(): SummarySourceRef[] {
+    return [];
+  }
 
-  resolveSummarySourcesFromReads = (): SummarySourceRef[] => [];
+  resolveSummarySourcesFromReads(): SummarySourceRef[] {
+    return [];
+  }
 
-  summarySourcesForAnchor = (): SummarySourceRef[] => [];
+  summarySourcesForAnchor(): SummarySourceRef[] {
+    return [];
+  }
 
-  prepareLegacySummary = (): LegacySummaryState | null => null;
+  prepareLegacySummary(): LegacySummaryState | null {
+    return null;
+  }
 
-  claimLegacySummary = (): boolean => false;
+  claimLegacySummary(): boolean {
+    return false;
+  }
 
-  finishLegacySummary = (): void => {};
+  finishLegacySummary(): void {}
+}
+
+/**
+ * 把几个假类拼成一个对象：自有字段浅拷贝，原型上的方法绑到这个新对象上。
+ * 这样测试替换 `anchors` / `memoryHits` 时，读方法看到的是新数组。
+ */
+function composeFakes<A extends object>(a: A): A;
+function composeFakes<A extends object, B extends object>(a: A, b: B): A & B;
+function composeFakes<A extends object, B extends object, C extends object>(a: A, b: B, c: C): A & B & C;
+function composeFakes<A extends object, B extends object, C extends object, D extends object>(
+  a: A, b: B, c: C, d: D,
+): A & B & C & D;
+function composeFakes<A extends object, B extends object, C extends object, D extends object, E extends object>(
+  a: A, b: B, c: C, d: D, e: E,
+): A & B & C & D & E;
+function composeFakes(...parts: object[]): any {
+  const out: any = {};
+  for (const part of parts) {
+    for (const key of Object.keys(part)) out[key] = (part as any)[key];
+    let proto = Object.getPrototypeOf(part);
+    while (proto && proto !== Object.prototype) {
+      for (const key of Object.getOwnPropertyNames(proto)) {
+        if (key === "constructor" || key in out) continue;
+        out[key] = (part as any)[key].bind(out);
+      }
+      proto = Object.getPrototypeOf(proto);
+    }
+  }
+  return out;
 }
 
 /** 一份同时满足 memory-pipeline 那几口的假 store。 */
 export function fakePipelineStore(): FakeAnchors & FakeRecall {
-  return { ...new FakeAnchors(), ...new FakeRecall() };
+  return composeFakes(new FakeAnchors(), new FakeRecall());
 }
 
 /** 一份满足 PiAgentRuntime 那几口的假 store：运行记录 + 页/票据 + 记忆 + 摘要出处。 */
-export function fakeRuntimeStore() {
-  return {
-    ...new FakeSessionIds(),
-    ...new FakeAnchors(),
-    ...new FakeFetch(),
-    ...new FakeRecall(),
-    ...new FakeSummarySeams(),
+export function fakeRuntimeStore(): FakeSessionIds & FakeAnchors & FakeFetch & FakeRecall & FakeSummarySeams & {
+  append: () => Promise<void>;
+  saveResults: () => Promise<void>;
+  close: () => void;
+} {
+  const store = composeFakes(
+    new FakeSessionIds(), new FakeAnchors(), new FakeFetch(), new FakeRecall(), new FakeSummarySeams(),
+  );
+  return Object.assign(store, {
     append: async () => {},
     saveResults: async () => {},
     close: () => {},
-  };
+  });
 }
 
 /** 一份满足 runChatAttempt 需要的假 store：会话 id + 会话行。 */
-export function fakeChatStore() {
-  return {
-    ...new FakeSessionIds(),
-    ...new FakeChatLease(),
-    close: () => {},
-  };
+export function fakeChatStore(): FakeSessionIds & FakeChatLease & { close: () => void } {
+  return Object.assign(composeFakes(new FakeSessionIds(), new FakeChatLease()), { close: () => {} });
 }

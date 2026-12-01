@@ -242,6 +242,8 @@ async function main() {
       return {
         calls,
         store: {
+          // SessionPort 要求 createSession；这条用例只走 ensureSession/caps，
+          // 补上是给类型，不参与断言。
           createSession: async (domain: string) => ({ id: "c-" + domain, domain, createdAt: "fake" }),
           ensureSession: async (id: string) => { calls.push("ensure:" + id); if (opts.fail) throw new Error("boom"); },
           initBudget: (id: string) => { calls.push("init:" + id); },
