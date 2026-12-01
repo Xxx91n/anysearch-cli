@@ -17,7 +17,8 @@ Wayfinder 票 #97。每张等上游的票写一段：出现什么具体事实就
 声明的 `onnxruntime-common@1.30.0` optionalDependency，再删掉
 `packages/embedding/test/transformers-ghost-dep.test.ts` 里的 guard (b)（配对断言）。
 guard (a) 跟 ghost dep 无关——它守的是「src 里禁止直接 import transformers」，
-静态引入会让 tsup 的 CJS 打包崩、fail-open 也没了——留着。
+静态引入会让 tsup 的 CJS 打包崩、fail-open 也没了——留着。补丁周围的说明注释、
+`ResolveFilename` 类型和 `Module` 导入也一起清掉，别留死代码。
 
 状态更新 (2026-12-01): 对着 npm registry 上 4.3.2 的包清单核过，仍然只有 sharp /
 onnxruntime-node / onnxruntime-web / jinja / tokenizers，没有 `onnxruntime-common`；
