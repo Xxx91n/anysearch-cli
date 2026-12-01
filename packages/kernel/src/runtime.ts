@@ -4,7 +4,7 @@
 // a domain-aware interface. Deletion test: deleting this would scatter
 // domain-aware tool filtering across every command.
 
-import type { RetrieverPort, SessionStorePort, ToolPort, DomainConfigPort } from "./ports";
+import type { RetrieverPort, ToolPort, DomainConfigPort } from "./ports";
 import type { CostSource } from "./usage";
 
 /**
@@ -140,7 +140,6 @@ export interface AgentRuntime {
     input: string,
     opts: {
       retriever: RetrieverPort;
-      store: SessionStorePort;
       domain: DomainConfigPort;
       tools?: ToolPort[];
     },

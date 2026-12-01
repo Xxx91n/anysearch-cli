@@ -17,7 +17,7 @@
 
 import { toBudgetCaps, type BudgetConfig, type TaskBudgetLedger } from "@anysearch-cli/store";
 import type { BudgetStopReason, RuntimeErrorReason } from "./runtime";
-import type { SessionStorePort } from "./ports";
+import type { SessionPort } from "./ports";
 
 export interface TaskBudgetWiring {
   /** The established task budget; absent when faulted. Typed concretely (not as
@@ -78,7 +78,7 @@ function errText(e: unknown): string {
 }
 
 export function wireTaskBudget(
-  store: SessionStorePort | undefined,
+  store: SessionPort | undefined,
   taskId: string | undefined,
   budget: BudgetConfig | undefined,
   opts: WireTaskBudgetOptions = {},
