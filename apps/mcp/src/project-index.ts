@@ -174,15 +174,9 @@ export async function recallProjectIndex(
   env: NodeJS.ProcessEnv,
   cwd: string,
   requestWorkspace?: string,
-  opts: { scopeOnly?: boolean } = {},
 ): Promise<ProjectIndexRecall> {
   const { projects, notes, audit } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
   const auditField = audit ? { audit } : {};
-  if (opts.scopeOnly) {
-    // The internal hits already filled the limit; this call only decides the
-    // named scope and records its audit. It never contacts the plugin server.
-    return { hits: [], projects, note: notes.join("; "), ...auditField };
-  }
   if (projects.length === 0) {
     return { hits: [], projects, note: notes.join("; "), ...auditField };
   }

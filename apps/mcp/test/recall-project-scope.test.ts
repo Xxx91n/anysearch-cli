@@ -412,6 +412,13 @@ test("explicit cross-project recall leaves one audit event, and a refusal sends 
         "project.index.reason": "project_not_allowlisted",
       },
     }]);
+
+    // A whitespace-only list is no explicit scope: no gate, no audit, no note.
+    events.length = 0;
+    const blank = await handlers.recall_memory!({ query: "q", limit: 1, projectPaths: [" "] });
+    const blankBody = JSON.parse(blank.content[0].text) as { projectIndexNote?: string };
+    assert.equal(blankBody.projectIndexNote, undefined);
+    assert.deepEqual(events, []);
   } finally {
     process.chdir(previousCwd);
     await server.close();
