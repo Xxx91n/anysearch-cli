@@ -86,7 +86,9 @@ current project. A missing header, a relative path, or a directory with no
 `.git` and no `.ans/config.toml` above it all mean "no workspace": the result
 reports the project index as unavailable and never falls back to the server's
 own working directory. The dsh adapter is that host — it sends its workspace in
-`x-ans-project` instead of stuffing it into `projectPaths`. The project index is
+`x-ans-project` instead of stuffing it into `projectPaths`. The header is read
+by the ans-mcp release that introduced it; an older ans-mcp ignores it, so
+update the dsh adapter and the ans-mcp server together. The project index is
 never widened on its own.
 
 Vertical routing (`verticalDomain` / `verticalSubDomain` / `verticalParams`)

@@ -18,8 +18,6 @@ import { createMcpToolState, type McpToolState } from "./tool-state.js";
 // the primary per-request source is mcp-context.ts requestClientInfoName, and
 // a stateless HTTP server cannot carry this fallback across requests (#213).
 import { readClientInfoName, runWithMcpIdentity } from "./mcp-context.js";
-import { resolveRequestWorkspace } from "./request-workspace.js";
-import { hostSnapshot } from "./tools/host-snapshot.js";
 
 // minimal shape of an MCP request body — only clientInfo.name is read here.
 interface McpRequestBody {
@@ -102,16 +100,14 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      // #728: only recall_memory reads the workspace, so resolve x-ans-project
-      // just for that call and skip the path probe for every other tool. A
-      // missing or unusable header means "no workspace" — never a silent fall
-      // back to the server's cwd.
-      const rpc = req.body as { method?: unknown; params?: { name?: unknown } } | undefined;
-      const isRecall = rpc?.method === "tools/call" && rpc?.params?.name === "recall_memory";
-      const projectWorkspace = isRecall
-        ? resolveRequestWorkspace(req.headers[ANS_PROJECT_HEADER], hostSnapshot(engine).env)
-        : undefined;
-      await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal, projectWorkspace }, () => t.handleRequest(req, res, req.body));
+      // The host names its workspace in x-ans-project. Keep the raw header on the
+      // request and let the tool that needs it resolve it, so a server's own cwd
+      // is never used and no path probe runs for requests that don't need one.
+      await runWithMcpIdentity({
+        clientInfoName,
+        signal: requestAbort.signal,
+        projectHeader: req.headers[ANS_PROJECT_HEADER],
+      }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       // A disconnected client cannot receive the 500; write it only when the
