@@ -1,4 +1,4 @@
-import type { PiSessionRecordVerdict, SessionStorePort } from "@anysearch-cli/kernel";
+import type { ChatSessionPort, PiSessionRecordVerdict } from "@anysearch-cli/kernel";
 import { describePiSessionVerdict, piSessionKey, sessionVerdictsForDir } from "@anysearch-cli/kernel";
 import { parseLlmFlags } from "../config-llm";
 
@@ -53,7 +53,7 @@ export function parseChatOptions(args: string[]): ChatOptions {
  * 读记录是传进来的函数，所以这里不碰文件系统。拒绝时把原因带上：坏了第几行、
  * 格式比本版新、还是身份对不上。坏了和从来没有，是两句话，都不会被当成新对话。
  */
-export function selectChatSession(store: SessionStorePort, options: ChatOptions, projectRoot: string | null, readRecord?: (id: string) => PiSessionRecordVerdict): string | undefined {
+export function selectChatSession(store: ChatSessionPort, options: ChatOptions, projectRoot: string | null, readRecord?: (id: string) => PiSessionRecordVerdict): string | undefined {
   if (options.continueLatest || (options.retryInterrupted && !options.sessionId)) {
     if (!projectRoot) throw new Error("无法确定当前项目。请用 --list --unassigned 查看旧会话，再用 --session ID 续聊。");
     if (!store.listChatSessions) throw new Error("当前存储不支持查看会话。");

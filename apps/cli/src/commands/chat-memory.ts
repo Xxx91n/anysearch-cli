@@ -5,10 +5,15 @@
 // need.
 import { randomUUID } from "node:crypto";
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
-import type { BudgetLedgerPort, SessionStorePort } from "@anysearch-cli/kernel";
+import type { BudgetLedgerPort, SessionPort } from "@anysearch-cli/kernel";
 
-export interface ChatMemoryWiring {
-  store?: SessionStorePort;
+/**
+ * 这里只要求 `SessionPort`（开会话 + 登记预算），但返回给宿主的是传进来的那个
+ * 具体类型：宿主接下来要把整份 store 交给 PiAgentRuntime，收窄成 SessionPort
+ * 就传不进去了。
+ */
+export interface ChatMemoryWiring<S extends SessionPort = SessionPort> {
+  store?: S;
   sessionId?: string;
   // Design: the ledger travels only with a registered session row whose budget
   // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
@@ -33,13 +38,13 @@ export interface ChatMemoryWiring {
  * A failed budget setup omits the ledger even though memory stays wired, so an
  * unusable ledger cannot abort `agent.prompt` (CodeRabbit #200).
  */
-export async function wireChatMemory(
-  store: SessionStorePort,
+export async function wireChatMemory<S extends SessionPort>(
+  store: S,
   domain: string,
   budget?: BudgetConfig,
   ledger?: BudgetLedgerPort,
   requestedSessionId?: string,
-): Promise<ChatMemoryWiring> {
+): Promise<ChatMemoryWiring<S>> {
   const sessionId = requestedSessionId ?? randomUUID();
   try {
     await store.ensureSession(sessionId, domain);

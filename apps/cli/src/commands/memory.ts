@@ -44,7 +44,7 @@ export async function runMemory(args: string[]): Promise<number> {
       return 2;
     }
     const eng = createEngineForActiveDomain();
-    const store = eng.store as unknown as MemoryStore;
+    const store: MemoryStore = eng.store;
     const r = await store.backfillEmbeddings(dryRun, dryRun ? undefined : limit);
     const chunks = await store.backfillChunkVectors(dryRun, dryRun ? undefined : limit);
     if (dryRun) {
@@ -87,7 +87,7 @@ export async function runMemory(args: string[]): Promise<number> {
 
   if (sub === "forget") {
     const eng = createEngineForActiveDomain();
-    const store = eng.store as unknown as MemoryStore;
+    const store: MemoryStore = eng.store;
     const ui = args.indexOf("--undo");
     if (ui >= 0) {
       const logId = Number(args[ui + 1]);

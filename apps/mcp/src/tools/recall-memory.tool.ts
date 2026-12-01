@@ -3,7 +3,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import type { CompositionResult, MemoryRecallPort } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
 import { hostSnapshot } from "./host-snapshot.js";
@@ -44,6 +44,9 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
       // (index writes) say which request caused it (#307).
       return withMcpTask(eng, "recall_memory", () => observeTool(eng, "recall_memory", ctx, async (span) => {
       try {
+        // 召回只吃 MemoryRecallPort；expandMemory / resolveQueryObject 是这台
+        // 机器上真 store 才有的读缝，留在具体对象上。
+        const store: MemoryRecallPort = eng.store;
         const { query, limit, projectPaths, expand } = args as {
           query: string; limit?: number; projectPaths?: string[]; expand?: MemoryExpandRequest;
         };
@@ -96,7 +99,7 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         // FTS5 memory recall with time decay.
         const { isTimeSensitive, isEvergreen } = await import("@anysearch-cli/store");
         // search the research archive (retrieval_results_fts), not messages.
-        const hits = await eng.store.searchMemory(query, lim);
+        const hits = await store.searchMemory(query, lim);
         // #277: which object the query named, and whether that could be told.
         // The store already holds the knowledge lane to the object; this is the
         // honest report the caller needs, because "object undetermined" and

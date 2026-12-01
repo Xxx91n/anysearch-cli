@@ -58,7 +58,7 @@ export async function runEntity(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") { printHelp(); return 0; }
   const eng = createEngineForActiveDomain();
-  const store = eng.store as unknown as EntityStore;
+  const store: EntityStore = eng.store;
 
   if (sub === "merge") {
     const from = Number(args[1]);

@@ -29,7 +29,7 @@ import type {
   CredentialFileNotice,
   RunUsage,
   BudgetStopReason,
-  SessionStorePort,
+  SessionPort,
   SummaryUsage,
 } from "@anysearch-cli/kernel";
 import {
@@ -43,8 +43,12 @@ import {
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
 
+/**
+ * 这里只要求 `SessionPort`，但 `store` 的类型跟着引擎走：宿主接下来要把整份
+ * store 交给 PiAgentRuntime，收窄了就传不进去。
+ */
 export interface AnsChatSessionWiring {
-  store?: SessionStorePort;
+  store?: CompositionResult["store"];
   sessionId?: string;
   // Design: the ledger travels only with a registered session row whose budget
   // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
@@ -140,7 +144,7 @@ export function resetAnsChatSessionWarnings(): void {
  * (a store with no task registry, so the run has no task to bill) and the
  * direct callers/tests of `resolveAnsChatSession` that read the session form.
  */
-function registerSessionBudget(store: SessionStorePort, sessionId: string, budget?: BudgetConfig): boolean {
+function registerSessionBudget(store: SessionPort, sessionId: string, budget?: BudgetConfig): boolean {
   if (budget) {
     const init = store.initBudget;
     if (!init) {
@@ -193,7 +197,7 @@ export async function resolveAnsChatSession(
 ): Promise<AnsChatSessionWiring> {
   const store = eng.store;
   const sessionBudget = opts.sessionBudget !== false;
-  // SessionStorePort guarantees these, but a hand-built mock engine may not; a
+  // SessionPort guarantees these, but a hand-built mock engine may not; a
   // loud fallback beats a TypeError in the tool handler.
   if (!store || typeof store.createSession !== "function" || typeof store.ensureSession !== "function") {
     warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");
