@@ -1195,7 +1195,9 @@ export function createConsolidationSeams(
  * because a broken budget must not turn a usable run into a failure.
  */
 export async function resolveConsolidationMetering(opts: {
-  store: SessionPort;
+  // 这一条只走这四个方法。Pick 掉 createSession，测试才不用补一个永不参与
+  // 断言的桩（SessionPort 本身仍按票面保留 createSession）。
+  store: Pick<SessionPort, "ensureSession" | "initBudget" | "clearBudgetCaps" | "createBudgetLedger">;
   scope: { by: string; sessionIds: string[] };
   domain?: { budget?: unknown };
   // The wire caps for a declared [budget]. Takes `unknown` because kernel does

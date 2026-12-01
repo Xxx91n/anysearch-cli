@@ -550,7 +550,7 @@ async function main() {
   {
     // 1. A store WITHOUT the seams: absence is not failure.
     const plain = readSummarySourcesForWrite(
-      { getAnchors: async () => [] },
+      {},
       { gapUrls: ["https://x.example/1"], previousAnchorId: 7 },
     );
     assert(plain.ok === true && plain.sources.length === 0,

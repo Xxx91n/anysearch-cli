@@ -321,7 +321,7 @@ export function createSearchTool(
   onResults?: (urls: string[], results: NormalizedResult[]) => void,
   // #259: the archive writer for this session, or absent when the runtime has
   // no wired session (nothing is indexed then).
-  archive?: { store: RunRecordPort & FetchStorePort; sessionId: string },
+  archive?: { store: ArchiveStorePort; sessionId: string },
   /** Stamp m: handles and write tickets only when the fetch tool is registered. */
   fetchRegistered = false,
 ): AgentTool {
@@ -441,12 +441,15 @@ export interface RunRecordPort {
   saveResultsWithIds?(sessionId: string, results: NormalizedResult[]): Promise<Array<number | null>>;
 }
 
+/** 运行存档的写口：运行记录 + 页/票据。三处用它，写一次名字比抄三遍交集省心。 */
+export type ArchiveStorePort = RunRecordPort & FetchStorePort;
+
 /**
  * Design: runtime 自己只写运行记录和页/票据，但它也是 memory pipeline 的
  * 构造点，所以把 pipeline 那几口一并带上。pipeline 的 deps 因此可以保持
  * 只列自己用到的口，不用为了「传得进来」而放宽。
  */
-export type RuntimeStorePort = RunRecordPort & FetchStorePort & MemoryPipelineStorePort;
+export type RuntimeStorePort = ArchiveStorePort & MemoryPipelineStorePort;
 
 export interface PiAgentRuntimeOptions {
   retriever: RetrieverPort;
@@ -796,7 +799,7 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: { store: RunRecordPort & FetchStorePort; sessionId: string };
+  private readonly archive?: { store: ArchiveStorePort; sessionId: string };
   // How much of the memory pipeline's own spend has already been settled, so a
   // repeated flushMemory adds only the new delta instead of billing twice.
   private settledMemoryTokens = 0;

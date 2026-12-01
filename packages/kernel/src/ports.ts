@@ -257,7 +257,7 @@ export interface SummaryRebuildWriteResult {
 
 /**
  * Structural mirror of the store's plan, so kernel keeps no store type import at
- * this boundary (the same reason `ConsolidationMeteringStore` is structural).
+ * this boundary.
  */
 export interface SummaryRebuildPlanShape {
   sessionId: string;

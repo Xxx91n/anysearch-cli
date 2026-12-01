@@ -23,9 +23,8 @@
 import { sanitizeText, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { DomainConfigPort, MemoryRecallPort, RagAdapterPort, RagRetrievalResult } from "./ports";
 
-// The shared port types live in ./ports; a port only one module uses lives in
-// that module. This file holds the concrete adapters and the registry that
-// selects one.
+// The shared port types live in ./ports. This file holds the concrete adapters
+// and the registry that selects one.
 
 export const RAG_ADAPTER_NONE = "none";
 export const RAG_ADAPTER_NOTE = "note";

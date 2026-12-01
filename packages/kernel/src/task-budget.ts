@@ -78,7 +78,9 @@ function errText(e: unknown): string {
 }
 
 export function wireTaskBudget(
-  store: SessionPort | undefined,
+  // Pick 出这一口真正用到的方法：SessionPort 的其余几口这里一次都不调，摆在这里
+  // 只会逼测试写自己不用的桩。
+  store: Pick<SessionPort, "createTaskBudgetLedger"> | undefined,
   taskId: string | undefined,
   budget: BudgetConfig | undefined,
   opts: WireTaskBudgetOptions = {},

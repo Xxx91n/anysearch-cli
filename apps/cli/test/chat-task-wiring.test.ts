@@ -83,7 +83,7 @@ async function main() {
     //     run (review finding).
     {
       const lines: string[] = [];
-      const noSeamStore = {} as never;
+      const noSeamStore = {};
       const wiring = wireChatTaskBudget(noSeamStore, "cli-no-ledger", undefined, {
         warn: (m: string) => lines.push(m),
       });
@@ -117,7 +117,7 @@ async function main() {
 
     // 6. A store without the seam (hand-built): declared → fault; undeclared → quiet.
     {
-      const bare = { createTaskBudgetLedger: undefined } as any;
+      const bare = { createTaskBudgetLedger: undefined };
       const declared = wireChatTaskBudget(bare, "cli-x", budget);
       check(/createTaskBudgetLedger/.test(declared.taskBudgetFault ?? ""),
         "6: a store lacking the seam faults on a declared budget");

@@ -21,7 +21,6 @@ type EntityStore = Pick<
   | "listEntityReview"
   | "resolveEntityReview"
   | "declareEntityAlias"
-  | "applyDeclaredAliases"
   | "listEntityAliases"
   | "listUnresolvedEntityMemories"
   | "resolveUnresolvedEntityMemory"

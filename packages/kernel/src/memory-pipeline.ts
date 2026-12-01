@@ -174,7 +174,7 @@ export interface ConsolidateResult {
  * @returns The sources, or `{ok: false}` when a read failed.
  */
 export function readSummarySourcesForWrite(
-  store: unknown,
+  store: SummaryProvenancePort,
   req: {
     gapUrls: Array<string | null | undefined>;
     // #263: the gap's reads with their archive row ids when the search path
@@ -190,14 +190,9 @@ export function readSummarySourcesForWrite(
     previousAnchorId?: number;
   },
 ): { ok: true; sources: Array<{ kind: "material" | "knowledge"; id: number }> } | { ok: false } {
-  const s = store as {
-    resolveSummarySources?: (urls: string[]) => unknown;
-    resolveSummarySourcesFromReads?: (reads: Array<{ url: string; rowId?: number | null }>) => unknown;
-    summarySourcesForAnchor?: (anchorId: number) => unknown;
-  };
-  const hasResolve = typeof s?.resolveSummarySources === "function";
-  const hasReads = typeof s?.resolveSummarySourcesFromReads === "function";
-  const hasInherit = typeof s?.summarySourcesForAnchor === "function";
+  const hasResolve = typeof store.resolveSummarySources === "function";
+  const hasReads = typeof store.resolveSummarySourcesFromReads === "function";
+  const hasInherit = typeof store.summarySourcesForAnchor === "function";
   const inheritIds = [
     ...(req.previousAnchorIds ?? []),
     ...(req.previousAnchorId !== undefined ? [req.previousAnchorId] : []),
@@ -229,14 +224,14 @@ export function readSummarySourcesForWrite(
       reads.push({ url, rowId: hasRowId ? rowId : null });
     }
     if (hasReads && reads.length > 0) {
-      sources.push(...((s.resolveSummarySourcesFromReads!(reads) ?? []) as typeof sources));
+      sources.push(...(store.resolveSummarySourcesFromReads!(reads) ?? []));
     } else if (hasResolve) {
       const urls = (req.gapUrls ?? []).filter((u): u is string => typeof u === "string" && u.length > 0);
-      sources.push(...((s.resolveSummarySources!(urls) ?? []) as typeof sources));
+      sources.push(...(store.resolveSummarySources!(urls) ?? []));
     }
     if (hasInherit) {
       for (const id of inheritIds) {
-        sources.push(...((s.summarySourcesForAnchor!(id) ?? []) as typeof sources));
+        sources.push(...(store.summarySourcesForAnchor!(id) ?? []));
       }
     }
   } catch {
@@ -1171,10 +1166,9 @@ export class MemoryPipeline {
       // exists to stop. So the two summary slots are skipped for this turn.
       let suspended: Set<number> = new Set();
       let suspensionUnknown = false;
-      const readSuspended = store.suspendedSummaryAnchorIds;
-      if (typeof readSuspended === "function") {
+      if (typeof store.suspendedSummaryAnchorIds === "function") {
         try {
-          suspended = readSuspended.call(store, sessionId);
+          suspended = store.suspendedSummaryAnchorIds(sessionId);
         } catch {
           suspensionUnknown = true;
         }
@@ -1724,10 +1718,7 @@ export class MemoryPipeline {
           rewriteQuery(l2Query, qdf, this.deps.llmRewriteFn)
             .then((variants) => {
               // Optional call: searchMemoryMulti present on -capable stores. Fall back to single-query.
-              const s: any = store as any;
-              const searchPromise: Promise<any[]> = typeof s.searchMemoryMulti === "function"
-                ? s.searchMemoryMulti(variants, 5)
-                : store.searchMemory(l2Query, 5);
+              const searchPromise = store.searchMemoryMulti?.(variants, 5) ?? store.searchMemory(l2Query, 5);
               return searchPromise.then((hits) => ({ hits, variants }));
             })
             .then(({ hits, variants }) => {

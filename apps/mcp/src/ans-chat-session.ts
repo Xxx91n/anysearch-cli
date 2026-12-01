@@ -30,6 +30,7 @@ import type {
   RunUsage,
   BudgetStopReason,
   SessionPort,
+  RuntimeStorePort,
   SummaryUsage,
 } from "@anysearch-cli/kernel";
 import {
@@ -44,11 +45,13 @@ import {
 import { createWarnOnce } from "./stderr.js";
 
 /**
- * 这里只要求 `SessionPort`，但 `store` 的类型跟着引擎走：宿主接下来要把整份
- * store 交给 PiAgentRuntime，收窄了就传不进去。
+ * Design: 这一段自己只调 `SessionPort` 那几口（开会话、登记预算），同时把
+ * store 原样交给 PiAgentRuntime，所以写两者的交集：少了 `SessionPort` 这里
+ * 编不过，少了 `RuntimeStorePort` 宿主传不进 runtime。不写
+ * `CompositionResult["store"]`，免得宿主反过来依赖装配结果的字段类型。
  */
 export interface AnsChatSessionWiring {
-  store?: CompositionResult["store"];
+  store?: SessionPort & RuntimeStorePort;
   sessionId?: string;
   // Design: the ledger travels only with a registered session row whose budget
   // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
