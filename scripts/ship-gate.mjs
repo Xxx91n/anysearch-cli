@@ -796,8 +796,10 @@ function stepStaticAssertions() {
     // t0_preferences column migrations.
     const schema = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
     const sessionStoreSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
-    const t0Match = schema.match(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\([\s\S]*?\n\s*\)\s*;/);
+    const t0Match = schema.match(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\([\s\S]*?\)\s*;/m);
     if (!t0Match) fail("1o: t0_preferences schema block missing");
+    const tablesInBlock = (t0Match[0].match(/CREATE\s+TABLE/gi) || []).length;
+    if (tablesInBlock > 1) fail("1o: t0_preferences schema block boundary not found");
     const t0Schema = t0Match[0];
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
