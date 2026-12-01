@@ -21,6 +21,14 @@ const SCANNED_FIELDS: Record<string, readonly string[]> = {
   ans_chat: ["message"],
 };
 const VERTICAL_PARAM_TOOLS: Record<string, true> = { search_web: true, research_web: true };
+// These two go to the provider verbatim (tool-schemas.ts → engine's vertical
+// passthrough) and they name a site, so a host written here leaves the machine
+// just as surely as one in the query. The whole value is the field, not prose
+// around it, which is what `from: "field"` records.
+const HOST_FIELDS: Record<string, readonly string[]> = {
+  search_web: ["verticalDomain", "verticalSubDomain"],
+  research_web: ["verticalDomain", "verticalSubDomain"],
+};
 
 /** Every string inside a value, however deeply nested. */
 function collectStrings(value: unknown, out: string[]): void {
@@ -40,19 +48,29 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
   const base = Object.keys(SCANNED_FIELDS).find((name) => toolName === name || toolName.endsWith("_" + name)) ?? "";
   const fields = SCANNED_FIELDS[base];
   if (!fields) return [];
-  const texts: string[] = [];
+  // Free text first: when the same host is written twice, the prose form is the
+  // one the user will recognize in the reason.
+  const texts: Array<{ text: string; from: HostCandidate["from"] | null }> = [];
   for (const field of fields) {
     const value = toolInput[field];
-    if (typeof value === "string") texts.push(value);
+    if (typeof value === "string") texts.push({ text: value, from: null });
   }
-  if (VERTICAL_PARAM_TOOLS[base] === true) collectStrings(toolInput.verticalParams, texts);
+  if (VERTICAL_PARAM_TOOLS[base] === true) {
+    const params: string[] = [];
+    collectStrings(toolInput.verticalParams, params);
+    for (const text of params) texts.push({ text, from: null });
+  }
+  for (const field of HOST_FIELDS[base] ?? []) {
+    const value = toolInput[field];
+    if (typeof value === "string") texts.push({ text: value, from: "field" });
+  }
   const seen = new Set<string>();
   const out: HostCandidate[] = [];
-  for (const text of texts) {
+  for (const { text, from } of texts) {
     for (const candidate of hostCandidates(text)) {
       if (seen.has(candidate.host)) continue;
       seen.add(candidate.host);
-      out.push(candidate);
+      out.push(from === null ? candidate : { ...candidate, from });
     }
   }
   return out;

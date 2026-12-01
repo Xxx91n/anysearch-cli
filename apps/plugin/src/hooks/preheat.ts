@@ -15,7 +15,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAnsTool, callServer, type HookInput, type HookDecision } from "./core.js";
-import { toolInputCandidates } from "./url-candidates.js";
+import { toolInputCandidates, type HostCandidate } from "./url-candidates.js";
+import { hostMatchesEntry } from "@anysearch-cli/retriever/url-decision";
 import { resolveHookProject } from "./project-identity.js";
 // the server never runs open; resolve the installation token and published address.
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
@@ -173,6 +174,12 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
   };
 }
 
+// A host read out of a tool field rather than the user's own words: worth
+// saying, because there is no sentence around it for the user to recognize.
+function hostFieldNote(candidate: HostCandidate): string {
+  return candidate.from === "field" ? "（工具参数里的站点）" : "";
+}
+
 export async function makePreToolUseDecision(input: HookInput): Promise<HookDecision> {
   if (!isAnsTool(input.toolName)) {
     return {};
@@ -238,15 +245,15 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
       // Deny is decided over every host before any ask: one query can name several
       // hosts, and asking about the first non-allowlisted one would let the others
       // — including a denied one — ride along once the user says yes.
-      const denied = candidates.find(({ host }) => policy.deny.some((h) => host === h || host.endsWith("." + h)));
+      const denied = candidates.find(({ host }) => policy.deny.some((entry) => hostMatchesEntry(entry, host)));
       if (denied) {
-        return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + cacheNote };
+        return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
       }
-      const notAllowed = candidates.find(({ host }) => !policy.allow.some((h) => host === h || host.endsWith("." + h)));
+      const notAllowed = candidates.find(({ host }) => !policy.allow.some((entry) => hostMatchesEntry(entry, host)));
       if (notAllowed) {
         return {
           permission: "ask",
-          permissionReason: "URL not on allowlist: " + notAllowed.raw +
+          permissionReason: "URL not on allowlist: " + notAllowed.raw + hostFieldNote(notAllowed) +
             " (persistent allow: ans hitl review --allow-url " + notAllowed.host + ")" + cacheNote,
         };
       }
