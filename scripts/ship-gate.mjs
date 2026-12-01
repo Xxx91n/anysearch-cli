@@ -38,7 +38,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { DatabaseSync } from "node:sqlite";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -802,24 +802,25 @@ function stepStaticAssertions() {
     const migrationPath = path.join(ROOT, "packages/store/src/session-store.ts");
     if (!fs.existsSync(migrationPath)) fail("1o: session-store migrations missing");
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
-    // Ask SQLite for the real columns: no text window to widen or truncate,
-    // and the schema itself has to build.
-    const db = new DatabaseSync(":memory:");
+    // Ask the product's SQLite for the real columns and let it build the schema.
+    let Sqlite;
     try {
-      try {
-        db.exec(fs.readFileSync(schemaPath, "utf8"));
-      } catch (err) {
-        fail("1o: schema.sql does not build: " + (err instanceof Error ? err.message : String(err)));
-      }
-      const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
-      if (t0Cols.length === 0) fail("1o: t0_preferences table missing");
-      for (const col of ["source_label", "trace_id"]) {
-        if (!t0Cols.includes(col)) fail("1o: t0_preferences schema missing " + col);
-        if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
-          fail("1o: t0_preferences migration missing " + col);
-      }
-    } finally {
-      db.close();
+      Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
+    } catch (err) {
+      fail("1o: better-sqlite3 unavailable (install workspace deps): " + (err instanceof Error ? err.message : String(err)));
+    }
+    const db = new Sqlite(":memory:");
+    try {
+      db.exec(fs.readFileSync(schemaPath, "utf8"));
+    } catch (err) {
+      fail("1o: schema.sql does not build: " + (err instanceof Error ? err.message : String(err)));
+    }
+    const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
+    if (t0Cols.length === 0) fail("1o: t0_preferences table missing");
+    for (const col of ["source_label", "trace_id"]) {
+      if (!t0Cols.includes(col)) fail("1o: t0_preferences schema missing " + col);
+      if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
+        fail("1o: t0_preferences migration missing " + col);
     }
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
