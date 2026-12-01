@@ -250,9 +250,8 @@ export interface CompositionResult {
   host: HostEnv;
   config?: DomainConfigPort;
   /**
-   * Design: 装配根是唯一该知道实现的地方，所以这里是具体类，不是端口。
-   * 外面的人拿到整份对象，但每个 kernel 模块只声明自己那几口；要窄化就写
-   * `const s: SessionPort = eng.store`，不用 cast。
+   * 具体类：装配根是唯一知道 store 实现的地方，需要窄化的模块自己声明端口。
+   * 宿主可直接 `const s: SessionPort = eng.store`，不用 cast。
    */
   store: SqliteSessionStore;
   /**

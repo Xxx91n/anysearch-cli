@@ -37,3 +37,12 @@ test("fakeRuntimeStore carries the run-record seams the runtime calls", async ()
   await store.append("s", { role: "user", content: "x" });
   await store.saveResults("s", []);
 });
+
+test("searchMemoryMulti keeps the query variants and returns a copy", async () => {
+  const store = fakePipelineStore();
+  store.memoryHits = [memoryHit("hit")];
+  const hits = await store.searchMemoryMulti(["a", "b"]);
+  hits.length = 0;
+  assert.equal(store.memoryHits.length, 1, "a mutated result must not change the fake's state");
+  assert.deepEqual(store.multiQueries, [["a", "b"]]);
+});

@@ -436,7 +436,7 @@ function domainAllowsTool(domain: DomainConfigPort, name: string): boolean {
 export interface RunRecordPort {
   append(sessionId: string, message: Message): Promise<void>;
   saveResults(sessionId: string, results: NormalizedResult[]): Promise<void>;
-  // #263: 同一次写，顺便带回每行落进哪个档案 id。可选：假 store 不实现时
+  // #263: 同一次写，顺便带回每行落进哪个档案 id。可选：没有这条缝的 store
   // 只写不回报，摘要的依赖退化成 URL 桥。
   saveResultsWithIds?(sessionId: string, results: NormalizedResult[]): Promise<Array<number | null>>;
 }

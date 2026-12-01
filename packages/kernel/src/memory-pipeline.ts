@@ -83,7 +83,8 @@ export interface TaggedGap {
 
 /**
  * #263: 摘要的依赖出处。7 个方法全可选：不记出处的 store 保持 #263 之前的行为
- * （摘要照旧注入），pipeline 用之前先探一下在不在。
+ * （摘要照旧注入），pipeline 用之前先探一下在不在。真 store 七个都实现，可选
+ * 只是给手工构造的 store 留余地。
  */
 export interface SummaryProvenancePort {
   suspendedSummaryAnchorIds?(sessionId: string): Set<number>;
@@ -97,9 +98,9 @@ export interface SummaryProvenancePort {
 }
 
 /**
- * Design: pipeline 只声明自己用到的那几个口。重建摘要的 plan/write 已经在
- * `SummaryRebuildPort` 上，这里用 Partial 并进来，才能把 `hasRebuildSeam`
- * 的探测 cast 去掉；假 store 不实现它们时照样能跑。
+ * pipeline 用到的几口：锚点、召回、偏好、摘要出处，外加可选的重建摘要
+ * plan/write（`SummaryRebuildPort` 用 Partial 并入——不支持重建的 store
+ * 不实现它们）。
  */
 export type MemoryPipelineStorePort =
   AnchorPort & MemoryRecallPort & PreferenceReadPort & SummaryProvenancePort & Partial<SummaryRebuildPort>;

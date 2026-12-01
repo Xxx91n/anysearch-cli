@@ -57,8 +57,7 @@ export interface RetrieverPort {
 
 /**
  * Design: 先收窄，假实现才写得出来；假实现就是第二份 adapter。决策 2A 要的第二份，就是它。
- * （2A 的原话出自已删除的 ADR-0006：「一个实现不算缝，两个才算」。它管的是要不要开缝；
- * 这道缝早就开了——原来 `SessionStorePort` 只是个薄别名——这次是改尺寸，不是新开。）
+ * 这道缝 2026 年就开了（原来的 `SessionStorePort` 只是个薄别名），这次是改尺寸，不是新开。
  *
  * 一个口只列一个消费方真正用到的方法。口与口之间不互相继承：store 的真实现
  * 本来就同时满足它们，而假的实现只写自己那份。
@@ -72,7 +71,7 @@ export interface SessionPort {
   initBudget?(sessionId: string, caps: BudgetCaps): void;
   clearBudgetCaps?(sessionId: string): void;
   // T2 #177: 这次运行自己的账本。真 store 上它是类方法，不在 SessionStore
-  // 接口上；口里必须写出来，否则装配根一换成具体类，调用点先红。
+  // 接口上，所以这一口要单独写出来。
   createBudgetLedger(): BudgetLedgerPort;
   // #302: 一次执行（任务）的账本。宿主读它的 getBalance 出结算报告，所以这里
   // 写具体返回类型，而不是只写 BudgetLedgerPort。

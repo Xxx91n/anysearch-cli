@@ -1,8 +1,7 @@
 // 假 store：kernel 测试用，不开 SQLite。
 //
-// Design: 端口收窄的收据就是这些假实现。每个类只写自己那一口的方法；测试要
-// 把几口拼成一个 store 时用下面三个组合函数。组合时方法绑到拼出来的对象上，
-// 所以 `store.memoryHits = [...]` 这种替换对 `searchMemory()` 立刻生效。
+// 组合函数把原型方法绑到拼出来的对象上，所以测试替换 `anchors` / `memoryHits`
+// 这类字段后，读方法立刻看到新值。
 
 import type {
   ChatSessionEntry,
@@ -14,6 +13,7 @@ import type {
   SavePageInput,
   SavePageResult,
   Session,
+  SummaryRead,
   SummarySourceRef,
   T0PreferenceRow,
 } from "@anysearch-cli/store";
@@ -50,7 +50,7 @@ export class FakeAnchors {
   saveAnchorCalls: Array<{ type: string; payload: unknown }> = [];
 
   async getAnchors(_sessionId: string): Promise<ResumeAnchor[]> {
-    return this.anchors;
+    return [...this.anchors];
   }
 
   async saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void> {
@@ -114,17 +114,20 @@ export class FakeChatLease {
 export class FakeRecall {
   memoryHits: MemoryHit[] = [];
   preferences: T0PreferenceRow[] = [];
+  /** 每次多查询召回收到的查询组，供断言「variants 真的传下去了」。 */
+  multiQueries: string[][] = [];
 
   async searchMemory(_query: string, _limit?: number): Promise<MemoryHit[]> {
-    return this.memoryHits;
+    return [...this.memoryHits];
   }
 
-  async searchMemoryMulti(_queries: string[], _limit?: number): Promise<MemoryHit[]> {
-    return this.memoryHits;
+  async searchMemoryMulti(queries: string[], _limit?: number): Promise<MemoryHit[]> {
+    this.multiQueries.push([...queries]);
+    return [...this.memoryHits];
   }
 
   async listPreferences(_projectScope?: string): Promise<T0PreferenceRow[]> {
-    return this.preferences;
+    return [...this.preferences];
   }
 }
 
@@ -132,31 +135,36 @@ export class FakeRecall {
 export class FakeSummarySeams {
   suspended = new Set<number>();
 
-  suspendedSummaryAnchorIds(): Set<number> {
-    return this.suspended;
+  suspendedSummaryAnchorIds(_sessionId: string): Set<number> {
+    return new Set(this.suspended);
   }
 
-  resolveSummarySources(): SummarySourceRef[] {
+  resolveSummarySources(_urls: string[]): SummarySourceRef[] {
     return [];
   }
 
-  resolveSummarySourcesFromReads(): SummarySourceRef[] {
+  resolveSummarySourcesFromReads(_reads: SummaryRead[]): SummarySourceRef[] {
     return [];
   }
 
-  summarySourcesForAnchor(): SummarySourceRef[] {
+  summarySourcesForAnchor(_anchorId: number): SummarySourceRef[] {
     return [];
   }
 
-  prepareLegacySummary(): LegacySummaryState | null {
+  prepareLegacySummary(_sessionId: string, _anchorId: number): LegacySummaryState | null {
     return null;
   }
 
-  claimLegacySummary(): boolean {
+  claimLegacySummary(_sessionId: string, _anchorId: number, _evidenceKey: string): boolean {
     return false;
   }
 
-  finishLegacySummary(): void {}
+  finishLegacySummary(
+    _sessionId: string,
+    _anchorId: number,
+    _evidenceKey: string,
+    _result: { outcome: string; reasons: string[]; newAnchorId: number | null; usage?: unknown },
+  ): void {}
 }
 
 /**
