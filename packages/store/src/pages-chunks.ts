@@ -14,6 +14,7 @@ import {
   pendingChunkVectors,
   pageChunksBuilt,
   chunkVectorBacklog,
+  LIVE_PAGE_SQL,
   PENDING_BATCH_DEFAULT,
   pagesMissingChunks,
   insertChunkVector,
@@ -51,7 +52,7 @@ export interface SavePageResult {
 }
 
 /** One live material row, as the write path sees it. */
-export interface LiveResultRow {
+interface LiveResultRow {
   id: number;
   session_id: string;
   content: string | null;
@@ -95,7 +96,7 @@ export class PagesAndChunks {
   // the write path may extend.
   private get liveResultsByUrl(): Database.Statement {
     return (this.liveResultsByUrlStmt ??= this.db.prepare(
-      "SELECT id, session_id, content FROM retrieval_results WHERE url = ? AND valid_until IS NULL AND quarantine IS NULL AND archived = 0 AND superseded_by IS NULL ORDER BY id DESC",
+      "SELECT r.id, r.session_id, r.content FROM retrieval_results r WHERE r.url = ? AND" + LIVE_PAGE_SQL + " ORDER BY r.id DESC",
     ));
   }
 
@@ -127,19 +128,13 @@ export class PagesAndChunks {
     return rows.sort((a, b) => b.id - a.id);
   }
 
-  // The live row that already holds a page body for this URL, if any. Both
-  // attach sites use this lookup so the tier rule cannot drift.
-  livePageBody(url: string, rawUrl?: string): LiveResultRow | undefined {
-    return this.liveRowsFor(url, rawUrl).find(hasPageBody);
-  }
-
   // Attachment sites only need the row id; reading a body (up to a full page)
   // to answer that would cost the whole body per result. One query covers both
   // spellings and keeps the newest row.
   livePageBodyId(url: string, rawUrl?: string): number | undefined {
     const stmt = (this.livePageBodyIdStmt ??= this.db.prepare(
-      "SELECT r.id FROM retrieval_results r WHERE r.url IN (?, ?) AND r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL AND " +
-        HAS_PAGE_BODY_EXPR + " ORDER BY r.id DESC LIMIT 1",
+      "SELECT r.id FROM retrieval_results r WHERE r.url IN (?, ?) AND" + LIVE_PAGE_SQL +
+        " AND " + HAS_PAGE_BODY_EXPR + " ORDER BY r.id DESC LIMIT 1",
     ));
     const row = stmt.get(url, rawUrl ?? url) as { id: number } | undefined;
     return row?.id;
