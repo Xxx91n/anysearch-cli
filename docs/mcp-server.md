@@ -101,9 +101,9 @@ projects = ["D:/Aworker/anysearch-cli", "D:/notes"]
 ```
 
 The reader keeps at most 200 entries (the per-call limit of 10 is separate);
-entries beyond that are ignored with one note, so a large file cannot flood
-`projectIndexNote`. Every `recall_memory` call that names `projectPaths` rereads
-it, so an edit takes effect on the next call with no restart. A project's own `.ans/config.toml` is
+entries over that cap are ignored with one aggregate note, while invalid entries
+are still named one by one. Every `recall_memory` call that names `projectPaths`
+rereads it, so an edit takes effect on the next call with no restart. A project's own `.ans/config.toml` is
 never consulted, even when it contains a `[recall]` table: a repository can be
 committed by someone else and must not grant itself a read. A missing file is
 an empty list; a file that cannot be read or parsed is also an empty list, and
