@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // scripts/ship-gate.mjs
 //
-// — Release smoke gate (blocking). Single-file Node stdlib only.
+// — Release smoke gate (blocking).
+// — Node stdlib plus the product's better-sqlite3 (resolved from packages/store) for schema checks.
 // — asserts all published package versions != "0.0.0".
-// — Ponytail floor: no execa / chalk / external packages.
+// — Ponytail floor: no execa / chalk; no new external packages.
 //
 // Steps:
 // 1. task parity + rg static assertions (workspace + version pin + registry)
@@ -38,6 +39,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -786,9 +788,55 @@ function stepStaticAssertions() {
     const pipeline = fs.readFileSync(path.join(ROOT, "packages/kernel/src/memory-pipeline.ts"), "utf8");
     for (const tok of ["TaggedGap", "distillGap(messages: any[], fromIdx: number): TaggedGap"])
       if (!pipeline.includes(tok)) fail("1o: memory pipeline missing tagged gap" + tok);
-    const store = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
+    const prefsPath = path.join(ROOT, "packages/store/src/t0-preferences.ts");
+    if (!fs.existsSync(prefsPath)) fail("1o: store preference module missing");
+    // The source gate and the trust columns of the preference write path.
+    const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
-      if (!store.includes(tok)) fail("1o: session-store missing" + tok);
+      if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
+    if (!prefs.replace(/\s+/g, "").includes('sourceLabel==="retrieved"||sourceLabel==="memory"'))
+      fail("1o: source gate condition missing");
+    // New databases get the columns from schema.sql; old ones get them from the
+    // t0_preferences column migrations.
+    const schemaPath = path.join(ROOT, "packages/store/src/schema.sql");
+    if (!fs.existsSync(schemaPath)) fail("1o: schema.sql missing");
+    const migrationPath = path.join(ROOT, "packages/store/src/session-store.ts");
+    if (!fs.existsSync(migrationPath)) fail("1o: session-store migrations missing");
+    const migrationSrc = fs.readFileSync(migrationPath, "utf8");
+    // Ask the product's SQLite for the real columns and let it build the schema.
+    let Sqlite;
+    try {
+      Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
+    } catch (err) {
+      failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + String(err?.message ?? err));
+    }
+    let db;
+    try {
+      db = new Sqlite(":memory:");
+    } catch (err) {
+      fail("1o: better-sqlite3 native binding failed: " + String(err?.message ?? err));
+    }
+    let problem;
+    try {
+      db.exec(fs.readFileSync(schemaPath, "utf8"));
+      const t0Cols = db.prepare("PRAGMA table_info(t0_preferences)").all().map((c) => c.name);
+      if (t0Cols.length === 0) {
+        problem = "t0_preferences table missing";
+      } else {
+        for (const col of ["source_label", "trace_id"]) {
+          if (!t0Cols.includes(col)) problem ??= "t0_preferences schema missing " + col;
+        }
+      }
+    } catch (err) {
+      problem = "schema.sql does not build: " + String(err?.message ?? err);
+    } finally {
+      db.close();
+    }
+    if (problem) fail("1o: " + problem);
+    for (const col of ["source_label", "trace_id"]) {
+      if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
+        fail("1o: t0_preferences migration missing " + col);
+    }
     const domain = fs.readFileSync(path.join(ROOT, "packages/store/src/domain-schema.ts"), "utf8");
     if (!domain.includes("urlAllowlist")) fail("1o: URL consumption allowlist schema missing");
     const chain = fs.readFileSync(path.join(ROOT, "packages/store/src/access-chain.ts"), "utf8");

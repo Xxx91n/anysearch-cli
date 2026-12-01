@@ -2,6 +2,8 @@
 // #300: the shared LLM config resolver lives here so CLI and MCP read model
 // settings through one set of rules (layers, whitelist, secret binding, sources).
 export * from "./config-llm";
+// #731: user-level `[recall].projects`, the cross-project allowlist.
+export * from "./config-recall";
 // #301: the user credential file — one plaintext, owner-only key store that the
 // CLI and a GUI host (no shell env) both read, bound to provider + endpoint.
 export * from "./credentials";
@@ -45,7 +47,8 @@ export * from "./fts5";
 export { readChunkVectorBacklogFile, type ChunkVectorBacklog } from "./retrieval-chunks";
 // Expand's request/result types are the MCP seam; the reader itself stays
 // internal and is reached through SqliteSessionStore.expandMemory. The ceiling
-// is exposed only by the native-free ./expand-limits subpath, never here.
+// and the recall project limits are exposed only by the native-free ./limits
+// subpath, never here.
 export type { MemoryExpandRequest, MemoryExpandResult, MemoryExpandErrorCode } from "./retrieval-expand";
 // The active embedding model id, plus the sentinel for "the package cannot be
 // loaded (not installed, or installed but broken)".
