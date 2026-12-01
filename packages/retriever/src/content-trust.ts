@@ -4,7 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { hostMatchesEntry } from "./url-decision.js";
+import { decideHost, hostMatchesEntry } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -213,18 +213,19 @@ export function shouldAllowUrl(
   } catch {
     return { allowed: false, requiresHitl: false };
   }
-  // deny is a first-class channel evaluated LAST — it overrides any allow,
-  // including a hook-returned allow or a user-source label (Cedar forbid-overrides-permit).
-  if (denylistedHosts.some((entry) => hostMatchesEntry(entry, host))) {
-    return { allowed: false, requiresHitl: false };
-  }
-  if (label.source === "user") return { allowed: true, requiresHitl: false };
-  // No entries means no domain cap; only a non-empty list can ask.
-  if (allowlistedHosts.length === 0) return { allowed: true, requiresHitl: false };
-  if (allowlistedHosts.some((entry) => hostMatchesEntry(entry, host))) {
-    return { allowed: true, requiresHitl: false };
-  }
-  return { allowed: false, requiresHitl: true };
+  const decision = decideHost(
+    { host, raw: url, from: "scheme" },
+    { allow: allowlistedHosts, deny: denylistedHosts },
+  );
+  // deny is a first-class channel — it overrides any allow, including a
+  // user-source label (Cedar forbid-overrides-permit).
+  if (decision === "deny") return { allowed: false, requiresHitl: false };
+  if (decision === "allow") return { allowed: true, requiresHitl: false };
+  // No list decided. A URL the user wrote is theirs to open, so there is nobody
+  // to ask; anything else is a question for a human.
+  return label.source === "user"
+    ? { allowed: true, requiresHitl: false }
+    : { allowed: false, requiresHitl: true };
 }
 
 // shared pre-LLM judgment assertion. Every LLM judgment boundary asserts

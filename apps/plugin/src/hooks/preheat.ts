@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAnsTool, callServer, type HookInput, type HookDecision } from "./core.js";
 import { toolInputCandidates, type HostCandidate } from "./url-candidates.js";
-import { hostMatchesEntry } from "@anysearch-cli/retriever/url-decision";
+import { decideHost } from "@anysearch-cli/retriever/url-decision";
 import { resolveHookProject } from "./project-identity.js";
 // the server never runs open; resolve the installation token and published address.
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
@@ -245,14 +245,15 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
       // Deny is decided over every host before any ask: one query can name several
       // hosts, and asking about the first non-allowlisted one would let the others
       // — including a denied one — ride along once the user says yes.
-      const denied = candidates.find(({ host }) => policy.deny.some((entry) => hostMatchesEntry(entry, host)));
+      // One verdict per host, from the same rule the in-process gate uses. Deny is
+      // looked up across every host first: one query can name several, and asking
+      // about the first unlisted one would let the others — a denied one included —
+      // ride along once the user says yes.
+      const denied = candidates.find((candidate) => decideHost(candidate, policy) === "deny");
       if (denied) {
         return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
       }
-      // No allow list means no domain cap here either; only a non-empty list asks.
-      const notAllowed = policy.allow.length > 0
-        ? candidates.find(({ host }) => !policy.allow.some((entry) => hostMatchesEntry(entry, host)))
-        : undefined;
+      const notAllowed = candidates.find((candidate) => decideHost(candidate, policy) === "ask");
       if (notAllowed) {
         return {
           permission: "ask",
