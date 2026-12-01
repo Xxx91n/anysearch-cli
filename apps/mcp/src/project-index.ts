@@ -19,7 +19,7 @@
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
-import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
+import { ansUserConfigPathFor, readRecallAllowlist, resolveConfigHome, resolveProjectContext, samePath } from "@anysearch-cli/store";
 import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
@@ -55,9 +55,6 @@ export interface ProjectIndexScopeAudit {
   reason?: "project_not_allowlisted" | "too_many_projects";
 }
 
-const DENY_NOTE = "project index unavailable: project_not_allowlisted "
-  + "(add the project to " + RECALL_ALLOWLIST_SECTION + " in the user config)";
-
 /**
  * Normalize a model-supplied path list: trim, drop empty entries, and collapse
  * duplicate spellings. The wire schema caps the raw count; duplicate spellings
@@ -91,6 +88,8 @@ export function resolveRecallProjects(
   cwd: string,
   requestWorkspace?: string,
 ): { projects: string[]; notes: string[]; audit?: ProjectIndexScopeAudit } {
+  // The file in use right now, old layout included; a refusal must name it.
+  const configPath = ansUserConfigPathFor(resolveConfigHome(undefined, env));
   const requested = normalizeProjectPaths(explicit);
   if (requested.length > 0) {
     // Reread for every call (no process cache) so an edit takes effect on the
@@ -109,7 +108,8 @@ export function resolveRecallProjects(
     }
     const deny = (failedPath?: string): { projects: string[]; notes: string[]; audit: ProjectIndexScopeAudit } => ({
       projects: [],
-      notes: [...allow.notes, DENY_NOTE],
+      notes: [...allow.notes, "project index unavailable: project_not_allowlisted "
+        + "(add the project to " + RECALL_ALLOWLIST_SECTION + " in " + configPath + ")"],
       audit: {
         decision: "deny", source: "allowlist", paths: requested,
         ...(failedPath ? { failedPath } : {}), reason: "project_not_allowlisted",
@@ -164,7 +164,7 @@ export function resolveRecallProjects(
     return {
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths only "
-        + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in their user config"],
+        + "for projects the user listed under " + RECALL_ALLOWLIST_SECTION + " in " + configPath],
     };
   }
   const current = resolveProjectContext(cwd, env);
