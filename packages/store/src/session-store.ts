@@ -423,14 +423,15 @@ export interface SessionStore {
   // T0 durable preference layer.
   // promotePreference: deterministic write; the source gate runs only here,
   // the secret gate here and in the correction channel.
-  // demotePreference: conflict(d-i)/user(d-iii)/eviction(d-ii); sets invalid_at only (never drop, recoverable).
+  // demotePreference: reason is free text; current callers pass conflict(d-i)/user(d-iii)/eviction(d-ii); sets invalid_at only (never drop, recoverable).
   // touchPreference: updates last_accessed (eviction order base).
   // listPreferences: live entries for MEMORY.md projection (global+project scopes, project wins same-key).
   promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }>;
   demotePreference(key: string, scope: string, reason: string): Promise<void>;
   touchPreference(key: string, scope: string): Promise<void>;
   listPreferences(projectScope?: string): Promise<T0PreferenceRow[]>;
-  // adjudication hook — correction-count increment only; promote is the caller's call; may return a rejection.
+  // adjudication hook - correction-count increment only; promoting at the threshold is the caller's call.
+  // A secret-shaped key returns { rejected: "secret" } and writes nothing.
   recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }>;
   // equal-conflict review channel over retrieval_results.quarantine.
   listQuarantinedMemories(): Promise<QuarantinedMemory[]>;
@@ -1115,9 +1116,9 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // T0 durable preference methods.
-  // Writes are deterministic. The secret gate runs in promotePreference and
-  // recordCorrectionOnPreference; the source gate only in promotePreference;
-  // whether to promote at the correction threshold is the caller's call.
+  // This layer writes directly: it does not judge the source or the threshold.
+  // promotePreference gates source and secret; recordCorrectionOnPreference
+  // gates only a secret-shaped key.
 
   async promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }> {
     const sourceLabel = input.sourceLabel ?? "user";
@@ -1125,7 +1126,8 @@ export class SqliteSessionStore implements SessionStore {
     if (sourceLabel === "retrieved" || sourceLabel === "memory") {
       return { action: "rejected", reason: "source-gate" };
     }
-    // Source first, then secret: the two rejection reasons stay distinct.
+    // Source first, then secret: the reasons stay distinct. One probe covers
+    // key and value; the space keeps the key tail from fusing with the value head.
     if (containsSecret(input.key + " " + input.value)) {
       return { action: "rejected", reason: "secret" };
     }
@@ -1201,8 +1203,8 @@ export class SqliteSessionStore implements SessionStore {
   // Increment correction_count only; promoting at the threshold is the caller's call.
   // Returns the current count, or `{ rejected: "secret" }` without writing a row.
   async recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }> {
-    // This channel writes a key-only placeholder, so the key itself must pass
-    // the same shared guard; a refused correction leaves no live row behind.
+    // Only a key-only placeholder (value is empty) is written here, so checking
+    // the key is enough; a refusal leaves no live row.
     if (containsSecret(key)) return { rejected: "secret" };
     const row = this.db
       .prepare("SELECT correction_count FROM t0_preferences WHERE key = ? AND scope = ? AND invalid_at IS NULL LIMIT 1")

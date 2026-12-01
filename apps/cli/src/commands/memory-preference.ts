@@ -156,17 +156,16 @@ export async function runMemoryPreference(args: string[]): Promise<number> {
         process.stderr.write("ans pref review: promote rejected: " + (promo.reason ?? "unknown") + "\n");
         return 1;
       }
-      // writeProjection swallows write errors and returns what landed; an empty
-      // list means nothing was written, and `warned` means the MEMORY.md cap cut
-      // some key-sorted rows off.
+      // writeProjection prints its own write errors and returns the files that
+      // landed; `warned` marks rows cut by the MEMORY.md cap.
       const written = await writeProjection(eng.store, undefined);
-      if (written.length === 0) process.stderr.write("ans pref review: projection wrote no files; MEMORY.md may be stale\n");
-      else if (written.some((w) => w.warned)) process.stderr.write("ans pref review: projection hit the MEMORY.md cap; some entries were not written — open MEMORY.md to check\n");
+      if (written.length === 0) process.stderr.write("ans pref review: projection could not read or write MEMORY.md; it may be stale\n");
+      else if (written.some((w) => w.warned)) process.stderr.write("ans pref review: projection hit the MEMORY.md cap; some entries were not written - open MEMORY.md to check\n");
     }
     const res = await eng.store.resolveQuarantinedMemory(id, action === "drop" ? "drop" : "keep");
     if (!res.ok) {
       process.stderr.write(action === "promote"
-        ? "ans pref review: resolve failed for #" + id + "; the preference was already promoted; the quarantine row was not changed — run `ans pref review` to inspect the current list\n"
+        ? "ans pref review: resolve failed for #" + id + "; the preference was already promoted, but this quarantine row is gone or no longer an equal conflict - run `ans pref review` to see the current list\n"
         : "ans pref review: resolve failed for #" + id + "\n");
       return 1;
     }

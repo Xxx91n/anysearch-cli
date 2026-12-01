@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 // - whitespace collapse + boundary-anchored join (secrets split across spaces/newlines)
 // - NFKC fold (fullwidth Latin ＡＫＩＡ -> AKIA)
 // - bounded base64 candidate decode (length <= 2048 chars; printable-only accept)
-// Known blind spots — honesty class "Some", mirrors GitHub push protection docs:
+// Known blind spots (what this cannot catch):
 // - truncated secrets shorter than the pattern minimum are unrecoverable by regex
 // - a key fused to a preceding alphanumeric or hyphen (`abcsk-…`, `deploy-sk-…`)
 //   is missed on purpose: the left boundary keeps `task-runner-…` from matching
@@ -17,11 +17,10 @@ import { Buffer } from "node:buffer";
 // - a joined split shorter than sk- + 20 characters (or 20 characters for AKIA)
 //   is not rejoined, even though a shorter raw key would still match
 // - novel encodings (rot13, chunked base64 across rows, unicode-private use) not covered
-// ponytail: regex+normalize heuristic shared across every write entry and both search exits;
-// ceiling = novel encodings above; upgrade path = import gitleaks/trufflehog rule pack.
-// A key starts at a token boundary: without the lookbehind, the case-insensitive
-// `sk-` arm matches inside ordinary words like `task-runner-...` or
-// `disk-cache-...`, which would reject benign preferences and memory writes.
+// This is a heuristic, not a rule pack; importing gitleaks/trufflehog is the upgrade path.
+// The left boundary is what keeps the case-insensitive `sk-` arm out of ordinary
+// words like `task-runner-…` or `disk-cache-…`; a key fused to a preceding
+// alphanumeric or hyphen is missed on purpose.
 const SECRET_RE = /(?:-----BEGIN [A-Z ]*PRIVATE KEY-----|(?<![A-Za-z0-9-])(?:sk-[A-Za-z0-9][A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}))/i;
 
 const BASE64_CANDIDATE_RE = /[A-Za-z0-9+/]{24,}={0,2}/g;
@@ -30,9 +29,9 @@ const JSON_ESCAPE_RE = /\\(["\\/bfnrt])/g;
 
 // Squashing the whole string glues `sk-` to the preceding text, so its left
 // boundary stops matching. Join only the run after a boundary-anchored prefix:
-// the prefix itself carries ≥8 chars; each later chunk is ≥8 and has a digit,
-// at most two of them; the joined key must still be long enough to be one
-// (sk- + 20, or a full AKIA id).
+// the prefix may carry ≥8 chars with no digit (real keys often start that way);
+// each later chunk is ≥8 and has a digit, at most two; the joined key must still
+// be long enough to be one (sk- + 20, or a full AKIA id).
 function joinSplitSecrets(input: string): string {
   return input.replace(
     /(?<![A-Za-z0-9-])(?:sk-[A-Za-z0-9-]{8,}|AKIA[0-9A-Z]{8,})(?:\s+(?=[A-Za-z0-9-]*[0-9])[A-Za-z0-9-]{8,}){1,2}/gi,
