@@ -102,6 +102,18 @@ async function main() {
     assert.equal(d.permission, "deny");
   });
 
+  await test("a dotted vertical id is not a site", async () => {
+    useCache(["good.example"], []);
+    // `ip.global` is the real `ip` sub-domain id; the last label is a real TLD,
+    // so a bare-host read would ask on every patent search.
+    const d = await decide("mcp__anysearch__search_web", {
+      query: "专利检索",
+      verticalDomain: "ip",
+      verticalSubDomain: "ip.global",
+    });
+    assert.equal(d.permission, undefined, "ip.global is a routing id, not a site");
+  });
+
   await test("an allowlist entry in another case still allows", async () => {
     useCache(["GOOD.EXAMPLE"], []);
     const d = await decide("mcp__anysearch__search_web", { query: "看 https://good.example/x" });

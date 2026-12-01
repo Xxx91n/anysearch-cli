@@ -23,8 +23,9 @@ export interface HostCandidate {
   raw: string;
   /**
    * How the host was read: `scheme` an explicit http(s) URL, `bare` a domain
-   * inferred from prose, `field` a structured tool field that names a site
-   * itself. The gates use it to say where the host came from.
+   * inferred from prose, `field` a structured tool field (a site value, or a
+   * routing-id field that turned out to carry a URL). The gates use it to say
+   * where the host came from.
    */
   from: "scheme" | "bare" | "field";
 }
@@ -106,6 +107,19 @@ function validHost(host: string): boolean {
   return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 }
 
+/** The host part of a URL the parser rejected: authority minus userinfo, port and any `%…` tail. */
+function authorityHost(raw: string): string | null {
+  const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#\s]+)/.exec(raw)?.[1] ?? "";
+  if (authority.length === 0) return null;
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+  const ipv6 = /^\[[0-9A-Fa-f:.]+\]/.exec(hostPort)?.[0];
+  if (ipv6) return normalizeHost(ipv6);
+  // `bad.com:abc` has no numeric port and `bad.com%zz` carries junk; both still
+  // start with the host, and that prefix is what the deny list has to see.
+  const host = normalizeHost(hostPort.split(":")[0].split("%")[0]);
+  return validHost(host) ? host : null;
+}
+
 function bareHost(candidate: string): HostCandidate | null {
   const raw = trimPunctuation(candidate);
   const [authority] = raw.split(/[/?#]/);
@@ -145,11 +159,11 @@ export function hostCandidates(text: string): HostCandidate[] {
       // `new URL("https://../")` parses with a hostname of `..`, which is not a host.
       if (host.length > 0 && host !== ".") candidate = { host, raw, from: "scheme" };
     } catch {
-      // A URL the parser rejects (bad port, stray characters) still names a host.
-      // Read the authority straight out of the text so it is judged, not dropped.
-      const authority = /^https?:\/\/([^/?#\s]+)/i.exec(raw)?.[1] ?? "";
-      const host = normalizeHost(authority.replace(/^[^@]*@/, "").replace(/:\d+$/, ""));
-      if (host.length > 0) candidate = { host, raw, from: "scheme" };
+      // A URL the parser rejects (bad port, stray characters) still names a host:
+      // take the host-shaped prefix of its authority, so `bad.com:abc` is judged
+      // as `bad.com` and a deny entry cannot be skipped by bad syntax.
+      const host = authorityHost(raw);
+      if (host) candidate = { host, raw, from: "scheme" };
     }
     add(candidate);
     // Only a range that produced a host counts as covered; a failed parse must not
@@ -175,11 +189,6 @@ export function hostCandidates(text: string): HostCandidate[] {
   return out;
 }
 
-/** The verdict for a host that is already parsed — fetch and content-trust hold a host, not a candidate. */
-export function decideHostName(host: string, policy: HostPolicy): HostDecision {
-  return decideHost({ host: normalizeHost(host), raw: host, from: "field" }, policy);
-}
-
 /**
  * Hosts named by a structured field whose whole value is a site: a URL, or a bare
  * host. No prose heuristics apply here — a field is not a sentence, so `.py` or a
@@ -193,9 +202,8 @@ export function hostFieldCandidates(value: string): HostCandidate[] {
     try {
       hosts.push(new URL(raw).hostname);
     } catch {
-      // A URL the parser rejects (bad port, stray characters) still names a host.
-      const authority = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#\s]+)/.exec(raw)?.[1] ?? "";
-      hosts.push(authority.replace(/^[^@]*@/, "").replace(/:\d+$/, ""));
+      const host = authorityHost(raw);
+      if (host) hosts.push(host);
     }
   } else {
     hosts.push(raw.split(/[/?#]/)[0].replace(/:\d+$/, ""));
@@ -204,6 +212,34 @@ export function hostFieldCandidates(value: string): HostCandidate[] {
     .map(normalizeHost)
     .filter(validHost)
     .map((host) => ({ host, raw, from: "field" as const }));
+}
+
+/** A vertical routing id: `finance`, `finance.calendar`, `ip.global`. */
+const ROUTING_ID = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
+
+/** Does this value carry URL syntax — a scheme, path, query, port or `www.`? */
+function urlShaped(value: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value) ||
+    /^www\./i.test(value) || /[/?#]/.test(value) || /:\d+(?:$|[/?#])/.test(value);
+}
+
+/**
+ * Hosts named by a routing-id field (`verticalDomain`, `verticalSubDomain`).
+ * Those fields carry ids the provider routes on, not sites: `ip.global` is the one
+ * `ip` sub-domain id whose last label is a real TLD, and treating it as a bare
+ * host asks about a site the user never named. Only a URL-shaped value can name a
+ * host here; an id is skipped, and a value that is neither is prose, scanned the
+ * normal way so an embedded URL cannot ride along.
+ */
+export function routingFieldCandidates(value: string): HostCandidate[] {
+  const raw = value.trim();
+  if (raw.length === 0) return [];
+  if (urlShaped(raw)) {
+    const hosts = hostFieldCandidates(raw);
+    if (hosts.length > 0) return hosts;
+  }
+  if (ROUTING_ID.test(raw)) return [];
+  return hostCandidates(raw).map((candidate) => ({ ...candidate, from: "field" as const }));
 }
 
 /**
@@ -226,13 +262,15 @@ export function hostMatchesEntry(entry: string, host: string): boolean {
  * `ask` is not a refusal and not a permission — it means no list decided, so the
  * gate that called this has to get a human's answer. Deny is checked first and
  * for every host, including a host the user wrote themselves: a denied site is
- * denied however it got into the text.
+ * denied however it got into the text. The verdict reads the host alone; where it
+ * was written is the caller's business, not this rule's.
  */
-export function decideHost(candidate: HostCandidate, policy: HostPolicy): HostDecision {
-  if (policy.deny.some((entry) => hostMatchesEntry(entry, candidate.host))) return "deny";
+export function decideHost(host: string, policy: HostPolicy): HostDecision {
+  const normalized = normalizeHost(host);
+  if (policy.deny.some((entry) => hostMatchesEntry(entry, normalized))) return "deny";
   // An empty allow list is "no domain cap", not "ask about everything": that is
   // how fetch admission has always read it, and the other two gates follow it.
   if (policy.allow.length === 0) return "allow";
-  if (policy.allow.some((entry) => hostMatchesEntry(entry, candidate.host))) return "allow";
+  if (policy.allow.some((entry) => hostMatchesEntry(entry, normalized))) return "allow";
   return "ask";
 }

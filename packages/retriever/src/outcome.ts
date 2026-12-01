@@ -28,7 +28,7 @@ export interface SearchOutcomeEvidence {
   providersQueried: readonly string[];
   providersFailed: readonly string[];
   providersCancelled: readonly string[];
-  /** An allowlist was in force for this request. */
+  /** The domain policy was in force for this request: an allow list, a deny list, or both. */
   domainActive: boolean;
   /** Arrivals the authoritative gate threw away. */
   gateDropped: number;

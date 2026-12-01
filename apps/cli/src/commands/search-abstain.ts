@@ -26,8 +26,20 @@ export function searchExitCode(input: { outcome: SearchOutcome; failOnAbstain: b
 
 // One-line structured abstain message: domain, pre/post gate
 // counts, and which gate left the pool empty. Single line so it survives pipes.
-export function formatAbstainLine(abstain: { domain?: string; preFiltered: number; postFiltered: number; gate: "pre" | "post" }): string {
-  return "abstain: no results within allowed " + (abstain.domain ?? "domain") + " domain(s)" +
+export function formatAbstainLine(abstain: {
+  reason: "domain_filter_empty" | "domain_filter_denied";
+  domain?: string;
+  preFiltered: number;
+  postFiltered: number;
+  gate: "pre" | "post";
+}): string {
+  // A deny-only policy has no allowlist, so "within allowed <domain>" would tell
+  // the user the wrong cause: nothing was outside the allowlist, the denylist
+  // dropped every arrival.
+  const why = abstain.reason === "domain_filter_denied"
+    ? "abstain: every result was on the denylist"
+    : "abstain: no results within allowed " + (abstain.domain ?? "domain") + " domain(s)";
+  return why +
     " (pre-filtered " + abstain.preFiltered + ", post-filtered " + abstain.postFiltered + ", gate " + abstain.gate + ")";
 }
 

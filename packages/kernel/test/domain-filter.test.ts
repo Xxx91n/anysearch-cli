@@ -134,6 +134,20 @@ async function main() {
   const r6c = await eng6c.search({ query: "q", mode: "fast" });
   assert(r6c.results.length === 1, "empty policy: results untouched");
 
+  // 6d. A deny-only policy that drops every arrival abstains, but the reason
+  // names the denylist: "no results within allowed domains" is false when there
+  // is no allowlist.
+  const cap6d = mockProvider("cap", ["https://bad.com/x"], true);
+  const eng6d = new RetroaererdEngine([cap6d], {
+    urlPolicy: () => ({ allow: [], deny: ["bad.com"], policyVersion: "deny-only" }),
+    domainName: "docs",
+  });
+  const r6d = await eng6d.search({ query: "q", mode: "fast" });
+  assert(r6d.results.length === 0, "deny-only abstain: every arrival dropped");
+  assert(r6d.metadata.outcome === "abstain", "deny-only abstain: outcome=abstain");
+  assert(r6d.metadata.abstain?.reason === "domain_filter_denied", "deny-only abstain: reason names the denylist");
+  assert(r6d.metadata.abstain?.gate === "post", "deny-only abstain: gate=post");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();

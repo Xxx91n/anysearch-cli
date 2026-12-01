@@ -319,6 +319,68 @@ async function main() {
         "C3b: the block names the trust boundary (got " + blockedText.slice(0, 200) + ")");
     }
 
+    // ---------- C3c URL trust boundary: deny beats ask ----------
+    {
+      // Two hosts in one call: one only needs a question, one is denied. A single
+      // pass that asks about the first would let the denied one ride along once
+      // the user says yes; the gate must scan every host for deny first.
+      let searched = 0;
+      const retriever = new ProbeRetriever();
+      const original = retriever.search.bind(retriever);
+      (retriever as any).search = (q: any) => { searched++; return original(q); };
+      const provider = scriptedProvider(({ turn }) =>
+        turn === 0
+          ? assistantMessage([{ type: "toolCall", id: "c1c", name: "search", arguments: { query: "site:other.com site:evil.com 财报" } }], "toolUse", 300)
+          : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
+      const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
+        retriever: retriever as any,
+        domain: {
+          ...domain,
+          sources: { enabled: ["tavily"], urlAllowlist: ["allowed.com"], urlDenylist: ["evil.com"] },
+          hooks: { toolWhitelist: ["search"] },
+        },
+        model,
+        streamFn: provider.fn as any,
+      });
+      const events = await drain(runtime.run("查一下那家公司的财报"));
+      const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
+      assert(searched === 0, "C3c: a denied host blocks even when another host only needs a question");
+      assert(blockedText.includes("evil.com"),
+        "C3c: the block names the denied host, not the first host that needs an answer (got " + blockedText.slice(0, 200) + ")");
+    }
+
+    // ---------- C3d URL trust boundary: deny beats user-written text ----------
+    {
+      // The user naming a host is the permission for an *ask*, never for a deny.
+      let searched = 0;
+      const retriever = new ProbeRetriever();
+      const original = retriever.search.bind(retriever);
+      (retriever as any).search = (q: any) => { searched++; return original(q); };
+      const provider = scriptedProvider(({ turn }) =>
+        turn === 0
+          ? assistantMessage([{ type: "toolCall", id: "c1d", name: "search", arguments: { query: "site:evil.com 财报" } }], "toolUse", 300)
+          : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
+      const runtime = new PiAgentRuntime({
+        env: process.env,
+        cwd: process.cwd(),
+        retriever: retriever as any,
+        domain: {
+          ...domain,
+          sources: { enabled: ["tavily"], urlAllowlist: ["allowed.com"], urlDenylist: ["evil.com"] },
+          hooks: { toolWhitelist: ["search"] },
+        },
+        model,
+        streamFn: provider.fn as any,
+      });
+      const events = await drain(runtime.run("去 evil.com 看那家公司的财报"));
+      const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
+      assert(searched === 0, "C3d: a denied host is blocked even when the user wrote it");
+      assert(blockedText.includes("evil.com"),
+        "C3d: the block still names the denied host (got " + blockedText.slice(0, 200) + ")");
+    }
+
     // ---------- C4 saturation stop ----------
     {
       const retriever = new ProbeRetriever(["https://same.example/1", "https://same.example/2"]);

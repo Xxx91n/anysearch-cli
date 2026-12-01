@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { gitEnv } from "../preflight-git.mjs";
 
 const CLI = fileURLToPath(new URL("../check-url-policy.mjs", import.meta.url));
 
@@ -34,9 +35,11 @@ const GATE = "apps/plugin/src/hooks/gate.ts";
 function repoWith(dir, name, body) {
   mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
   writeFileSync(path.join(dir, name), body, "utf8");
-  const init = spawnSync("git", ["init", "--quiet"], { cwd: dir, encoding: "utf8" });
+  // A pre-push hook exports GIT_DIR/GIT_WORK_TREE; without clearing them `git
+  // init` ignores `cwd` and `git add` stages the operator's real checkout.
+  const init = spawnSync("git", ["init", "--quiet"], { cwd: dir, encoding: "utf8", env: gitEnv() });
   assert.equal(init.status, 0, init.stderr);
-  const add = spawnSync("git", ["add", "--", "."], { cwd: dir, encoding: "utf8" });
+  const add = spawnSync("git", ["add", "--", "."], { cwd: dir, encoding: "utf8", env: gitEnv() });
   assert.equal(add.status, 0, add.stderr);
 }
 
@@ -95,6 +98,14 @@ test("an inherited GIT_DIR does not decide which repository is scanned", (t) => 
   });
   assert.equal(run.status, 1, String(run.stderr) + String(run.stdout));
   assert.match(String(run.stdout), /gate\.ts:1: entry-to-host suffix comparison/);
+});
+
+test("a named file outside the gate directories is skipped, not judged", () => {
+  // Discovery never scans this file, so naming it explicitly must not turn it
+  // into a violation; the same rule has to answer the same way on both paths.
+  const run = check({ "packages/store/src/entity.ts": 'x.endsWith("." + entry);\n' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /no gate files among the named paths/);
 });
 
 test("a named file that is not there exits 2", () => {

@@ -45,13 +45,17 @@ async function main() {
   assert(searchExitCode({ outcome: "empty", failOnAbstain: true }) === 1, "no abstain + flag -> still 1");
 
   // 2. One-line message contract: domain + pre/post counts + gate.
-  const line = formatAbstainLine({ domain: "docs", preFiltered: 10, postFiltered: 0, gate: "post" });
+  const line = formatAbstainLine({ reason: "domain_filter_empty", domain: "docs", preFiltered: 10, postFiltered: 0, gate: "post" });
   assert(line.split(String.fromCharCode(10)).length === 1, "abstain message is a single line");
   for (const tok of ["abstain", "docs", "pre-filtered 10", "post-filtered 0", "gate post"]) {
     assert(line.includes(tok), "abstain line missing token: " + tok);
   }
-  const cold = formatAbstainLine({ domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  const cold = formatAbstainLine({ reason: "domain_filter_empty", domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
   assert(cold.includes("gate pre"), "cold-domain line reports gate=pre");
+  const denied = formatAbstainLine({ reason: "domain_filter_denied", preFiltered: 4, postFiltered: 0, gate: "post" });
+  assert(denied.includes("denylist"), "deny-only line says the denylist did it");
+  assert(!denied.includes("allowed"), "deny-only line does not claim an allowlist");
+  assert(denied.includes("pre-filtered 4"), "deny-only line still carries the counts");
 
   // 3. Provider build-failure absence line (#180): id + safe category per
   // absent arm on one line, undefined when the record is empty (zero-noise

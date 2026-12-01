@@ -71,6 +71,8 @@ test("a URL the parser rejects keeps its host", () => {
   // a host the policy has to see.
   assert.deepEqual(hosts("http://denied.com:999999/x"), ["denied.com"]);
   assert.deepEqual(hosts("https://denied.com/%zz"), ["denied.com"]);
+  assert.deepEqual(hosts("https://denied.com:abc/x"), ["denied.com"]);
+  assert.deepEqual(hosts("https://denied.com%zz/x"), ["denied.com"]);
 });
 
 test("a search operator is not a scheme, so its host is judged", () => {
@@ -160,18 +162,21 @@ test("non-text fields and opaque handles are not scanned", () => {
   assert.deepEqual(toolInputCandidates("mcp__anysearch__ans_chat", { sessionId: "example.com/a" }), []);
 });
 
-test("a site field is parsed as a host, and a vertical id is not one", () => {
-  // verticalDomain is a routed id (`academic`, `finance`), so a bare word there
-  // must not become a host; the same field written as a site still leaves the
-  // machine and is judged. A `.py` suffix is a file in prose, a host in a field.
+test("a vertical id is not a host; a URL written in that field is", () => {
+  // verticalDomain / verticalSubDomain are routed ids (`academic`, `finance`,
+  // `ip.global`). `ip.global` is the real `ip` sub-domain id and `global` is a
+  // real TLD, so a bare host read there asks about a site nobody named. A value
+  // shaped like a URL still leaves the machine and is judged.
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "finance" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "ip.global" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }), []);
   assert.deepEqual(
     toolInputCandidates("search_web", { query: "x", verticalDomain: "https://bad.com/x" }).map((c) => c.host),
     ["bad.com"],
   );
   assert.deepEqual(
-    toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }).map((c) => c.host),
-    ["script.py"],
+    toolInputCandidates("search_web", { query: "x", verticalSubDomain: "bad.com/path" }).map((c) => c.host),
+    ["bad.com"],
   );
   // verticalParams is a tool parameter, so its text is reported as a field too.
   const [param] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "example.com/a" } });

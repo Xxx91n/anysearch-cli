@@ -15,7 +15,7 @@
 //
 // Usage:
 //   node scripts/check-url-policy.mjs                    # this checkout
-//   node scripts/check-url-policy.mjs <file> [<file>...] # only these files
+//   node scripts/check-url-policy.mjs <file> [<file>...] # only these gate files; others are skipped
 //
 // Exit codes: 0 clean · 1 a gate file carries its own copy · 2 the check could
 // not run (no Git, an unreadable file, a path argument that does not exist).
@@ -65,17 +65,22 @@ function gitListed() {
   return String(listed.stdout).split("\0").filter(Boolean);
 }
 
+/** A file the discovery path would scan: inside a gate directory, TypeScript, not the owner. */
+function isGateFile(file) {
+  return SCANNED_DIRS.some((dir) => file.startsWith(dir + "/"))
+    && SCANNED_EXTENSIONS.has(path.posix.extname(file))
+    && file !== OWNER;
+}
+
 /** Every gate file Git can see, minus the one allowed to own the rules. */
 function gateFiles() {
   return gitListed()
     .map((file) => file.split(path.sep).join("/"))
-    .filter((file) => SCANNED_DIRS.some((dir) => file.startsWith(dir + "/")))
-    .filter((file) => SCANNED_EXTENSIONS.has(path.posix.extname(file)))
-    .filter((file) => file !== OWNER)
+    .filter(isGateFile)
     .sort();
 }
 
-/** Paths from the command line, as repo-relative names; the owner stays exempt. */
+/** Paths from the command line, as repo-relative names; the caller filters them like discovery. */
 function argumentFiles(args) {
   return args.map((arg) => {
     // ROOT, not the process cwd: tests point ROOT at a throwaway checkout while
@@ -83,7 +88,7 @@ function argumentFiles(args) {
     const absolute = path.resolve(ROOT, arg);
     if (!fs.existsSync(absolute)) throw new Error("no such file: " + absolute);
     return path.relative(ROOT, absolute).split(path.sep).join("/");
-  }).filter((file) => file !== OWNER);
+  });
 }
 
 /**
@@ -99,18 +104,29 @@ function brokenRule(line) {
 
 function run() {
   const args = process.argv.slice(2);
+  let named = null;
   let files;
   try {
-    files = args.length > 0 ? argumentFiles(args) : gateFiles();
+    named = args.length > 0 ? argumentFiles(args) : null;
+    // A named file outside the gate directories is skipped exactly as discovery
+    // would skip it; judging it here made the same file red or green depending on
+    // how it was invoked.
+    files = named ? named.filter(isGateFile) : gateFiles();
   } catch (error) {
     process.stderr.write("check-url-policy: " + error.message + "\n");
     return 2;
   }
   // The owner file is the one place both rules are allowed, so asking about it by
   // name is a question with a known answer, not an empty run.
-  if (args.length > 0 && files.length === 0) {
-    process.stdout.write(OWNER + " owns both rules — nothing else to check\n");
-    return 0;
+  if (named) {
+    if (files.length === 0 && named.every((file) => file === OWNER)) {
+      process.stdout.write(OWNER + " owns both rules — nothing else to check\n");
+      return 0;
+    }
+    if (files.length === 0) {
+      process.stdout.write("check-url-policy: no gate files among the named paths — nothing to check\n");
+      return 0;
+    }
   }
   if (files.length === 0) {
     process.stderr.write("check-url-policy: no gate files found — refusing to pass with nothing checked\n");

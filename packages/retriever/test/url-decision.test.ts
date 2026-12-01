@@ -11,14 +11,8 @@ import {
   hostCandidates,
   hostFieldCandidates,
   hostMatchesEntry,
-  type HostCandidate,
+  routingFieldCandidates,
 } from "../src/url-decision";
-
-const candidate = (host: string, from: HostCandidate["from"] = "bare"): HostCandidate => ({
-  host,
-  raw: from === "scheme" ? "https://" + host + "/x" : host,
-  from,
-});
 
 test("an entry covers the host itself and its subdomains, never its parent", () => {
   assert.equal(hostMatchesEntry("example.com", "example.com"), true);
@@ -37,18 +31,18 @@ test("case, a leading dot and a trailing dot in an entry all name the same site"
 
 test("deny beats allow, and it beats it on subdomains too", () => {
   const policy = { allow: ["example.com"], deny: ["bad.example.com"] };
-  assert.equal(decideHost(candidate("example.com"), policy), "allow");
-  assert.equal(decideHost(candidate("bad.example.com"), policy), "deny");
-  assert.equal(decideHost(candidate("x.bad.example.com"), policy), "deny");
+  assert.equal(decideHost("example.com", policy), "allow");
+  assert.equal(decideHost("bad.example.com", policy), "deny");
+  assert.equal(decideHost("x.bad.example.com", policy), "deny");
 });
 
 test("a non-empty allow list answers ask when nothing matches", () => {
-  assert.equal(decideHost(candidate("other.com"), { allow: ["example.com"], deny: [] }), "ask");
+  assert.equal(decideHost("other.com", { allow: ["example.com"], deny: [] }), "ask");
 });
 
 test("an empty allow list is no domain cap; deny still applies", () => {
-  assert.equal(decideHost(candidate("anything.com"), { allow: [], deny: [] }), "allow");
-  assert.equal(decideHost(candidate("bad.com"), { allow: [], deny: ["bad.com"] }), "deny");
+  assert.equal(decideHost("anything.com", { allow: [], deny: [] }), "allow");
+  assert.equal(decideHost("bad.com", { allow: [], deny: ["bad.com"] }), "deny");
 });
 
 test("every host in a text is reported once, with where it was read from", () => {
@@ -59,13 +53,11 @@ test("every host in a text is reported once, with where it was read from", () =>
   ]);
 });
 
-test("the verdict does not depend on where the host was read from", () => {
+test("the verdict reads the host alone, never where it was written", () => {
   const policy = { allow: ["example.com"], deny: ["bad.example.com"] };
-  for (const from of ["scheme", "bare", "field"] as const) {
-    assert.equal(decideHost(candidate("example.com", from), policy), "allow", from);
-    assert.equal(decideHost(candidate("bad.example.com", from), policy), "deny", from);
-    assert.equal(decideHost(candidate("other.com", from), policy), "ask", from);
-  }
+  assert.equal(decideHost("example.com", policy), "allow");
+  assert.equal(decideHost("bad.example.com", policy), "deny");
+  assert.equal(decideHost("other.com", policy), "ask");
   // Only a structured tool field can say `field`; text alone never does.
   assert.equal(hostCandidates("https://example.com/x 和 example.org").some((c) => c.from === "field"), false);
 });
@@ -109,6 +101,15 @@ test("a scheme longer than any fixed window is still read", () => {
   assert.deepEqual(hostCandidates("mailto:someone@bad.com"), []);
 });
 
+test("a URL the parser rejects still yields the host it names", () => {
+  // `new URL` throws on these. Keeping the whole authority (`bad.com:abc`,
+  // `bad.com%zz`) produces a host no deny entry matches, which is a bypass.
+  assert.deepEqual(hostCandidates("https://bad.com:abc/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("https://bad.com%zz/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("https://user:pass@bad.com:abc/x").map((c) => c.host), ["bad.com"]);
+  assert.equal(decideHost("bad.com", { allow: [], deny: ["bad.com"] }), "deny");
+});
+
 test("a site field is parsed as a host, not as prose", () => {
   assert.deepEqual(hostFieldCandidates("https://bad.com/x").map((c) => c.host), ["bad.com"]);
   assert.deepEqual(hostFieldCandidates("bad.com/path").map((c) => c.host), ["bad.com"]);
@@ -118,4 +119,19 @@ test("a site field is parsed as a host, not as prose", () => {
   // A vertical id is a word, not a host.
   assert.deepEqual(hostFieldCandidates("finance"), []);
   assert.deepEqual(hostFieldCandidates(""), []);
+});
+
+test("a routing-id field names a host only when it is URL-shaped", () => {
+  // `ip.global` is a real `ip` sub-domain id and `global` is a real TLD; treating
+  // it as a bare host asks about a site the user never named. `finance` and
+  // `script.py` are ids too. A URL written in the field still names a host.
+  assert.deepEqual(routingFieldCandidates("ip.global"), []);
+  assert.deepEqual(routingFieldCandidates("finance.calendar"), []);
+  assert.deepEqual(routingFieldCandidates("finance"), []);
+  assert.deepEqual(routingFieldCandidates("script.py"), []);
+  assert.deepEqual(routingFieldCandidates("https://bad.com/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(routingFieldCandidates("bad.com/path").map((c) => c.host), ["bad.com"]);
+  const [prose] = routingFieldCandidates("see bad.com");
+  assert.equal(prose?.host, "bad.com");
+  assert.equal(prose?.from, "field");
 });

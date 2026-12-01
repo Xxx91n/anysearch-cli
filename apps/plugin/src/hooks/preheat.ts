@@ -250,7 +250,7 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
       let denied: HostCandidate | undefined;
       let notAllowed: HostCandidate | undefined;
       for (const candidate of candidates) {
-        const verdict = decideHost(candidate, policy);
+        const verdict = decideHost(candidate.host, policy);
         if (verdict === "deny") { denied = candidate; break; }
         if (verdict === "ask" && !notAllowed) notAllowed = candidate;
       }

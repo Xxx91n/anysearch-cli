@@ -494,7 +494,9 @@ export interface FusedEnvelope {
     // one-line message (exit 0) and MCP structuredContent.abstain (isError:false).
     abstain?: {
       abstain: true;
-      reason: "domain_filter_empty";
+      // `domain_filter_empty`: an allow list was in force (or nothing arrived).
+      // `domain_filter_denied`: a deny-only policy dropped every arrival.
+      reason: "domain_filter_empty" | "domain_filter_denied";
       domain?: string;
       preFiltered: number;
       postFiltered: number;

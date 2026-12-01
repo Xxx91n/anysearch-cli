@@ -1467,12 +1467,12 @@ export class PiAgentRuntime {
         // one pass would let a denied site ride along behind the first host that
         // only needs a question.
         const candidates = hostCandidates(JSON.stringify(event.input ?? {}));
-        const denied = candidates.find((candidate) => decideHost(candidate, policy) === "deny");
+        const denied = candidates.find((candidate) => decideHost(candidate.host, policy) === "deny");
         if (denied) {
           return { block: true, reason: "URL rejected by trust boundary: " + denied.raw, terminate: true };
         }
         for (const candidate of candidates) {
-          if (decideHost(candidate, policy) !== "ask") continue;
+          if (decideHost(candidate.host, policy) !== "ask") continue;
           // The user wrote this host themselves; their own text is the permission.
           if (typeof input === "string" && input.includes(candidate.raw)) continue;
           if ((this.opts.interactive ?? false) && isInteractive() && (await askAllowUrl(candidate.raw))) continue;

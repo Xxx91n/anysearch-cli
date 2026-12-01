@@ -812,6 +812,12 @@ export class RetroaererdEngine {
         ...armCounts,
       });
     }
+    // A deny-only policy that dropped arrivals is not "outside the allowed
+    // domains": there is no allowlist. Name that case so the CLI/MCP line does
+    // not say the allowlist had nothing when the denylist emptied the pool.
+    const abstainReason = domainPolicy && domainPolicy.allow.length === 0 && gateDropped > 0
+      ? "domain_filter_denied" as const
+      : "domain_filter_empty" as const;
 
     const envelope: FusedEnvelope = {
       results: rankedResults,
@@ -855,7 +861,7 @@ export class RetroaererdEngine {
         // policy is the evidence-backed reason (see contract.ts metadata.abstain).
         // All-failed and all-cancelled searches never abstain. Never an error.
         ...(outcome === "abstain"
-          ? { abstain: { abstain: true as const, reason: "domain_filter_empty" as const, ...(this.domainName ? { domain: this.domainName } : {}), preFiltered: gateIn, postFiltered: gateSurvivors, gate: gateIn === 0 ? "pre" as const : "post" as const } }
+          ? { abstain: { abstain: true as const, reason: abstainReason, ...(this.domainName ? { domain: this.domainName } : {}), preFiltered: gateIn, postFiltered: gateSurvivors, gate: gateIn === 0 ? "pre" as const : "post" as const } }
           : {}),
       },
     };

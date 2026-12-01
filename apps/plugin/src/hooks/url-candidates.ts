@@ -5,13 +5,13 @@
 // two cannot drift into different rules again. What stays here is the part only
 // a hook can know: which fields of this tool's input leave the machine.
 
-import { hostCandidates, hostFieldCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
+import { hostCandidates, routingFieldCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 
 interface ToolFields {
   /** Free-text fields whose content leaves the machine toward a provider. */
   text: readonly string[];
-  /** Fields whose whole value names a site itself; recorded as `from: "field"`. */
-  hosts?: readonly string[];
+  /** Routing ids (`verticalDomain`, `verticalSubDomain`), not sites. */
+  ids?: readonly string[];
   /** `verticalParams` values reach the provider verbatim too. */
   verticalParams?: true;
 }
@@ -19,12 +19,13 @@ interface ToolFields {
 // Design: one row per tool names every field that leaves the machine, so a tool is
 // added in one place. `recall_memory` and `query_knowledge` are absent on purpose:
 // they read the local index, so no host is contacted for them, and their queries
-// match token by token, which any added text would change. The host fields reach
-// the provider verbatim (tool-schemas.ts → engine's vertical passthrough), which is
-// why a site written there is judged like one in prose.
+// match token by token, which any added text would change. The routing-id fields
+// reach the provider verbatim too (tool-schemas.ts → engine's vertical passthrough),
+// so a URL written there is judged like one in prose; a bare id (`ip.global`) is not
+// a host.
 const TOOL_FIELDS: Record<string, ToolFields> = {
-  search_web: { text: ["query"], hosts: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
-  research_web: { text: ["question"], hosts: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
+  search_web: { text: ["query"], ids: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
+  research_web: { text: ["question"], ids: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
   ans_chat: { text: ["message"] },
 };
 
@@ -58,22 +59,24 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
     collectStrings(toolInput.verticalParams, params);
     for (const text of params) texts.push({ text, from: "field" });
   }
-  // A site field holds a host, so it is parsed as one: the prose heuristics that
-  // keep `main.py` a file do not apply to a value that is the site itself.
+  // A routing id is not a site: `ip.global` is a real sub-domain id whose last
+  // label is a real TLD, so parsing it as a bare host asks about a site nobody
+  // named. The shared reader judges only the URL-shaped spellings.
   const out: HostCandidate[] = [];
-  for (const field of fields.hosts ?? []) {
+  const seen = new Set<string>();
+  const add = (candidate: HostCandidate) => {
+    if (seen.has(candidate.host)) return;
+    seen.add(candidate.host);
+    out.push(candidate);
+  };
+  for (const field of fields.ids ?? []) {
     const value = toolInput[field];
     if (typeof value !== "string") continue;
-    const parsed = hostFieldCandidates(value);
-    if (parsed.length > 0) out.push(...parsed);
-    else texts.push({ text: value, from: "field" });
+    for (const candidate of routingFieldCandidates(value)) add(candidate);
   }
-  const seen = new Set<string>(out.map((candidate) => candidate.host));
   for (const { text, from } of texts) {
     for (const candidate of hostCandidates(text)) {
-      if (seen.has(candidate.host)) continue;
-      seen.add(candidate.host);
-      out.push(from === null ? candidate : { ...candidate, from });
+      add(from === null ? candidate : { ...candidate, from });
     }
   }
   return out;
