@@ -12,9 +12,9 @@
 ### Tests
 
 - `packages/store/test/t0-preferences.test.ts`：密钥形状的 value 和 key 都返回 `rejected` + `secret`，`t0_preferences` 没有新行；普通值照常 promote；`task-runner-concurrency-limit` 不再误判。
-- `packages/store/test/secret-guard.test.ts`：`task-runner-…` / `disk-cache-…` 不再命中，字符串开头和分隔符后的真 key 仍然命中；空白/换行拆开的密钥仍能拼回。
-- `packages/store/test/eval-runner.test.ts`：`correct` 操作带 `expectRejectedReason: "secret"` 时，拒绝分支判为预期通过；声明了期望却没被拒、或没给 `expectCount` 也没声明拒绝，都会判失败。
-- `apps/cli/test/pref-secret.test.ts`：`ans pref remember k sk-…` 退出 1、stderr 带 `secret`、`MEMORY.md` 里没有这个值，普通值照常写出；`ans pref review --promote` 对历史隔离行里的密钥同样退出 1，表里不留行、投影不写、隔离状态不变。
+- `packages/store/test/secret-guard.test.ts`：`task-runner-…` / `disk-cache-…` 不再命中，字符串开头和分隔符后的真 key 仍然命中；空白/换行拆开的密钥仍能拼回；首段不带数字、下一行以 `-` 开头的折行密钥也能拼回。
+- `packages/store/test/eval-runner.test.ts`：`correct` 操作带 `expectRejectedReason: "secret"` 时，拒绝分支判为预期通过；声明了期望却没被拒、或没给 `expectCount` 也没声明拒绝，都会判失败；失败详情写明实际值与期望值。
+- `apps/cli/test/pref-secret.test.ts`：`ans pref remember k sk-…` 退出 1、stderr 带 `secret`、`MEMORY.md` 里没有这个值，普通值照常写出；`ans pref review --promote` 对历史隔离行里的密钥同样退出 1，表里不留行、投影不写、隔离状态不变；普通隔离行 promote 成功时退出 0、隔离标记清空、值进 `MEMORY.md`。
 
 
 ## Unreleased — #730: conformance runner 用 lockfile 里那一份

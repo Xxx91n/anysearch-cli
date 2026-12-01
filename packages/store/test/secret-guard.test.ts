@@ -18,6 +18,8 @@ assert.equal(containsSecret("split " + SK.slice(0, 12) + "  \n\t" + SK.slice(12)
 assert.equal(containsSecret("AKIAIOSFODNN7 X1Y2Z3W4"), true, "whitespace-split AKIA still joined");
 assert.equal(containsSecret("akiaiosfodnn7 x1y2z3w4"), true, "case-insensitive split AKIA still joined");
 assert.equal(containsSecret("SK-TESTDEADBEEF cafebabe1234"), true, "case-insensitive split sk- still joined");
+assert.equal(containsSecret("sk-abcdefgh ijklmnop1234"), true, "the first chunk may carry no digit");
+assert.equal(containsSecret("sk-abcdefghijklmnop-\n-qrstuvwx1234"), true, "a hyphen-wrapped key still joins");
 assert.equal(containsSecret("The AKIA prefix marks AWS access key ids"), false, "AKIA prefix in prose is not a key");
 assert.equal(containsSecret("tokens look like sk-abcdefgh and never rotate"), false, "sk- prefix in prose is not a key");
 assert.equal(containsSecret("x-----BEGIN RSA PRIVATE KEY-----"), true, "PEM keeps matching without a left boundary");
@@ -26,7 +28,7 @@ assert.equal(containsSecret("sk-realtime 20240115"), false, "short joined text i
 assert.equal(containsSecret("sk-abc12345 PLEASE ROTATE"), false, "uppercase prose chunks without digits are not joined");
 assert.equal(containsSecret("\uFF21\uFF2B\uFF29\uFF21\uFF29\uFF2F\uFF33\uFF26\uFF2F\uFF24\uFF2E\uFF2E\uFF17\uFF25\uFF38\uFF21\uFF2D\uFF30\uFF2C\uFF25"), true, "fullwidth AKIA via NFKC");
 
-// known blind spots (documented, honesty class "Some"):
+// known blind spots (documented):
 assert.equal(containsSecret("sk-short"), false, "truncated sk below minimum length — known blind spot");
 assert.equal(containsSecret("task-runner-concurrency-limit"), false, "sk- inside a word is not a key");
 assert.equal(containsSecret("disk-cache-eviction-policy-name"), false, "disk- is not a key either");

@@ -88,6 +88,33 @@ test("pref remember rejects a secret value before it reaches the table or MEMORY
   }
 });
 
+test("pref review --promote keeps an ordinary quarantined row and projects it", async () => {
+  const { home, dbPath, env } = sandbox();
+  try {
+    const store = new SqliteSessionStore(dbPath);
+    const session = await store.createSession("code");
+    store.close();
+
+    const db = new Database(dbPath);
+    const inserted = db
+      .prepare(
+        "INSERT INTO retrieval_results (session_id, url, title, snippet, source, entity, evidence, quarantine) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      )
+      .run(session.id, "https://example.com/legacy-ok", "legacy preference", "concise answers", "exa", "legacy/preference", 0.4, "equal_conflict");
+    const id = Number(inserted.lastInsertRowid);
+    db.close();
+
+    const promoted = await run(["pref", "review", "--promote", String(id)], env, home);
+    assert.equal(promoted.code, 0, promoted.stderr);
+    assert.match(promoted.stdout, new RegExp("#" + id + " resolved"), "success names the resolved row");
+    assert.equal(t0Rows(dbPath, "legacy/preference"), 1, "an ordinary value gets a t0 row");
+    assert.equal(quarantineState(dbPath, id), null, "a successful promote clears the quarantine flag");
+    assert.ok(memoryText(home).includes("concise answers"), "the promoted value reaches MEMORY.md");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("pref review --promote rejects a secret from a legacy quarantined row", async () => {
   const { home, dbPath, env } = sandbox();
   try {
