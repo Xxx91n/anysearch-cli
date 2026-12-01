@@ -8,7 +8,7 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, type ChatTurnResult, type HostEnv } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { createPersistentEngine, searchCredentialSeam } from "../db";
@@ -17,8 +17,31 @@ import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath
 import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
-import { warnCliSessionFault, warnCliBudgetFault } from "./chat-memory";
 import { chooseChatCollision } from "./chat-collision";
+
+/**
+ * Design: the two sentences a session fault produces live here, beside their
+ * only writer — `chat.ts` is where a CLI user reads them (#769).
+ */
+function warnCliSessionFault(fault: ChatSessionFault): void {
+  try {
+    process.stderr.write(
+      "[warn] session row registration failed for " + (fault.sessionId ?? "") + ": " +
+      fault.message + " — continuing without memory anchors\n",
+    );
+  } catch { /* stderr unavailable */ }
+}
+
+function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): void {
+  try {
+    process.stderr.write(
+      fault.kind === "init-missing"
+        ? "[warn] session store lacks initBudget — continuing unmetered\n"
+        : "[warn] budget sync failed for " + fault.sessionId + ": " +
+          fault.message + " — continuing unmetered\n"
+    );
+  } catch { /* stderr unavailable */ }
+}
 
 /** One terminal-interactivity rule for collision prompts and the agent run. */
 function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
@@ -355,6 +378,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // turn had been recorded. The kernel carries the answer it cost.
     if (error instanceof ChatTurnDrainError) {
       if (error.answer) process.stderr.write("模型已答完，但收尾出错，本次没有输出答案。\n");
+    }
+    if (error instanceof ChatTurnForkError) {
+      process.stderr.write("新会话登记失败，本次没有发送问题。\n");
+      return 1;
     }
     throw error;
   } finally {

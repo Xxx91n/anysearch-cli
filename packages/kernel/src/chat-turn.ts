@@ -195,6 +195,13 @@ export interface RegisterChatSessionOptions {
   checkSeams?: boolean;
 }
 
+/**
+ * The lease handed back a forked handle whose row could not be registered.
+ * Typed so the host can say it in its own words instead of printing a kernel
+ * sentence (`Design: this module returns sentences, hosts word them`).
+ */
+export class ChatTurnForkError extends Error {}
+
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -445,10 +452,11 @@ export interface ChatTurnResult {
   /** The answer as the model produced it, with no host framing. */
   text: string;
   /**
-   * The model's final answer (scripted mode only: that is the mode whose run
-   * asks the provider for it). Hosts print it; this module does not frame it.
+   * The answer to show. Always filled: the provider's final answer when the run
+   * asked for one (scripted mode), the streamed text otherwise. Hosts print
+   * this; the module does not frame it.
    */
-  answer?: string;
+  answer: string;
   sources?: string[];
   summary?: string;
   recovery?: string;
@@ -516,6 +524,7 @@ export async function runChatTurn(
     aborted: signal?.aborted === true,
     notices: [],
     text: "",
+    answer: "",
     usage: { run: null, memorySummary: null },
     context: null,
     toolCalls: {},
@@ -572,7 +581,7 @@ export async function runChatTurn(
   // A turn that promised to resume or to save has to be able to do it. The
   // hosts word these two refusals differently, so the reason travels with it.
   if (!sessionId) {
-    if (input.request.sessionId !== undefined || input.request.mustResume) {
+    if (input.request.mustResume) {
       return { ...empty, outcome: "session-unavailable", sessionUnavailable: "resume" };
     }
     if (input.request.scripted) {
@@ -629,7 +638,7 @@ export async function runChatTurn(
           requested: attempt.sessionId,
         });
         if (fork.sessionId !== attempt.sessionId) {
-          throw new Error("新会话登记失败，本次没有发送问题。");
+          throw new ChatTurnForkError("session row registration failed for the forked handle");
         }
         sessionId = fork.sessionId;
         ledger = fork.ledger;
@@ -801,7 +810,7 @@ export async function runChatTurn(
     aborted: signal?.aborted === true,
     ...(sessionId ? { sessionId } : {}),
     text,
-    ...(answer !== undefined ? { answer } : {}),
+    answer: answer ?? text,
     ...(sources !== undefined ? { sources } : {}),
     ...(summary !== undefined ? { summary } : {}),
     ...(recovery !== undefined ? { recovery } : {}),

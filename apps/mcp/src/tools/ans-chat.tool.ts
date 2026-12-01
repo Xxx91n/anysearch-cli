@@ -604,8 +604,9 @@ export function registerAnsChat(
           // Design: the turn itself — session registration, task budget,
           // runtime, event loop, settlement — lives in the kernel (#769). This
           // host keeps the engine, the cached LLM client, how a fault is
-          // worded, and the result shape. Store-side minting and the "mcp" row
-          // domain are the two inputs that differ from the CLI.
+          // worded, and the result shape. Four session inputs differ from the
+          // CLI's: the store mints the handle, the row records "mcp", a handle
+          // is validated, and the store's seams are checked first.
           const turn = await runChatTurn({
             host,
             request: {
@@ -681,7 +682,7 @@ export function registerAnsChat(
           // The answer text, composed exactly as this host has always shown it:
           // the streamed text, then the run's summary, its recovery line, and
           // the rebuild notes the drain produced.
-          let output = turn.text;
+          let output = turn.answer;
           if (turn.summary !== undefined) output += "\n" + turn.summary;
           if (turn.recovery) output += "\n" + turn.recovery;
           for (const r of turn.summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
