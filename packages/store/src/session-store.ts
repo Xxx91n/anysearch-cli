@@ -214,8 +214,7 @@ export interface QuarantinedMemory {
   counterpartTitle: string | null; // live counterpart for the same entity, shown for judgment
   counterpartSnippet: string | null;
 }
-// T0 durable preference types live with their module; re-exported for the
-// package root.
+// Public T0 preference shapes; the implementation is in ./t0-preferences.ts.
 export type { T0PreferenceInput, T0PreferenceRow } from "./t0-preferences.js";
 
 export interface Session {
@@ -708,8 +707,8 @@ export class SqliteSessionStore implements SessionStore {
   private taskBudgetLedgerInstance?: TaskBudgetLedger;
   // #303: one task registry per store, same caching as the ledgers above.
   private taskRegistryInstance?: TaskRegistry;
-  // The T0 preference layer over this same connection, cached like the ledgers
-  // above; it borrows the handle and opens no connection.
+  // One preference instance per store, like the ledgers above, so repeated calls
+  // reuse the same prepared statements over this store's connection.
   private t0PreferencesInstance?: T0Preferences;
   // LLM entity backfill (optional, fail-open) — invoked only when rule extraction finds nothing.
   private readonly entityLlmFallback?: (text: string) => Promise<EntityCandidate[] | null>;

@@ -106,8 +106,9 @@ export class T0Preferences {
   }
 
   // listPreferences: key-level override merge (project wins same-key, distinct keys merge).
-  // Order: SQL puts global rows first, then project rows; an overridden key keeps
-  // its first slot, so project-only keys follow the global keys.
+  // SQL returns global rows first, then project rows; an overridden key keeps
+  // its first slot, so project-only keys follow the global keys. This order is
+  // visible to `ans pref list`, so it is part of the contract.
   async listPreferences(projectScope?: string): Promise<T0PreferenceRow[]> {
     const rows = this.listStmt.all(projectScope ?? "global") as T0PreferenceRow[];
     const merged = new Map<string, T0PreferenceRow>();
