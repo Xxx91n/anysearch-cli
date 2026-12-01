@@ -69,15 +69,15 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
     seen.add(candidate.host);
     out.push(candidate);
   };
-  for (const field of fields.ids ?? []) {
-    const value = toolInput[field];
-    if (typeof value !== "string") continue;
-    for (const candidate of routingFieldCandidates(value)) add(candidate);
-  }
   for (const { text, from } of texts) {
     for (const candidate of hostCandidates(text)) {
       add(from === null ? candidate : { ...candidate, from });
     }
+  }
+  for (const field of fields.ids ?? []) {
+    const value = toolInput[field];
+    if (typeof value !== "string") continue;
+    for (const candidate of routingFieldCandidates(value)) add(candidate);
   }
   return out;
 }

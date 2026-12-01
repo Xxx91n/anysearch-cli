@@ -1,27 +1,16 @@
 #!/usr/bin/env node
-// One file decides which hosts the URL gate judges.
-//
-// The gate had three copies of the same rule and they drifted: the hook compared
-// policy entries with a literal `host === entry || host.endsWith("." + entry)`,
-// the in-process gate read only `http(s)://` URLs, and each matched entries its
-// own way. This check is the tripwire that keeps a fourth copy from appearing.
-//
-// Design: scan three gate directories instead of asserting "this pattern appears
-// exactly once in the repo" — the online eval harnesses and the Tavily probe
-// compare hosts for their own reasons, and a plain-JS probe cannot import the
-// TypeScript module anyway. The trade is that a gate grown outside these
-// directories is not seen; the alternative was a check with five standing
-// exceptions, which stops being read.
+// One file decides which hosts the URL gate judges: the suffix comparison and the
+// http(s) scan belong in packages/retriever/src/url-decision.ts only.
 //
 // Usage:
 //   node scripts/check-url-policy.mjs                    # this checkout
-//   node scripts/check-url-policy.mjs <file> [<file>...] # only these gate files; others are skipped
+//   node scripts/check-url-policy.mjs <file> [<file>...] # only these gate files
 //
 // Exit codes: 0 clean · 1 a gate file carries its own copy · 2 the check could
 // not run (no Git, an unreadable file, a path argument that does not exist).
 //
 // It is a tripwire, not a proof: a copy written in a shape these two patterns do
-// not match still passes. What it does catch is the shape people actually copy.
+// not match still passes.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";

@@ -379,7 +379,7 @@ export class RetroaererdEngine {
     let degradedProviders: string[] = [];
     if (domainCapped) {
       degradedProviders = allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id);
-    } else if (domainPolicy) {
+    } else if (domainActive) {
       degradedProviders = allProviders.map((p) => p.id);
     }
     if (domainActive) {

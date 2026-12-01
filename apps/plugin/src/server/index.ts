@@ -141,9 +141,9 @@ function readProjectPolicy(projectRoot: string): ProjectPolicy {
       throw e; // no usable cache -> fail-closed (D3)
     }
   }
-  // No TOML at all: nobody declared a URL policy for this project, which is a
-  // legal state — no allow list means no domain cap, so the hook judges by deny
-  // alone rather than inventing rules from a cache for a file that is gone.
+  // No TOML at all: nobody declared a policy for this project. With env overrides
+  // off the lists are empty — no allow cap, no deny either — so every host passes.
+  // A cache is not resurrected for a file that is gone.
   return { policy: resolveUrlPolicy({ tomlHosts: [], env: sourceOpts.env }), tomlPath, cachePath, domainName, sources: domainSourceVersions(tomlPath, dirs, sourceOpts), tomlExists: false };
 }
 // Last policy version seen per project, so the audit row names the project

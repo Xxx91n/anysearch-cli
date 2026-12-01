@@ -1,18 +1,15 @@
 // Which hosts a piece of text names, and what the URL policy says about them.
 //
-// Design: both halves live here — "which hosts does this text touch" and "is
-// this host allowed" — so the three gates share one rule and only translate its
-// answer into their own return shape. A bare domain counts as a host: if only
-// `http(s)://` counted, `site:bad.com` would be a way around the list.
+// Design: one rule for both halves, so the three gates only translate the answer
+// into their own shape. A bare domain counts as a host, or `site:bad.com` walks
+// around the list.
 //
-// Known limit: a bare domain is only recognized in ASCII. `site:evil.中国` is not
-// a candidate, while `https://evil.中国` is read and punycoded by `new URL()`; the
-// policy lists hold punycode, so the two spellings of one site do not answer the
-// same today. Fixing it means teaching the bare pass IDN, which is a new rule for
-// the gates, not a tidy-up — tracked as #781.
+// Known limit: bare domains are ASCII-only — `site:evil.中国` is not a candidate,
+// while `https://evil.中国` is punycoded by `new URL()` and matches the lists
+// (#781).
 //
-// Design: no dependencies on purpose — this module is bundled into hook processes,
-// and importing the retriever barrel would drag typebox into every hook bundle.
+// Design: no dependencies on purpose — this module is bundled into hook
+// processes, and the retriever barrel would drag typebox in.
 
 import { TLD_SNAPSHOT } from "./tlds.generated.js";
 
@@ -39,19 +36,15 @@ export interface HostPolicy {
 /** What the policy alone can say: deny wins, allow covers, and the rest is a human's call. */
 export type HostDecision = "deny" | "allow" | "ask";
 
-// Real TLDs that are also common source or build artifacts. The question for each
-// entry is which use dominates the text this gate sees: `.so`, `.cc`, `.sh` and
-// `.md` are overwhelmingly files, so they stay. A country or brand TLD used by real
-// sites — `.in`, `.pl`, `.la`, `.org`, `.app` — does not: blacklisting it would let
-// `amazon.in` or `cash.app` written without a path, port or `www.` slip past unseen.
-// Those therefore ask. `Makefile.in`, `libfoo.la` and `script.pl` asking too is the
-// price, and an explicit scheme or any path still catches the site form.
-const FILE_EXT_TLDS: Record<string, true> = {
+// TLDs that read as artifacts, not sites, when the text carries no URL marker:
+// common file extensions (`.so`, `.md`) and the reserved `.bar`/`.foo`. Country
+// and brand TLDs are deliberately absent — `amazon.in` without a path still has
+// to be judged.
+const NON_SITE_TLDS: Record<string, true> = {
   ac: true, am: true, as: true, cc: true, cr: true, inc: true, java: true, map: true, md: true,
   mk: true, ml: true, mm: true, mov: true, mo: true, ninja: true, pm: true, ps: true, py: true,
-  rs: true, sh: true, so: true, sv: true, tf: true, zip: true,
+  rs: true, sh: true, so: true, sv: true, tf: true, zip: true, bar: true, foo: true,
 };
-const PLACEHOLDER_TLDS: Record<string, true> = { bar: true, foo: true };
 const BRACKET_OPEN: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 // Schemes the gate does not cover. `site:` is deliberately absent: it is a search
 // operator, and its host must be judged like any other.
@@ -147,7 +140,7 @@ function bareHost(candidate: string): HostCandidate | null {
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
   const tld = host.slice(host.lastIndexOf(".") + 1);
   if (!TLD_SNAPSHOT.has(tld)) return null;
-  if (!urlMarked && (FILE_EXT_TLDS[tld] === true || PLACEHOLDER_TLDS[tld] === true)) return null;
+  if (!urlMarked && NON_SITE_TLDS[tld] === true) return null;
   return { host, raw, from: "bare" };
 }
 
@@ -258,9 +251,7 @@ export function routingFieldCandidates(value: string): HostCandidate[] {
  * trailing dot, so `.example.com` and `example.com.` written in a TOML file mean
  * the same site, and a subdomain matches its parent.
  *
- * Argument order is (entry, host) — the reverse reads almost the same and the
- * suffix rule is symmetric for plain hosts, so a swapped call can still pass a
- * naive test.
+ * Argument order is (entry, host); a swapped call still passes a naive suffix test.
  */
 export function hostMatchesEntry(entry: string, host: string): boolean {
   const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
@@ -269,12 +260,9 @@ export function hostMatchesEntry(entry: string, host: string): boolean {
 }
 
 /**
- * What the policy says about one host: deny → allow → ask, in that order.
- * `ask` is not a refusal and not a permission — it means no list decided, so the
- * gate that called this has to get a human's answer. Deny is checked first and
- * for every host, including a host the user wrote themselves: a denied site is
- * denied however it got into the text. The verdict reads the host alone; where it
- * was written is the caller's business, not this rule's.
+ * Deny → allow → ask, in that order. `ask` means no list decided, so the caller
+ * has to get a human's answer. Deny is checked for every host, including one the
+ * user wrote.
  */
 export function decideHost(host: string, policy: HostPolicy): HostDecision {
   const normalized = normalizeHost(host);

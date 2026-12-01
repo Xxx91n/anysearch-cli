@@ -126,6 +126,15 @@ async function main() {
     assert.equal(d.permission, "deny", "`.bad.example` names bad.example, so the entry must match");
   });
 
+  await test("deny is checked across every host, not just the first that asks", async () => {
+    useCache(["good.example"], ["bad.example"]);
+    const d = await decide("mcp__anysearch__search_web", {
+      query: "对比 https://other.example/a 和 https://bad.example/x",
+    });
+    assert.equal(d.permission, "deny", "an ask on the first host must not let a later denied host through");
+    assert.ok(d.permissionReason?.includes("bad.example"), d.permissionReason);
+  });
+
   await test("an empty allow list is no domain cap, and deny still applies", async () => {
     useCache([], ["bad.example"]);
     const denied = await decide("mcp__anysearch__search_web", { query: "看 https://bad.example/x" });
