@@ -18,10 +18,10 @@
 // All of it is optional. No plugin server, no project identity, or a refused
 // request means "project index unavailable", said plainly in the tool result;
 // the shared research archive in the store is unaffected.
-import { isAbsolute } from "node:path";
 import { resolveProjectContext } from "@anysearch-cli/store";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
+import { resolveProjectRoot } from "./request-workspace.js";
 
 export interface ProjectIndexHit {
   title: string;
@@ -44,13 +44,17 @@ export interface ProjectIndexRecall {
  * scope: the caller named exactly the roots it wants, each one is validated,
  * and one bad path makes the scope unknown (the same answer the server gives)
  * rather than returning partial results. Without a list, stdio uses its host
- * workspace; the HTTP transport has no per-request workspace and reports the
- * index unavailable.
+ * workspace; the HTTP transport uses the workspace its host named in the
+ * x-ans-project header (`requestWorkspace`), and reports the index unavailable
+ * when that header is missing or unusable — it never borrows the server's cwd.
+ * `requestWorkspace` is expected to be a project root already validated by
+ * `resolveRequestWorkspace`; this function does not re-resolve it.
  */
 export function resolveRecallProjects(
   explicit: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  requestWorkspace?: string,
 ): { projects: string[]; notes: string[] } {
   const requested = [...new Set(
     explicit
@@ -63,12 +67,9 @@ export function resolveRecallProjects(
     }
     const projects: string[] = [];
     for (const candidate of requested) {
-      if (!isAbsolute(candidate)) {
-        return { projects: [], notes: ["project index unavailable: project path must be absolute: " + candidate] };
-      }
-      const resolved = resolveProjectContext(candidate, env);
+      const resolved = resolveProjectRoot(candidate, env);
       if ("reason" in resolved) {
-        return { projects: [], notes: ["project index unavailable: " + candidate + ": " + resolved.reason] };
+        return { projects: [], notes: ["project index unavailable: " + resolved.reason] };
       }
       if (!projects.includes(resolved.root)) projects.push(resolved.root);
     }
@@ -76,6 +77,11 @@ export function resolveRecallProjects(
   }
 
   if (!hasPerConnectionWorkspace()) {
+    // HTTP: the host's validated x-ans-project header is the only workspace.
+    // Missing or unusable means "no workspace", never the server's own cwd.
+    if (requestWorkspace && requestWorkspace.length > 0) {
+      return { projects: [requestWorkspace], notes: [] };
+    }
     return {
       projects: [],
       notes: ["project index unavailable: the HTTP MCP server has no per-request workspace; pass projectPaths"],
@@ -94,8 +100,9 @@ export async function recallProjectIndex(
   explicitProjects: readonly string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  requestWorkspace?: string,
 ): Promise<ProjectIndexRecall> {
-  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd);
+  const { projects, notes } = resolveRecallProjects(explicitProjects, env, cwd, requestWorkspace);
   if (projects.length === 0) return { hits: [], projects, note: notes.join("; ") };
   const token = readServerToken(env);
   if (!token) {

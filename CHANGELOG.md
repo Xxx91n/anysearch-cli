@@ -1,3 +1,19 @@
+## Unreleased — #728: dsh 的工作区改走请求头，不再塞进 projectPaths
+
+一句话说清：**HTTP MCP 没有「每次请求的工作区」，dsh 以前把自己的项目根塞进 `recall_memory` 的 `projectPaths` 参数，和「模型自己选的跨项目范围」挤在同一个字段里；现在宿主的工作区走带外的 `x-ans-project` 请求头，模型传的 `projectPaths` 原样透传，不再被宿主覆盖。头缺失、是相对路径、或指的不是项目根，都按「没有工作区」处理，绝不回退到 server 自己的 cwd。stdio 一点没变：宿主 cwd 就是当前工作区。**
+
+### Changed
+
+- **HTTP 认工作区请求头**（`packages/kernel/src/wire-headers.ts`、`apps/mcp/src/request-workspace.ts`、`apps/mcp/src/http.ts`、`apps/mcp/src/project-index.ts`、`apps/mcp/src/mcp-context.ts`）：头名和值的编解码放进 `@anysearch-cli/kernel/wire-headers`（`ANS_PROJECT_HEADER` + `encodeProjectHeader`/`decodeProjectHeader`），dsh 发、mcp 收各调一个，两端不会写漂；常量只从该子路径导入，避免 barrel 把 store 拖进 dsh 的零依赖 bundle。HTTP 入口只把 `x-ans-project` 的原始值挂在请求上下文上；`recall_memory` 真要查项目索引时才把它解析成项目根，别的工具和「内部命中已够」的调用都不做 fs 探测；模型传了显式 `projectPaths` 时连头都不解析。头值 percent-encode：HTTP 头只能是 ByteString，非 ASCII 项目根直接发会让 fetch 抛错、把调用吞成空。重复头（多个值）、非法 percent 编码、相对路径、或解析不到项目根都算没有工作区，报原来那句 `the HTTP MCP server has no per-request workspace`，不回退到 server cwd，也不回显路径。显式 `projectPaths` 仍然优先，校验报错文案保持原样。校验和显式 `projectPaths` 共用一个 `resolveProjectRoot`，两边不会改漂。
+- **版本耦合**（`docs/mcp-server.md`）：这个头只有带本改动的 ans-mcp 才认；老 ans-mcp 不认识，而 dsh 又不再往 `projectPaths` 塞项目根，所以 dsh 插件和 ans-mcp 要一起升级。已写进文档。
+- **dsh 改发请求头**（`apps/dsh-plugin/src/index.ts`）：`callAnsTool` 删掉把宿主 `projectRoot()` 注入 `projectPaths` 的 `suppliedScope` 逻辑，改为在 `tools/call` 上带 `x-ans-project` 头（值先 percent-encode）；模型自己传的 `projectPaths` 原样发出去，不再被覆盖。
+- **文档**（`docs/mcp-server.md`）：把「dsh adapter passes its own workspace」那段改成请求头口径，写明头缺失、相对路径、非项目根都算没有工作区。
+
+### Tests
+
+- `apps/mcp/test/recall-http-scope.test.ts`：有效头被当成当前项目；缺失、空、相对、非项目根、重复头、非法 percent 编码都落回同一句「没有 per-request workspace」，不回退 cwd；含 `%` 的目录名和 percent-encode 的非 ASCII 路径都能 decode 回项目；一条走真实 `createHttpApp` 的端到端用例，验证「读头 → 请求上下文 → recall_memory 取用」整条链路（带头读对应项目，无头不复用 server cwd）。
+- `apps/dsh-plugin/test/dsh-plugin.test.ts`：`recall_memory` 请求体里没有宿主注入的 `projectPaths`、头里有工作区；模型传 `projectPaths` 时原样保留且头仍带工作区；非 ASCII 项目根经编码后不塌成空结果；项目根未知（cwd 不在项目里）时调用照常、但请求头里没有 `x-ans-project`。
+
 ## Unreleased — #729: 偏好 promote 挡密钥，MEMORY.md 不收明文副本
 
 一句话说清：**`ans pref remember` 和 `ans pref review --promote` 在写 `t0_preferences` 之前先过一遍 `containsSecret`，命中就拒，原因报 `secret`；被拒的值既不进表，也不投影到 `MEMORY.md`。会话写入早就这么挡，偏好 promote 现在用同一条规则。**
@@ -15,7 +31,6 @@
 - `packages/store/test/secret-guard.test.ts`：`task-runner-…` / `disk-cache-…` 不再命中，字符串开头和分隔符后的真 key 仍然命中；空白/换行拆开的密钥仍能拼回；首段不带数字、下一行以 `-` 开头的折行密钥也能拼回。
 - `packages/store/test/eval-runner.test.ts`：`correct` 操作带 `expectRejectedReason: "secret"` 时，拒绝分支判为预期通过；声明了期望却没被拒、或没给 `expectCount` 也没声明拒绝，都会判失败；失败详情写明实际值与期望值。
 - `apps/cli/test/pref-secret.test.ts`：`ans pref remember k sk-…` 退出 1、stderr 带 `secret`、`MEMORY.md` 里没有这个值，普通值照常写出；`ans pref review --promote` 对历史隔离行里的密钥同样退出 1，表里不留行、投影不写、隔离状态不变；普通隔离行 promote 成功时退出 0、隔离标记清空、值进 `MEMORY.md`。
-
 
 ## Unreleased — #730: conformance runner 用 lockfile 里那一份
 

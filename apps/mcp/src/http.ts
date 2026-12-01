@@ -10,6 +10,7 @@
 // cache survives across requests instead of rebuilding per request.
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import type { CompositionResult } from "@anysearch-cli/kernel";
+import { ANS_PROJECT_HEADER } from "@anysearch-cli/kernel/wire-headers";
 import express, { type Express } from "express";
 import { buildServer, PKG_VERSION } from "./server.js";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
@@ -99,7 +100,13 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      await runWithMcpIdentity({ clientInfoName, signal: requestAbort.signal }, () => t.handleRequest(req, res, req.body));
+      // The host names its workspace in x-ans-project. Keep the raw header on
+      // the request and let the tool that needs it resolve it.
+      await runWithMcpIdentity({
+        clientInfoName,
+        signal: requestAbort.signal,
+        projectHeader: req.headers[ANS_PROJECT_HEADER],
+      }, () => t.handleRequest(req, res, req.body));
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       // A disconnected client cannot receive the 500; write it only when the
