@@ -38,6 +38,13 @@ overrides:
   # 下限 4.6.6：MCP SDK 要 >=4.2，而 4.6.6 才修掉超大数组撑爆内存那个洞。
   # 别往下调，调回去等于把洞放回来。
   zod: ">=4.6.6"
+  # c8 的 test-exclude 带进 minimatch 10.2.6（GHSA-g3hv-75wg-m249，<11.0.1 全中）。
+  # 全树钉而不是只钉 test-exclude：pi-coding-agent 自己钉了 11.0.3，那条链上有长通配符
+  # 二次编译的洞（GHSA-cf2h-pxjq-68xw），下限 11.0.7，所以要一起抬起来。
+  # glob 与 minimatch 必须同代（glob 13 读不了 minimatch 11 的 set 结构），两条都写死
+  # 精确版本，升级时一起改，改完重生成锁文件。
+  'test-exclude>glob': '14.0.6'
+  minimatch: '11.0.9'
   '@deepseek-ai/cordis': 'catalog:'
   '@deepseek-ai/dsh-agent': 'catalog:'
   '@deepseek-ai/dsh-brand': 'catalog:'

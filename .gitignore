@@ -7,6 +7,8 @@ dist/
 
 # coverage reports — c8 output of the coverage lane (.github/workflows/coverage.yml)
 coverage/
+# 本地 c8 冒烟输出（--report-dir=coverage-smoke），生成物别提交。
+coverage-smoke/
 
 # ctx-mode temp (AGENTS.md policy)
 .codex-tmp/
