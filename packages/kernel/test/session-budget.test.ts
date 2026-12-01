@@ -13,7 +13,7 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { syncSessionBudget } from "../src/session-budget";
-import type { SessionStorePort } from "../src/ports";
+import type { SessionPort } from "../src/ports";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -29,7 +29,7 @@ async function main() {
     const seen: Array<{ id: string; caps: unknown }> = [];
     const store = {
       initBudget: (id: string, caps: unknown) => { seen.push({ id, caps }); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const result = syncSessionBudget(store, "s1", budget);
     assert(result.ready === true && result.fault === undefined, "B1: a declared budget is ready");
     assert(seen.length === 1 && seen[0].id === "s1", "B1: the caps land on the session row");
@@ -37,21 +37,21 @@ async function main() {
   }
   {
     const released: string[] = [];
-    const store = { clearBudgetCaps: (id: string) => { released.push(id); } } as unknown as SessionStorePort;
+    const store = { clearBudgetCaps: (id: string) => { released.push(id); } } as unknown as SessionPort;
     const result = syncSessionBudget(store, "s2");
     assert(result.ready === true && result.fault === undefined, "B2: no [budget] is ready");
     assert(released.length === 1 && released[0] === "s2", "B2: an existing row is released");
   }
   {
     // No seam at all: nothing to release, so the session is ready and unmetered.
-    const store = {} as unknown as SessionStorePort;
+    const store = {} as unknown as SessionPort;
     const result = syncSessionBudget(store, "s3");
     assert(result.ready === true && result.fault === undefined, "B6: a store with no clear seam is ready");
   }
 
   // ---------- B3: declared but no seam ----------
   {
-    const result = syncSessionBudget({} as unknown as SessionStorePort, "s4", budget);
+    const result = syncSessionBudget({} as unknown as SessionPort, "s4", budget);
     assert(result.ready === false, "B3: a declared budget with no init seam is not ready");
     assert(result.fault?.kind === "init-missing", "B3: the fault names the missing seam");
     assert(result.fault?.message === "", "B3: nothing threw, so there is no message to quote");
@@ -61,7 +61,7 @@ async function main() {
   {
     const store = {
       initBudget: () => { throw new Error("budget row locked"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const result = syncSessionBudget(store, "s5", budget);
     assert(result.ready === false, "B4: a throwing init is not ready");
     assert(result.fault?.kind === "init-failed", "B4: the fault is an init failure");
@@ -72,7 +72,7 @@ async function main() {
   {
     const store = {
       clearBudgetCaps: () => { throw new Error("no such table"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const result = syncSessionBudget(store, "s6");
     assert(result.ready === false, "B5: a throwing clear is not ready");
     assert(result.fault?.kind === "clear-failed", "B5: the fault is a clear failure");
@@ -84,7 +84,7 @@ async function main() {
     const store = {
       initBudget: () => {},
       clearBudgetCaps: () => {},
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     assert(syncSessionBudget(store, "s7", budget).fault === undefined, "B6: a successful init has no fault");
     assert(syncSessionBudget(store, "s7").fault === undefined, "B6: a successful clear has no fault");
   }

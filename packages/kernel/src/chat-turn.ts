@@ -13,7 +13,7 @@ import type {
   BudgetLedgerPort,
   DomainConfigPort,
   RetrievalObservationSink,
-  SessionStorePort,
+  SessionPort,
   TaskBudgetScope,
 } from "./ports";
 import type { SummaryUsage } from "./usage";
@@ -169,7 +169,7 @@ export interface ChatSessionFault {
 }
 
 export interface ChatSessionRegistration {
-  store?: SessionStorePort;
+  store?: SessionPort;
   sessionId?: string;
   /**
    * The engine ledger, only when registration and budget setup both succeeded.
@@ -225,7 +225,7 @@ function errText(e: unknown): string {
  * `selectChatSession`; neither asks registration to re-decide.
  */
 export async function registerChatSession(
-  store: SessionStorePort | undefined,
+  store: SessionPort | undefined,
   opts: RegisterChatSessionOptions,
 ): Promise<ChatSessionRegistration> {
   const mintMode = opts.mint ?? "uuid";
@@ -234,8 +234,8 @@ export async function registerChatSession(
   if (!store) return {};
   if (
     opts.checkSeams === true &&
-    (typeof (store as Partial<SessionStorePort>).createSession !== "function" ||
-      typeof (store as Partial<SessionStorePort>).ensureSession !== "function")
+    (typeof (store as Partial<SessionPort>).createSession !== "function" ||
+      typeof (store as Partial<SessionPort>).ensureSession !== "function")
   ) {
     return { fault: { kind: "no-seams", message: "store lacks createSession/ensureSession" } };
   }
@@ -521,7 +521,9 @@ export async function runChatTurn(
 ): Promise<ChatTurnResult> {
   const host = input.host;
   const engine = input.engine.engine;
-  const store: SessionStorePort | undefined = engine.store;
+  // The assembly root hands over its concrete store; each seam below narrows it
+  // to the port it actually uses (#770).
+  const store = engine.store;
   const signal = caps.signal;
   const emit = async (event: ChatProgressEvent): Promise<void> => {
     try { await caps.progress?.(event); } catch { /* a dead sink must not break the run */ }

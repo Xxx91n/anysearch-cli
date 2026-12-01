@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { SqliteSessionStore, BudgetLedger, loadDomainFromString } from "@anysearch-cli/store";
 import { registerChatSession, isValidSessionHandle } from "../src/chat-turn";
 import { PiAgentRuntime } from "../src/pi-runtime";
-import type { BudgetLedgerPort, SessionStorePort } from "../src/ports";
+import type { BudgetLedgerPort, SessionPort } from "../src/ports";
 
 let passed = 0, failed = 0;
 function check(cond: boolean, msg: string): void {
@@ -30,7 +30,7 @@ function check(cond: boolean, msg: string): void {
 
 /** The CLI's knob set: UUID handle, the caller's domain, always sync [budget]. */
 function cli(
-  store: SessionStorePort | undefined,
+  store: SessionPort | undefined,
   budget?: Parameters<typeof registerChatSession>[1]["budget"],
   ledger?: BudgetLedgerPort,
   requested?: string,
@@ -47,7 +47,7 @@ function cli(
 
 /** MCP's knob set: store-minted id, row domain "mcp", validate + check seams. */
 function mcp(
-  store: SessionStorePort | undefined,
+  store: SessionPort | undefined,
   budget?: Parameters<typeof registerChatSession>[1]["budget"],
   ledger?: BudgetLedgerPort,
   requested?: string,
@@ -128,7 +128,7 @@ async function main() {
   {
     const broken = {
       ensureSession: async () => { throw new Error("disk on fire"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const brokenLedger = { reserveCalls: () => true } as unknown as BudgetLedgerPort;
     const wiring = await cli(broken, undefined, brokenLedger);
     check(wiring.store === undefined && wiring.sessionId === undefined && wiring.ledger === undefined,
@@ -142,7 +142,7 @@ async function main() {
     const budgetBroken = {
       ensureSession: async () => {},
       initBudget: () => { throw new Error("budget row locked"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const budgetLedger = { reserveCalls: () => true } as unknown as BudgetLedgerPort;
     const wiring = await cli(budgetBroken, { callCap: 1 }, budgetLedger);
     check(wiring.store === budgetBroken && typeof wiring.sessionId === "string",
@@ -156,7 +156,7 @@ async function main() {
   // ---------- C4: a cold launch mints and registers its own id ----------
   {
     let ensuredCalls = 0;
-    const probeStore = { ensureSession: async () => { ensuredCalls += 1; } } as unknown as SessionStorePort;
+    const probeStore = { ensureSession: async () => { ensuredCalls += 1; } } as unknown as SessionPort;
     const wiring = await cli(probeStore);
     check(wiring.sessionId !== undefined && ensuredCalls === 1,
       "C4: a cold launch generates and registers a non-empty chat id");
@@ -164,7 +164,7 @@ async function main() {
 
   // ---------- C4b: #297 S4 / #299 independent launches do not share a handle ----------
   {
-    const quiet = { ensureSession: async () => {} } as unknown as SessionStorePort;
+    const quiet = { ensureSession: async () => {} } as unknown as SessionPort;
     const defaultOne = await cli(quiet);
     const defaultTwo = await cli(quiet);
     check(defaultOne.sessionId !== defaultTwo.sessionId,
@@ -258,7 +258,7 @@ async function main() {
         return { id: "mcp-mint-0001", domain, createdAt: new Date().toISOString() };
       },
       ensureSession: async () => {},
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const ledger = {} as BudgetLedgerPort;
     const wiring = await mcp(store, undefined, ledger);
     check(wiring.sessionId === "mcp-mint-0001", "M1: mint returns the created session id");
@@ -278,7 +278,7 @@ async function main() {
       ensureSession: async (id: string, domain: string) => {
         ensured.push([id, domain]);
       },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const ledger = {} as BudgetLedgerPort;
     const wiring = await mcp(store, undefined, ledger, "client-handle-01");
     check(wiring.sessionId === "client-handle-01", "M2: the handle is echoed back unchanged");
@@ -293,7 +293,7 @@ async function main() {
     const store = {
       createSession: async (domain: string) => ({ id: "fresh-" + (++seq) + "-0000", domain }),
       ensureSession: async () => {},
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const first = await mcp(store);
     const second = await mcp(store);
     check(!!first.sessionId && !!second.sessionId && first.sessionId !== second.sessionId,
@@ -308,7 +308,7 @@ async function main() {
         throw new Error("must not mint on an invalid supplied handle");
       },
       ensureSession: async () => { ensured++; },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     // The handle rule has one home (the kernel predicate) and one enforcement
     // point (the MCP tool, which refuses to thread a malformed handle at all);
     // registration itself must not re-decide it.
@@ -330,7 +330,7 @@ async function main() {
         return { id: "retry-ok-0001", domain };
       },
       ensureSession: async () => {},
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const first = await mcp(store);
     check(first.sessionId === undefined && first.fault?.kind === "mint-failed",
       "M5a: a failed mint registers nothing and names the fault");
@@ -344,7 +344,7 @@ async function main() {
     const store = {
       createSession: async () => { throw new Error("must not mint"); },
       ensureSession: async () => { throw new Error("FK target rejected"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const wiring = await mcp(store, undefined, {} as BudgetLedgerPort, "unregistered-01");
     check(wiring.sessionId === undefined && wiring.fault?.kind === "register-failed",
       "M5b: a registration failure registers nothing and names the fault");
@@ -354,7 +354,7 @@ async function main() {
 
   // ---------- M5c: a store without the seam is refused loudly ----------
   {
-    const wiring = await mcp({ createSession: async () => ({ id: "x-000000" }) } as unknown as SessionStorePort);
+    const wiring = await mcp({ createSession: async () => ({ id: "x-000000" }) } as unknown as SessionPort);
     check(wiring.sessionId === undefined && wiring.fault?.kind === "no-seams",
       "M5c: a store without ensureSession registers nothing and names the missing seam");
   }
@@ -365,7 +365,7 @@ async function main() {
       ensureSession: async () => {},
       createSession: async (domain: string) => ({ id: "budget-broken-01", domain }),
       initBudget: () => { throw new Error("budget row locked"); },
-    } as unknown as SessionStorePort;
+    } as unknown as SessionPort;
     const ledger = {} as BudgetLedgerPort;
     const byHandle = await mcp(store, { callCap: 1 }, ledger, "budget-broken-01");
     check(byHandle.sessionId === "budget-broken-01", "M5d: a budget failure keeps the supplied handle");

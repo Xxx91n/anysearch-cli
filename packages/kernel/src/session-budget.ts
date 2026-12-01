@@ -12,7 +12,7 @@
 // run; a long-lived MCP server dedupes by corner. Both need the same facts and
 // different words, so this returns a fault kind plus the store's own text.
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
-import type { SessionStorePort } from "./ports";
+import type { SessionPort } from "./ports";
 
 export type SessionBudgetFaultKind = "init-missing" | "init-failed" | "clear-failed";
 
@@ -46,7 +46,7 @@ function errText(e: unknown): string {
  * later read — is the point that calls it.
  */
 export function syncSessionBudget(
-  store: SessionStorePort,
+  store: SessionPort,
   sessionId: string,
   budget?: BudgetConfig,
 ): SessionBudgetResult {
