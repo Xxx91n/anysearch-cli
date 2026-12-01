@@ -1,21 +1,18 @@
-// x-ans-project: the header a host uses to name its workspace on HTTP MCP
-// requests. The value is the project root, percent-encoded (HTTP header values
-// are ByteString-only, so a raw non-ASCII path would make fetch throw).
-//
-// A usable header is an absolute path that resolves to a project root; a
-// missing, relative, unrooted, ambiguous (duplicate), or undecodable header all
-// mean "no workspace". It never falls back to the server's own cwd.
+// x-ans-project: the host's workspace on HTTP MCP requests. The value is the
+// project root, percent-encoded. A missing, relative, unrooted, ambiguous, or
+// undecodable header means "no workspace"; it never falls back to the server
+// cwd.
 import { isAbsolute } from "node:path";
 import { resolveProjectContext } from "@anysearch-cli/store";
 
-/** Resolve a candidate path to its project root, or why it is not one. */
+/** Resolve a candidate path to its project root, or a message saying why not. */
 export function resolveProjectRoot(
   candidate: string,
   env: NodeJS.ProcessEnv,
 ): { root: string } | { reason: string } {
-  if (!isAbsolute(candidate)) return { reason: "must be absolute" };
+  if (!isAbsolute(candidate)) return { reason: "project path must be absolute: " + candidate };
   const resolved = resolveProjectContext(candidate, env);
-  return "reason" in resolved ? { reason: resolved.reason } : { root: resolved.root };
+  return "reason" in resolved ? { reason: candidate + ": " + resolved.reason } : { root: resolved.root };
 }
 
 /**

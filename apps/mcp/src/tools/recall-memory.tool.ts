@@ -133,8 +133,9 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             projectPaths ?? [],
             host.env,
             host.cwd,
-            // HTTP: the current workspace comes from the x-ans-project header;
-            // stdio has none here and uses host.cwd.
+            // HTTP: the workspace the host named in x-ans-project. stdio has no
+            // header here (this is always undefined); its current workspace comes
+            // from host.cwd through the per-connection branch.
             resolveRequestWorkspace(currentProjectHeader(), host.env),
           );
           projectHits = projectRecall.hits.map((hit) => ({

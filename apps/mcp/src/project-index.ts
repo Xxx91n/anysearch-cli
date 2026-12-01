@@ -47,6 +47,8 @@ export interface ProjectIndexRecall {
  * workspace; the HTTP transport uses the workspace its host named in the
  * x-ans-project header (`requestWorkspace`), and reports the index unavailable
  * when that header is missing or unusable — it never borrows the server's cwd.
+ * `requestWorkspace` is expected to be a project root already validated by
+ * `resolveRequestWorkspace`; this function does not re-resolve it.
  */
 export function resolveRecallProjects(
   explicit: readonly string[],
@@ -67,7 +69,7 @@ export function resolveRecallProjects(
     for (const candidate of requested) {
       const resolved = resolveProjectRoot(candidate, env);
       if ("reason" in resolved) {
-        return { projects: [], notes: ["project index unavailable: " + candidate + ": " + resolved.reason] };
+        return { projects: [], notes: ["project index unavailable: " + resolved.reason] };
       }
       if (!projects.includes(resolved.root)) projects.push(resolved.root);
     }

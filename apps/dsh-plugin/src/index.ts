@@ -176,9 +176,9 @@ function mcpChannel(base: string, token: string): Promise<McpChannel | null> {
 async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, exec: ToolRunContext, timeoutMs: number): Promise<{ content: ContentBlock[]; taskId?: string }> {
   const base = mcpBaseUrl();
   const token = mcpBearer();
-  // The host's workspace rides the x-ans-project request header, percent-encoded
-  // so a non-ASCII project root survives the header. A projectPaths the model
-  // chose itself is sent through untouched.
+  // The host's workspace rides the x-ans-project header, percent-encoded; when
+  // the project root is unknown (null) no header is sent. A projectPaths the
+  // model chose itself is sent through untouched.
   const root = projectRoot();
   const key = base + '|' + token;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -194,7 +194,7 @@ async function callAnsTool(wire: KernelToolName, args: Record<string, unknown>, 
         'MCP-Protocol-Version': ch.version,
         // Percent-encode: HTTP header values are ByteString-only, so a raw
         // non-ASCII project root would make fetch throw and collapse the call.
-        ...(root ? { [ANS_PROJECT_HEADER]: encodeURIComponent(root) } : {}),
+        ...(root === null ? {} : { [ANS_PROJECT_HEADER]: encodeURIComponent(root) }),
       },
       timeoutMs,
       signal: exec.signal,

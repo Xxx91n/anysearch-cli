@@ -100,9 +100,8 @@ export function createHttpApp(
       // Every request is still wrapped so the fallback (and #209's signal)
       // remain available inside the tool handler.
       const clientInfoName = extractClientInfoName(req.body);
-      // The host names its workspace in x-ans-project. Keep the raw header on the
-      // request and let the tool that needs it resolve it, so a server's own cwd
-      // is never used and no path probe runs for requests that don't need one.
+      // The host names its workspace in x-ans-project. Keep the raw header on
+      // the request and let the tool that needs it resolve it.
       await runWithMcpIdentity({
         clientInfoName,
         signal: requestAbort.signal,
