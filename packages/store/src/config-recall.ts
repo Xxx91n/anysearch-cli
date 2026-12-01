@@ -1,4 +1,5 @@
-// Reads the user-level `~/.ans/config.toml` `[recall].projects` allowlist.
+// Reads the user-level `config.toml` `[recall].projects` allowlist. The path is
+// the current layout or the legacy one, whichever `ansUserConfigPathFor` finds.
 // Never reads a project's `.ans/config.toml`, and rereads the file on every
 // call so an edit takes effect without restarting the MCP server.
 //
