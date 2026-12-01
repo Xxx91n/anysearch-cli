@@ -2,12 +2,13 @@
 // backfill-vectors: idempotent re-embed of rows missing a vector, plus page-body block rebuild/backfill.
 // Serves 3 roles: pendingVectors cleanup, pre- upgrade backfill, future model re-embed.
 
+import type { ChunkVectorBackfillResult } from "@anysearch-cli/store";
 import { createEngineForActiveDomain } from "../db";
 
 interface MemoryStore {
   vectorTelemetry(): Promise<{ absent: boolean }>;
   backfillEmbeddings(dryRun?: boolean, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; skipped: number }>;
-  backfillChunkVectors(dryRun?: boolean, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; rebuiltPages: number; rebuildFailed: number }>;
+  backfillChunkVectors(dryRun?: boolean, limit?: number): Promise<ChunkVectorBackfillResult>;
   // reversible active forgetting (archive + undo).
   scanArchive(opts?: { limit?: number }): Array<{ id: number; entity: string | null; reason: string }>;
   applyArchive(ids?: number[], opts?: { dryRun?: boolean }): { dryRun: boolean; requested: number; archived: number; skipped: number; logIds: number[]; undoableTotal: number };

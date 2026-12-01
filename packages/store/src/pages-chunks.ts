@@ -7,7 +7,7 @@ import { normalizeUrlIdentity, sanitizeText } from "@anysearch-cli/retriever";
 import { containsSecret } from "./secret.js";
 import { writeStderr } from "./stderr.js";
 import { invalidateOldRecords } from "./time-decay.js";
-import { hasPageBody } from "./retrieval-content.js";
+import { HAS_PAGE_BODY_EXPR, hasPageBody } from "./retrieval-content.js";
 import {
   ensureChunksForPage,
   chunksMissingVectors,
@@ -72,9 +72,10 @@ export interface ChunkVectorBackfillResult {
 }
 
 export class PagesAndChunks {
-  private readonly liveResultsByUrl: Database.Statement;
-  private readonly insertContentResult: Database.Statement;
-  private readonly updateResultContent: Database.Statement;
+  private liveResultsByUrlStmt?: Database.Statement;
+  private livePageBodyIdStmt?: Database.Statement;
+  private insertContentResultStmt?: Database.Statement;
+  private updateResultContentStmt?: Database.Statement;
   // Block vectors are filled after the page write, never on the search
   // path. The queue is bounded: a burst of fetches drops new page ids rather
   // than growing without limit, and the dropped work stays visible as the
@@ -85,17 +86,33 @@ export class PagesAndChunks {
   private closed = false;
   private static readonly CHUNK_VECTOR_QUEUE_MAX = 64;
 
-  constructor(private readonly db: Database.Database) {
-    // Same-URL live rows, store-wide like the archive. Closed, archived,
-    // quarantined and correction-superseded rows are history, not versions
-    // the write path may extend.
-    this.liveResultsByUrl = db.prepare("SELECT id, session_id, content FROM retrieval_results WHERE url = ? AND valid_until IS NULL AND quarantine IS NULL AND archived = 0 AND superseded_by IS NULL ORDER BY id DESC");
-    // A fetched page always starts as a content row with fetched=1; the body
-    // itself is never truncated here.
-    this.insertContentResult = db.prepare("INSERT INTO retrieval_results (session_id, url, title, snippet, source, rrf_score, entity, source_label, trace_id, content, fetched) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)");
-    // In-place body fill keeps the row id and leaves title/snippet alone, so
-    // the main FTS index (title/snippet only) never drifts.
-    this.updateResultContent = db.prepare("UPDATE retrieval_results SET content = ?, fetched = 1 WHERE id = ?");
+  constructor(private readonly db: Database.Database) {}
+
+  // Statements are prepared on first use, so `expandMemory` only borrows the
+  // handle and does not prepare the write path.
+  // Same-URL live rows, store-wide like the archive. Closed, archived,
+  // quarantined and correction-superseded rows are history, not versions
+  // the write path may extend.
+  private get liveResultsByUrl(): Database.Statement {
+    return (this.liveResultsByUrlStmt ??= this.db.prepare(
+      "SELECT id, session_id, content FROM retrieval_results WHERE url = ? AND valid_until IS NULL AND quarantine IS NULL AND archived = 0 AND superseded_by IS NULL ORDER BY id DESC",
+    ));
+  }
+
+  // A fetched page always starts as a content row with fetched=1; the body
+  // itself is never truncated here.
+  private get insertContentResult(): Database.Statement {
+    return (this.insertContentResultStmt ??= this.db.prepare(
+      "INSERT INTO retrieval_results (session_id, url, title, snippet, source, rrf_score, entity, source_label, trace_id, content, fetched) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)",
+    ));
+  }
+
+  // In-place body fill keeps the row id and leaves title/snippet alone, so
+  // the main FTS index (title/snippet only) never drifts.
+  private get updateResultContent(): Database.Statement {
+    return (this.updateResultContentStmt ??= this.db.prepare(
+      "UPDATE retrieval_results SET content = ?, fetched = 1 WHERE id = ?",
+    ));
   }
 
   // Live rows for one URL, newest first. The archive is store-wide, so one URL
@@ -114,6 +131,18 @@ export class PagesAndChunks {
   // attach sites use this lookup so the tier rule cannot drift.
   livePageBody(url: string, rawUrl?: string): LiveResultRow | undefined {
     return this.liveRowsFor(url, rawUrl).find(hasPageBody);
+  }
+
+  // Attachment sites only need the row id; reading a body (up to a full page)
+  // to answer that would cost the whole body per result. One query covers both
+  // spellings and keeps the newest row.
+  livePageBodyId(url: string, rawUrl?: string): number | undefined {
+    const stmt = (this.livePageBodyIdStmt ??= this.db.prepare(
+      "SELECT r.id FROM retrieval_results r WHERE r.url IN (?, ?) AND r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0 AND r.superseded_by IS NULL AND " +
+        HAS_PAGE_BODY_EXPR + " ORDER BY r.id DESC LIMIT 1",
+    ));
+    const row = stmt.get(url, rawUrl ?? url) as { id: number } | undefined;
+    return row?.id;
   }
 
   /**

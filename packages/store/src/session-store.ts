@@ -143,7 +143,7 @@ export interface AdjudicationResultItem {
 }
 
 // Public page-write shapes; the implementation is in ./pages-chunks.ts.
-export type { PageWriteAction, SavePageInput, SavePageResult } from "./pages-chunks.js";
+export type { ChunkVectorBackfillResult, PageWriteAction, SavePageInput, SavePageResult } from "./pages-chunks.js";
 
 /** The three things a session may turn into a page read. */
 export type FetchTicketKind = "search" | "user" | "tofu";
@@ -1582,10 +1582,10 @@ export class SqliteSessionStore implements SessionStore {
        const traceId = typeof (r.extra?.trustLabel as any)?.traceId === "string" ? (r.extra?.trustLabel as any).traceId : null;
        // Design: a search hit never displaces the page body — attach to the
        // live content row, touch it, and return its id.
-       const contentRow = this.pagesChunks.livePageBody(url, r.url !== url ? r.url : undefined);
-       if (contentRow) {
-         attached.push(contentRow.id);
-         ids.push(contentRow.id);
+       const contentRowId = this.pagesChunks.livePageBodyId(url, r.url !== url ? r.url : undefined);
+       if (contentRowId !== undefined) {
+         attached.push(contentRowId);
+         ids.push(contentRowId);
          continue;
        }
        const info = this.stmts.saveResult.run(sessionId, url, r.title, r.snippet, r.source, null, r.entity ?? url, sourceLabel, traceId);
@@ -1674,10 +1674,10 @@ export class SqliteSessionStore implements SessionStore {
       // id) instead of inserting a weaker row that the entity supersede would
       // then use to close the body. This also covers the low-evidence branch —
       // there is nothing to review when the stronger tier is already there.
-      const contentRow = this.pagesChunks.livePageBody(url, km.url !== url ? km.url : undefined);
-      if (contentRow) {
-        try { this.stmts.touchAccessed.run(contentRow.id); this.recordAccessEventChained(contentRow.id); } catch { this.accessEventTel.writeFailures += 1; }
-        out.push({ action: "accept", insertedId: contentRow.id });
+      const contentRowId = this.pagesChunks.livePageBodyId(url, km.url !== url ? km.url : undefined);
+      if (contentRowId !== undefined) {
+        try { this.stmts.touchAccessed.run(contentRowId); this.recordAccessEventChained(contentRowId); } catch { this.accessEventTel.writeFailures += 1; }
+        out.push({ action: "accept", insertedId: contentRowId });
         continue;
       }
       // Evidence check: evidence >= 0.6, or a direct user write (source "user"), bypasses the gate.
