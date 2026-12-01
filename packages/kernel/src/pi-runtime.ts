@@ -1444,9 +1444,10 @@ export class PiAgentRuntime {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
         }
-        // Hosts, not just URLs: a bare domain is how `site:bad.com` gets around a
-        // list that only reads `http(s)://`. Deny is decided before the user-label
-        // shortcut, so a site the user typed is still denied when the list says so.
+        // Design: judge hosts, not just URLs — a bare domain is how `site:bad.com`
+        // gets around a list that only reads `http(s)://`. Deny is decided before
+        // the user-label shortcut, so a site the user typed is still denied when
+        // the list says so.
         const candidates = hostCandidates(JSON.stringify(event.input ?? {}));
         for (const candidate of candidates) {
           const decision = decideHost(candidate, policy);

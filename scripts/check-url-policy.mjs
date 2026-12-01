@@ -4,9 +4,14 @@
 // The gate had three copies of the same rule and they drifted: the hook compared
 // policy entries with a literal `host === entry || host.endsWith("." + entry)`,
 // the in-process gate read only `http(s)://` URLs, and each matched entries its
-// own way. This check is the tripwire that keeps a fourth copy from appearing:
-// the entry-to-host comparison and the "find the hosts in this text" scan belong
-// to packages/retriever/src/url-decision.ts.
+// own way. This check is the tripwire that keeps a fourth copy from appearing.
+//
+// Design: scan three gate directories instead of asserting "this pattern appears
+// exactly once in the repo" — the online eval harnesses and the Tavily probe
+// compare hosts for their own reasons, and a plain-JS probe cannot import the
+// TypeScript module anyway. The trade is that a gate grown outside these
+// directories is not seen; the alternative was a check with five standing
+// exceptions, which stops being read.
 //
 // Usage:
 //   node scripts/check-url-policy.mjs                    # this checkout

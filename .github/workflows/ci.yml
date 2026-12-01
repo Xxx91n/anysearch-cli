@@ -58,6 +58,9 @@ jobs:
       - name: URL policy check — one host rule, one file
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/check-url-policy.mjs
+      - name: URL policy check tests
+        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
+        run: node --test scripts/test/check-url-policy.test.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"

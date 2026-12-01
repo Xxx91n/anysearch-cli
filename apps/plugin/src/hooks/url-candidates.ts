@@ -8,9 +8,6 @@
 export { hostCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 import { hostCandidates, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 
-/** Kept for callers that still say UrlCandidate; the shape is the shared one. */
-export type UrlCandidate = HostCandidate;
-
 // Design: only fields whose text leaves the machine toward a provider or an agent
 // are scanned — `recall_memory` and `query_knowledge` read the local index, so no
 // host is contacted for them, and their queries match token by token, which any
@@ -21,7 +18,7 @@ const SCANNED_FIELDS: Record<string, readonly string[]> = {
   ans_chat: ["message"],
 };
 const VERTICAL_PARAM_TOOLS: Record<string, true> = { search_web: true, research_web: true };
-// These two go to the provider verbatim (tool-schemas.ts → engine's vertical
+// Design: these two go to the provider verbatim (tool-schemas.ts → engine's vertical
 // passthrough) and they name a site, so a host written here leaves the machine
 // just as surely as one in the query. The whole value is the field, not prose
 // around it, which is what `from: "field"` records.

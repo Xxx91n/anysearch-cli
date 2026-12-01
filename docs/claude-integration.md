@@ -109,7 +109,7 @@ What each event does:
 | Event | Behavior |
 |-------|----------|
 | SessionStart | `hookSpecificOutput.additionalContext` carries the ans_* routing card, which goes into context |
-| PreToolUse | recall preheat goes into `hookSpecificOutput.additionalContext`; the URL policy sends `permissionDecision` ask/deny inside the same `hookSpecificOutput`, judging any host written in `search_web.query`, `research_web.question`, `ans_chat.message` or `verticalParams` — bare ones like `example.com/a` included; a decision that rewrites the tool's arguments ships them as `hookSpecificOutput.updatedInput` |
+| PreToolUse | recall preheat goes into `hookSpecificOutput.additionalContext`; the URL policy sends `permissionDecision` ask/deny inside the same `hookSpecificOutput`, judging any host written in `search_web.query`, `research_web.question`, `ans_chat.message`, `verticalParams`, `verticalDomain` or `verticalSubDomain` — bare ones like `example.com/a` included, deny always first, and an empty allow list meaning no domain cap (deny still applies); a decision that rewrites the tool's arguments ships them as `hookSpecificOutput.updatedInput` |
 | PostToolUse | distills `tool_response.results[]` into a `hookSpecificOutput.additionalContext` summary; also POSTs index entries to the plugin server (`/index`) |
 
 On the URL policy: the hosts it judges are read from the fields whose text leaves

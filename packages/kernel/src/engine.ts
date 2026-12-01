@@ -362,8 +362,8 @@ export class RetroaererdEngine {
     // the single source via a lazy-mtime reloader; nothing is cached in
     // the retriever. Empty allow = policy inactive (fail-open full fanout).
     const domainPolicy = this.urlPolicy?.() ?? null;
-    // A deny list alone still decides something: results from those hosts must be
-    // dropped. An empty allow list is no cap, not an inactive policy.
+    // Design: a deny list alone still decides something — results from those hosts
+    // must be dropped. An empty allow list is no cap, not an inactive policy.
     const domainActive = !!domainPolicy && (domainPolicy.allow.length > 0 || domainPolicy.deny.length > 0);
     // Only a non-empty allow list can be sent to a provider as includeDomains.
     const domainCapped = !!domainPolicy && domainPolicy.allow.length > 0;

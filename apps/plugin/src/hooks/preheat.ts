@@ -242,13 +242,9 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
           permissionReason: "URL policy unavailable (server unreachable, no cache) — asking for: " + candidates[0].raw,
         };
       }
-      // Deny is decided over every host before any ask: one query can name several
-      // hosts, and asking about the first non-allowlisted one would let the others
-      // — including a denied one — ride along once the user says yes.
-      // One verdict per host, from the same rule the in-process gate uses. Deny is
-      // looked up across every host first: one query can name several, and asking
-      // about the first unlisted one would let the others — a denied one included —
-      // ride along once the user says yes.
+      // Design: one verdict per host from the shared rule, deny looked up across
+      // every host first — asking about the first unlisted one would let the
+      // others, a denied one included, ride along once the user says yes.
       const denied = candidates.find((candidate) => decideHost(candidate, policy) === "deny");
       if (denied) {
         return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
