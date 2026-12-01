@@ -69,6 +69,21 @@ test("the verdict does not depend on where the host was read from", () => {
   assert.equal(hostCandidates("https://example.com/x 和 example.org").some((c) => c.from === "field"), false);
 });
 
+test("an unknown scheme does not smuggle its host past the list", () => {
+  // Only the schemes this gate leaves out (`ftp:`, `mailto:`, ...) skip the host;
+  // any other scheme is read, because skipping it is a bypass with a new name.
+  assert.deepEqual(hostCandidates("x://bad.com/a").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("vscode://bad.com/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("file://bad.com/x"), []);
+});
+
+test("a bare IDN domain is a known gap, pinned here rather than assumed closed", () => {
+  // `BARE_DOMAIN` is ASCII-only; the scheme form is punycoded by `new URL()`, so
+  // one site answers two ways. Fixing this is a new rule (#781), not this ticket.
+  assert.deepEqual(hostCandidates("site:evil.中国"), []);
+  assert.deepEqual(hostCandidates("https://evil.中国/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
+});
+
 test("a bare scheme-less host in prose is judged like a URL", () => {
   // `site:` is a search operator, not a scheme; skipping it would hide the host.
   assert.deepEqual(hostCandidates("site:bad.com 财报").map((c) => c.host), ["bad.com"]);

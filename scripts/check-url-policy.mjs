@@ -23,6 +23,7 @@
 // It is a tripwire, not a proof: a copy written in a shape these two patterns do
 // not match still passes. What it does catch is the shape people actually copy.
 import { spawnSync } from "node:child_process";
+import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -47,11 +48,15 @@ const SUFFIX_COMPARISON = /endsWith\(\s*["'`]\.\s*["'`]\s*\+/;
 const SCHEME_SCAN = /\/[^/\n]*https\?:\\\/\\\/\[\^/;
 
 function gitListed() {
+  // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
+  // would then list another repository no matter what `cwd` says, so the check
+  // would pass while looking at someone else's tree.
   const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     cwd: ROOT,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     timeout: 60_000,
+    env: gitEnv(),
   });
   if (listed.error) throw new Error("cannot run git ls-files: " + listed.error.message);
   if (listed.status !== 0) {

@@ -5,6 +5,12 @@
 // answer into their own return shape. A bare domain counts as a host: if only
 // `http(s)://` counted, `site:bad.com` would be a way around the list.
 //
+// Known limit: a bare domain is only recognized in ASCII. `site:evil.中国` is not
+// a candidate, while `https://evil.中国` is read and punycoded by `new URL()`; the
+// policy lists hold punycode, so the two spellings of one site do not answer the
+// same today. Fixing it means teaching the bare pass IDN, which is a new rule for
+// the gates, not a tidy-up — tracked as #781.
+//
 // Zero dependencies on purpose. This module is bundled into hook processes and
 // read on every tool call; pulling the retriever barrel in would drag typebox
 // (measured at ≈104 KB) into a hook bundle that was 58,092 B before this change
@@ -154,10 +160,11 @@ export function hostCandidates(text: string): HostCandidate[] {
     if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
     // `ftp://example.com`, `mailto:example.com` and friends are out of scope: the
     // gate is about http(s) hosts, so the bare pass must not pick their host up
-    // either. A `//` or a known non-http scheme before the match is what says so;
-    // a bare `//` or a search operator like `site:` must not skip the host.
+    // either. Only those listed schemes skip the host — an unknown scheme
+    // (`x://bad.com`) is exactly the bypass a bare `site:bad.com` used to be, so
+    // it gets read and judged. A bare `//` matches no scheme and is read too.
     const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(0, start));
-    if (scheme && (scheme[0].endsWith("//") || NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true)) continue;
+    if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
     add(bareHost(match[0]));
   }
   return out;
