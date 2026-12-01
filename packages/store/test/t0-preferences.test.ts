@@ -162,6 +162,19 @@ async function main() {
   assert(store.dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM t0_preferences WHERE key = ?", "sk-abcdefghijklmnop")[0]!.n === 0,
     "secret-shaped key: no correction placeholder row");
 
+  // 13. The T0 source gate: retrieved- and memory-derived content never
+  // promote, and a refusal writes no row. The ship-gate used to pin this by
+  // matching a whitespace-stripped source literal; this is the real check.
+  for (const sourceLabel of ["retrieved", "memory"] as const) {
+    const rejected = await store.promotePreference({
+      key: "leak", value: "v", scope: "global", source: "explicit", sourceLabel,
+    });
+    assert(rejected.action === "rejected" && rejected.reason === "source-gate",
+      "source-gate (" + sourceLabel + "): rejected with reason=source-gate");
+    assert(store.dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM t0_preferences WHERE key = ?", "leak")[0]!.n === 0,
+      "source-gate (" + sourceLabel + "): no row written");
+  }
+
   store.close();
   rmSync(tmpDir, { recursive: true, force: true });
 }

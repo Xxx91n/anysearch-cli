@@ -794,8 +794,6 @@ function stepStaticAssertions() {
     const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
       if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
-    if (!prefs.replace(/\s+/g, "").includes('sourceLabel==="retrieved"||sourceLabel==="memory"'))
-      fail("1o: source gate condition missing");
     // New databases get the columns from schema.sql; old ones get them from the
     // t0_preferences column migrations.
     const schemaPath = path.join(ROOT, "packages/store/src/schema.sql");
