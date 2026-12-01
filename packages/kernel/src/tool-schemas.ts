@@ -82,7 +82,7 @@ export const RecallMemoryInput = Type.Object({
     Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), {
       maxItems: 10,
       uniqueItems: true,
-      description: "Absolute project roots the user listed in ~/.ans/config.toml under [recall].projects. Omit to search only the current project. A path that is neither on that list nor the current workspace is refused; do not try other spellings, ask the user to add the project first.",
+      description: "Absolute project roots the user listed in ~/.ans/config.toml under [recall].projects. Omit to search only the current project. A path outside that list and the current workspace is refused. These bounds are model-facing; the runtime rechecks the same limit.",
     })
   ),
   // Read a stored page back by section instead of searching. Only a positive

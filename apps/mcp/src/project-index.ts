@@ -50,9 +50,7 @@ export interface ProjectIndexScopeAudit {
   reason?: "project_not_allowlisted" | "too_many_projects";
 }
 
-const DENY_NOTE = "project index unavailable: project_not_allowlisted — this recall asked for a project outside "
-  + "the user's allowlist (the user-level ~/.ans/config.toml [recall].projects list). Do not retry with a "
-  + "different path spelling; ask the user to add the project first.";
+const DENY_NOTE = "project index unavailable: project_not_allowlisted";
 
 /**
  * Resolve the projects this recall may read. An explicit list is the whole
@@ -116,6 +114,10 @@ export function resolveRecallProjects(
       const resolved = resolveProjectRoot(candidate, env);
       if ("reason" in resolved) return deny();
       const root = resolved.root;
+      // Every candidate resolves to its nearest project root, so a path inside
+      // the current workspace is a current-workspace read, not a new grant.
+      // List entries are compared as written: an entry must itself be a project
+      // root, and a subdirectory entry does not grant its parent.
       const isCurrent = currentRoot !== undefined && samePath(root, currentRoot);
       const listed = allow.projects.some((entry) => samePath(entry, root));
       if (!isCurrent && !listed) return deny();

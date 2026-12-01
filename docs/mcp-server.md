@@ -104,17 +104,21 @@ takes effect on the next call with no restart. A project's own `.ans/config.toml
 never consulted, even when it contains a `[recall]` table: a repository can be
 committed by someone else and must not grant itself a read. A missing file is
 an empty list; a file that cannot be read or parsed is also an empty list, and
-`projectIndexNote` says why (fail closed, never open). An entry that is not an
-absolute path is skipped and named while the remaining entries still apply.
-The current workspace — stdio's cwd or the `x-ans-project` header — is always
-allowed and is not a cross-project read. Comparison is equality after
-`realpath`/canonicalization (`samePath`), never a prefix match: symlinks, `..`,
-Windows short names and case variants, and siblings such as `/allowed-evil`
-cannot borrow `/allowed`. A path outside the list refuses the whole
-project-index fallback (no partial project results) with the stable code
-`project_not_allowlisted`; the wording does not distinguish "exists but is not
-listed" from "does not exist", and tells the model not to retry with another
-spelling. Each explicit cross-project attempt records one audit event on the
+`projectIndexNote` says why (fail closed, never open). Config diagnostics start
+with `[config]`, and can appear beside successful hits when another entry still
+works. An entry that is not an absolute path is skipped and named while the
+remaining entries still apply. The list names project roots; an entry that is a
+subdirectory does not grant its parent. The current workspace — stdio's cwd or
+the `x-ans-project` header — is always allowed and is not a cross-project read.
+Each requested path resolves to its nearest project root before comparison, so
+a path inside the current workspace is a current-workspace read rather than a
+new grant. Comparison is equality after `realpath`/canonicalization (`samePath`),
+never a prefix match: symlinks, `..`, Windows short names and case variants, and
+siblings such as `/allowed-evil` cannot borrow `/allowed`. A path outside the
+list refuses the whole project-index fallback (no partial project results) with
+the stable code `project_not_allowlisted`; the wording does not distinguish
+"exists but is not listed" from "does not exist". Each explicit cross-project
+attempt records one audit event on the
 recall's existing observation row (`project_index.recall`: allowed or denied,
 target paths, and whether the allowlist or the current workspace decided). The
 plugin server's token is still the local boundary; this list decides only

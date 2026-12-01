@@ -267,9 +267,16 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     );
 
     // The current workspace needs no entry; it is not a cross-project read.
+    // A path inside it resolves to the same root, so it is the same read.
+    mkdirSync(join(current, "child"));
     const asCurrent = resolveRecallProjects([current], env, current);
     assert.deepEqual(asCurrent.projects, [realpathSync(current)]);
     assert.equal(asCurrent.audit?.source, "current_workspace");
+    assert.deepEqual(
+      resolveRecallProjects([join(current, "child")], env, current).projects,
+      [realpathSync(current)],
+      "a child of the current workspace is the current workspace",
+    );
 
     // A project's own `.ans/config.toml` cannot grant itself.
     writeFileSync(
@@ -284,6 +291,7 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     writeFileSync(configPath, `[recall]\nprojects = [${JSON.stringify(allowed)}, "relative/dir"]\n`, "utf8");
     const withBadEntry = resolveRecallProjects([allowed], env, process.cwd());
     assert.deepEqual(withBadEntry.projects, [realpathSync(allowed)]);
+    assert.match(withBadEntry.notes.join("; "), /^\[config\]/);
     assert.match(withBadEntry.notes.join("; "), /"relative\/dir".*not an absolute path/);
     assert.deepEqual(withBadEntry.audit, { decision: "allow", source: "allowlist", paths: [allowed] });
 
