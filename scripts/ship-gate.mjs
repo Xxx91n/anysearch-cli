@@ -808,13 +808,13 @@ function stepStaticAssertions() {
     try {
       Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
     } catch (err) {
-      failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + (err instanceof Error ? err.message : String(err)));
+      failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + String(err?.message ?? err));
     }
     let db;
     try {
       db = new Sqlite(":memory:");
     } catch (err) {
-      failUnverifiable("1o: better-sqlite3 native binding failed: " + (err instanceof Error ? err.message : String(err)));
+      fail("1o: better-sqlite3 native binding failed: " + String(err?.message ?? err));
     }
     let problem;
     try {
@@ -828,9 +828,8 @@ function stepStaticAssertions() {
         }
       }
     } catch (err) {
-      problem = "schema.sql does not build: " + (err instanceof Error ? err.message : String(err));
+      problem = "schema.sql does not build: " + String(err?.message ?? err);
     } finally {
-      // A live native handle can abort at process exit on macOS.
       db.close();
     }
     if (problem) fail("1o: " + problem);
