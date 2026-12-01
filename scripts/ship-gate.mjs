@@ -804,13 +804,34 @@ function stepStaticAssertions() {
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     const t0Start = schema.search(/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+t0_preferences\s*\(/m);
     if (t0Start < 0) fail("1o: t0_preferences schema block missing");
-    // One permissive scan: case, indentation and VIRTUAL tables all count, so a
-    // later table cannot slip past the boundary. No match means t0_preferences
-    // is the last table and the rest of the file is its block.
-    const nextTableRe = /^[ \t]*CREATE\s+(?:VIRTUAL\s+)?TABLE\b/gim;
-    nextTableRe.lastIndex = t0Start + 1;
-    const t0Next = nextTableRe.exec(schema);
-    const t0Schema = schema.slice(t0Start, t0Next ? t0Next.index : schema.length);
+    // Balanced-parenthesis scan: the block is exactly what t0_preferences
+    // declares, so no later table (plain, virtual, temp, or differently
+    // formatted) can widen the window onto its columns. Comments and strings
+    // are skipped so a paren inside them cannot end the block early.
+    let depth = 0;
+    let t0End = -1;
+    for (let i = schema.indexOf("(", t0Start); i < schema.length; i++) {
+      if (schema[i] === "-" && schema[i + 1] === "-") {
+        const nl = schema.indexOf("\n", i + 2);
+        i = nl < 0 ? schema.length : nl;
+      } else if (schema[i] === "/" && schema[i + 1] === "*") {
+        const close = schema.indexOf("*/", i + 2);
+        i = close < 0 ? schema.length : close + 1;
+      } else if (schema[i] === "'") {
+        for (i++; i < schema.length; i++) {
+          if (schema[i] !== "'") continue;
+          if (schema[i + 1] === "'") { i++; continue; }
+          break;
+        }
+      } else if (schema[i] === "(") {
+        depth++;
+      } else if (schema[i] === ")") {
+        depth--;
+        if (depth === 0) { t0End = i; break; }
+      }
+    }
+    if (t0End < 0) fail("1o: t0_preferences schema block boundary not found");
+    const t0Schema = schema.slice(t0Start, t0End + 1);
     for (const col of ["source_label", "trace_id"]) {
       if (!t0Schema.includes(col)) fail("1o: t0_preferences schema missing " + col);
       if (!migrationSrc.includes('applyColumnMigration("t0_preferences.' + col + '"'))
