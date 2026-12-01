@@ -8,13 +8,12 @@
 // Design: the module writes nothing to the terminal and prints nothing — every
 // sentence it produces is returned, and the host decides where it goes.
 import { randomUUID } from "node:crypto";
-import { domainTomlPath, type BudgetBalance, type BudgetConfig } from "@anysearch-cli/store";
+import { domainTomlPath, type BudgetBalance, type BudgetConfig, type TaskBudgetLedger } from "@anysearch-cli/store";
 import type {
   BudgetLedgerPort,
   DomainConfigPort,
   RetrievalObservationSink,
   SessionPort,
-  TaskBudgetScope,
 } from "./ports";
 import type { SummaryUsage } from "./usage";
 import type { RunContextUsage, RunUsage, RuntimeErrorReason, SummaryRebuildReport } from "./runtime";
@@ -31,6 +30,9 @@ import { syncSessionBudget, type SessionBudgetFault } from "./session-budget";
  * The ledger read seam settlement needs. The kernel port has no `getBalance`
  * (billing call sites never read a row), while the concrete ledger the hosts
  * hold does. Typed structurally so a fake ledger in a test is the same shape.
+ *
+ * The task ledger does not need this narrowing: #302 already types it as the
+ * concrete `TaskBudgetLedger` because the hosts' reports read `getBalance`.
  */
 export interface BudgetBalanceReader {
   getBalance(id: string): BudgetBalance | null;
@@ -55,12 +57,19 @@ export interface ChatTurnSettlement {
 }
 
 export interface SettleChatTurnCollected {
-  /** The task this run bills (#302). Absent when no task budget was established. */
-  taskBudget?: TaskBudgetScope;
+  /**
+   * The task this run bills (#302). Absent when no task budget was established.
+   * The concrete ledger, exactly as `TaskBudgetWiring` hands it over: the
+   * report below reads `getBalance`, which the port does not carry.
+   */
+  taskBudget?: { taskId: string; ledger: TaskBudgetLedger };
   /** The conversation handle, for the session-row balance. */
   sessionId?: string;
-  /** The engine's ledger (the one bound to the conversation row). */
-  sessionLedger?: BudgetLedgerPort;
+  /**
+   * The engine's ledger (the one bound to the conversation row). The port has
+   * no reader, so the concrete ledger's `getBalance` is optional here.
+   */
+  sessionLedger?: BudgetLedgerPort & Partial<BudgetBalanceReader>;
 }
 
 export interface SettleChatTurnOptions {
@@ -78,10 +87,10 @@ export interface SettleChatTurnOptions {
 /**
  * A budget row, read through the seam the concrete ledger has and the port does
  * not: billing call sites never read a row, so the port declares no reader.
+ * Absent on a hand-built ledger means "no row to report", not a fault.
  */
-function readBalance(ledger: BudgetLedgerPort, id: string): BudgetBalance | null {
-  const read = ledger as unknown as Partial<BudgetBalanceReader>;
-  return typeof read.getBalance === "function" ? read.getBalance(id) : null;
+function readBalance(ledger: BudgetLedgerPort & Partial<BudgetBalanceReader>, id: string): BudgetBalance | null {
+  return typeof ledger.getBalance === "function" ? ledger.getBalance(id) : null;
 }
 
 /**
@@ -118,7 +127,7 @@ export async function settleChatTurn(
   let taskBudget: ChatTurnSettlement["taskBudget"] = null;
   if (collected.taskBudget) {
     const { taskId, ledger } = collected.taskBudget;
-    const balance = readBalance(ledger, taskId);
+    const balance = ledger.getBalance(taskId);
     if (balance) taskBudget = { taskId, balance };
   }
 
@@ -168,8 +177,17 @@ export interface ChatSessionFault {
   sessionId?: string;
 }
 
+/**
+ * What registering a conversation row actually needs: open/create the row and
+ * apply the [budget] that rides with it. Narrowed to those four, per the rule
+ * in ./ports — a port lists only what its consumer uses, and a fake implements
+ * only that.
+ */
+export type ChatRegistrationStore =
+  Pick<SessionPort, "createSession" | "ensureSession" | "initBudget" | "clearBudgetCaps">;
+
 export interface ChatSessionRegistration {
-  store?: SessionPort;
+  store?: ChatRegistrationStore;
   sessionId?: string;
   /**
    * The engine ledger, only when registration and budget setup both succeeded.
@@ -225,7 +243,7 @@ function errText(e: unknown): string {
  * `selectChatSession`; neither asks registration to re-decide.
  */
 export async function registerChatSession(
-  store: SessionPort | undefined,
+  store: ChatRegistrationStore | undefined,
   opts: RegisterChatSessionOptions,
 ): Promise<ChatSessionRegistration> {
   const mintMode = opts.mint ?? "uuid";
@@ -234,8 +252,8 @@ export async function registerChatSession(
   if (!store) return {};
   if (
     opts.checkSeams === true &&
-    (typeof (store as Partial<SessionPort>).createSession !== "function" ||
-      typeof (store as Partial<SessionPort>).ensureSession !== "function")
+    (typeof (store as Partial<ChatRegistrationStore>).createSession !== "function" ||
+      typeof (store as Partial<ChatRegistrationStore>).ensureSession !== "function")
   ) {
     return { fault: { kind: "no-seams", message: "store lacks createSession/ensureSession" } };
   }
@@ -545,7 +563,7 @@ export async function runChatTurn(
   if (signal?.aborted) return { ...empty, outcome: "cancelled" };
 
   const task = input.task;
-  let taskBudgetScope: TaskBudgetScope | undefined;
+  let taskBudgetScope: { taskId: string; ledger: TaskBudgetLedger } | undefined;
   let taskBudgetFault: string | undefined;
   const wireBudget = (): void => {
     if (!task) return;

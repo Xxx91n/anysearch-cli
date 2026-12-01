@@ -46,7 +46,7 @@ function errText(e: unknown): string {
  * later read — is the point that calls it.
  */
 export function syncSessionBudget(
-  store: SessionPort,
+  store: Pick<SessionPort, "initBudget" | "clearBudgetCaps">,
   sessionId: string,
   budget?: BudgetConfig,
 ): SessionBudgetResult {
