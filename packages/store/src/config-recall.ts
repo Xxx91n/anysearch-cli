@@ -9,12 +9,12 @@ import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
-import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_PROJECT_PATHS, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
+import { RECALL_ALLOWLIST_SECTION, RECALL_MAX_ALLOWLIST_ENTRIES, RECALL_MAX_PROJECT_PATH_LENGTH } from "./limits.js";
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 
 export interface RecallAllowlist {
-  /** Absolute, normalized entries. Comparison still canonicalizes with `samePath`. */
+  /** Absolute, normalized entries; one spelling per root. Comparison still canonicalizes with `samePath`. */
   projects: string[];
   /** Config faults and skipped entries, shown in the tool result's note line. */
   notes: string[];
@@ -72,6 +72,8 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
 
   const projects: string[] = [];
   const notes: string[] = [];
+  const seen = new Set<string>();
+  let overCap = 0;
   for (const entry of value) {
     // JSON.stringify names the entry and escapes control characters; a quoted
     // TOML key or value can carry ESC, and this note reaches a terminal.
@@ -92,11 +94,23 @@ export function readRecallAllowlist(env: NodeJS.ProcessEnv = process.env): Recal
       notes.push(skip(shown, "contains a control character"));
       continue;
     }
-    if (projects.length >= RECALL_MAX_PROJECT_PATHS) {
-      notes.push(skip(shown, "more than " + RECALL_MAX_PROJECT_PATHS + " entries"));
+    const normalized = resolve(entry);
+    // One root, one entry: `/p` and `/p/` are the same project, and the
+    // allowlist is the user's registry, not a per-call argument list.
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    if (projects.length >= RECALL_MAX_ALLOWLIST_ENTRIES) {
+      overCap++;
       continue;
     }
-    projects.push(resolve(entry));
+    projects.push(normalized);
+  }
+  if (overCap > 0) {
+    // One line, never one note per dropped path: a large file must not flood
+    // the model's note line with paths.
+    notes.push(note(overCap + (overCap === 1 ? " entry was" : " entries were")
+      + " over the " + RECALL_MAX_ALLOWLIST_ENTRIES + "-entry cap and ignored; the allowlist keeps the first "
+      + RECALL_MAX_ALLOWLIST_ENTRIES));
   }
   return { projects, notes };
 }

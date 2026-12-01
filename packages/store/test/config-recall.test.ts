@@ -32,27 +32,28 @@ test("missing user config is an empty allowlist, not a fault", () => {
   }
 });
 
-test("entries are normalized: trailing slashes and .. collapse", () => {
+test("entries are normalized and deduplicated: slashes and .. collapse, one root stays one entry", () => {
   const box = makeHome();
   const base = join(box.home, "p1");
   try {
     writeConfig(box.configPath,
       `[recall]\nprojects = [${JSON.stringify(base + "/")}, ${JSON.stringify(join(base, "..", "p1"))}]\n`);
-    assert.deepEqual(readRecallAllowlist(box.env), { projects: [base, base], notes: [] });
+    assert.deepEqual(readRecallAllowlist(box.env), { projects: [base], notes: [] });
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }
 });
 
-test("the config file is capped at the same entry count as the tool argument", () => {
+test("the config file has its own registry cap, separate from the per-call path limit", () => {
   const box = makeHome();
-  const entries = Array.from({ length: 11 }, (_, i) => join(box.home, "p" + i));
+  const entries = Array.from({ length: 201 }, (_, i) => join(box.home, "p" + i));
   try {
     writeConfig(box.configPath, `[recall]\nprojects = ${JSON.stringify(entries)}\n`);
     const allow = readRecallAllowlist(box.env);
-    assert.deepEqual(allow.projects, entries.slice(0, 10));
-    assert.equal(allow.notes.length, 1);
-    assert.match(allow.notes[0]!, /p10.*more than 10 entries/);
+    assert.deepEqual(allow.projects, entries.slice(0, 200));
+    assert.equal(allow.notes.length, 1, "one overflow line, not one per dropped entry");
+    assert.match(allow.notes[0]!, /1 entry was over the 200-entry cap/);
+    assert.ok(!allow.notes[0]!.includes(entries[200]!), "the overflow line does not repeat every dropped path");
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }
