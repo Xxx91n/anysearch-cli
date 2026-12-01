@@ -18,10 +18,11 @@ const SCANNED_FIELDS: Record<string, readonly string[]> = {
   ans_chat: ["message"],
 };
 const VERTICAL_PARAM_TOOLS: Record<string, true> = { search_web: true, research_web: true };
-// Design: these two go to the provider verbatim (tool-schemas.ts → engine's vertical
-// passthrough) and they name a site, so a host written here leaves the machine
-// just as surely as one in the query. The whole value is the field, not prose
-// around it, which is what `from: "field"` records.
+// Design: scan verticalDomain/verticalSubDomain too — they reach the provider
+// verbatim (tool-schemas.ts → engine's vertical passthrough) and name a site, so a
+// host written there leaves the machine just as surely as one in the query. The
+// whole value is the field rather than prose around it, which is what
+// `from: "field"` records.
 const HOST_FIELDS: Record<string, readonly string[]> = {
   search_web: ["verticalDomain", "verticalSubDomain"],
   research_web: ["verticalDomain", "verticalSubDomain"],

@@ -58,6 +58,17 @@ test("every host in a text is reported once, with where it was read from", () =>
   ]);
 });
 
+test("the verdict does not depend on where the host was read from", () => {
+  const policy = { allow: ["example.com"], deny: ["bad.example.com"] };
+  for (const from of ["scheme", "bare", "field"] as const) {
+    assert.equal(decideHost(candidate("example.com", from), policy), "allow", from);
+    assert.equal(decideHost(candidate("bad.example.com", from), policy), "deny", from);
+    assert.equal(decideHost(candidate("other.com", from), policy), "ask", from);
+  }
+  // Only a structured tool field can say `field`; text alone never does.
+  assert.equal(hostCandidates("https://example.com/x 和 example.org").some((c) => c.from === "field"), false);
+});
+
 test("a bare scheme-less host in prose is judged like a URL", () => {
   // `site:` is a search operator, not a scheme; skipping it would hide the host.
   assert.deepEqual(hostCandidates("site:bad.com 财报").map((c) => c.host), ["bad.com"]);

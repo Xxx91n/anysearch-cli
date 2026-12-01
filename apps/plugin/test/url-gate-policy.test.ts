@@ -91,6 +91,7 @@ async function main() {
     });
     assert.equal(d.permission, "deny", "a denied host written in a field that leaves the machine must be denied");
     assert.ok(d.permissionReason?.includes("bad.example"), d.permissionReason);
+    assert.ok(d.permissionReason?.includes("工具参数"), "the reason says the host came from a tool field, not the user's words");
   });
 
   await test("a URL in verticalSubDomain is judged too", async () => {

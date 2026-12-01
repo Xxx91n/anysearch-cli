@@ -200,6 +200,9 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+// Design: this stays as the outward shape engine and fetch call, and forwards the
+// verdict to decideHost — two booleans could not tell "refused" from "ask", which
+// is how the three gates drifted apart in the first place.
 export function shouldAllowUrl(
   url: string,
   label: SourceTraceLabel,

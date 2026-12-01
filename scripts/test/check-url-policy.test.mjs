@@ -50,10 +50,14 @@ test("a gate that delegates to url-decision passes", () => {
   assert.match(run.stdout, /1 gate files checked, 0 violations/);
 });
 
-test("the owning module may hold both rules", () => {
-  const run = check({ "packages/retriever/src/url-decision.ts": 'x.endsWith("." + entry);\n' }, { args: [] });
-  // No file arguments and no Git in the temp dir: discovery cannot run, which is
-  // exit 2 and not a pass.
+test("the owning module may hold both rules, named or discovered", () => {
+  const run = check({ "packages/retriever/src/url-decision.ts": 'x.endsWith("." + entry);\n' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /owns both rules/);
+});
+
+test("discovery with no Git cannot run, and says so instead of passing", () => {
+  const run = check({ [GATE]: "export const x = 1;\n" }, { args: [] });
   assert.equal(run.status, 2, run.stdout + run.stderr);
 });
 

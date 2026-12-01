@@ -70,13 +70,13 @@ function gateFiles() {
     .sort();
 }
 
-/** Paths from the command line, as repo-relative names. */
+/** Paths from the command line, as repo-relative names; the owner stays exempt. */
 function argumentFiles(args) {
   return args.map((arg) => {
     const absolute = path.resolve(arg);
     if (!fs.existsSync(absolute)) throw new Error("no such file: " + absolute);
     return path.relative(ROOT, absolute).split(path.sep).join("/");
-  });
+  }).filter((file) => file !== OWNER);
 }
 
 /**
@@ -98,6 +98,12 @@ function run() {
   } catch (error) {
     process.stderr.write("check-url-policy: " + error.message + "\n");
     return 2;
+  }
+  // The owner file is the one place both rules are allowed, so asking about it by
+  // name is a question with a known answer, not an empty run.
+  if (args.length > 0 && files.length === 0) {
+    process.stdout.write(OWNER + " owns both rules — nothing else to check\n");
+    return 0;
   }
   if (files.length === 0) {
     process.stderr.write("check-url-policy: no gate files found — refusing to pass with nothing checked\n");

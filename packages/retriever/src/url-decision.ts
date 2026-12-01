@@ -7,7 +7,8 @@
 //
 // Zero dependencies on purpose. This module is bundled into hook processes and
 // read on every tool call; pulling the retriever barrel in would drag typebox
-// (≈104 KB) into a 58 KB hook bundle.
+// (measured at ≈104 KB) into a hook bundle that was 58,092 B before this change
+// (ticket #773). The post-change size is not recorded here — CI builds it.
 
 import { TLD_SNAPSHOT } from "./tlds.generated.js";
 
