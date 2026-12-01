@@ -62,6 +62,15 @@ export interface LiveResultRow {
 // window from its body, so keyword recall still sees the page's opening.
 const PAGE_SNIPPET_CHARS = 4000;
 
+/** What one block-vector repair pass counted. */
+export interface ChunkVectorBackfillResult {
+  scanned: number;
+  embedded: number;
+  failed: number;
+  rebuiltPages: number;
+  rebuildFailed: number;
+}
+
 export class PagesAndChunks {
   private readonly liveResultsByUrl: Database.Statement;
   private readonly insertContentResult: Database.Statement;
@@ -77,15 +86,22 @@ export class PagesAndChunks {
   private static readonly CHUNK_VECTOR_QUEUE_MAX = 64;
 
   constructor(private readonly db: Database.Database) {
+    // Same-URL live rows, store-wide like the archive. Closed, archived,
+    // quarantined and correction-superseded rows are history, not versions
+    // the write path may extend.
     this.liveResultsByUrl = db.prepare("SELECT id, session_id, content FROM retrieval_results WHERE url = ? AND valid_until IS NULL AND quarantine IS NULL AND archived = 0 AND superseded_by IS NULL ORDER BY id DESC");
+    // A fetched page always starts as a content row with fetched=1; the body
+    // itself is never truncated here.
     this.insertContentResult = db.prepare("INSERT INTO retrieval_results (session_id, url, title, snippet, source, rrf_score, entity, source_label, trace_id, content, fetched) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1)");
+    // In-place body fill keeps the row id and leaves title/snippet alone, so
+    // the main FTS index (title/snippet only) never drifts.
     this.updateResultContent = db.prepare("UPDATE retrieval_results SET content = ?, fetched = 1 WHERE id = ?");
   }
 
   // Live rows for one URL, newest first. The archive is store-wide, so one URL
   // has one version chain across sessions. A pre-identity row keeps the caller's
   // spelling, so the lookup can carry both; ids are deduped.
-  liveRowsFor(url: string, rawUrl?: string): LiveResultRow[] {
+  private liveRowsFor(url: string, rawUrl?: string): LiveResultRow[] {
     const rows = this.liveResultsByUrl.all(url) as LiveResultRow[];
     if (rawUrl !== undefined) {
       const legacy = this.liveResultsByUrl.all(rawUrl) as LiveResultRow[];
@@ -197,7 +213,7 @@ export class PagesAndChunks {
    * queue dropped or a killed process lost would stay unreachable forever.
    * `ans memory backfill-vectors` is the CLI entry point.
    */
-  async backfillChunkVectors(dryRun = false, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; rebuiltPages: number; rebuildFailed: number }> {
+  async backfillChunkVectors(dryRun = false, limit?: number): Promise<ChunkVectorBackfillResult> {
     const batch = limit ?? PENDING_BATCH_DEFAULT;
     const model = await embeddingModelId();
     if (!dryRun && model === EMBEDDING_MODEL_UNAVAILABLE) {

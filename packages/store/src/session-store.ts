@@ -19,7 +19,7 @@ import {
 } from "./sqlite-init.js";
 import { containsSecret } from "./secret.js";
 import { T0Preferences, type T0PreferenceInput, type T0PreferenceRow } from "./t0-preferences.js";
-import { PagesAndChunks, type SavePageInput, type SavePageResult } from "./pages-chunks.js";
+import { PagesAndChunks, type ChunkVectorBackfillResult, type SavePageInput, type SavePageResult } from "./pages-chunks.js";
 import { writeStderr } from "./stderr.js";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -1468,7 +1468,7 @@ export class SqliteSessionStore implements SessionStore {
     return this.pagesChunks.expandMemory(req);
   }
 
-  async backfillChunkVectors(dryRun = false, limit?: number): Promise<{ scanned: number; embedded: number; failed: number; rebuiltPages: number; rebuildFailed: number }> {
+  async backfillChunkVectors(dryRun = false, limit?: number): Promise<ChunkVectorBackfillResult> {
     return this.pagesChunks.backfillChunkVectors(dryRun, limit);
   }
 
