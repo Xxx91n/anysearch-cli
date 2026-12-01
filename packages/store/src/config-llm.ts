@@ -411,9 +411,10 @@ interface LoadedLlmFile extends Omit<LlmConfigFileState, "displayPath"> {
  * Design: only the diagnostic head of a TOML parse error is shown, plus the
  * line and column `TomlError` records — never the snippet, which can be
  * `api_key = "sk-…"`. Every surface that prints or forwards this text (CLI
- * warnings, MCP stderr, a write refusal) takes the same rule.
+ * warnings, MCP stderr, a write refusal) takes the same rule. Shared with the
+ * `[recall]` reader (#731), so neither reader can leak a config snippet.
  */
-function tomlParseDetail(error: unknown): string {
+export function tomlParseDetail(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const head = message.split("\n")[0].trim() || "invalid TOML";
   if (error instanceof TomlError) return head + " at line " + error.line + ", column " + error.column;

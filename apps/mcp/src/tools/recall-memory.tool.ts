@@ -128,9 +128,6 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         if (hits.length < lim) {
           const host = hostSnapshot(eng);
           const explicitProjects = projectPaths ?? [];
-          // An explicit list makes resolveRecallProjects ignore the current
-          // workspace, so only pay for the header's path probe when it matters.
-          const hasExplicitScope = explicitProjects.some((value) => typeof value === "string" && value.trim().length > 0);
           const projectRecall = await recallProjectIndex(
             query,
             lim - hits.length,
@@ -139,9 +136,21 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
             host.cwd,
             // HTTP: the workspace the host named in x-ans-project. stdio has no
             // header here (always undefined); its current workspace comes from
-            // host.cwd through the per-connection branch.
-            hasExplicitScope ? undefined : resolveRequestWorkspace(currentProjectHeader(), host.env),
+            // host.cwd through the per-connection branch. The header is read
+            // even for an explicit list: a path that resolves to the current
+            // workspace is allowed without an allowlist entry.
+            resolveRequestWorkspace(currentProjectHeader(), host.env),
           );
+          // #731: one audit line per explicit cross-project attempt. It rides
+          // on this recall's existing observation row, not a second database.
+          if (projectRecall.audit) {
+            span.addEvent("project_index.recall", {
+              "project.index.decision": projectRecall.audit.decision,
+              "project.index.source": projectRecall.audit.source,
+              "project.index.paths": JSON.stringify(projectRecall.audit.paths),
+              ...(projectRecall.audit.reason ? { "project.index.reason": projectRecall.audit.reason } : {}),
+            });
+          }
           projectHits = projectRecall.hits.map((hit) => ({
             title: hit.title,
             url: hit.url,

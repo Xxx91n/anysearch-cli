@@ -23,20 +23,39 @@ function project(tag: string): string {
   return dir;
 }
 
+/** A temp user root whose `[recall].projects` names exactly `entries`. */
+function allowlistHome(tag: string, entries: readonly string[]): string {
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-http-" + tag + "-home-"));
+  mkdirSync(join(home, ".ans"), { recursive: true });
+  writeFileSync(
+    join(home, ".ans", "config.toml"),
+    "[recall]\nprojects = [" + entries.map((entry) => JSON.stringify(entry)).join(", ") + "]\n",
+    "utf8",
+  );
+  return home;
+}
+
 test("HTTP transport: implicit scope is unavailable, explicit projectPaths still works", () => {
   const previousCwd = process.cwd();
   const current = project("scope");
+  const home = allowlistHome("scope", [current]);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   process.chdir(current);
   markHttpTransport();
   try {
-    const implicit = resolveRecallProjects([], process.env, process.cwd());
+    const implicit = resolveRecallProjects([], env, process.cwd());
     assert.deepEqual(implicit.projects, []);
     assert.match(implicit.notes.join("; "), /HTTP MCP server has no per-request workspace/);
-    const explicit = resolveRecallProjects([current], process.env, process.cwd());
-    assert.deepEqual(explicit.projects, [realpathSync(current)], "projectPaths still works on HTTP");
+    const explicit = resolveRecallProjects([current], env, process.cwd());
+    assert.deepEqual(explicit.projects, [realpathSync(current)], "a listed projectPaths still works on HTTP");
+    const emptyHome = join(home, "no-config");
+    const unlisted = resolveRecallProjects([current], { ...env, HOME: emptyHome, USERPROFILE: emptyHome }, process.cwd());
+    assert.deepEqual(unlisted.projects, [], "HTTP has no cwd fallback: an unlisted path is refused");
+    assert.match(unlisted.notes.join("; "), /project_not_allowlisted/);
   } finally {
     process.chdir(previousCwd);
     rmSync(current, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

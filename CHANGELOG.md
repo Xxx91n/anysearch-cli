@@ -1,3 +1,22 @@
+## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
+
+一句话说清：**`[recall].projects` 只认用户级 `~/.ans/config.toml`；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**
+
+### Changed
+
+- **用户级允许清单**（`packages/store/src/config-recall.ts`，新文件；`packages/store/src/index.ts`）：`[recall].projects` 只读用户级 `config.toml`，项目里的 `.ans/config.toml` 一律不读。每次调用现读、不做进程缓存；文件不存在是空清单，读不了或 TOML 坏了也是空清单并给出原因（fail closed）。单条不是绝对路径就跳过并点名，其余条目照常生效；跳过不放行。解析错误的文案复用 `tomlParseDetail`，不回显文件内容。
+- **召回闸**（`apps/mcp/src/project-index.ts`）：显式 `projectPaths` 先按 `resolveProjectContext` 找到项目根，再和清单、当前工作区各比一次 `samePath`；不做前缀匹配，`..`、符号链接、Windows 大小写/短路径、`/allowed-evil` 冒充 `/allowed` 都过不去。清单外任一条即整组拒绝，原因码 `project_not_allowlisted`；对外文案不区分「存在但没列」和「根本不存在」，并明确劝模型别换路径写法重试。当前工作区（stdio cwd 或 `x-ans-project` 头）不用登记。
+- **审计**（`apps/mcp/src/tools/recall-memory.tool.ts`）：显式跨界召回在本次调用的既有观测行上加一个 `project_index.recall` 事件，记允许/拒绝、目标路径、决定来自清单还是当前工作区；不为它另开数据库。HTTP 的 `x-ans-project` 头现在即使传了显式清单也会解析，因为「等于当前工作区」的路径要按工作区放行。
+- **schema**（`packages/kernel/src/tool-schemas.ts`）：`projectPaths` 补上 `maxItems: 10`、`uniqueItems: true`、每项 `maxLength: 1024`，description 和工具描述都点名 `~/.ans/config.toml` 的 `[recall].projects` 与「不要换写法重试」。
+- **文档**（`docs/mcp-server.md`、`GLOSSARY.md`）：`recall_memory` 行改成清单口径，新增允许清单的比较规则、fail closed、坏条目、当前工作区、审计和 token 边界的说明；词表新增「跨项目允许清单」，并把「项目索引」的跨项目句改成用户级清单。
+
+### Tests
+
+- `packages/store/test/config-recall.test.ts`：缺文件是空清单；绝对项原样返回；相对路径/非字符串/空串坏条目跳过并点名、好条目照常；TOML 坏掉空清单且不回落文件内容；`[recall]` 不是表、`projects` 不是数组都失败关闭；改写文件后下一次调用立刻生效，证明没有缓存。
+- `apps/mcp/test/recall-project-scope.test.ts`：清单内可读、清单外整组拒绝且无部分结果、原因码稳定；相对路径、`..`、同名前缀兄弟、符号链接、重复写法、当前工作区免登记、项目级配置不能自我授权、坏条目跳过、坏文件失败关闭、热改写；显式跨界调用在观测行里留允许/拒绝各一行审计，拒绝时不向插件服务发请求。
+- `apps/mcp/test/recall-http-scope.test.ts`：HTTP 下显式清单必须是用户级清单里的项目，未列出时不会拿 cwd 兜底。
+- `packages/kernel/test/tool-schemas.test.ts`：断言 `maxItems` / `uniqueItems` / 每项 `maxLength` 和 description 里的清单名。
+
 ## Unreleased — #728: dsh 的工作区改走请求头，不再塞进 projectPaths
 
 一句话说清：**HTTP MCP 没有「每次请求的工作区」，dsh 以前把自己的项目根塞进 `recall_memory` 的 `projectPaths` 参数，和「模型自己选的跨项目范围」挤在同一个字段里；现在宿主的工作区走带外的 `x-ans-project` 请求头，模型传的 `projectPaths` 原样透传，不再被宿主覆盖。头缺失、是相对路径、或指的不是项目根，都按「没有工作区」处理，绝不回退到 server 自己的 cwd。stdio 一点没变：宿主 cwd 就是当前工作区。**

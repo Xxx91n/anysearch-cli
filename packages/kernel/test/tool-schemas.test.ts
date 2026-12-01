@@ -9,7 +9,16 @@ import {
 const KS = (KernelJsonSchemas) as unknown as Record<string, {
   required?: string[];
   additionalProperties?: boolean;
-  properties?: Record<string, { minLength?: number; maxLength?: number; pattern?: string; description?: string; anyOf?: Array<{ const: string }> }>;
+  properties?: Record<string, {
+    minLength?: number;
+    maxLength?: number;
+    maxItems?: number;
+    uniqueItems?: boolean;
+    pattern?: string;
+    description?: string;
+    anyOf?: Array<{ const: string }>;
+    items?: { maxLength?: number };
+  }>;
 }>;
 import {
   AnsChatInput,
@@ -70,6 +79,16 @@ assert.ok(
 assert.equal(KS.search_web.properties?.query?.minLength, 1);
 assert.equal(KS.research_web.properties?.question?.minLength, 1);
 assert.equal(KS.recall_memory.properties?.query?.minLength, 1);
+// #731: the project allowlist's bounds are visible to the model up front instead
+// of discovered by hitting the runtime refusal.
+assert.equal(KS.recall_memory.properties?.projectPaths?.maxItems, 10);
+assert.equal(KS.recall_memory.properties?.projectPaths?.uniqueItems, true);
+assert.equal(KS.recall_memory.properties?.projectPaths?.items?.maxLength, 1024);
+assert.match(
+  KS.recall_memory.properties?.projectPaths?.description ?? "",
+  /\[recall\]\.projects/,
+  "the schema names the user-level list it is bounded by",
+);
 assert.equal(KS.query_knowledge.properties?.query?.minLength, 1);
 assert.equal(KS.ans_chat.properties?.message?.minLength, 1);
 
