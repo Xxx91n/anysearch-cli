@@ -269,7 +269,8 @@ async function main() {
       });
       const def = await run([]);
       assert(def.code === 0, "stub abstain default exit 0 (got " + def.code + ") out=" + def.out.slice(-300));
-      assert(/abstain: no results within allowed cold domain/.test(def.out), "stub abstain line printed");
+      assert(/abstain: no results came back/.test(def.out), "zero arrivals does not blame the allowlist");
+      assert(!/within allowed/.test(def.out), "zero arrivals names no allowed domain");
       const strict = await run(["--fail-on-abstain"]);
       assert(strict.code === 3, "stub abstain --fail-on-abstain exit 3 (got " + strict.code + ")");
     } finally {
