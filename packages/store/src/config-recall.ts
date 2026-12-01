@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { ansUserConfigPathFor, resolveConfigHome } from "./ans-paths.js";
 import { parseTomlRoot, tomlParseDetail } from "./config-toml.js";
-import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./recall-limits.js";
+import { RECALL_MAX_PROJECT_PATH_LENGTH } from "./expand-limits.js";
 
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/;
 

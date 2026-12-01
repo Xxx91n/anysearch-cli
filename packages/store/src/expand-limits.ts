@@ -3,3 +3,8 @@
 
 /** Hard ceiling for one expand read, in code points. */
 export const EXPAND_MAX_CHARS = 8000;
+
+// `recall_memory` project scope, shared by the model-facing schema, the MCP
+// gate, the config reader, and the plugin server.
+export const RECALL_MAX_PROJECT_PATHS = 10;
+export const RECALL_MAX_PROJECT_PATH_LENGTH = 1024;

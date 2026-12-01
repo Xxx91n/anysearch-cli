@@ -6,11 +6,11 @@
 // D6: rejected codemod kernel to zod; schema source-of-truth stays TypeBox.
 
 import { Type } from "@sinclair/typebox";
-import { EXPAND_MAX_CHARS } from "@anysearch-cli/store/expand-limits";
 import {
+  EXPAND_MAX_CHARS,
   RECALL_MAX_PROJECT_PATH_LENGTH,
   RECALL_MAX_PROJECT_PATHS,
-} from "@anysearch-cli/store/recall-limits";
+} from "@anysearch-cli/store/expand-limits";
 
 // query-level vertical — when verticalDomain is
 // present the three args form a complete spec that REPLACES the repo-level

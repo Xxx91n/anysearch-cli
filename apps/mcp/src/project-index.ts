@@ -20,7 +20,7 @@
 // the shared research archive in the store is unaffected.
 import { isAbsolute } from "node:path";
 import { readRecallAllowlist, resolveProjectContext, samePath } from "@anysearch-cli/store";
-import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/recall-limits";
+import { RECALL_MAX_PROJECT_PATHS } from "@anysearch-cli/store/expand-limits";
 import { readPublishedServerUrl, readServerToken } from "@anysearch-cli/store/local-service";
 import { hasPerConnectionWorkspace } from "./transport-mode.js";
 import { resolveProjectRoot } from "./request-workspace.js";
