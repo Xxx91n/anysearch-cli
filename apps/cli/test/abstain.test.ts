@@ -51,7 +51,12 @@ async function main() {
     assert(line.includes(tok), "abstain line missing token: " + tok);
   }
   const cold = formatAbstainLine({ reason: "domain_filter_empty", domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  assert(cold.includes("no results came back"), "zero arrivals does not blame an allowlist");
+  assert(!cold.includes("within allowed"), "zero arrivals has no allowed domain to name");
   assert(cold.includes("gate pre"), "cold-domain line reports gate=pre");
+  const denyOnlyEmpty = formatAbstainLine({ reason: "domain_filter_empty", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  assert(denyOnlyEmpty.includes("no results came back"), "deny-only zero arrivals says nothing came back");
+  assert(!denyOnlyEmpty.includes("within allowed"), "deny-only zero arrivals claims no allowlist");
   const denied = formatAbstainLine({ reason: "domain_filter_denied", preFiltered: 4, postFiltered: 0, gate: "post" });
   assert(denied.includes("denylist"), "deny-only line says the denylist did it");
   assert(!denied.includes("allowed"), "deny-only line does not claim an allowlist");

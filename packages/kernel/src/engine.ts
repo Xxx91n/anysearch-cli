@@ -4,7 +4,7 @@
 // request-level deadline + abort_all + drain, providers_cancelled distinct state, RRF(k=60) fusion.
 // JS adaptation: Promise.all + Promise.race + AbortController; the deadline runs from fan-out.
 
-import type { SearchProvider, SearchRequest, NormalizedResult, FusedEnvelope, SufficiencySignal, ProviderAnswer, WebProviderLedger, ProviderEnvelope, ProviderErrorClass } from "@anysearch-cli/retriever";
+import type { SearchProvider, SearchRequest, NormalizedResult, FusedEnvelope, SufficiencySignal, ProviderAnswer, WebProviderLedger, ProviderEnvelope, ProviderErrorClass, AbstainReason } from "@anysearch-cli/retriever";
 import { rrfRank, FUSION_REGISTRY, SCORE_KIND, sanitizeRetrieved, shouldAllowUrl, canonicalizeVertical, classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, classifySearchOutcome, isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
 import { randomUUID } from "node:crypto";
 import type { Query, RetrieverPort } from "./ports";
@@ -815,9 +815,10 @@ export class RetroaererdEngine {
     // A deny-only policy that dropped arrivals is not "outside the allowed
     // domains": there is no allowlist. Name that case so the CLI/MCP line does
     // not say the allowlist had nothing when the denylist emptied the pool.
-    const abstainReason = domainPolicy && domainPolicy.allow.length === 0 && gateDropped > 0
-      ? "domain_filter_denied" as const
-      : "domain_filter_empty" as const;
+    const abstainReason: AbstainReason =
+      domainPolicy && domainPolicy.allow.length === 0 && gateDropped > 0
+        ? "domain_filter_denied"
+        : "domain_filter_empty";
 
     const envelope: FusedEnvelope = {
       results: rankedResults,

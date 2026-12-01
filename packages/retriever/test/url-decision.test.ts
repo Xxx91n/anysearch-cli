@@ -106,6 +106,7 @@ test("a URL the parser rejects still yields the host it names", () => {
   assert.deepEqual(hostCandidates("https://bad.com:abc/x").map((c) => c.host), ["bad.com"]);
   assert.deepEqual(hostCandidates("https://bad.com%zz/x").map((c) => c.host), ["bad.com"]);
   assert.deepEqual(hostCandidates("https://user:pass@bad.com:abc/x").map((c) => c.host), ["bad.com"]);
+  assert.deepEqual(hostCandidates("https://[::1]:abc/x").map((c) => c.host), ["[::1]"]);
   assert.equal(decideHost("bad.com", { allow: [], deny: ["bad.com"] }), "deny");
 });
 

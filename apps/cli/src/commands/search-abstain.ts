@@ -35,10 +35,13 @@ export function formatAbstainLine(abstain: {
 }): string {
   // A deny-only policy has no allowlist, so "within allowed <domain>" would tell
   // the user the wrong cause: nothing was outside the allowlist, the denylist
-  // dropped every arrival.
+  // dropped every arrival. When gate is `pre` and nothing arrived, there is no
+  // allowlist to blame either, whether the policy had one or not.
   const why = abstain.reason === "domain_filter_denied"
     ? "abstain: every result was on the denylist"
-    : "abstain: no results within allowed " + (abstain.domain ?? "domain") + " domain(s)";
+    : abstain.gate === "pre" && abstain.preFiltered === 0
+      ? "abstain: no results came back"
+      : "abstain: no results within allowed " + (abstain.domain ?? "domain") + " domain(s)";
   return why +
     " (pre-filtered " + abstain.preFiltered + ", post-filtered " + abstain.postFiltered + ", gate " + abstain.gate + ")";
 }

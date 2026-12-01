@@ -84,7 +84,7 @@ function gateGroups() {
   if (override) return [{ name: "PREFLIGHT_GATE_TESTS override", files: override.split(",") }];
   return [
     { name: "push gate", files: ["scripts/test/preflight-*.test.mjs"] },
-    { name: "URL policy guard", files: ["scripts/test/check-url-policy.test.mjs"] },
+    { name: "URL policy guard", files: ["scripts/test/check-url-policy.test.mjs"], shared: true },
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
     { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },

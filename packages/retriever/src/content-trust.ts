@@ -189,9 +189,7 @@ export function isRetrievedOrMemoryLabel(label: SourceTraceLabel | undefined): b
   return label?.source === "retrieved" || label?.source === "memory";
 }
 
-// Design: the rule itself lives in url-decision.ts, where the hook gates and the
-// policy verdict share it — re-exported here because every caller already imports
-// it from this module (and from the package barrel).
+// The rule lives in url-decision.ts; re-exported so the barrel has it.
 export { hostMatchesEntry };
 
 /** Same host after folding case, trailing dots and a leading www. */

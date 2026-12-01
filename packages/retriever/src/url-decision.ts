@@ -1,12 +1,11 @@
 // Which hosts a piece of text names, and what the URL policy says about them.
 //
-// Design: one rule for both halves, so the three gates only translate the answer
-// into their own shape. A bare domain counts as a host, or `site:bad.com` walks
+// One rule for both halves, so the three gates only translate the answer into
+// their own shape. A bare domain counts as a host, or `site:bad.com` walks
 // around the list.
 //
 // Known limit: bare domains are ASCII-only — `site:evil.中国` is not a candidate,
-// while `https://evil.中国` is punycoded by `new URL()` and matches the lists
-// (#781).
+// while `https://evil.中国` is punycoded by `new URL()` and matches the lists.
 //
 // Design: no dependencies on purpose — this module is bundled into hook
 // processes, and the retriever barrel would drag typebox in.
@@ -109,6 +108,12 @@ function validHost(host: string): boolean {
   return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
 }
 
+/** Does this value carry URL syntax — a scheme, path, query, port or `www.`? */
+function urlShaped(value: string): boolean {
+  return SCHEME_PREFIX.test(value) ||
+    /^www\./i.test(value) || /[/?#]/.test(value) || /:\d+(?:$|[/?#])/.test(value);
+}
+
 /** The host part of a URL the parser rejected: authority minus userinfo, port and any `%…` tail. */
 function authorityHost(raw: string): string | null {
   const prefix = SCHEME_PREFIX.exec(raw);
@@ -119,7 +124,9 @@ function authorityHost(raw: string): string | null {
   const ipv6 = /^\[[0-9A-Fa-f:.]+\]/.exec(hostPort)?.[0];
   if (ipv6) return normalizeHost(ipv6);
   // `bad.com:abc` has no numeric port and `bad.com%zz` carries junk; both still
-  // start with the host, and that prefix is what the deny list has to see.
+  // start with the host, and that prefix is what the deny list has to see. The
+  // prefix still has to look like a host: a single label or an underscore
+  // spelling produces no candidate here.
   const host = normalizeHost(hostPort.split(":")[0].split("%")[0]);
   return validHost(host) ? host : null;
 }
@@ -132,7 +139,7 @@ function bareHost(candidate: string): HostCandidate | null {
   const withoutPort = authority.replace(/:\d+$/, "");
   // A port, a path or a `www.` prefix is the text saying "this is a URL", which
   // is what lets `main.py/a` through while `main.py` stays a file.
-  const urlMarked = withoutPort !== authority || raw.length > authority.length || withoutPort.toLowerCase().startsWith("www.");
+  const urlMarked = urlShaped(raw);
   const host = normalizeHost(withoutPort);
   if (!validHost(host)) return null;
   // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
@@ -220,12 +227,6 @@ function hostFieldCandidates(value: string): HostCandidate[] {
 
 /** A vertical routing id: `finance`, `finance.calendar`, `ip.global`. */
 const ROUTING_ID = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
-
-/** Does this value carry URL syntax — a scheme, path, query, port or `www.`? */
-function urlShaped(value: string): boolean {
-  return SCHEME_PREFIX.test(value) ||
-    /^www\./i.test(value) || /[/?#]/.test(value) || /:\d+(?:$|[/?#])/.test(value);
-}
 
 /**
  * Hosts named by a routing-id field (`verticalDomain`, `verticalSubDomain`).

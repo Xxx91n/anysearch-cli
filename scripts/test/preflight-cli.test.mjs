@@ -53,7 +53,7 @@ const FAILING_GATE_TEST = PASSING_GATE_TEST.replace("assert.equal(1, 1);", "asse
 
 // The group names the gate must print. One copy, so a wording change lands in
 // one place instead of leaving two assertions to drift apart.
-const GATE_GROUP_NAMES = "push gate, URL policy guard, plus the shared judgments (CI change policy, workflow checks, backfill checks, dependabot coverage)";
+const GATE_GROUP_NAMES = "push gate, plus the shared judgments (URL policy guard, CI change policy, workflow checks, backfill checks, dependabot coverage)";
 
 test("a red run exits non-zero and names the failed task", () => {
   withFakePnpm({ code: 1, lines: [" Tasks:    1 successful, 1 failed", "\u001b[31mFailed:\u001b[0m @anysearch-cli/kernel#test"] }, (bin) => {
@@ -481,10 +481,10 @@ test("a full run runs the gate's own tests first", () => {
   });
 });
 
-// The shared judgments are the ones the gate and CI both read: a broken
-// change policy, workflow checker, backfill fixture check or dependabot
-// directory check used to pass every local push and show up only in the CI run
-// the gate exists to spare.
+// The shared judgments are the ones the gate and CI both read. A broken change
+// policy, workflow checker, backfill fixture check or dependabot directory check
+// used to pass every local push and show up only in the CI run the gate exists to
+// spare; the URL policy guard is here because CI reads it too.
 test("a full run also runs the shared judgments and reports how many tests ran", async () => {
   const files = gateTestFiles();
   await withWorkspace({ pnpm: passingPnpm, files }, ({ root, bin }) => {

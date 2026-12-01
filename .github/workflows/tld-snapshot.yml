@@ -27,7 +27,8 @@ jobs:
 
       # Exit 1 means the committed snapshot is stale — refresh it with the same
       # script without `--check` (node packages/retriever/scripts/gen-tlds.mjs).
-      # Exit 2 means IANA could not be read (HTTP error, timeout, truncated
-      # list); rerun, do not regenerate.
+      # Exit 2 means an input could not be read: IANA was unreachable or returned
+      # junk, or the committed snapshot file itself is missing/unreadable. Rerun
+      # after fixing the network; restore the snapshot from git if it is gone.
       - name: compare the committed snapshot with IANA
         run: node packages/retriever/scripts/gen-tlds.mjs --check

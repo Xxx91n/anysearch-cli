@@ -164,8 +164,6 @@ export function checkFetchAddress(rawHandle: string, identity: string): { ok: tr
  * Domain gate: the shared verdict, translated into fetch's two refusal reasons.
  * `ask` is a refusal here — fetch never prompts, it only reports the host as not
  * allowlisted and lets the tool ask for a trust ticket.
- *
- * Design: takes the URL gates' `HostPolicy` unchanged, so a field rename moves both.
  */
 export function checkFetchDomain(host: string, policy: HostPolicy): { ok: true } | { ok: false; reason: "denied" | "not_allowlisted" } {
   const verdict = decideHost(host, policy);
