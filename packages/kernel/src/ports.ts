@@ -3,7 +3,10 @@
 // Kernel only imports these interfaces; CLI wiring injects implementations.
 
 import type { FusedEnvelope, SearchRequest, SourceTraceLabel } from "@anysearch-cli/retriever";
-import type { SessionStore, Message, BudgetConfig, BudgetCaps, CompactionConfig } from "@anysearch-cli/store";
+import type {
+  SessionStore, BudgetConfig, BudgetCaps, CompactionConfig,
+  Session, ChatSessionEntry, MemoryHit, ResumeAnchor, T0PreferenceRow, TaskBudgetLedger,
+} from "@anysearch-cli/store";
 export type { T0PreferenceRow, T0PreferenceInput } from "@anysearch-cli/store";
 
 // per-call observation sink. The engine emits the dual audit
@@ -54,6 +57,53 @@ export interface RetrieverPort {
 
 // SessionStorePort: re-export from store package (thin alias).
 export type SessionStorePort = SessionStore;
+
+/**
+ * Design: 先收窄，假实现才写得出来；假实现就是第二份 adapter。决策 2A 要的第二份，就是它。
+ * 这道缝早就开了（原 `SessionStorePort` 是个薄别名），这次不是新开，是改尺寸。
+ *
+ * 一个口只列一个消费方真正用到的方法。口与口之间不互相继承：store 的真实现
+ * 本来就同时满足它们，而假的实现只写自己那份。
+ */
+
+/** 开会话 + 登记预算。宿主和预算接线用这一口。 */
+export interface SessionPort {
+  createSession(domain: string): Promise<Session>;
+  ensureSession(sessionId: string, domain: string): Promise<void>;
+  // #187: 域里声明了 [budget] 就登记额度，没声明就释放旧行（spend 记录保留）。
+  initBudget?(sessionId: string, caps: BudgetCaps): void;
+  clearBudgetCaps?(sessionId: string): void;
+  // T2 #177: 这次运行自己的账本。真 store 上它是类方法，不在 SessionStore
+  // 接口上；口里必须写出来，否则装配根一换成具体类，调用点先红。
+  createBudgetLedger(): BudgetLedgerPort;
+  // #302: 一次执行（任务）的账本。宿主读它的 getBalance 出结算报告，所以这里
+  // 写具体返回类型，而不是只写 BudgetLedgerPort。
+  createTaskBudgetLedger?(): TaskBudgetLedger;
+}
+
+/** 聊天会话的列表 / 查询 / 归属记录。 */
+export interface ChatSessionPort {
+  getChatSession?(sessionId: string): ChatSessionEntry | undefined;
+  listChatSessions?(projectRoot: string | null): ChatSessionEntry[];
+  recordChatProject?(sessionId: string, projectRoot: string | null, completed?: boolean): void;
+}
+
+/** 恢复锚点的写和读（memory-pipeline 用）。 */
+export interface AnchorPort {
+  saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void>;
+  getAnchors(sessionId: string): Promise<ResumeAnchor[]>;
+}
+
+/** 研究档案的召回面（memory-pipeline、rag-adapter 用）。 */
+export interface MemoryRecallPort {
+  searchMemory(query: string, limit?: number): Promise<MemoryHit[]>;
+  searchMemoryMulti?(queries: string[], limit?: number): Promise<MemoryHit[]>;
+}
+
+/** T0 偏好的只读面（memory-pipeline、t0-projection 用）。 */
+export interface PreferenceReadPort {
+  listPreferences(projectScope?: string): Promise<T0PreferenceRow[]>;
+}
 
 // ToolPort: a tool the agent can call.
 export interface ToolPort {
