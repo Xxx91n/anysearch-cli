@@ -4,6 +4,7 @@
 
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
 
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
@@ -47,7 +48,7 @@ export interface HostFileDef {
 
 export interface HostDef {
   id: string;
-  /** 宿主显示名，只存名字；位置说明由 hostLocation 从 scope + relPath 算。 */
+  /** 宿主显示名。 */
   title: string;
   /** 接入完成后列出的待办（信任/重启等）。 */
   todoAfterConnect: string[];
@@ -231,12 +232,8 @@ export function getHost(id: string): HostDef | undefined {
 // 安装层探测：PATH 上找得到本工具的 bin 吗（只找文件，不执行进程）
 // ---------------------------------------------------------------------------
 
-/** 完整安装应该带齐的 bin（装一次全有，接线命令全从这里来）。 */
-export const INSTALL_BINS = [
-  "ans", "ans-mcp", "ans-plugin-server",
-  "ans-hook-claude", "ans-hook-session-start", "ans-hook-codex",
-  "ans-hook-antigravity", "ans-hook-codebuddy",
-];
+/** 完整安装应该带齐的 bin（装一次全有，接线命令全从这里来）。清单只在 install-layout 存一份。 */
+export const INSTALL_BINS = PRODUCT_COMMANDS;
 
 const EXE_SUFFIXES = ["", ".cmd", ".exe", ".bat", ".ps1"];
 // PATH 分隔符：Windows 是分号，其余是冒号（Node 跨平台跑，status 两种都要对）。
