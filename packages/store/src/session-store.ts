@@ -77,7 +77,8 @@ import { extractRelations, parseLlmTriples, dedupeTriples, patternAllows, EDGE_P
 import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
 import type { EntityType, EntityCandidate, CrossScriptPair } from "./entity.js";
 import { rrfRankWithPreferred, FUSION_REGISTRY, SCORE_KIND, registryWeight, normalizeTrustDomain, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
-import { consolidateMemoryRun, scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
+import { scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
+import { consolidateMemoryRun, type ConsolidateRunDeps } from "./consolidate-run.js";
 import type {
   ConsolidateSummarizeFn,
   ConsolidateClassifyFn,
@@ -387,23 +388,15 @@ export interface SessionStore {
   relationTelemetry(): RelationTelemetry;
   // alert-on-silence telemetry — event write failures are counted, never silent.
   accessEventTelemetry(): AccessEventTelemetry;
-  // D5/Q18: explicit consolidation over a caller-selected scope. Omitted
-  // `scope` is the internal full-archive mode (eval runner and the existing
-  // regression tests); product entry points always pass one, and resolve it
-  // through resolveConsolidateScope first. Optional on the port so hand-built
-  // store mocks stay source-compatible; the MCP tool refuses to guess.
+  // D5/Q18: explicit consolidation over a caller-selected scope. `scope` is
+  // required and product entry points resolve it through resolveConsolidateScope
+  // first; a caller that wants the library-wide mode writes that scope out in
+  // full. Optional on the port so hand-built store mocks stay source-compatible;
+  // the MCP tool refuses to guess.
   // `deps` carries one run's own seams: the MCP server builds its LLM session
   // after the engine exists, and a per-call dependency keeps two concurrent
   // requests from reading each other's usage.
-  consolidateMemory?(opts?: ConsolidateRunOptions, deps?: {
-    summarize?: ConsolidateSummarizeFn;
-    classify?: ConsolidateClassifyFn;
-    verify?: ConsolidateVerifyFn;
-    verifyFinal?: ConsolidateFinalCheckFn;
-    // #277: cross-script entity judge for the materials this run read. Its
-    // proposals go to the review queue; nothing is applied without a human.
-    judgeEntityAlias?: AliasJudgeFn;
-  }): Promise<ConsolidateReport>;
+  consolidateMemory?(opts: ConsolidateRunOptions, deps?: ConsolidateRunDeps): Promise<ConsolidateReport>;
   // #264 (D9): rebuild one suspended summary from its own recorded sources
   // (resolved to their current versions) plus the owning session's stored user
   // turns. The plan is free; only a complete plan may be generated, and only a
@@ -1869,10 +1862,9 @@ export class SqliteSessionStore implements SessionStore {
   /**
    * One consolidation run over an explicit scope (D5/Q18).
    *
-   * `opts.scope` is the caller's validated selection. Omitting it keeps the
-   * internal full-archive mode that the eval runner and the existing
-   * regression tests use; the two product entry points (`ans consolidate`,
-   * `ans_chat operation=consolidate`) always pass one.
+   * `opts.scope` is required: the caller's validated selection. Both product
+   * entry points (`ans consolidate`, `ans_chat operation=consolidate`) resolve
+   * it first; the eval runners spell the archive scope out explicitly.
    *
    * `deps` carries this run's own seams. The MCP server builds its LLM session
    * per request (after the engine exists), so they cannot ride the constructor;
@@ -1880,14 +1872,8 @@ export class SqliteSessionStore implements SessionStore {
    * concurrent requests from reading each other's usage counter.
    */
   async consolidateMemory(
-    opts: ConsolidateRunOptions = {},
-    deps?: {
-      summarize?: ConsolidateSummarizeFn;
-      classify?: ConsolidateClassifyFn;
-      verify?: ConsolidateVerifyFn;
-      verifyFinal?: ConsolidateFinalCheckFn;
-      judgeEntityAlias?: AliasJudgeFn;
-    },
+    opts: ConsolidateRunOptions,
+    deps?: ConsolidateRunDeps,
   ): Promise<ConsolidateReport> {
     return consolidateMemoryRun(this.db, {
       summarize: deps?.summarize ?? this.consolidateSummarize,

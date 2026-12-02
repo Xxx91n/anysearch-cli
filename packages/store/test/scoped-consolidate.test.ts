@@ -25,7 +25,7 @@ import {
   resolveConsolidateScope,
   isValidConsolidateSessionId,
   ConsolidateScopeError,
-  type ConsolidateScopeBy,
+  type ConsolidateScope,
 } from "../src/consolidate";
 import { __setEmbeddingModuleForTest } from "../src/embedding-arm";
 import { __setExtractorForTest } from "@anysearch-cli/embedding";
@@ -54,7 +54,7 @@ __setExtractorForTest(async (input: string) => ({ data: vecFor(input) }));
 
 function scopeOf(raw: {
   sessionId?: unknown; sessionIds?: unknown; memoryIds?: unknown;
-}): { by: ConsolidateScopeBy; sessionIds: string[]; memoryIds: number[]; sessionIdNotApplied: boolean } {
+}): ConsolidateScope {
   return resolveConsolidateScope(raw);
 }
 

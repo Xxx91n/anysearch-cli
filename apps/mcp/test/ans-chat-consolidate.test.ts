@@ -192,12 +192,48 @@ async function callConsolidate(args: Record<string, unknown>) {
   // llmUnavailable (the honest shape), and the new count fields are present.
   // idsB holds three revisions of one URL; only the newest is live (#613).
   const res = await callConsolidate({ memoryIds: [idsB[idsB.length - 1]!], allowSingleEvidence: true });
-  assert(!isError(res), "a single-evidence run without an LLM is a report, not an error");
+  // #778: this run reached the model seam, had no model, and wrote nothing.
+  // That is "nothing finished", so it is an error result now — the old success
+  // flag was the MCP host missing the CLI's fourth condition.
+  assert(isError(res), "a run that called no model and wrote nothing is an error result (#778)");
+  assert(/nothing was written/i.test(textOf(res)), "the error says nothing was written");
   const sc = res?.result?.structuredContent as any;
   assert(sc?.report?.clustersTriggered === 1 && sc?.report?.llmUnavailable === 1,
     "one material reaches the single-evidence path before the unavailable LLM");
   assert(sc?.counts?.verifyRejected === 0, "counts carries verifyRejected");
   assert(sc?.counts?.correctionsIncomplete === 0, "counts carries correctionsIncomplete");
+}
+
+// --- 8b. #778: the other half of the fourth condition, through the host ---
+// A run that wrote something finished some of the work, even if the model was
+// absent elsewhere. Driving the real handler with a stub store keeps this an
+// assertion about the TOOL, not about the kernel helper it calls.
+{
+  const report = {
+    dryRun: false, clustersScanned: 2, clustersTriggered: 2, llmUnavailable: 1, noConclusion: 0,
+    gateRejected: 0, add: 1, noop: 0, update: 0, embeddingAbsent: 0,
+    scope: { by: "session", sessionIds: [sessionA.id], memoryIds: [], sessionIdNotApplied: false, requestedMaterials: 0, materialsRead: 3 },
+    budgetRejected: 0, singleEvidenceSkipped: 0, supersededClusterSkipped: 0,
+    duplicateMaterialSkipped: 0, summariesSuspended: 0, suspendedSummaries: [],
+    verifyRejected: 0, verifyDetails: [], verifiedCorrections: [],
+    correctionsIncomplete: 0, incompleteDetails: [], conflicts: 0, conflictDetails: [],
+    resolvedCollisions: [], semanticIds: [42], updates: [],
+    quotes: [], quotesMissing: 0, quotesMalformed: 0, clusterTokenBudget: 24_000, clustersOverBudget: 0,
+    materialsFed: [],
+  };
+  const stub = Object.create(store) as SqliteSessionStore;
+  stub.consolidateMemory = async () => report as never;
+  const serverWithWrite = buildServer({ ...(engine as any), store: stub } as CompositionResult);
+  const rpc2 = await inMemoryRpc(serverWithWrite);
+  await rpc2.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t778", version: "1" } });
+  rpc2.notify("notifications/initialized");
+  const res = await rpc2.rpc("tools/call", {
+    name: "ans_chat",
+    arguments: { operation: "consolidate", sessionId: sessionA.id },
+  });
+  assert(!isError(res), "a run that wrote one row is not 'nothing finished' (text: " + textOf(res).slice(0, 200) + ")");
+  const sc = res?.result?.structuredContent as any;
+  assert(sc?.counts?.add === 1, "the report still carries the write");
 }
 
 // --- 9. #261: the result renders refusal and incomplete details for

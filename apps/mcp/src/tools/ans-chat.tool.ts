@@ -26,6 +26,8 @@ import {
   resolveConsolidationMetering,
   taskBudgetMetering,
   CONSOLIDATION_UNMETERED_TEXT,
+  consolidationOutcome,
+  consolidationOutcomeMessage,
   MISSING_CONSOLIDATION_USAGE,
   MISSING_CONSOLIDATION_CACHE,
   MISSING_CONSOLIDATION_COST,
@@ -448,78 +450,27 @@ export function registerAnsChat(
             costBasis: "not-called" as const,
             missing: [MISSING_CONSOLIDATION_USAGE, MISSING_CONSOLIDATION_CACHE, MISSING_CONSOLIDATION_COST],
           };
-          // Design: any budget refusal makes the run incomplete, so it is an
-          // error result — but the work that DID happen is still reported. A
-          // caller must see the spend already incurred, the scope read, and the
-          // rows already written; hiding them would make a partial run look
-          // like it never started.
-          if (report.budgetRejected > 0) {
-            const result = buildAnsChatConsolidateResult(report, usage, metering.metered
-              ? {}
-              : { budgetUnmetered: true, budgetUnmeteredReason: CONSOLIDATION_UNMETERED_TEXT[metering.reason] });
-            return {
-              ...result,
-              isError: true,
-              content: [
-                {
-                  type: "text" as const,
-                  text: "ans_chat consolidate: stopped by this run's budget (" + report.budgetRejected +
-                    " model call(s) refused); " +
-                    (report.add + report.update === 0
-                      ? "nothing was written."
-                      : "the rest of the scope was not processed.") +
-                    "\n" + result.content.map((c) => c.text).join("\n"),
-                },
-              ],
-            };
-          }
-          // #261 (D7): a withheld correction means the requested change did not
-          // land. The work that DID happen is still reported — spend, scope,
-          // rows written — and the old knowledge stays live. isError carries
-          // "not completed" to automated callers that only read the flag.
-          if (report.correctionsIncomplete > 0) {
-            const result = buildAnsChatConsolidateResult(report, usage, metering.metered
-              ? {}
-              : { budgetUnmetered: true, budgetUnmeteredReason: CONSOLIDATION_UNMETERED_TEXT[metering.reason] });
-            return {
-              ...result,
-              isError: true,
-              content: [
-                {
-                  type: "text" as const,
-                  text: "ans_chat consolidate: " + report.correctionsIncomplete +
-                    " correction(s) not completed (merge, re-judge, or final check); those rows keep their previous knowledge." +
-                    (report.update > 0 ? (report.dryRun ? " " + report.update + " other correction(s) would land." : " " + report.update + " other correction(s) did land.") : "") +
-                    "\n" + result.content.map((c) => c.text).join("\n"),
-                },
-              ],
-            };
-          }
-          // Design: #262 (D11) — an unresolved concurrent conflict is a "not
-          // finished" run for the caller — the correction they sent did not
-          // land, and the current knowledge was not replaced by this run.
-          // Both sides' evidence is in the report; nothing was deleted and
-          // neither side was picked by write order.
-          if (report.conflicts > 0) {
-            const result = buildAnsChatConsolidateResult(report, usage, metering.metered
-              ? {}
-              : { budgetUnmetered: true, budgetUnmeteredReason: CONSOLIDATION_UNMETERED_TEXT[metering.reason] });
-            return {
-              ...result,
-              isError: true,
-              content: [
-                {
-                  type: "text" as const,
-                  text: "ans_chat consolidate: " + report.conflicts +
-                    " concurrent correction conflict(s) unresolved — this run did NOT replace the current knowledge; both sides' evidence is in the report." +
-                    "\n" + result.content.map((c) => c.text).join("\n"),
-                },
-              ],
-            };
-          }
-          return buildAnsChatConsolidateResult(report, usage, metering.metered
+          // Design (#758/#778): "did this run finish?" is one decision, made
+          // in the kernel. This host renders it once — the same report, the
+          // same usage — and only flips `isError`; it no longer keeps its own
+          // copy of the four conditions (that copy was missing the fourth and
+          // reported success for a run that finished nothing).
+          const outcome = consolidationOutcome(report);
+          const result = buildAnsChatConsolidateResult(report, usage, metering.metered
             ? {}
             : { budgetUnmetered: true, budgetUnmeteredReason: CONSOLIDATION_UNMETERED_TEXT[metering.reason] });
+          const outcomeMessage = consolidationOutcomeMessage(outcome, report);
+          if (outcomeMessage === null) return result;
+          return {
+            ...result,
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: "ans_chat consolidate: " + outcomeMessage + "\n" + result.content.map((c) => c.text).join("\n"),
+              },
+            ],
+          };
         }
         // The message is optional on the wire because consolidate does not use
         // it; chat still needs one. Checked before the configuration gate: a

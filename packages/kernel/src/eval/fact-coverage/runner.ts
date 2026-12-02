@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FULL_ARCHIVE_SCOPE,
   splitConsolidateSummary,
   SqliteSessionStore,
   type ConsolidateReport,
@@ -447,7 +448,9 @@ async function runArm(
       return result;
     };
     const run = await seeded.store.consolidateMemory(
-      {},
+      // Each arm seeds its own temporary database with one session, so the
+      // archive scope reads exactly that arm's materials and needs no session id.
+      { scope: FULL_ARCHIVE_SCOPE },
       {
         summarize,
         classify: seams.classify,

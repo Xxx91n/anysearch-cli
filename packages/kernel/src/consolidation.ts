@@ -9,6 +9,16 @@
 // never "free". A figure only counts as server-reported when the provider sent
 // it. Every dimension that never arrived is named in `missing[]` instead of
 // being rendered as a silent zero.
+//
+// Design (#758, #778): judging stays here, writing stays in the store. The four
+// prompts, the model call, its budget and the fidelity verdict answer "should
+// this fact be dropped, and what does it belong with", so this package owns
+// them; SQL, transactions and write ordering are persistence, so
+// `packages/store` owns those. The boundary is the five seams
+// `consolidateMemoryRun(db, deps, opts)` takes (summarize, classify, verify,
+// verifyFinal, judgeEntityAlias): the store calls them and reports what they
+// said, this file decides what they say. No transaction is opened here; no
+// prompt is composed in the store.
 
 import {
   CONSOLIDATION_CLUSTER_TOKEN_BUDGET,
@@ -1197,7 +1207,7 @@ export function createConsolidationSeams(
 export async function resolveConsolidationMetering(opts: {
   // 这里只用这四个方法，形参按实际用法取，不用整个 SessionPort。
   store: Pick<SessionPort, "ensureSession" | "initBudget" | "clearBudgetCaps" | "createBudgetLedger">;
-  scope: { by: string; sessionIds: string[] };
+  scope: { by: string; readonly sessionIds: readonly string[] };
   domain?: { budget?: unknown };
   // The wire caps for a declared [budget]. Takes `unknown` because kernel does
   // not own the store's BudgetConfig type; the caller's mapper narrows it.

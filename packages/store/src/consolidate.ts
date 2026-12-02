@@ -2,15 +2,13 @@
 // Deterministic core; LLM only behind injected seams (summarize / classify). Fail-open:
 // summarize null or absent -> cluster skipped (llmUnavailable); classify absent -> semantic row
 // written at LOW_CONFIDENCE (0.2), never blocks the write.
-// atomcode research (r93): dry-run = BEGIN IMMEDIATE + ROLLBACK exact prediction (r87
-// pattern); no RETURNING inside a transaction touching FTS5 content tables (better-sqlite3 #654)
-// -> inserts use lastInsertRowid.
+// The write pipeline — the transaction, the dry-run prediction and the FTS5
+// insert rule — lives in consolidate-run.ts, next to the code it governs.
 
 import type Database from "better-sqlite3";
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
-import { embedText, cosineSimilarity } from "./embedding-arm.js";
+import { cosineSimilarity } from "./embedding-arm.js";
 import { classifyTier, TAU_TIER } from "./time-decay.js";
-import { suspendSummariesForCorrection, liveHeadOf } from "./summary-sources.js";
 import { sectionsForPages, type MemorySection } from "./retrieval-chunks.js";
 import { hasPageBody, HAS_PAGE_BODY_EXPR } from "./retrieval-content.js";
 import { applyStatedPairAsAlias, crossScriptPairsInText, loadLiveEntities, queueProposedAlias, resolveQueryObject, type AliasJudgeFn, type AliasJudgeVerdict } from "./entity-alias.js";
@@ -42,7 +40,7 @@ export const CLUSTER_MIN = 3;            // D2: minimum episodes per entity clus
 export const CONSOLIDATION_CLUSTER_TOKEN_BUDGET = 24_000;
 // Design: #262 — ONE salience formula, shared by the plan-time clusters and
 // the collision resolution's one-material fallback, so the two cannot drift.
-function clusterSalience(liveCount: number): number {
+export function clusterSalience(liveCount: number): number {
   return Math.min(1, 0.4 + 0.1 * liveCount);
 }
 export const ARCHIVE_AGE_FACTOR = 3;     // D5: age > 3 * tier tau AND access_count = 0 AND stale last_accessed
@@ -51,7 +49,7 @@ export const ARCHIVE_AGE_FACTOR = 3;     // D5: age > 3 * tier tau AND access_co
 // (kernel -> store one-way dependency); keep in sync manually.
 const CONTRADICTION_RE = /\b(?:not|never|no longer)\b|(?:\u5E76\u975E|\u6BEB\u65E0|\u5168\u65E0|\u4E0D\u662F|\u4E0D\u542B|\u6CA1[\u6709\u5728]?|\u672A|\u65E0|\u975E(?!\u5E38))/i;
 
-interface EpisodeRow {
+export interface EpisodeRow {
   id: number;
   entity: string | null;
   title: string | null;
@@ -85,7 +83,7 @@ type ArchiveScanRow = Pick<
   "id" | "entity" | "title" | "snippet" | "url" | "created_at" | "last_accessed" | "access_count"
 >;
 
-interface SemanticRow {
+export interface SemanticRow {
   id: number;
   content: string;
   source_episode_ids: string;
@@ -568,7 +566,7 @@ export interface ConsolidateConflictDetail {
  * fighting over one row) are reported at once inside the write transaction;
  * everything else lands here for the post-commit resolution phase.
  */
-interface PendingCollision {
+export interface PendingCollision {
   planned: SemanticRow;
   candidate: string;
   evidence: ConsolidateEvidence[];
@@ -589,7 +587,7 @@ interface PendingCollision {
 /** The live head of a supersede chain: every field the resolution reads
  * (#262). No embedding — the re-merge embeds the text it merges, not the
  * row it replaces. */
-interface ChainRow {
+export interface ChainRow {
   id: number;
   content: string;
   source_episode_ids: string;
@@ -884,7 +882,7 @@ export function formatConsolidateScope(scope: ConsolidateScopeReport): string {
  * store is the only direction), so it recognises the shape instead of the
  * class: the provider-side error carries `code: "consolidate-budget-rejected"`.
  */
-function isBudgetRejection(e: unknown): boolean {
+export function isBudgetRejection(e: unknown): boolean {
   return typeof e === "object" && e !== null
     && (e as { code?: unknown }).code === "consolidate-budget-rejected";
 }
@@ -1096,7 +1094,7 @@ function preferMaterialVersion(a: EpisodeRow, b: EpisodeRow): EpisodeRow {
  * too, and reading every body there would pull the whole library into memory
  * for rows the summarizer never sees.
  */
-function loadEpisodeContent(db: Database.Database, rows: readonly EpisodeRow[]): void {
+export function loadEpisodeContent(db: Database.Database, rows: readonly EpisodeRow[]): void {
   const byId = new Map(rows.map((r) => [r.id, r]));
   const ids = rows.map((r) => r.id);
   for (let at = 0; at < ids.length; at += 500) {
@@ -1126,7 +1124,7 @@ function dedupeLiveMaterials(rows: readonly EpisodeRow[]): EpisodeRow[] {
  * kilobytes and the same evidence is copied into every refusal/conflict detail;
  * the report names the source by url and snippet instead of repeating the body.
  */
-function reportEvidence(rows: readonly ConsolidateEvidence[]): ConsolidateEvidence[] {
+export function reportEvidence(rows: readonly ConsolidateEvidence[]): ConsolidateEvidence[] {
   return rows.map((e) => ({
     title: e.title,
     snippet: e.snippet,
@@ -1140,7 +1138,7 @@ function reportEvidence(rows: readonly ConsolidateEvidence[]): ConsolidateEviden
  * row has one, and the section map comes from the retrieval chunk table, so the
  * planner can select by heading and offset without reading block text first.
  */
-function evidenceForCluster(db: Database.Database, rows: readonly EpisodeRow[]): ConsolidateEvidence[] {
+export function evidenceForCluster(db: Database.Database, rows: readonly EpisodeRow[]): ConsolidateEvidence[] {
   const pageIds = rows
     .filter((r) => hasPageBody(r))
     .map((r) => r.id);
@@ -1186,1285 +1184,397 @@ function blobToFloat32(b: Buffer): Float32Array {
   return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
 }
 
-export interface ConsolidateRunOptions {
+export type ConsolidateRunOptions = {
+  // Which materials to read — and the only way to name any. Both product entry
+  // points resolve caller input through resolveConsolidateScope, so a scope that
+  // reaches here is already validated. The two eval runners that used to rely on
+  // "omit it, read the whole archive" now spell that scope out in full:
+  // a forgotten scope is a compile error, never a library-wide consolidation.
+  // Why judgment is in kernel and writing is here: see the Design note at the
+  // top of packages/kernel/src/consolidation.ts.
+  scope: ConsolidateScope;
+} & {
   dryRun?: boolean;
   thetaDup?: number;
   limit?: number;
-  // Which materials to read. Product entry points resolve caller input through
-  // resolveConsolidateScope, so this is already validated. Absent keeps the
-  // internal full-archive mode that the eval runner and the existing
-  // regression tests call directly; no product surface can reach it without
-  // an explicit scope.
-  scope?: ConsolidateScope;
   // D6: let one reliable material correct an existing knowledge row even
   // though it cannot pass the batch threshold (CLUSTER_MIN). Opt-in: the batch
   // gate stays the default, and a lone material may only UPDATE existing
   // knowledge, never ADD a new long-term conclusion.
   allowSingleEvidence?: boolean;
-}
+};
 
 /** A validated scope. The store derives every count it reports from this. */
 export interface ConsolidateScope {
   by: ConsolidateScopeBy;
-  sessionIds: string[];
-  memoryIds: number[];
+  readonly sessionIds: readonly string[];
+  readonly memoryIds: readonly number[];
   sessionIdNotApplied: boolean;
 }
 
-// D2/D4 main pipeline: signal-gated cluster scan -> summarize seam -> fidelity gate ->
-// deterministic ops quadruple. dryRun runs the identical write path inside a rolled-back
-// BEGIN IMMEDIATE transaction, so its counters are an exact prediction of apply
-// *of the state it read* — a later concurrent write can still change what apply
-// would do, and the report says so rather than promising the same result.
+/**
+ * The library-wide scope, written out once. Eval runners and store-level tests
+ * that mean "read everything" use this constant instead of repeating the four
+ * fields; a caller at a product entry point never reaches it.
+ */
+export const FULL_ARCHIVE_SCOPE: ConsolidateScope = Object.freeze({
+  by: "archive",
+  // Frozen too: eval runners and tests share this one object, and a stray push
+  // into it would silently change what every later case reads.
+  sessionIds: Object.freeze<string[]>([]),
+  memoryIds: Object.freeze<number[]>([]),
+  sessionIdNotApplied: false,
+});
+
+// ---------------------------------------------------------------------------
+// Design (#778 step 4): scan and cluster are reads.
 //
-// #262 (D11): a write that finds its target replaced by a concurrent writer is
-// withheld whole and re-read + re-judged at most once after the transaction
-// (see resolveCollisions); a replacement closed by THIS run keeps the
-// same-run conflict report it always had.
-//
-// Scope (D5/Q18): the scan reads only the resolved scope. The archive mode is
-// internal; both product entry points refuse to build it from a missing or
-// malformed caller scope, so a forgotten flag can never become "consolidate
-// everything".
-export async function consolidateMemoryRun(
+// The scan builds its WHERE clause and returns rows; the caller keeps the
+// counters because they describe the run. Clustering is data in, groups out.
+// ---------------------------------------------------------------------------
+
+/**
+ * Read the materials a scope selects. Cluster scan INCLUDES superseded rows
+ * (`valid_until NOT NULL`): same-entity writes soft-close the prior version
+ * immediately, so episodic history *is* the closed-row set.
+ *
+ * Scope selection: memoryIds wins over sessionIds (the explicit list is the
+ * scope; a sessionId alongside it never widens it). Every filter that already
+ * applies to a full-archive scan still applies inside the scope.
+ */
+export function scanConsolidationMaterials(
   db: Database.Database,
-  deps: {
-    summarize?: ConsolidateSummarizeFn;
-    classify?: ConsolidateClassifyFn;
-    verify?: ConsolidateVerifyFn;
-    verifyFinal?: ConsolidateFinalCheckFn;
-    // #277: cross-script entity judge. Proposals only — see entity-alias.ts.
-    judgeEntityAlias?: AliasJudgeFn;
-  } = {},
-  opts: ConsolidateRunOptions = {},
-): Promise<ConsolidateReport> {
-  const dryRun = opts.dryRun === true;
-  const theta = opts.thetaDup ?? THETA_DUP;
-  const scope = opts.scope ?? { by: "archive" as const, sessionIds: [], memoryIds: [], sessionIdNotApplied: false };
-  const report: ConsolidateReport = {
-    dryRun, clustersScanned: 0, clustersTriggered: 0,
-    materialsFed: [], quotes: [], quotesMissing: 0, quotesMalformed: 0,
-    clusterTokenBudget: CONSOLIDATION_CLUSTER_TOKEN_BUDGET, clustersOverBudget: 0,
-    duplicateMaterialSkipped: 0,
-    llmUnavailable: 0,
-    noConclusion: 0,
-    gateRejected: 0, add: 0, noop: 0, update: 0, embeddingAbsent: 0,
-    scope: {
-      by: scope.by,
-      sessionIds: [...scope.sessionIds],
-      memoryIds: [...scope.memoryIds],
-      sessionIdNotApplied: scope.sessionIdNotApplied,
-      // The caller named these materials; counting them is what lets a reader
-      // tell "asked for 5, read 3" from "asked for 0, read 0".
-      requestedMaterials: scope.memoryIds.length,
-      materialsRead: 0,
-    },
-    budgetRejected: 0,
-    singleEvidenceSkipped: 0,
-    supersededClusterSkipped: 0,
-    verifyRejected: 0,
-    verifyDetails: [],
-    verifiedCorrections: [],
-    correctionsIncomplete: 0,
-    incompleteDetails: [],
-    conflicts: 0,
-    conflictDetails: [],
-    resolvedCollisions: [],
-    semanticIds: [],
-    updates: [],
-    summariesSuspended: 0,
-    suspendedSummaries: [],
-    crossScriptDeclared: 0,
-    crossScriptProposed: 0,
-    crossScriptUndetermined: 0,
-    crossScriptNeedsMerge: [],
-  };
-
-  // The materials this run read, kept at run scope (#262): the collision
-  // resolution reports `withinScope` for updates it writes after the main
-  // transaction, and that verdict is about the whole run's read set.
-  const readIds = new Set<number>();
-
-  // #262 (D11): rows THIS run replaced inside its write transaction. A dead
-  // target found in this set is the same-run fight `reportRunCollision` has
-  // always described; anything else was closed by a concurrent writer and
-  // goes to the post-commit resolution instead.
-  const replacedRowIds = new Set<number>();
-  // Cross-run collisions collected by the write closures. Resolution needs
-  // model calls, and those must not run inside BEGIN IMMEDIATE: the budget
-  // ledger reserves through the same connection and would deadlock on it.
-  const collisions: PendingCollision[] = [];
-  // Design: #262 — the plan loop's budget stop is a RUN-level state: the
-  // resolution phase must not spend again after the cap already refused a
-  // call (CodeRabbit #282). Declared here so both phases read one flag.
-  let planBudgetStopped = false;
-
-  // The live row's current source set, read inside the write transaction.
-  // Returns null when the row is no longer live — the caller reports the
-  // collision instead of writing to a closed row (#273 review). Only the id
-  // is read, so both the planner's row and the resolution's chain head fit.
-  //
-  // Reading it here (rather than trusting the planner's snapshot) is what
-  // keeps two clusters that touch ONE row from overwriting each other's
-  // materials: each write sees what the previous write already merged in.
-  const currentSources = (row: { id: number }): number[] | null => {
-    const live = db
-      .prepare("SELECT source_episode_ids FROM semantic_memories WHERE id = ? AND valid_until IS NULL")
-      .get(row.id) as { source_episode_ids: string } | undefined;
-    if (!live) return null;
-    try { return JSON.parse(live.source_episode_ids) as number[]; } catch { return []; }
-  };
-
-  // Two clusters in one run planned against the same live row and both passed
-  // their checks. The first write wins; the second is reported as an
-  // unresolved conflict instead of silently forking or editing dead knowledge.
-  const reportRunCollision = (row: SemanticRow, candidate: string, sources: ConsolidateEvidence[], quotes?: string): void => {
-    report.verifyRejected++;
-    report.verifyDetails.push({
-      oldId: row.id, oldContent: row.content, candidate,
-      ...(quotes ? { quotes } : {}),
-      evidence: reportEvidence(sources),
-      sameFact: true, reliable: true,
-      relation: "unclear",
-      reason: "this run already replaced the same knowledge row",
-      followUp: "同一次整理里另一个簇已经替换了这行知识；请先查看那次替换的结果，再单独处理这次的新材料。",
-    });
-  };
-
-  // Route a dead-row encounter in a write closure (#262): a same-run
-  // replacement keeps the historical report; a cross-run replacement queues
-  // the op for the resolution phase instead of reporting it with the
-  // same-run wording (which mislabels a concurrent writer and silently
-  // drops the later correction).
-  const noteRowCollision = (
-    row: SemanticRow,
-    info: {
-      candidate: string;
-      evidence: ConsolidateEvidence[];
-      quotes?: string;
-      epsIds: number[];
-      confidence?: number;
-      salience?: number;
-      cluster: number;
-    },
-  ): void => {
-    if (replacedRowIds.has(row.id)) {
-      reportRunCollision(row, info.candidate, info.evidence, info.quotes);
-      return;
+  scope: ConsolidateScope,
+): EpisodeRow[] {
+  const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
+  const params: Array<string | number> = [];
+  // An explicitly empty list is a malformed scope, not "read nothing": the
+  // resolver refuses it at the entry points, so the read seam refuses it too
+  // instead of answering "finished, nothing read". (A session that simply has
+  // no materials still names one id and reads zero rows.)
+  if (scope.by === "memory") {
+    if (scope.memoryIds.length === 0) {
+      throw new ConsolidateScopeError("memoryIds must be a non-empty list of positive integer ids; got []");
     }
-    collisions.push({
-      planned: row,
-      candidate: info.candidate,
-      // Full evidence on purpose: the resolution phase re-merges with it, and a
-      // merge that only sees snippets cannot keep the facts in the page body.
-      evidence: info.evidence,
-      ...(info.quotes ? { quotes: info.quotes } : {}),
-      epsIds: info.epsIds,
-      ...(info.confidence !== undefined ? { confidence: info.confidence } : {}),
-      ...(info.salience !== undefined ? { salience: info.salience } : {}),
-      cluster: info.cluster,
-    });
-  };
-
-  // Walk a supersede chain to its live head (#262). The walk itself lives in
-  // summary-sources.ts: the rebuild must reach the same verdict for the same
-  // chain, and two copies of the loop is how they would drift. Calm guard:
-  // chains longer than the hop limit (or ending in a closed row with no
-  // successor) mean the line has no current version left; the collision is then
-  // reported unresolved instead of guessed at.
-  const liveHead = (fromId: number): ChainRow | null => liveHeadOf(db, fromId);
-
-  // The materials behind a knowledge row — snippets ARE the row's evidence
-  // text; a conflict must hand the caller both sides' materials, not just
-  // their urls (#262 / B2).
-  const materialsOf = (row: { source_episode_ids: string }): ConsolidateEvidence[] => {
-    let ids: number[];
-    try { ids = JSON.parse(row.source_episode_ids) as number[]; } catch { return []; }
-    if (!Array.isArray(ids) || ids.length === 0) return [];
-    const rows = db
-      .prepare("SELECT title, snippet, url FROM retrieval_results WHERE id IN (" + ids.map(() => "?").join(", ") + ")")
-      .all(...ids) as Array<{ title: string | null; snippet: string | null; url: string }>;
-    return rows.map((r) => ({ title: r.title ?? "", snippet: r.snippet ?? "", url: r.url }));
-  };
-
-  // Design: #262 (D11) — an unresolved collision is reported with both sides
-  // and the current live content. Never deletes, never picks a side by write
-  // order.
-  const pushConflict = (
-    pending: PendingCollision,
-    o: {
-      current: ChainRow | null;
-      reason: string;
-      followUp: string;
-      retries: number;
-      verdict?: ConsolidateVerifyVerdict;
-    },
-  ): void => {
-    report.conflicts++;
-    report.conflictDetails.push({
-      plannedTargetId: pending.planned.id,
-      plannedContent: pending.planned.content,
-      candidate: pending.candidate,
-      ...(pending.quotes ? { quotes: pending.quotes } : {}),
-      evidence: reportEvidence(pending.evidence),
-      currentTargetId: o.current?.id ?? null,
-      currentContent: o.current?.content ?? "(no live version left on this knowledge line)",
-      currentEvidence: o.current ? materialsOf(o.current) : [],
-      ...(o.verdict ? { sameFact: o.verdict.sameFact, reliable: o.verdict.reliable } : {}),
-      ...(o.verdict?.relation ? { relation: o.verdict.relation } : {}),
-      reason: o.verdict?.reason ? o.reason + " — " + o.verdict.reason : o.reason,
-      followUp: o.followUp,
-      retries: o.retries,
-    });
-  };
-
-  // Design: #262 — one short write transaction per resolution step. The fn
-  // returns null when the target moved again — nothing was written to the
-  // dead row, so committing the empty transaction is safe and the caller
-  // reports the conflict with the freshly re-read head.
-  const resolutionTxn = <T>(fn: () => T | null): T | null => {
-    if (db.inTransaction) throw new Error("collision resolution must not run inside an open transaction");
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const out = fn();
-      db.exec("COMMIT");
-      return out;
-    } catch (err) {
-      try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
-      throw err;
+    where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
+    params.push(...scope.memoryIds);
+  } else if (scope.by === "session") {
+    if (scope.sessionIds.length === 0) {
+      throw new ConsolidateScopeError("sessionIds must be a non-empty list; got []");
     }
-  };
-
-  // Design: #262 — the physical UPDATE write lives in one place, shared by
-  // the plan-phase closure and the post-collision re-merge. Two copies of
-  // the same SQL in one function is exactly how one path drifts from the
-  // other (a retire rule fixed here would silently miss there).
-  // `retireIds` are the target's own still-live sources — the materials of
-  // the replaced row; the row's whole history stays untouched.
-  const writeUpdateRow = (
-    targetId: number,
-    content: string,
-    buffer: Buffer | null,
-    opts: { sources: number[]; retireIds: number[]; salience: number; confidence: number },
-  ): { newId: number; retiredNow: number[] } => {
-    const info = db
-      .prepare("INSERT INTO semantic_memories (content, source_episode_ids, salience, confidence, embedding) VALUES (?, ?, ?, ?, ?)")
-      .run(content, JSON.stringify(opts.sources), opts.salience, opts.confidence, buffer);
-    const newId = Number(info.lastInsertRowid);
-    report.semanticIds.push(newId);
-    db.prepare("UPDATE semantic_memories SET valid_until = datetime('now'), superseded_by = ? WHERE id = ?").run(newId, targetId);
-    // #273 review: only the materials this statement actually re-pointed.
-    // `retireIds` holds every source the target row ever had, including ones
-    // an earlier correction already retired to an older successor; reporting
-    // all of them would claim this run superseded materials it never touched.
-    let retiredNow: number[] = [];
-    if (opts.retireIds.length > 0) {
-      const upd = db.prepare(
-        "UPDATE retrieval_results SET superseded_by = ? WHERE id IN (" + opts.retireIds.map(() => "?").join(", ") + ") AND superseded_by IS NULL",
-      ).run(newId, ...opts.retireIds);
-      if (Number(upd.changes) > 0) {
-        retiredNow = (db
-          .prepare("SELECT id FROM retrieval_results WHERE id IN (" + opts.retireIds.map(() => "?").join(", ") + ") AND superseded_by = ?")
-          .all(...opts.retireIds, newId) as Array<{ id: number }>).map((r) => r.id);
-      }
-    }
-    // #263 (D9): summaries built on what this correction replaced must stop
-    // being injected. It lives here, in the ONE function that both the plan
-    // phase and the post-collision re-merge call, and inside the transaction
-    // that closed the old row — so no window exists where the new version is
-    // current and an old summary still injects the replaced fact.
-    //
-    // Putting it in the caller instead would leave the re-merge path uncovered:
-    // that path writes through this function and never runs the caller's
-    // suspension code.
-    //
-    // The dependency is exact ids only: the closed knowledge row and the
-    // materials this statement actually retired. A summary that read neither is
-    // left alone — "same session" and "similar wording" are not dependencies.
-    const { suspended: suspendedNow } = suspendSummariesForCorrection(
-      db,
-      [
-        { kind: "knowledge" as const, id: targetId },
-        ...retiredNow.map((id) => ({ kind: "material" as const, id })),
-      ],
-      {
-        kind: "knowledge",
-        id: targetId,
-        reason: "knowledge " + targetId + " was replaced by knowledge " + newId,
-      },
-    );
-    for (const s of suspendedNow) {
-      report.summariesSuspended++;
-      report.suspendedSummaries.push({ sessionId: s.sessionId, anchorId: s.anchorId, triggerKnowledgeId: targetId });
-    }
-    return { newId, retiredNow };
-  };
-
-  // plan phase (scan + LLM summarize + classify + dedup) runs WITHOUT the
-  // write lock; only the collected ops run inside BEGIN IMMEDIATE. Same op order and counters,
-  // so the dry-run exact-prediction contract is unchanged (Bacon P2).
-  const writes: Array<() => void> = [];
-  // One cluster can hit the merge fallback more than once (the main UPDATE path,
-  // then a collision re-merge). Keep one quote entry per cluster: the primary
-  // summarizer's quotes win, and a later fallback must not duplicate. Declared
-  // outside `plan` because the collision resolution phase records a re-merge's
-  // quotes too.
-  const quotedClusters = new Set<number>();
-  const recordQuotes = (cluster: number, quotes: string | null | undefined): void => {
-    if (!quotes || quotedClusters.has(cluster)) return;
-    quotedClusters.add(cluster);
-    report.quotes.push({ cluster, quotes });
-  };
-
-  const plan = async (): Promise<void> => {
-    // Cluster scan INCLUDES superseded rows (valid_until NOT NULL): same-entity writes soft-close
-    // the prior version immediately, so episodic history *is* the closed-row set.
-    //
-    // Scope selection: memoryIds wins over sessionIds (the explicit list is the
-    // scope; a sessionId alongside it never widens it). Every filter that
-    // already applies to a full-archive scan still applies inside the scope.
-    const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
-    const params: Array<string | number> = [];
-    if (scope.by === "memory") {
-      where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
-      params.push(...scope.memoryIds);
-    } else if (scope.by === "session") {
-      where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
-      params.push(...scope.sessionIds);
-    }
-    const rows = (db
-      .prepare(
-        "SELECT r.id, r.entity, r.title, r.snippet, r.url, r.created_at, r.last_accessed, r.access_count, " +
-          "r.superseded_by, r.valid_until, " +
-          "CASE WHEN " + HAS_PAGE_BODY_EXPR + " THEN 1 ELSE 0 END AS hasBody " +
-          "FROM retrieval_results r WHERE " + where.join(" AND ") + " ORDER BY entity, id",
-      )
-      .all(...params) as ClusterScanRow[])
-      .map((r) => ({ ...r, content: null, hasBody: r.hasBody === 1 }));
-    report.scope.materialsRead = rows.length;
-    // "In scope" means "this run read it", not "it belongs to the cluster being
-    // processed": dedup compares against every live knowledge row, so a matched
-    // row may have been built from materials of another entity that this run
-    // also read. Using the whole read set is what makes the scope verdict
-    // honest in both directions.
-    for (const r of rows) readIds.add(r.id);
-
-    // #277: relate the names these materials write in different scripts BEFORE
-    // clustering, so a mapping the material states takes effect inside this same
-    // run — a Chinese page and an English page about one company then land in
-    // one cluster and can be corrected as one fact.
-    //
-    // Writes are skipped under --dry-run: the run promises "nothing saved", and
-    // an alias is a saved change like any other.
-    if (!dryRun) {
-      const cs = await linkCrossScriptForConsolidation(db, rows, deps.judgeEntityAlias);
-      report.crossScriptDeclared = cs.declared;
-      report.crossScriptProposed = cs.proposed;
-      report.crossScriptUndetermined = cs.undetermined;
-      report.crossScriptNeedsMerge = cs.needsMerge;
-    }
-
-    // #277: cluster by the OBJECT, not by the entity key string.
-    //
-    // `entity` is the URL (or a declared key) the material was written under, so
-    // two materials about one company land in two clusters whenever they came
-    // from different pages — and a Chinese page and an English page could never
-    // be summarized onto one knowledge row, which is exactly the case this
-    // ticket fixes.
-    const canonicalByMemory = canonicalEntityKeys(db, rows);
-    const byEntity = new Map<string, EpisodeRow[]>();
-    for (const r of rows) {
-      const key = canonicalByMemory.get(r.id) ?? r.entity ?? "";
-      if (!key) continue;
-      const arr = byEntity.get(key) ?? [];
-      arr.push(r);
-      byEntity.set(key, arr);
-    }
-
-    const nowMs = Date.now();
-    let processed = 0;
-    // 1-based order of clusters that actually reached the summarize seam. The
-    // feed and quote reports use it so a per-material line can be matched to
-    // the prompt it travelled in.
-    let clusterOrdinal = 0;
-
-    // D6: one place builds the refusal the caller gets back, so the
-    // single-evidence and batch paths cannot drift in shape. What is missing is
-    // named (the relation verdict), never guessed: the old knowledge, the
-    // candidate, its sources, the check's verdict and reason travel together.
-    const refuseCorrection = (
-      row: SemanticRow,
-      candidate: string,
-      evidence: ConsolidateEvidence[],
-      verdict: ConsolidateVerifyVerdict | undefined,
-      quotes?: string,
-    ): void => {
-      report.verifyRejected++;
-      const relation = verdict?.relation;
-      const followUp = relation === "different"
-        ? "与旧结论可能不是同一对象/事项/范围/时间，不能当成纠正；旧结论保留，请补查对应关系后再试。"
-        : relation === "unclear"
-          ? "新资料与旧结论是否同一事实无法确定；旧结论保留，请补查后再试。"
-          : "新资料未被判定为同一事实且足够可靠；旧结论保留，请补查更可靠的来源后再试。";
-      report.verifyDetails.push({
-        oldId: row.id,
-        oldContent: row.content,
-        candidate,
-        ...(quotes ? { quotes } : {}),
-        evidence: reportEvidence(evidence),
-        sameFact: verdict?.sameFact ?? false,
-        reliable: verdict?.reliable ?? false,
-        ...(relation ? { relation } : {}),
-        ...(verdict?.reason ? { reason: verdict.reason } : {}),
-        followUp,
-      });
-    };
-
-    for (const [, eps] of byEntity) {
-      if (planBudgetStopped) break;
-      if (opts.limit && processed >= opts.limit) break;
-      report.clustersScanned++;
-      // #261: a cluster made only of already-superseded materials describes the
-      // past. It still joins the scan (the update chain needs the history), but
-      // it may not become a NEW live knowledge row — that would resurrect the
-      // facts a later correction replaced.
-      //
-      // Skipped BEFORE the trigger counters and the summarize call: counting it
-      // as "triggered" would claim work that will not happen, and paying for a
-      // summary whose only possible outcome is "discard" is a real model call
-      // spent on nothing (CodeRabbit review on #273).
-      const liveRows = eps.filter((e) => isLiveMaterial(e));
-      if (liveRows.length === 0) {
-        report.supersededClusterSkipped++;
-        continue;
-      }
-      // #273 review: the batch gate counts LIVE materials only. Superseded ones
-      // stay in the cluster for the update chain, but they are already history —
-      // letting three replaced episodes carry a fourth new material past
-      // CLUSTER_MIN turns one lone material into "batch evidence" and lets it
-      // write a brand-new long-term conclusion. That breaks the D6 rule that a
-      // single material may only correct, never create.
-      //
-      // Dedupe before CLUSTER_MIN: three versions of one URL are one material,
-      // not three independent sources.
-      const liveEps = dedupeLiveMaterials(liveRows);
-      report.duplicateMaterialSkipped += liveRows.length - liveEps.length;
-      // D6: single-evidence correction is an opt-in exception to the batch
-      // threshold (CLUSTER_MIN stays the default gate).
-      const singleEvidence = liveEps.length === 1 && opts.allowSingleEvidence === true;
-      if (liveEps.length < CLUSTER_MIN && !singleEvidence) continue;
-      // D2 deterministic trigger: oldest episode past its tier half-life OR low access signal.
-      // No LLM scoring at trigger time.
-      const oldest = liveEps[0]!;
-      const tau = TAU_TIER[classifyTier(oldest.title ?? "", oldest.url ?? "")];
-      const ageDays = (nowMs - parseSqliteUtc(oldest.created_at)) / DAY_MS;
-      const avgAccess = liveEps.reduce((a, e) => a + (e.access_count ?? 0), 0) / liveEps.length;
-      if (!(ageDays > tau || avgAccess <= 1)) continue;
-      report.clustersTriggered++;
-      processed++;
-
-      // Summarize seam (fail-open): absent seam or null result -> skip cluster entirely.
-      // A budget refusal is different from a summary fault: the caller's cap was
-      // reached, so the run stops spending and reports it instead of looping
-      // through the remaining clusters only to be refused again.
-      if (!deps.summarize) { report.llmUnavailable++; continue; }
-      // Bodies are read here, not at scan time: only a cluster that passed the
-      // gates and is about to call the model needs them, and only for the rows
-      // dedupe kept. Everything before this decides without the body.
-      loadEpisodeContent(db, liveEps.filter((r) => r.hasBody === true));
-      const evidence = evidenceForCluster(db, liveEps);
-      let summarized: ReturnType<typeof normalizeConsolidateSummary>;
-      try {
-        summarized = normalizeConsolidateSummary(await deps.summarize(evidence));
-      } catch (e) {
-        if (isBudgetRejection(e)) {
-          report.budgetRejected++;
-          planBudgetStopped = true;
-          break;
-        }
-        throw e;
-      }
-      if (!summarized.text || summarized.text.trim().length === 0) { report.llmUnavailable++; continue; }
-      const shaped = splitConsolidateSummary(summarized.text);
-      const summary: string = shaped.conclusion;
-      const quotes: string | null = shaped.quotes;
-      clusterOrdinal++;
-      if (shaped.quotesMissing) report.quotesMissing++;
-      if (shaped.quotesMalformed) report.quotesMalformed++;
-      recordQuotes(clusterOrdinal, quotes);
-      if (summarized.materials.length > 0) {
-        for (const m of summarized.materials) {
-          report.materialsFed.push({
-            ...m,
-            cluster: clusterOrdinal,
-            overBudget: m.overBudget || summarized.overBudget,
-            cacheHit: m.cacheHit || summarized.cacheHit,
-          });
-        }
-      }
-      if (summarized.overBudget) report.clustersOverBudget++;
-      // A reply that states no conclusion has nothing to persist. That is not a
-      // model fault: count it separately, so llmUnavailable keeps meaning "the
-      // model was not called or did not work".
-      if (shaped.conclusionMissing) { report.noConclusion++; continue; }
-
-      // D4 fidelity gate (kernel classifyClaim shape, injected). Row verdict = worst claim:
-      // any unsupported -> reject the whole consolidation; any uncertain -> LOW_CONFIDENCE row.
-      //
-      // D7: for a verifier-backed single-evidence correction the gate is
-      // circular — the candidate states the correction and the same evidence
-      // carries the negation that describes the change, which the claim-level
-      // contradiction rule reads as counter-evidence. The correction check
-      // (same fact + reliable) is the gate for that path. Its confidence is not
-      // invented: with the claim gate skipped the row keeps LOW_CONFIDENCE and
-      // the check's verdict + reason are recorded in verifiedCorrections.
-      const verifierBackedSingle = singleEvidence && deps.verify !== undefined;
-      let confidence = LOW_CONFIDENCE;
-      let claimGateRejected = false;
-      if (deps.classify && !verifierBackedSingle) {
-        let rejected = false;
-        let uncertain = false;
-        let minConf = 1;
-        for (const claim of splitClaims(summary)) {
-          const v = deps.classify(claim, evidence);
-          if (v.label === "unsupported") { rejected = true; break; }
-          if (v.label === "uncertain") uncertain = true;
-          minConf = Math.min(minConf, v.confidence);
-        }
-        if (rejected) claimGateRejected = true;
-        if (!rejected) confidence = uncertain ? LOW_CONFIDENCE : minConf;
-      }
-
-      // Embedding seam (fail-open): NULL embedding still inserts; dedup falls back to jaccard
-      // (: that fallback now decides noop via THETA_JAC — see decideOp).
-      const emb = await embedText(summary, "passage");
-      const embBuf = emb ? Buffer.from(emb.buffer, emb.byteOffset, emb.byteLength) : null;
-
-      const lives = db
-        .prepare("SELECT id, content, source_episode_ids, embedding FROM semantic_memories WHERE valid_until IS NULL")
-        .all() as SemanticRow[];
-      // Selection vs decision: `best` names the live row this cluster relates to
-      // most (any cosine sign — the correction check, not the similarity score,
-      // decides whether it may be replaced; A2-style different-object rows must
-      // still reach the checker instead of silently reading as "nothing to
-      // correct"). `bestCos` keeps the historical 0 floor, so decideOp's
-      // thresholds are unchanged.
-      let best: SemanticRow | null = null;
-      let bestScoreCos = -Infinity;
-      let bestCos = 0;
-      let bestJac = 0;
-      let sawCos = false; // at least one cosine actually computed this scan
-      const sumTokens = tokenize(summary);
-      for (const l of lives) {
-        const jac = jaccard(sumTokens, tokenize(l.content));
-        let cos = 0;
-        if (emb && l.embedding) { cos = cosineSimilarity(emb, blobToFloat32(l.embedding)); sawCos = true; }
-        if (cos > bestScoreCos || (cos === bestScoreCos && jac > bestJac)) {
-          best = l; bestScoreCos = cos; bestCos = Math.max(0, cos); bestJac = jac;
-        }
-      }
-      // Degraded-path accounting: a dedup decision ran without any cosine signal.
-      if (!sawCos && lives.length > 0) report.embeddingAbsent++;
-
-      // D7 polarity fix (see polarityContradiction): a negation word in the
-      // candidate alone never selects the update op.
-      const contradiction = best ? polarityContradiction(summary, best.content) : false;
-
-      // #273 review: `noop` must mean "certainly the same text", not "very
-      // similar". A one-value edit ("opens at 09:00" -> "opens at 10:00") scores
-      // 0.867 and would otherwise be skipped as a duplicate, leaving the old
-      // time as current knowledge forever. So the near-verbatim test is
-      // tightened here — only an exact restatement counts as a duplicate — and
-      // anything else above the same-topic floor goes to the relationship check.
-      // decideOp itself keeps its documented thresholds for the historical ops.
-      // Hoisted above the exact-restatement short-circuit: that branch also
-      // merges this cluster's materials into the row's source set, so it needs
-      // the ids before `insert()` is defined. See the note there.
-      // All live rows, not only the URL-deduped feed: when this knowledge row is
-      // later replaced, the versions that were merged into it must retire too,
-      // or their stale bodies stay live and can be fed back as new material.
-      const epsIds = liveRows.map((e) => e.id);
-      const exactRestatement = best ? summary.trim() === best.content.trim() : false;
-      if (exactRestatement) {
-        // A summarizer may echo old knowledge even when the current material
-        // does not support it. Never attach rejected evidence to a live row.
-        if (claimGateRejected) { report.gateRejected++; continue; }
-        const row = best!;
-        writes.push(() => {
-          // Liveness + current sources recheck: see `currentSources`. A
-          // correction planned earlier in this run may already have closed this
-          // row, and writing to it would land the materials on dead knowledge
-          // while reporting a successful noop (#273 review).
-          const current = currentSources(row);
-          // #262: a same-run closure routes to reportRunCollision; a cross-run
-          // one queues for the resolution phase with this op's plan context.
-          if (!current) { noteRowCollision(row, { candidate: summary, evidence, quotes: quotes ?? undefined, epsIds, cluster: clusterOrdinal }); return; }
-          // #273 review: the materials that produced this restatement must join
-          // the row's source set. Otherwise a later correction only retires the
-          // OLD sources, and these stay live with the stale text still in them —
-          // so the fact this noop confirmed could come back after a correction.
-          const merged = Array.from(new Set([...current, ...epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), row.id);
-          report.noop++;
-        });
-        continue;
-      }
-
-      // D6/D7: every automatic replacement passes the same correction-relationship
-      // check, so the single-evidence path and the batch path cannot drift apart.
-      // A budget refusal is thrown back to the caller's loop, which stops the run.
-      //
-      // Design: the verdict is returned, not recorded here. `verifiedCorrections`
-      // means "this correction landed", so it is filled only after the merge and
-      // the final-content check both pass; recording it at check time made a
-      // withheld correction read as verified on the CLI.
-      type CorrectionCheck =
-        | { kind: "noop" }
-        | { kind: "refused" }
-        | { kind: "update"; verdict: ConsolidateVerifyVerdict };
-      const runCorrectionCheck = async (row: SemanticRow): Promise<CorrectionCheck> => {
-        const verdict = await deps.verify!({
-          oldContent: row.content,
-          summary: summary,
-          // The judge reads the selected quotes when there are any. With none,
-          // the seam supplies one line per material: passing an empty string
-          // used to make every such correction an automatic refusal.
-          quotes: quotes ?? undefined,
-          evidence,
-        });
-        if (verdict.alreadyCurrent === true || verdict.relation === "same") return { kind: "noop" };
-        // Accept ONLY an explicit correction. A missing or unparseable `relation`
-        // is a refusal, not a pass: the checker's prompt asks for it, and treating
-        // its absence as "close enough" would let an incomplete reply replace
-        // live knowledge — the same defect as trusting a keyword.
-        if (verdict.relation !== "correction" || !verdict.sameFact || !verdict.reliable) {
-          refuseCorrection(row, summary, evidence, verdict, quotes ?? undefined);
-          return { kind: "refused" };
-        }
-        return { kind: "update", verdict };
-      };
-
-      // #261 note: the all-superseded case was already handled above, before the
-      // trigger counters and the summarize call. The cluster reaching this point
-      // has at least one live material.
-
-      let op: ConsolidateOp = best ? decideOp(sawCos ? bestCos : null, bestJac, contradiction, theta) : "add";
-      let acceptedVerdict: ConsolidateVerifyVerdict | undefined;
-      if (singleEvidence) {
-        // A lone material may correct an existing memory; it may not create
-        // new knowledge and does not count as a duplicate touch.
-        if (!best) { report.singleEvidenceSkipped++; continue; }
-        if (deps.verify) {
-          let checked: CorrectionCheck;
-          try {
-            checked = await runCorrectionCheck(best);
-          } catch (e) {
-            if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
-            throw e;
-          }
-          if (checked.kind === "refused") continue;
-          op = checked.kind;
-          if (checked.kind === "update") acceptedVerdict = checked.verdict;
-        } else {
-          // No checker: a lone material cannot authorize any replacement.
-          // Exact restatements were handled above; similarity or polarity alone
-          // cannot prove same-fact and source reliability.
-          report.singleEvidenceSkipped++;
-          continue;
-        }
-      } else if (best && (bestJac > SAME_TOPIC_JACCARD || op === "noop")) {
-        // #261 review: polarity alone cannot decide whether a candidate is a
-        // correction. A same-polarity edit ("does not support REST, deploys run
-        // weekly" -> "... monthly") disagrees with nothing by keyword, yet it
-        // changes a fact, and treating it as `add` leaves two live rows stating
-        // different cadences. So a candidate that talks about the SAME thing
-        // (high token overlap) is handed to the relationship check, which is the
-        // one place that can tell correction from restatement from new fact.
-        //
-        // `op === "noop"` joins the condition (#273 review): decideOp treats a
-        // cosine above theta as a duplicate, and cosine stays high when the
-        // wording changes but the topic does not. A value edit in different
-        // words ("opens at 09:00" -> "doors open at ten") can score ~0.95
-        // cosine with low token overlap, so it never reached this branch and
-        // was counted as a duplicate — the old value stayed current forever.
-        // Only an EXACT restatement returns above, so anything arriving here
-        // with `noop` is a paraphrase and must be judged, not assumed away.
-        if (!deps.verify) {
-          refuseCorrection(best, summary, evidence, undefined, quotes ?? undefined);
-          continue;
-        }
-        let checked: CorrectionCheck;
-        try {
-          checked = await runCorrectionCheck(best);
-        } catch (e) {
-          if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
-          throw e;
-        }
-        if (checked.kind === "refused") continue;
-        op = checked.kind;
-        if (checked.kind === "update") acceptedVerdict = checked.verdict;
-      }
-
-      // An accepted correction may bypass the generic negation heuristic.
-      // Unsupported additions must still fail the original fidelity gate.
-      if (claimGateRejected && op !== "update") { report.gateRejected++; continue; }
-      // Similarity alone is never an authorization to replace live knowledge.
-      if (op === "update" && !acceptedVerdict) {
-        if (best) refuseCorrection(best, summary, evidence, undefined, quotes ?? undefined);
-        else report.gateRejected++;
-        continue;
-      }
-      const salience = clusterSalience(liveEps.length);
-      const insert = (extraSources: number[] = [], content: string | null = summary, buffer: Buffer | null = embBuf): number => {
-        const src = Array.from(new Set([...epsIds, ...extraSources])).sort((a, b) => a - b);
-        const info = db
-          .prepare("INSERT INTO semantic_memories (content, source_episode_ids, salience, confidence, embedding) VALUES (?, ?, ?, ?, ?)")
-          .run(content, JSON.stringify(src), salience, confidence, buffer);
-        const id = Number(info.lastInsertRowid);
-        report.semanticIds.push(id);
-        return id;
-      };
-
-      if (op === "noop") {
-        // D4 NOOP: touch only; the row is a stable anchor for idempotent reruns.
-        //
-        // `noop` reaches here from two places and both mean "same fact, nothing
-        // to write": an exact restatement (decided above, by text equality) or
-        // a checker verdict of `alreadyCurrent` / `relation: "same"` — the
-        // latter is a paraphrase, so text equality would miss it. Gating on
-        // `exactRestatement` alone let a verified same-fact candidate fall
-        // through to `insert()` and become a second copy (#273 review).
-        const row = best!;
-        writes.push(() => {
-          // Liveness recheck (#273 review): a correction cluster that was
-          // planned earlier can close this row before this write runs. Touching
-          // it then would land the materials on a closed row and report `noop`
-          // success, leaving the successor without those sources and the facts
-          // still recallable. Report the conflict instead of writing.
-          //
-          // The source set is read HERE for the same reason: the planner's copy
-          // is a snapshot, so two clusters touching one row would each write a
-          // set missing the other's materials — and a later correction would
-          // never retire the lost ones (#273 review).
-          const current = currentSources(row);
-          // #262: same-run replacement keeps this run's conflict report; a
-          // cross-run replacement goes to the resolution phase.
-          if (!current) { noteRowCollision(row, { candidate: summary, evidence, quotes: quotes ?? undefined, epsIds, cluster: clusterOrdinal, confidence, salience }); return; }
-          // #273 review: the materials that produced this restatement must join
-          // the row's source set. Otherwise a later correction only retires the
-          // OLD sources, and these stay live with the stale text still in them —
-          // so the fact this noop confirmed could come back after a correction.
-          const merged = Array.from(new Set([...current, ...epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), row.id);
-          report.noop++;
-        });
-      } else if (op === "update" && best) {
-        // D8: the replacement must carry the old knowledge's uncorrected facts.
-        // Regenerate the text with the current knowledge in the evidence, then
-        // run the D7 final-content check. A failed or empty merge withholds the
-        // replacement entirely — falling back to the candidate summary would
-        // silently drop every old fact the correction did not touch.
-        const row = best;
-        const currentKnowledge: ConsolidateEvidence = {
-          title: "CURRENT KNOWLEDGE",
-          snippet: row.content,
-          url: "knowledge://semantic/" + row.id,
-          // Never a budget competitor: the merge must see the facts it has to keep.
-          pinned: true,
-        };
-        const mergeEvidence = [...evidence, currentKnowledge];
-        let merged: ReturnType<typeof normalizeConsolidateSummary> | null = null;
-        let mergeFailed = false;
-        let mergeError: unknown;
-        try {
-          merged = normalizeConsolidateSummary(await deps.summarize(mergeEvidence));
-        } catch (e) {
-          if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
-          mergeFailed = true;
-          mergeError = e;
-        }
-        const mergedShape = merged && !mergeFailed ? splitConsolidateSummary(merged.text) : null;
-        if (mergeFailed || !mergedShape || !mergedShape.conclusion.trim()) {
-          report.correctionsIncomplete++;
-          report.incompleteDetails.push({
-            oldId: row.id, oldContent: row.content, candidate: summary,
-            ...(quotes ? { quotes } : {}),
-            evidence: reportEvidence(evidence),
-            stage: mergeFailed ? "merge-failed" : "merge-empty",
-            ...(mergeFailed ? { reason: mergeError instanceof Error ? mergeError.message : String(mergeError) } : {}),
-          });
-          continue;
-        }
-        const finalSummary = mergedShape.conclusion.trim();
-        // the final-content judge sees the same verbatim quotes as the
-        // relationship judge; the merge call's own quotes are a fallback for a
-        // model that only quoted during the merge.
-        const finalQuotes = quotes ?? mergedShape.quotes ?? undefined;
-        recordQuotes(clusterOrdinal, mergedShape.quotes);
-        const mergedEmb = await embedText(finalSummary, "passage");
-        const finalEmbBuf = mergedEmb ? Buffer.from(mergedEmb.buffer, mergedEmb.byteOffset, mergedEmb.byteLength) : null;
-        // D7 second check: the final content's basis and fact retention.
-        // Passing the correction-relationship check never skips this one.
-        if (deps.verifyFinal) {
-          let verdict: ConsolidateFinalCheckVerdict;
-          try {
-            verdict = await deps.verifyFinal({
-              oldContent: row.content,
-              finalContent: finalSummary,
-              quotes: finalQuotes,
-              evidence,
-              // The bare candidate, not the merged text: the checker has to say
-              // whether the ACCEPTED correction is what got written.
-              correctedContent: summary,
-            });
-          } catch (e) {
-            if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
-            throw e;
-          }
-          // All four criteria gate the write. `corrected` closes the hole where
-          // the merge keeps the old facts but drops the very change that was
-          // accepted; `noExtras` closes the hole where a lone material smuggles
-          // a new long-term fact in through the merge (#273 review). An
-          // undefined field means the checker did not answer that question,
-          // which is a refusal, not a pass.
-          if (!verdict.supported || !verdict.preserved || verdict.corrected !== true || verdict.noExtras !== true) {
-            report.correctionsIncomplete++;
-            report.incompleteDetails.push({
-              oldId: row.id, oldContent: row.content, candidate: summary,
-              ...(quotes ? { quotes } : {}),
-              evidence: reportEvidence(evidence),
-              stage: "final-check",
-              ...(verdict.reason ? { reason: verdict.reason } : {}),
-            });
-            continue;
-          }
-        } else {
-          // No final-content seam: the replacement is withheld. The claim gate
-          // below (when present) only rejects unsupported statements; it cannot
-          // tell whether an uncorrected fact survived, and a wrong "yes" here
-          // drops exactly the facts D8 says must stay. So "no checker" means
-          // "no replacement", reported as incomplete rather than written.
-          report.correctionsIncomplete++;
-          report.incompleteDetails.push({
-            oldId: row.id, oldContent: row.content, candidate: summary,
-            ...(quotes ? { quotes } : {}),
-            evidence: reportEvidence(evidence),
-            stage: "final-check",
-            reason: "no final-content checker was supplied, so fact retention could not be verified",
-          });
-          continue;
-        }
-        writes.push(() => {
-          // D4/D8 UPDATE: write the merged row with the union of sources,
-          // soft-close the old row with an explicit successor, and mark the
-          // closed row's materials superseded by the new knowledge (the rows
-          // stay for provenance; they leave current-fact recall).
-          //
-          // The closed row may have been built from materials outside the scope.
-          // That is allowed (shared knowledge is correctable by reliable new
-          // material), but the report must show it instead of leaving a caller to
-          // assume only the selected materials moved.
-          //
-          // Same-run collision guard (#273 review): two clusters in ONE run can
-          // plan against the same live row (both read it before any write ran),
-          // and both plans can pass their checks. Closing it twice would leave
-          // two live successors for one old row. The first write wins; a later
-          // cluster targeting the same row is reported as an unresolved
-          // compatibility conflict instead of silently forking the knowledge.
-          // Design: #262 (D11) — a CONCURRENT writer closing this row is a
-          // different situation from the same-run fight above: that op is
-          // withheld whole (its merged text is not reused) and queued for a
-          // re-read + one re-judge after the commit.
-          //
-          // The source set is read in the transaction, not from the planner's
-          // snapshot: a noop on the same row may already have merged its own
-          // materials into it, and writing the snapshot would drop them — those
-          // materials would then never be retired by a later correction (#273
-          // review). `currentSources` also carries the liveness check.
-          const prev = currentSources(row);
-          if (!prev) {
-            noteRowCollision(row, { candidate: summary, evidence, quotes: quotes ?? undefined, epsIds, cluster: clusterOrdinal, confidence, salience });
-            return;
-          }
-          const { newId, retiredNow } = writeUpdateRow(row.id, finalSummary, finalEmbBuf, {
-            sources: Array.from(new Set([...epsIds, ...prev])).sort((a, b) => a - b),
-            retireIds: prev,
-            salience,
-            confidence,
-          });
-          // #262: this row is now THIS run's replacement, so a later closure in
-          // the same transaction reads it as the same-run fight it is, never as
-          // a concurrent writer.
-          replacedRowIds.add(row.id);
-          // The correction actually landed: this is where "verified" becomes true.
-          if (acceptedVerdict) {
-            report.verifiedCorrections.push({
-              oldId: row.id, oldContent: row.content, candidate: summary,
-              ...(quotes ? { quotes } : {}),
-              evidence: reportEvidence(evidence),
-              sameFact: acceptedVerdict.sameFact, reliable: acceptedVerdict.reliable,
-              ...(acceptedVerdict.relation ? { relation: acceptedVerdict.relation } : {}),
-              ...(acceptedVerdict.reason ? { reason: acceptedVerdict.reason } : {}),
-            });
-          }
-          // #263 (D9): the suspension happens inside writeUpdateRow, so the
-          // post-collision re-merge path is covered by the same rule without a
-          // second copy of the logic here.
-          const outside = prev.filter((id) => !readIds.has(id));
-          report.updates.push({
-            oldId: row.id, newId,
-            withinScope: outside.length === 0,
-            outsideScopeMaterialIds: outside,
-            supersededEpisodeIds: retiredNow,
-          });
-          report.update++;
-        });
-      } else {
-        writes.push(() => {
-          insert();
-          report.add++;
-        });
-      }
-    }
-  };
-
-  // Design: #262 (D11) — concurrent-collision resolution runs AFTER the main
-  // transaction (model calls must not sit inside BEGIN IMMEDIATE: the budget
-  // ledger reserves through the same connection and would deadlock), and each
-  // withheld op gets AT MOST ONE re-read + re-judge:
-  //  - re-judge says the latest version already carries the correction -> no
-  //    new version; this run's materials join the live row's sources
-  //    ("duplicate").
-  //  - re-judge still accepts the correction -> ONE re-merge against the
-  //    latest content — never the first attempt's final summary, which was
-  //    built for the dead target — then the same final-content check, then a
-  //    write whose target must STILL be the row that was re-judged. If it
-  //    moved again the collision is reported unresolved; no third judgment.
-  //  - re-judge refuses -> unresolved conflict: both sides' materials, the
-  //    current live content and the reason go back to the caller. Nothing is
-  //    deleted and neither side is picked by write order.
-  // dryRun spends no model call here: the ROLLBACK already happened, so the
-  // collision is reported as a preview fact only.
-  const resolveCollisions = async (): Promise<void> => {
-    if (collisions.length === 0) return;
-    const verify = deps.verify;
-    const summarize = deps.summarize;
-    const verifyFinal = deps.verifyFinal;
-    // Design: #262 — the plan phase's budget stop carries over: once the cap
-    // refused a call, the resolution must not spend again (CodeRabbit #282).
-    let resolutionStopped = planBudgetStopped;
-    // Design: #262 — one incomplete shape for every way the resolution can
-    // stop short: a budget refusal (stage rejudge-budget), a model fault
-    // (rejudge-failed), or a withheld final check (final-check). The landed
-    // work and spend of the main transaction keep their own report fields.
-    const pushIncompleteRejudge = (
-      row: { id: number; content: string },
-      pending: PendingCollision,
-      stage: "rejudge-budget" | "rejudge-failed" | "final-check",
-      reason: string,
-    ): void => {
-      report.correctionsIncomplete++;
-      report.incompleteDetails.push({
-        oldId: row.id,
-        oldContent: row.content,
-        candidate: pending.candidate,
-        ...(pending.quotes ? { quotes: pending.quotes } : {}),
-        evidence: reportEvidence(pending.evidence),
-        stage,
-        reason,
-      });
-    };
-    for (const pending of collisions) {
-      // Design: #262 — the budget refused a resolution call earlier in this
-      // phase, so what is left stays unresolved BY NAME: counted as
-      // incomplete, never silently dropped.
-      if (resolutionStopped) {
-        pushIncompleteRejudge(pending.planned, pending, "rejudge-budget", "this run's budget was already exhausted before this collision could be re-judged");
-        continue;
-      }
-      const head = liveHead(pending.planned.id);
-      if (!head) {
-        pushConflict(pending, {
-          current: null, retries: 0,
-          reason: "the knowledge this correction planned to replace no longer has a live version",
-          followUp: "这条知识链现在没有生效版本；材料已保留，请先弄清当前该以哪条为准，再重新发起更正。",
-        });
-        continue;
-      }
-      if (dryRun) {
-        pushConflict(pending, {
-          current: head, retries: 0,
-          reason: "dry-run preview: a concurrent write replaced the planned target while this preview ran",
-          followUp: "这是 dry-run 预览；真实运行会重读当前版本并最多重新判断一次，预览不保证之后仍得到同样结果。",
-        });
-        continue;
-      }
-      if (!verify || !summarize) {
-        pushConflict(pending, {
-          current: head, retries: 0,
-          reason: "no correction checker (or summarizer) was supplied, so the collision could not be re-judged",
-          followUp: "缺少判定或摘要检查器，无法重判这次并发冲突；材料已保留，请配置检查器后重试。",
-        });
-        continue;
-      }
-      // The ONE re-judge, against the live head's content (D11: at most one).
-      let verdict: ConsolidateVerifyVerdict;
-      try {
-        verdict = await verify({
-          oldContent: head.content,
-          summary: pending.candidate,
-          // Same rule as the plan-time check: quotes when there are any, and
-          // a per-material fallback inside the seam when there are none.
-          quotes: pending.quotes ?? undefined,
-          evidence: pending.evidence,
-        });
-      } catch (e) {
-        if (isBudgetRejection(e)) {
-          report.budgetRejected++;
-          resolutionStopped = true;
-          pushIncompleteRejudge(head, pending, "rejudge-budget", "the re-judge model call was refused by this run's budget");
-          continue;
-        }
-        // Design: #262 — a model fault here must not hide the work the main
-        // transaction already committed. It is reported as an incomplete
-        // correction (the collision stays unresolved by name), not thrown:
-        // a thrown error would take the landed updates and spent calls down
-        // with it.
-        pushIncompleteRejudge(head, pending, "rejudge-failed",
-          "the re-judge model call failed: " + (e instanceof Error ? e.message : String(e)));
-        continue;
-      }
-      if (verdict.alreadyCurrent === true || verdict.relation === "same") {
-        // 关键事实已经相同：不新建版本，本方材料并入当前行来源集。
-        const wrote = resolutionTxn((): boolean | null => {
-          const current = currentSources(head);
-          if (!current) return null;
-          const merged = Array.from(new Set([...current, ...pending.epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), head.id);
-          report.noop++;
-          report.resolvedCollisions.push({
-            plannedTargetId: pending.planned.id,
-            targetId: head.id,
-            targetContent: head.content,
-            resolution: "duplicate",
-            sameFact: verdict.sameFact,
-            reliable: verdict.reliable,
-            ...(verdict.relation ? { relation: verdict.relation } : {}),
-            ...(verdict.reason ? { reason: verdict.reason } : {}),
-            retries: 1,
-          });
-          return true;
-        });
-        if (wrote === null) {
-          pushConflict(pending, {
-            current: liveHead(pending.planned.id), verdict, retries: 1,
-            reason: "the current version was replaced again while the collision was being resolved; no third judgment runs",
-            followUp: "重读后的版本在落地前又被别的会话更新，本次到此为止；请查看当前生效内容后重新决定。",
-          });
-        }
-        continue;
-      }
-      if (verdict.relation !== "correction" || !verdict.sameFact || !verdict.reliable) {
-        // B2 (Q21): the re-judge refused against the CURRENT version. The
-        // first accepted plan is now a collision the caller must see in full.
-        //
-        // CodeRabbit #282: `head` was read BEFORE the re-judge call, and a
-        // concurrent writer can replace it during that wait. The conflict
-        // names the version that is live when the report is built; when it
-        // moved, the reason says so instead of presenting a closed row as
-        // "current".
-        const relation = verdict.relation;
-        const reportedHead = liveHead(pending.planned.id) ?? head;
-        const movedNote = reportedHead.id === head.id
-          ? ""
-          : " (the live version was replaced again while the re-judge ran; the current content shown is the newest version)";
-        pushConflict(pending, {
-          current: reportedHead, verdict, retries: 1,
-          reason: (relation === "different"
-            ? "the re-judge found the new material is not about the same object, matter, scope or time as the current version"
-            : relation === "unclear"
-              ? "the re-judge could not reconcile this correction with the current version: conflicting claims, no basis to prefer either side"
-              : "the re-judge did not accept this correction against the current version") + movedNote,
-          followUp: relation === "different"
-            ? "并发冲突：本次更正与当前生效结论可能不是同一对象/事项/范围/时间；两边材料都在上面，请补查对应关系后再试。"
-            : relation === "unclear"
-              ? "并发冲突：两边各执一词、判不出哪边更可靠；两边材料与差异都在上面，请先查证再决定，先写入的一方不代表更正确。"
-              : "并发冲突没有通过针对当前生效结论的判定；两边材料都在上面，请补查更可靠的来源后再试。",
-        });
-        continue;
-      }
-      // D11: the re-judge still accepts the correction — regenerate the merge
-      // against the LATEST content. The first attempt's final summary was
-      // built for the dead version and is never reused.
-      const mergeEvidence: ConsolidateEvidence[] = [
-        ...pending.evidence,
-        { title: "CURRENT KNOWLEDGE", snippet: head.content, url: "knowledge://semantic/" + head.id, pinned: true },
-      ];
-      let merged: ReturnType<typeof normalizeConsolidateSummary> | null = null;
-      let mergeFailed = false;
-      let mergeError: unknown;
-      try {
-        merged = normalizeConsolidateSummary(await summarize(mergeEvidence));
-      } catch (e) {
-        if (isBudgetRejection(e)) {
-          report.budgetRejected++;
-          resolutionStopped = true;
-          pushIncompleteRejudge(head, pending, "rejudge-budget", "the re-merge model call was refused by this run's budget");
-          continue;
-        }
-        mergeFailed = true;
-        mergeError = e;
-      }
-      const mergedShape = merged && !mergeFailed ? splitConsolidateSummary(merged.text) : null;
-      if (mergeFailed || !mergedShape || !mergedShape.conclusion.trim()) {
-        // 不提交替换；材料保留，明确报未完成（与计划阶段同一口径）。
-        report.correctionsIncomplete++;
-        report.incompleteDetails.push({
-          oldId: head.id, oldContent: head.content, candidate: pending.candidate,
-          ...(pending.quotes ? { quotes: pending.quotes } : {}),
-          evidence: reportEvidence(pending.evidence),
-          stage: mergeFailed ? "merge-failed" : "merge-empty",
-          ...(mergeFailed ? { reason: mergeError instanceof Error ? mergeError.message : String(mergeError) } : {}),
-        });
-        continue;
-      }
-      const finalSummary = mergedShape.conclusion.trim();
-      const finalQuotes = pending.quotes ?? mergedShape.quotes ?? undefined;
-      // The re-merge's quotes belong to the cluster the plan phase counted; the
-      // primary summarizer's quotes win if it already supplied any.
-      recordQuotes(pending.cluster, finalQuotes);
-      const mergedEmb = await embedText(finalSummary, "passage");
-      const finalEmbBuf = mergedEmb ? Buffer.from(mergedEmb.buffer, mergedEmb.byteOffset, mergedEmb.byteLength) : null;
-      // Design: #262 — insert parameters: update-kind pendings carry the
-      // cluster's plan-time values. A noop-kind pending that the re-judge
-      // turns into an accepted correction gets the same fallback the plan
-      // would use for a one-material cluster: LOW_CONFIDENCE and
-      // clusterSalience(1) — an accepted correction never silently gets
-      // better numbers than its evidence supports.
-      const insertConfidence = pending.confidence ?? LOW_CONFIDENCE;
-      const insertSalience = pending.salience ?? clusterSalience(1);
-      if (!verifyFinal) {
-        // Same rule as plan time: no final-content checker means no
-        // replacement. Withheld, reported, materials kept.
-        report.correctionsIncomplete++;
-        report.incompleteDetails.push({
-          oldId: head.id, oldContent: head.content, candidate: pending.candidate,
-          ...(pending.quotes ? { quotes: pending.quotes } : {}),
-          evidence: reportEvidence(pending.evidence),
-          stage: "final-check",
-          reason: "no final-content checker was supplied, so fact retention could not be verified",
-        });
-        continue;
-      }
-      let finalVerdict: ConsolidateFinalCheckVerdict;
-      try {
-        finalVerdict = await verifyFinal({
-          oldContent: head.content,
-          finalContent: finalSummary,
-          quotes: finalQuotes,
-          evidence: pending.evidence,
-          // The bare candidate, not the merged text: the checker has to say
-          // whether the ACCEPTED correction is what got written.
-          correctedContent: pending.candidate,
-        });
-      } catch (e) {
-        if (isBudgetRejection(e)) {
-          report.budgetRejected++;
-          resolutionStopped = true;
-          pushIncompleteRejudge(head, pending, "rejudge-budget", "the final-content re-check model call was refused by this run's budget");
-          continue;
-        }
-        // Design: #262 — same rule as the re-judge: a model fault after the
-        // main transaction committed becomes a named incomplete correction,
-        // never a throw that takes the landed work and spend down with it.
-        pushIncompleteRejudge(head, pending, "final-check",
-          "the final-content re-check call failed: " + (e instanceof Error ? e.message : String(e)));
-        continue;
-      }
-      if (!finalVerdict.supported || !finalVerdict.preserved || finalVerdict.corrected !== true || finalVerdict.noExtras !== true) {
-        // Failed final check on the re-merge: no replacement, incomplete.
-        report.correctionsIncomplete++;
-        report.incompleteDetails.push({
-          oldId: head.id, oldContent: head.content, candidate: pending.candidate,
-          ...(pending.quotes ? { quotes: pending.quotes } : {}),
-          evidence: reportEvidence(pending.evidence),
-          stage: "final-check",
-          ...(finalVerdict.reason ? { reason: finalVerdict.reason } : {}),
-        });
-        continue;
-      }
-      // Second submit: the target must STILL be the row that was re-judged.
-      // If it moved again the collision is unresolved and NO third re-judge
-      // runs — the ticket's hard limit.
-      const wrote = resolutionTxn((): number | null => {
-        const prev = currentSources(head);
-        if (!prev) return null;
-        const { newId, retiredNow } = writeUpdateRow(head.id, finalSummary, finalEmbBuf, {
-          sources: Array.from(new Set([...pending.epsIds, ...prev])).sort((a, b) => a - b),
-          retireIds: prev,
-          salience: insertSalience,
-          confidence: insertConfidence,
-        });
-        // The re-merged correction actually landed — "verified" starts here.
-        report.verifiedCorrections.push({
-          oldId: head.id, oldContent: head.content, candidate: pending.candidate,
-          ...(pending.quotes ? { quotes: pending.quotes } : {}),
-          evidence: reportEvidence(pending.evidence),
-          sameFact: verdict.sameFact, reliable: verdict.reliable,
-          ...(verdict.relation ? { relation: verdict.relation } : {}),
-          ...(verdict.reason ? { reason: verdict.reason } : {}),
-        });
-        const outside = prev.filter((id) => !readIds.has(id));
-        report.updates.push({
-          oldId: head.id, newId,
-          withinScope: outside.length === 0,
-          outsideScopeMaterialIds: outside,
-          supersededEpisodeIds: retiredNow,
-        });
-        report.update++;
-        report.resolvedCollisions.push({
-          plannedTargetId: pending.planned.id,
-          targetId: head.id,
-          targetContent: head.content,
-          resolution: "re-merged",
-          newId,
-          sameFact: verdict.sameFact,
-          reliable: verdict.reliable,
-          ...(verdict.relation ? { relation: verdict.relation } : {}),
-          ...(verdict.reason ? { reason: verdict.reason } : {}),
-          retries: 1,
-        });
-        return newId;
-      });
-      if (wrote === null) {
-        pushConflict(pending, {
-          current: liveHead(pending.planned.id), verdict, retries: 1,
-          reason: "the current version was replaced again before the re-judged correction could commit; no third judgment runs",
-          followUp: "重判后的版本在提交前又被别的会话更新，不做第三次重判；请查看当前生效内容后重新决定。",
-        });
-      }
-    }
-  };
-
-  if (db.inTransaction) throw new Error("consolidateMemoryRun must not run inside an open transaction");
-  await plan();
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    for (const w of writes) w();
-    db.exec(dryRun ? "ROLLBACK" : "COMMIT");
-  } catch (err) {
-    try { db.exec("ROLLBACK"); } catch { /* already rolled back */ }
-    throw err;
+    where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
+    params.push(...scope.sessionIds);
   }
-  await resolveCollisions();
-  return report;
+  return (db
+    .prepare(
+      "SELECT r.id, r.entity, r.title, r.snippet, r.url, r.created_at, r.last_accessed, r.access_count, " +
+        "r.superseded_by, r.valid_until, " +
+        "CASE WHEN " + HAS_PAGE_BODY_EXPR + " THEN 1 ELSE 0 END AS hasBody " +
+        "FROM retrieval_results r WHERE " + where.join(" AND ") + " ORDER BY entity, id",
+    )
+    .all(...params) as ClusterScanRow[])
+    .map((r) => ({ ...r, content: null, hasBody: r.hasBody === 1 }));
 }
 
-// D5 deterministic candidate scan: live, non-pinned, non-quarantined rows whose age exceeds
-// factor * tier tau, with zero accesses and last_accessed stale (or never accessed).
+/**
+ * #277: cluster by the OBJECT, not by the entity key string.
+ *
+ * `entity` is the URL (or a declared key) the material was written under, so
+ * two materials about one company land in two clusters whenever they came from
+ * different pages — and a Chinese page and an English page could never be
+ * summarized onto one knowledge row, which is exactly the case #277 fixes.
+ *
+ * Pure on purpose: the caller reads the canonical keys (a db read) and hands
+ * them in, so a grouping test needs rows and a map, nothing else. A row with no
+ * object at all is dropped: it cannot be summarized onto knowledge.
+ */
+export function clusterMaterialsByEntity(
+  rows: readonly EpisodeRow[],
+  canonicalByMemory: ReadonlyMap<number, string>,
+): Map<string, EpisodeRow[]> {
+  const byEntity = new Map<string, EpisodeRow[]>();
+  for (const r of rows) {
+    const key = canonicalByMemory.get(r.id) ?? r.entity ?? "";
+    if (!key) continue;
+    const arr = byEntity.get(key) ?? [];
+    arr.push(r);
+    byEntity.set(key, arr);
+  }
+  return byEntity;
+}
+
+// ---------------------------------------------------------------------------
+// Design (#778 step 3): the judgment calls, as pure functions.
+//
+// Each function takes what the scan read and returns a decision, so a test can
+// feed numbers and rows instead of standing up sqlite. Nothing here touches the
+// database or the report: the caller does the accounting (which counter moved,
+// which refusal detail was recorded), which is why the rejection arms return a
+// description rather than incrementing anything.
+// ---------------------------------------------------------------------------
+
+/**
+ * What the cluster gate decided for one cluster of materials.
+ *
+ * The three skip arms and the trigger are different facts and stay apart: "all
+ * superseded" is history, "below threshold" is too little independent evidence,
+ * "not due" is the deterministic trigger saying wait, and only `trigger` spends
+ * a model call.
+ */
+export type ClusterGate =
+  | { kind: "superseded"; duplicateSkipped: number }
+  | { kind: "below-threshold"; duplicateSkipped: number }
+  | { kind: "not-due"; duplicateSkipped: number }
+  | {
+    kind: "trigger";
+    duplicateSkipped: number;
+    /** One live material per URL: exactly what the summarizer is fed. */
+    liveEps: EpisodeRow[];
+    /**
+     * Every live material's id, pre-dedupe, returned explicitly because the
+     * noop path merges them into the row's source set: recomputing it from
+     * `liveEps` would silently drop the versions dedupe folded away.
+     */
+    epsIds: number[];
+    singleEvidence: boolean;
+    salience: number;
+  };
+
+/**
+ * #273 review: the batch gate counts LIVE materials only. Superseded ones stay
+ * in the cluster for the update chain, but they are already history — letting
+ * three replaced episodes carry a fourth new material past CLUSTER_MIN turns
+ * one lone material into "batch evidence" and lets it write a brand-new
+ * long-term conclusion. That breaks the D6 rule that a single material may only
+ * correct, never create.
+ *
+ * Dedupe runs before CLUSTER_MIN: three versions of one URL are one material,
+ * not three independent sources.
+ */
+export function gateCluster(
+  eps: readonly EpisodeRow[],
+  opts: { nowMs: number; allowSingleEvidence: boolean },
+): ClusterGate {
+  // #261: a cluster made only of already-superseded materials describes the
+  // past. It still joins the scan (the update chain needs the history), but it
+  // may not become a NEW live knowledge row — that would resurrect the facts a
+  // later correction replaced.
+  const liveRows = eps.filter((e) => isLiveMaterial(e));
+  if (liveRows.length === 0) return { kind: "superseded", duplicateSkipped: 0 };
+
+  const liveEps = dedupeLiveMaterials(liveRows);
+  const duplicateSkipped = liveRows.length - liveEps.length;
+  // D6: single-evidence correction is an opt-in exception to the batch
+  // threshold (CLUSTER_MIN stays the default gate).
+  const singleEvidence = liveEps.length === 1 && opts.allowSingleEvidence;
+  if (liveEps.length < CLUSTER_MIN && !singleEvidence) return { kind: "below-threshold", duplicateSkipped };
+
+  // D2 deterministic trigger: oldest episode past its tier half-life OR low
+  // access signal. No LLM scoring at trigger time.
+  const oldest = liveEps[0]!;
+  const tau = TAU_TIER[classifyTier(oldest.title ?? "", oldest.url ?? "")];
+  const ageDays = (opts.nowMs - parseSqliteUtc(oldest.created_at)) / DAY_MS;
+  const avgAccess = liveEps.reduce((a, e) => a + (e.access_count ?? 0), 0) / liveEps.length;
+  if (!(ageDays > tau || avgAccess <= 1)) return { kind: "not-due", duplicateSkipped };
+
+  return {
+    kind: "trigger",
+    duplicateSkipped,
+    liveEps,
+    epsIds: liveRows.map((e) => e.id),
+    singleEvidence,
+    salience: clusterSalience(liveEps.length),
+  };
+}
+
+/** The fidelity gate's verdict for one cluster's summary. */
+export type ClaimGate =
+  | { kind: "skipped"; confidence: number }
+  | { kind: "rejected" }
+  | { kind: "accepted"; confidence: number };
+
+/**
+ * D4 fidelity gate: the WORST claim decides the row. Any unsupported claim
+ * rejects the whole consolidation; any uncertain claim caps the row at
+ * LOW_CONFIDENCE; otherwise the lowest claim confidence wins.
+ *
+ * Skipped means "no classifier" or "a verifier-backed single-evidence
+ * correction, where the claim gate is circular" — see the caller. A skipped
+ * gate keeps LOW_CONFIDENCE rather than inventing confidence.
+ */
+export function decideClaimGate(args: {
+  claims: readonly string[];
+  // The caller passes no classifier to mean "this gate does not run": no
+  // classifier configured, or a verifier-backed single correction whose check
+  // is the gate instead. One input, so the two cannot disagree.
+  classify?: ConsolidateClassifyFn;
+  evidence: ConsolidateEvidence[];
+}): ClaimGate {
+  if (!args.classify) return { kind: "skipped", confidence: LOW_CONFIDENCE };
+  const classify = args.classify;
+  let uncertain = false;
+  let minConf = 1;
+  for (const claim of args.claims) {
+    const v = classify(claim, args.evidence);
+    if (v.label === "unsupported") return { kind: "rejected" };
+    if (v.label === "uncertain") uncertain = true;
+    minConf = Math.min(minConf, v.confidence);
+  }
+  return { kind: "accepted", confidence: uncertain ? LOW_CONFIDENCE : minConf };
+}
+
+/** Which live row this cluster relates to most, and how strongly. */
+export interface DedupScore {
+  best: SemanticRow | null;
+  bestCos: number;
+  bestJac: number;
+  sawCos: boolean;
+  embeddingAbsent: boolean;
+  contradiction: boolean;
+}
+
+/**
+ * Selection vs decision: `best` names the live row this cluster relates to most
+ * (any cosine sign — the correction check, not the similarity score, decides
+ * whether it may be replaced; A2-style different-object rows must still reach
+ * the checker instead of silently reading as "nothing to correct"). `bestCos`
+ * keeps the historical 0 floor, so decideOp's thresholds are unchanged.
+ *
+ * `best` is the row as the scan read it, on purpose: the write phase re-reads
+ * liveness and sources, but re-reading the CONTENT here would score against a
+ * version this plan never saw.
+ */
+export function scoreDedup(args: {
+  summary: string;
+  embedding: Float32Array | null;
+  lives: readonly SemanticRow[];
+}): DedupScore {
+  const sumTokens = tokenize(args.summary);
+  let best: SemanticRow | null = null;
+  let bestScoreCos = -Infinity;
+  let bestCos = 0;
+  let bestJac = 0;
+  let sawCos = false; // at least one cosine actually computed this scan
+  for (const l of args.lives) {
+    const jac = jaccard(sumTokens, tokenize(l.content));
+    let cos = 0;
+    if (args.embedding && l.embedding) {
+      cos = cosineSimilarity(args.embedding, blobToFloat32(l.embedding));
+      sawCos = true;
+    }
+    if (cos > bestScoreCos || (cos === bestScoreCos && jac > bestJac)) {
+      best = l;
+      bestScoreCos = cos;
+      bestCos = Math.max(0, cos);
+      bestJac = jac;
+    }
+  }
+  return {
+    best,
+    bestCos,
+    bestJac,
+    sawCos,
+    // Degraded-path accounting: a dedup decision ran without any cosine signal.
+    embeddingAbsent: !sawCos && args.lives.length > 0,
+    // D7 polarity fix (see polarityContradiction): a negation word in the
+    // candidate alone never selects the update op.
+    contradiction: best ? polarityContradiction(args.summary, best.content) : false,
+  };
+}
+
+/** What to do about a live row this cluster may be about. */
+export type RelationshipRoute =
+  | { kind: "skip-single-evidence"; reason: "no-live-row" | "no-checker" }
+  | { kind: "refuse-without-checker" }
+  | { kind: "check" }
+  | { kind: "none" };
+
+/**
+ * D6/D7: every automatic replacement passes the same correction-relationship
+ * check, so the single-evidence path and the batch path cannot drift apart.
+ *
+ * A lone material may only CORRECT: with no live row there is nothing to
+ * correct, and with no checker similarity alone cannot authorise a
+ * replacement. That is why the single-evidence arm never reaches `add` — its
+ * only outcomes are noop, update, or skip.
+ *
+ * #261 review: polarity alone cannot decide whether a candidate is a
+ * correction. A same-polarity edit ("does not support REST, deploys run
+ * weekly" -> "... monthly") disagrees with nothing by keyword, yet it changes a
+ * fact. So anything above the same-topic floor is handed to the checker, and so
+ * is `op === "noop"`: decideOp calls a high cosine a duplicate, but only an
+ * EXACT restatement is certain, so a paraphrase must be judged rather than
+ * assumed away (#273 review).
+ */
+export function decideRelationshipRoute(args: {
+  singleEvidence: boolean;
+  hasLiveRow: boolean;
+  hasChecker: boolean;
+  bestJac: number;
+  op: ConsolidateOp;
+}): RelationshipRoute {
+  if (args.singleEvidence) {
+    if (!args.hasLiveRow) return { kind: "skip-single-evidence", reason: "no-live-row" };
+    if (!args.hasChecker) return { kind: "skip-single-evidence", reason: "no-checker" };
+    return { kind: "check" };
+  }
+  if (!args.hasLiveRow) return { kind: "none" };
+  if (!(args.bestJac > SAME_TOPIC_JACCARD || args.op === "noop")) return { kind: "none" };
+  return args.hasChecker ? { kind: "check" } : { kind: "refuse-without-checker" };
+}
+
+/** What a correction-relationship verdict authorises. */
+export type CorrectionVerdictDecision =
+  | { kind: "noop" }
+  | { kind: "update" }
+  | { kind: "refused" };
+
+/**
+ * Accept ONLY an explicit correction. A missing or unparseable `relation` is a
+ * refusal, not a pass: treating its absence as "close enough" would let an
+ * incomplete reply replace live knowledge — the same defect as trusting a
+ * keyword.
+ */
+export function decideCorrectionVerdict(verdict: ConsolidateVerifyVerdict): CorrectionVerdictDecision {
+  if (verdict.alreadyCurrent === true || verdict.relation === "same") return { kind: "noop" };
+  if (verdict.relation !== "correction" || !verdict.sameFact || !verdict.reliable) return { kind: "refused" };
+  return { kind: "update" };
+}
+
+/** Whether the planned op may reach the write phase. */
+export type OpAcceptance =
+  | { kind: "gate-rejected" }
+  | { kind: "refuse-update-without-verdict" }
+  | { kind: "write" };
+
+/**
+ * The last two gates before a write. An accepted correction may bypass the
+ * generic negation heuristic, but unsupported additions must still fail the
+ * original fidelity gate; and similarity alone is never an authorisation to
+ * replace live knowledge — an `update` needs an accepted verdict, or it is
+ * refused like any other unproven correction.
+ */
+export function decideOpAcceptance(args: {
+  claimGateRejected: boolean;
+  op: ConsolidateOp;
+  hasAcceptedVerdict: boolean;
+}): OpAcceptance {
+  if (args.claimGateRejected && args.op !== "update") return { kind: "gate-rejected" };
+  if (args.op === "update" && !args.hasAcceptedVerdict) return { kind: "refuse-update-without-verdict" };
+  return { kind: "write" };
+}
+
+/**
+ * #273 review: `noop` must mean "certainly the same text", not "very similar".
+ * A one-value edit ("opens at 09:00" -> "opens at 10:00") scores 0.867 and
+ * would otherwise be skipped as a duplicate, leaving the old time current
+ * forever. Only an exact restatement is short-circuited; everything else above
+ * the same-topic floor goes to the relationship check.
+ */
+export function isExactRestatement(candidate: string, liveContent: string | null): boolean {
+  return liveContent !== null && candidate.trim() === liveContent.trim();
+}
+
 export function scanArchiveCandidates(
   db: Database.Database,
   opts: { ageFactor?: number; now?: number; limit?: number } = {},
