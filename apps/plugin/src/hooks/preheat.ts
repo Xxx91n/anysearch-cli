@@ -68,7 +68,12 @@ function policyCachePath(projectRoot: string): string {
 // and policy.test.ts guards drift by comparing the two implementations through the cache
 // round-trip. Change the store version first, then mirror it here.
 function canonicalVersion(allow: readonly string[], deny: readonly string[]): string {
-  const canon = (h: readonly string[]) => [...new Set(h.map((x) => x.trim().toLowerCase()).filter(Boolean))].sort();
+  // The dots at either end go too: the store's canonicalizeHosts() calls
+  // normalizeHostname(), so `example.com.` and `example.com` hash the same
+  // there (#774). Leaving them here made the self-check reject every cache
+  // written with a dotted entry, and the hook fell back to "ask" (#844).
+  const canon = (h: readonly string[]) =>
+    [...new Set(h.map((x) => x.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")).filter(Boolean))].sort();
   return createHash("sha256").update(JSON.stringify({ allow: canon(allow), deny: canon(deny) })).digest("hex");
 }
 
