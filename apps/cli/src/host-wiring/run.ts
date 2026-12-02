@@ -18,7 +18,8 @@ import {
   findOurArrayTables, codexHookSegmentIsOurs, canonicalJson, readTomlNamedTable,
 } from "./toml-edit.js";
 import {
-  computePlan, planHasConflicts, planHasWrites, type HostPlan, type PlanMode, type UnitPlan,
+  computePlan, planHasConflicts, planHasWrites,
+  type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
   appendEntry, backupFile, findInterrupted, shortHash, wiringRoot,
@@ -34,8 +35,20 @@ export interface HostRunOptions {
   home?: string;
   /** 能力层探测用的环境（测试注入；不传用真实 env）。 */
   env?: NodeJS.ProcessEnv;
-  /** 只算会改什么：不写文件、不记账（preview 恒为 true）。 */
+  /** 只算会改什么：不写文件、不落日志（preview 恒为 true）。 */
   dryRun?: boolean;
+  /** 写盘的可注入点（测试用；不传时行为不变）。 */
+  write?: HostWriteSeam;
+}
+
+/** 写盘的三处可注入点：写临时文件、rename 前的窗口、rename 本身。 */
+export interface HostWriteSeam {
+  /** 替换写临时文件那一步（默认 writeFileSync）。 */
+  writeFile?: (path: string, content: string) => void;
+  /** rename 之前调用——测试用来制造「重读之后又被改」的窗口。 */
+  beforeWrite?: (absPath: string) => void;
+  /** 替换最后的 rename（默认走 atomicRename 的有界重试）。 */
+  rename?: (from: string, to: string) => void;
 }
 
 export interface HostRunResult {
@@ -47,7 +60,17 @@ function newEntryId(): string {
   return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** 计划 → 预览文本（+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突）。 */
+/** 单元动作的记号：+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突。 */
+function actionMark(action: UnitActionKind): string {
+  return action === "add" ? "+"
+    : action === "replace" ? "~"
+    : action === "remove" ? "-"
+    : action === "unchanged" ? "="
+    : action === "n/a" ? "·"
+    : "!";
+}
+
+/** 计划 → 预览文本（记号见 actionMark）。 */
 export function renderPlan(plan: HostPlan, mode: PlanMode = "connect"): string[] {
   const lines: string[] = [];
   for (const file of plan.files) {
@@ -55,13 +78,7 @@ export function renderPlan(plan: HostPlan, mode: PlanMode = "connect"): string[]
     const absent = file.exists ? "" : mode === "remove" ? "（不存在）" : "（不存在，将新建）";
     lines.push(`文件 ${file.absPath}${absent}`);
     for (const unit of file.units) {
-      const mark = unit.action === "add" ? "+"
-        : unit.action === "replace" ? "~"
-        : unit.action === "remove" ? "-"
-        : unit.action === "unchanged" ? "="
-        : unit.action === "n/a" ? "·"
-        : "!";
-      lines.push(`  ${mark} ${unit.unit.id}：${unit.note}`);
+      lines.push(`  ${actionMark(unit.action)} ${unit.unit.id}：${unit.note}`);
     }
   }
   return lines;
@@ -162,11 +179,11 @@ function applyUnit(
  * （POSIX 上 rename 不继承权限，明改）；备份写入时同样给 0o600。这样别的
  * MCP 条目里可能带的密钥不会被一次接入放宽成全世界可读。
  */
-function writeAtomic(absPath: string, content: string, entryId: string): void {
+function writeAtomic(absPath: string, content: string, entryId: string, seam: HostWriteSeam = {}): void {
   mkdirSync(dirname(absPath), { recursive: true });
   const base = absPath.split(/[\\/]/).pop() ?? "file";
   const tmp = join(dirname(absPath), `.${base}.tmp-anshost-${entryId}`);
-  writeFileSync(tmp, content, "utf8");
+  (seam.writeFile ?? ((path: string, text: string) => writeFileSync(path, text, "utf8")))(tmp, content);
   try {
     chmodSync(tmp, 0o600);
     // 已有目标文件的权限原样继承；新文件就用 0o600。
@@ -179,7 +196,9 @@ function writeAtomic(absPath: string, content: string, entryId: string): void {
   } catch {
     // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
   }
-  atomicRename(tmp, absPath);
+  seam.beforeWrite?.(absPath);
+  if (seam.rename) seam.rename(tmp, absPath);
+  else atomicRename(tmp, absPath);
 }
 
 /**
@@ -276,7 +295,10 @@ async function closeInterruptedRecord(
   const mode = interrupted.op;
   let verified = true;
   for (const file of plan.files) {
-    if (readFileSyncSafe(file.absPath) === null && file.file.scope === "project") return false;
+    if (readFileSyncSafe(file.absPath) === null && file.file.scope === "project") {
+      out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
+      return false;
+    }
     if (file.units.some((u) => u.action === "conflict" || u.action === "blocked")) {
       out(`  ! ${file.absPath}：中断的 ${mode} 无法安全收尾（现状跟预期不一致），需要人工看\n`);
       return false;
@@ -329,12 +351,9 @@ function idleConclusion(mode: PlanMode): string {
     : "结论：已经是想要的形态，接入无需改动（幂等）。";
 }
 
-/**
- * 冲突/阻塞的早退报告：先列拦路的，再把这次一起放弃的写入/删除点名——
- * 整体退出是一个字节都不写，那些改动也跟着作废，不能让人以为只差冲突那一条。
- */
-function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
-  const lines = [`发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`];
+/** 拦路的冲突/阻塞，一行一条。 */
+function conflictLines(plan: HostPlan): string[] {
+  const lines: string[] = [];
   for (const file of plan.files) {
     for (const unit of file.units) {
       if (unit.action === "conflict" || unit.action === "blocked") {
@@ -342,17 +361,31 @@ function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
       }
     }
   }
+  return lines;
+}
+
+/**
+ * 整体退出时被一起放弃的写入/删除。一个字节都不写，那些改动也跟着作废——
+ * 不点名，人就会以为只差冲突那一条。
+ */
+function abandonedLines(plan: HostPlan): string[] {
   const abandoned = plan.files.flatMap((file) => file.units
     .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
     .map((unit) => ({ file, unit })));
-  if (abandoned.length > 0) {
-    lines.push("这次一起放弃的改动（冲突处理完再跑一次）：");
-    for (const { file, unit } of abandoned) {
-      const mark = unit.action === "add" ? "+" : unit.action === "replace" ? "~" : "-";
-      lines.push(`  ${mark} ${file.absPath} → ${unit.unit.id}：${unit.note}`);
-    }
-  }
-  return lines;
+  if (abandoned.length === 0) return [];
+  return [
+    "这次一起放弃的改动（冲突处理完再跑一次）：",
+    ...abandoned.map(({ file, unit }) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`),
+  ];
+}
+
+/** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
+function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+  return [
+    `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
+    ...conflictLines(plan),
+    ...abandonedLines(plan),
+  ];
 }
 
 export async function runHostOperation(
@@ -389,7 +422,7 @@ export async function runHostOperation(
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
 
-  // ---- 预览 / --dry-run：算完就出结论，一个字节不写、账本不落 ----
+  // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
     out(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
@@ -397,7 +430,9 @@ export async function runHostOperation(
     }
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
-      for (const line of renderBlocked(plan, op)) out(line + "\n");
+      // 计划里已经用 ! 标过冲突，这里只补「一起放弃的改动」和结论，不重复列一遍。
+      for (const line of abandonedLines(plan)) out(line + "\n");
+      out("结论：上面 ! 的冲突/阻塞要先处理；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
     out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode) + "\n");
@@ -509,7 +544,7 @@ export async function runHostOperation(
     if (failed) break;
     // 原子写盘。
     try {
-      writeAtomic(file.absPath, currentText, entryId);
+      writeAtomic(file.absPath, currentText, entryId, opts.write);
     } catch (e) {
       out(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
       failed = true;
@@ -600,8 +635,11 @@ export function runHostStatus(
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const lines: string[] = [];
-  let unknown = false;
   let conflicts = false;
+  if (!existsSync(projectRoot)) {
+    err(`项目目录不存在：${projectRoot}\n`);
+    return { code: 2 };
+  }
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
@@ -616,9 +654,9 @@ export function runHostStatus(
   for (const hostId of hostIds) {
     const host = getHost(hostId);
     if (!host) {
+      // 用法错在打报告之前退：stdout 一个字都不出。
       err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
-      unknown = true;
-      continue;
+      return { code: 2 };
     }
     const plan = computePlan(host, "connect", { projectRoot, home });
     if (planHasConflicts(plan)) {
@@ -656,6 +694,5 @@ export function runHostStatus(
   lines.push("  · 密钥本身一个都不看：接线命令全程不读密钥值；这里只报设没设");
 
   out(lines.join("\n") + "\n");
-  // 用法错优先于结论：未知宿主是没问对问题，不是「不干净」。
-  return { code: unknown ? 2 : conflicts ? 1 : 0 };
+  return { code: conflicts ? 1 : 0 };
 }

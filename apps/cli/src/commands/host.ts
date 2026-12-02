@@ -78,24 +78,24 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
+  // 只有写操作收 --dry-run；其余命令带了就是用法错。一处判掉，加命令不会漏。
+  if (dryRun && command !== "connect" && command !== "repair" && command !== "remove") {
+    return rejectDryRun(command, err);
+  }
   const merged = { stdout: out, stderr: err, projectRoot, dryRun };
 
   if (command === "list") {
-    if (dryRun) return rejectDryRun(command, err);
     out(`支持的宿主：${listHostIds().join("、")}\n`);
     out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
     return 0;
   }
   if (command === "status") {
-    if (dryRun) return rejectDryRun(command, err);
     if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
     const hosts = positional.length === 1 ? positional : listHostIds();
     const result = runHostStatus(hosts, merged);
     return result.code;
   }
   if (command === "preview" || command === "connect" || command === "repair" || command === "remove") {
-    // preview 本身就是 dry-run，再带 --dry-run 是重复表达，按用法错处理。
-    if (dryRun && command === "preview") return rejectDryRun(command, err);
     if (positional.length !== 1) {
       err(`ans host: ${command} 需要且只需要一个宿主名\n${renderHelp()}`);
       return 2;

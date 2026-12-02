@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
 import { removeJsoncPath } from "../../src/host-wiring/jsonc-edit.js";
 import { appendEntry, wiringRoot } from "../../src/host-wiring/journal.js";
-import { setRenameSeam } from "../../src/fs-atomic.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 
@@ -44,7 +43,7 @@ test("preview 有冲突：退 1，不打印绿句，并把一起放弃的写入�
   assert.match(text, /^\s+\+ .*hook:PreToolUse/m, "被放弃的写入点名");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), HANDWRITTEN_ANYSEARCH);
   assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), SETTINGS_WITH_FOREIGN_HOOK);
-  assert.ok(!existsSync(journalPath(f)), "预览不记账");
+  assert.ok(!existsSync(journalPath(f)), "预览不写日志");
 });
 
 test("preview 只有语法阻塞：退 1，不打印绿句，文件一个字节不动", async () => {
@@ -81,7 +80,7 @@ test("remove --dry-run：打出 - 动作，配置文件与账本零字节变化"
   assert.match(text, /^\s+- hook:PreToolUse/m, "钩子也打 -");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), mcpBefore);
   assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), settingsBefore);
-  assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写账本");
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写日志");
 });
 
 test("repair --dry-run：按中断记录的移除方向预览，不把条目接回去", async () => {
@@ -111,7 +110,7 @@ test("repair --dry-run：按中断记录的移除方向预览，不把条目接�
   assert.match(text, /^\s+- hook:PreToolUse/m, "续收方向是移除");
   assert.ok(!text.includes("+ mcp:anysearch"), text);
   assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), settingsBefore);
-  assert.equal(readFileSync(journalPath(f), "utf8"), journalAfterSeed, "dry-run 不动账本");
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalAfterSeed, "dry-run 不动日志");
 });
 
 test("status 有冲突：退 1（今天恒 0）", () => {
@@ -134,6 +133,15 @@ test("用法错走 stderr 并退 2：未知宿主、项目目录不存在、--dr
     stdout: f.out, stderr, projectRoot: join(f.projectRoot, "not-there"), home: f.home,
   });
   assert.equal(missingDir.code, 2);
+  // status 走同一条契约：未知宿主和目录不存在都是用法错，且 stdout 不出报告。
+  const statusUnknown = runHostStatus(["no-such-host"], {
+    stdout: f.out, stderr, projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(statusUnknown.code, 2);
+  const statusMissingDir = runHostStatus(["claude"], {
+    stdout: f.out, stderr, projectRoot: join(f.projectRoot, "not-there"), home: f.home,
+  });
+  assert.equal(statusMissingDir.code, 2);
   const previewDryRun = await runHost(["preview", "claude", "--dry-run"], {
     stdout: f.out, stderr, projectRoot: f.projectRoot,
   });
@@ -150,12 +158,10 @@ test("写盘失败：退 1，不冒充写完", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const restore = setRenameSeam({ rename: () => { throw new Error("injected rename failure"); } });
-  try {
-    const result = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-    assert.equal(result.code, 1);
-  } finally {
-    restore();
-  }
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    write: { rename: () => { throw new Error("injected rename failure"); } },
+  });
+  assert.equal(result.code, 1);
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), MCP_JSON_WITH_COMMENT, "没写进去");
 });
