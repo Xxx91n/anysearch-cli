@@ -404,6 +404,7 @@ test("remove --dry-run 撞上别人的同名条目：退 0、单独点名、不�
   const text = lines2.join("\n");
   assert.ok(text.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "点名保留");
   assert.ok(text.includes("上面点名的是别人的，保留"), "结论单独说明保留别人的条目");
+  assert.ok(text.includes("本次一个字节都没写"), "dry-run 保持不写文件的承诺口径");
   assert.ok(!text.includes("无需移除（幂等）"), "结论不拿幂等糊过去");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
 });
@@ -433,6 +434,7 @@ test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry
   const dryText = dryLines.join("\n");
   assert.ok(dryText.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "dry-run 点名保留");
   assert.ok(dryText.includes("上面点名的是别人的，保留"), "dry-run 结论同步说明保留");
+  assert.ok(dryText.includes("本次一个字节都没写"), "dry-run 保持不写文件口径");
   assert.ok(dryText.includes("中断也没续上"), "dry-run 指出中断");
   // 真跑：退 1、同样点名保留别人条目并提示中断没续上，文件不动。
   const realLines: string[] = [];

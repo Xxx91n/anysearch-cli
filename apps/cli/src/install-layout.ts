@@ -38,8 +38,14 @@ export const PRODUCT_COMMANDS = [
   "ans-hook-codebuddy",
 ];
 
+/** 完整产品包与同作用域历史包的 npm scope。 */
+export const PRODUCT_SCOPE = "@anysearch-cli";
+
 /** 完整产品的包名：只有一个包，全部命令都该来自它。 */
-export const PRODUCT_PACKAGE = "@anysearch-cli/cli";
+export const PRODUCT_PACKAGE = `${PRODUCT_SCOPE}/cli`;
+
+/** 本作用域下合法包名段的字符集（与 MANAGED_PACKAGE_NAME / ownership.ts 共用）。 */
+export const MANAGED_PACKAGE_SEGMENT = "[a-z0-9][a-z0-9._-]*";
 
 /** 一条命令现在归谁。 */
 export type CommandOwnerState =
@@ -215,7 +221,9 @@ export const PERCENT_PREFIX_NOTE = "这个前缀里有 %，Windows 会把它当�
  * 参数交给 cmd.exe 再解释一遍：名字里带 `&`、`|`、`^` 就成了命令分隔符。名字来自
  * node_modules 里的 package.json，不是代码里的常量，所以在入口就把形状钉死。
  */
-const MANAGED_PACKAGE_NAME = /^@anysearch-cli\/[a-z0-9][a-z0-9._-]*$/;
+const MANAGED_PACKAGE_NAME = new RegExp(
+  `^${PRODUCT_SCOPE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\/${MANAGED_PACKAGE_SEGMENT}$`,
+);
 
 /** 读一个包的 name/version/bin，读不出来（或名字不是本 scope 的形状）就是 null。 */
 function readPackageManifest(dir: string): InstalledProductPackage | null {

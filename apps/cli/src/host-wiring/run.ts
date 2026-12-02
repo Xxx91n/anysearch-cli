@@ -373,16 +373,17 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
-/** 移除撞上别人同名条目时的收尾句：dry-run、真跑和带中断的分支共用一句，省得措辞漂成多份。 */
-function foreignKeptConclusion(prefix: string, tail = ""): string {
-  return `${prefix}没有我们的条目，文件一个都没动（上面点名的是别人的，保留）${tail}。`;
+/** 移除撞上别人同名条目时的收尾句：预览（dry-run）保留「本次一个字节都没写」，真跑保留「文件一个都没动」。 */
+function foreignKeptConclusion(prefix: string, mode: "dry-run" | "real", tail = ""): string {
+  const untouched = mode === "dry-run" ? "本次一个字节都没写" : "文件一个都没动";
+  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${tail}；${untouched}。`;
 }
 
 /** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，撞上别人的条目不拿「幂等」糊过去。 */
 function idleConclusion(mode: PlanMode, op: HostOp | "preview", hasForeignKept = false): string {
   if (mode === "remove") {
     return hasForeignKept
-      ? foreignKeptConclusion("结论：")
+      ? foreignKeptConclusion("结论：", "dry-run")
       : "结论：没有我们的条目，无需移除（幂等）。";
   }
   return `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
@@ -504,7 +505,7 @@ export function runHostOperation(
     if (!writes && pendingInterruption) {
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       out(foreignKept.length > 0
-        ? foreignKeptConclusion("结论：", "；中断也没续上（上面那条）") + "\n"
+        ? foreignKeptConclusion("结论：", "dry-run", "，中断也没续上（上面那条）") + "\n"
         : "结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
@@ -540,7 +541,7 @@ export function runHostOperation(
       for (const line of foreignKept) out(line + "\n");
       out(interruptionNotice(pendingInterruption, host.id, false));
       out(foreignKept.length > 0
-        ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "；中断没续上，所以不退 0") + "\n"
+        ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real", "，中断没续上，所以不退 0") + "\n"
         : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
       return { code: 1, plan };
     }
@@ -548,7 +549,7 @@ export function runHostOperation(
     // 不能只说「幂等」让人以为清干净了。
     for (const line of foreignKept) out(line + "\n");
     out(foreignKept.length > 0
-      ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`) + "\n"
+      ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real") + "\n"
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }

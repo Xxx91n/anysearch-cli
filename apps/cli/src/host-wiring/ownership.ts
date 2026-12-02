@@ -8,7 +8,7 @@
 // args: ["-y", "@anysearch-cli/mcp"]）故意不认；按 args 认会把别人提到 anysearch
 // 的手写条目当成自己的删掉。
 
-import { PRODUCT_COMMANDS, PRODUCT_PACKAGE } from "../install-layout.js";
+import { PRODUCT_COMMANDS, PRODUCT_SCOPE, MANAGED_PACKAGE_SEGMENT } from "../install-layout.js";
 
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -21,17 +21,16 @@ function leadingCommand(nameExpr: string): string {
   return `(?:(?:[^\\s"'/\\\\]*[/\\\\])*${nameExpr}|"(?:[^"/\\\\]*[/\\\\])*${nameExpr}"|'(?:[^'/\\\\]*[/\\\\])*${nameExpr}')`;
 }
 
-// 接线 bin 与包 scope 都从 install-layout 派生，跟产品清单共用同一份真源。
+// 接线 bin、包 scope 与包名段字符集都从 install-layout 派生，跟产品清单共用同一份真源。
 const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans")
   .sort((a, b) => b.length - a.length);
-const PACKAGE_SCOPE = escapeRegex(PRODUCT_PACKAGE.slice(0, PRODUCT_PACKAGE.indexOf("/")));
-const PACKAGE_NAME_SEG = "[a-z0-9][a-z0-9._-]*";
+const PACKAGE_SCOPE = escapeRegex(PRODUCT_SCOPE);
 
 const OUR_BIN_NAME = `(?:${WIRING_BINS.map(escapeRegex).join("|")})${WIN_EXT}`;
 const PKG_RUNNER = `(?:${leadingCommand(`(?:npx|bunx)${WIN_EXT}`)}|${leadingCommand(`pnpm${WIN_EXT}`)}\\s+dlx)`;
-const PKG_SPEC = `${PACKAGE_SCOPE}\\/${PACKAGE_NAME_SEG}(?:@[^\\s"']+)?`;
+const PKG_SPEC = `${PACKAGE_SCOPE}\\/${MANAGED_PACKAGE_SEGMENT}(?:@[^\\s"']+)?`;
 const NODE_RUNTIME = leadingCommand(`node${WIN_EXT}`);
-const PKG_ENTRY_CORE = `[/\\\\]${PACKAGE_SCOPE}[/\\\\]${PACKAGE_NAME_SEG}[/\\\\]`;
+const PKG_ENTRY_CORE = `[/\\\\]${PACKAGE_SCOPE}[/\\\\]${MANAGED_PACKAGE_SEGMENT}[/\\\\]`;
 const ENTRY_EXT = `\\.[cm]?js`;
 
 /**
