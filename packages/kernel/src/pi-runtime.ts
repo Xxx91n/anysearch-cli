@@ -565,7 +565,7 @@ export interface PiAgentRuntimeOptions {
 
 /** The one archive writer: `store && sessionId` (§129 keeps that gate). */
 export interface ArchiveWiring {
-  store: ArchiveStorePort;
+  store: RuntimeStorePort;
   sessionId: string;
 }
 
