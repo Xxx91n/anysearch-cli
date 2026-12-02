@@ -862,6 +862,9 @@ export interface SummaryRebuildPlanRequest {
   currentUserTurn?: string;
 }
 
+/** Sources and gap reasons recovered for an old summary that recorded none. */
+export type SummaryLegacyInput = { sources: SummarySourceRef[]; reasons: string[] };
+
 /**
  * Everything the rebuild needs, computed without a model call.
  *
@@ -873,14 +876,16 @@ export interface SummaryRebuildPlanRequest {
  * @param db - Store connection.
  * @param req.sessionId - Session that owns the suspended summary.
  * @param req.anchorId - The suspended summary anchor.
- * @param legacy - When given, these sources and reasons replace the ones
- *   recorded in `summary_sources`; the legacy inspector passes what it
- *   recovered for an old summary that recorded no dependencies.
+ * @param legacy - When given, its sources replace the ones recorded in
+ *   `summary_sources`, its reasons are listed before this run's own reasons,
+ *   and the previous summary text is not handed to the generator. The legacy
+ *   inspector passes what it recovered for an old summary that recorded no
+ *   dependencies.
  */
 export function planSummaryRebuild(
   db: Database.Database,
   req: SummaryRebuildPlanRequest,
-  legacy?: { sources: SummarySourceRef[]; reasons: string[] },
+  legacy?: SummaryLegacyInput,
 ): SummaryRebuildPlan {
   const factBudget = req.factBudgetChars ?? SUMMARY_REBUILD_FACT_BUDGET_CHARS;
   const taskBudget = req.taskBudgetChars ?? SUMMARY_REBUILD_TASK_BUDGET_CHARS;

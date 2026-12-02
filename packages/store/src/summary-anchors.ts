@@ -30,6 +30,7 @@ import {
 import {
   planSummaryRebuild as buildRebuildPlan,
   writeRebuiltSummaryAnchor as commitRebuiltSummary,
+  type SummaryLegacyInput,
   type SummaryRebuildPlan,
   type SummaryRebuildPlanRequest,
   type SummaryRebuildWriteRequest,
@@ -134,7 +135,9 @@ export class SummaryAnchors {
   /** Plan one rebuild, handing the planner this anchor's legacy state. */
   planSummaryRebuild(req: SummaryRebuildPlanRequest): SummaryRebuildPlan {
     const legacy = legacySummaryState(this.db, req.sessionId, req.anchorId);
-    let legacyInput: { sources: SummarySourceRef[]; reasons: string[] } | undefined;
+    // Only `incomplete` reasons describe the rebuild gap. `attempted` and
+    // `failed` store retry/failure notes, which would misread as gap reasons.
+    let legacyInput: SummaryLegacyInput | undefined;
     if (legacy) {
       legacyInput = {
         sources: legacy.sources,
