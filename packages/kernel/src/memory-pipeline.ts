@@ -1496,7 +1496,7 @@ export class MemoryPipeline {
         // A shared deadline that already expired means this turn's background
         // budget is spent; do not start a call that can only fail.
         if (deadline?.aborted) return;
-        if (modelsObj && actualModel) {
+        if (models && actualModel) {
           // judgment-input assertion boundary 3/5 — consolidation pre-call.
           // Fire-and-forget: an invalid judgment input skips compression instead of
           // throwing into the agent loop (background work stays fail-open).
