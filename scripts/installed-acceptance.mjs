@@ -1643,7 +1643,7 @@ async function main() {
         check(budgets.length === 2 && budgets.every((b) => b.spent > 0),
           "两次执行各有自己的一份预算行，各自记了真实花费（不共享会话账）",
           JSON.stringify(budgets));
-        // 会话账的行还在（wireChatMemory 照旧登记会话预算，这是保留给未迁移
+        // 会话账的行还在（registerChatSession 照旧登记会话预算，这是保留给未迁移
         // 调用方的旧形式），但 CLI 聊天一次都不能让它动过一个计数器——额度
         // 记在任务账上，会话的历史账不被这轮执行花掉。
         const sessionBilled = chatCheck.prepare(

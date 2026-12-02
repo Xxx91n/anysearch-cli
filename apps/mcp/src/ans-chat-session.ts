@@ -9,11 +9,6 @@
 // Design: no handle means a fresh single-shot session; a threaded handle is
 // ensureSession()-ed and reused — that is the only path to L1/L2 continuity.
 //
-// Design: the resolver returns no wiring for malformed or unregisterable
-// handles — a failed mint is not cached, so a later call retries. The tool
-// stops when a known conversation cannot be wired (#299); otherwise the
-// original fail-open behavior remains available for new and unknown handles.
-//
 // Design: callers that deliberately thread one handle share its anchors; the
 // last write wins. Isolation is a different handle, and the store (not the
 // handle) is the principal boundary (#130).
@@ -22,52 +17,23 @@
 // history, so a threaded handle is a new recovery each call. The recovery
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
-import type {
-  BudgetLedgerPort,
-  CompositionResult,
-  ConsolidationUsage,
-  CredentialFileNotice,
-  RunUsage,
-  BudgetStopReason,
-  SessionPort,
-  RuntimeStorePort,
-  ChatSessionPort,
-  SummaryUsage,
+import {
+  type ConsolidationUsage,
+  type CredentialFileNotice,
+  type RunUsage,
+  type BudgetStopReason,
+  type SummaryUsage,
+  type ChatSessionFault,
+  type SessionBudgetFault,
 } from "@anysearch-cli/kernel";
 import {
   formatConsolidateScope,
   formatConsolidateMaterialFeed,
   notableMaterialFeeds,
   formatConsolidateQuotes,
-  toBudgetCaps,
-  type BudgetConfig,
   type ConsolidateReport,
 } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
-
-/**
- * 三份类型都要：本文件用的是 `SessionPort` 里开会话、登记会话、登记/释放额度
- * 那几口；同一份对象还要原样交给 `PiAgentRuntime`（`RuntimeStorePort`）和
- * `runChatAttempt`（`ChatSessionPort`）。
- */
-export interface AnsChatSessionWiring {
-  store?: SessionPort & RuntimeStorePort & ChatSessionPort;
-  sessionId?: string;
-  // Design: the ledger travels only with a registered session row whose budget
-  // setup succeeded — the runtime budgets on `store && sessionId && ledger`, so
-  // neither a fail-open registration nor a failed budget setup may leave a
-  // ledger that could settle against an absent row or abort `agent.prompt`
-  // (#178, CodeRabbit #200).
-  ledger?: BudgetLedgerPort;
-}
-
-// The chat handle rule is enforced here, not on the wire (tool-schemas.ts leaves
-// sessionId unconstrained so a malformed handle fails open): visible ASCII,
-// 1..128 chars, and the value becomes a SQLite key, so control characters and
-// unbounded lengths are refused. Consolidation is the exception — there the same
-// field names a scope and a bad value fails CLOSED (ConsolidateScopeError).
-const HANDLE_MAX_CHARS = 128;
-const HANDLE_PATTERN = /^[\x21-\x7E]+$/;
 
 // The answer's text half lists at most this many materials, attention-needing
 // ones first; anything past it is only in structuredContent — including
@@ -79,15 +45,6 @@ function attentionNote(notable: number): string {
   if (notable === 0) return "";
   if (notable > MATERIAL_LINES_IN_TEXT) return ", and more than this list can show still need attention";
   return ", the ones that need attention first";
-}
-
-export function isValidSessionHandle(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= HANDLE_MAX_CHARS &&
-    HANDLE_PATTERN.test(value)
-  );
 }
 
 /**
@@ -129,118 +86,32 @@ export function resetAnsChatSessionWarnings(): void {
 }
 
 /**
- * #187: synchronize the Active Domain's optional [budget] at the same point the
- * session row is registered. A declared section initializes/refreshes caps; its
- * later absence releases an existing row to unlimited (spend history kept).
- * A session that never had [budget] gets no row -> unmetered (pass). Budget
- * setup is fail-open: a broken ledger must not turn a usable chat session into
- * a failed call (no row / unlimited caps is the safe unmetered state).
- * Returns false when setup failed; the caller then omits the ledger so an
- * unusable ledger cannot abort `agent.prompt` (CodeRabbit #200).
- * Known limitation: the Active Domain is sampled at registration only, so a
- * mid-session domain switch (or a long-lived MCP process whose config snapshot
- * predates the TOML edit) does not re-initialize caps until the next process
- * start.
- *
- * #303: `ans_chat` no longer calls this on the normal path — its runs bill the
- * call's own task (`wireTaskBudget`). What remains here is the degraded path
- * (a store with no task registry, so the run has no task to bill) and the
- * direct callers/tests of `resolveAnsChatSession` that read the session form.
+ * The host's words for a [budget] fault at registration. The rule itself
+ * (declare -> init, absent -> release, any fault -> unmetered) lives in the
+ * kernel; what differs per host is the sentence and when it may repeat, so a
+ * resident MCP server dedupes by the corner instead of printing one line per
+ * call.
  */
-function registerSessionBudget(store: SessionPort, sessionId: string, budget?: BudgetConfig): boolean {
-  if (budget) {
-    const init = store.initBudget;
-    if (!init) {
-      warnOnce("budget", "session store lacks initBudget — continuing unmetered");
-      return false;
-    }
-    try {
-      init.call(store, sessionId, toBudgetCaps(budget));
-      return true;
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      warnOnce("budget:" + msg, "budget initialization failed (" + msg + ") — continuing unmetered");
-      return false;
-    }
-  }
-  // No [budget]: release a pre-existing row (a fresh session has no row, so
-  // this is a no-op). Stores without the seam simply have nothing to release.
-  const clear = store.clearBudgetCaps;
-  if (!clear) return true;
-  try {
-    clear.call(store, sessionId);
-    return true;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    warnOnce("budget-clear:" + msg, "budget release failed (" + msg + ") — continuing unmetered");
-    return false;
+export function warnSessionBudgetFault(fault: SessionBudgetFault): void {
+  if (fault.kind === "init-missing") {
+    warnOnce("budget", "session store lacks initBudget — continuing unmetered");
+  } else if (fault.kind === "init-failed") {
+    warnOnce("budget:" + fault.message, "budget initialization failed (" + fault.message + ") — continuing unmetered");
+  } else {
+    warnOnce("budget-clear:" + fault.message, "budget release failed (" + fault.message + ") — continuing unmetered");
   }
 }
 
-/**
- * Resolve the store/sessionId pair handed to PiAgentRuntime.
- *
- * @param eng - Composition result carrying the session store.
- * @param requested - `AnsChatInput.sessionId`, already type-checked by AJV; the
- *   runtime guard here also covers direct callers and non-string test input.
- * @param opts.sessionBudget - false when this call already has its own task
- *   budget: the handle then only restores context, and the session's [budget]
- *   row is neither initialized nor released. Defaults to true (the session
- *   form every unmigrated caller still runs).
- * @returns the store and handle when they are usable. On the session form the
- *   engine ledger travels with them (#178); on the context form the ledger is
- *   undefined and the run bills its own task instead. With no usable handle,
- *   store and sessionId are absent, which closes the runtime's
- *   store-and-sessionId gate (single-shot / no memory).
- */
-export async function resolveAnsChatSession(
-  eng: CompositionResult,
-  requested?: unknown,
-  opts: { sessionBudget?: boolean } = {},
-): Promise<AnsChatSessionWiring> {
-  const store = eng.store;
-  const sessionBudget = opts.sessionBudget !== false;
-  // SessionPort guarantees these, but a hand-built mock engine may not; a
-  // loud fallback beats a TypeError in the tool handler.
-  if (!store || typeof store.createSession !== "function" || typeof store.ensureSession !== "function") {
+/** The same wording the tool uses for a registration fault it did not cause. */
+export function warnSessionRegistrationFault(fault: ChatSessionFault): void {
+  if (fault.kind === "no-seams") {
     warnOnce("store", "session store lacks createSession/ensureSession — continuing without memory");
-    return {};
-  }
-
-  if (requested !== undefined) {
-    if (!isValidSessionHandle(requested)) {
-      warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
-      return {};
-    }
-    try {
-      // FK safety: resume_anchors.session_id and messages.session_id reference
-      // sessions(id), and the store runs foreign_keys = ON. A handle minted by a
-      // previous process is not in this store's sessions table yet.
-      await store.ensureSession(requested, "mcp");
-      if (!sessionBudget) return { store, sessionId: requested };
-      const budgetReady = registerSessionBudget(store, requested, eng.config?.budget);
-      return { store, sessionId: requested, ledger: budgetReady ? eng.ledger : undefined };
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      warnOnce("register:" + msg, "session row registration failed (" + msg + ") — memory wiring unavailable");
-      return {};
-    }
-  }
-
-  try {
-    const session = await store.createSession("mcp");
-    const id = session?.id;
-    if (!isValidSessionHandle(id)) {
-      warnOnce("mint", "createSession returned an empty/malformed id — continuing without memory");
-      return {};
-    }
-    if (!sessionBudget) return { store, sessionId: id };
-    const budgetReady = registerSessionBudget(store, id, eng.config?.budget);
-    return { store, sessionId: id, ledger: budgetReady ? eng.ledger : undefined };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    warnOnce("mint:" + msg, "createSession failed (" + msg + ") — continuing without memory");
-    return {};
+  } else if (fault.kind === "mint-invalid") {
+    warnOnce("mint", "createSession returned an empty/malformed id — continuing without memory");
+  } else if (fault.kind === "mint-failed") {
+    warnOnce("mint:" + fault.message, "createSession failed (" + fault.message + ") — memory wiring unavailable");
+  } else {
+    warnOnce("register:" + fault.message, "session row registration failed (" + fault.message + ") — memory wiring unavailable");
   }
 }
 

@@ -97,6 +97,55 @@ async function stallingEndpoint(onRequest: () => void) {
   };
 }
 
+/**
+ * A local OpenAI-compatible endpoint that answers one prompt in SSE. `-p`
+ * prints progress on stderr and the answer on stdout; this is what gives the
+ * run something to finish with.
+ */
+function sseChunk(delta: unknown, finish: string | null, usage?: unknown) {
+  return "data: " + JSON.stringify({
+    id: "chat-exit", object: "chat.completion.chunk", created: 1, model: "gpt-5",
+    choices: [{ index: 0, delta, finish_reason: finish }],
+    ...(usage ? { usage } : {}),
+  }) + "\n\n";
+}
+
+async function answeringEndpoint(answer: string) {
+  const sockets = new Set<Socket>();
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain the request before answering */ }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end([
+      sseChunk({ role: "assistant", content: answer }, null),
+      sseChunk({}, "stop", {
+        prompt_tokens: 60, completion_tokens: 8, total_tokens: 68,
+        prompt_tokens_details: { cached_tokens: 0 },
+      }),
+      "data: [DONE]\n\n",
+    ].join(""));
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  server.once("listening", () => listening.resolve());
+  server.listen(0, "127.0.0.1");
+  await listening.promise;
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("endpoint did not bind a TCP port");
+  return {
+    port: address.port,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      await closed.promise;
+    },
+  };
+}
+
 test("no question is a usage error: exit 2", async () => {
   const f = isolate();
   try {
@@ -129,6 +178,42 @@ test("no interrupted turn to continue: exit 1", async () => {
 // an undeclared budget has no row to enforce, so a fake id is enough.
 const CHAT_TASK = { taskId: "cli-chat-fake", kind: "cli.chat", role: "business" as const, attachSession: () => {} };
 
+test("-p keeps progress on stderr and only the answer on stdout", async () => {
+  // The writer's EPIPE handling is covered in packages/retriever/test/stderr.test.ts.
+  // This test owns the host split: progress lines go to stderr, stdout carries
+  // only the answer.
+  const f = isolate();
+  const endpoint = await answeringEndpoint("the answer");
+  const realOut = process.stdout.write.bind(process.stdout);
+  const realErr = process.stderr.write.bind(process.stderr);
+  let stdout = "";
+  let stderr = "";
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    const text = String(chunk);
+    // node:test writes its own V8-serialized protocol to stdout; those chunks
+    // carry control bytes. Keep only the CLI's printable writes.
+    if (!/[\x00-\x08\x0e-\x1f]/.test(text)) stdout += text;
+    return true;
+  }) as typeof process.stdout.write;
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
+    assert.equal(code, 0);
+    assert.match(stderr, /\[session\] /, "progress must reach stderr: " + JSON.stringify(stderr));
+    assert.equal(stdout.trim(), "the answer",
+      "stdout must carry the answer only: " + JSON.stringify(stdout));
+  } finally {
+    process.stdout.write = realOut;
+    process.stderr.write = realErr;
+    await endpoint.close();
+    f.restore();
+  }
+});
+
 test("Ctrl-C during the model call: exit 130", async () => {
   const f = isolate();
   const endpoint = await stallingEndpoint(() => {
@@ -141,6 +226,32 @@ test("Ctrl-C during the model call: exit 130", async () => {
     const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
     assert.equal(code, 130);
   } finally {
+    await endpoint.close();
+    f.restore();
+  }
+});
+
+test("Ctrl-C in an interactive run only reports an answer it held back", async () => {
+  const f = isolate();
+  const endpoint = await stallingEndpoint(() => {
+    process.emit("SIGINT");
+  });
+  const realErr = process.stderr.write.bind(process.stderr);
+  let stderr = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    pointAtModel(endpoint.port);
+    // No -p: the answer streams as it arrives, so nothing is buffered and no
+    // "the model answered but the close-out was interrupted" line is owed.
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["hello"]));
+    assert.equal(code, 130);
+    assert.ok(!stderr.includes("模型已答完"),
+      "an interrupted interactive run must not claim a buffered answer: " + JSON.stringify(stderr));
+  } finally {
+    process.stderr.write = realErr;
     await endpoint.close();
     f.restore();
   }

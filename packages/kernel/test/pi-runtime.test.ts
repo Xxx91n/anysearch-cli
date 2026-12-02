@@ -1925,7 +1925,7 @@ console.log("---");
 // the production paths (ans chat / ans_chat both omitted the pair); the runtime
 // now names the missing wiring, and the wired path is exercised against a REAL
 // SqliteSessionStore. This proves the kernel boundary — the CLI wiring
-// itself is covered by apps/cli/test/chat-memory-wiring.test.ts.
+// itself is covered by packages/kernel/test/chat-session-register.test.ts.
 {
   const seenContexts: any[][] = [];
   const capturingStreamFn = (_model: any, context: any, _o?: any) => {

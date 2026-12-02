@@ -25,8 +25,8 @@
 //   handler never runs). Squashing it into the fail-open branch would start the
 //   very work the gate exists to refuse;
 // - downstream, a chat whose domain declares [budget] cannot establish a task
-//   budget without a registered task, and that run stops (see
-//   commands/chat-task-budget.ts).
+//   budget without a registered task, and that run stops (see the kernel's
+//   `wireTaskBudget`, which `runChatTurn` reaches).
 //
 // Run from tests: pnpm --filter @anysearch-cli/cli test
 
@@ -91,9 +91,9 @@ function warnOnce(msg: string): void {
  * degrades to `undefined` (nothing registered) plus a named stderr line, so
  * the command still runs — the same shape an un-openable registry produces.
  *
- * Exported for tests the same way wireChatMemory/wireChatTaskBudget are: the
- * guard is a wiring unit, and its contract (throw -> degraded, never escapes)
- * is what a broken-registry day actually exercises.
+ * Exported for tests the same way the budget seam is: the guard is a wiring
+ * unit, and its contract (throw -> degraded, never escapes) is what a
+ * broken-registry day actually exercises.
  */
 export function tryRegister<T>(write: () => T, label: string): T | undefined {
   try {

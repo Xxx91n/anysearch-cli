@@ -6,9 +6,9 @@
 // resolver's `[config] …` line. This drives the real `runChat` against a broken
 // file and counts the sentences, which is the behaviour the user sees.
 //
-// It imports `runChat` directly, which chat-memory-wiring.test.ts avoids for its
-// own reasons; under this package's tsx test lane the ESM-only pi runtime loads
-// fine, and the command fails before anything that needs a live model.
+// It imports `runChat` directly; under this package's tsx test lane the ESM-only
+// pi runtime loads fine, and the command fails before anything that needs a live
+// model.
 //
 // Run: pnpm --filter @anysearch-cli/cli test
 
