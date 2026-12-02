@@ -1,0 +1,138 @@
+// scripts/check-version-lockstep.mjs: what the exit codes mean (0 clean /
+// 1 drift / 2 the check could not run or had nothing to check), which files
+// discovery covers, and the drift each target has to catch.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const CLI = fileURLToPath(new URL("../check-version-lockstep.mjs", import.meta.url));
+const FLOOR = ">=22.19.0";
+
+function write(root, rel, content) {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function json(root, rel, value) {
+  write(root, rel, JSON.stringify(value, null, 2) + "\n");
+}
+
+function check(root) {
+  const result = spawnSync(process.execPath, [CLI], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, ANS_CHECK_VERSION_LOCKSTEP_ROOT: root },
+  });
+  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+/** A clean checkout: root, one published app, one private package, both inline copies. */
+function fixture(t, overrides = {}) {
+  const {
+    version = "1.2.3",
+    cliVersion = version,
+    cliFloor = FLOOR,
+    kernelFloor = ">=22.0.0",
+    mcp = version,
+    dsh = version,
+  } = overrides;
+  const root = mkdtempSync(path.join(os.tmpdir(), "ans-version-lockstep-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  json(root, "package.json", { name: "root", private: true, version, engines: { node: FLOOR } });
+  json(root, "apps/cli/package.json", { name: "@x/cli", version: cliVersion, engines: { node: cliFloor } });
+  json(root, "packages/kernel/package.json", { name: "@x/kernel", private: true, version, engines: { node: kernelFloor } });
+  write(root, "packages/retriever/src/providers/provider-facts.ts", `export const MCP_CLIENT_VERSION = "${mcp}";\n`);
+  write(root, "apps/dsh-plugin/src/index.ts", `const init = { clientInfo: { name: 'anysearch-dsh-plugin', version: '${dsh}' } };\n`);
+  return root;
+}
+
+test("every manifest and both inline copies on the same version passes", (t) => {
+  const run = check(fixture(t));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /3 package\.json files, 1 MCP client version, 1 dsh inline version checked, 0 violations/);
+});
+
+test("a workspace manifest on another version exits 1 and names the file", (t) => {
+  const run = check(fixture(t, { cliVersion: "1.2.2" }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: version "1\.2\.2" != "1\.2\.3"/);
+});
+
+test("the MCP client constant drifting exits 1", (t) => {
+  const run = check(fixture(t, { mcp: "1.2.2" }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] packages\/retriever\/src\/providers\/provider-facts\.ts: MCP_CLIENT_VERSION "1\.2\.2" != "1\.2\.3"/);
+});
+
+test("the dsh inline client version drifting exits 1", (t) => {
+  const run = check(fixture(t, { dsh: "1.2.2" }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/dsh-plugin\/src\/index\.ts: inline client version "1\.2\.2" != "1\.2\.3"/);
+});
+
+test("a publish-ready package must declare the shared Node floor", (t) => {
+  const run = check(fixture(t, { cliFloor: ">=22.0.0" }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: engines\.node ">=22\.0\.0" != ">=22\.19\.0"/);
+});
+
+test("a private package may keep a lower Node floor", (t) => {
+  const run = check(fixture(t, { kernelFloor: ">=20.0.0" }));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.doesNotMatch(run.stdout, /packages\/kernel\/package\.json/);
+});
+
+test("a package added later is covered without editing the checker", (t) => {
+  const root = fixture(t);
+  json(root, "apps/late/package.json", { name: "@x/late", version: "1.2.2", engines: { node: FLOOR } });
+  const run = check(root);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/late\/package\.json: version "1\.2\.2" != "1\.2\.3"/);
+});
+
+test("no workspace manifest exits 2 instead of passing a root-only scan", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ans-version-lockstep-empty-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  json(root, "package.json", { name: "root", private: true, version: "1.2.3" });
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /refusing to pass with nothing checked/);
+});
+
+test("a checkout with no MCP constant exits 2", (t) => {
+  const root = fixture(t);
+  write(root, "packages/retriever/src/providers/provider-facts.ts", "export const other = 1;\n");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /no MCP_CLIENT_VERSION export found — refusing to pass with nothing checked/);
+});
+
+test("a checkout with no dsh inline version exits 2", (t) => {
+  const root = fixture(t);
+  write(root, "apps/dsh-plugin/src/index.ts", "export const other = 1;\n");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /no dsh inline client version found — refusing to pass with nothing checked/);
+});
+
+test("an unreadable root manifest exits 2", (t) => {
+  const root = fixture(t);
+  write(root, "package.json", "{ not json");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /cannot read the root package\.json/);
+});
+
+test("a root manifest with no version exits 2", (t) => {
+  const root = fixture(t);
+  json(root, "package.json", { name: "root", private: true });
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /the root package\.json has no version/);
+});

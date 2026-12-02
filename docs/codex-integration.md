@@ -44,7 +44,7 @@ These facts were checked on a real host (0.142.5). Do not guess them:
 ## 1. Install (fresh machine)
 
 ```bash
-npm i -g @anysearch-cli/cli @anysearch-cli/mcp @anysearch-cli/plugin
+npm i -g @anysearch-cli/cli
 ans doctor            # env/keys/providers self-check
 ```
 
@@ -101,7 +101,7 @@ dependency. Codex exits when a required MCP server fails.
 
 **Option A — project layer** (`<project>/.codex/hooks.json`): copy
 `configs/codex/hooks.json` from the installed plugin package
-(`$(npm root -g)/@anysearch-cli/plugin/configs/codex/hooks.json`). The project
+(`$(npm root -g)/@anysearch-cli/cli/plugin/configs/codex/hooks.json`). The project
 must be trusted (`[projects.'<path>'] trust_level = "trusted"` in the user
 config). Accept the hook trust prompt once per definition.
 
@@ -136,7 +136,7 @@ What each hook does:
   distilled summary as `additionalContext` for the next turn.
 
 **Optional — project `AGENTS.md` hint.** The plugin ships a ready-made
-anysearch block at `$(npm root -g)/@anysearch-cli/plugin/AGENTS.md`. It holds
+anysearch block at `$(npm root -g)/@anysearch-cli/cli/plugin/AGENTS.md`. It holds
 the `ans_*` tool whitelist, fail-open behavior, and namespace conventions.
 Paste it into your project's `AGENTS.md` so the host agent knows the `ans_*`
 tools. It also learns that hook and server failures degrade gracefully.

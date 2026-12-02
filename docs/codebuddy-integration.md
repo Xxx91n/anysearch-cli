@@ -16,7 +16,7 @@ word for word.
 ## 1. Install (fresh machine)
 
 ```bash
-npm i -g @anysearch-cli/cli @anysearch-cli/mcp @anysearch-cli/plugin
+npm i -g @anysearch-cli/cli
 ans doctor            # 22 pass expected; keys/providers/domains self-check
 ans domain docs       # optional: pin the demo domain (persists to ~/.ans/config.env) <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
 ```
