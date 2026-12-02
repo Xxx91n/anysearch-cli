@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Docs install check: every documented global install is the single package.
+// Docs install check: the integration docs' and READMEs' global installs are
+// the single package.
 //
 // `docs/*-integration.md`, `README.md` and `README.zh-CN.md` may only tell a
 // reader to `npm i -g @anysearch-cli/cli` (the complete product) or

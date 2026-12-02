@@ -121,6 +121,18 @@ test("a checkout with no dsh inline version exits 2", (t) => {
   assert.match(run.stderr, /no dsh inline client version found — refusing to pass with nothing checked/);
 });
 
+test("a checkout the scanner cannot read exits 2 instead of throwing", (t) => {
+  const root = fixture(t);
+  // A file where the workspace directory should be makes discovery fail with
+  // ENOTDIR; an uncaught throw would leave Node's own exit code 1, which the
+  // 0/1/2 contract forbids.
+  rmSync(path.join(root, "apps"), { recursive: true, force: true });
+  write(root, "apps", "not a directory\n");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /cannot read the checkout/);
+});
+
 test("an unreadable root manifest exits 2", (t) => {
   const root = fixture(t);
   write(root, "package.json", "{ not json");

@@ -76,8 +76,7 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // mechanical stop before a push, so a broken URL policy guard, change policy,
 // workflow checker, backfill fixture check, dependabot directory check, skill
 // checker, probe helper, version lockstep or docs install check should not wait
-// for CI to notice. Incremental pushes
-// skip all of it.
+// for CI to notice. Incremental pushes skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.

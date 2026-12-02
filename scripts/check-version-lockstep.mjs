@@ -81,19 +81,26 @@ function typeScriptFiles(dir, found = []) {
 function inlineVersions() {
   const mcp = [];
   const dsh = [];
+  const unreadable = [];
   for (const group of WORKSPACE_DIRS) {
     for (const file of typeScriptFiles(path.join(ROOT, group))) {
-      const text = fs.readFileSync(file, "utf8");
+      let text;
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch (error) {
+        unreadable.push({ file, message: error.message });
+        continue;
+      }
       const mcpMatch = text.match(MCP_CONSTANT);
       if (mcpMatch) mcp.push({ file, value: mcpMatch[1] });
       const dshMatch = text.match(DSH_INLINE);
       if (dshMatch) dsh.push({ file, value: dshMatch[1] });
     }
   }
-  return { mcp, dsh };
+  return { mcp, dsh, unreadable };
 }
 
-function run() {
+function check() {
   let expected;
   try {
     expected = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
@@ -116,6 +123,16 @@ function run() {
   }
 
   const inline = inlineVersions();
+  for (const { file, message } of inline.unreadable) {
+    process.stdout.write("[ERROR] " + relative(file) + ": " + message + "\n");
+  }
+  if (inline.unreadable.length > 0) {
+    process.stderr.write(
+      "check-version-lockstep: cannot read " + inline.unreadable.length + " source file" +
+      (inline.unreadable.length === 1 ? "" : "s") + " — refusing to pass\n",
+    );
+    return 2;
+  }
   if (inline.mcp.length === 0) {
     process.stderr.write("check-version-lockstep: no MCP_CLIENT_VERSION export found — refusing to pass with nothing checked\n");
     return 2;
@@ -165,6 +182,15 @@ function run() {
   );
   if (unreadable > 0) return 2;
   return violations === 0 ? 0 : 1;
+}
+
+function run() {
+  try {
+    return check();
+  } catch (error) {
+    process.stderr.write("check-version-lockstep: cannot read the checkout: " + error.message + "\n");
+    return 2;
+  }
 }
 
 process.exitCode = run();
