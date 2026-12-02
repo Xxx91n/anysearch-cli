@@ -128,8 +128,8 @@ export class MemoryFusion {
     // a test replaces that method to interpose a write between the keyword read
     // and the vector read, and recall must go through the replaced one.
     private readonly keywordLane: (query: string, limit: number, objectForms?: readonly string[]) => MemoryHit[],
-    // The store's dbQuery: one implementation of "read through this
-    // connection", needed only because the multi-query helper takes that shape.
+    // The multi-query helper only takes a duck-typed { dbQuery } shape, so the
+    // store's own implementation is passed in rather than copied here.
     private readonly dbQuery: <Row = unknown>(sql: string, ...params: unknown[]) => Row[],
   ) {
     this.searchAllResults = db.prepare(
@@ -192,7 +192,7 @@ export class MemoryFusion {
     const objectResolution = resolveQueryObject(this.liveEntities(), query);
     if (objectResolution.kind === "ambiguous") this.tel.entity.crossScriptAmbiguousQueries += 1;
     const objectForms = objectResolution.kind === "resolved" ? objectResolution.forms : undefined;
-    // Knowledge arm (sixth, weight 0.5, conditional activation).
+    // semantic arm (sixth, weight 0.5, conditional activation).
     // Each knowledge lane reads up to `limit`, then relevance decides their
     // combined order. The Chinese keyword lane stays active without vectors.
     const semHitsRaw = await this.semanticArmRows(query, limit, objectForms, queryVector);
@@ -307,7 +307,7 @@ export class MemoryFusion {
     // misreading as all-queries activation).
     const relHitsM = this.relationArmRows(queries[0] ?? "", limit);
     if (relHitsM.length > 0) arms.push({ label: "relation", ids: relHitsM.map((h) => String(h.rowid)) });
-    // Knowledge arm joins the RRF; its negative ids are resolved from
+    // semantic arm joins the RRF; its negative ids are resolved from
     // semantic_memories in fts5.ts.
     // #277: the same object gate the single-query path applies — both recall
     // lanes must answer for the object the query names, or the multi-query path
@@ -451,7 +451,7 @@ export class MemoryFusion {
     return out;
   }
 
-  // Knowledge arm scoring. Full-table JS cosine over live semantic rows, same
+  // semantic arm scoring. Full-table JS cosine over live semantic rows, same
   // pattern as vectorArmRows. Synthetic negative rowids (-semantic_memories.id)
   // keep the RRF id-space collision-free vs retrieval_results.
   private async semanticArmRows(query: string, limit: number, objectForms: readonly string[] | undefined, queryVector: Float32Array | null): Promise<MemoryHit[]> {
