@@ -43,7 +43,7 @@ These facts were checked on a real host (agy 1.2.5). Do not guess them:
 ## 1. Install (fresh machine)
 
 ```bash
-npm i -g @anysearch-cli/cli @anysearch-cli/mcp @anysearch-cli/plugin
+npm i -g @anysearch-cli/cli
 ans doctor            # env/keys/providers self-check
 ```
 
@@ -92,7 +92,7 @@ stalls headless turns.
 
 Both files are read: `~/.gemini/antigravity-cli/hooks.json` (preferred) and <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
 `~/.gemini/config/hooks.json`. Copy the shipped template <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
-`$(npm root -g)/@anysearch-cli/plugin/configs/antigravity/hooks.json` into
+`$(npm root -g)/@anysearch-cli/cli/plugin/configs/antigravity/hooks.json` into
 one of them. The top-level key (`"anysearch"`) is an arbitrary hook group
 name. If the file already exists, merge under your own names:
 

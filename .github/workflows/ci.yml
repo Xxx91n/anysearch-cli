@@ -53,6 +53,13 @@ jobs:
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
         run: node scripts/check-url-policy.mjs
+      # Design: neither step takes a lane `if` — a docs-only PR is exactly where
+      # a documented install command changes, and the version lockstep rides
+      # along so the pair never depends on how the PR was classified.
+      - name: Version lockstep check — one version across every manifest and inline constant
+        run: node scripts/check-version-lockstep.mjs
+      - name: Docs install check — every documented install is the single package
+        run: node scripts/check-docs-install.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"

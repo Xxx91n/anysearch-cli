@@ -34,7 +34,7 @@ These facts were checked on a real host. Do not guess them:
 ## 1. Install (fresh machine)
 
 ```bash
-npm i -g @anysearch-cli/cli @anysearch-cli/mcp @anysearch-cli/plugin
+npm i -g @anysearch-cli/cli
 ans doctor            # env/keys/providers self-check
 ans domain docs       # optional: pin the demo domain
 ```
