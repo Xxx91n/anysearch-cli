@@ -61,6 +61,9 @@ export * from "./domain-constraint";
 // Explicit consolidation seams (D4/D5): one summarize + fidelity gate + usage
 // ledger shared by `ans consolidate` and `ans_chat operation=consolidate`.
 export * from "./consolidation";
+// The receipt for "did this consolidation run finish?": one decision, so the
+// two hosts cannot disagree about exit code vs isError.
+export * from "./consolidate-outcome";
 
 // S1 query rewrite (pure + LLM seam, fail-open).
 export * from "./query-rewrite";

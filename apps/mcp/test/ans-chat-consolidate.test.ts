@@ -192,12 +192,32 @@ async function callConsolidate(args: Record<string, unknown>) {
   // llmUnavailable (the honest shape), and the new count fields are present.
   // idsB holds three revisions of one URL; only the newest is live (#613).
   const res = await callConsolidate({ memoryIds: [idsB[idsB.length - 1]!], allowSingleEvidence: true });
-  assert(!isError(res), "a single-evidence run without an LLM is a report, not an error");
+  // #778: this run reached the model seam, had no model, and wrote nothing.
+  // That is "nothing finished", so it is an error result now — the old success
+  // flag was the MCP host missing the CLI's fourth condition.
+  assert(isError(res), "a run that called no model and wrote nothing is an error result (#778)");
+  assert(/nothing was written/i.test(textOf(res)), "the error says nothing was written");
   const sc = res?.result?.structuredContent as any;
   assert(sc?.report?.clustersTriggered === 1 && sc?.report?.llmUnavailable === 1,
     "one material reaches the single-evidence path before the unavailable LLM");
   assert(sc?.counts?.verifyRejected === 0, "counts carries verifyRejected");
   assert(sc?.counts?.correctionsIncomplete === 0, "counts carries correctionsIncomplete");
+}
+
+// --- 8b. #778: the other half of the fourth condition — a run that DID write
+//         something is not "nothing finished", even with the model absent ---
+{
+  const { consolidationIsError, consolidationOutcome } = await import("@anysearch-cli/kernel");
+  const base = {
+    dryRun: false, budgetRejected: 0, correctionsIncomplete: 0, conflicts: 0,
+    llmUnavailable: 0, noConclusion: 0, add: 0, update: 0,
+  };
+  assert(consolidationIsError(consolidationOutcome({ ...base, llmUnavailable: 1 })),
+    "model absent and nothing written -> error");
+  assert(!consolidationIsError(consolidationOutcome({ ...base, llmUnavailable: 1, add: 1 })),
+    "model absent but an add landed -> the run finished some work, no error");
+  assert(!consolidationIsError(consolidationOutcome({ ...base, noConclusion: 1, update: 1 })),
+    "model gave no conclusion but an update landed -> no error");
 }
 
 // --- 9. #261: the result renders refusal and incomplete details for

@@ -18,6 +18,9 @@ import {
   taskBudgetMetering,
   wireTaskBudget,
   CONSOLIDATION_UNMETERED_TEXT,
+  consolidationExitCode,
+  consolidationOutcome,
+  consolidationOutcomeMessage,
   MISSING_CONSOLIDATION_USAGE,
   MISSING_CONSOLIDATION_CACHE,
   MISSING_CONSOLIDATION_COST,
@@ -509,47 +512,13 @@ export async function runConsolidate(argv: string[]): Promise<number> {
     process.stdout.write("budget: unmetered — " + CONSOLIDATION_UNMETERED_TEXT[metering.reason] + ".\n");
   }
 
-  // Design: any budget refusal makes the run incomplete, so it must not exit 0.
-  // The partial-work case matters too — an earlier cluster may have written
-  // knowledge before a later one was refused, and exiting 0 there would tell an
-  // automated caller the whole scope was handled. The report above already
-  // shows what landed; the exit code carries "not finished".
-  if (r.budgetRejected > 0) {
-    process.stderr.write(
-      "ans consolidate: stopped by this run's budget (" + r.budgetRejected +
-        " call(s) refused); " +
-        (r.add + r.update === 0 ? "nothing was written." : "the rest of the scope was not processed.") + "\n",
-    );
-    return 1;
+  // Design (#758/#778): "did this run finish?" is one decision, made in the
+  // kernel so `ans_chat operation=consolidate` cannot answer it differently.
+  // This host only prints that decision and turns it into an exit code.
+  const outcome = consolidationOutcome(r);
+  const outcomeMessage = consolidationOutcomeMessage(outcome, r);
+  if (outcomeMessage !== null) {
+    process.stderr.write("ans consolidate: " + outcomeMessage + "\n");
   }
-  // A withheld correction is the same kind of "not finished": the caller asked
-  // for a correction and it did not land. The previous knowledge stays live and
-  // the report says which stage failed, but exit 0 would read as success to an
-  // automated caller that only checks the code.
-  if (r.correctionsIncomplete > 0) {
-    process.stderr.write(
-      "ans consolidate: " + r.correctionsIncomplete +
-        " correction(s) not completed (merge, re-judge, or final check); those rows keep their previous knowledge." +
-        (r.update > 0 ? (r.dryRun ? " " + r.update + " other correction(s) would land." : " " + r.update + " other correction(s) did land.") : "") + "\n",
-    );
-    return 1;
-  }
-  // Design: #262 (D11) — an unresolved concurrent conflict is "not finished"
-  // too: the caller's correction did not land and the current knowledge was
-  // not replaced by this run. Both sides' evidence is printed above; exit 0
-  // would read as success to an automated caller that only checks the code.
-  // (Dry-run keeps this exit: the repo already treats a previewed withheld
-  // correction as exit 1, and a previewed conflict is the same kind of
-  // "this would not finish" fact.)
-  if (r.conflicts > 0) {
-    process.stderr.write(
-      "ans consolidate: " + r.conflicts +
-        " concurrent correction conflict(s) unresolved — this run did not replace the current knowledge; both sides' evidence is printed above.\n",
-    );
-    return 1;
-  }
-  // A cluster that answered without a conclusion wrote nothing, the same as a
-  // missing model. It is counted separately so the operator looks in the right
-  // place, but the exit code still says "this run finished nothing".
-  return (r.llmUnavailable > 0 || r.noConclusion > 0) && r.add === 0 && r.update === 0 ? 1 : 0;
+  return consolidationExitCode(outcome);
 }
