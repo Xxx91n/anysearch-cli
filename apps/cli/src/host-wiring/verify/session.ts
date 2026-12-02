@@ -82,7 +82,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   };
 }
 
-/** 喂一次录制载荷；早期失败在这里直接返回，其余判定见 evaluate()。 */
+/** 喂一次录制载荷；早期失败在这里直接返回，超时由 onTimeout 判，退出后的判定见 evaluate()。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
   if (!existsSync(options.bin)) {
     return Promise.resolve({
