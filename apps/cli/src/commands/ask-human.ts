@@ -17,13 +17,13 @@ export function canAskTerminal(env: NodeJS.ProcessEnv, input: TerminalInput): bo
 }
 
 /**
- * 没有 TTY 就不给 adapter，kernel 走无人可问的路径。
+ * 没有 TTY 或 ANS_NO_INTERACTIVE 被置位就不给 adapter，kernel 走无人可问的路径。
  * 如果 TTY 在运行中消失，每次提问前会再检查一次，返回 cannot-ask。
  */
-export function terminalAskHuman(terminal: HumanTerminal = {}): AskHuman | undefined {
+export function terminalAskHuman(env: NodeJS.ProcessEnv, terminal: HumanTerminal = {}): AskHuman | undefined {
   const input = terminal.input ?? process.stdin;
   const output = terminal.output ?? process.stderr;
-  if (!input.isTTY) return undefined;
+  if (!canAskTerminal(env, input)) return undefined;
   return async (request, signal) => {
     if (!input.isTTY) return "cannot-ask";
     const answer = await readAnswer(humanRequestPrompt(request), input, output, signal);

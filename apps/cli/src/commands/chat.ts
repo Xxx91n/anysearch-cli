@@ -274,7 +274,7 @@ export async function runChat(argv: string[]): Promise<number> {
 
   const cliTask = currentCliTask();
   // `-p` is scripted: it never waits on another process and never prompts.
-  const human = printOnly ? undefined : terminalAskHuman();
+  const human = printOnly ? undefined : terminalAskHuman(host.env);
 
   let result: ChatTurnResult;
   try {

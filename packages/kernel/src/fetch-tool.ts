@@ -445,7 +445,7 @@ function rejectTrustUnavailable(
   state: FetchRunState,
   domain: string,
   host: string,
-  kind: "spin" | "log" = "spin",
+  kind: "spin" | "log",
 ) {
   return rejectTrust(options, state, kind, fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, host);
 }
@@ -537,7 +537,7 @@ async function handleTrustRequest(
   }
   if (hasTofuTrust(options.store, options.sessionId, address.host)) return undefined;
   if (!options.confirmTrust) {
-    return rejectTrustUnavailable(options, state, domain, address.host);
+    return rejectTrustUnavailable(options, state, domain, address.host, "spin");
   }
   if (state.failedTrust.has(address.host)) {
     return rejectTrustSettled(options, state, "trust_write_failed", domain, address.host, "repeat");
@@ -570,10 +570,11 @@ async function handleTrustRequest(
     return rejectTrust(options, state, "log", fetchRejectMessage("trust_cancelled"), "trust_cancelled", domain, address.host);
   }
   if (verdict !== true && verdict !== false) {
-    // Invalid answer (including undefined): nobody reliably answered. Keep the
-    // text neutral; a failed adapter is a wiring problem, not a refusal.
+    // Invalid answer (including undefined): nobody reliably answered. It still
+    // spends a trust spin, so a broken adapter cannot retry forever; the text
+    // stays neutral because this is not a user refusal.
     state.releaseTrustPromptSlot();
-    return rejectTrustUnavailable(options, state, domain, address.host, "log");
+    return rejectTrustUnavailable(options, state, domain, address.host, "spin");
   }
   state.noteTrustAnswered();
   if (!verdict) {

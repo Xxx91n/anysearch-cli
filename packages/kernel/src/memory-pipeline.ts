@@ -6,6 +6,7 @@
 // consolidate() is now a shell that calls pure consolidateState() then executes I/O.
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
+import { writeStderrDiagnostic } from "@anysearch-cli/retriever";
 import { loadPiCodingAgent } from "./pi-sdk";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
@@ -64,9 +65,7 @@ const warnedSummaryModel = new Set<string>();
 function warnSummaryModelOnce(label: string, reason: string): void {
   if (warnedSummaryModel.has(label)) return;
   warnedSummaryModel.add(label);
-  try {
-    process.stderr.write("[anysearch] summary model " + label + ": " + reason + "; falling back to the main model\n");
-  } catch { /* stderr unavailable */ }
+  writeStderrDiagnostic("[anysearch] summary model " + label + ": " + reason + "; falling back to the main model\n");
 }
 
 export interface TaggedGapResult {

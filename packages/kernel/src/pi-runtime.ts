@@ -546,9 +546,10 @@ export interface RunWiring {
 }
 
 /**
- * Eight pockets. All are required except `human`; a host that has no terminal
- * omits it, and every other pocket states its answer instead of leaving a
- * missing field indistinguishable from a switch that was off (#775 / #754).
+ * Eight pockets. All are required except `human` and `run`; a host that has no
+ * terminal omits `human`, and a host with no per-run observation omits `run`.
+ * Every other pocket states its answer instead of leaving a missing field
+ * indistinguishable from a switch that was off (#775 / #754).
  */
 export interface PiAgentRuntimeOptions {
   host: HostWiring;
