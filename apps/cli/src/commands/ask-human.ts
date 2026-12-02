@@ -1,6 +1,5 @@
-// The terminal half of the "ask a person" port (#775). The kernel names what it
-// needs to know and the product copy; this file owns stdin, the TTY check and
-// the y/N prompt.
+// 终端上的“问人”实现。kernel 只说问什么、显示什么文案，
+// 这里负责 stdin、TTY 判断和 y/N 读取。
 import type { Readable, Writable } from "node:stream";
 import { humanRequestPrompt, type AskHuman } from "@anysearch-cli/kernel";
 import { readAnswer } from "./chat-collision";
@@ -12,15 +11,14 @@ export interface HumanTerminal {
   output?: Writable;
 }
 
-/** One terminal-interactivity rule for collision prompts and the agent run. */
-export function canAskTerminal(env: NodeJS.ProcessEnv, input: TerminalInput = process.stdin): boolean {
+/** 终端能不能问人：必须是 TTY，且没有显式关掉交互。 */
+export function canAskTerminal(env: NodeJS.ProcessEnv, input: TerminalInput): boolean {
   return Boolean(input.isTTY) && !env.ANS_NO_INTERACTIVE;
 }
 
 /**
- * The CLI's `AskHuman`. No TTY means no adapter at all, so the kernel treats
- * the run as headless (trust unavailable, URL queued for `ans hitl review`).
- * If the TTY disappears mid-run, the per-request re-check returns `cannot-ask`.
+ * 没有 TTY 就不给 adapter，kernel 走无人可问的路径。
+ * 如果 TTY 在运行中消失，每次提问前会再检查一次，返回 cannot-ask。
  */
 export function terminalAskHuman(env: NodeJS.ProcessEnv, terminal: HumanTerminal = {}): AskHuman | undefined {
   const input = terminal.input ?? process.stdin;

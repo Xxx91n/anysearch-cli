@@ -59,6 +59,16 @@ import {
 import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { LlmRewriteFn } from "./query-rewrite";
 
+const warnedSummaryModel = new Set<string>();
+function warnSummaryModelOnce(provider: string, model: string, reason: string): void {
+  const key = provider + "\0" + model;
+  if (warnedSummaryModel.has(key)) return;
+  warnedSummaryModel.add(key);
+  try {
+    process.stderr.write("[anysearch] summary model not used: " + reason + "; falling back to the main model\n");
+  } catch { /* stderr unavailable */ }
+}
+
 export interface TaggedGapResult {
   url: string;
   title: string;
@@ -1454,6 +1464,12 @@ export class MemoryPipeline {
       const summaryModel = compactionCfg?.model && provider && models?.getModel
         ? models.getModel(provider, compactionCfg.model)
         : undefined;
+      if (compactionCfg?.model && !summaryModel) {
+        const reason = provider
+          ? "provider " + provider + " has no model " + compactionCfg.model
+          : "the main model has no provider";
+        warnSummaryModelOnce(provider ?? "unknown", compactionCfg.model, reason);
+      }
       const actualModel = summaryModel || (model as any);
 
       // Get previous summary from anchor (shell I/O).

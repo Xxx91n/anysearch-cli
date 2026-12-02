@@ -38,7 +38,10 @@ export function readAnswer(
   if (signal?.aborted) return Promise.resolve("");
   return new Promise(resolve => {
     const rl = createInterface({ input, output, terminal: false });
+    let settled = false;
     const finish = (answer = "") => {
+      if (settled) return;
+      settled = true;
       input.removeListener("error", onError);
       rl.removeListener("line", onLine);
       rl.removeListener("close", onClose);
@@ -54,7 +57,10 @@ export function readAnswer(
     rl.once("close", onClose);
     input.once("error", onError);
     signal?.addEventListener("abort", onAbort, { once: true });
+    if (signal?.aborted || input.readableEnded || input.destroyed) {
+      finish();
+      return;
+    }
     output.write(question);
-    if (input.readableEnded || input.destroyed) finish();
   });
 }

@@ -93,12 +93,12 @@ export interface FetchToolOptions {
   span?: RetrievalObservationSink;
   /**
    * Present only when the host can really ask a human (interactive CLI on a
-   * TTY). Headless and MCP omit it, so a trust request is a refusal, not a
-   * hung prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
-   * `cannot-ask` means the TTY went away between wiring and the question; it is
-   * unavailable, not a refusal.
+   * TTY). Headless and MCP omit it, so trust is unavailable instead of a hung
+   * prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
+   * `undefined` means nobody could be asked: the TTY went away between wiring
+   * and the question, so this is unavailable, not a refusal.
    */
-  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean | "cannot-ask">;
+  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean | undefined>;
   /** 每次上游请求的超时上限（毫秒），默认 20 秒；测试可以调小，不用干等。 */
   callTimeoutMs?: number;
 }
@@ -204,8 +204,17 @@ class FetchRunState {
   claimTrustPromptSlot(): boolean {
     if (this.trustPathClosed()) return false;
     this.trustPrompts++;
-    this.trustSpins = 0;
     return true;
+  }
+
+  /** Nobody was asked after all: give the prompt slot back. */
+  releaseTrustPromptSlot(): void {
+    if (this.trustPrompts > 0) this.trustPrompts--;
+  }
+
+  /** A real prompt was shown; the no-answer streak ends here. */
+  noteTrustAnswered(): void {
+    this.trustSpins = 0;
   }
 
   /**
@@ -424,6 +433,16 @@ function rejectTrust(
   return textResult(message, { rejected: [{ handle, reason }], softStopped: false });
 }
 
+/** No adapter or the TTY vanished: nobody was asked, so the request is unavailable. */
+function rejectTrustUnavailable(
+  options: FetchToolOptions,
+  state: FetchRunState,
+  domain: string,
+  host: string,
+) {
+  return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, host);
+}
+
 /**
  * Reject a host the user already answered for: the question is settled, so it is
  * not asked again. `counts` says whether this is a repeat, which closes the trust
@@ -511,7 +530,7 @@ async function handleTrustRequest(
   }
   if (hasTofuTrust(options.store, options.sessionId, address.host)) return undefined;
   if (!options.confirmTrust) {
-    return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, address.host);
+    return rejectTrustUnavailable(options, state, domain, address.host);
   }
   if (state.failedTrust.has(address.host)) {
     return rejectTrustSettled(options, state, "trust_write_failed", domain, address.host, "repeat");
@@ -527,18 +546,19 @@ async function handleTrustRequest(
   // The model followed the documented escape hatch and a human is about to
   // decide. The earlier no_ticket is answered, not repeated.
   state.resetRejectedStreak();
-  let verdict: boolean | "cannot-ask" = false;
+  let verdict: boolean | undefined;
   try {
     verdict = await options.confirmTrust({ domain: address.host, urls }, signal);
   } catch {
-    verdict = false;
+    verdict = undefined;
   }
-  if (verdict === "cannot-ask") {
-    // Nobody was asked: this is the same unavailable path as no prompt at all.
-    return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, address.host);
+  if (verdict === undefined) {
+    // Nobody was asked: this is the same unavailable path as no adapter at all.
+    state.releaseTrustPromptSlot();
+    return rejectTrustUnavailable(options, state, domain, address.host);
   }
-  const granted = verdict === true;
-  if (!granted) {
+  state.noteTrustAnswered();
+  if (!verdict) {
     return rejectTrustSettled(options, state, "trust_declined", domain, address.host, "answered");
   }
   try {

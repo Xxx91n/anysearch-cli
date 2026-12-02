@@ -82,6 +82,10 @@ export function humanRequestPrompt(request: HumanRequest): string {
       return fetchTrustPrompt(request);
     case "url-once":
       return "[anysearch] retrieved-derived URL not on allowlist: " + stripControl(request.url) + " — allow once? [y/N] ";
+    default: {
+      const unhandled: never = request;
+      throw new Error("unhandled HumanRequest: " + String((unhandled as { kind?: unknown }).kind));
+    }
   }
 }
 
@@ -515,7 +519,7 @@ export type HumanRequest =
   | { kind: "fetch-trust"; domain: string; urls: string[] }
   | { kind: "url-once"; url: string };
 
-/** `cannot-ask` is a real answer: no TTY, no host adapter, no prompt. */
+/** `cannot-ask` means the host has an adapter but cannot show a prompt right now. */
 export type AskHuman = (request: HumanRequest, signal?: AbortSignal) => Promise<"yes" | "no" | "cannot-ask">;
 
 /** Per-run observation and cancellation. */
@@ -929,7 +933,9 @@ export class PiAgentRuntime {
   // mirrors MemoryPipeline (`store && sessionId`): a half-wired runtime stays a
   // no-memory/no-billing runtime instead of hitting budget_ledger's FK on an
   // unregistered session id.
-  private readonly scopedRetriever: RetrieverPort;
+  private get scopedRetriever(): RetrieverPort {
+    return this.wiring.scopedRetriever;
+  }
   // #259: the cancellation scope of the run currently in progress. Set for the
   // duration of a run; the sufficiency gate reads it so a reround stops when the
   // run does (not only when the caller aborts).
@@ -940,7 +946,9 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: ArchiveWiring;
+  private get archive(): ArchiveWiring | undefined {
+    return this.wiring.archive;
+  }
   /** The five derived gates, resolved once at construction. */
   private readonly wiring: RuntimeWiring;
   // How much of the memory pipeline's own spend has already been settled, so a
@@ -953,7 +961,9 @@ export class PiAgentRuntime {
   // all read this same rule instead of re-deriving it, because drift between
   // three derivations is exactly how one ledger ends up holding a reservation
   // another ledger settles.
-  private readonly billingScope: TaskBudgetScope | undefined;
+  private get billingScope(): TaskBudgetScope | undefined {
+    return this.wiring.billingScope;
+  }
 
   constructor(opts: PiAgentRuntimeOptions) {
     const { env, cwd } = opts.host;
@@ -979,9 +989,6 @@ export class PiAgentRuntime {
     // conversation; a task scope needs no session because its rows live in
     // task_budgets, not the session's FK tree.
     this.wiring = resolveWiring(opts);
-    this.archive = this.wiring.archive;
-    this.scopedRetriever = this.wiring.scopedRetriever;
-    this.billingScope = this.wiring.billingScope;
 
     const taskStream = opts.budget.kind === "task" && opts.budget.enforcePerCall
       ? this.budgetedModelStream(opts.model.stream as StreamFunction, opts.budget.scope)
@@ -1241,7 +1248,9 @@ export class PiAgentRuntime {
           ? {
             confirmTrust: async (request: FetchTrustRequest, signal?: AbortSignal) => {
               const answer = await human({ kind: "fetch-trust", domain: request.domain, urls: [...request.urls] }, signal);
-              return answer === "cannot-ask" ? "cannot-ask" : answer === "yes";
+              if (answer === "yes") return true;
+              if (answer === "no") return false;
+              return undefined;
             },
           }
           : {}),

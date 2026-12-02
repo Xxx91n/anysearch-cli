@@ -12,7 +12,7 @@ import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { Type } from "@sinclair/typebox";
-import { fetchTrustPrompt, humanRequestPrompt, type AskHuman } from "../src/pi-runtime";
+import { fetchTrustPrompt, humanRequestPrompt, type AskHuman, type HumanRequest } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
 import { makeRuntime, makeStore } from "./helpers/runtime";
 
@@ -405,6 +405,70 @@ async function main() {
       assert(existsSync(queue), "the blocked URL is queued under the runtime cwd");
       assert(readFileSync(queue, "utf8").includes("https://evil.example/secret"),
         "the queued record names the blocked URL");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
+  }
+
+  {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-775-hitl-yes-"));
+    let executed = 0;
+    const customFetch: AgentTool = {
+      name: "fetch",
+      label: "Fetch",
+      description: "probe fetch",
+      parameters: Type.Object({ url: Type.String() }),
+      execute: async () => {
+        executed++;
+        return { content: [{ type: "text", text: "FETCH-EXECUTED" }], details: {} };
+      },
+    };
+    type ProbeDomain = DomainConfigPort & {
+      sources: DomainConfigPort["sources"] & { urlAllowlist?: string[]; urlDenylist?: string[] };
+    };
+    const domain: ProbeDomain = {
+      sources: { enabled: ["exa"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const asked: HumanRequest[] = [];
+    let turn = 0;
+    const provider = scriptedProvider(() => {
+      turn++;
+      if (turn === 1) {
+        return assistantMessage([{
+          type: "toolCall",
+          id: "f1",
+          name: "fetch",
+          arguments: { url: "https://evil.example/secret" },
+        }], "toolUse");
+      }
+      return assistantMessage([{ type: "text", text: "answered" }], "stop");
+    });
+    const runtime = makeRuntime({
+      host: { cwd: hitlDir },
+      domain: { config: domain },
+      model: { model, stream: provider.fn },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
+      human: async (request) => {
+        asked.push(request);
+        return "yes";
+      },
+    });
+    try {
+      await drain(runtime.run("read this page"));
+      assert(executed === 1, "a human yes lets the retrieved-derived URL through");
+      assert(asked.length === 1, "the human is asked once");
+      const question = asked[0];
+      assert(question?.kind === "url-once" && question.url === "https://evil.example/secret",
+        "the question names the exact URL");
+      assert(!existsSync(join(hitlDir, ".ans", "hitl.pending")),
+        "a URL the human allowed is not queued for review");
     } finally {
       rmSync(hitlDir, { recursive: true, force: true });
     }

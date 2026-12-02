@@ -1,4 +1,4 @@
-// #775: one construction seam for runtime tests. The default bag is the
+// One construction seam for runtime tests. The default bag is the
 // no-memory, unmetered, no-session runtime; a test overrides only the pocket it
 // is about. Real sqlite stays real — this changes the scaffolding, not the
 // object under test.
@@ -6,12 +6,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
-import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import {
   PiAgentRuntime,
   type PiAgentRuntimeOptions,
 } from "../../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../../src/ports";
+
+const runtimeCwd = mkdtempSync(join(tmpdir(), "ans-runtime-cwd-"));
 
 export function makeDomain(overrides: Partial<DomainConfigPort> = {}): DomainConfigPort {
   return {
@@ -25,9 +26,12 @@ export function makeDomain(overrides: Partial<DomainConfigPort> = {}): DomainCon
 }
 
 const noopRetriever: RetrieverPort = {
-  async search(q) {
-    // No results is a complete envelope for a construction-only test.
-    return { query: q.query, mode: q.mode ?? "fast", results: [] } as unknown as FusedEnvelope;
+  async search() {
+    return {
+      results: [],
+      answers: [],
+      metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 0 },
+    };
   },
 };
 
@@ -37,14 +41,15 @@ export function makeStream() {
     role: "assistant",
     content: [{ type: "text", text: "ok" }],
     stopReason: "stop",
+    usage: { input: 0, output: 0, totalTokens: 0 },
     timestamp: Date.now(),
   };
-  return {
+  return (_model: unknown, _context: unknown, _options?: unknown) => ({
     async *[Symbol.asyncIterator]() {
       yield { type: "done", message, partial: message };
     },
     result: async () => message,
-  };
+  });
 }
 
 export type RuntimeOverrides =
@@ -59,7 +64,7 @@ export type RuntimeOverrides =
 export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
   const { host, domain, model, retrieval, session, budget, human, run } = overrides;
   return new PiAgentRuntime({
-    host: { ...host, cwd: host?.cwd ?? process.cwd(), env: host?.env ?? process.env },
+    host: { ...host, cwd: host?.cwd ?? runtimeCwd, env: host?.env ?? {} },
     domain: { ...domain, config: domain?.config ?? makeDomain() },
     model: { ...model, model: model?.model ?? { id: "test" }, stream: model?.stream ?? makeStream() },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },

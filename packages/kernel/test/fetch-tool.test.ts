@@ -91,7 +91,7 @@ async function main() {
       allow: string[] = [],
       deny: string[] = [],
       ledger?: BudgetLedgerPort,
-      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean | "cannot-ask">,
+      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean | undefined>,
       storePort: FetchStorePort = fetchStore,
     ) =>
       createFetchTool({
@@ -1022,16 +1022,28 @@ async function main() {
 
     {
       const provider = new FakeProvider((urls) => pageEnvelope(urls, "DOC BODY"));
-      const tool = makeTool(provider, [], [], undefined, async () => "cannot-ask");
+      let asked = 0;
+      const tool = makeTool(provider, [], [], undefined, async () => {
+        asked++;
+        return asked === 1 ? undefined : true;
+      });
       const refused = await tool.execute("t25f", {
         handles: ["https://docs.cannot.example/guide"],
         requestTrustFor: "docs.cannot.example",
       });
       assert(rawText(refused).includes("非交互模式"),
-        "cannot-ask reads as unavailable, not as a user refusal");
+        "an unanswered prompt reads as unavailable, not as a user refusal");
       assert(!store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
-        "cannot-ask writes no ticket");
-      assert(provider.calls.length === 0, "cannot-ask reads no page");
+        "an unanswered prompt writes no ticket");
+      const granted = await tool.execute("t25f2", {
+        handles: ["https://docs.cannot.example/guide"],
+        requestTrustFor: "docs.cannot.example",
+      });
+      assert(rawText(granted).includes("已信任") && asked === 2,
+        "a prompt nobody answered does not use up the prompt budget");
+      assert(store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
+        "the next answered prompt still writes the ticket");
+      assert(provider.calls.length === 0, "a trust grant reads no page");
     }
 
     {

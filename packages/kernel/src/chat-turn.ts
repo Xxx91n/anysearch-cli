@@ -708,7 +708,7 @@ export async function runChatTurn(
             store,
             piSessionDir: sessionWiring.piSessionDir,
             lock,
-            requireRecord: input.request.mustResume === true,
+            requireRecord: input.request.mustResume === true && input.engine.durableStore,
           }
           : { kind: "memory", sessionId, store };
       }
