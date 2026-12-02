@@ -1,7 +1,8 @@
 // Generated-config drift — scripts/gen-claude-configs.mjs writes the Claude and
 // Codex templates plus the plugin skeleton from one spec. This check
 // regenerates them into a temp dir and compares every emitted file with the
-// version committed in HEAD.
+// version committed in HEAD. The git walk lives in head-drift.ts, shared with
+// the capability-doc check.
 //
 // Design: compare with HEAD, not the working tree — `pnpm test` from the repo
 // root runs `gen:configs` before the tests (the build task), so a hand-edited
@@ -13,11 +14,12 @@
 // must not pass silently, because there is nothing to compare against.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
+import { assertGeneratedMatchesHead, headAvailable, packageGitDir } from "./head-drift.js";
 
 let passed = 0;
 let skipped = 0;
@@ -34,21 +36,10 @@ function test(name: string, fn: () => "skip" | void) {
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
-// The directory git knows this package by, e.g. "apps/plugin" (never a drive path).
-const PLUGIN_GIT_DIR = relative(REPO_ROOT, PLUGIN_ROOT).split(sep).join("/");
-
-function headAvailable(): boolean {
-  const r = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" });
-  return !r.error && r.status === 0;
-}
-
-function gitShow(relPath: string): { ok: boolean; bytes?: Buffer } {
-  const r = spawnSync("git", ["show", "HEAD:" + PLUGIN_GIT_DIR + "/" + relPath], { cwd: REPO_ROOT });
-  return r.error || r.status !== 0 ? { ok: false } : { ok: true, bytes: r.stdout };
-}
+const PLUGIN_GIT_DIR = packageGitDir(REPO_ROOT, PLUGIN_ROOT);
 
 test("generated configs match HEAD byte for byte", () => {
-  if (!headAvailable()) {
+  if (!headAvailable(REPO_ROOT)) {
     console.log("    no git or HEAD here (source tarball?) — nothing to compare the generator output against");
     return "skip";
   }
@@ -59,22 +50,7 @@ test("generated configs match HEAD byte for byte", () => {
       env: { ...process.env, ANS_GEN_OUT: tmp },
     });
     assert.equal(run.status, 0, "generator must run clean: " + run.stderr.slice(0, 200));
-    // The file list comes from what the generator actually wrote, so a new
-    // artifact is covered without editing this test.
-    const files = readdirSync(tmp, { recursive: true })
-      .map(String)
-      .filter((rel) => statSync(join(tmp, rel)).isFile())
-      .map((rel) => rel.split("\\").join("/"))
-      .sort();
-    assert.ok(files.length > 0, "generator produced no files");
-    for (const file of files) {
-      const committed = gitShow(file);
-      assert.ok(committed.ok, file + " is generated but not committed — add it to the commit");
-      assert.ok(
-        committed.bytes.equals(readFileSync(join(tmp, file))),
-        file + " drifted from HEAD — regenerate it (pnpm -C apps/plugin gen:configs) and commit the change",
-      );
-    }
+    assertGeneratedMatchesHead(tmp, REPO_ROOT, PLUGIN_GIT_DIR, "pnpm -C apps/plugin gen:configs");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

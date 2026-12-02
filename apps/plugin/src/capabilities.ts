@@ -31,7 +31,7 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     mcpTool: "research_web",
     cliCommand: "ans chat -p",
-    purpose: "Deep research: runs for several rounds, checks the sources and writes up what it found.",
+    purpose: "Deep research: runs for several rounds, checks the sources and writes up what it found; use ans_chat when the work needs several tools in a row.",
     trigger: "The question needs several rounds of searching and a written answer",
   },
   {
@@ -47,8 +47,8 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     mcpTool: "ans_chat",
     cliCommand: "ans consolidate --session <id>",
-    purpose: "Agent loop for research that needs several tools in a row; with operation=\"consolidate\" it saves selected stored materials as long-term knowledge.",
-    trigger: "One tool call is not enough, or the results are worth keeping and you can name the scope: a session or memory ids",
+    purpose: "Save selected stored materials as long-term knowledge: call ans_chat with operation=\"consolidate\" and a scope (a session or memory ids); one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode.",
+    trigger: "The results are worth keeping and you can name the scope: a session or memory ids",
   },
 ];
 

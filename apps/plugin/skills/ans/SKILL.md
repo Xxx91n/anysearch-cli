@@ -19,10 +19,10 @@ Research and fetch information from many sources, with persistent memory.
 ## Tools
 
 - **search_web** — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order. Without MCP: `ans search --json`.
-- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found. Without MCP: `ans chat -p`.
+- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found; use ans_chat when the work needs several tools in a row. Without MCP: `ans chat -p`.
 - **recall_memory** — Look through research results already kept in local memory, using FTS5 keyword search.
 - **query_knowledge** — Search the organization's own knowledge base through the active domain's retrieval adapter.
-- **ans_chat** — Agent loop for research that needs several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge. Without MCP: `ans consolidate --session <id>`.
+- **ans_chat** — Save selected stored materials as long-term knowledge: call ans_chat with operation="consolidate" and a scope (a session or memory ids); one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode. Without MCP: `ans consolidate --session <id>`.
 
 ## Decision tree
 
@@ -30,7 +30,7 @@ Research and fetch information from many sources, with persistent memory.
 2. The question needs several rounds of searching and a written answer -> research_web
 3. You may have looked this up before, or you want to reuse an earlier result -> recall_memory
 4. The answer should come from internal documents, not the open web -> query_knowledge
-5. One tool call is not enough, or the results are worth keeping and you can name the scope: a session or memory ids -> ans_chat
+5. The results are worth keeping and you can name the scope: a session or memory ids -> ans_chat
 
 ## Saving research results (consolidation)
 
