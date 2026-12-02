@@ -128,6 +128,9 @@ export class MemoryFusion {
     // a test replaces that method to interpose a write between the keyword read
     // and the vector read, and recall must go through the replaced one.
     private readonly keywordLane: (query: string, limit: number, objectForms?: readonly string[]) => MemoryHit[],
+    // The store's dbQuery: one implementation of "read through this
+    // connection", needed only because the multi-query helper takes that shape.
+    private readonly dbQuery: <Row = unknown>(sql: string, ...params: unknown[]) => Row[],
   ) {
     this.searchAllResults = db.prepare(
       "SELECT r.id as rowid, r.session_id as sessionId, r.title as role, r.snippet as content, " +
@@ -189,7 +192,7 @@ export class MemoryFusion {
     const objectResolution = resolveQueryObject(this.liveEntities(), query);
     if (objectResolution.kind === "ambiguous") this.tel.entity.crossScriptAmbiguousQueries += 1;
     const objectForms = objectResolution.kind === "resolved" ? objectResolution.forms : undefined;
-    // Phase-2: semantic arm (sixth, weight 0.5, conditional activation).
+    // Knowledge arm (sixth, weight 0.5, conditional activation).
     // Each knowledge lane reads up to `limit`, then relevance decides their
     // combined order. The Chinese keyword lane stays active without vectors.
     const semHitsRaw = await this.semanticArmRows(query, limit, objectForms, queryVector);
@@ -304,8 +307,8 @@ export class MemoryFusion {
     // misreading as all-queries activation).
     const relHitsM = this.relationArmRows(queries[0] ?? "", limit);
     if (relHitsM.length > 0) arms.push({ label: "relation", ids: relHitsM.map((h) => String(h.rowid)) });
-    // Phase-2: semantic arm fused into RRF in serve mode (negative ids resolved
-    // from semantic_memories in fts5.ts); telemetry still runs in both modes.
+    // Knowledge arm joins the RRF; its negative ids are resolved from
+    // semantic_memories in fts5.ts.
     // #277: the same object gate the single-query path applies — both recall
     // lanes must answer for the object the query names, or the multi-query path
     // would still serve another company's row.
@@ -318,9 +321,7 @@ export class MemoryFusion {
     let multiFacts: Map<number, PageFact> | undefined;
     // The fusion helper takes a dbQuery function, not a store, because
     // nominal-private fields do not type-check structurally.
-    const queryStore: SearchableStoreLike = {
-      dbQuery: <Row = unknown>(sql: string, ...params: unknown[]) => this.db.prepare(sql).all(...params) as Row[],
-    };
+    const queryStore: SearchableStoreLike = { dbQuery: this.dbQuery };
     const hits = await searchMemoryMultiQuery<MemoryHit>(
       queryStore, queries, limit, arms, (ids) => {
         const state = this.materialState(ids);
@@ -450,9 +451,9 @@ export class MemoryFusion {
     return out;
   }
 
-  // semantic arm scoring (served in Phase-2). Full-table JS cosine over live semantic
-  // rows, same pattern as vectorArmRows. Synthetic negative rowids (-semantic_memories.id) keep
-  // the RRF id-space collision-free vs retrieval_results.
+  // Knowledge arm scoring. Full-table JS cosine over live semantic rows, same
+  // pattern as vectorArmRows. Synthetic negative rowids (-semantic_memories.id)
+  // keep the RRF id-space collision-free vs retrieval_results.
   private async semanticArmRows(query: string, limit: number, objectForms: readonly string[] | undefined, queryVector: Float32Array | null): Promise<MemoryHit[]> {
     this.tel.semantic.queries++;
     // Both lanes read one view of the knowledge table; the vector comes from

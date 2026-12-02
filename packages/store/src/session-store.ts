@@ -1117,6 +1117,7 @@ export class SqliteSessionStore implements SessionStore {
       this.db,
       { semantic: this.semTel, entity: this.entityTel, embedding: this.embedTel, relation: this.relationTel },
       (query, limit, objectForms) => this.semanticKeywordRows(query, limit, objectForms),
+      <Row = unknown>(sql: string, ...params: unknown[]) => this.dbQuery<Row>(sql, ...params),
     ));
   }
 

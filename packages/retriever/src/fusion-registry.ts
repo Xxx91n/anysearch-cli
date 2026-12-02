@@ -16,8 +16,8 @@ export const FUSION_REGISTRY = Object.freeze({
   // Read-only, deprecate-only enum (D2). Switch governed by D5; never flipped in a governance round.
   algorithm: Object.freeze({ memory: "weighted-rrf", web: "rrf" }),
   // Three historically-collapsed 60s, split into separately registered keys (D2):
-  // k_fusion.memory consumed by memory-fusion.ts:search + fts5.ts:searchMemoryMultiQuery
-  // (one MemoryFusion decision point); k_fusion.web consumed by engine.ts:search (WebFusion).
+  // k_fusion.memory consumed by memory-fusion.ts:search, fts5.ts:searchMemoryMultiQuery,
+  // knowledge-ranking.ts and retrieval-chunks.ts; k_fusion.web consumed by engine.ts:search.
   k_fusion: Object.freeze({ memory: 60, web: 60 }),
   // Consumed by: standalone rrf primitive probes (retriever tests) — was the implicit k default.
   rank_window: 60,
@@ -35,7 +35,7 @@ export const FUSION_REGISTRY = Object.freeze({
     memory: Object.freeze({ fts: 1.0, content: 1.0, entity: 0.5, vector: 0.5, relation: 0.5, semantic: 0.5 }),
     web: Object.freeze({ exa: 1.0, tavily: 1.0, anysearch: 1.0 }),
   }),
-  // Consumed by: fts5.ts + session-store.ts conditional activation — an absent arm adds no list
+  // Consumed by: fts5.ts + memory-fusion.ts conditional activation — an absent arm adds no list
   // (never zero-filled). Item-level annotation stays in natural score order (D3).
   armAbsentSemantics: "conditional-activation-absent-arm-adds-no-list",
 });
