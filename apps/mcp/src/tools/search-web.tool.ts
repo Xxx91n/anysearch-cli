@@ -3,8 +3,6 @@
 // from the retriever's one serializer.
 // no console.* in MCP source — write to stderr explicitly.
 // provider answers marked as provider-generated (verified:false at contract).
-// text and structuredContent differ only by the serializer's null placeholders
-// (abstain, attribution, vertical), so a field cannot be added to one alone.
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";

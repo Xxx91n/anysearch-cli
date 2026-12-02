@@ -53,13 +53,6 @@ test("an envelope without a credential generation falls back to the engine's rec
   assert.deepEqual(report.rounds[0].arms.buildErrors, { exa: "credential fault" });
 });
 
-test("a hand-built engine with no build-error record assembles an empty one", () => {
-  const bare = { retriever: { requestTimeoutMs: 500 } } as unknown as SearchReportEngine;
-  const report = assembleSearchReport({ envelope: envelope(), engine: bare, input: { query: "q" } });
-  assert.deepEqual(report.rounds[0].arms.buildErrors, {});
-  assert.equal(report.credentials.generation, null);
-});
-
 test("the envelope's own generation wins over the engine's", () => {
   const own = { status: "failed", error: "unreadable file" } as const;
   const report = assembleSearchReport({

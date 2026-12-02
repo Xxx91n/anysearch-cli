@@ -135,13 +135,11 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** The four failure keys a successful result carries. */
-export interface FailureWireFields {
-  providersFailed: string[];
-  providerErrorClasses: Record<string, ProviderErrorClass>;
-  providerErrorHints?: Record<string, string>;
-  providerBuildErrors: Record<string, string>;
-}
+/** The four failure keys a successful result carries. They only appear when an
+ * arm failed or a build failed; a clean result has none of them. */
+export type FailureWireFields = Required<
+  Pick<SerializedSearchReport, "providersFailed" | "providerErrorClasses" | "providerBuildErrors">
+> & Pick<SerializedSearchReport, "providerErrorHints">;
 
 /**
  * Returns undefined when no arm failed and no arm failed to build; otherwise
@@ -220,10 +218,6 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   const attribution = round.attribution ?? null;
   const abstain = report.verdict.abstain ?? null;
   const vertical = report.input.vertical ?? null;
-  // The explicit null-placeholder table: the text half keeps these keys, the
-  // structured half drops a null. This is the only difference between the two
-  // serializations of the same report value.
-  const placeholders = { attribution, abstain, vertical };
   return {
     ...(report.input.query !== undefined ? { query: report.input.query } : {}),
     ...(report.input.question !== undefined ? { question: report.input.question } : {}),
@@ -243,10 +237,10 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
     deadlineMs: report.timing.deadlineMs,
     providerElapsedMs: round.timing.providerElapsedMs,
     credentialSources: report.credentials.generation,
-    ...(surface === "text" || placeholders.attribution !== null ? { attribution } : {}),
-    ...(surface === "text" || placeholders.abstain !== null ? { abstain } : {}),
+    ...(surface === "text" || attribution !== null ? { attribution } : {}),
+    ...(surface === "text" || abstain !== null ? { abstain } : {}),
     outcome: report.verdict.outcome,
-    ...(surface === "text" || placeholders.vertical !== null ? { vertical } : {}),
+    ...(surface === "text" || vertical !== null ? { vertical } : {}),
     ...(round.sufficiency !== undefined ? { sufficiency: round.sufficiency } : {}),
     ...(report.verdict.interrupted ? { interrupted: true as const } : {}),
     ...(failures ?? {}),

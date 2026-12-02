@@ -9,17 +9,14 @@ import type { CompositionResult } from "./composition";
  */
 export function envelopeGeneration(
   envelope: FusedEnvelope,
-  engine: Pick<CompositionResult, "credentialSources"> & {
-    /** Hand-built engines may omit a build-error record; the returned key is always present. */
-    providerBuildErrors?: Record<string, string>;
-  },
+  engine: Pick<CompositionResult, "credentialSources" | "providerBuildErrors">,
 ): { credentialSources: EnvelopeCredentialSources | null; providerBuildErrors: Record<string, string> } {
   return {
     credentialSources: envelope.metadata?.credentialSources === undefined
       ? engine.credentialSources ?? null
       : envelope.metadata.credentialSources,
-    providerBuildErrors: (envelope.metadata?.providerBuildErrors === undefined
+    providerBuildErrors: envelope.metadata?.providerBuildErrors === undefined
       ? engine.providerBuildErrors
-      : envelope.metadata.providerBuildErrors) ?? {},
+      : envelope.metadata.providerBuildErrors,
   };
 }
