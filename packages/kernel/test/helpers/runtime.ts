@@ -53,12 +53,13 @@ export function makeStream() {
 }
 
 export type RuntimeOverrides =
-  & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human" | "run">>
+  & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human">>
   & {
     host?: Partial<PiAgentRuntimeOptions["host"]>;
     domain?: Partial<PiAgentRuntimeOptions["domain"]>;
     model?: Partial<PiAgentRuntimeOptions["model"]>;
     retrieval?: Partial<PiAgentRuntimeOptions["retrieval"]>;
+    run?: Partial<PiAgentRuntimeOptions["run"]>;
   };
 
 export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
@@ -71,7 +72,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     session: session ?? { kind: "none" },
     budget: budget ?? { kind: "unmetered" },
     ...(human ? { human } : {}),
-    ...(run ? { run } : {}),
+    run: { includeAnswer: false, ...run },
   });
 }
 

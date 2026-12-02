@@ -1461,14 +1461,15 @@ export class MemoryPipeline {
       // #775: the provider comes from the model the run really uses. When it is
       // unknown, do not guess "openai" — keep the main model.
       const provider = typeof model?.provider === "string" ? model.provider : undefined;
-      const summaryModel = compactionCfg?.model && provider && models?.getModel
-        ? models.getModel(provider, compactionCfg.model)
+      const summaryModelId = compactionCfg?.model;
+      const summaryModel = summaryModelId && provider && models?.getModel
+        ? models.getModel(provider, summaryModelId)
         : undefined;
-      if (compactionCfg?.model && !summaryModel) {
+      if (summaryModelId && !summaryModel) {
         const reason = provider
-          ? "provider " + provider + " has no model " + compactionCfg.model
+          ? "provider " + provider + " has no model " + summaryModelId
           : "the main model has no provider";
-        warnSummaryModelOnce(provider ?? "unknown", compactionCfg.model, reason);
+        warnSummaryModelOnce(provider ?? "unknown", summaryModelId, reason);
       }
       const actualModel = summaryModel || (model as any);
 

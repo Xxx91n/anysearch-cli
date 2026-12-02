@@ -539,14 +539,13 @@ export interface RunWiring {
    */
   onRunStart?: () => void;
   /** Include the final answer and its search sources in the done event. */
-  includeAnswer?: boolean;
+  includeAnswer: boolean;
 }
 
 /**
- * Eight pockets. Four are required — `host`, `domain.config`,
- * `model.model` + `model.stream`, `retrieval.retriever`; the rest are either
- * given as a whole or explicitly closed. The old 32-field bag made a missing
- * field indistinguishable from a switch that was off (#775 / #754).
+ * Eight pockets. All are required except `human`; a host that has no terminal
+ * omits it, and every other pocket states its answer instead of leaving a
+ * missing field indistinguishable from a switch that was off (#775 / #754).
  */
 export interface PiAgentRuntimeOptions {
   host: HostWiring;
@@ -557,7 +556,8 @@ export interface PiAgentRuntimeOptions {
   budget: BudgetWiring;
   /** Omitted means no terminal adapter: trust is unavailable and URLs go to HITL. */
   human?: AskHuman;
-  run?: RunWiring;
+  /** Per-run observation and cancellation; `includeAnswer` is always explicit. */
+  run: RunWiring;
 }
 
 /** The one archive writer: `store && sessionId` (§129 keeps that gate). */
@@ -617,13 +617,13 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   // #129/#178: only a registered session row is allowed to ride along. A
   // serialize/durable arm has an id but no store, so it must not thread one.
   const wiredSessionId = store && sessionId ? sessionId : undefined;
-  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run?.includeAnswer
+  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run.includeAnswer
     ? {
       search: (q) => opts.retrieval.retriever.search({
         ...q,
         ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
         taskBudget: taskBudget ?? q.taskBudget,
-        ...(run?.includeAnswer ? { includeSourceUrls: true } : {}),
+        ...(run.includeAnswer ? { includeSourceUrls: true } : {}),
       }),
     }
     : opts.retrieval.retriever;
@@ -907,10 +907,10 @@ export class PiAgentRuntime {
     return this.opts.budget.kind === "fault" ? this.opts.budget.reason : undefined;
   }
   private get runSignal(): AbortSignal | undefined {
-    return this.opts.run?.signal;
+    return this.opts.run.signal;
   }
   private get includeAnswer(): boolean {
-    return this.opts.run?.includeAnswer === true;
+    return this.opts.run.includeAnswer === true;
   }
   private warnedEnvIgnored = false;
   /** One line, once, when an undeclared domain's TOML turns out to be absent. */
@@ -1143,7 +1143,7 @@ export class PiAgentRuntime {
 
     // SECURITY: timeout to prevent agent loop hang (CWE-400, CWE-840).
     // ponytail: 5-minute default, override via opts.run.timeoutMs.
-    const timeoutMs = this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
+    const timeoutMs = this.opts.run.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
     const startTime = Date.now();
     const timedOut = () => Date.now() - startTime > timeoutMs;
 
@@ -2092,7 +2092,7 @@ export class PiAgentRuntime {
       // leave the old row reading "complete" with no trace that this attempt
       // happened, and `--continue` would pick the wrong conversation. "写盘失败
       // 即停" applies here exactly as it does to the completion write.
-      this.opts.run?.onRunStart?.();
+      this.opts.run.onRunStart?.();
       // Start the session prompt in background. Prompt templates stay off: a
       // user message beginning with "/" is text, not a host command.
       promptPromise = session.prompt(input, { expandPromptTemplates: false }).catch((e: any) => {
@@ -2377,7 +2377,7 @@ export class PiAgentRuntime {
     takeReservation?: () => ReturnType<typeof reserveTaskModelCall> | undefined,
   ): StreamFunction {
     return (model, context, options) => {
-      const signals = [AbortSignal.timeout(this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
+      const signals = [AbortSignal.timeout(this.opts.run.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
       if (options?.signal) signals.push(options.signal);
       if (this.runSignal) signals.push(this.runSignal);
       const signal = AbortSignal.any(signals);

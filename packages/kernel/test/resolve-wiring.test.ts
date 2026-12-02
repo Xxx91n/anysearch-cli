@@ -69,7 +69,7 @@ function options(overrides: WireOverrides = {}): PiAgentRuntimeOptions {
     retrieval: { retriever: retriever(), ...overrides.retrieval },
     session: overrides.session ?? { kind: "none" },
     budget: overrides.budget ?? { kind: "unmetered" },
-    ...(overrides.run ? { run: overrides.run } : {}),
+    run: overrides.run ?? { includeAnswer: false },
   };
 }
 
