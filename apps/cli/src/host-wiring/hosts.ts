@@ -51,8 +51,6 @@ export interface HostDef {
   title: string;
   /** 接入完成后列出的待办（信任/重启等）。 */
   todoAfterConnect: string[];
-  /** 宿主接线用的 hook bin 命令名（不带参数）；会话层探针也起它。 */
-  hookCommand: string;
   files: HostFileDef[];
 }
 
@@ -135,7 +133,6 @@ const ANTIGRAVITY_CANDIDATE = {
 export const HOSTS: Record<string, HostDef> = {
   claude: {
     id: "claude",
-    hookCommand: "ans-hook-claude",
     title: "Claude Code",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json；交互式 Claude Code 是否自动发现这个文件没验过，别当成已生效。",
@@ -156,7 +153,6 @@ export const HOSTS: Record<string, HostDef> = {
   },
   codebuddy: {
     id: "codebuddy",
-    hookCommand: "ans-hook-codebuddy",
     title: "CodeBuddy Code",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json --strict-mcp-config；交互式 CodeBuddy 是否自动发现这个文件没验过，别当成已生效。",
@@ -176,7 +172,6 @@ export const HOSTS: Record<string, HostDef> = {
   },
   codex: {
     id: "codex",
-    hookCommand: "ans-hook-codex",
     title: "Codex CLI",
     todoAfterConnect: [
       "Codex 需要开启 [features].hooks 才执行 hooks；本工具不替宿主改这个开关，请自行确认。",
@@ -192,7 +187,6 @@ export const HOSTS: Record<string, HostDef> = {
   },
   antigravity: {
     id: "antigravity",
-    hookCommand: "ans-hook-antigravity",
     title: "Antigravity CLI",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
@@ -209,6 +203,30 @@ export const HOSTS: Record<string, HostDef> = {
 
 export function listHostIds(): string[] {
   return Object.keys(HOSTS);
+}
+
+/**
+ * 这个宿主注册的 hook bin 名（不带参数）。从 candidate 里已经写好的命令回读，
+ * 不再单开一张 host → bin 的表；`ans-hook-session-start` 是会话启动钩子，
+ * 不是会话层要喂的那条，跳过。
+ */
+export function hookCommandFor(host: string): string | undefined {
+  if (!Object.hasOwn(HOSTS, host)) return undefined;
+  const def = HOSTS[host];
+  if (!def) return undefined;
+  const found = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") {
+      const match = /^(ans-hook-[a-z0-9-]+)/.exec(value);
+      if (match) found.add(match[1]);
+    } else if (Array.isArray(value)) {
+      value.forEach(walk);
+    } else if (value !== null && typeof value === "object") {
+      Object.values(value).forEach(walk);
+    }
+  };
+  for (const file of def.files) for (const unit of file.units) walk(unit.candidate);
+  return [...found].find((command) => !command.endsWith("session-start"));
 }
 
 /**

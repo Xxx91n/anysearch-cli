@@ -99,8 +99,8 @@ function warnOnce(msg: string): void {
 export function tryRegister<T>(write: () => T, label: string): T | undefined {
   try {
     return write();
-  } catch (e: any) {
-    warnOnce(label + " failed (" + (e?.message || String(e)) + ") — continuing without " + label);
+  } catch (e) {
+    warnOnce(label + " failed (" + errorText(e) + ") — continuing without " + label);
     return undefined;
   }
 }
@@ -121,9 +121,9 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
     const dbPath = resolveDbPath();
     ensureOwnerOnlyDb(dbPath);
     registry = openTaskRegistry(dbPath);
-  } catch (e: any) {
+  } catch (e) {
     warnOnce(
-      "task registry unavailable (" + (e?.message || String(e)) +
+      "task registry unavailable (" + errorText(e) +
       ") — continuing without task registration",
     );
     return { endProcess: () => { /* nothing registered */ } };
@@ -167,8 +167,8 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
           finish: (exitCode: number): void => {
             try {
               taskRecord!.finish({ exitCode });
-            } catch (e: any) {
-              warnOnce("task end registration failed (" + (e?.message || String(e)) + ")");
+            } catch (e) {
+              warnOnce("task end registration failed (" + errorText(e) + ")");
             }
           },
         }

@@ -101,6 +101,13 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
         negotiatedProtocol = isRecord(message.result) && typeof message.result.protocolVersion === "string"
           ? message.result.protocolVersion
           : "";
+        if (negotiatedProtocol !== PROTOCOL_VERSION) {
+          probe.conclude({
+            state: "failed",
+            detail: `协议版本对不上：请求 ${PROTOCOL_VERSION}，回 ${negotiatedProtocol || "未回显"}${probe.stderrSuffix()}`,
+          });
+          return;
+        }
         send({ jsonrpc: "2.0", method: "notifications/initialized" });
         send({ jsonrpc: "2.0", id: TOOLS_ID, method: "tools/list", params: {} });
       }

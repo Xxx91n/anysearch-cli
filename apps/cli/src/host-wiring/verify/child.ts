@@ -59,7 +59,8 @@ export const OUTPUT_LIMIT = 32 * 1024;
 /** 失败结论里那半句 stderr；空也要写出来，别让人以为没看。 */
 export function stderrSuffix(output: ProbeOutput): string {
   const text = output.stderr.trim();
-  return text ? `；stderr：\n${text}` : "；stderr：<空>";
+  const cut = output.stderrTruncated ? "（超过上限，已截断）" : "";
+  return text ? `；stderr${cut}：\n${text}` : "；stderr：<空>";
 }
 
 interface KillLadder {

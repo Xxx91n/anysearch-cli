@@ -26,6 +26,8 @@ export interface SessionPayload {
 
 const TOOL_INPUT = { query: "ans host verify" };
 const ANTIGRAVITY_PENDING_TEXT = "ans host verify pending card";
+const ANTIGRAVITY_ARTIFACT_DIR = ".antigravity";
+const ANTIGRAVITY_PENDING_FILE = "anysearch-pending.jsonl";
 const PROVENANCE_PREFIX = "docs/per-platform-verification.md（历史人工记录，不是本次探针结论） — ";
 
 function checkHookSpecificOutput(value: Record<string, unknown>, requireEventName: boolean): string | null {
@@ -96,13 +98,13 @@ export const SESSION_PAYLOADS: Record<SessionHost, SessionPayload> = {
       conversationId: "ans-host-verify",
       invocationNum: 0,
       workspacePaths: [cwd],
-      artifactDirectoryPath: join(cwd, ".antigravity"),
+      artifactDirectoryPath: join(cwd, ANTIGRAVITY_ARTIFACT_DIR),
       stepIdx: 0,
     }),
     prepare: (cwd) => {
-      const dir = join(cwd, ".antigravity");
+      const dir = join(cwd, ANTIGRAVITY_ARTIFACT_DIR);
       mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "anysearch-pending.jsonl"), JSON.stringify({ text: ANTIGRAVITY_PENDING_TEXT }) + "\n");
+      writeFileSync(join(dir, ANTIGRAVITY_PENDING_FILE), JSON.stringify({ text: ANTIGRAVITY_PENDING_TEXT }) + "\n");
     },
     checkEnvelope: (value) => {
       const steps = value.injectSteps;

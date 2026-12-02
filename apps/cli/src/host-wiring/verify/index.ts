@@ -1,11 +1,12 @@
 // 装完验证的两层探针：进程层真起 MCP 比工具名，会话层按宿主喂录制载荷。
 // 这里只产出 JournalCheck[]：不排版、不定退出码、不写 journal——失败算不算红
 // 由调用方决定。
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { resolveProjectContext } from "@anysearch-cli/store/project-context";
 import { installedProduct } from "../../build-identity.js";
-import { getHost, listHostIds, type HostFileDef } from "../hosts.js";
+import { getHost, hookCommandFor, listHostIds, type HostFileDef } from "../hosts.js";
 import type { CheckLayer, JournalCheck } from "../journal.js";
 import { errorText } from "../../error-text.js";
 import {
@@ -57,24 +58,16 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
   }
 }
 
-/** 探针目录的祖先里有没有 .git / .ans/config.toml；有就换个 base，别让
- *  TMPDIR 恰好落在用户仓库里时把探针解析成一个真项目。 */
-function hasProjectAncestor(dir: string): boolean {
-  let current = dir;
-  for (;;) {
-    if (existsSync(join(current, ".git")) || existsSync(join(current, ".ans", "config.toml"))) return true;
-    const parent = dirname(current);
-    if (parent === current) return false;
-    current = parent;
-  }
-}
-
 /**
  * 探针跑在一个用完就删的中性目录里，不拿用户当前项目当探针现场：
  * MCP 启动时不会去搬用户项目里的旧目录，会话层的「没有项目身份」也不会
  * 随用户盘上的 .ans / 服务状态飘。
+ *
+ * base 先试系统 tmp，再试 home；process.cwd() 不进候选——那本来就是用户的
+ * 项目目录，在里面 mkdir 再删会被文件监听/构建/备份抓到。祖先里已经有
+ * .git / .ans/config.toml 的候选也跳过，免得 TMPDIR 恰好落在仓库里。
  */
-function makeProbeCwd(): { cwd: string; cleanup: () => void } {
+export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): { cwd: string; cleanup: () => void } {
   const make = (base: string) => {
     const dir = mkdtempSync(join(base, "ans-verify-"));
     return {
@@ -84,10 +77,10 @@ function makeProbeCwd(): { cwd: string; cleanup: () => void } {
       },
     };
   };
-  for (const base of [tmpdir(), homedir(), process.cwd()]) {
+  for (const base of bases) {
     try {
       const candidate = make(base);
-      if (!hasProjectAncestor(candidate.cwd)) return candidate;
+      if (!resolveProjectContext(candidate.cwd, process.env).root) return candidate;
       candidate.cleanup();
     } catch {
       // 换下一个 base。
@@ -126,7 +119,12 @@ export async function verifyHost(
   const env = io.env ?? (() => {
     const home = join(cwd, "home");
     try { mkdirSync(home, { recursive: true }); } catch { /* 起不来会由探针报 */ }
-    return { ...process.env, HOME: home, USERPROFILE: home };
+    const isolated: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
+    // 用户设过的库/域目录也要摘掉，否则 ANS_DB_PATH 会把探针又指回真实库。
+    delete isolated.ANS_DB_PATH;
+    delete isolated.ANS_PROJECT_DB;
+    delete isolated.ANS_DOMAINS_DIR;
+    return isolated;
   })();
 
   try {
@@ -152,7 +150,12 @@ export async function verifyHost(
       // 能走到这里的宿主一定在 SESSION_PAYLOADS：SESSION_HOSTS == listHostIds()
       // 由测试钉住，真漏了先红测试，不再留一条永远走不到的分支。
       const payload = SESSION_PAYLOADS[host as SessionHost];
-      const bin = productBin(productRoot, def.hookCommand);
+      const hookCommand = hookCommandFor(host);
+      if (!hookCommand) {
+        checks.push({ layer: "session", state: "failed", detail: `${host} 没有注册 hook 命令`, ms: 0 });
+        continue;
+      }
+      const bin = productBin(productRoot, hookCommand);
       if (!bin.ok) {
         checks.push({ layer: "session", state: "failed", detail: bin.detail, ms: 0 });
         continue;

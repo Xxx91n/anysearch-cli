@@ -8,6 +8,7 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
+import { errorText } from "../error-text.js";
 import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
@@ -156,10 +157,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // the fallback below.
     if (isDomainSchemaError(e) || isDomainConstraintError(e)) throw e;
     if (printOnly) {
-      writeStderrDiagnostic("读取领域或打开持久库失败。 " + (e?.message || String(e)) + "\n");
+      writeStderrDiagnostic("读取领域或打开持久库失败。 " + errorText(e) + "\n");
       return 1;
     }
-    writeStderrDiagnostic("[warn] Domain load failed: " + (e?.message || String(e)) + ", using fallback.\n");
+    writeStderrDiagnostic("[warn] Domain load failed: " + errorText(e) + ", using fallback.\n");
     // Fallback: tools are still filtered (search, plus the fetch placeholder);
     // the engine is built without a domain, so every search source stays
     // available and no budget cap applies. Still on the durable DB so memory
@@ -251,7 +252,7 @@ export async function runChat(argv: string[]): Promise<number> {
       contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
   } catch (e: any) {
-    writeStderrDiagnostic("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
+    writeStderrDiagnostic("Failed to initialize LLM: " + errorText(e) + "\n");
     return 3;
   }
 

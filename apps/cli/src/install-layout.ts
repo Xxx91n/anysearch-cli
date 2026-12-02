@@ -22,6 +22,7 @@
 // 不能依赖任何第三方包。
 
 import { errorText } from "./error-text.js";
+import { isRecord } from "./type-guards.js";
 import { spawnSync } from "node:child_process";
 import { atomicRename } from "./fs-atomic";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
@@ -227,7 +228,7 @@ function readPackageManifest(dir: string): InstalledProductPackage | null {
   const bin = parsed.bin;
   const binNames = typeof bin === "string"
     ? [parsed.name.split("/").pop() ?? parsed.name]
-    : typeof bin === "object" && bin !== null ? Object.keys(bin) : [];
+    : isRecord(bin) ? Object.keys(bin) : [];
   return { name: parsed.name, version: parsed.version, binNames };
 }
 

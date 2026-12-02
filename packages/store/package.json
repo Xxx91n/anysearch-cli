@@ -9,7 +9,8 @@
     "./limits": "./src/limits.ts",
     "./local-service": "./src/local-service.ts",
     "./paths": "./src/ans-paths.ts",
-    "./process-liveness": "./src/process-liveness.ts"
+    "./process-liveness": "./src/process-liveness.ts",
+    "./project-context": "./src/project-context.ts"
   },
   "scripts": {
     "test": "node --import tsx --import ./test/helpers/exit-teardown.mjs --test \"test/**/*.test.ts\" \"test/**/*.test.mjs\" --test-concurrency=1 --test-timeout=30000",

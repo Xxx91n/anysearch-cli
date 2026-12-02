@@ -4,12 +4,12 @@
 // --verify=config 的账本没有 checks、会话层失败不改 entry.status。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { listHostIds } from "../../src/host-wiring/hosts.js";
-import { verifyHost } from "../../src/host-wiring/verify/index.js";
+import { hookCommandFor, listHostIds } from "../../src/host-wiring/hosts.js";
+import { makeProbeCwd, verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
 import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
@@ -91,7 +91,7 @@ function closeSoon(child: FakeChild, code: number | null, signal: NodeJS.Signals
 }
 
 /** 正常 MCP：initialize 回包后 tools/list 回给定名单。 */
-function mcpResponder(names: string[], stderr = "") {
+function mcpResponder(names: string[], stderr = "", protocolVersion = "2025-11-25") {
   return (child: FakeChild) => {
     let stderrWritten = false;
     child.onWrite = (chunk) => {
@@ -107,7 +107,7 @@ function mcpResponder(names: string[], stderr = "") {
             jsonrpc: "2.0",
             id: message.id,
             result: {
-              protocolVersion: "2025-11-25",
+              protocolVersion,
               capabilities: { tools: {} },
               serverInfo: { name: "anysearch", version: "0" },
             },
@@ -164,6 +164,14 @@ test("进程层：用当前产品的绝对路径起，5 个工具名对得上才
   assert.ok(calls[0].args[0].endsWith(join("bin", "ans-mcp.cjs")), calls[0].args[0]);
 });
 
+test("协议回显不是请求值：failed，不把没协商当 ok", async () => {
+  const { spawn } = spawnStub(mcpResponder(["search_web"], "", "2024-11-05"));
+  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /协议版本对不上/);
+  assert.match(checks[0].detail, /2024-11-05/);
+});
+
 test("假 bin 只挂 3 个工具：failed，detail 带缺的工具名和 stderr 原文", async () => {
   const { spawn } = spawnStub(mcpResponder(["search_web", "ans_chat", "recall_memory"], "server exploded\n"));
   const checks = await verifyHost("claude", "project", ["process"], { spawn });
@@ -212,7 +220,7 @@ test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：
     child.onWrite = (chunk) => {
       const message = JSON.parse(chunk) as { id?: number; method?: string };
       if (message.method === "initialize") {
-        child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }) + "\n");
+        child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-11-25" } }) + "\n");
       } else if (message.method === "tools/list") {
         child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { message: "tools boom" } }) + "\n");
       }
@@ -230,7 +238,7 @@ test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：
       child.stdout.write(JSON.stringify({
         jsonrpc: "2.0",
         id: message.id,
-        result: message.method === "initialize" ? {} : {},
+        result: message.method === "initialize" ? { protocolVersion: "2025-11-25" } : {},
       }) + "\n");
     };
   });
@@ -377,6 +385,14 @@ test("会话层失败分支：退出码非 0、stdout 不是 JSON、stdout 不�
   }
 });
 
+test("stderr 超 32KB：失败 detail 明说已截断，不装完整", async () => {
+  const big = "e".repeat(40 * 1024);
+  const { spawn } = spawnStub(sessionResponder("{}", big));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /超过上限，已截断/);
+});
+
 test("stdout 超 32KB：先说被截断，不误报 JSON 格式", async () => {
   const big = "x".repeat(40 * 1024);
   const { spawn } = spawnStub(sessionResponder(big));
@@ -467,6 +483,25 @@ test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数�
 
 test("每个在册宿主都有录制载荷", () => {
   assert.deepEqual([...SESSION_HOSTS].sort(), listHostIds().sort());
+});
+
+test("hookCommandFor 从已注册的 candidate 回读，不另造表", () => {
+  assert.equal(hookCommandFor("claude"), "ans-hook-claude");
+  assert.equal(hookCommandFor("codex"), "ans-hook-codex");
+  assert.equal(hookCommandFor("codebuddy"), "ans-hook-codebuddy");
+  assert.equal(hookCommandFor("antigravity"), "ans-hook-antigravity");
+  assert.equal(hookCommandFor("constructor"), undefined);
+});
+
+test("临时目录：祖先有 .git 就换下一个 base，脏候选被删掉", (t) => {
+  const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));
+  const clean = mkdtempSync(join(tmpdir(), "ans-clean-"));
+  t.after(() => { rmSync(dirty, { recursive: true, force: true }); rmSync(clean, { recursive: true, force: true }); });
+  mkdirSync(join(dirty, ".git"));
+  const probe = makeProbeCwd([dirty, clean]);
+  t.after(() => probe.cleanup());
+  assert.ok(probe.cwd.startsWith(clean), probe.cwd);
+  assert.equal(readdirSync(dirty).filter((name) => name.startsWith("ans-verify-")).length, 0, "脏 base 里的候选要删掉");
 });
 
 test("journal 首次写入就是 0600", (t) => {
