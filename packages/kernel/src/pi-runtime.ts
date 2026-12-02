@@ -496,7 +496,9 @@ export type SessionWiring =
 
 /**
  * Which account a run bills, and how hard it enforces it. `session` takes its
- * row id from the session arm; `fault` is #302's third state (declared but not
+ * row id from the session arm; the store gate is unchanged (#178), so a
+ * store-less arm keeps billing closed. Only `none` (no row id at all) is
+ * refused at construction. `fault` is #302's third state (declared but not
  * established), which stops the run before any controlled call.
  */
 export type BudgetWiring =
@@ -616,14 +618,11 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
     }
     : opts.retrieval.retriever;
 
-  // #302 / #178: the session form still needs the registered session row —
-  // billing it without a store would hit budget_ledger's FK. The new shape
-  // makes the mismatch a construction error instead of a silently closed gate.
-  if (budget.kind === "session" && !store) {
-    throw new Error(
-      'budget: { kind: "session" } needs a session arm that carries a store ' +
-      '(session: "memory" or "full"); this runtime has session: "' + session.kind + '"',
-    );
+  // #754: a session form without a session arm has no row id to bill at all.
+  // The store still gates the actual billing below (#178): a session arm with
+  // an id but no registered row keeps the gate closed, as it always did.
+  if (budget.kind === "session" && session.kind === "none") {
+    throw new Error('budget: { kind: "session" } needs a session arm; session is "none"');
   }
   const billingScope = taskBudget
     ?? (budget.kind === "session" && store && sessionId

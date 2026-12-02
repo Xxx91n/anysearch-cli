@@ -809,8 +809,6 @@ function makeMockStreamFn(decision: string): any {
 
 // #178: the ledger alone does not open the billing gate; the store and a
 // registered session id are required, mirroring the memory-wiring contract.
-// #775: that gate is now expressed by the session arm, so the mismatched pair
-// fails at construction instead of quietly billing nothing.
 {
   class SilentLedger implements BudgetLedgerPort {
     reserves = 0; callSettles = 0; tokenSettles = 0; usdSettles = 0;
@@ -821,24 +819,21 @@ function makeMockStreamFn(decision: string): any {
     reserveUsd(): boolean { return true; }
     settleUsd(): void { this.usdSettles++; }
   }
-  let refused: unknown;
-  try {
-    makeRuntime({
-      domain: { config: mockDomain },
-      model: {
-        model: { id: "test-model", provider: "test" } as any,
-        stream: usageStream(10, 5, 15, 0.001),
-      },
-      retrieval: { retriever: new MockRetriever() },
-      session: { kind: "serialize", sessionId: "s-without-store" },
-      budget: { kind: "session", ledger: new SilentLedger() },
-    });
-  } catch (e) {
-    refused = e;
-  }
+  const ledger = new SilentLedger();
+  const runtime = makeRuntime({
+    domain: { config: mockDomain },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: usageStream(10, 5, 15, 0.001),
+    },
+    retrieval: { retriever: new MockRetriever() },
+    session: { kind: "serialize", sessionId: "s-without-store" },
+    budget: { kind: "session", ledger },
+  });
+  for await (const _ev of runtime.run("hello")) { /* drain */ }
   assert(
-    refused instanceof Error && /budget/.test(refused.message) && /session/.test(refused.message),
-    "#178: a session budget without the registered session row is refused at construction",
+    ledger.reserves === 0 && ledger.callSettles === 0 && ledger.tokenSettles === 0 && ledger.usdSettles === 0,
+    "#178: ledger without a store+session keeps the billing gate closed",
   );
 }
 

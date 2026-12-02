@@ -31,7 +31,8 @@ const noopRetriever: RetrieverPort = {
   },
 };
 
-function defaultStream() {
+/** One `done`-only stream; tests override it when they need turns. */
+export function makeStream() {
   const message = {
     role: "assistant",
     content: [{ type: "text", text: "ok" }],
@@ -60,7 +61,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
   return new PiAgentRuntime({
     host: { cwd: process.cwd(), env: process.env, ...host },
     domain: { config: makeDomain(), ...domain },
-    model: { model: { id: "test" }, stream: defaultStream(), ...model },
+    model: { model: { id: "test" }, stream: makeStream(), ...model },
     retrieval: { retriever: noopRetriever, ...retrieval },
     session: session ?? { kind: "none" },
     budget: budget ?? { kind: "unmetered" },

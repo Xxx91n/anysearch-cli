@@ -104,7 +104,7 @@ test("a store always carries its sessionId now, so the memory gate is wired", ()
   }
 });
 
-test("session billing needs the registered row; the mismatched pair throws", () => {
+test("session billing needs the registered row; the mismatched pair keeps the gate closed", () => {
   const billingLedger = ledger();
   assert.deepEqual(
     resolveWiring(options({
@@ -113,9 +113,18 @@ test("session billing needs the registered row; the mismatched pair throws", () 
     })).billingScope,
     { taskId: "s1", ledger: billingLedger },
   );
+  // An id without a store is the old #178 half-wiring: the gate stays closed.
+  assert.equal(
+    resolveWiring(options({
+      session: { kind: "serialize", sessionId: "s1" },
+      budget: { kind: "session", ledger: ledger() },
+    })).billingScope,
+    undefined,
+  );
+  // No session arm at all has no row id to bill; that pair cannot be built.
   assert.throws(
     () => resolveWiring(options({
-      session: { kind: "serialize", sessionId: "s1" },
+      session: { kind: "none" },
       budget: { kind: "session", ledger: ledger() },
     })),
     /budget.*session/,
