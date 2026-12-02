@@ -114,7 +114,6 @@ export interface MemoryPipelineDeps {
   streamFn: any;      // models.streamSimple.bind(models)
   sessionId: string;
   getApiKey?: () => Promise<string | undefined> | undefined;
-  providerName?: string;
   /**
    * #113: REAL model context window in tokens, or undefined when unknown
    * (custom endpoint without LlmSessionOptions.contextWindow). Must NOT be
@@ -1409,7 +1408,7 @@ export class MemoryPipeline {
   // consolidate — shell layer wrapping pure consolidateState.
   // Fire-and-forget, fail-open. Executes LLM I/O + persistence based on pure decision.
   async consolidate(messages: any[], totalTokens: number, hasRetrievalEvidence: boolean): Promise<void> {
-    const { store, domain, model, models, streamFn, sessionId, retriever, providerName, getApiKey } = this.deps;
+    const { store, domain, model, models, streamFn, sessionId, retriever, getApiKey } = this.deps;
 
     if (!store || !sessionId) return;
 
@@ -1450,9 +1449,13 @@ export class MemoryPipeline {
 
       // Shell: execute I/O based on pure decision.
       const modelsObj = models;
-      const summaryModel = (domain as any).compaction?.model
-        ? (modelsObj?.getModel ? modelsObj.getModel(providerName || "openai", (domain as any).compaction.model) : undefined)
-        : (model as any);
+      const compaction = domain.compaction;
+      // #775: the provider comes from the model the run really uses. When it is
+      // unknown, do not guess "openai" — keep the main model.
+      const provider = typeof model?.provider === "string" ? model.provider : undefined;
+      const summaryModel = compaction?.model && provider && modelsObj?.getModel
+        ? modelsObj.getModel(provider, compaction.model)
+        : undefined;
       const actualModel = summaryModel || (model as any);
 
       // Get previous summary from anchor (shell I/O).

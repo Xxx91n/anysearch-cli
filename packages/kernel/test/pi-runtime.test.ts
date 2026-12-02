@@ -3,7 +3,7 @@
 // ponytail: no test framework, assert-based demo.
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { PiAgentRuntime, mapAssistantMessageEvent, resetWiringWarnings, resolveContextOccupancy } from "../src/pi-runtime";
+import { PiAgentRuntime, mapAssistantMessageEvent, resetWiringWarnings, resolveContextOccupancy, type SessionWiring } from "../src/pi-runtime";
 import { accumulateUsage, emptyUsageTotals } from "../src/usage";
 import { distillGap, adjudicateReuseCompress, consolidateState, FALLBACK_LOW_WATERMARK_TOKENS, resolveLowWatermark } from "../src/memory-pipeline";
 import { MemoryPipeline } from "../src/memory-pipeline";
@@ -839,6 +839,30 @@ function makeMockStreamFn(decision: string): any {
   assert(
     refused instanceof Error && /budget/.test(refused.message) && /session/.test(refused.message),
     "#178: a session budget without the registered session row is refused at construction",
+  );
+}
+
+// #775: a store with no sessionId is no longer a shape. The old runtime wrote
+// its FTS rows under the literal "default"; the new session arm refuses it.
+{
+  let refused: unknown;
+  try {
+    makeRuntime({
+      domain: { config: mockDomain },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: { retriever: new MockRetriever() },
+      // A caller through a cast can still try the old half-wiring.
+      session: { kind: "memory", store: noopStore() } as unknown as SessionWiring,
+    });
+  } catch (e) {
+    refused = e;
+  }
+  assert(
+    refused instanceof Error && /sessionId/.test(refused.message),
+    "#775: a store without a sessionId cannot be constructed",
   );
 }
 

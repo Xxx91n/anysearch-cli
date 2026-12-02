@@ -551,7 +551,6 @@ export interface PiAgentRuntimeOptions {
   run?: RunWiring;
 }
 
-
 /** The one archive writer: `store && sessionId` (§129 keeps that gate). */
 export interface ArchiveWiring {
   store: ArchiveStorePort;
@@ -559,13 +558,13 @@ export interface ArchiveWiring {
 }
 
 /**
- * The memory gate names its half-wiring instead of silently closing: both
- * absent is a supported no-memory runtime, while one half missing is the shape
- * that hid #129 for months.
+ * The memory gate names its missing store instead of silently closing: both
+ * absent is a supported no-memory runtime, while a session without a store is
+ * the shape that hid #129 for months.
  */
 export type MemoryWiring =
   | { kind: "wired"; store: RuntimeStorePort; sessionId: string }
-  | { kind: "none"; missing: "store" | "sessionId" | "store and sessionId" };
+  | { kind: "none"; missing: "store" | "store and sessionId" };
 
 /** Whether this run can register the built-in fetch tool, and why not. */
 export interface FetchWiring {
@@ -591,12 +590,17 @@ export interface RuntimeWiring {
 
 export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   const session = opts.session;
+  // A caller through a cast or plain JS can still hand us an arm with no id;
+  // the type says that cannot happen, so refuse instead of writing under "".
+  if (session.kind !== "none" && !session.sessionId) {
+    throw new Error('session: { kind: "' + session.kind + '" } requires sessionId');
+  }
   const store = session.kind === "memory" || session.kind === "full" ? session.store : undefined;
   const sessionId = session.kind === "none" ? undefined : session.sessionId;
   const archive: ArchiveWiring | undefined = store && sessionId ? { store, sessionId } : undefined;
   const memory: MemoryWiring = store && sessionId
     ? { kind: "wired", store, sessionId }
-    : { kind: "none", missing: store ? "sessionId" : sessionId ? "store" : "store and sessionId" };
+    : { kind: "none", missing: sessionId ? "store" : "store and sessionId" };
 
   const budget = opts.budget;
   const run = opts.run;
@@ -2146,7 +2150,8 @@ export class PiAgentRuntime {
       // Design: sync only this run's finalized messages into the FTS5 store —
       // the PI record already owns the full history, so re-appending a resumed
       // session's whole transcript would duplicate rows on every call.
-      if (this.sessionStore) {
+      if (this.sessionStore && sessionId) {
+        const syncStore = this.sessionStore;
         // append() is async: an un-awaited rejection is NOT caught by the
         // surrounding try/catch and can terminate the process on Node >= 15, and
         // the message is lost anyway. Each write gets its own try so one failure
@@ -2156,7 +2161,7 @@ export class PiAgentRuntime {
           // in flight is the residual window (it cannot be un-awaited).
           if (callerCancelled) break;
           try {
-            await this.sessionStore.append(sessionId || "default", {
+            await syncStore.append(sessionId, {
               role: msg.role || "assistant",
               content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
               timestamp: Date.now(),
