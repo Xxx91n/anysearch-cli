@@ -109,7 +109,7 @@ export interface MemoryFusionCounters {
 
 /**
  * Split content-arm hits by the lane that selected them. A block-vector hit is
- * semantic evidence (0.5); a keyword or both hit is full-text evidence (1.0).
+ * semantic evidence (the lighter weight); a keyword or both hit is full-text evidence.
  */
 function splitContentHits(hits: MemoryHit[]): { lexical: MemoryHit[]; vector: MemoryHit[] } {
   return {
@@ -128,8 +128,6 @@ export class MemoryFusion {
     // a test replaces that method to interpose a write between the keyword read
     // and the vector read, and recall must go through the replaced one.
     private readonly keywordLane: (query: string, limit: number, objectForms?: readonly string[]) => MemoryHit[],
-    // The multi-query helper only takes a duck-typed { dbQuery } shape, so the
-    // store's own implementation is passed in rather than copied here.
     private readonly dbQuery: <Row = unknown>(sql: string, ...params: unknown[]) => Row[],
   ) {
     this.searchAllResults = db.prepare(
@@ -165,7 +163,7 @@ export class MemoryFusion {
         rawHits = appendRelaxed(rawHits, wide, fetchLimit);
       }
     }
-    // entity arm — conditional activation (absent when query has no entity match), weight 0.5 vs FTS 1.0.
+    // entity arm — conditional activation (absent when query has no entity match), lighter weight than FTS.
     const armHits = this.entityArmRows(query, fetchLimit);
     // One query embedding feeds the memory vector lane, the content arm and the
     // semantic arm.
@@ -174,10 +172,10 @@ export class MemoryFusion {
     const vecHits = await this.vectorArmRows(fetchLimit, queryVector, chunkModel);
     // Page bodies through sections + blocks; absent when no page has chunks.
     const contentHits = this.contentArmRows(query, fetchLimit, queryVector, chunkModel);
-    // A page selected only by block vectors is semantic evidence (weight 0.5);
+    // A page selected only by block vectors is semantic evidence (lighter weight);
     // only a keyword/both hit carries the full-text content weight.
     const { lexical: contentLexical, vector: contentVector } = splitContentHits(contentHits);
-    // relation arm (fifth, weight 0.5) — 1-hop neighbor memories via active edges.
+    // relation arm (fifth, weight from the registry) — 1-hop neighbor memories via active edges.
     const relHits = this.relationArmRows(query, fetchLimit);
     // #277: which object this query names, resolved BEFORE the knowledge lane
     // reads. The ambiguity bites there — a Han-named knowledge row and a Latin
@@ -192,7 +190,7 @@ export class MemoryFusion {
     const objectResolution = resolveQueryObject(this.liveEntities(), query);
     if (objectResolution.kind === "ambiguous") this.tel.entity.crossScriptAmbiguousQueries += 1;
     const objectForms = objectResolution.kind === "resolved" ? objectResolution.forms : undefined;
-    // semantic arm (sixth, weight 0.5, conditional activation).
+    // semantic arm (sixth; weight comes from the registry, conditional activation).
     // Each knowledge lane reads up to `limit`, then relevance decides their
     // combined order. The Chinese keyword lane stays active without vectors.
     const semHitsRaw = await this.semanticArmRows(query, limit, objectForms, queryVector);
@@ -214,8 +212,8 @@ export class MemoryFusion {
     for (const h of vecHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of relHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of semHits) byId.set(h.rowid, h); // semantic ids must resolve on the single-query path (was a silent drop before)
-    // RRF arms, in push order: FTS (1.0), content (1.0), vector (0.5), entity
-    // (0.5), relation (0.5), semantic (0.5); an absent arm adds no list.
+    // RRF arms, in push order: fts, content, vector, entity, relation, semantic;
+    // weights come from the registry and an absent arm adds no list.
     // MemoryFusion consumes the registry — k_fusion.memory + weights.memory.
     // The content arm carries the same weight as FTS: a body hit is a full-text
     // hit on the page, not a side signal like an entity edge. A page matched by
