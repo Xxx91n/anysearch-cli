@@ -221,6 +221,8 @@ test("explicit project paths: the user allowlist gates the whole scope", () => {
     const mixed = resolveRecallProjects([allowed, other], env, process.cwd());
     assert.deepEqual(mixed.projects, [], "a bad path must not produce partial results");
     assert.match(mixed.notes.join("; "), /project_not_allowlisted/);
+    assert.ok(mixed.notes.join("; ").includes(configPath),
+      "the refusal names the config file actually in use, not a layout guess");
     assert.deepEqual(mixed.audit, {
       decision: "deny", source: "allowlist", paths: [allowed, other], failedPath: other,
       reason: "project_not_allowlisted",

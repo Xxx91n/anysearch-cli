@@ -5,8 +5,15 @@
 /** Hard ceiling for one expand read, in code points. */
 export const EXPAND_MAX_CHARS = 8000;
 
-// `recall_memory` project scope. The path count is enforced by the model-facing
-// schema, the MCP gate, and the plugin server; the length cap is shared by the
-// schema and the user config reader.
+/** The per-call `recall_memory` scope: the most roots one accepted call may
+ * name. Every project-list validator enforces it; change one, change them all. */
 export const RECALL_MAX_PROJECT_PATHS = 10;
+/** The user config's `[recall].projects` registry: deliberately separate from
+ * the per-call limit, because a user may register more projects than one call
+ * may name. Overflow is reported once, not per entry. */
+export const RECALL_MAX_ALLOWLIST_ENTRIES = 200;
+/** `recall_memory` project scope: the most characters one root may have. */
 export const RECALL_MAX_PROJECT_PATH_LENGTH = 1024;
+
+/** The user-config section that holds the cross-project recall allowlist. */
+export const RECALL_ALLOWLIST_SECTION = "[recall].projects";

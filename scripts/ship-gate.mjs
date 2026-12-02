@@ -791,11 +791,13 @@ function stepStaticAssertions() {
     const prefsPath = path.join(ROOT, "packages/store/src/t0-preferences.ts");
     if (!fs.existsSync(prefsPath)) fail("1o: store preference module missing");
     // The source gate and the trust columns of the preference write path.
+    // These token checks only catch a vanished identifier or column name; the
+    // source-gate behavior is pinned by packages/store/test/t0-preferences.test.ts,
+    // which runs in step 3. --quick skips that step, so a quick gate does not
+    // check it.
     const prefs = fs.readFileSync(prefsPath, "utf8");
     for (const tok of ["source-gate", "source_label", "trace_id"])
       if (!prefs.includes(tok)) fail("1o: store preference layer missing " + tok);
-    if (!prefs.replace(/\s+/g, "").includes('sourceLabel==="retrieved"||sourceLabel==="memory"'))
-      fail("1o: source gate condition missing");
     // New databases get the columns from schema.sql; old ones get them from the
     // t0_preferences column migrations.
     const schemaPath = path.join(ROOT, "packages/store/src/schema.sql");
@@ -804,11 +806,13 @@ function stepStaticAssertions() {
     if (!fs.existsSync(migrationPath)) fail("1o: session-store migrations missing");
     const migrationSrc = fs.readFileSync(migrationPath, "utf8");
     // Ask the product's SQLite for the real columns and let it build the schema.
+    // Design: better-sqlite3 is a declared dep of packages/store, so a load
+    // failure means a broken install — red (exit 1), not unverifiable (exit 2).
     let Sqlite;
     try {
       Sqlite = createRequire(path.join(ROOT, "packages/store/package.json"))("better-sqlite3");
     } catch (err) {
-      failUnverifiable("1o: better-sqlite3 unavailable (install workspace deps): " + String(err?.message ?? err));
+      fail("1o: better-sqlite3 unavailable — install workspace deps before running ship-gate: " + String(err?.message ?? err));
     }
     let db;
     try {

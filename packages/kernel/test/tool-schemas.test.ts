@@ -13,11 +13,10 @@ const KS = (KernelJsonSchemas) as unknown as Record<string, {
     minLength?: number;
     maxLength?: number;
     maxItems?: number;
-    uniqueItems?: boolean;
     pattern?: string;
     description?: string;
     anyOf?: Array<{ const: string }>;
-    items?: { maxLength?: number };
+    items?: { maxLength?: number; pattern?: string };
   }>;
 }>;
 import {
@@ -82,12 +81,36 @@ assert.equal(KS.recall_memory.properties?.query?.minLength, 1);
 // #731: the project allowlist's bounds are visible to the model up front instead
 // of discovered by hitting the runtime refusal.
 assert.equal(KS.recall_memory.properties?.projectPaths?.maxItems, 10);
-assert.equal(KS.recall_memory.properties?.projectPaths?.uniqueItems, true);
 assert.equal(KS.recall_memory.properties?.projectPaths?.items?.maxLength, 1024);
+assert.equal(
+  KS.recall_memory.properties?.projectPaths?.items?.pattern,
+  "\\S",
+  "a whitespace-only project path is refused at the wire, not silently trimmed into no scope",
+);
+assert.equal(
+  Value.Check(RecallMemoryInput, { query: "q", projectPaths: ["/a", "/a"] }),
+  true,
+  "duplicate paths are merged downstream, not refused at the wire",
+);
+assert.equal(
+  Value.Check(RecallMemoryInput, { query: "q", projectPaths: ["   "] }),
+  false,
+  "a whitespace-only path is refused at the wire",
+);
 assert.match(
   KS.recall_memory.properties?.projectPaths?.description ?? "",
   /\[recall\]\.projects/,
   "the schema names the user-level list it is bounded by",
+);
+assert.doesNotMatch(
+  KS.recall_memory.properties?.projectPaths?.description ?? "",
+  /~\/\.ans\/config\.toml/,
+  "the copy names the section, never one layout's file path",
+);
+assert.doesNotMatch(
+  KernelToolDescriptions.recall_memory,
+  /~\/\.ans\/config\.toml/,
+  "the tool copy names the section, never one layout's file path",
 );
 assert.equal(KS.query_knowledge.properties?.query?.minLength, 1);
 assert.equal(KS.ans_chat.properties?.message?.minLength, 1);

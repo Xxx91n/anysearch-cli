@@ -25,6 +25,7 @@ test("missing user config is an empty allowlist, not a fault", () => {
   const box = makeHome();
   try {
     const allow = readRecallAllowlist(box.env);
+    assert.equal(allow.path, box.configPath);
     assert.deepEqual(allow.projects, []);
     assert.deepEqual(allow.notes, []);
   } finally {
@@ -32,13 +33,31 @@ test("missing user config is an empty allowlist, not a fault", () => {
   }
 });
 
-test("absolute entries are returned as written; a path outside the list is not this reader's job", () => {
+test("absolute entries are returned as written; comparison canonicalizes downstream", () => {
   const box = makeHome();
-  const first = join(box.home, "p1");
-  const second = join(box.home, "p2");
+  const base = join(box.home, "p1");
   try {
-    writeConfig(box.configPath, `[recall]\nprojects = [${JSON.stringify(first)}, ${JSON.stringify(second)}]\n`);
-    assert.deepEqual(readRecallAllowlist(box.env), { projects: [first, second], notes: [] });
+    const withParent = base + "/../p1";
+    writeConfig(box.configPath,
+      `[recall]\nprojects = [${JSON.stringify(base + "/")}, ${JSON.stringify(withParent)}]\n`);
+    assert.deepEqual(readRecallAllowlist(box.env), {
+      path: box.configPath, projects: [base + "/", withParent], notes: [],
+    });
+  } finally {
+    rmSync(box.home, { recursive: true, force: true });
+  }
+});
+
+test("the config file has its own registry cap, separate from the per-call path limit", () => {
+  const box = makeHome();
+  const entries = Array.from({ length: 201 }, (_, i) => join(box.home, "p" + i));
+  try {
+    writeConfig(box.configPath, `[recall]\nprojects = ${JSON.stringify(entries)}\n`);
+    const allow = readRecallAllowlist(box.env);
+    assert.deepEqual(allow.projects, entries.slice(0, 200));
+    assert.equal(allow.notes.length, 1, "one overflow line, not one per dropped entry");
+    assert.match(allow.notes[0]!, /1 entry was over the 200-entry cap/);
+    assert.ok(!allow.notes[0]!.includes(entries[200]!), "the overflow line does not repeat every dropped path");
   } finally {
     rmSync(box.home, { recursive: true, force: true });
   }

@@ -1038,23 +1038,23 @@ export class SqliteSessionStore implements SessionStore {
     return (this.t0PreferencesInstance ??= new T0Preferences(this.db));
   }
 
-  async promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }> {
+  promotePreference(input: T0PreferenceInput): Promise<{ action: "promoted" | "rejected"; reason?: string }> {
     return this.t0Preferences.promotePreference(input);
   }
 
-  async demotePreference(key: string, scope: string, reason: string): Promise<void> {
+  demotePreference(key: string, scope: string, reason: string): Promise<void> {
     return this.t0Preferences.demotePreference(key, scope, reason);
   }
 
-  async touchPreference(key: string, scope: string): Promise<void> {
+  touchPreference(key: string, scope: string): Promise<void> {
     return this.t0Preferences.touchPreference(key, scope);
   }
 
-  async listPreferences(projectScope?: string): Promise<T0PreferenceRow[]> {
+  listPreferences(projectScope?: string): Promise<T0PreferenceRow[]> {
     return this.t0Preferences.listPreferences(projectScope);
   }
 
-  async recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }> {
+  recordCorrectionOnPreference(key: string, scope: string): Promise<{ correctionCount: number } | { rejected: "secret" }> {
     return this.t0Preferences.recordCorrectionOnPreference(key, scope);
   }
 
