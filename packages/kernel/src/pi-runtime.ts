@@ -56,63 +56,37 @@ import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
 
-// HITL gate helpers for decideHost (TTY ask / headless deny-first).
-// Kernel reads no env config (r94 discipline): the wiring passes
-// `interactive` in PiAgentRuntimeOptions; this helper is the TTY capability check only.
-export function isInteractive(): boolean {
-  return Boolean(process.stdin.isTTY);
-}
-
-// TTY y/N prompt; deny-first default on EOF/error/abort. No timeout — waits for
-// input (ponytail: add clock timeout if HITL UX reports stuck prompts).
-async function askYesNo(question: string, signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return false;
-  try {
-    const readline = await import("node:readline");
-    // Re-check after the await: an abort landing during the import would
-    // otherwise have no listener registered when the question starts.
-    if (signal?.aborted) return false;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-    let onAbort: (() => void) | undefined;
-    const answer = await new Promise<string | null>((resolve) => {
-      rl.question(question, (text) => resolve(text));
-      if (signal) {
-        onAbort = () => resolve(null);
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-    }).finally(() => {
-      rl.close();
-      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-    });
-    return answer === null ? false : /^y(es)?$/i.test(answer.trim());
-  } catch {
-    return false;
-  }
-}
-
-export async function askAllowUrl(url: string): Promise<boolean> {
-  return askYesNo("[anysearch] retrieved-derived URL not on allowlist: " + url + " — allow once? [y/N] ");
+/** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
+function stripControl(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
 }
 
 /**
  * The exact text a TOFU prompt shows: every URL the model wants to read, then
  * the one host the ticket would cover. Exported so the user-facing text has a
- * test that does not need a TTY. Control characters are stripped so a crafted
- * URL cannot rewrite the terminal line.
+ * test that does not need a TTY.
  */
 export function fetchTrustPrompt(request: FetchTrustRequest): string {
-  const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
-  const lines = request.urls.map((url) => "  - " + clean(url)).join("\n");
+  const lines = request.urls.map((url) => "  - " + stripControl(url)).join("\n");
   return "[anysearch] 模型想读这些网址，但本会话还没有读它们的凭据：\n" + lines + "\n\n" +
-    "[anysearch] 信任 " + clean(request.domain) + " 这个主机吗？只对本会话的这个主机生效，不写域名配置。[y/N] ";
+    "[anysearch] 信任 " + stripControl(request.domain) + " 这个主机吗？只对本会话的这个主机生效，不写域名配置。[y/N] ";
 }
 
-// Session TOFU prompt. Only an interactive CLI calls it; it still re-checks the
-// TTY, so a redirected stdin refuses instead of waiting on nobody. Abort counts
-// as "no", so Ctrl-C ends the wait instead of leaving it stuck.
-export async function askFetchTrust(request: FetchTrustRequest, signal?: AbortSignal): Promise<boolean> {
-  if (!isInteractive()) return false;
-  return askYesNo(fetchTrustPrompt(request), signal);
+/**
+ * The text the host's terminal adapter shows for a `HumanRequest`. Product
+ * copy stays in the kernel; reading the terminal belongs to the CLI (#775).
+ */
+export function humanRequestPrompt(request: HumanRequest): string {
+  switch (request.kind) {
+    case "fetch-trust":
+      return fetchTrustPrompt(request);
+    case "url-once":
+      return "[anysearch] retrieved-derived URL not on allowlist: " + stripControl(request.url) + " — allow once? [y/N] ";
+    default: {
+      const unhandled: never = request;
+      throw new Error("unhandled HumanRequest: " + String((unhandled as { kind?: unknown }).kind));
+    }
+  }
 }
 
 // Headless deny path: queue the blocked URL for `ans hitl review` recovery.
@@ -213,8 +187,9 @@ function warnOnce(key: string, message: string): void {
  * Both halves absent is normal for a host with no session concept — but it is
  * also exactly the shape that hid #129 for months, so it still gets one line.
  */
-function warnMissingMemoryWiring(opts: PiAgentRuntimeOptions): void {
-  const missing = opts.store ? "sessionId" : opts.sessionId ? "store" : "store and sessionId";
+function warnMissingMemoryWiring(memory: MemoryWiring): void {
+  if (memory.kind === "wired") return;
+  const missing = memory.missing;
   if (warnedWiring.has(missing)) return;
   warnedWiring.add(missing);
   // stdout stays protocol-pure for MCP; a dead stderr must not break construction.
@@ -450,53 +425,40 @@ export type ArchiveStorePort = RunRecordPort & FetchStorePort;
  */
 export type RuntimeStorePort = ArchiveStorePort & MemoryPipelineStorePort;
 
-export interface PiAgentRuntimeOptions {
-  retriever: RetrieverPort;
-  store?: RuntimeStorePort;
-  domain: DomainConfigPort;
-  // when set, the allow/deny lists are re-read lazily per tool call via mtime.
-  domainTomlPath?: string;
+/** Where the run happens: the working directory and the frozen host env. */
+export interface HostWiring {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+}
+
+/** Which domain loaded, and where its TOML came from (for the run-boundary reloader). */
+export interface DomainWiring {
+  config: DomainConfigPort;
   /**
-   * #306: false says `domainTomlPath` points at the product's own `default`
+   * #306: `declared: false` says the file is the product's own `default`
    * convention rather than a name the operator declared, so an absent file is
-   * the legal fallback every other entry also takes. Omitted means declared —
-   * the same rule as `createEngine`'s option of the same name, because a caller
-   * forwards one flag to both and two opposite defaults is one bug waiting.
+   * the legal fallback every other entry also takes.
    */
-  domainDeclared?: boolean;
-  // #188 (CodeRabbit): the host's domain search dirs, so the run-boundary
-  // reloader can resolve a base TOML that lives only in a host-specific dir
-  // (e.g. the MCP packaged domains dir), not just dirname(tomlPath)/cwd.
-  domainsDirs?: string[];
+  source?: { file: string; declared?: boolean; dirs?: string[] };
+}
+
+/** The model client and the knobs that describe it. */
+export interface ModelWiring {
   model: unknown; // pi-ai Model instance
-  streamFn: unknown; // models.streamSimple.bind(models)
+  stream: unknown; // models.streamSimple.bind(models)
   models?: unknown; // Models object for summary generation
   /** API key handed to the PI provider registration; never logged. */
   apiKey?: string;
-  ledger?: BudgetLedgerPort;
-  sessionId?: string;
-  /**
-   * Directory for PI's append-only JSONL session records. When set together
-   * with an anysearch sessionId, each session resumes its own record; when
-   * absent the PI session stays in memory (#258).
-   */
-  piSessionDir?: string;
-  /** Explicit continuation must find its record after the session lock is held. */
-  requirePiSessionRecord?: boolean;
-  /**
-   * Cross-process session lock windows (#266). `staleMs` is how long a lock
-   * whose owner cannot be confirmed stays protected (default 10 min);
-   * `waitMs` is the same-session wait cap before the run fails with
-   * "session busy" (default 0: immediate refusal). Parsed from ANS_PI_LOCK_STALE_MS /
-   * ANS_PI_LOCK_TIMEOUT_MS by piSessionOptions.
-   */
-  sessionLock?: SessionLockWindows;
-  /** Working directory for the PI session, reloader, resource loader and HITL queue. */
-  cwd: string;
-  /** Environment for the domain policy, URL gate, reloader and env override switch; hosts pass their frozen snapshot. */
-  env: NodeJS.ProcessEnv;
+  getApiKey?: () => Promise<string | undefined>;
+  /** #113: REAL model context window (LlmSession.contextWindow); undefined = unknown. */
+  contextWindow?: number;
   /** PI auto-compaction thresholds (enabled unless explicitly disabled). */
   piCompaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
+}
+
+/** Retrieval: the search port, extra tools, page-read providers and the caller's span. */
+export interface RetrievalWiring {
+  retriever: RetrieverPort;
   tools?: AgentTool[]; // extra tools beyond search
   /**
    * The page-read providers this host wired, in preference order. The fetch
@@ -505,57 +467,207 @@ export interface PiAgentRuntimeOptions {
    * the host has no tool already named `fetch`.
    */
   fetchProviders?: FetchProvider[];
-  getApiKey?: () => Promise<string | undefined>;
-  /** #113: REAL model context window (LlmSession.contextWindow); undefined = unknown. */
-  contextWindow?: number;
-  interactive?: boolean; // wiring grants TTY-ask eligibility (headless/MCP omit -> deny-first)
-  /** Session TOFU prompt. Only the interactive CLI passes it; omitting it turns a trust request into an in-band refusal. */
-  confirmFetchTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean>;
-  // caller observation span — retrieval audit events land
-  // inside the caller's span events_json (ans_chat / third retrieval surface).
+  /** Caller observation span — retrieval audit events land inside it. */
   span?: RetrievalObservationSink;
+}
+
+/**
+ * The three independent session gates, named as arms:
+ * - memory needs `store && sessionId` (PiAgentRuntime's pipeline/archive)
+ * - the PI record needs `sessionId && piSessionDir`
+ * - the process queue needs `sessionId` alone
+ *
+ * Every combination the old flat options could express is reachable, except
+ * `store` without `sessionId` — a half-wiring that only existed to write FTS
+ * rows under the literal "default" (#775).
+ */
+export type SessionWiring =
+  | { kind: "none" }
+  | { kind: "serialize"; sessionId: string; lock?: SessionLockWindows }
+  | {
+    kind: "durable";
+    sessionId: string;
+    piSessionDir: string;
+    lock?: SessionLockWindows;
+    requireRecord?: boolean;
+  }
+  | { kind: "memory"; sessionId: string; store: RuntimeStorePort }
+  | {
+    kind: "full";
+    sessionId: string;
+    store: RuntimeStorePort;
+    piSessionDir: string;
+    lock?: SessionLockWindows;
+    requireRecord?: boolean;
+  };
+
+/**
+ * Which account a run bills, and how hard it enforces it. `session` takes its
+ * row id from the session arm; the store gate is unchanged (#178), so a
+ * store-less arm keeps billing closed. Only `none` (no row id at all) is
+ * refused at construction. `fault` is #302's third state (declared but not
+ * established), which stops the run before any controlled call.
+ */
+export type BudgetWiring =
+  | { kind: "unmetered"; reason?: string }
+  | { kind: "session"; ledger: BudgetLedgerPort }
+  | { kind: "task"; scope: TaskBudgetScope; enforcePerCall?: boolean }
+  | { kind: "fault"; reason: string };
+
+/** What the kernel asks a host when a decision needs a person. */
+export type HumanRequest =
+  | { kind: "fetch-trust"; domain: string; urls: string[] }
+  | { kind: "url-once"; url: string };
+
+/** `cannot-ask` means the host has an adapter but cannot show a prompt right now. */
+export type AskHuman = (request: HumanRequest, signal?: AbortSignal) => Promise<"yes" | "no" | "cannot-ask">;
+
+/** Per-run observation and cancellation. */
+export interface RunWiring {
   // #211: caller cancellation (the MCP request signal for ans_chat). When it
   // aborts, the active Agent is aborted and run() ends without the completion
   // path — no done summary, no FTS sync, no memory consolidation, and no
   // completion-shaped budget settlement. An already-aborted signal starts no
   // provider call and reserves no budget.
   signal?: AbortSignal;
-  /**
+  /** Timeout threshold for the run loop and deadline for a scripted model request. */
+  timeoutMs?: number;
   /**
    * Called once, immediately before the provider request is issued (#299).
-   *
-   * This is the precise "the run really started" moment: everything that can
-   * refuse a run — an already-cancelled caller, an exhausted budget, a missing
-   * session record — returns before it, and everything the caller sees as
-   * output (text, tool calls) happens after it. A caller that tracks an attempt
-   * needs exactly this boundary, because a request cancelled before the first
-   * token is still a request that ran and must be recorded as unfinished.
+   * Everything that can refuse a run returns before it; everything the caller
+   * sees as output happens after it.
    */
   onRunStart?: () => void;
   /**
-   * #302: the per-execution task budget this runtime's runs bill to (the chat
-   * run's own task). Present: every reserve/settle in the run — the agent
-   * loop's calls, compaction, the memory pipeline's summary/adjudication and
-   * the late settlement — lands on the task's budget row, and internal
-   * searches carry the scope so they stop accumulating on the session
-   * ledger. Absent: the session form, unchanged, for callers that attach no
-   * task budget.
+   * Include the final answer and its search sources in the done event, and ask
+   * the retriever for source URLs (`includeSourceUrls`).
    */
-  taskBudget?: TaskBudgetScope;
-  /**
-   * #302: the domain declared [budget] but the task budget could not be
-   * established (task registration or row creation failed). S9's third
-   * state — not "undeclared, run unmetered" and not "established, enforce":
-   * the run must not start any controlled call. The wiring hands the reason
-   * here so both hosts (CLI now, MCP in #303) get the same stop.
-   */
-  taskBudgetFault?: string;
-  /** Enforce the task's budget before each model request in scripted chat. */
-  enforceTaskBudgetPerCall?: boolean;
-  /** Timeout threshold for the run loop and deadline for a scripted model request. */
-  timeoutMs?: number;
-  /** Include the final answer and its search sources in the done event. */
   includeAnswer?: boolean;
+}
+
+/**
+ * Eight pockets. All are required except `human` and `run`; a host that has no
+ * terminal omits `human`, and a host with no per-run observation omits `run`.
+ * Every other pocket states its answer instead of leaving a missing field
+ * indistinguishable from a switch that was off (#775 / #754).
+ */
+export interface PiAgentRuntimeOptions {
+  host: HostWiring;
+  domain: DomainWiring;
+  model: ModelWiring;
+  retrieval: RetrievalWiring;
+  session: SessionWiring;
+  budget: BudgetWiring;
+  /** Omitted means no terminal adapter: trust is unavailable and URLs go to HITL. */
+  human?: AskHuman;
+  /** Per-run observation and cancellation; omitted means no signal and no answer sources. */
+  run?: RunWiring;
+}
+
+/** The one archive writer: `store && sessionId` (§129 keeps that gate). */
+export interface ArchiveWiring {
+  store: RuntimeStorePort;
+  sessionId: string;
+}
+
+/**
+ * The memory gate names its missing store instead of silently closing: both
+ * absent is a supported no-memory runtime, while a session without a store is
+ * the shape that hid #129 for months.
+ */
+export type MemoryWiring =
+  | { kind: "wired"; archive: ArchiveWiring }
+  | { kind: "none"; missing: "store" | "store and sessionId" };
+
+/** Whether this run can register the built-in fetch tool, and why not. */
+export interface FetchWiring {
+  registered: boolean;
+  allowed: boolean;
+  collision: boolean;
+  store?: FetchStorePort;
+}
+
+/**
+ * The five states the old constructor derived from "which field is present".
+ * Named once so the run gate, the archive writer, the retrieval scope, the
+ * billing route and the fetch registration cannot drift apart.
+ */
+export interface RuntimeWiring {
+  archive?: ArchiveWiring;
+  memory: MemoryWiring;
+  billingScope?: TaskBudgetScope;
+  scopedRetriever: RetrieverPort;
+  /** Live: a domain TOML reload changes `allowed` on the next call. */
+  fetch: () => FetchWiring;
+}
+
+export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
+  const session = opts.session;
+  // A caller through a cast or plain JS can still hand us an arm with no id;
+  // the type says that cannot happen, so refuse instead of writing under "".
+  if (session.kind !== "none" && !session.sessionId) {
+    throw new Error('session: { kind: "' + session.kind + '" } requires sessionId');
+  }
+  const store = session.kind === "memory" || session.kind === "full" ? session.store : undefined;
+  const sessionId = session.kind === "none" ? undefined : session.sessionId;
+  const archive: ArchiveWiring | undefined = store && sessionId ? { store, sessionId } : undefined;
+  const memory: MemoryWiring = archive
+    ? { kind: "wired", archive }
+    : { kind: "none", missing: sessionId ? "store" : "store and sessionId" };
+
+  const budget = opts.budget;
+  const run = opts.run;
+  const taskBudget = budget.kind === "task" ? budget.scope : undefined;
+  // #129/#178: only a registered session row is allowed to ride along. A
+  // serialize/durable arm has an id but no store, so it must not thread one.
+  const wiredSessionId = store && sessionId ? sessionId : undefined;
+  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run?.includeAnswer
+    ? {
+      search: (q) => opts.retrieval.retriever.search({
+        ...q,
+        ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
+        taskBudget: taskBudget ?? q.taskBudget,
+        ...(run?.includeAnswer ? { includeSourceUrls: true } : {}),
+      }),
+    }
+    : opts.retrieval.retriever;
+
+  // #754: a session form without a session arm has no row id to bill at all.
+  // The store still gates the actual billing below (#178): a session arm with
+  // an id but no registered row keeps the gate closed, as it always did.
+  if (budget.kind === "session" && session.kind === "none") {
+    throw new Error('budget: { kind: "session" } needs a session arm; session is "none"');
+  }
+  const billingScope = taskBudget
+    ?? (budget.kind === "session" && store && sessionId
+      ? { taskId: sessionId, ledger: budget.ledger }
+      : undefined);
+
+  const fetch = (): FetchWiring => {
+    const fetchStore = archive?.store;
+    const allowed = domainAllowsTool(opts.domain.config, BUILTIN_FETCH_TOOL);
+    const collision = (opts.retrieval.tools ?? []).some((tool) => tool.name === BUILTIN_FETCH_TOOL);
+    const wiring = !!fetchStore
+      && typeof fetchStore.savePage === "function"
+      && typeof fetchStore.saveFetchTickets === "function"
+      && typeof fetchStore.hasFetchTicket === "function"
+      && typeof fetchStore.searchRowForFetch === "function";
+    const hasProviders = !!opts.retrieval.fetchProviders?.length;
+    return {
+      registered: allowed && hasProviders && wiring && !collision,
+      allowed,
+      collision,
+      ...(fetchStore ? { store: fetchStore } : {}),
+    };
+  };
+
+  return {
+    ...(archive ? { archive } : {}),
+    memory,
+    ...(billingScope ? { billingScope } : {}),
+    scopedRetriever,
+    fetch,
+  };
 }
 
 // pure event mapping extracted for tests — pi-ai's
@@ -764,7 +876,45 @@ export class PiAgentRuntime {
    * drift apart.
    */
   private legalAbsence(failure: { fault: "missing" | "broken" }): boolean {
-    return failure.fault === "missing" && this.opts.domainDeclared === false;
+    return failure.fault === "missing" && this.opts.domain.source?.declared === false;
+  }
+
+  private get sessionId(): string | undefined {
+    const session = this.opts.session;
+    return session.kind === "none" ? undefined : session.sessionId;
+  }
+  private get sessionStore(): RuntimeStorePort | undefined {
+    const session = this.opts.session;
+    return session.kind === "memory" || session.kind === "full" ? session.store : undefined;
+  }
+  private get durableSessionDir(): string | undefined {
+    const session = this.opts.session;
+    return session.kind === "durable" || session.kind === "full" ? session.piSessionDir : undefined;
+  }
+  private get sessionLock(): SessionLockWindows | undefined {
+    const session = this.opts.session;
+    return session.kind === "serialize" || session.kind === "durable" || session.kind === "full"
+      ? session.lock
+      : undefined;
+  }
+  private get requireSessionRecord(): boolean {
+    const session = this.opts.session;
+    return (session.kind === "durable" || session.kind === "full") && session.requireRecord === true;
+  }
+  private get taskBudget(): TaskBudgetScope | undefined {
+    return this.opts.budget.kind === "task" ? this.opts.budget.scope : undefined;
+  }
+  private get enforcesTaskBudgetPerCall(): boolean {
+    return this.opts.budget.kind === "task" && this.opts.budget.enforcePerCall === true;
+  }
+  private get taskBudgetFault(): string | undefined {
+    return this.opts.budget.kind === "fault" ? this.opts.budget.reason : undefined;
+  }
+  private get runSignal(): AbortSignal | undefined {
+    return this.opts.run?.signal;
+  }
+  private get includeAnswer(): boolean {
+    return this.opts.run?.includeAnswer === true;
   }
   private warnedEnvIgnored = false;
   /** One line, once, when an undeclared domain's TOML turns out to be absent. */
@@ -787,7 +937,9 @@ export class PiAgentRuntime {
   // mirrors MemoryPipeline (`store && sessionId`): a half-wired runtime stays a
   // no-memory/no-billing runtime instead of hitting budget_ledger's FK on an
   // unregistered session id.
-  private readonly scopedRetriever: RetrieverPort;
+  private get scopedRetriever(): RetrieverPort {
+    return this.wiring.scopedRetriever;
+  }
   // #259: the cancellation scope of the run currently in progress. Set for the
   // duration of a run; the sufficiency gate reads it so a reround stops when the
   // run does (not only when the caller aborts).
@@ -798,7 +950,11 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: { store: ArchiveStorePort; sessionId: string };
+  private get archive(): ArchiveWiring | undefined {
+    return this.wiring.archive;
+  }
+  /** The five derived gates, resolved once at construction. */
+  private readonly wiring: RuntimeWiring;
   // How much of the memory pipeline's own spend has already been settled, so a
   // repeated flushMemory adds only the new delta instead of billing twice.
   private settledMemoryTokens = 0;
@@ -809,48 +965,26 @@ export class PiAgentRuntime {
   // all read this same rule instead of re-deriving it, because drift between
   // three derivations is exactly how one ledger ends up holding a reservation
   // another ledger settles.
-  private readonly billingScope: TaskBudgetScope | undefined;
+  private get billingScope(): TaskBudgetScope | undefined {
+    return this.wiring.billingScope;
+  }
 
   constructor(opts: PiAgentRuntimeOptions) {
-    const { env, cwd } = opts;
+    const { env, cwd } = opts.host;
     this.env = env;
     this.cwd = cwd;
-    this.domainReloader = opts.domainTomlPath
-      ? createDomainReloader(opts.domainTomlPath, opts.domainsDirs, { forceFirst: true, cwd, env })
+    const domainSource = opts.domain.source;
+    this.domainReloader = domainSource?.file
+      ? createDomainReloader(domainSource.file, domainSource.dirs, { forceFirst: true, cwd, env })
       : null;
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
     parseEnvOverrideSwitch(env[ENV_ALLOW_OVERRIDE]);
     this.opts = opts;
-    // T2 #177: one scoped retriever for the whole runtime. `store && sessionId`
-    // is the same gate MemoryPipeline uses — the handle is only trusted when the
-    // store is wired too. PREcondition: the wiring has registered the
-    // session row (ensureSession) before the first search; otherwise the
-    // resume_anchors FK would reject the anchor write. `opts` is not mutated
-    // after construction, so this captured id is the runtime's only session id.
-    const wiredSessionId = opts.store && opts.sessionId ? opts.sessionId : undefined;
-    this.archive = wiredSessionId ? { store: opts.store!, sessionId: wiredSessionId } : undefined;
-    this.scopedRetriever = wiredSessionId || opts.taskBudget || opts.includeAnswer
-      ? {
-        search: (q) => opts.retriever.search({
-          ...q,
-          ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
-          taskBudget: opts.taskBudget ?? q.taskBudget,
-          ...(opts.includeAnswer ? { includeSourceUrls: true } : {}),
-        }),
-      }
-      : opts.retriever;
-    // #302: the session half of the routing keeps the old three-part gate
-    // (#178: store + sessionId + ledger) — a half-wired runtime cannot bill the
-    // conversation; a task scope needs no session because its rows live in
-    // task_budgets, not the session's FK tree.
-    this.billingScope = opts.taskBudget
-      ?? (opts.store && opts.sessionId && opts.ledger
-        ? { taskId: opts.sessionId, ledger: opts.ledger }
-        : undefined);
+    this.wiring = resolveWiring(opts);
 
-    const taskStream = opts.enforceTaskBudgetPerCall && opts.taskBudget
-      ? this.budgetedModelStream(opts.streamFn as StreamFunction, opts.taskBudget)
+    const taskStream = opts.budget.kind === "task" && opts.budget.enforcePerCall
+      ? this.budgetedModelStream(opts.model.stream as StreamFunction, opts.budget.scope)
       : undefined;
     // constructor internally creates pipeline + gate instances.
     // The caller supplies the wiring; caller opts unchanged.
@@ -861,28 +995,28 @@ export class PiAgentRuntime {
     // and `ans_chat` ran without memory for so long. Both-absent remains a
     // supported "no memory" runtime, but it now announces itself instead of
     // degrading silently.
-    if (opts.store && opts.sessionId) {
+    if (this.wiring.memory.kind === "wired") {
+      const memory = this.wiring.memory;
       this.pipeline = new MemoryPipeline({
-        store: opts.store,
-        models: opts.models as any,
+        store: memory.archive.store,
+        models: opts.model.models as any,
         retriever: this.scopedRetriever,
-        domain: opts.domain,
-        model: opts.model as any,
-        streamFn: taskStream ?? opts.streamFn,
-        sessionId: opts.sessionId,
-        getApiKey: opts.getApiKey,
-        providerName: (opts as any).providerName,
-        contextWindow: opts.contextWindow,
+        domain: opts.domain.config,
+        model: opts.model.model as any,
+        streamFn: taskStream ?? opts.model.stream,
+        sessionId: memory.archive.sessionId,
+        getApiKey: opts.model.getApiKey,
+        contextWindow: opts.model.contextWindow,
       });
     } else {
-      warnMissingMemoryWiring(opts);
+      warnMissingMemoryWiring(this.wiring.memory);
     }
     this.gate = new SufficiencyEvaluator({
       retriever: this.scopedRetriever,
-      domain: opts.domain,
-      streamFn: taskStream ?? opts.streamFn,
-      model: opts.model as any,
-      getApiKey: opts.getApiKey,
+      domain: opts.domain.config,
+      streamFn: taskStream ?? opts.model.stream,
+      model: opts.model.model as any,
+      getApiKey: opts.model.getApiKey,
       // #259: the reround indexes into the same archive as the search tool.
       // Same gate as the pipeline above (store + sessionId); a half-wired
       // runtime writes nothing, so it cannot seed rows the recall path would
@@ -920,30 +1054,8 @@ export class PiAgentRuntime {
     });
   }
 
-  private fetchRegistration(): {
-    registered: boolean;
-    allowed: boolean;
-    collision: boolean;
-    store?: FetchStorePort;
-  } {
-    const store = this.archive?.store;
-    const allowed = domainAllowsTool(this.opts.domain, BUILTIN_FETCH_TOOL);
-    const collision = (this.opts.tools ?? []).some((tool) => tool.name === BUILTIN_FETCH_TOOL);
-    const wiring = !!store
-      && typeof store.savePage === "function"
-      && typeof store.saveFetchTickets === "function"
-      && typeof store.hasFetchTicket === "function"
-      && typeof store.searchRowForFetch === "function";
-    const hasProviders = !!this.opts.fetchProviders?.length;
-    return {
-      registered: allowed && hasProviders && wiring && !collision,
-      allowed, collision,
-      ...(store ? { store } : {}),
-    };
-  }
-
   private fetchEligible(): boolean {
-    return this.fetchRegistration().registered;
+    return this.wiring.fetch().registered;
   }
 
   // run returns AsyncIterable<AgentEvent>, mapping PI session events.
@@ -953,23 +1065,23 @@ export class PiAgentRuntime {
   // an in-memory session cannot be shared with another process in the first
   // place (#266).
   async *run(input: string | undefined, attempt?: ChatAttemptContext): AsyncIterable<AgentEvent> {
-    if (this.opts.signal?.aborted) return;
-    const key = this.opts.sessionId ?? "";
+    if (this.runSignal?.aborted) return;
+    const key = this.sessionId ?? "";
     // Design: the queue and file lock share one deadline — the default is an
     // immediate refusal in either process. An explicit wait cap must not be
     // spent twice, once on the queue and again on the file lock. Both paths
     // surface contention as an error event, like every other run failure.
-    const windows = resolveSessionLockWindows(this.opts.sessionLock);
+    const windows = resolveSessionLockWindows(this.sessionLock);
     const deadlineAt = Date.now() + windows.waitMs;
     let releaseQueue: () => void = () => {};
     let releaseLock: (() => void) | undefined;
     try {
-      if (key) releaseQueue = await acquireSessionQueue(key, deadlineAt, this.opts.signal);
-      if (this.opts.piSessionDir && key) {
+      if (key) releaseQueue = await acquireSessionQueue(key, deadlineAt, this.runSignal);
+      if (this.durableSessionDir && key) {
         // The run lock's own recursive mkdir would create the session
         // directory with the process umask; make it private first.
-        ensurePrivateSessionDir(this.opts.piSessionDir);
-        const lockPath = join(this.opts.piSessionDir, SESSION_LOCKS_DIRNAME, piSessionKey(key) + ".lock");
+        ensurePrivateSessionDir(this.durableSessionDir);
+        const lockPath = join(this.durableSessionDir, SESSION_LOCKS_DIRNAME, piSessionKey(key) + ".lock");
         // The lock gets whatever is left of the shared budget, so the two
         // waits never add up past the cap.
         releaseLock = await acquireSessionLock(lockPath, {
@@ -997,7 +1109,7 @@ export class PiAgentRuntime {
     // #211: a signal that is already aborted means the caller gave up before
     // this run began. Do not start a provider call, reserve budget, or touch
     // session state for a request nobody is waiting for.
-    const callerSignal = this.opts.signal;
+    const callerSignal = this.runSignal;
     if (callerSignal?.aborted) return;
 
     // #259: one cancellation scope for this run. It covers the caller's abort
@@ -1023,8 +1135,8 @@ export class PiAgentRuntime {
     callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
 
     // SECURITY: timeout to prevent agent loop hang (CWE-400, CWE-840).
-    // ponytail: 5-minute default, override via opts.timeoutMs.
-    const timeoutMs = this.opts.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
+    // ponytail: 5-minute default, override via opts.run.timeoutMs.
+    const timeoutMs = this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
     const startTime = Date.now();
     const timedOut = () => Date.now() - startTime > timeoutMs;
 
@@ -1038,7 +1150,7 @@ export class PiAgentRuntime {
     // silently continuing on the last copy the process happens to hold.
     const domainProbe = this.domainReloader ? this.domainReloader() : null;
     if (domainProbe?.kind === "reloaded") {
-      (this.opts as { domain: DomainConfigPort }).domain = domainProbe.schema as DomainConfigPort;
+      this.opts.domain.config = domainProbe.schema as DomainConfigPort;
     }
     const domainFailure = domainProbe?.kind === "failed" ? domainProbe : null;
     if (domainFailure && this.legalAbsence(domainFailure)) {
@@ -1063,10 +1175,14 @@ export class PiAgentRuntime {
     }
 
     // `store` is not destructured: the billing gate reads the constructor's
-    // billingScope (#302) and the FTS sync reads this.opts.store directly, so
+    // billingScope (#302) and the FTS sync reads this.sessionStore directly, so
     // the local would be an unused binding.
-    const { domain, model, streamFn, ledger, sessionId, taskBudget } = this.opts;
-    const perCallBudget = this.opts.enforceTaskBudgetPerCall ? taskBudget : undefined;
+    const domain = this.opts.domain.config;
+    const { model, stream: streamFn } = this.opts.model;
+    const ledger = this.billingScope?.ledger;
+    const sessionId = this.sessionId;
+    const taskBudget = this.taskBudget;
+    const perCallBudget = this.enforcesTaskBudgetPerCall ? taskBudget : undefined;
 
     // #302: a declared task budget that could not be established stops the run
     // before any controlled call. S9 keeps three states apart — undeclared
@@ -1076,12 +1192,12 @@ export class PiAgentRuntime {
     // this point, so there is nothing to dispose or settle; stopRunScope runs
     // before the yield so a consumer that returns at the error event still
     // leaves a closed scope behind.
-    if (this.opts.taskBudgetFault) {
+    if (this.taskBudgetFault) {
       stopRunScope("task budget fault");
       yield {
         type: "error",
         message:
-          "Task budget not established: " + this.opts.taskBudgetFault +
+          "Task budget not established: " + this.taskBudgetFault +
           ". The run was not started; no provider call was made.",
         reason: "budget-not-established",
       };
@@ -1093,38 +1209,47 @@ export class PiAgentRuntime {
     const sources = new Set<string>();
     // Decide fetch registration before search or user tickets are written, so
     // no handle exists for a tool the model cannot call.
-    const fetchState = this.fetchRegistration();
+    const fetchState = this.wiring.fetch();
     const fetchStore = fetchState.store;
-    const extraTools = this.opts.tools || [];
+    const extraTools = this.opts.retrieval.tools || [];
     const hostFetchCollision = fetchState.collision;
     const fetchAllowed = fetchState.allowed;
     const fetchRegistered = fetchState.registered;
-    const searchTool = createSearchTool(this.scopedRetriever, this.opts.span, (urls, results) => {
+    const searchTool = createSearchTool(this.scopedRetriever, this.opts.retrieval.span, (urls, results) => {
       saturation.record(urls);
-      if (!this.opts.includeAnswer) return;
+      if (!this.includeAnswer) return;
       for (const result of results) {
         const url = displaySourceUrl(result);
         if (url) sources.add(url);
       }
     }, this.archive, fetchRegistered);
     let fetchTool: AgentTool | undefined;
+    const human = this.opts.human;
     if (fetchRegistered && this.archive && fetchStore) {
       fetchTool = createFetchTool({
         store: fetchStore,
         sessionId: this.archive.sessionId,
-        providers: this.opts.fetchProviders!,
-        // Live read: a domain TOML edit applies to the next read.
+        providers: this.opts.retrieval.fetchProviders!,
+        // Read `this.opts.domain.config` here, not a captured schema: a reload
+        // replaces that property and the next read must see it.
         policy: () => {
-          const resolved = resolveDomainPolicy(this.opts.domain, this.env);
+          const resolved = resolveDomainPolicy(this.opts.domain.config, this.env);
           return { allow: resolved.allow, deny: resolved.deny };
         },
         ...(this.billingScope ? { ledger: this.billingScope.ledger, budgetId: this.billingScope.taskId } : {}),
-        ...(this.opts.span ? { span: this.opts.span } : {}),
-        ...(this.opts.interactive && isInteractive() && this.opts.confirmFetchTrust
-          ? { confirmTrust: this.opts.confirmFetchTrust }
+        ...(this.opts.retrieval.span ? { span: this.opts.retrieval.span } : {}),
+        ...(human
+          ? {
+            confirmTrust: async (request: FetchTrustRequest, signal?: AbortSignal) => {
+              const answer = await human({ kind: "fetch-trust", domain: request.domain, urls: [...request.urls] }, signal);
+              if (answer === "yes") return true;
+              if (answer === "no") return false;
+              return undefined;
+            },
+          }
           : {}),
       });
-    } else if (this.opts.fetchProviders?.length) {
+    } else if (this.opts.retrieval.fetchProviders?.length) {
       if (!fetchAllowed) {
         warnOnce("fetch:domain",
           "[anysearch] fetch tool NOT registered: domain tool policy excludes fetch (toolWhitelist / toolRequires)\n");
@@ -1137,7 +1262,7 @@ export class PiAgentRuntime {
           "(savePage / saveFetchTickets / hasFetchTicket / searchRowForFetch)\n");
       }
     }
-    if (fetchAllowed && !this.opts.fetchProviders?.length) {
+    if (fetchAllowed && !this.opts.retrieval.fetchProviders?.length) {
       warnOnce("fetch:source", "[anysearch] fetch tool NOT registered: no usable page-read provider (none enabled, or construction failed — see the fetch provider line on stderr)\n");
     }
     const allTools = [searchTool, ...(fetchTool ? [fetchTool] : []), ...extraTools];
@@ -1191,11 +1316,11 @@ export class PiAgentRuntime {
     // budget estimate all read. An unknown custom endpoint falls back to the
     // absolute 128K floor; nothing is promoted to 1M.
     const contextWindow =
-      this.opts.contextWindow && this.opts.contextWindow > 0
-        ? this.opts.contextWindow
+      this.opts.model.contextWindow && this.opts.model.contextWindow > 0
+        ? this.opts.model.contextWindow
         : (Number(baseModel.contextWindow) > 0 ? Number(baseModel.contextWindow) : 128000);
     const sdkProviderId = "anysearch";
-    const persistentDir = this.opts.piSessionDir && sessionId ? this.opts.piSessionDir : undefined;
+    const persistentDir = this.durableSessionDir && sessionId ? this.durableSessionDir : undefined;
     let sessionManager: import("@earendil-works/pi-coding-agent").SessionManager;
     let questionWritten = false;
     let turnStarted = false;
@@ -1274,7 +1399,7 @@ export class PiAgentRuntime {
       // fallback (getClientApiKey returns it as-is), so forwarding this
       // placeholder would shadow OPENAI_API_KEY and break catalog auth.
       // streamSimple below therefore drops it again. Never printed.
-      apiKey: this.opts.apiKey || PLACEHOLDER_API_KEY,
+      apiKey: this.opts.model.apiKey || PLACEHOLDER_API_KEY,
       api,
       models: [{
         id: modelId,
@@ -1323,7 +1448,7 @@ export class PiAgentRuntime {
       // PI resolves the old relative header cwd against the creating process.
       // Search the record directory by key so another process can resume it.
       const found = findPiSessionRecord(persistentDir, piKey);
-      if (!found && this.opts.requirePiSessionRecord) {
+      if (!found && this.requireSessionRecord) {
         throw new Error("找不到这段会话的对话记录，本次没有发送问题。");
       }
       // Design: PI's loader skips a malformed line and keeps going, so a broken
@@ -1396,7 +1521,7 @@ export class PiAgentRuntime {
         } catch { /* stderr unavailable */ }
       }
     }
-    const piCompaction = this.opts.piCompaction ?? {};
+    const piCompaction = this.opts.model.piCompaction ?? {};
     const settingsManager = sdk.SettingsManager.inMemory({
       compaction: {
         enabled: piCompaction.enabled ?? true,
@@ -1450,7 +1575,7 @@ export class PiAgentRuntime {
           };
         }
         if (domainProbe?.kind === "reloaded") {
-          (this.opts as { domain: DomainConfigPort }).domain = domainProbe.schema as DomainConfigPort;
+          this.opts.domain.config = domainProbe.schema as DomainConfigPort;
           // The next run's mtime probe will see no change; remember this one so
           // the budget caps still refresh at that run boundary.
           this.pendingBudgetRefresh = true;
@@ -1458,7 +1583,7 @@ export class PiAgentRuntime {
         // The built-in fetch admits each handle itself, including m: handles
         // that the generic URL scan cannot parse.
         if (event.toolName === BUILTIN_FETCH_TOOL && fetchRegistered) return undefined;
-        const policy = resolveDomainPolicy(this.opts.domain, this.env);
+        const policy = resolveDomainPolicy(this.opts.domain.config, this.env);
         if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
           this.warnedEnvIgnored = true;
           process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
@@ -1475,7 +1600,7 @@ export class PiAgentRuntime {
           if (decideHost(candidate.host, policy) !== "ask") continue;
           // The user wrote this host themselves; their own text is the permission.
           if (typeof input === "string" && input.includes(candidate.raw)) continue;
-          if ((this.opts.interactive ?? false) && isInteractive() && (await askAllowUrl(candidate.raw))) continue;
+          if (human && (await human({ kind: "url-once", url: candidate.raw })) === "yes") continue;
           enqueueHitl({
             url: candidate.raw,
             host: candidate.host,
@@ -1585,7 +1710,7 @@ export class PiAgentRuntime {
               : "";
             if (toolCallId && text) {
               const urls: string[] = [];
-              for (const result of this.opts.includeAnswer ? env.enrichedEnvelope.results ?? [] : []) {
+              for (const result of this.includeAnswer ? env.enrichedEnvelope.results ?? [] : []) {
                 const url = result && displaySourceUrl(result);
                 if (url) urls.push(url);
               }
@@ -1961,7 +2086,7 @@ export class PiAgentRuntime {
       // leave the old row reading "complete" with no trace that this attempt
       // happened, and `--continue` would pick the wrong conversation. "写盘失败
       // 即停" applies here exactly as it does to the completion write.
-      this.opts.onRunStart?.();
+      this.opts.run?.onRunStart?.();
       // Start the session prompt in background. Prompt templates stay off: a
       // user message beginning with "/" is text, not a host command.
       promptPromise = session.prompt(input, { expandPromptTemplates: false }).catch((e: any) => {
@@ -2039,7 +2164,8 @@ export class PiAgentRuntime {
       // Design: sync only this run's finalized messages into the FTS5 store —
       // the PI record already owns the full history, so re-appending a resumed
       // session's whole transcript would duplicate rows on every call.
-      if (this.opts.store) {
+      if (this.sessionStore && sessionId) {
+        const syncStore = this.sessionStore;
         // append() is async: an un-awaited rejection is NOT caught by the
         // surrounding try/catch and can terminate the process on Node >= 15, and
         // the message is lost anyway. Each write gets its own try so one failure
@@ -2049,7 +2175,7 @@ export class PiAgentRuntime {
           // in flight is the residual window (it cannot be un-awaited).
           if (callerCancelled) break;
           try {
-            await this.opts.store.append(sessionId || "default", {
+            await syncStore.append(sessionId, {
               role: msg.role || "assistant",
               content: typeof msg.content === "string" ? msg.content : JSON.stringify(msg.content),
               timestamp: Date.now(),
@@ -2096,7 +2222,7 @@ export class PiAgentRuntime {
         yield {
           type: "done",
           summary: `Agent completed${tokenSummary}`,
-          ...(this.opts.includeAnswer ? {
+          ...(this.includeAnswer ? {
             answer: finalAnswer && finalAnswer.stopReason !== "toolUse"
               ? finalAnswer.content.filter((part) => part.type === "text").map((part) => part.text).join("")
               : undefined,
@@ -2232,7 +2358,7 @@ export class PiAgentRuntime {
    */
   async flushMemory(): Promise<void> {
     await this.pipeline?.flush();
-    if (this.opts.enforceTaskBudgetPerCall && this.opts.taskBudget) {
+    if (this.enforcesTaskBudgetPerCall && this.taskBudget) {
       await Promise.all(this.taskBudgetSettlements);
     } else {
       await this.settleMemoryUsage();
@@ -2245,9 +2371,9 @@ export class PiAgentRuntime {
     takeReservation?: () => ReturnType<typeof reserveTaskModelCall> | undefined,
   ): StreamFunction {
     return (model, context, options) => {
-      const signals = [AbortSignal.timeout(this.opts.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
+      const signals = [AbortSignal.timeout(this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
       if (options?.signal) signals.push(options.signal);
-      if (this.opts.signal) signals.push(this.opts.signal);
+      if (this.runSignal) signals.push(this.runSignal);
       const signal = AbortSignal.any(signals);
       signal.throwIfAborted();
       const compat = model.compat;
@@ -2261,7 +2387,7 @@ export class PiAgentRuntime {
         if (message.toolsAdded?.length) systemChars += JSON.stringify(message.toolsAdded).length;
       }
       const inputTokens = estimateTranscriptTokens(messages) + systemChars / 4;
-      const outputTokens = options?.maxTokens ?? resolveOutputReserveTokens(this.opts.domain.budget);
+      const outputTokens = options?.maxTokens ?? resolveOutputReserveTokens(this.opts.domain.config.budget);
       const requestedTokens = resolveTokenReserve(Math.ceil(inputTokens), outputTokens);
       const reservation = takeReservation?.() ?? reserveTaskModelCall(budget, requestedTokens);
       let stream: ReturnType<StreamFunction>;

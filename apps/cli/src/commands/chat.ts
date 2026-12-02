@@ -18,6 +18,7 @@ import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUse
 import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
+import { canAskTerminal, terminalAskHuman } from "./ask-human";
 import { writeStderrDiagnostic } from "@anysearch-cli/retriever";
 
 /**
@@ -38,11 +39,6 @@ function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): 
       : "[warn] budget sync failed for " + fault.sessionId + ": " +
         fault.message + " — continuing unmetered\n"
   );
-}
-
-/** One terminal-interactivity rule for collision prompts and the agent run. */
-function canAskTerminal(env: NodeJS.ProcessEnv): boolean {
-  return Boolean(process.stdin.isTTY) && !env.ANS_NO_INTERACTIVE;
 }
 
 /**
@@ -277,6 +273,8 @@ export async function runChat(argv: string[]): Promise<number> {
   };
 
   const cliTask = currentCliTask();
+  // `-p` is scripted: it never waits on another process and never prompts.
+  const human = printOnly ? undefined : terminalAskHuman(host.env);
 
   let result: ChatTurnResult;
   try {
@@ -317,16 +315,18 @@ export async function runChat(argv: string[]): Promise<number> {
         onBudgetFault: warnCliBudgetFault,
       },
       runtime: {
-        // CLI is the place that decides TTY; kernel decides isInteractive itself.
-        // A redirected stdin still refuses the prompt.
-        interactive: !printOnly && canAskTerminal(host.env),
+        // The CLI is the only host with a terminal; the adapter says
+        // cannot-ask when the TTY disappears mid-run.
+        ...(human ? { human } : {}),
       },
     }, {
       signal: cancellation.signal,
       // Design: a scripted run never waits on another process; an interactive one
       // asks a person. No callback means "do not ask" — the kernel then refuses
       // with the busy answer instead of inventing a prompt.
-      onBusy: printOnly ? undefined : (sessionId) => chooseChatCollision(sessionId, canAskTerminal(host.env)),
+      onBusy: printOnly
+        ? undefined
+        : (sessionId) => chooseChatCollision(sessionId, canAskTerminal(host.env, process.stdin)),
       progress: (event) => {
         switch (event.kind) {
           case "session":

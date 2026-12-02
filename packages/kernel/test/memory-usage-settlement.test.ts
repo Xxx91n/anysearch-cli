@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fakeRuntimeStore } from "./helpers/fake-store";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import type { BudgetLedgerPort } from "../src/ports";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -77,20 +78,30 @@ async function main() {
   try {
     const session = await store.createSession("chat");
     const ledger = recordingLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: { search: async () => ({}) } as any,
-      domain,
-      model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
-      streamFn: summaryStream() as any,
-      // The compression path only fires when a summary model is available;
-      // this case is about settlement, not about model resolution.
-      models: { getModel: () => undefined } as any,
-      store,
-      sessionId: session.id,
-      ledger,
-      getApiKey: async () => "probe-key",
+    const runtime = makeRuntime({
+      domain: {
+        config: domain,
+      },
+      model: {
+        model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
+        stream: summaryStream() as any,
+        // The compression path only fires when a summary model is available;
+        // this case is about settlement, not about model resolution.
+        models: { getModel: () => undefined } as any,
+        getApiKey: async () => "probe-key",
+      },
+      retrieval: {
+        retriever: { search: async () => ({}) } as any,
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
 
     // Drive the pipeline's own summary path directly: this case is about what
@@ -132,13 +143,17 @@ async function main() {
       "a repeated flush adds no delta (before " + tokensBefore + ", after " + tokensAfter + ")");
 
     // A runtime with no pipeline has nothing to settle and must not throw.
-    const bare = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: { search: async () => ({}) } as any,
-      domain,
-      model: { id: "probe-model" } as any,
-      streamFn: summaryStream() as any,
+    const bare = makeRuntime({
+      domain: {
+        config: domain,
+      },
+      model: {
+        model: { id: "probe-model" } as any,
+        stream: summaryStream() as any,
+      },
+      retrieval: {
+        retriever: { search: async () => ({}) } as any,
+      },
     });
     await bare.flushMemory();
     assert(bare.getMemoryUsage() === null, "a runtime with no pipeline reports no summary usage");

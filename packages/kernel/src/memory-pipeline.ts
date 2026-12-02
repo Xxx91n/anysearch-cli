@@ -56,8 +56,16 @@ import {
   isTimeSensitive, isEvergreen, renderSummaryBlock, removeExactBlocks, RECALL_INJECT_MAX_CHARS, signedRowIdRef,
   type LegacySummaryState, type CompactionConfig, type SummarySourceRef, type SummaryRead,
 } from "@anysearch-cli/store"; // no inline regex copies
-import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, type SourceTraceLabel } from "@anysearch-cli/retriever";
+import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved, writeStderrDiagnostic, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import type { LlmRewriteFn } from "./query-rewrite";
+
+const warnedSummaryModel = new Set<string>();
+
+function warnSummaryModelOnce(label: string, reason: string): void {
+  if (warnedSummaryModel.has(label)) return;
+  warnedSummaryModel.add(label);
+  writeStderrDiagnostic("[anysearch] summary model " + label + ": " + reason + "; falling back to the main model\n");
+}
 
 export interface TaggedGapResult {
   url: string;
@@ -114,7 +122,6 @@ export interface MemoryPipelineDeps {
   streamFn: any;      // models.streamSimple.bind(models)
   sessionId: string;
   getApiKey?: () => Promise<string | undefined> | undefined;
-  providerName?: string;
   /**
    * #113: REAL model context window in tokens, or undefined when unknown
    * (custom endpoint without LlmSessionOptions.contextWindow). Must NOT be
@@ -1409,7 +1416,7 @@ export class MemoryPipeline {
   // consolidate — shell layer wrapping pure consolidateState.
   // Fire-and-forget, fail-open. Executes LLM I/O + persistence based on pure decision.
   async consolidate(messages: any[], totalTokens: number, hasRetrievalEvidence: boolean): Promise<void> {
-    const { store, domain, model, models, streamFn, sessionId, retriever, providerName, getApiKey } = this.deps;
+    const { store, domain, model, models, streamFn, sessionId, retriever, getApiKey } = this.deps;
 
     if (!store || !sessionId) return;
 
@@ -1449,10 +1456,25 @@ export class MemoryPipeline {
       if (gap && gap.text) assertJudgmentInput(gap, "gap-distillation");
 
       // Shell: execute I/O based on pure decision.
-      const modelsObj = models;
-      const summaryModel = (domain as any).compaction?.model
-        ? (modelsObj?.getModel ? modelsObj.getModel(providerName || "openai", (domain as any).compaction.model) : undefined)
-        : (model as any);
+      // #775: the provider comes from the model the run really uses. When it is
+      // unknown, do not guess "openai" — keep the main model.
+      const provider = typeof model?.provider === "string" ? model.provider : undefined;
+      const summaryModelId = compactionCfg?.model;
+      const summaryModel = summaryModelId && provider && models?.getModel
+        ? models.getModel(provider, summaryModelId)
+        : undefined;
+      if (summaryModelId && !summaryModel) {
+        const label = provider ? provider + "/" + summaryModelId : summaryModelId;
+        let reason: string;
+        if (!models?.getModel) {
+          reason = "no model registry was supplied";
+        } else if (!provider) {
+          reason = "the main model has no provider";
+        } else {
+          reason = "not found in that provider";
+        }
+        warnSummaryModelOnce(label, reason);
+      }
       const actualModel = summaryModel || (model as any);
 
       // Get previous summary from anchor (shell I/O).
@@ -1495,7 +1517,7 @@ export class MemoryPipeline {
         // A shared deadline that already expired means this turn's background
         // budget is spent; do not start a call that can only fail.
         if (deadline?.aborted) return;
-        if (modelsObj && actualModel) {
+        if (models && actualModel) {
           // judgment-input assertion boundary 3/5 — consolidation pre-call.
           // Fire-and-forget: an invalid judgment input skips compression instead of
           // throwing into the agent loop (background work stays fail-open).

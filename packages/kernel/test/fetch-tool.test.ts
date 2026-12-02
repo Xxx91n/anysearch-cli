@@ -91,7 +91,7 @@ async function main() {
       allow: string[] = [],
       deny: string[] = [],
       ledger?: BudgetLedgerPort,
-      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean>,
+      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean | undefined>,
       storePort: FetchStorePort = fetchStore,
     ) =>
       createFetchTool({
@@ -1021,6 +1021,59 @@ async function main() {
     }
 
     {
+      const provider = new FakeProvider((urls) => pageEnvelope(urls, "DOC BODY"));
+      let asked = 0;
+      const tool = makeTool(provider, [], [], undefined, async () => {
+        asked++;
+        return asked === 1 ? undefined : true;
+      });
+      const refused = await tool.execute("t25f", {
+        handles: ["https://docs.cannot.example/guide"],
+        requestTrustFor: "docs.cannot.example",
+      });
+      assert(rawText(refused).includes("没能向用户确认"),
+        "an unanswered prompt reads as unavailable, not as a user refusal");
+      assert(!store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
+        "an unanswered prompt writes no ticket");
+      const granted = await tool.execute("t25f2", {
+        handles: ["https://docs.cannot.example/guide"],
+        requestTrustFor: "docs.cannot.example",
+      });
+      assert(rawText(granted).includes("已信任") && asked === 2,
+        "a prompt nobody answered does not use up the prompt budget");
+      assert(store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
+        "the next answered prompt still writes the ticket");
+    }
+
+    for (const mode of ["undefined", "throw"] as const) {
+      const provider = new FakeProvider((urls) => pageEnvelope(urls));
+      let asked = 0;
+      const tool = makeTool(provider, [], [], undefined, async () => {
+        asked++;
+        if (asked <= 2) {
+          if (mode === "throw") throw new Error("adapter broke");
+          return undefined;
+        }
+        return true;
+      });
+      const first = await tool.execute("t25u-" + mode + "-1", {
+        handles: ["https://docs.dirty.example/a"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(rawText(first).includes("没能向用户确认") && !rawText(first).includes("不再受理 requestTrustFor"),
+        mode + ": the first broken answer is unavailable, not yet closed");
+      const second = await tool.execute("t25u-" + mode + "-2", {
+        handles: ["https://docs.dirty.example/b"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(rawText(second).includes("不再受理 requestTrustFor"),
+        mode + ": the second broken answer closes the trust path");
+      const third = await tool.execute("t25u-" + mode + "-3", {
+        handles: ["https://docs.dirty.example/c"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(asked === 2 && rawText(third).includes("别再带 requestTrustFor"),
+        mode + ": a closed path never reaches the adapter again");
+    }
+
+    {
       const provider = new FakeProvider((urls) => pageEnvelope(urls, "WWW BODY"));
       let asked = 0;
       let shown: readonly string[] = [];
@@ -1203,7 +1256,7 @@ async function main() {
       assert(received !== undefined && received === controller.signal, "the prompt receives the caller's abort signal");
       controller.abort();
       const result = await pending;
-      assert(rawText(result).includes("没有同意"), "an aborted prompt counts as a decline");
+      assert(rawText(result).includes("取消") && !rawText(result).includes("没有同意"), "an aborted prompt names cancellation, not a decline");
       assert(provider.calls.length === 0, "an aborted prompt reads no page");
     }
 

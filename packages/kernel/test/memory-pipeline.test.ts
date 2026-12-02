@@ -397,6 +397,74 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
   assert(store.saveAnchorCalls.some((call) => call.type === "rolling_summary"), "滚动摘要正常写入");
 }
 
+// #775: the summary model's provider comes from model.provider. An unknown
+// provider keeps the main model; it never guesses "openai".
+{
+  const mainModel = { id: "main-model" };
+  const lookups: string[] = [];
+  const seen: unknown[] = [];
+  const summaryResult = {
+    result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "摘要" }] }),
+  };
+  const pipeline = new MemoryPipeline({
+    store: fakePipelineStore(),
+    models: {
+      getModel: (provider: string, id: string) => {
+        lookups.push(provider + "/" + id);
+        return { id: "summary-model" };
+      },
+    },
+    retriever: new MockRetriever(),
+    domain: { ...mockDomain, compaction: { model: "summary-model" } } as DomainConfigPort,
+    model: mainModel,
+    streamFn: ((model: unknown) => { seen.push(model); return summaryResult; }) as any,
+    sessionId: "s1",
+  });
+  await pipeline.consolidate(
+    Array.from({ length: 6 }, (_, i) => ({ role: "user", content: `msg${i}` })) as any,
+    200000,
+    true,
+  );
+  await pipeline.flush();
+  assert(lookups.length === 0, "#775: an unknown provider does not look up a summary model");
+  assert(seen.length === 1 && seen[0] === mainModel, "#775: an unknown provider uses the main model");
+}
+
+// #775: a known provider asks the model registry for the declared summary
+// model, and that model is what the summary call receives.
+{
+  const mainModel = { id: "main-model", provider: "probe" };
+  const summaryModel = { id: "summary-model" };
+  const lookups: string[] = [];
+  const seen: unknown[] = [];
+  const pipeline = new MemoryPipeline({
+    store: fakePipelineStore(),
+    models: {
+      getModel: (provider: string, id: string) => {
+        lookups.push(provider + "/" + id);
+        return summaryModel;
+      },
+    },
+    retriever: new MockRetriever(),
+    domain: { ...mockDomain, compaction: { model: "summary-model" } } as DomainConfigPort,
+    model: mainModel,
+    streamFn: ((model: unknown) => {
+      seen.push(model);
+      return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "摘要" }] }) };
+    }) as any,
+    sessionId: "s1",
+  });
+  await pipeline.consolidate(
+    Array.from({ length: 6 }, (_, i) => ({ role: "user", content: `msg${i}` })) as any,
+    200000,
+    true,
+  );
+  await pipeline.flush();
+  assert(lookups.length === 1 && lookups[0] === "probe/summary-model",
+    "#775: the declared summary model is looked up under the run's provider");
+  assert(seen.length === 1 && seen[0] === summaryModel, "#775: the looked-up summary model is used");
+}
+
 // Test: post-search (below watermark) triggers adjudication (streamFn called).
 {
   const callLog = { count: 0 };

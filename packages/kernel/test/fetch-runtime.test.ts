@@ -12,8 +12,9 @@ import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { Type } from "@sinclair/typebox";
-import { fetchTrustPrompt, PiAgentRuntime } from "../src/pi-runtime";
+import { fetchTrustPrompt, humanRequestPrompt, type AskHuman, type HumanRequest } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
+import { makeRuntime, makeStore } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -111,6 +112,8 @@ async function main() {
     assert(prompt.includes("信任 docs.example.com 这个主机"), "the prompt names the exact host");
     assert(!prompt.includes("含子域"), "the prompt never claims a subdomain-wide grant");
     assert(!prompt.includes("\u001b"), "the prompt strips terminal control characters");
+    const urlPrompt = humanRequestPrompt({ kind: "url-once", url: "https://docs.example.com/\u001b[31mred" });
+    assert(!urlPrompt.includes("\u001b"), "the url-once prompt strips terminal control characters");
   }
 
   // ---- registration: store + providers make fetch model-visible ----------
@@ -135,16 +138,23 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever,
-        domain,
-        model,
-        streamFn: provider.fn,
-        store,
-        sessionId: session.id,
-        fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       const events = await drain(runtime.run("hello"));
       const tools = provider.calls[0]?.tools ?? [];
@@ -178,16 +188,23 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever,
-        domain,
-        model,
-        streamFn: provider.fn,
-        store,
-        sessionId: session.id,
-        fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(runtime.run("hello"));
       const tools = provider.calls[0]?.tools ?? [];
@@ -218,19 +235,44 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "ok" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id, fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(runtime.run("读 https://example.com/page"));
       assert(store.hasFetchTicket(session.id, "user", "example.com/page"),
         "a pasted URL becomes a user ticket when fetch registers");
 
-      const noFetch = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
+      const noFetch = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(noFetch.run("读 https://example.com/other"));
       assert(!store.hasFetchTicket(session.id, "user", "example.com/other"),
@@ -241,60 +283,63 @@ async function main() {
     }
   }
 
-  // ---- #612: without interactive, a supplied trust prompt is never wired ----
+  // ---- #612/#775: no human is unavailable; yes grants; cannot-ask stays unavailable ----
   {
-    const workDir = mkdtempSync(join(tmpdir(), "ans-fetch-runtime-trust-"));
-    const store = new SqliteSessionStore(join(workDir, "test.db"));
-    try {
-      const session = await store.createSession("chat");
-      const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
-      const fetchProvider: FetchProvider = {
-        id: "exa",
-        maxUrlsPerCall: 5,
-        async fetch() { return { provider: "exa", pages: [], failures: [] }; },
-      };
-      const domain: DomainConfigPort = {
-        sources: { enabled: ["exa"] },
-        prompts: [],
-        skills: { active: ["search"] },
-        hooks: { toolWhitelist: ["search", "fetch"] },
-        rag: { adapter: "none" },
-      };
-      let asked = 0;
-      let seen = "";
-      let turn = 0;
-      const provider = scriptedProvider((context) => {
-        turn++;
-        if (turn === 1) {
-          return assistantMessage([{
-            type: "toolCall",
-            id: "f1",
-            name: "fetch",
-            arguments: {
-              handles: ["https://docs.trust.example/guide"],
-              requestTrustFor: "docs.trust.example",
-            },
-          }], "toolUse");
-        }
-        seen = JSON.stringify(context.messages ?? []);
-        return assistantMessage([{ type: "text", text: "ok" }], "stop");
-      });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
-        fetchProviders: [fetchProvider],
-        interactive: false,
-        confirmFetchTrust: async () => { asked++; return true; },
-      });
-      await drain(runtime.run("read the docs"));
-      assert(asked === 0, "a non-interactive runtime never reaches the trust prompt");
-      assert(!store.hasFetchTicket(session.id, "tofu", "docs.trust.example"),
-        "a non-interactive trust request writes no ticket");
-      assert(seen.includes("非交互模式"), "the model reads the non-interactive refusal");
-      store.close();
-    } finally {
-      try { rmSync(workDir, { recursive: true, force: true }); } catch {}
+    const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
+    const fetchProvider: FetchProvider = {
+      id: "exa",
+      maxUrlsPerCall: 5,
+      async fetch() { return { provider: "exa", pages: [], failures: [] }; },
+    };
+    const domain: DomainConfigPort = {
+      sources: { enabled: ["exa"] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const scenarios: Array<{ label: string; human?: AskHuman; expected: string; ticket: boolean }> = [
+      { label: "no human", expected: "没能向用户确认", ticket: false },
+      { label: "human yes", human: async () => "yes", expected: "已信任", ticket: true },
+      { label: "human cannot-ask", human: async () => "cannot-ask", expected: "没能向用户确认", ticket: false },
+    ];
+    for (const scenario of scenarios) {
+      const { store, close } = makeStore("ans-fetch-runtime-trust-");
+      try {
+        const session = await store.createSession("chat");
+        let seen = "";
+        let turn = 0;
+        const provider = scriptedProvider((context) => {
+          turn++;
+          if (turn === 1) {
+            return assistantMessage([{
+              type: "toolCall",
+              id: "f1",
+              name: "fetch",
+              arguments: {
+                handles: ["https://docs.trust.example/guide"],
+                requestTrustFor: "docs.trust.example",
+              },
+            }], "toolUse");
+          }
+          seen = JSON.stringify(context.messages ?? []);
+          return assistantMessage([{ type: "text", text: "ok" }], "stop");
+        });
+        const runtime = makeRuntime({
+          domain: { config: domain },
+          model: { model, stream: provider.fn },
+          retrieval: { retriever, fetchProviders: [fetchProvider] },
+          session: { kind: "memory", sessionId: session.id, store },
+          ...(scenario.human ? { human: scenario.human } : {}),
+        });
+        await drain(runtime.run("read the docs"));
+        assert(store.hasFetchTicket(session.id, "tofu", "docs.trust.example") === scenario.ticket,
+          scenario.label + ": ticket state");
+        assert(seen.includes(scenario.expected),
+          scenario.label + ": the model reads the expected answer");
+      } finally {
+        close();
+      }
     }
   }
 
@@ -335,14 +380,21 @@ async function main() {
       }
       return assistantMessage([{ type: "text", text: "answered" }], "stop");
     });
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      retriever: { async search() { return searchEnvelope; } },
-      domain,
-      model,
-      streamFn: provider.fn,
-      tools: [customFetch],
-      cwd: hitlDir,
+    const runtime = makeRuntime({
+      host: {
+        cwd: hitlDir,
+      },
+      domain: {
+        config: domain,
+      },
+      model: {
+        model: model,
+        stream: provider.fn,
+      },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
     });
     try {
       const events = await drain(runtime.run("read this page"));
@@ -353,6 +405,74 @@ async function main() {
       assert(existsSync(queue), "the blocked URL is queued under the runtime cwd");
       assert(readFileSync(queue, "utf8").includes("https://evil.example/secret"),
         "the queued record names the blocked URL");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
+  }
+
+  for (const scenario of [
+    { label: "yes", answer: "yes" as const, executed: 1, queued: false },
+    { label: "cannot-ask", answer: "cannot-ask" as const, executed: 0, queued: true },
+  ]) {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-775-hitl-" + scenario.label + "-"));
+    let executed = 0;
+    const customFetch: AgentTool = {
+      name: "fetch",
+      label: "Fetch",
+      description: "probe fetch",
+      parameters: Type.Object({ url: Type.String() }),
+      execute: async () => {
+        executed++;
+        return { content: [{ type: "text", text: "FETCH-EXECUTED" }], details: {} };
+      },
+    };
+    type ProbeDomain = DomainConfigPort & {
+      sources: DomainConfigPort["sources"] & { urlAllowlist?: string[]; urlDenylist?: string[] };
+    };
+    const domain: ProbeDomain = {
+      sources: { enabled: ["exa"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const asked: HumanRequest[] = [];
+    let turn = 0;
+    const provider = scriptedProvider(() => {
+      turn++;
+      if (turn === 1) {
+        return assistantMessage([{
+          type: "toolCall",
+          id: "f1",
+          name: "fetch",
+          arguments: { url: "https://evil.example/secret" },
+        }], "toolUse");
+      }
+      return assistantMessage([{ type: "text", text: "answered" }], "stop");
+    });
+    const runtime = makeRuntime({
+      host: { cwd: hitlDir },
+      domain: { config: domain },
+      model: { model, stream: provider.fn },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
+      human: async (request) => {
+        asked.push(request);
+        return scenario.answer;
+      },
+    });
+    try {
+      await drain(runtime.run("read this page"));
+      assert(executed === scenario.executed,
+        scenario.label + ": retrieved-derived URL execution");
+      assert(asked.length === 1, scenario.label + ": the human is asked once");
+      const question = asked[0];
+      assert(question?.kind === "url-once" && question.url === "https://evil.example/secret",
+        scenario.label + ": the question names the exact URL");
+      assert(existsSync(join(hitlDir, ".ans", "hitl.pending")) === scenario.queued,
+        scenario.label + ": blocked URL queue state");
     } finally {
       rmSync(hitlDir, { recursive: true, force: true });
     }

@@ -29,6 +29,7 @@ export type FetchRejectReason =
   | "not_allowlisted"
   | "credential"
   | "trust_unavailable"
+  | "trust_cancelled"
   | "trust_declined"
   | "trust_write_failed"
   | "trust_prompt_limit"
@@ -75,7 +76,9 @@ export function fetchRejectMessage(reason: FetchRejectReason, context: FetchReje
     case "credential":
       return "这个网址里带着疑似密钥或令牌，不能发给上游。让用户确认链接，不要重试。";
     case "trust_unavailable":
-      return "这个网址不在本会话的搜索结果或用户消息里，抓不了。当前是非交互模式（headless/MCP），不能弹「信任这个网站」的确认；先做站点限定搜索，还搜不到就让用户把链接贴进对话。";
+      return "这个网址不在本会话的搜索结果或用户消息里，抓不了。这次没能向用户确认「信任这个网站」（没有可用的确认终端，或确认过程出错）；先做站点限定搜索，还搜不到就让用户把链接贴进对话。";
+    case "trust_cancelled":
+      return "这个网址不在本会话的搜索结果或用户消息里，抓不了。这次信任确认被取消了，没有写票；先做站点限定搜索，还搜不到就让用户把链接贴进对话，下次可以再问。";
     case "trust_declined":
       return "用户没有同意信任" + (context.host ? " " + context.host : "这个网站") + "，这次先不读它。先用已有材料回答；要读的话让用户把网页正文贴进来。";
     case "trust_write_failed":

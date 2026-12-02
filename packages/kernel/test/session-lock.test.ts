@@ -34,6 +34,7 @@ import {
   SESSION_LOCK_STALE_MS,
   SESSION_LOCK_WAIT_MS,
 } from "../src/session-lock";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -468,13 +469,23 @@ async function main() {
     // ---------- W1: the runtime holds the lock for the whole run ----------
     {
       const piDir = join(workDir, "w1-pi");
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: slowProvider("W1-ANSWER", 700) as any,
-        sessionId: "w1-session", piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: slowProvider("W1-ANSWER", 700) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "durable",
+          sessionId: "w1-session",
+          piSessionDir: piDir,
+        },
       });
       const lockDir = join(piDir, SESSION_LOCKS_DIRNAME, piSessionKey("w1-session") + ".lock");
       const running = drain(runtime.run("W1-QUESTION"));
@@ -491,33 +502,60 @@ async function main() {
 
     // ---------- W2: same-process same-session wait has the same cap ----------
     {
-      const runtime1 = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: slowProvider("W2-A", 1_200) as any,
-        sessionId: "w2-session",
-        getApiKey: async () => "probe-key",
+      const runtime1 = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: slowProvider("W2-A", 1_200) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "serialize",
+          sessionId: "w2-session",
+        },
       });
-      const runtime2 = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: slowProvider("W2-B", 50) as any,
-        sessionId: "w2-session",
-        sessionLock: { waitMs: 300 },
-        getApiKey: async () => "probe-key",
+      const runtime2 = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: slowProvider("W2-B", 50) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "serialize",
+          sessionId: "w2-session",
+          lock: { waitMs: 300 },
+        },
       });
       const first = drain(runtime1.run("W2-A-QUESTION"));
       // Give the first run a moment to take its slot before contending.
       await new Promise((r) => setTimeout(r, 200));
-      const immediate = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: slowProvider("W2-DEFAULT", 50) as any,
-        sessionId: "w2-session",
-        getApiKey: async () => "probe-key",
+      const immediate = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: slowProvider("W2-DEFAULT", 50) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "serialize",
+          sessionId: "w2-session",
+        },
       });
       const before = Date.now();
       const refused = await drain(immediate.run("W2-DEFAULT-QUESTION"));
@@ -554,21 +592,41 @@ async function main() {
           return stream;
         };
       };
-      const a = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: timed("a")("W3-A", 900) as any,
-        sessionId: "w3-a", piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const a = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: timed("a")("W3-A", 900) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "durable",
+          sessionId: "w3-a",
+          piSessionDir: piDir,
+        },
       });
-      const b = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: timed("b")("W3-B", 900) as any,
-        sessionId: "w3-b", piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const b = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: timed("b")("W3-B", 900) as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "durable",
+          sessionId: "w3-b",
+          piSessionDir: piDir,
+        },
       });
       const [aEvents, bEvents] = await Promise.all([drain(a.run("W3-A-QUESTION")), drain(b.run("W3-B-QUESTION"))]);
       assert(aEvents.some((e) => e.type === "done") && bEvents.some((e) => e.type === "done"),

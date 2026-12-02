@@ -93,10 +93,14 @@ export interface FetchToolOptions {
   span?: RetrievalObservationSink;
   /**
    * Present only when the host can really ask a human (interactive CLI on a
-   * TTY). Headless and MCP omit it, so a trust request is a refusal, not a
-   * hung prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
+   * TTY). Headless and MCP omit it, so trust is unavailable instead of a hung
+   * prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
+   * `undefined` means nobody could be asked: the TTY went away between wiring
+   * and the question, the adapter threw, or it returned an invalid value. That
+   * is unavailable, not a refusal. A caller abort surfaces separately as a
+   * cancelled confirmation.
    */
-  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean>;
+  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean | undefined>;
   /** 每次上游请求的超时上限（毫秒），默认 20 秒；测试可以调小，不用干等。 */
   callTimeoutMs?: number;
 }
@@ -202,8 +206,17 @@ class FetchRunState {
   claimTrustPromptSlot(): boolean {
     if (this.trustPathClosed()) return false;
     this.trustPrompts++;
-    this.trustSpins = 0;
     return true;
+  }
+
+  /** Nobody was asked after all: give the prompt slot back. */
+  releaseTrustPromptSlot(): void {
+    if (this.trustPrompts > 0) this.trustPrompts--;
+  }
+
+  /** A real prompt was shown; the no-answer streak ends here. */
+  noteTrustAnswered(): void {
+    this.trustSpins = 0;
   }
 
   /**
@@ -423,6 +436,21 @@ function rejectTrust(
 }
 
 /**
+ * Nobody answered: no adapter, the TTY vanished, the adapter threw, or it
+ * returned an invalid value. Every one of those spends a trust spin, so a
+ * broken adapter cannot retry forever; only a user cancellation is `log`.
+ */
+function rejectTrustUnavailable(
+  options: FetchToolOptions,
+  state: FetchRunState,
+  domain: string,
+  host: string,
+  kind: "spin" | "log",
+) {
+  return rejectTrust(options, state, kind, fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, host);
+}
+
+/**
  * Reject a host the user already answered for: the question is settled, so it is
  * not asked again. `counts` says whether this is a repeat, which closes the trust
  * path once it repeats; the answer itself closes nothing.
@@ -509,7 +537,7 @@ async function handleTrustRequest(
   }
   if (hasTofuTrust(options.store, options.sessionId, address.host)) return undefined;
   if (!options.confirmTrust) {
-    return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, address.host);
+    return rejectTrustUnavailable(options, state, domain, address.host, "spin");
   }
   if (state.failedTrust.has(address.host)) {
     return rejectTrustSettled(options, state, "trust_write_failed", domain, address.host, "repeat");
@@ -525,13 +553,31 @@ async function handleTrustRequest(
   // The model followed the documented escape hatch and a human is about to
   // decide. The earlier no_ticket is answered, not repeated.
   state.resetRejectedStreak();
-  let granted = false;
+  let verdict: boolean | undefined;
   try {
-    granted = await options.confirmTrust({ domain: address.host, urls }, signal);
-  } catch {
-    granted = false;
+    verdict = await options.confirmTrust({ domain: address.host, urls }, signal);
+  } catch (error) {
+    options.span?.addEvent("fetch.trust_error", {
+      "fetch.host": address.host,
+      "error.message": error instanceof Error ? error.message : String(error),
+    });
+    verdict = undefined;
   }
-  if (!granted) {
+  if (signal?.aborted) {
+    // The user saw the prompt and cancelled it; that is neither "no" nor a
+    // missing terminal, so it does not spend a trust spin.
+    state.releaseTrustPromptSlot();
+    return rejectTrust(options, state, "log", fetchRejectMessage("trust_cancelled"), "trust_cancelled", domain, address.host);
+  }
+  if (verdict !== true && verdict !== false) {
+    // Invalid answer (including undefined): nobody reliably answered. It still
+    // spends a trust spin, so a broken adapter cannot retry forever; the text
+    // stays neutral because this is not a user refusal.
+    state.releaseTrustPromptSlot();
+    return rejectTrustUnavailable(options, state, domain, address.host, "spin");
+  }
+  state.noteTrustAnswered();
+  if (!verdict) {
     return rejectTrustSettled(options, state, "trust_declined", domain, address.host, "answered");
   }
   try {

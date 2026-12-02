@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { fakeRuntimeStore } from "./helpers/fake-store";
 import { PI_SESSION_FORMAT_VERSION } from "../src/pi-session";
 import { PiAgentRuntime, piSessionKey } from "../src/pi-runtime";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -107,13 +108,24 @@ async function main() {
     {
       const session = await store.createSession("chat");
       const first = provider("FIRST-ANSWER");
-      await drain(new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: first.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      await drain(makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: first.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       }).run("FIRST-QUESTION-MARKER"));
 
       const path = recordPath(piDir, session.id);
@@ -126,13 +138,24 @@ async function main() {
       assert(readFileSync(path, "utf8").endsWith(fragment), "R1: the torn tail is on disk before the resume");
 
       const second = provider("SECOND-ANSWER");
-      const events = await drain(new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: second.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const events = await drain(makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: second.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       }).run("SECOND-QUESTION-MARKER"));
 
       assert(!events.some((e) => e.type === "error"), "R1: the resume is not refused for a torn tail (got " + JSON.stringify(events.filter((e) => e.type === "error")) + ")");
@@ -188,13 +211,24 @@ async function main() {
     for (const sample of refusals) {
       const session = await store.createSession("chat");
       const seed = provider("SEED-ANSWER");
-      await drain(new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: seed.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      await drain(makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: seed.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       }).run("SEED-QUESTION"));
 
       const path = recordPath(piDir, session.id);
@@ -203,14 +237,25 @@ async function main() {
       const recordCountBefore = readdirSync(piDir).filter((f) => f.endsWith(".jsonl")).length;
 
       const neverCalled = provider("MUST-NOT-ANSWER");
-      const events = await drain(new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: neverCalled.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        requirePiSessionRecord: true,
-        getApiKey: async () => "probe-key",
+      const events = await drain(makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: neverCalled.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+          requireRecord: true,
+        },
       }).run("REFUSED-QUESTION"));
 
       const errors = events.filter((e) => e.type === "error");
@@ -228,14 +273,25 @@ async function main() {
     {
       const session = await store.createSession("chat");
       const neverCalled = provider("MUST-NOT-ANSWER");
-      const events = await drain(new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: neverCalled.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        requirePiSessionRecord: true,
-        getApiKey: async () => "probe-key",
+      const events = await drain(makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: neverCalled.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+          requireRecord: true,
+        },
       }).run("NO-RECORD-QUESTION"));
       const errors = events.filter((e) => e.type === "error");
       assert(errors.length === 1 && /找不到这段会话的对话记录/.test(errors[0]?.message ?? ""),

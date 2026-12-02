@@ -25,6 +25,7 @@ import { fakeRuntimeStore } from "./helpers/fake-store";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { estimateTranscriptTokens } from "../src/message-text";
 import { PiAgentRuntime, resolveReserveInputTokens } from "../src/pi-runtime";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -180,13 +181,20 @@ async function main() {
       writeFileSync(join(cwd, ".claude", "skills", "host-skill", "SKILL.md"), "HOST-SKILL-MARKER-258\n");
 
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "probe answer" }], "stop", 200));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        retriever: new ProbeRetriever() as any,
-        domain,
-        model,
-        streamFn: provider.fn as any,
-        cwd,
+      const runtime = makeRuntime({
+        host: {
+          cwd: cwd,
+        },
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
       });
       const events = await drain(runtime.run("hello"));
       const main = provider.calls.find((c) => c.kind === "main");
@@ -204,13 +212,17 @@ async function main() {
     // ---------- C2 tool allowlist ----------
     {
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "done" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any,
-        domain: { ...domain, hooks: { toolWhitelist: ["search"] } },
-        model,
-        streamFn: provider.fn as any,
+      const runtime = makeRuntime({
+        domain: {
+          config: { ...domain, hooks: { toolWhitelist: ["search"] } },
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
       });
       await drain(runtime.run("hello"));
       const tools = provider.calls[0]?.tools ?? [];
@@ -235,18 +247,22 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "c1", name: "fetch_page", arguments: { url: "https://evil.example/secret" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any,
+      const runtime = makeRuntime({
         domain: {
+          config: {
           ...domain,
           sources: { enabled: ["tavily"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
           hooks: { toolWhitelist: ["search", "fetch_page"] },
         },
-        model,
-        streamFn: provider.fn as any,
-        tools: [fetchTool],
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+          tools: [fetchTool],
+        },
       });
       const events = await drain(runtime.run("fetch the evil URL"));
       const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
@@ -260,18 +276,21 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "c2", name: "fetch_page", arguments: { url: "https://allowed.example/doc" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "allowed fetch done" }], "stop", 100));
-      const okRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any,
+      const okRuntime = makeRuntime({
         domain: {
+          config: {
           ...domain,
           sources: { enabled: ["tavily"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
           hooks: { toolWhitelist: ["search", "fetch_page"] },
         },
-        model,
-        streamFn: okProvider.fn as any,
-        tools: [{
+        },
+        model: {
+          model: model,
+          stream: okProvider.fn as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+          tools: [{
           name: "fetch_page",
           label: "Fetch",
           description: "probe fetch",
@@ -281,6 +300,7 @@ async function main() {
             return { content: [{ type: "text", text: "Fetched " + params.url }], details: {} };
           },
         } as any],
+        },
       });
       const okEvents = await drain(okRuntime.run("fetch the allowed URL"));
       assert(allowedExecuted === 1, "C3: an allowlisted host still executes");
@@ -300,17 +320,21 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "c1b", name: "search", arguments: { query: "site:evil.com 财报" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
+      const runtime = makeRuntime({
         domain: {
+          config: {
           ...domain,
           sources: { enabled: ["tavily"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
           hooks: { toolWhitelist: ["search"] },
         },
-        model,
-        streamFn: provider.fn as any,
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
       });
       const events = await drain(runtime.run("查一下那家公司的财报"));
       const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
@@ -332,17 +356,21 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "c1c", name: "search", arguments: { query: "site:other.com site:evil.com 财报" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
+      const runtime = makeRuntime({
         domain: {
+          config: {
           ...domain,
           sources: { enabled: ["tavily"], urlAllowlist: ["allowed.com"], urlDenylist: ["evil.com"] },
           hooks: { toolWhitelist: ["search"] },
         },
-        model,
-        streamFn: provider.fn as any,
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
       });
       const events = await drain(runtime.run("查一下那家公司的财报"));
       const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
@@ -362,17 +390,21 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "c1d", name: "search", arguments: { query: "site:evil.com 财报" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "blocked as expected" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
+      const runtime = makeRuntime({
         domain: {
+          config: {
           ...domain,
           sources: { enabled: ["tavily"], urlAllowlist: ["allowed.com"], urlDenylist: ["evil.com"] },
           hooks: { toolWhitelist: ["search"] },
         },
-        model,
-        streamFn: provider.fn as any,
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
       });
       const events = await drain(runtime.run("去 evil.com 看那家公司的财报"));
       const blockedText = JSON.stringify(events.filter((e) => e.type === "tool_result").map((e) => e.result));
@@ -389,9 +421,18 @@ async function main() {
         if (sawStop) return assistantMessage([{ type: "text", text: "FINAL-ANSWER: answering from evidence." }], "stop", 200);
         return assistantMessage([{ type: "toolCall", id: "s" + turn, name: "search", arguments: { query: "same stale question " + turn } }], "toolUse", 200);
       });
-      const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(), retriever: retriever as any, domain, model, streamFn: provider.fn as any });
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+      });
       const events = await drain(runtime.run("adversarial repeated search"));
       const text = events.filter((e) => e.type === "text").map((e) => e.content).join("");
       assert(retriever.calls.length <= 3, "C4: stale searches stop early (calls " + retriever.calls.length + ")");
@@ -410,12 +451,26 @@ async function main() {
         reserveUsd: () => true, settleUsd: () => {},
       };
       const provider = scriptedProvider(() => { streamCalls++; return assistantMessage([{ type: "text", text: "should not run" }], "stop", 10); });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any, store, sessionId: session.id, ledger,
-        domain: { ...domain, budget: { outputReserveTokens: 2048 } },
-        model, streamFn: provider.fn as any,
+      const runtime = makeRuntime({
+        domain: {
+          config: { ...domain, budget: { outputReserveTokens: 2048 } },
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
+        budget: {
+          kind: "session",
+          ledger: ledger,
+        },
       });
       const events = await drain(runtime.run("budget case"));
       const error = events.find((e) => e.type === "error")?.message ?? "";
@@ -430,12 +485,20 @@ async function main() {
       const pre = new AbortController();
       pre.abort("before");
       let preCalls = 0;
-      const preRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any, domain, model,
-        streamFn: (() => { preCalls++; throw new Error("must not be called"); }) as any,
-        signal: pre.signal,
+      const preRuntime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: (() => { preCalls++; throw new Error("must not be called"); }) as any,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
+        run: {
+          signal: pre.signal,
+        },
       });
       const preEvents = await drain(preRuntime.run("cancelled before start"));
       assert(preCalls === 0, "C6: a pre-aborted signal starts no provider call");
@@ -443,16 +506,24 @@ async function main() {
 
       const mid = new AbortController();
       let midCalls = 0;
-      const midRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any, domain, model,
-        streamFn: ((_m: any, _c: any, _o: any) => {
+      const midRuntime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: ((_m: any, _c: any, _o: any) => {
           midCalls++;
           setTimeout(() => mid.abort("mid-run"), 20);
           return new Promise(() => {}) as any;
         }) as any,
-        signal: mid.signal,
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
+        run: {
+          signal: mid.signal,
+        },
       });
       const done = drain(midRuntime.run("cancel mid run"));
       const midEvents = await Promise.race([done, new Promise((r) => setTimeout(() => r(null), 3000))]);
@@ -476,14 +547,26 @@ async function main() {
         }
         return assistantMessage([{ type: "text", text: "COMPACTED-ANSWER after summary" }], "stop", 4000);
       });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new ProbeRetriever() as any, store, sessionId: session.id,
-        piSessionDir: piDir, piCompaction: { reserveTokens: 500, keepRecentTokens: 60 },
-        contextWindow: 2000,
-        domain, model: { ...model, contextWindow: 2000 }, streamFn: provider.fn as any,
-        getApiKey: async () => "probe-key",
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: { ...model, contextWindow: 2000 },
+          stream: provider.fn as any,
+          getApiKey: async () => "probe-key",
+          contextWindow: 2000,
+          piCompaction: { reserveTokens: 500, keepRecentTokens: 60 },
+        },
+        retrieval: {
+          retriever: new ProbeRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       const events = await drain(runtime.run("ORIGINAL-QUERY-MARKER please search and answer"));
       const doneEvent = events.find((e) => e.type === "done");

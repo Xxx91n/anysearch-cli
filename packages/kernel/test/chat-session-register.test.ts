@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { SqliteSessionStore, BudgetLedger, loadDomainFromString } from "@anysearch-cli/store";
 import { registerChatSession, isValidSessionHandle, type ChatRegistrationStore } from "../src/chat-turn";
 import { PiAgentRuntime } from "../src/pi-runtime";
+import { makeRuntime } from "./helpers/runtime";
 import type { BudgetLedgerPort } from "../src/ports";
 
 let passed = 0, failed = 0;
@@ -390,23 +391,25 @@ async function main() {
 
       // The acceptance that matters: the pair is exactly what opens the
       // runtime's `store && sessionId` gate.
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: { search: async () => ({}) } as never,
+      const sessionId = second.sessionId;
+      if (!sessionId) throw new Error("M6: a threaded handle must mint or resume an id");
+      const runtime = makeRuntime({
         domain: {
-          sources: { enabled: [] },
-          prompts: [],
-          skills: { active: [] },
-          hooks: { toolWhitelist: [] },
-          rag: { adapter: "none" },
-        } as never,
-        model: { id: "test-model" } as never,
-        streamFn: (() => ({ async *[Symbol.asyncIterator]() {} })) as never,
-        ...second,
-        // Registration's port is the four methods it touches; the runtime
-        // builds the memory pipeline, so it needs the concrete store.
-        store,
+          config: {
+            sources: { enabled: [] },
+            prompts: [],
+            skills: { active: [] },
+            hooks: { toolWhitelist: [] },
+            rag: { adapter: "none" },
+          } as never,
+        },
+        model: {
+          model: { id: "test-model" } as never,
+          stream: (() => ({ async *[Symbol.asyncIterator]() {} })) as never,
+        },
+        retrieval: { retriever: { search: async () => ({}) } as never },
+        session: { kind: "memory", sessionId, store },
+        ...(second.ledger ? { budget: { kind: "session" as const, ledger: second.ledger } } : {}),
       });
       check((runtime as any).pipeline !== undefined,
         "M6: store + threaded handle constructs MemoryPipeline");
