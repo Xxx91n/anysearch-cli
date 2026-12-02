@@ -214,3 +214,103 @@ test("写盘失败：退 1，不冒充写完", async () => {
   assert.equal(result.code, 1);
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), MCP_JSON_WITH_COMMENT, "没写进去");
 });
+
+test("status 看到没续上的中断：退 1，报告点名", () => {
+  const f = fixture();
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-interrupted", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false }],
+    units: {},
+  });
+  const result = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 1, "打了 ! 的中断不能退 0");
+  assert.match(f.lines.join("\n"), /上次 connect 中断/, "报告里点名中断");
+});
+
+test("status 记号：在位 ✓、缺 ·，没有第二份映射", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const before = f.lines.join("\n");
+  assert.match(before, /^\s+· .*mcp:anysearch/m, "还没有我们的条目 → ·");
+  const f2 = fixture();
+  await connected(f2);
+  runHostStatus(["claude"], { stdout: f2.out, projectRoot: f2.projectRoot, home: f2.home });
+  assert.match(f2.lines.join("\n"), /^\s+✓ .*mcp:anysearch/m, "在位 → ✓");
+});
+
+test("repair 收尾验证不过：中断记录里的项目文件不见了，退 1 不拿幂等话术冒充", async () => {
+  const f = fixture();
+  // 中断的 remove 之后项目配置被整个删掉：没有文件就证明不了上次的移除到位。
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-remove-gone", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+  const result = await runHostOperation("repair", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 1, f.lines.join("\n"));
+  const text = f.lines.join("\n");
+  assert.match(text, /文件不见了/, "点名文件不见了");
+  assert.ok(!text.includes("无需改动"), "不退成幂等绿句");
+});
+
+test("repair 收尾验证不过：中断记录里的文件读不回来，退 1", async () => {
+  const f = fixture();
+  // codex 的用户级配置在中断后被删：读不回来 = 证明不了，退 1。
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "op-fake-remove-user", ts: new Date().toISOString(), op: "remove", host: "codex",
+    status: "partial",
+    files: [{ path: join(f.home, ".codex/config.toml"), scope: "user", written: true, verified: false }],
+    units: {},
+  });
+  const result = await runHostOperation("repair", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 1, f.lines.join("\n"));
+  assert.match(f.lines.join("\n"), /读不回来/, "一个字节都不写，如实报读不回来");
+});
+
+test("repair --dry-run 跟真跑同一结论：收尾验证不过也退 1，日志零字节变化", async () => {
+  const f = fixture();
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-remove-gone", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+  const journalBefore = readFileSync(journalPath(f), "utf8");
+  const result = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(result.code, 1, "同一份现场，dry-run 的结论跟真跑一致");
+  const text = f.lines.join("\n");
+  assert.match(text, /文件不见了/, "! 行照打");
+  assert.match(text, /没法安全收尾/, "结论说清没法收尾");
+  assert.ok(!text.includes("无需改动"), "不退成幂等绿句");
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写日志");
+});
+
+test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件", async () => {
+  const f = fixture();
+  await connected(f);
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-done-gap", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+  const journalBefore = readFileSync(journalPath(f), "utf8");
+  const result = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.match(f.lines.join("\n"), /已验证到位/, "说清会收尾");
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写日志");
+});
