@@ -6,7 +6,7 @@
 
 - **命令侧先校验再写**（`apps/cli/src/commands/hitl.ts`）：`runHitl` 在碰磁盘之前用 `hostnameProblem` 判一次，不合法就退出 1，错误里带原样的条目和原因（空 label、连字符、scheme/端口/通配符），队列一个字节都不动。合法的名字先归一化再写。
 - **一套归一化，所有入口共用**（`packages/retriever/src/url-decision.ts`）：新增 `normalizeHostname`（trim、小写、去掉两头的点）、`hostnameProblem`（逐 label 说明哪里不对）、`isValidHostname`。`hostMatchesEntry` 和 `decideHost` 改成调它，匹配的语义就是校验的语义：`.example.com`、`example.com.` 都算 `example.com`，`example..com`、`a-.com` 明确不算。
-- **领域 schema 逐 label 校验并归一化**（`packages/store/src/domain-schema.ts`）：删掉 `HOSTNAME_RE`，`validate()` 用同一个谓词，通过后把 `urlAllowlist`/`urlDenylist` 换成规范形态并去重。单个 label（`localhost`）、点分十进制 IPv4、punycode 仍然合法。报错保留 `Domain schema:` 前缀，逐条点名条目和原因。
+- **领域 schema 逐 label 校验并归一化**（`packages/store/src/domain-schema.ts`）：删掉 `HOSTNAME_RE`，`validate()` 用同一个谓词，通过后把 `urlAllowlist`/`urlDenylist` 换成规范形态并去重。单个 label（`localhost`）、点分十进制 IPv4、punycode 仍然合法。报错保留 `Domain schema:` 前缀，逐条点名并给出原因。
 - **环境变量同一把尺**（`packages/store/src/url-policy.ts`）：`ANS_URL_ALLOWLIST` 的条目同样归一化（尾点也认）和校验，坏条目拒绝启动并点名。`canonicalizeHosts` 走同一个归一化，`["example.com.", "example.com"]` 收敛成一条，`canonicalVersion` 不会再因为一个尾点算出两个版本。
 - **写盘事务化**（`packages/store/src/url-policy.ts`、`packages/store/src/domain-loader.ts`）：新增 `atomicWriteFileVerified`（写临时文件 → 交给调用方校验 → 通过才 rename，失败删临时文件、原文件不动）和 `loadDomainAtPath`（按真文件将来所在的目录链解析 `base`）。`allowHost` 用它替换“写后回读再抛错”，并且顺手把 `urlAllowlist` 那一行按规范写法重写，不会因为一个尾点攒出两份同一个站点。
 - **回溯影响**：升级后，已有 TOML 里写着 `example..com`、`a-.com` 的领域会加载失败（`fault:"broken"`），错误信息点名具体条目，改掉那一条就好；反过来，以前因为 `example.com.`、`.example.com` 被判坏掉的领域，现在能正常加载。
@@ -15,6 +15,7 @@
 
 - `apps/cli/test/hitl-allow-url.test.ts`（新文件）：`example..com`、`a-.com`、`-a.com`、`https://example.com/`、`*.example.com`、`example.com:8080` 一律退出 1，TOML 与执行前逐字节相同、队列不变、stderr 点名条目和原因；`example.com.` 写成 `example.com`、队列里对应的那条被清掉、另一种写法再来一次只说“already allowed”不重复写；`localhost`、`1.2.3.4`、`xn--fsq.example` 照旧通过；手写 `example..com` 的 TOML 加载时报 `Domain schema:` 并点名，手写尾点的 TOML 能加载且回来是规范形态。
 - `packages/store/test/domain-schema.test.ts`：空 label、首尾连字符被拒并逐条给原因；`example.com.`/`.example.com`/`example.com` 归一成一条；denylist 同样归一化；单 label、IPv4、punycode 仍然合法。
+- `packages/retriever/test/url-decision.test.ts`：规则表本身补一条——单 label、IPv4、punycode、63/64 字符的 label 边界，以及空 label、首尾连字符、scheme、通配符、端口各自的原因文案。
 - `packages/store/test/url-policy.test.ts`：`atomicWriteFileVerified` 校验的是临时副本，失败时保留旧字节且不留 `.tmp`；env 列表尾点归一化、死条目点名；`canonicalizeHosts` 折叠尾点；同一个站点的两种写法 `canonicalVersion` 相同。
 
 ## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
