@@ -2,15 +2,15 @@
 // Deterministic core; LLM only behind injected seams (summarize / classify). Fail-open:
 // summarize null or absent -> cluster skipped (llmUnavailable); classify absent -> semantic row
 // written at LOW_CONFIDENCE (0.2), never blocks the write.
-// atomcode research (r93): dry-run = BEGIN IMMEDIATE + ROLLBACK exact prediction (r87
-// pattern); no RETURNING inside a transaction touching FTS5 content tables (better-sqlite3 #654)
-// -> inserts use lastInsertRowid.
+// The write pipeline (dry-run = BEGIN IMMEDIATE + ROLLBACK exact prediction, r87
+// pattern; no RETURNING inside a transaction touching FTS5 content tables,
+// better-sqlite3 #654 -> inserts use lastInsertRowid) lives in consolidate-run.ts,
+// next to the transaction those rules describe.
 
 import type Database from "better-sqlite3";
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
-import { embedText, cosineSimilarity } from "./embedding-arm.js";
+import { cosineSimilarity } from "./embedding-arm.js";
 import { classifyTier, TAU_TIER } from "./time-decay.js";
-import { suspendSummariesForCorrection, liveHeadOf } from "./summary-sources.js";
 import { sectionsForPages, type MemorySection } from "./retrieval-chunks.js";
 import { hasPageBody, HAS_PAGE_BODY_EXPR } from "./retrieval-content.js";
 import { applyStatedPairAsAlias, crossScriptPairsInText, loadLiveEntities, queueProposedAlias, resolveQueryObject, type AliasJudgeFn, type AliasJudgeVerdict } from "./entity-alias.js";
@@ -1190,7 +1190,7 @@ export type ConsolidateRunOptions = {
   // Which materials to read — and the only way to name any. Both product entry
   // points resolve caller input through resolveConsolidateScope, so a scope that
   // reaches here is already validated. The two eval runners that used to rely on
-  // "omit it, read the whole archive" now pass `{ by: "archive" }` explicitly:
+  // "omit it, read the whole archive" now spell that scope out in full:
   // a forgotten scope is a compile error, never a library-wide consolidation.
   // Why judgment is in kernel and writing is here: see the Design note at the
   // top of packages/kernel/src/consolidation.ts.
@@ -1215,7 +1215,7 @@ export interface ConsolidateScope {
 }
 
 // ---------------------------------------------------------------------------
-// #778 (step 4): scan and cluster are reads.
+// Design (#778 step 4): scan and cluster are reads.
 //
 // The scan used to fold its WHERE construction, the query, the report counters
 // and the read set into one block inside `plan`. It is now one function that
@@ -1287,7 +1287,7 @@ export function clusterMaterialsByEntity(
 }
 
 // ---------------------------------------------------------------------------
-// #778 (step 3): the five judgment calls, as pure functions.
+// Design (#778 step 3): the five judgment calls, as pure functions.
 //
 // These used to be inline in `consolidateMemoryRun`, interleaved with writes to
 // `report` and with `continue`. Nothing here touches the database or the report:
@@ -1558,11 +1558,6 @@ export function decideOpAcceptance(args: {
 export function isExactRestatement(candidate: string, liveContent: string | null): boolean {
   return liveContent !== null && candidate.trim() === liveContent.trim();
 }
-
-// #778 (step 5): the pipeline lives in consolidate-run.ts as an orchestrator plus
-// one write/conflict phase. Re-exported here so every existing import keeps
-// pointing at one module.
-export { consolidateMemoryRun } from "./consolidate-run.js";
 
 export function scanArchiveCandidates(
   db: Database.Database,

@@ -90,7 +90,8 @@ import { extractRelations, parseLlmTriples, dedupeTriples, patternAllows, EDGE_P
 import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
 import type { EntityType, EntityCandidate, CrossScriptPair } from "./entity.js";
 import { rrfRankWithPreferred, FUSION_REGISTRY, SCORE_KIND, registryWeight, normalizeTrustDomain, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
-import { consolidateMemoryRun, scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
+import { scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
+import { consolidateMemoryRun } from "./consolidate-run.js";
 import type {
   ConsolidateSummarizeFn,
   ConsolidateClassifyFn,
@@ -410,8 +411,8 @@ export interface SessionStore {
   accessEventTelemetry(): AccessEventTelemetry;
   // D5/Q18: explicit consolidation over a caller-selected scope. `scope` is
   // required and product entry points resolve it through resolveConsolidateScope
-  // first; a caller that wants the library-wide mode writes `{ by: "archive" }`
-  // down. Optional on the port so hand-built store mocks stay source-compatible;
+  // first; a caller that wants the library-wide mode writes that scope out in
+  // full. Optional on the port so hand-built store mocks stay source-compatible;
   // the MCP tool refuses to guess.
   // `deps` carries one run's own seams: the MCP server builds its LLM session
   // after the engine exists, and a per-call dependency keeps two concurrent
@@ -2035,7 +2036,7 @@ export class SqliteSessionStore implements SessionStore {
    *
    * `opts.scope` is required: the caller's validated selection. Both product
    * entry points (`ans consolidate`, `ans_chat operation=consolidate`) resolve
-   * it first; the eval runners pass `{ by: "archive" }` explicitly.
+   * it first; the eval runners spell the archive scope out explicitly.
    *
    * `deps` carries this run's own seams. The MCP server builds its LLM session
    * per request (after the engine exists), so they cannot ride the constructor;

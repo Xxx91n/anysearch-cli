@@ -517,7 +517,10 @@ export async function runConsolidate(argv: string[]): Promise<number> {
   // This host only prints that decision and turns it into an exit code.
   const outcome = consolidationOutcome(r);
   const outcomeMessage = consolidationOutcomeMessage(outcome, r);
-  if (outcomeMessage !== null) {
+  // #778: the "nothing finished" case exited 1 silently before this ticket, and
+  // this surface must not gain a message it never had. The sentence is still
+  // built from the one table — MCP prints it; the CLI keeps its old silence.
+  if (outcomeMessage !== null && outcome.state !== "nothing-finished") {
     process.stderr.write("ans consolidate: " + outcomeMessage + "\n");
   }
   return consolidationExitCode(outcome);

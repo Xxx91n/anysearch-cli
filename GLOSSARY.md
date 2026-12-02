@@ -28,9 +28,6 @@
 - **一轮对话**:一条用户消息进去，一个答案和一份账出来。租约和 attempt 行挂在它外面，不算这一轮的一部分；`ans chat` 和 MCP 的 `ans_chat` 走的是同一份（代码里叫 `runChatTurn` / `ChatTurnResult`）。
   _Avoid_: turn、chat turn、会话轮次、一次问答
 
-- **整理结论**:一次整理跑完时给出的那张收据——干完了，或者没干完并说清是哪一种：预算被拒、纠正没落地、并发冲突没解决、模型没给结论且一个字没写。宿主只负责把它翻成退出码或 `isError`，不自己再判一遍（代码里叫 `ConsolidationOutcome`）。
-  _Avoid_: 整理结果、consolidation result、成功标志
-
 ## 检索与运行时
 
 - **统一装配入口**:启动时把信息源、存储、运行时拼到一起的入口，CLI、MCP、插件三处共用（代码里叫 createEngine）。
@@ -196,6 +193,9 @@
 
 - **整理**:把选定的调研材料归纳成长期知识，加进去、合并重复、或更新旧结论；只读你选的范围里的材料；这次整理自己的模型调用记在它自己的任务预算上，材料来自几段聊天都一样（代码里叫 consolidate，MCP 入口是 `operation=consolidate`）。
   _Avoid_: Consolidation、知识固化
+
+- **整理结论**:一次整理跑完时那张收据——干完了，或没干完并写明是哪一种：预算被拒、纠正没落地、并发冲突没解决、模型没给结论且一个字没写（代码里叫 ConsolidationOutcome）。
+  _Avoid_: consolidation result、整理状态、成功标志
 
 - **活材料**:同时满足没有被纠正替代、也没有被重新抓取作废的材料（`superseded_by IS NULL AND valid_until IS NULL`）。整理只用活材料；整簇材料都作废时报告计数后跳过，不静默当成没发生（代码里叫 isLiveMaterial / supersededClusterSkipped）。
   _Avoid_: current material、有效材料

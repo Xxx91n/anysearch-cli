@@ -204,20 +204,36 @@ async function callConsolidate(args: Record<string, unknown>) {
   assert(sc?.counts?.correctionsIncomplete === 0, "counts carries correctionsIncomplete");
 }
 
-// --- 8b. #778: the other half of the fourth condition — a run that DID write
-//         something is not "nothing finished", even with the model absent ---
+// --- 8b. #778: the other half of the fourth condition, through the host ---
+// A run that wrote something finished some of the work, even if the model was
+// absent elsewhere. Driving the real handler with a stub store keeps this an
+// assertion about the TOOL, not about the kernel helper it calls.
 {
-  const { consolidationIsError, consolidationOutcome } = await import("@anysearch-cli/kernel");
-  const base = {
-    dryRun: false, budgetRejected: 0, correctionsIncomplete: 0, conflicts: 0,
-    llmUnavailable: 0, noConclusion: 0, add: 0, update: 0,
+  const report = {
+    dryRun: false, clustersScanned: 2, clustersTriggered: 2, llmUnavailable: 1, noConclusion: 0,
+    gateRejected: 0, add: 1, noop: 0, update: 0, embeddingAbsent: 0,
+    scope: { by: "session", sessionIds: [sessionA.id], memoryIds: [], sessionIdNotApplied: false, requestedMaterials: 0, materialsRead: 3 },
+    budgetRejected: 0, singleEvidenceSkipped: 0, supersededClusterSkipped: 0,
+    duplicateMaterialSkipped: 0, summariesSuspended: 0, suspendedSummaries: [],
+    verifyRejected: 0, verifyDetails: [], verifiedCorrections: [],
+    correctionsIncomplete: 0, incompleteDetails: [], conflicts: 0, conflictDetails: [],
+    resolvedCollisions: [], semanticIds: [42], updates: [],
+    quotes: [], quotesMissing: 0, quotesMalformed: 0, clusterTokenBudget: 24_000, clustersOverBudget: 0,
+    materialsFed: [],
   };
-  assert(consolidationIsError(consolidationOutcome({ ...base, llmUnavailable: 1 })),
-    "model absent and nothing written -> error");
-  assert(!consolidationIsError(consolidationOutcome({ ...base, llmUnavailable: 1, add: 1 })),
-    "model absent but an add landed -> the run finished some work, no error");
-  assert(!consolidationIsError(consolidationOutcome({ ...base, noConclusion: 1, update: 1 })),
-    "model gave no conclusion but an update landed -> no error");
+  const stub = Object.create(store) as SqliteSessionStore;
+  stub.consolidateMemory = async () => report as never;
+  const serverWithWrite = buildServer({ ...(engine as any), store: stub } as CompositionResult);
+  const rpc2 = await inMemoryRpc(serverWithWrite);
+  await rpc2.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "t778", version: "1" } });
+  rpc2.notify("notifications/initialized");
+  const res = await rpc2.rpc("tools/call", {
+    name: "ans_chat",
+    arguments: { operation: "consolidate", sessionId: sessionA.id },
+  });
+  assert(!isError(res), "a run that wrote one row is not 'nothing finished' (text: " + textOf(res).slice(0, 200) + ")");
+  const sc = res?.result?.structuredContent as any;
+  assert(sc?.counts?.add === 1, "the report still carries the write");
 }
 
 // --- 9. #261: the result renders refusal and incomplete details for

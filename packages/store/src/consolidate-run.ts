@@ -10,7 +10,10 @@
 // rules grow a second copy and drift.
 //
 // Contracts that must not move:
-//  - ONE main transaction for every planned write (dry-run rolls it back);
+//  - ONE main transaction for every planned write (dry-run rolls it back for an
+//    exact prediction — the r87/atomcode-research rule this module inherited);
+//  - no RETURNING inside a transaction that touches FTS5 content tables
+//    (better-sqlite3 #654): inserts read lastInsertRowid instead;
 //  - ONE short transaction per collision resolution, never the main one;
 //  - `planBudgetStopped` is run-level: once the cap refuses a call, the
 //    resolution phase must not spend again;
@@ -85,9 +88,9 @@ export interface ConsolidateRunDeps {
 // same-run conflict report it always had.
 //
 // Scope (D5/Q18): the scan reads only the resolved scope, and `opts.scope` is
-// required. The archive mode is a value a caller writes down (`{ by: "archive" }`),
-// never a default a forgotten argument can produce: both product entry points
-// refuse to build it from a missing or malformed caller scope.
+// required. The archive mode is a value a caller writes out in full, never a
+// default a forgotten argument can produce: both product entry points refuse to
+// build it from a missing or malformed caller scope.
 export async function consolidateMemoryRun(
   db: Database.Database,
   deps: ConsolidateRunDeps,
