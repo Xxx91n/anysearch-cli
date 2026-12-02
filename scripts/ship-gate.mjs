@@ -405,7 +405,13 @@ function stepStaticAssertions() {
       const conRun = fs.readFileSync(conRunPath, "utf8");
       const beginCount = conRun.split('db.exec("BEGIN IMMEDIATE")').length - 1;
       if (beginCount < 2) fail("1n: consolidate-run.ts has " + beginCount + " BEGIN IMMEDIATE exec(s); want the resolution and the commit transaction");
-      for (const tok of ["export async function consolidateMemoryRun(", "const commit = (): void => {", 'db.exec(dryRun ? "ROLLBACK" : "COMMIT")', "run.commit()"])
+      for (const tok of [
+        "export async function consolidateMemoryRun(",
+        "const commit = (): void => {",
+        "for (const w of writes) w();",
+        'db.exec(dryRun ? "ROLLBACK" : "COMMIT")',
+        "run.commit()",
+      ])
         if (!conRun.includes(tok)) fail("1n: consolidate-run.ts missing " + tok);
       const sql2 = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
       for (const tok of ["semantic_memories", "archive_log", "archived INTEGER NOT NULL DEFAULT 0"])

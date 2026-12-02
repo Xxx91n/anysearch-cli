@@ -1231,9 +1231,6 @@ export const FULL_ARCHIVE_SCOPE: ConsolidateScope = Object.freeze({
 //
 // The scan builds its WHERE clause and returns rows; the caller keeps the
 // counters because they describe the run. Clustering is data in, groups out.
-// The cross-script alias pass WRITES, so it stays with the caller: an alias is
-// a saved change like any other, so it must stay outside the main transaction
-// and be skipped under --dry-run.
 // ---------------------------------------------------------------------------
 
 /**
