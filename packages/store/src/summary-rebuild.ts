@@ -862,7 +862,7 @@ export interface SummaryRebuildPlanRequest {
   currentUserTurn?: string;
 }
 
-/** Sources and gap reasons recovered for an old summary that recorded none. */
+/** Sources and gap reasons recovered for an old summary whose records are missing or unusable. */
 export interface SummaryLegacyInput {
   sources: SummarySourceRef[];
   reasons: string[];
@@ -882,9 +882,7 @@ export interface SummaryLegacyInput {
  * @param legacy - When given, its sources replace the ones recorded in
  *   `summary_sources`, its reasons are listed before this run's own reasons,
  *   and the previous summary text is not handed to the generator. A non-empty
- *   legacy reason makes `complete` false, so an incomplete legacy state can
- *   never produce a plan fit for generation. The legacy inspector passes what
- *   it recovered for an old summary that recorded no dependencies.
+ *   reason makes `complete` false.
  */
 export function planSummaryRebuild(
   db: Database.Database,
