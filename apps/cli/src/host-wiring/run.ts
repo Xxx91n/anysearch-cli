@@ -10,7 +10,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, binOnPath, INSTALL_BINS, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -319,7 +320,7 @@ export async function runHostOperation(
   const home = opts.home ?? resolveConfigHome();
   const host = getHost(hostId);
   if (!host) {
-    out(`没有这个宿主：${hostId}（可用：claude、codebuddy、codex、antigravity）\n`);
+    out(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
     return { code: 2 };
   }
   if (!existsSync(projectRoot)) {
@@ -337,7 +338,7 @@ export async function runHostOperation(
 
   // ---- 预览：只算不动 ----
   if (op === "preview") {
-    out(`预览——宿主 ${host.id}（${host.title}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    out(`预览——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     for (const line of renderPlan(plan)) out(line + "\n");
     if (!planHasWrites(plan, "connect")) out("结论：已经是想要的形态，接入无需改动（幂等）。\n");
     return { code: 0, plan };
@@ -545,9 +546,9 @@ export function runHostStatus(
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
-  const missing = INSTALL_BINS.filter((b) => !binOnPath(b));
+  const missing = PRODUCT_COMMANDS.filter((b) => !binOnPath(b));
   if (missing.length === 0) {
-    lines.push(`  ✓ 全部就位（${INSTALL_BINS.length} 个 bin 都能找到）`);
+    lines.push(`  ✓ 全部就位（${PRODUCT_COMMANDS.length} 个 bin 都能找到）`);
   } else {
     lines.push(`  ! 未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说）`);
   }
@@ -557,7 +558,7 @@ export function runHostStatus(
     const host = getHost(hostId);
     if (!host) { lines.push(`宿主 ${hostId}：没有这个宿主`); continue; }
     const plan = computePlan(host, "connect", { projectRoot, home });
-    lines.push(`[接线] ${host.id}（${host.title}）：`);
+    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
     const interrupted = probeInterrupted(plan, projectRoot, home);
     if (interrupted) {
       const unwritten = interrupted.files.filter((f) => !f.written).map((f) => f.path);

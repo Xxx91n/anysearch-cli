@@ -3,7 +3,7 @@
 // 密钥全程不看——接线不依赖任何 API key 配置。
 
 import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
-import { listHostIds } from "../host-wiring/hosts.js";
+import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -11,7 +11,11 @@ export interface HostCommandOptions {
   projectRoot?: string;
 }
 
-const HELP = `Usage: ans host <command> [host] [options]
+function renderHelp(): string {
+  const hosts = Object.entries(HOSTS)
+    .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）`)
+    .join("\n");
+  return `Usage: ans host <command> [host] [options]
 
 Commands:
   list                     列出支持的宿主
@@ -22,10 +26,7 @@ Commands:
   remove <host>            移除本工具条目（只摘配置条目；资料/对话/账目/凭据不动）
 
 Hosts:
-  claude                   Claude Code（项目级：mcp.json + .claude/settings.json）
-  codebuddy                CodeBuddy Code（项目级：mcp.json + .codebuddy/settings.json）
-  codex                    Codex CLI（用户级：~/.codex/config.toml）
-  antigravity              Antigravity CLI（用户级：~/.gemini/antigravity-cli/hooks.json）
+${hosts}
 
 Options:
   --project <dir>          项目目录（默认当前目录）
@@ -34,13 +35,14 @@ Options:
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
 Exit codes: 0 成功（含幂等无事可做） · 1 有冲突/没写完 · 2 用法错误
 `;
+}
 
 /** 分发 ans host 子命令。 */
 export async function runHost(args: string[], opts: HostCommandOptions = {}): Promise<number> {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-    out(HELP);
+    out(renderHelp());
     return 0;
   }
   const [command, ...rest] = args;
@@ -60,7 +62,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     } else if (arg.startsWith("--project=")) {
       projectRoot = arg.slice("--project=".length);
     } else if (arg.startsWith("-")) {
-      err(`ans host: 不认识的参数 ${arg}\n${HELP}`);
+      err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
     } else {
       positional.push(arg);
@@ -81,12 +83,12 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   }
   if (command === "preview" || command === "connect" || command === "repair" || command === "remove") {
     if (positional.length !== 1) {
-      err(`ans host: ${command} 需要且只需要一个宿主名\n${HELP}`);
+      err(`ans host: ${command} 需要且只需要一个宿主名\n${renderHelp()}`);
       return 2;
     }
     const result = await runHostOperation(command, positional[0], merged);
     return result.code;
   }
-  err(`ans host: 不认识的子命令 ${command}\n${HELP}`);
+  err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
   return 2;
 }

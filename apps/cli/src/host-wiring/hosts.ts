@@ -47,6 +47,7 @@ export interface HostFileDef {
 
 export interface HostDef {
   id: string;
+  /** 宿主显示名。 */
   title: string;
   /** 接入完成后列出的待办（信任/重启等）。 */
   todoAfterConnect: string[];
@@ -132,7 +133,7 @@ const ANTIGRAVITY_CANDIDATE = {
 export const HOSTS: Record<string, HostDef> = {
   claude: {
     id: "claude",
-    title: "Claude Code（项目级：mcp.json + .claude/settings.json）",
+    title: "Claude Code",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json；交互式 Claude Code 是否自动发现这个文件没验过，别当成已生效。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
@@ -152,7 +153,7 @@ export const HOSTS: Record<string, HostDef> = {
   },
   codebuddy: {
     id: "codebuddy",
-    title: "CodeBuddy Code（项目级：mcp.json + .codebuddy/settings.json）",
+    title: "CodeBuddy Code",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json --strict-mcp-config；交互式 CodeBuddy 是否自动发现这个文件没验过，别当成已生效。",
       "重启 CodeBuddy 会话后 hooks 才生效。",
@@ -171,7 +172,7 @@ export const HOSTS: Record<string, HostDef> = {
   },
   codex: {
     id: "codex",
-    title: "Codex CLI（用户级：~/.codex/config.toml 的 MCP 注册 + hooks）",
+    title: "Codex CLI",
     todoAfterConnect: [
       "Codex 需要开启 [features].hooks 才执行 hooks；本工具不替宿主改这个开关，请自行确认。",
       "项目级 .codex/hooks.json 需要宿主信任该项目（[projects] trust_level）。",
@@ -186,7 +187,7 @@ export const HOSTS: Record<string, HostDef> = {
   },
   antigravity: {
     id: "antigravity",
-    title: "Antigravity CLI（用户级：~/.gemini/antigravity-cli/hooks.json 的 anysearch 命名钩子）",
+    title: "Antigravity CLI",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
       "规则兑底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
@@ -204,6 +205,24 @@ export function listHostIds(): string[] {
   return Object.keys(HOSTS);
 }
 
+/**
+ * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
+ * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
+ * 项目级直接写相对路径，用户级补 `~/`，同一级的多个文件用 ` + ` 连。
+ */
+export function hostLocation(host: HostDef): string {
+  const parts: string[] = [];
+  for (const scope of ["project", "user"] as const) {
+    const paths = host.files
+      .filter((file) => file.scope === scope)
+      .map((file) => scope === "user" ? `~/${file.relPath}` : file.relPath);
+    if (paths.length > 0) {
+      parts.push(`${scope === "project" ? "项目级" : "用户级"}：${paths.join(" + ")}`);
+    }
+  }
+  return parts.join("；");
+}
+
 export function getHost(id: string): HostDef | undefined {
   return HOSTS[id];
 }
@@ -211,13 +230,6 @@ export function getHost(id: string): HostDef | undefined {
 // ---------------------------------------------------------------------------
 // 安装层探测：PATH 上找得到本工具的 bin 吗（只找文件，不执行进程）
 // ---------------------------------------------------------------------------
-
-/** 完整安装应该带齐的 bin（装一次全有，接线命令全从这里来）。 */
-export const INSTALL_BINS = [
-  "ans", "ans-mcp", "ans-plugin-server",
-  "ans-hook-claude", "ans-hook-session-start", "ans-hook-codex",
-  "ans-hook-antigravity", "ans-hook-codebuddy",
-];
 
 const EXE_SUFFIXES = ["", ".cmd", ".exe", ".bat", ".ps1"];
 // PATH 分隔符：Windows 是分号，其余是冒号（Node 跨平台跑，status 两种都要对）。

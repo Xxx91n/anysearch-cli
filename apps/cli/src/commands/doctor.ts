@@ -67,7 +67,8 @@ import {
 } from "../config-llm";
 import { DiagReport, type DiagEntry, type DiagState } from "../diagnostics";
 import { describeIdentity, installedProduct } from "../build-identity";
-import { INSTALL_BINS, binOnPath, getHost, listHostIds } from "../host-wiring/hosts";
+import { binOnPath, getHost, listHostIds } from "../host-wiring/hosts";
+import { PRODUCT_COMMANDS } from "../install-layout";
 import { computePlan } from "../host-wiring/plan";
 import { findInterrupted, wiringRoot } from "../host-wiring/journal";
 import { readSwitchHistory } from "../upgrade-record";
@@ -443,14 +444,14 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     }
   }
   {
-    const missing = INSTALL_BINS.filter((bin) => !binOnPath(bin));
+    const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin));
     if (missing.length === 0) {
       report.add({
         layer: "install",
         name: "完整产品的 bin",
         state: "ready",
         mode: "offline",
-        detail: `${INSTALL_BINS.length} 个都在 PATH 上`,
+        detail: `${PRODUCT_COMMANDS.length} 个都在 PATH 上`,
       });
     } else {
       report.add({

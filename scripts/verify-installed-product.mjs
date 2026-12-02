@@ -74,7 +74,12 @@ export async function verifyInstalledProduct(prefix, check) {
   check("installed SessionStart hook returns the host envelope", session.status === 0 &&
     hook?.hookSpecificOutput?.hookEventName === "SessionStart" &&
     typeof hook?.hookSpecificOutput?.additionalContext === "string", session.stderr || session.stdout);
-  for (const name of ["ans-hook-claude", "ans-hook-codex", "ans-hook-antigravity", "ans-hook-codebuddy"]) {
+  // Hook bins the product ships, from the manifest itself: a new host's bin is
+  // covered without editing this list. SessionStart has its envelope check above.
+  const hookBins = Object.keys(manifest.bin)
+    .filter((name) => name.startsWith("ans-hook-") && name !== "ans-hook-session-start");
+  check("product ships hook bins", hookBins.length > 0);
+  for (const name of hookBins) {
     const result = run(name, [], { input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "unrelated", cwd: prefix }) });
     check(name + " loads and handles host input", result.status === 0 && !result.stderr, result.stderr);
   }
