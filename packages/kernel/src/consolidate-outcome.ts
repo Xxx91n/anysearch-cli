@@ -1,6 +1,7 @@
-// Design (#758/#778): one receipt for "did this consolidation run finish?".
-// This is the only place that decides it. A host turns the outcome into an exit
-// code or an `isError` flag and prints the sentence this file gives it.
+// Design (#758/#778): did this consolidation run finish? Decided here, once.
+// A host turns the outcome into an exit code or an `isError` flag and prints
+// the sentence this file gives it; "nothing finished" speaks in MCP only, and
+// `consolidationCliMessage` says why.
 
 /**
  * How a consolidation run ended.

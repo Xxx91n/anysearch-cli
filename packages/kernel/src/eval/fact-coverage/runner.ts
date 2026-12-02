@@ -448,8 +448,8 @@ async function runArm(
       return result;
     };
     const run = await seeded.store.consolidateMemory(
-      // The same fact may be stated in two sessions; a narrower scope could not
-      // cluster them, so this eval always reads the whole archive.
+      // Each arm seeds its own temporary database with one session, so the
+      // archive scope reads exactly that arm's materials and needs no session id.
       { scope: FULL_ARCHIVE_SCOPE },
       {
         summarize,

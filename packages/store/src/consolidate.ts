@@ -1218,24 +1218,22 @@ export interface ConsolidateScope {
  * fields; a caller at a product entry point never reaches it.
  */
 export const FULL_ARCHIVE_SCOPE: ConsolidateScope = Object.freeze({
-  by: "archive" as const,
+  by: "archive",
   // Frozen too: eval runners and tests share this one object, and a stray push
   // into it would silently change what every later case reads.
-  sessionIds: Object.freeze([]) as readonly string[],
-  memoryIds: Object.freeze([]) as readonly number[],
+  sessionIds: Object.freeze<string[]>([]),
+  memoryIds: Object.freeze<number[]>([]),
   sessionIdNotApplied: false,
 });
 
 // ---------------------------------------------------------------------------
 // Design (#778 step 4): scan and cluster are reads.
 //
-// The scan used to fold its WHERE construction, the query, the report counters
-// and the read set into one block inside `plan`. It is now one function that
-// reads and returns rows; the caller keeps the counters because they describe
-// the run. Clustering is data in, groups out — the cross-script alias pass,
-// which WRITES, stays with the caller for a reason it has held since #277: an
-// alias is a saved change like any other, so it must stay outside the main
-// transaction and be skipped under --dry-run.
+// The scan builds its WHERE clause and returns rows; the caller keeps the
+// counters because they describe the run. Clustering is data in, groups out.
+// The cross-script alias pass WRITES, so it stays with the caller: an alias is
+// a saved change like any other, so it must stay outside the main transaction
+// and be skipped under --dry-run.
 // ---------------------------------------------------------------------------
 
 /**
