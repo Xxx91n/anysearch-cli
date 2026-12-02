@@ -15,6 +15,7 @@ import type { SearchProvider, SearchRequest, NormalizedResult, ProviderEnvelope,
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 // Module scope so a thrown fault can clean up the temp domain dir in the
@@ -224,22 +225,43 @@ async function main() {
     sources: { enabled: [] }, prompts: [], skills: { active: [] },
     hooks: { toolWhitelist: [] }, rag: { adapter: "none" },
   };
-  const wiredRuntime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: captureRetriever, store: {} as any, sessionId: "wired-session",
-    domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
+  const wiredRuntime = makeRuntime({
+    domain: {
+      config: minimalDomain,
+    },
+    model: {
+      model: {},
+      stream: (() => {}) as any,
+    },
+    retrieval: {
+      retriever: captureRetriever,
+    },
+    session: {
+      kind: "memory",
+      sessionId: "wired-session",
+      store: {} as any,
+    },
   });
   await (wiredRuntime as unknown as { scopedRetriever: RetrieverPort })
     .scopedRetriever.search({ query: "wired", mode: "fast" });
   assert(captured.length === 1 && captured[0].sessionId === "wired-session", "8: fully wired runtime threads the session id");
   assert((wiredRuntime as unknown as { gate?: { deps?: { retriever?: unknown } } }).gate?.deps?.retriever
     === (wiredRuntime as unknown as { scopedRetriever: unknown }).scopedRetriever, "8: sufficiency gate shares the scoped retriever");
-  const halfRuntime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: captureRetriever, sessionId: "orphan-session",
-    domain: minimalDomain, model: {}, streamFn: (() => {}) as any,
+  const halfRuntime = makeRuntime({
+    domain: {
+      config: minimalDomain,
+    },
+    model: {
+      model: {},
+      stream: (() => {}) as any,
+    },
+    retrieval: {
+      retriever: captureRetriever,
+    },
+    session: {
+      kind: "serialize",
+      sessionId: "orphan-session",
+    },
   });
   await (halfRuntime as unknown as { scopedRetriever: RetrieverPort })
     .scopedRetriever.search({ query: "half", mode: "fast" });

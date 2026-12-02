@@ -14,6 +14,7 @@ import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { Type } from "@sinclair/typebox";
 import { fetchTrustPrompt, PiAgentRuntime } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -135,16 +136,23 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever,
-        domain,
-        model,
-        streamFn: provider.fn,
-        store,
-        sessionId: session.id,
-        fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       const events = await drain(runtime.run("hello"));
       const tools = provider.calls[0]?.tools ?? [];
@@ -178,16 +186,23 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "hello" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever,
-        domain,
-        model,
-        streamFn: provider.fn,
-        store,
-        sessionId: session.id,
-        fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(runtime.run("hello"));
       const tools = provider.calls[0]?.tools ?? [];
@@ -218,19 +233,44 @@ async function main() {
         rag: { adapter: "none" },
       };
       const provider = scriptedProvider(() => assistantMessage([{ type: "text", text: "ok" }], "stop"));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id, fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(runtime.run("读 https://example.com/page"));
       assert(store.hasFetchTicket(session.id, "user", "example.com/page"),
         "a pasted URL becomes a user ticket when fetch registers");
 
-      const noFetch = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
+      const noFetch = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       await drain(noFetch.run("读 https://example.com/other"));
       assert(!store.hasFetchTicket(session.id, "user", "example.com/other"),
@@ -279,11 +319,23 @@ async function main() {
         seen = JSON.stringify(context.messages ?? []);
         return assistantMessage([{ type: "text", text: "ok" }], "stop");
       });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever, domain, model, streamFn: provider.fn, store, sessionId: session.id,
-        fetchProviders: [fetchProvider],
+      const runtime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider.fn,
+        },
+        retrieval: {
+          retriever: retriever,
+          fetchProviders: [fetchProvider],
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
         interactive: false,
         confirmFetchTrust: async () => { asked++; return true; },
       });
@@ -335,14 +387,21 @@ async function main() {
       }
       return assistantMessage([{ type: "text", text: "answered" }], "stop");
     });
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      retriever: { async search() { return searchEnvelope; } },
-      domain,
-      model,
-      streamFn: provider.fn,
-      tools: [customFetch],
-      cwd: hitlDir,
+    const runtime = makeRuntime({
+      host: {
+        cwd: hitlDir,
+      },
+      domain: {
+        config: domain,
+      },
+      model: {
+        model: model,
+        stream: provider.fn,
+      },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
     });
     try {
       const events = await drain(runtime.run("read this page"));

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai";
 import { PiAgentRuntime, SearchSaturation, SEARCH_SATURATION_DEFAULTS } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort, Query } from "../src/ports";
+import { makeRuntime } from "./helpers/runtime";
 
 const domain: DomainConfigPort = {
   sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" },
@@ -58,9 +59,18 @@ test("agent loop: a model that keeps searching stale results is stopped and stil
     if (/no new results|search limit/i.test(lastText) || turns > 30) return fauxAssistantMessage(fauxText("final answer"));
     return fauxAssistantMessage(fauxToolCall("search", { query: "same question " + turns }), { stopReason: "toolUse" });
   }));
-  const runtime = new PiAgentRuntime({
-  env: process.env,
-  cwd: process.cwd(), retriever, domain, model: faux.getModel(), streamFn: faux.streamSimple });
+  const runtime = makeRuntime({
+    domain: {
+      config: domain,
+    },
+    model: {
+      model: faux.getModel(),
+      stream: faux.streamSimple,
+    },
+    retrieval: {
+      retriever: retriever,
+    },
+  });
   let text = "";
   for await (const ev of runtime.run("adversarial question")) if (ev.type === "text") text += ev.content;
   assert.ok(calls <= 3, "searches executed before saturation stop: " + calls);

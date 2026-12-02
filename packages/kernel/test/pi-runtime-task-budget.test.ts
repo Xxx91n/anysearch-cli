@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -109,17 +110,26 @@ async function main() {
     const taskLedger = new ScopeLedger();
     const sessionLedger = new ScopeLedger();
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: stream.fn,
-      store: noopStore(),
-      ledger: sessionLedger,
-      sessionId: "s-302",
-      taskBudget: { taskId: "t-302-a", ledger: taskLedger },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: stream.fn,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-a", ledger: taskLedger },
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -143,16 +153,26 @@ async function main() {
   // --- 2. Internal searches carry the task scope (engine bills the task) ---
   {
     const retriever = new ScopeRetriever();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever,
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: usageStreamFn(10, 0),
-      store: noopStore(),
-      sessionId: "s-302-scoped",
-      taskBudget: { taskId: "t-302-b", ledger: new ScopeLedger() },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: usageStreamFn(10, 0),
+      },
+      retrieval: {
+        retriever: retriever,
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302-scoped",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-b", ledger: new ScopeLedger() },
+      },
     });
     // The scoped retriever is the runtime's one choke for every internal
     // search (agent tool, sufficiency reround, pipeline recall); driving it
@@ -169,14 +189,21 @@ async function main() {
     // task-wired runtime with no memory context must not silently fall back
     // to billing the conversation.
     const retriever2 = new ScopeRetriever();
-    const runtime2 = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: retriever2,
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: usageStreamFn(10, 0),
-      taskBudget: { taskId: "t-302-c", ledger: new ScopeLedger() },
+    const runtime2 = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: usageStreamFn(10, 0),
+      },
+      retrieval: {
+        retriever: retriever2,
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-c", ledger: new ScopeLedger() },
+      },
     });
     const scoped2 = (runtime2 as any).scopedRetriever as RetrieverPort;
     await scoped2.search({ query: "inner" } as Query);
@@ -188,17 +215,26 @@ async function main() {
   {
     const sessionLedger = new ScopeLedger();
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: stream.fn,
-      store: noopStore(),
-      ledger: sessionLedger,
-      sessionId: "s-302-fault",
-      taskBudgetFault: "task budget establishment failed: probe",
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: stream.fn,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302-fault",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "fault",
+        reason: "task budget establishment failed: probe",
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -216,17 +252,26 @@ async function main() {
     const taskLedger = new ScopeLedger();
     taskLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: stream.fn,
-      store: noopStore(),
-      ledger: new ScopeLedger(),
-      sessionId: "s-302-callcap",
-      taskBudget: { taskId: "t-302-callcap", ledger: taskLedger },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: stream.fn,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302-callcap",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-callcap", ledger: taskLedger },
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -255,17 +300,26 @@ async function main() {
     const taskLedger = new ScopeLedger();
     taskLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: stream.fn,
-      store: noopStore(),
-      ledger: new ScopeLedger(),
-      sessionId: "s-302-early-return",
-      taskBudget: { taskId: "t-302-early-return", ledger: taskLedger },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: stream.fn,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302-early-return",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-early-return", ledger: taskLedger },
+      },
     });
     let sawError = false;
     let errorMessage = "";
@@ -289,16 +343,26 @@ async function main() {
     const sessionLedger = new ScopeLedger();
     sessionLedger.refuseCalls = true;
     const stream = countingStreamFn(usageStreamFn(150, 0.003));
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: stream.fn,
-      store: noopStore(),
-      ledger: sessionLedger,
-      sessionId: "s-302-soft",
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: stream.fn,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-302-soft",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: sessionLedger,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -331,18 +395,28 @@ async function main() {
       },
       result: async () => message,
     });
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: { search: async () => ({}) } as any,
-      domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
-      model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
-      streamFn: summaryStream as any,
-      models: { getModel: () => undefined } as any,
-      store,
-      sessionId: session.id,
-      getApiKey: async () => "probe-key",
-      taskBudget: { taskId: "t-302-memory", ledger: taskLedger },
+    const runtime = makeRuntime({
+      domain: {
+        config: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
+      },
+      model: {
+        model: { id: "probe-model", api: "openai-completions", provider: "probe", contextWindow: 200000 } as any,
+        stream: summaryStream as any,
+        models: { getModel: () => undefined } as any,
+        getApiKey: async () => "probe-key",
+      },
+      retrieval: {
+        retriever: { search: async () => ({}) } as any,
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-memory", ledger: taskLedger },
+      },
     });
     const pipeline = (runtime as any).pipeline;
     assert(!!pipeline, "the runtime built a memory pipeline for this session");
@@ -362,14 +436,21 @@ async function main() {
     // The tail is not lost at flush end: the summary's tokens are on the same
     // task row the main run reserved against (both scopes are the task id).
     const mainRun = new ScopeLedger();
-    for await (const _ev of new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: { search: async () => ({}) } as any,
-      domain: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
-      model: { id: "m" } as any,
-      streamFn: usageStreamFn(150, 0) as any,
-      taskBudget: { taskId: "t-302-bare", ledger: mainRun },
+    for await (const _ev of makeRuntime({
+      domain: {
+        config: { sources: { enabled: [] }, prompts: [], skills: { active: ["search"] }, hooks: { toolWhitelist: ["search"] }, rag: { adapter: "none" } } as any,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: usageStreamFn(150, 0) as any,
+      },
+      retrieval: {
+        retriever: { search: async () => ({}) } as any,
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-302-bare", ledger: mainRun },
+      },
     }).run("bare")) { /* drain */ }
     const bareTokenSettle = mainRun.settles.find(s => s.dim === "tokens");
     assert(bareTokenSettle?.scope === "t-302-bare" && bareTokenSettle.actual === 150,
@@ -385,14 +466,21 @@ async function main() {
   // settles an aborted prompt at all differs per platform, which is why the
   // scheduling itself is not asserted here.
   {
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new ScopeRetriever(),
-      domain: mockDomain,
-      model: { id: "m" } as any,
-      streamFn: usageStreamFn(150, 0) as any,
-      taskBudget: { taskId: "t-303-late", ledger: new ScopeLedger() },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "m" } as any,
+        stream: usageStreamFn(150, 0) as any,
+      },
+      retrieval: {
+        retriever: new ScopeRetriever(),
+      },
+      budget: {
+        kind: "task",
+        scope: { taskId: "t-303-late", ledger: new ScopeLedger() },
+      },
     });
 
     // Nothing scheduled: waiting is a no-op, no false "still running".

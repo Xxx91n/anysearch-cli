@@ -16,6 +16,7 @@ import { PiAgentRuntime, createSearchTool } from "../src/pi-runtime";
 import type { AgentEvent } from "../src/runtime";
 import type { BudgetLedgerPort, DomainConfigPort, RetrieverPort, Query } from "../src/ports";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0;
 let failed = 0;
@@ -108,14 +109,20 @@ async function main() {
     const caller = new AbortController();
     let streamCalls = 0;
     let streamSignal: AbortSignal | undefined;
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream((signal) => { streamCalls++; streamSignal = signal; }),
-      signal: caller.signal,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream((signal) => { streamCalls++; streamSignal = signal; }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      run: {
+        signal: caller.signal,
+      },
     });
     const consumed = consume(runtime, "hello");
 
@@ -152,17 +159,29 @@ async function main() {
       reserveUsd: () => true,
       settleUsd: () => { },
     };
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream(() => { streamCalls++; }),
-      signal: caller.signal,
-      store: noopStore(),
-      sessionId: "pre-aborted-session",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream(() => { streamCalls++; }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "pre-aborted-session",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
+      run: {
+        signal: caller.signal,
+      },
     });
     const events: AgentEvent[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -184,15 +203,21 @@ async function main() {
     // abort below is what lets the run end.
     const caller = new AbortController();
     let started = 0;
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream(() => { }),
-      signal: caller.signal,
-      onRunStart: () => { started++; },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream(() => { }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      run: {
+        signal: caller.signal,
+        onRunStart: () => { started++; },
+      },
     });
     const consumed = consume(runtime, "hello");
     await waitFor(() => started === 1, "onRunStart to fire once the prompt is issued");
@@ -208,15 +233,21 @@ async function main() {
     const preAborted = new AbortController();
     preAborted.abort("cancelled before run");
     let startedEarly = 0;
-    const silentRuntime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream(() => { }),
-      signal: preAborted.signal,
-      onRunStart: () => { startedEarly++; },
+    const silentRuntime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream(() => { }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      run: {
+        signal: preAborted.signal,
+        onRunStart: () => { startedEarly++; },
+      },
     });
     for await (const _ev of silentRuntime.run("hello")) { /* no events expected */ }
     assert(startedEarly === 0,
@@ -230,14 +261,20 @@ async function main() {
   {
     let streamCalls = 0;
     const events: AgentEvent[] = [];
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream(() => { streamCalls++; }),
-      onRunStart: () => { throw new Error("start record write failed"); },
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream(() => { streamCalls++; }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      run: {
+        onRunStart: () => { throw new Error("start record write failed"); },
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
 
@@ -278,17 +315,29 @@ async function main() {
       reserveUsd: () => true,
       settleUsd: () => { usdSettles++; },
     };
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model,
-      streamFn: neverResolvingStream((signal) => { streamCalls++; streamSignal = signal; }),
-      signal: caller.signal,
-      store: store as any,
-      sessionId: "cancelled-session",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: model,
+        stream: neverResolvingStream((signal) => { streamCalls++; streamSignal = signal; }),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "cancelled-session",
+        store: store as any,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
+      run: {
+        signal: caller.signal,
+      },
     });
     const consumed = consume(runtime, "hello");
 
@@ -369,18 +418,27 @@ async function main() {
       append: () => { appends++; return Promise.resolve(); },
       saveAnchor: () => { anchors++; return Promise.resolve(); },
     };
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      // Force the cold-path decision past the watermark, so the anchor write
-      // would happen if shouldStopAfterTurn did not stop on the abort signal.
-      domain: { ...mockDomain, compaction: { lowWatermark: 1 } },
-      model,
-      streamFn,
-      signal: caller.signal,
-      store: store as any,
-      sessionId: "post-cancel-turn",
+    const runtime = makeRuntime({
+      domain: {
+        // Force the cold-path decision past the watermark, so the anchor write
+        // would happen if shouldStopAfterTurn did not stop on the abort signal.
+        config: { ...mockDomain, compaction: { lowWatermark: 1 } },
+      },
+      model: {
+        model: model,
+        stream: streamFn,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "post-cancel-turn",
+        store: store as any,
+      },
+      run: {
+        signal: caller.signal,
+      },
     });
     const consumed = consume(runtime, "hello");
 

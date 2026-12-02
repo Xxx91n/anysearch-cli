@@ -17,6 +17,7 @@ import { MemoryPipeline } from "../src/memory-pipeline";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import { readMessageText } from "../src/message-text";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
+import { makeRuntime } from "./helpers/runtime";
 
 const domain: DomainConfigPort = {
   sources: { enabled: [] },
@@ -345,15 +346,22 @@ function runtimeStore(anchors: any[]) {
 
 test("runtime: transformContext puts the digest in the model prompt and done carries it", async () => {
   const seen: any[][] = [];
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever,
-    domain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: capturingStreamFn(seen) as any,
-    store: runtimeStore([{ anchorType: "sufficiency", payload: anchorPayload() }]),
-    sessionId: "s-runtime-resume",
+  const runtime = makeRuntime({
+    domain: {
+      config: domain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: capturingStreamFn(seen) as any,
+    },
+    retrieval: {
+      retriever: retriever,
+    },
+    session: {
+      kind: "memory",
+      sessionId: "s-runtime-resume",
+      store: runtimeStore([{ anchorType: "sufficiency", payload: anchorPayload() }]),
+    },
   });
   const events: any[] = [];
   for await (const event of runtime.run("resume this session")) events.push(event);
@@ -371,15 +379,22 @@ test("runtime: transformContext puts the digest in the model prompt and done car
 
 test("runtime: a mint-new session leaves both prompt and done clean", async () => {
   const seen: any[][] = [];
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever,
-    domain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: capturingStreamFn(seen) as any,
-    store: runtimeStore([]),
-    sessionId: "s-runtime-new",
+  const runtime = makeRuntime({
+    domain: {
+      config: domain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: capturingStreamFn(seen) as any,
+    },
+    retrieval: {
+      retriever: retriever,
+    },
+    session: {
+      kind: "memory",
+      sessionId: "s-runtime-new",
+      store: runtimeStore([]),
+    },
   });
   const events: any[] = [];
   for await (const event of runtime.run("first ever question")) events.push(event);
@@ -420,15 +435,22 @@ test("runtime: the digest stays in the follow-up prompt after a search tool call
       result: async () => finalMessage,
     };
   };
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever,
-    domain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: streamFn as any,
-    store: runtimeStore([{ anchorType: "sufficiency", payload: anchorPayload() }]),
-    sessionId: "s-runtime-tool",
+  const runtime = makeRuntime({
+    domain: {
+      config: domain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: streamFn as any,
+    },
+    retrieval: {
+      retriever: retriever,
+    },
+    session: {
+      kind: "memory",
+      sessionId: "s-runtime-tool",
+      store: runtimeStore([{ anchorType: "sufficiency", payload: anchorPayload() }]),
+    },
   });
   const events: any[] = [];
   for await (const event of runtime.run("resume and search")) events.push(event);

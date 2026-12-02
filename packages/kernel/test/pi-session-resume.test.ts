@@ -21,6 +21,7 @@ import { piSessionKey, PiAgentRuntime } from "../src/pi-runtime";
 import { forkChatSession } from "../src/fork-session";
 import { findPiSessionRecord } from "../src/pi-session";
 import { accumulateUsage, emptyUsageTotals, toRunUsage } from "../src/usage";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -111,13 +112,24 @@ async function main() {
       mkdirSync(legacyDir, { recursive: true });
       chmodSync(legacyDir, 0o755);
       const legacySession = await store.createSession("chat");
-      const legacy = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: provider("LEGACY-ANSWER").fn as any,
-        store, sessionId: legacySession.id, piSessionDir: legacyDir,
-        getApiKey: async () => "probe-key",
+      const legacy = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: provider("LEGACY-ANSWER").fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: legacySession.id,
+          store: store,
+          piSessionDir: legacyDir,
+        },
       });
       await drain(legacy.run("LEGACY-QUESTION-MARKER"));
       assert((statSync(legacyDir).mode & 0o777) === 0o700,
@@ -128,13 +140,24 @@ async function main() {
     {
       const session = await store.createSession("chat");
       const first = provider("FIRST-ANSWER");
-      const r1 = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: first.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const r1 = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: first.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       const firstEvents = await drain(r1.run("FIRST-QUESTION-MARKER"));
       assert(firstEvents.some((e) => e.type === "done"), "R1: the first run completes");
@@ -152,13 +175,24 @@ async function main() {
 
       // A second runtime instance is exactly what a process restart looks like.
       const second = provider("SECOND-ANSWER");
-      const r2 = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: second.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const r2 = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: second.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       const secondEvents = await drain(r2.run("SECOND-QUESTION-MARKER"));
       assert(secondEvents.some((e) => e.type === "done"), "R1: the resumed run completes");
@@ -182,13 +216,24 @@ async function main() {
       // A different handle must not inherit that history.
       const other = await store.createSession("chat");
       const third = provider("OTHER-ANSWER");
-      const r3 = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: third.fn as any,
-        store, sessionId: other.id, piSessionDir: piDir,
-        getApiKey: async () => "probe-key",
+      const r3 = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: third.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: other.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       await drain(r3.run("OTHER-QUESTION-MARKER"));
       assert(!textOf(third.calls[0]?.context).includes("FIRST-QUESTION-MARKER"),
@@ -205,14 +250,25 @@ async function main() {
       const originalBytes = readFileSync(originalFile);
       forkChatSession(piDir, session.id, fork.id);
       const forkProvider = provider("SECOND-ANSWER");
-      const forkRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: forkProvider.fn as any,
-        store, sessionId: fork.id, piSessionDir: piDir,
-        requirePiSessionRecord: true,
-        getApiKey: async () => "probe-key",
+      const forkRuntime = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: forkProvider.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: fork.id,
+          store: store,
+          piSessionDir: piDir,
+          requireRecord: true,
+        },
       });
       const forkEvents = await drain(forkRuntime.run("SECOND-QUESTION-MARKER"));
       assert(forkEvents.some(e => e.type === "done"), "R1/#317: the forked conversation completes");
@@ -234,24 +290,52 @@ async function main() {
       const piDir = join(workDir, "cwd-resume");
       const session = await store.createSession("chat");
       const firstProvider = provider("FIRST-ANSWER");
-      const r1 = new PiAgentRuntime({
-        env: process.env,
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: firstProvider.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        cwd: join(workDir, "dir-a"),
-        getApiKey: async () => "probe-key",
+      const r1 = makeRuntime({
+        host: {
+          cwd: join(workDir, "dir-a"),
+        },
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: firstProvider.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       await drain(r1.run("QUESTION-FROM-DIR-A"));
 
       const secondProvider = provider("SECOND-ANSWER");
-      const r2 = new PiAgentRuntime({
-        env: process.env,
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: secondProvider.fn as any,
-        store, sessionId: session.id, piSessionDir: piDir,
-        cwd: join(workDir, "dir-b"),
-        getApiKey: async () => "probe-key",
+      const r2 = makeRuntime({
+        host: {
+          cwd: join(workDir, "dir-b"),
+        },
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: secondProvider.fn as any,
+          getApiKey: async () => "probe-key",
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
+        session: {
+          kind: "full",
+          sessionId: session.id,
+          store: store,
+          piSessionDir: piDir,
+        },
       });
       await drain(r2.run("QUESTION-FROM-DIR-B"));
 
@@ -272,11 +356,17 @@ async function main() {
         totalTokens: 1680,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.012, totalFromProvider: true },
       });
-      const r = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: reported.fn as any,
+      const r = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: reported.fn as any,
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
       });
       const events = await drain(r.run("usage reported"));
       const done = events.find((e) => e.type === "done");
@@ -384,12 +474,18 @@ async function main() {
         input: 100, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 110,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
-      const r = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: p.fn as any,
-        contextWindow: 1048000,
+      const r = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: p.fn as any,
+          contextWindow: 1048000,
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
       });
       const events = await drain(r.run("window probe"));
       const done = events.find((e) => e.type === "done");
@@ -420,11 +516,17 @@ async function main() {
         input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15,
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       });
-      const r = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new NoopRetriever() as any,
-        domain, model, streamFn: p.fn as any,
+      const r = makeRuntime({
+        domain: {
+          config: domain,
+        },
+        model: {
+          model: model,
+          stream: p.fn as any,
+        },
+        retrieval: {
+          retriever: new NoopRetriever() as any,
+        },
       });
       const events = await drain(r.run("catalog window"));
       const done = events.find((e) => e.type === "done");

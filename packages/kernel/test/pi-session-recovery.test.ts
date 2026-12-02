@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { runChatAttempt, sessionLeasePath } from "../src/chat-attempt";
-import { PiAgentRuntime, piSessionKey, type PiAgentRuntimeOptions } from "../src/pi-runtime";
+import { piSessionKey, type ModelWiring } from "../src/pi-runtime";
+import { makeRuntime } from "./helpers/runtime";
 import { loadPiCodingAgent } from "../src/pi-sdk";
 import { judgePiSessionRecord, PI_SESSION_FORMAT_VERSION } from "../src/pi-session";
 
@@ -53,13 +54,19 @@ function seedRecord(dir: string, sessionId: string, entries: Array<Record<string
 }
 
 function chatRuntime(dir: string, sessionId: string, streamFn: unknown, signal?: AbortSignal,
-  compaction?: Pick<PiAgentRuntimeOptions, "contextWindow" | "piCompaction">) {
-  return new PiAgentRuntime({
-    env: process.env,
-    cwd: dir, piSessionDir: dir, sessionId, domain: domain as any, model, streamFn, signal,
-    getApiKey: async () => "probe-key",
-    retriever: { async search() { throw new Error("恢复时执行了搜索"); } } as any,
-    ...compaction,
+  compaction?: Pick<ModelWiring, "contextWindow" | "piCompaction">) {
+  return makeRuntime({
+    host: { cwd: dir, env: process.env },
+    domain: { config: domain as never },
+    model: {
+      model,
+      stream: streamFn,
+      getApiKey: async () => "probe-key",
+      ...compaction,
+    },
+    retrieval: { retriever: { async search() { throw new Error("恢复时执行了搜索"); } } as never },
+    session: { kind: "durable", sessionId, piSessionDir: dir },
+    ...(signal ? { run: { signal } } : {}),
   });
 }
 

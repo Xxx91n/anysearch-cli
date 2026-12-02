@@ -29,6 +29,7 @@ import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import { readMessageText } from "../src/message-text";
+import { makeRuntime } from "./helpers/runtime";
 
 // kernel does not depend on better-sqlite3 directly; it arrives with the store.
 // Resolving it from the store's install keeps this test from declaring a
@@ -163,15 +164,22 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "s1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "WRITER-DONE" }], "stop", 100));
-      const writerRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: domainWith("none"),
-        model,
-        streamFn: searchProvider.fn as any,
-        store,
-        sessionId: writer.id,
+      const writerRuntime = makeRuntime({
+        domain: {
+          config: domainWith("none"),
+        },
+        model: {
+          model: model,
+          stream: searchProvider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: writer.id,
+          store: store,
+        },
       });
       const writerEvents = await drain(writerRuntime.run("look up the archive probe fact"));
       const archiveRows = store.dbQuery<any>(
@@ -205,15 +213,22 @@ async function main() {
       const readerRetriever = new ArchiveRetriever("SHOULD-NOT-BE-SEARCHED", "https://reader-259.example/x");
       const readerProvider = scriptedProvider(() =>
         assistantMessage([{ type: "text", text: "READER-ANSWER" }], "stop", 100));
-      const readerRuntime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: readerRetriever as any,
-        domain: domainWith("fts"),
-        model,
-        streamFn: readerProvider.fn as any,
-        store,
-        sessionId: reader.id,
+      const readerRuntime = makeRuntime({
+        domain: {
+          config: domainWith("fts"),
+        },
+        model: {
+          model: model,
+          stream: readerProvider.fn as any,
+        },
+        retrieval: {
+          retriever: readerRetriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: reader.id,
+          store: store,
+        },
       });
       const readerEvents = await drain(readerRuntime.run("archive probe source chronicle proxy"));
       const readerPrompt = readerProvider.mainCalls()[0]?.text ?? "";
@@ -236,15 +251,22 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "n1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "NONE-ANSWER" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: domainWith("none"),
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: reader.id,
+      const runtime = makeRuntime({
+        domain: {
+          config: domainWith("none"),
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: reader.id,
+          store: store,
+        },
       });
       const events = await drain(runtime.run("archive probe source chronicle proxy"));
       const prompt = provider.mainCalls()[0]?.text ?? "";
@@ -261,15 +283,22 @@ async function main() {
       const retriever = new ArchiveRetriever("INERT", "https://framing-259.example/x");
       const provider = scriptedProvider(() =>
         assistantMessage([{ type: "text", text: "FRAMING-ANSWER" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: domainWith("fts"),
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: reader.id,
+      const runtime = makeRuntime({
+        domain: {
+          config: domainWith("fts"),
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: reader.id,
+          store: store,
+        },
       });
       await drain(runtime.run("archive probe source chronicle proxy"));
       const prompt = provider.mainCalls()[0]?.text ?? "";
@@ -295,15 +324,22 @@ async function main() {
         turn === 0
           ? assistantMessage([{ type: "toolCall", id: "st1", name: "search", arguments: { query: "archive probe fact" } }], "toolUse", 300)
           : assistantMessage([{ type: "text", text: "STALE-ANSWER" }], "stop", 100));
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: domainWith("fts"),
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: reader.id,
+      const runtime = makeRuntime({
+        domain: {
+          config: domainWith("fts"),
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: reader.id,
+          store: store,
+        },
       });
       const events = await drain(runtime.run("archive probe source chronicle proxy"));
       const prompt = provider.mainCalls()[0]?.text ?? "";
@@ -336,16 +372,25 @@ async function main() {
           return retriever.search(q);
         },
       };
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: slowRetriever as any,
-        domain: domainWith("none"),
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: session.id,
-        signal: abort.signal,
+      const runtime = makeRuntime({
+        domain: {
+          config: domainWith("none"),
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: slowRetriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
+        run: {
+          signal: abort.signal,
+        },
       });
       const events = await Promise.race([
         drain(runtime.run("a question nobody will wait for")),
@@ -401,15 +446,22 @@ async function main() {
         }
         return assistantMessage([{ type: "text", text: "REROUND-DONE" }], "stop", 100);
       });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: session.id,
+      const runtime = makeRuntime({
+        domain: {
+          config: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       const events = await drain(runtime.run("reround probe question"));
       // The gate's turn work is awaited inside the turn, but settle any tail
@@ -472,15 +524,22 @@ async function main() {
         }
         return assistantMessage([{ type: "text", text: "outer" }], "stop", 100);
       });
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: retriever as any,
-        domain: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
-        model,
-        streamFn: provider.fn as any,
-        store,
-        sessionId: session.id,
+      const runtime = makeRuntime({
+        domain: {
+          config: { ...domainWith("none"), compaction: { sufficiencyMaxRerounds: 1 } },
+        },
+        model: {
+          model: model,
+          stream: provider.fn as any,
+        },
+        retrieval: {
+          retriever: retriever as any,
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
       });
       const gate: any = (runtime as any).gate;
       // The outer tool result the gate looks for: a wrapped envelope whose

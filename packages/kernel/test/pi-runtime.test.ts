@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync, utimesSync, mkdirSync } from "node:
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
+import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -126,13 +127,17 @@ function mockStreamFn(_model: any, _context: any, _options?: any): any {
 
 // Test 1: PiAgentRuntime constructs with valid options.
 {
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test" } as any,
-    streamFn: mockStreamFn,
+  const runtime = makeRuntime({
+    domain: {
+      config: mockDomain,
+    },
+    model: {
+      model: { id: "test" } as any,
+      stream: mockStreamFn,
+    },
+    retrieval: {
+      retriever: new MockRetriever(),
+    },
   });
   assert(typeof runtime.run === "function", "PiAgentRuntime.run is a function");
 }
@@ -164,14 +169,21 @@ function mockStreamFn(_model: any, _context: any, _options?: any): any {
 
 // D8: L1 injection at latest user message (not first).
 test: {
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test" } as any,
-    streamFn: mockStreamFn,
-    store: new (class {
+  const runtime = makeRuntime({
+    domain: {
+      config: mockDomain,
+    },
+    model: {
+      model: { id: "test" } as any,
+      stream: mockStreamFn,
+    },
+    retrieval: {
+      retriever: new MockRetriever(),
+    },
+    session: {
+      kind: "memory",
+      sessionId: "test-adr0012",
+      store: new (class {
       getAnchors() { return []; }
       saveAnchor() { return Promise.resolve(); }
       createSession(d: string) { return { id: "s1", domain: d, createdAt: new Date().toISOString() }; }
@@ -181,7 +193,7 @@ test: {
       saveResults() { return Promise.resolve(); }
       close() { }
     })() as any,
-    sessionId: "test-adr0012",
+    },
   });
   assert(typeof runtime.run === "function", "D8: runtime with store constructs");
 }
@@ -596,16 +608,26 @@ function makeMockStreamFn(decision: string): any {
   // wiring uses, plus the ledger. The mock keeps the run's background memory
   // writes as no-ops.
   const store = noopStore();
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: usageStreamFn,
-    store,
-    ledger,
-    sessionId: "s-103",
+  const runtime = makeRuntime({
+    domain: {
+      config: mockDomain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: usageStreamFn,
+    },
+    retrieval: {
+      retriever: new MockRetriever(),
+    },
+    session: {
+      kind: "memory",
+      sessionId: "s-103",
+      store: store,
+    },
+    budget: {
+      kind: "session",
+      ledger: ledger,
+    },
   });
   const events: any[] = [];
   for await (const ev of runtime.run("hello")) events.push(ev);
@@ -660,16 +682,26 @@ function makeMockStreamFn(decision: string): any {
     result: async () => finalMessage,
   });
   const ledger = new CountingLedger();
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: zeroStreamFn,
-    store: noopStore(),
-    ledger,
-    sessionId: "s-103-zero",
+  const runtime = makeRuntime({
+    domain: {
+      config: mockDomain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: zeroStreamFn,
+    },
+    retrieval: {
+      retriever: new MockRetriever(),
+    },
+    session: {
+      kind: "memory",
+      sessionId: "s-103-zero",
+      store: noopStore(),
+    },
+    budget: {
+      kind: "session",
+      ledger: ledger,
+    },
   });
   for await (const _ev of runtime.run("hello")) { /* drain */ }
   // #188: a zero-usage run still releases its token reservation (one settle with
@@ -691,16 +723,26 @@ function makeMockStreamFn(decision: string): any {
     // leave room for both before this settle-focused case can start.
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(120, 30, 157, 0.003),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(120, 30, 157, 0.003),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -732,16 +774,26 @@ function makeMockStreamFn(decision: string): any {
     // output limit would hard-stop the run before the rejected-call case runs.
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 0 });
     const ledger = store.createBudgetLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const _ev of runtime.run("hello")) { /* drain */ }
 
@@ -757,6 +809,8 @@ function makeMockStreamFn(decision: string): any {
 
 // #178: the ledger alone does not open the billing gate; the store and a
 // registered session id are required, mirroring the memory-wiring contract.
+// #775: that gate is now expressed by the session arm, so the mismatched pair
+// fails at construction instead of quietly billing nothing.
 {
   class SilentLedger implements BudgetLedgerPort {
     reserves = 0; callSettles = 0; tokenSettles = 0; usdSettles = 0;
@@ -767,21 +821,24 @@ function makeMockStreamFn(decision: string): any {
     reserveUsd(): boolean { return true; }
     settleUsd(): void { this.usdSettles++; }
   }
-  const ledger = new SilentLedger();
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: usageStream(10, 5, 15, 0.001),
-    ledger,
-    sessionId: "s-without-store",
-  });
-  for await (const _ev of runtime.run("hello")) { /* drain */ }
+  let refused: unknown;
+  try {
+    makeRuntime({
+      domain: { config: mockDomain },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: { retriever: new MockRetriever() },
+      session: { kind: "serialize", sessionId: "s-without-store" },
+      budget: { kind: "session", ledger: new SilentLedger() },
+    });
+  } catch (e) {
+    refused = e;
+  }
   assert(
-    ledger.reserves === 0 && ledger.callSettles === 0 && ledger.tokenSettles === 0 && ledger.usdSettles === 0,
-    "#178: ledger without a store+session keeps the billing gate closed",
+    refused instanceof Error && /budget/.test(refused.message) && /session/.test(refused.message),
+    "#178: a session budget without the registered session row is refused at construction",
   );
 }
 
@@ -802,16 +859,26 @@ function makeMockStreamFn(decision: string): any {
   const events: any[] = [];
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store: noopStore(),
-      sessionId: "s-reserve-fault",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-reserve-fault",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
   } finally {
@@ -840,16 +907,26 @@ function makeMockStreamFn(decision: string): any {
   const events: any[] = [];
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store: noopStore(),
-      sessionId: "s-settle-fault",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-settle-fault",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
   } finally {
@@ -888,16 +965,26 @@ function makeMockStreamFn(decision: string): any {
 
   const runWith = async (budget?: DomainConfigPort["budget"]) => {
     const ledger = new TokenRecordingLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: budget ? { ...mockDomain, budget } : mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store: noopStore(),
-      sessionId: "s-188-formula",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: budget ? { ...mockDomain, budget } : mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-188-formula",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run(prompt)) events.push(ev);
@@ -936,16 +1023,26 @@ function makeMockStreamFn(decision: string): any {
       providerCalls++;
       return stream(model, context, options);
     };
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: countingStream,
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: countingStream,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
 
     const stopped: any[] = [];
@@ -986,16 +1083,26 @@ function makeMockStreamFn(decision: string): any {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 100_000, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { outputReserveTokens: 0 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(20_000, 0, 20_000, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { outputReserveTokens: 0 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(20_000, 0, 20_000, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const _ev of runtime.run("hello")) { /* drain */ }
     const balance = ledger.getBalance(session.id)!;
@@ -1028,16 +1135,26 @@ function makeMockStreamFn(decision: string): any {
         result: async () => msg,
       };
     };
-    const zeroRuntime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: zeroUsage,
-      store,
-      sessionId: session.id,
-      ledger,
+    const zeroRuntime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: zeroUsage,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const zeroEvents: any[] = [];
     for await (const ev of zeroRuntime.run("hello")) zeroEvents.push(ev);
@@ -1046,16 +1163,26 @@ function makeMockStreamFn(decision: string): any {
     assert(afterZero.reservedTokens === 0 && afterZero.spentTokens === 0,
       "#188: zero-usage run releases its reservation instead of leaking it");
 
-    const healthy = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const healthy = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const healthyEvents: any[] = [];
     for await (const ev of healthy.run("hello")) healthyEvents.push(ev);
@@ -1103,16 +1230,26 @@ function makeMockStreamFn(decision: string): any {
       },
       result: async () => finalMessage,
     });
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: slowStream,
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: slowStream,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const iterator = runtime.run("hello")[Symbol.asyncIterator]();
     const first = await iterator.next();
@@ -1163,16 +1300,26 @@ function makeMockStreamFn(decision: string): any {
       },
       result: async () => finalMessage,
     });
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: stalledStream,
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { outputReserveTokens: 2048 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: stalledStream,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const iterator = runtime.run("hello")[Symbol.asyncIterator]();
     await iterator.next();
@@ -1220,16 +1367,26 @@ function makeMockStreamFn(decision: string): any {
       providerCalls++;
       return stream(model, context, options);
     };
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: countingStream,
-      store: noopStore(),
-      sessionId: "s-188-token-fault",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: countingStream,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-188-token-fault",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
     assert(providerCalls === 1, "#188: a token-reserve fault still starts the run");
@@ -1266,16 +1423,26 @@ function makeMockStreamFn(decision: string): any {
   const events: any[] = [];
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store: noopStore(),
-      sessionId: "s-188-settle-retry",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-188-settle-retry",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
   } finally {
@@ -1309,16 +1476,26 @@ function makeMockStreamFn(decision: string): any {
   const events: any[] = [];
   process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
   try {
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store: noopStore(),
-      sessionId: "s-188-call-retry",
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-188-call-retry",
+        store: noopStore(),
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const ev of runtime.run("hello")) events.push(ev);
   } finally {
@@ -1370,17 +1547,29 @@ function makeMockStreamFn(decision: string): any {
 
     // (a) MCP shape: the host snapshot says 100, the file already says 100000.
     writeToml(100_000);
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
-      domainTomlPath: tomlPath,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
+        source: {
+          file: tomlPath,
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const first: any[] = [];
     for await (const ev of runtime.run("hello")) first.push(ev);
@@ -1437,17 +1626,29 @@ function makeMockStreamFn(decision: string): any {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 100, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
-      domainTomlPath: tomlPath,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
+        source: {
+          file: tomlPath,
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
 
     // First run consumes forceFirst and leaves the row at 100.
@@ -1501,16 +1702,25 @@ function makeMockStreamFn(decision: string): any {
     ].join("\n");
     writeFileSync(tomlPath, good);
     const session = await store.createSession("chat");
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain } as any,
-      domainTomlPath: tomlPath,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain } as any,
+        source: {
+          file: tomlPath,
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
     });
 
     // First run consumes forceFirst on a healthy file.
@@ -1534,31 +1744,49 @@ function makeMockStreamFn(decision: string): any {
     // naming a domain (the `default` convention), losing the file is the legal
     // fallback every other entry takes — not a stop with a message claiming the
     // run did not happen.
-    const lonely = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain } as any,
-      domainTomlPath: join(dir, "gone.toml"),
-      // #306: the `default` convention — nobody declared this name.
-      domainDeclared: false,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
+    const lonely = makeRuntime({
+      domain: {
+        config: { ...mockDomain } as any,
+        source: {
+          file: join(dir, "gone.toml"),
+          // #306: the `default` convention — nobody declared this name.
+          declared: false,
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
     });
     // A declared name makes the same absence a fault.
-    const strict = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain } as any,
-      domainTomlPath: join(dir, "gone.toml"),
-      domainDeclared: true,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
+    const strict = makeRuntime({
+      domain: {
+        config: { ...mockDomain } as any,
+        source: {
+          file: join(dir, "gone.toml"),
+          declared: true,
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
     });
     const lonelyEvents: any[] = [];
     for await (const ev of lonely.run("hello")) lonelyEvents.push(ev);
@@ -1614,18 +1842,30 @@ function makeMockStreamFn(decision: string): any {
     const session = await store.createSession("chat");
     store.initBudget(session.id, { tokenCap: 100, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
     const ledger = store.createBudgetLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
-      domainTomlPath: join(dir, "rt.toml"),
-      domainsDirs: [extraDir, dir],
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
+        source: {
+          file: join(dir, "rt.toml"),
+          dirs: [extraDir, dir],
+        },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -1653,16 +1893,26 @@ function makeMockStreamFn(decision: string): any {
       const session = await store.createSession("chat");
       store.initBudget(session.id, { tokenCap: cap, usdCap: 5, timeLimitMs: 60_000, callCap: 10 });
       const ledger = store.createBudgetLedger();
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new MockRetriever(),
-        domain: budget ? { ...domain, budget } : domain,
-        model: { id: "test-model", provider: "test" } as any,
-        streamFn: usageStream(10, 5, 15, 0.001),
-        store,
-        sessionId: session.id,
-        ledger,
+      const runtime = makeRuntime({
+        domain: {
+          config: budget ? { ...domain, budget } : domain,
+        },
+        model: {
+          model: { id: "test-model", provider: "test" } as any,
+          stream: usageStream(10, 5, 15, 0.001),
+        },
+        retrieval: {
+          retriever: new MockRetriever(),
+        },
+        session: {
+          kind: "memory",
+          sessionId: session.id,
+          store: store,
+        },
+        budget: {
+          kind: "session",
+          ledger: ledger,
+        },
       });
       const events: any[] = [];
       for await (const ev of runtime.run(prompt)) events.push(ev);
@@ -1727,15 +1977,22 @@ console.log("---");
   } as any;
   const runWith = async (rag: DomainConfigPort["rag"]) => {
     seenContexts.length = 0;
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, rag },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: contextCapturingStreamFn,
-      store: ragStore,
-      sessionId: "s-104",
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, rag },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: contextCapturingStreamFn,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-104",
+        store: ragStore,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("how do I reach the internal wiki?")) events.push(ev);
@@ -1818,15 +2075,22 @@ console.log("---");
         ];
       },
     } as any;
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, rag: { adapter: "fts" } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: contextCapturingStreamFn,
-      store: queryCapturingStore,
-      sessionId: "s-154",
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, rag: { adapter: "fts" } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: contextCapturingStreamFn,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-154",
+        store: queryCapturingStore,
+      },
     });
     const out = await (runtime as any).pipeline.inject([
       { role: "system", content: "system prompt" },
@@ -1895,16 +2159,26 @@ console.log("---");
   } as any;
   const runMetered = async (rag: DomainConfigPort["rag"]) => {
     const ledger = new CombinedLedger();
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, rag },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStreamFn,
-      store,
-      ledger,
-      sessionId: "s-104-metered",
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, rag },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStreamFn,
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: "s-104-metered",
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     for await (const _ev of runtime.run("what does the internal wiki say?")) { /* drain */ }
     return ledger;
@@ -1955,13 +2229,17 @@ console.log("---");
     process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
     let runtime!: PiAgentRuntime;
     try {
-      runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new MockRetriever(),
-        domain: { ...mockDomain, rag: { adapter: "fts" } },
-        model: { id: "test-model", provider: "test" } as any,
-        streamFn: capturingStreamFn,
+      runtime = makeRuntime({
+        domain: {
+          config: { ...mockDomain, rag: { adapter: "fts" } },
+        },
+        model: {
+          model: { id: "test-model", provider: "test" } as any,
+          stream: capturingStreamFn,
+        },
+        retrieval: {
+          retriever: new MockRetriever(),
+        },
       });
     } finally {
       process.stderr.write = origWrite;
@@ -1981,40 +2259,38 @@ console.log("---");
       "#129 no-store: the missing wiring is named (ans_chat shape)");
   }
 
-  // Half-wired: the supplied half is still not enough for a pipeline, and the
-  // diagnostic names what is missing. Reset first — warnings dedupe per process.
+  // The both-absent shape is the only no-memory runtime left; its warning
+  // still dedupes per process. Reset first — warnings dedupe per process.
   {
     resetWiringWarnings();
     const origWrite = process.stderr.write;
     let captured = "";
     process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
     try {
-      new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new MockRetriever(),
-        domain: mockDomain,
-        model: { id: "test-model", provider: "test" } as any,
-        streamFn: capturingStreamFn,
-        store: {} as any,
+      makeRuntime({
+        domain: { config: mockDomain },
+        model: {
+          model: { id: "test-model", provider: "test" } as any,
+          stream: capturingStreamFn,
+        },
+        retrieval: { retriever: new MockRetriever() },
       });
       // A second construction with the same gap must NOT repeat the line.
       const afterFirst = captured;
-      new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new MockRetriever(),
-        domain: mockDomain,
-        model: { id: "test-model", provider: "test" } as any,
-        streamFn: capturingStreamFn,
-        store: {} as any,
+      makeRuntime({
+        domain: { config: mockDomain },
+        model: {
+          model: { id: "test-model", provider: "test" } as any,
+          stream: capturingStreamFn,
+        },
+        retrieval: { retriever: new MockRetriever() },
       });
       assert(captured === afterFirst, "#129 wiring warning is deduped per process (ans_chat builds one runtime per call)");
     } finally {
       process.stderr.write = origWrite;
     }
-    assert(/sessionId not supplied — MemoryPipeline NOT constructed/.test(captured),
-      "#129 half-wired: stderr names the missing half (store without sessionId)");
+    assert(/store and sessionId not supplied — MemoryPipeline NOT constructed/.test(captured),
+      "#129 no-memory: stderr names both missing halves");
   }
 
   // Fully wired against a REAL store: what the model receives carries the fts
@@ -2039,15 +2315,22 @@ console.log("---");
         const store = new SqliteSessionStore(dbPath);
         try {
           seenContexts.length = 0;
-          const runtime = new PiAgentRuntime({
-            env: process.env,
-            cwd: process.cwd(),
-            retriever: new MockRetriever(),
-            domain: { ...mockDomain, rag: { adapter: "fts" } },
-            model: { id: "test-model", provider: "test" } as any,
-            streamFn: capturingStreamFn,
-            store,
-            sessionId,
+          const runtime = makeRuntime({
+            domain: {
+              config: { ...mockDomain, rag: { adapter: "fts" } },
+            },
+            model: {
+              model: { id: "test-model", provider: "test" } as any,
+              stream: capturingStreamFn,
+            },
+            retrieval: {
+              retriever: new MockRetriever(),
+            },
+            session: {
+              kind: "memory",
+              sessionId: sessionId,
+              store: store,
+            },
           });
           const errors: any[] = [];
           for await (const ev of runtime.run("how do I reach the internal wiki?")) {
@@ -2073,15 +2356,22 @@ console.log("---");
       const storeForNone = new SqliteSessionStore(dbPath);
       try {
         seenContexts.length = 0;
-        const runtime = new PiAgentRuntime({
-          env: process.env,
-          cwd: process.cwd(),
-          retriever: new MockRetriever(),
-          domain: { ...mockDomain, rag: { adapter: "none" } },
-          model: { id: "test-model", provider: "test" } as any,
-          streamFn: capturingStreamFn,
-          store: storeForNone,
-          sessionId,
+        const runtime = makeRuntime({
+          domain: {
+            config: { ...mockDomain, rag: { adapter: "none" } },
+          },
+          model: {
+            model: { id: "test-model", provider: "test" } as any,
+            stream: capturingStreamFn,
+          },
+          retrieval: {
+            retriever: new MockRetriever(),
+          },
+          session: {
+            kind: "memory",
+            sessionId: sessionId,
+            store: storeForNone,
+          },
         });
         for await (const _ev of runtime.run("how do I reach the internal wiki?")) { /* drain */ }
       } finally {
@@ -2128,15 +2418,22 @@ console.log("---");
       };
     };
     try {
-      const runtime = new PiAgentRuntime({
-        env: process.env,
-        cwd: process.cwd(),
-        retriever: new MockRetriever(),
-        domain: { ...mockDomain, rag: { adapter: "none" } },
-        model: { id: "test-model", provider: "test" } as any,
-        streamFn: twoTurnStreamFn,
-        store,
-        sessionId: "s-append-fail",
+      const runtime = makeRuntime({
+        domain: {
+          config: { ...mockDomain, rag: { adapter: "none" } },
+        },
+        model: {
+          model: { id: "test-model", provider: "test" } as any,
+          stream: twoTurnStreamFn,
+        },
+        retrieval: {
+          retriever: new MockRetriever(),
+        },
+        session: {
+          kind: "memory",
+          sessionId: "s-append-fail",
+          store: store,
+        },
       });
       for await (const ev of runtime.run("hello")) if (ev.type === "error") errors.push(ev);
     } finally {
@@ -2367,16 +2664,26 @@ console.log("---");
     assert(before.reservedTokens === 12_304 && before.spentTokens === 0,
       "#275 runtime fixture: the leftover is on the real row before the next run");
 
-    const runtime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: mockDomain,
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(120, 30, 157, 0.003),
-      store,
-      sessionId: session.id,
-      ledger,
+    const runtime = makeRuntime({
+      domain: {
+        config: mockDomain,
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(120, 30, 157, 0.003),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: session.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: ledger,
+      },
     });
     const events: any[] = [];
     for await (const ev of runtime.run("hello")) events.push(ev);
@@ -2410,16 +2717,26 @@ console.log("---");
       "UPDATE budget_ledger SET reserved_tokens = 12304 WHERE session_id = ?"
     ).run(legacy.id);
     const legacyLedger = store.createBudgetLedger();
-    const legacyRuntime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 20_000 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: legacy.id,
-      ledger: legacyLedger,
+    const legacyRuntime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 20_000 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: legacy.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: legacyLedger,
+      },
     });
     const legacyEvents: any[] = [];
     for await (const ev of legacyRuntime.run("hello")) legacyEvents.push(ev);
@@ -2435,16 +2752,26 @@ console.log("---");
     const plain = await store.createSession("chat");
     store.initBudget(plain.id, { tokenCap: 100, timeLimitMs: 60_000, callCap: 10 });
     const plainLedger = store.createBudgetLedger();
-    const plainRuntime = new PiAgentRuntime({
-      env: process.env,
-      cwd: process.cwd(),
-      retriever: new MockRetriever(),
-      domain: { ...mockDomain, budget: { tokenCap: 100 } },
-      model: { id: "test-model", provider: "test" } as any,
-      streamFn: usageStream(10, 5, 15, 0.001),
-      store,
-      sessionId: plain.id,
-      ledger: plainLedger,
+    const plainRuntime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100 } },
+      },
+      model: {
+        model: { id: "test-model", provider: "test" } as any,
+        stream: usageStream(10, 5, 15, 0.001),
+      },
+      retrieval: {
+        retriever: new MockRetriever(),
+      },
+      session: {
+        kind: "memory",
+        sessionId: plain.id,
+        store: store,
+      },
+      budget: {
+        kind: "session",
+        ledger: plainLedger,
+      },
     });
     const plainEvents: any[] = [];
     for await (const ev of plainRuntime.run("hello")) plainEvents.push(ev);
@@ -2474,17 +2801,27 @@ console.log("---");
     settleUsd(): void { }
     reclaimDeadReservations(): number { calls.push("dead"); return 0; }
   }
-  const runtime = new PiAgentRuntime({
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: new MockRetriever(),
-    domain: mockDomain,
-    model: { id: "test-model", provider: "test" } as any,
-    streamFn: usageStream(10, 5, 15, 0.001),
-    store: noopStore(),
-    sessionId: "s-275-boundary",
-    ledger: new RecordingLedger(),
+  const runtime = makeRuntime({
+    domain: {
+      config: mockDomain,
+    },
+    model: {
+      model: { id: "test-model", provider: "test" } as any,
+      stream: usageStream(10, 5, 15, 0.001),
+    },
+    retrieval: {
+      retriever: new MockRetriever(),
+    },
     // No piSessionDir: no durable record, so no session lock is taken.
+    session: {
+      kind: "memory",
+      sessionId: "s-275-boundary",
+      store: noopStore(),
+    },
+    budget: {
+      kind: "session",
+      ledger: new RecordingLedger(),
+    },
   });
   for await (const _ev of runtime.run("hello")) { /* drain */ }
   assert(calls.filter((c) => c === "dead").length >= 1,

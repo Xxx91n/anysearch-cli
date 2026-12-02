@@ -20,7 +20,7 @@ import type { RunContextUsage, RunUsage, RuntimeErrorReason, SummaryRebuildRepor
 import type { CompositionResult } from "./composition";
 import type { LlmSession } from "./llm-init";
 import type { HostEnv } from "./host-env";
-import { PiAgentRuntime, askFetchTrust } from "./pi-runtime";
+import { PiAgentRuntime, askFetchTrust, type BudgetWiring, type SessionWiring } from "./pi-runtime";
 import { piSessionOptions } from "./pi-session";
 import { runChatAttempt, ChatAttemptBusyError, type ChatAttemptOutcome, type ChatCollisionChoice } from "./chat-attempt";
 import { isBudgetStopReason, wireTaskBudget, type TaskBudgetWiring } from "./task-budget";
@@ -696,39 +696,78 @@ export async function runChatTurn(
         host.cwd,
       );
       const interactive = input.runtime?.interactive === true;
+      const lock = input.request.scripted
+        ? { ...sessionWiring.sessionLock, waitMs: 0 }
+        : sessionWiring.sessionLock;
+      let sessionPlan: SessionWiring = { kind: "none" };
+      if (sessionId) {
+        if (sessionWiring.piSessionDir) {
+          sessionPlan = store
+            ? {
+              kind: "full",
+              sessionId,
+              store,
+              piSessionDir: sessionWiring.piSessionDir,
+              lock,
+              requireRecord: input.request.mustResume === true,
+            }
+            : {
+              kind: "durable",
+              sessionId,
+              piSessionDir: sessionWiring.piSessionDir,
+              lock,
+              requireRecord: input.request.mustResume === true,
+            };
+        } else if (store) {
+          sessionPlan = { kind: "memory", sessionId, store };
+        } else {
+          sessionPlan = { kind: "serialize", sessionId, lock };
+        }
+      }
+      const budgetPlan: BudgetWiring = taskBudgetScope
+        ? { kind: "task", scope: taskBudgetScope, enforcePerCall: input.request.scripted === true }
+        : taskBudgetFault
+          ? { kind: "fault", reason: taskBudgetFault }
+          : ledger && store && sessionId
+            ? { kind: "session", ledger }
+            : { kind: "unmetered" };
       const activeRuntime = new PiAgentRuntime({
-        signal,
-        retriever: engine.retriever,
-        domain: input.engine.domain,
-        fetchProviders: engine.fetchProviders,
-        // store + sessionId together are what make PiAgentRuntime build the
-        // MemoryPipeline (#129).
-        ...(sessionId && store ? { store, sessionId } : {}),
-        ...(ledger ? { ledger } : {}),
-        domainTomlPath: domainTomlPath(host.cwd, engine.domainName ?? "default", engine.domainsDirs, host.env),
-        // Only a domain the engine actually loaded makes a missing TOML a fault.
-        domainDeclared: engine.domainName !== undefined && engine.domainDeclared === true,
-        // #188: the same dirs the engine loaded the domain from.
-        domainsDirs: engine.domainsDirs,
+        host: { cwd: host.cwd, env: host.env },
+        domain: {
+          config: input.engine.domain,
+          source: {
+            file: domainTomlPath(host.cwd, engine.domainName ?? "default", engine.domainsDirs, host.env),
+            // Only a domain the engine actually loaded makes a missing TOML a fault.
+            declared: engine.domainName !== undefined && engine.domainDeclared === true,
+            // #188: the same dirs the engine loaded the domain from.
+            dirs: engine.domainsDirs,
+          },
+        },
+        model: {
+          model: input.llm.model,
+          stream: input.llm.streamFn,
+          models: input.llm.models,
+          getApiKey: async () => input.llm.apiKey,
+          contextWindow: input.llm.contextWindow,
+          piCompaction: sessionWiring.piCompaction,
+          ...(sessionWiring.apiKey !== undefined ? { apiKey: sessionWiring.apiKey } : {}),
+        },
+        retrieval: {
+          retriever: engine.retriever,
+          fetchProviders: engine.fetchProviders,
+          ...(input.runtime?.span ? { span: input.runtime.span } : {}),
+        },
+        session: sessionPlan,
+        budget: budgetPlan,
         interactive,
         // Only an interactive CLI can really ask a human; the prompt re-checks
         // the TTY, so a redirected stdin still refuses.
         ...(interactive ? { confirmFetchTrust: askFetchTrust } : {}),
-        model: input.llm.model,
-        contextWindow: input.llm.contextWindow,
-        streamFn: input.llm.streamFn,
-        models: input.llm.models,
-        getApiKey: async () => input.llm.apiKey,
-        ...sessionWiring,
-        ...(input.request.scripted ? { sessionLock: { ...sessionWiring.sessionLock, waitMs: 0 } } : {}),
-        requirePiSessionRecord: input.request.mustResume === true,
-        // #299: the attempt is recorded from the moment the provider is reached.
-        onRunStart: () => { attempt.markStarted(); },
-        ...(taskBudgetScope ? { taskBudget: taskBudgetScope } : {}),
-        ...(taskBudgetFault ? { taskBudgetFault } : {}),
-        enforceTaskBudgetPerCall: input.request.scripted === true,
-        includeAnswer: input.request.scripted === true,
-        ...(input.runtime?.span ? { span: input.runtime.span } : {}),
+        run: {
+          signal,
+          onRunStart: () => { attempt.markStarted(); },
+          includeAnswer: input.request.scripted === true,
+        },
       });
       runtime = activeRuntime;
       await emit({ kind: "start" });

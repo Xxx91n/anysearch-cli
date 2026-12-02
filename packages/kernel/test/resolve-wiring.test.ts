@@ -1,9 +1,20 @@
-// #775 step 1: the five states the PiAgentRuntime constructor used to derive
+// #775 step 1/2: the five states the PiAgentRuntime constructor used to derive
 // from "which field is present" now have names. These tests pin each state,
 // including the half-wired shapes that used to close a gate silently.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { resolveWiring, type PiAgentRuntimeOptions, type RuntimeStorePort } from "../src/pi-runtime";
+import {
+  resolveWiring,
+  type BudgetWiring,
+  type DomainWiring,
+  type HostWiring,
+  type ModelWiring,
+  type PiAgentRuntimeOptions,
+  type RetrievalWiring,
+  type RunWiring,
+  type RuntimeStorePort,
+  type SessionWiring,
+} from "../src/pi-runtime";
 import type { BudgetLedgerPort, DomainConfigPort, Query, RetrieverPort, TaskBudgetScope } from "../src/ports";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 
@@ -45,15 +56,25 @@ function ledger(): BudgetLedgerPort {
   };
 }
 
-function options(overrides: Partial<PiAgentRuntimeOptions> = {}): PiAgentRuntimeOptions {
+interface WireOverrides {
+  host?: Partial<HostWiring>;
+  domain?: Partial<DomainWiring>;
+  model?: Partial<ModelWiring>;
+  retrieval?: Partial<RetrievalWiring>;
+  session?: SessionWiring;
+  budget?: BudgetWiring;
+  run?: RunWiring;
+}
+
+function options(overrides: WireOverrides = {}): PiAgentRuntimeOptions {
   return {
-    env: process.env,
-    cwd: process.cwd(),
-    retriever: retriever(),
-    domain,
-    model: { id: "test" },
-    streamFn: () => {},
-    ...overrides,
+    host: { env: process.env, cwd: process.cwd(), ...overrides.host },
+    domain: { config: domain, ...overrides.domain },
+    model: { model: { id: "test" }, stream: () => {}, ...overrides.model },
+    retrieval: { retriever: retriever(), ...overrides.retrieval },
+    session: overrides.session ?? { kind: "none" },
+    budget: overrides.budget ?? { kind: "unmetered" },
+    ...(overrides.run ? { run: overrides.run } : {}),
   };
 }
 
@@ -65,23 +86,16 @@ test("no session and no store: both halves absent is a named no-memory state", (
   assert.equal(wiring.billingScope, undefined);
 });
 
-test("store without sessionId keeps the old half-wiring visible", () => {
-  const wiring = resolveWiring(options({ store: store() }));
-  assert.deepEqual(wiring.memory, { kind: "none", missing: "sessionId" });
-  assert.equal(wiring.archive, undefined);
-  assert.equal(wiring.billingScope, undefined);
-});
-
-test("sessionId without store is the other half-wiring", () => {
-  const wiring = resolveWiring(options({ sessionId: "s1" }));
+test("a session without a store is the remaining half-wiring", () => {
+  const wiring = resolveWiring(options({ session: { kind: "serialize", sessionId: "s1" } }));
   assert.deepEqual(wiring.memory, { kind: "none", missing: "store" });
   assert.equal(wiring.archive, undefined);
   assert.equal(wiring.billingScope, undefined);
 });
 
-test("store + sessionId wires the archive and the memory gate", () => {
+test("a store always carries its sessionId now, so the memory gate is wired", () => {
   const memoryStore = store();
-  const wiring = resolveWiring(options({ store: memoryStore, sessionId: "s1" }));
+  const wiring = resolveWiring(options({ session: { kind: "memory", sessionId: "s1", store: memoryStore } }));
   assert.equal(wiring.memory.kind, "wired");
   assert.deepEqual(wiring.archive, { store: memoryStore, sessionId: "s1" });
   if (wiring.memory.kind === "wired") {
@@ -90,30 +104,37 @@ test("store + sessionId wires the archive and the memory gate", () => {
   }
 });
 
-test("session billing needs store + sessionId + ledger, and uses the session as the row id", () => {
+test("session billing needs the registered row; the mismatched pair throws", () => {
   const billingLedger = ledger();
-  assert.equal(resolveWiring(options({ store: store(), sessionId: "s1" })).billingScope, undefined);
   assert.deepEqual(
-    resolveWiring(options({ store: store(), sessionId: "s1", ledger: billingLedger })).billingScope,
+    resolveWiring(options({
+      session: { kind: "memory", sessionId: "s1", store: store() },
+      budget: { kind: "session", ledger: billingLedger },
+    })).billingScope,
     { taskId: "s1", ledger: billingLedger },
+  );
+  assert.throws(
+    () => resolveWiring(options({
+      session: { kind: "serialize", sessionId: "s1" },
+      budget: { kind: "session", ledger: ledger() },
+    })),
+    /budget.*session/,
   );
 });
 
 test("a task budget wins over session billing and needs no session", () => {
   const task: TaskBudgetScope = { taskId: "t1", ledger: ledger() };
-  const wiring = resolveWiring(options({ taskBudget: task }));
+  const wiring = resolveWiring(options({ budget: { kind: "task", scope: task } }));
   assert.equal(wiring.billingScope, task);
 });
 
 test("scoped retriever carries the wired session, task budget and answer sources", async () => {
   const seen: Query[] = [];
   const wiring = resolveWiring(options({
-    retriever: retriever(seen),
-    store: store(),
-    sessionId: "s1",
-    includeAnswer: true,
+    retrieval: { retriever: retriever(seen) },
+    session: { kind: "memory", sessionId: "s1", store: store() },
+    run: { includeAnswer: true },
   }));
-  assert.notEqual(wiring.scopedRetriever, undefined);
   await wiring.scopedRetriever.search({ query: "q" });
   assert.equal(seen[0]?.sessionId, "s1");
   assert.equal(seen[0]?.includeSourceUrls, true);
@@ -121,13 +142,14 @@ test("scoped retriever carries the wired session, task budget and answer sources
 
 test("fetch registers only when policy, providers, archive seams and no collision all hold", () => {
   const wired = resolveWiring(options({
-    store: store(),
-    sessionId: "s1",
-    fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
+    session: { kind: "memory", sessionId: "s1", store: store() },
+    retrieval: {
+      fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
+    },
   }));
-  assert.deepEqual(wired.fetch().registered, true);
+  assert.equal(wired.fetch().registered, true);
 
-  const noProviders = resolveWiring(options({ store: store(), sessionId: "s1" }));
+  const noProviders = resolveWiring(options({ session: { kind: "memory", sessionId: "s1", store: store() } }));
   assert.equal(noProviders.fetch().registered, false);
 
   const collisionTool: AgentTool = {
@@ -138,19 +160,21 @@ test("fetch registers only when policy, providers, archive seams and no collisio
     execute: async () => ({ content: [], details: {} }),
   };
   const collision = resolveWiring(options({
-    store: store(),
-    sessionId: "s1",
-    fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
-    tools: [collisionTool],
+    session: { kind: "memory", sessionId: "s1", store: store() },
+    retrieval: {
+      fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
+      tools: [collisionTool],
+    },
   }));
   assert.equal(collision.fetch().registered, false);
   assert.equal(collision.fetch().collision, true);
 
   const policyClosed = resolveWiring(options({
-    domain: { ...domain, hooks: { toolWhitelist: ["search"] } },
-    store: store(),
-    sessionId: "s1",
-    fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
+    domain: { config: { ...domain, hooks: { toolWhitelist: ["search"] } } },
+    session: { kind: "memory", sessionId: "s1", store: store() },
+    retrieval: {
+      fetchProviders: [{ id: "exa", maxUrlsPerCall: 1, fetch: async () => ({ provider: "exa", pages: [], failures: [] }) }],
+    },
   }));
   assert.equal(policyClosed.fetch().allowed, false);
   assert.equal(policyClosed.fetch().registered, false);
