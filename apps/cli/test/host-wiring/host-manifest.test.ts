@@ -60,12 +60,14 @@ test("标题只剩宿主名", () => {
 
 test("未知宿主的可用列表由 listHostIds 生成", async () => {
   const f = fixture();
+  const errs: string[] = [];
   const result = await runHostOperation("connect", "no-such-host", {
-    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    stdout: f.out, stderr: (t) => errs.push(t), projectRoot: f.projectRoot, home: f.home,
   });
   assert.equal(result.code, 2);
-  const text = f.lines.join("");
+  const text = errs.join("");
   for (const id of listHostIds()) assert.ok(text.includes(id), `提示里缺了 ${id}：${text}`);
+  assert.equal(f.lines.length, 0, "用法错不进 stdout");
 });
 
 test("preview / status 的宿主标题只有一层括号", async () => {

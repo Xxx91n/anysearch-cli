@@ -68,7 +68,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  const merged = { stdout: out, projectRoot };
+  const merged = { stdout: out, stderr: err, projectRoot };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);

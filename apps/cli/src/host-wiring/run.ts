@@ -28,6 +28,8 @@ import { atomicRename } from "../fs-atomic.js";
 
 export interface HostRunOptions {
   stdout?: (text: string) => void;
+  /** 用法错（未知宿主、目录不存在）走这里，不混进人话正文。 */
+  stderr?: (text: string) => void;
   projectRoot?: string;
   home?: string;
   /** 能力层探测用的环境（测试注入；不传用真实 env）。 */
@@ -310,21 +312,54 @@ function probeInterrupted(plan: HostPlan, projectRoot: string, home: string): Jo
 // 主入口：connect / repair / remove / preview
 // ---------------------------------------------------------------------------
 
+/** 操作方向的人话标签。preview 就是 connect 的预览，共用「接入」。 */
+function opLabelOf(op: HostOp | "preview"): string {
+  if (op === "preview" || op === "connect") return "接入";
+  return op === "repair" ? "修复" : "移除";
+}
+
+/**
+ * 冲突/阻塞的早退报告：先列拦路的，再把这次一起放弃的写入/删除点名——
+ * 整体退出是一个字节都不写，那些改动也跟着作废，不能让人以为只差冲突那一条。
+ */
+function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+  const lines = [`发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`];
+  for (const file of plan.files) {
+    for (const unit of file.units) {
+      if (unit.action === "conflict" || unit.action === "blocked") {
+        lines.push(`  ! ${file.absPath} → ${unit.unit.id}：${unit.note}`);
+      }
+    }
+  }
+  const abandoned = plan.files.flatMap((file) => file.units
+    .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
+    .map((unit) => ({ file, unit })));
+  if (abandoned.length > 0) {
+    lines.push("这次一起放弃的改动（冲突处理完再跑一次）：");
+    for (const { file, unit } of abandoned) {
+      const mark = unit.action === "add" ? "+" : unit.action === "replace" ? "~" : "-";
+      lines.push(`  ${mark} ${file.absPath} → ${unit.unit.id}：${unit.note}`);
+    }
+  }
+  return lines;
+}
+
 export async function runHostOperation(
   op: HostOp | "preview",
   hostId: string,
   opts: HostRunOptions = {},
 ): Promise<HostRunResult> {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+  const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const host = getHost(hostId);
   if (!host) {
-    out(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
+    err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
     return { code: 2 };
   }
   if (!existsSync(projectRoot)) {
-    out(`项目目录不存在：${projectRoot}\n`);
+    err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
   }
   const mode: PlanMode = op === "preview" ? "connect" : op;
@@ -335,30 +370,30 @@ export async function runHostOperation(
     : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
+  // 先算结论，再定退出码：拦住的东西和要做的改动都从同一份计划来。
+  const blocked = planHasConflicts(plan);
+  const writes = planHasWrites(plan, effectiveMode);
 
   // ---- 预览：只算不动 ----
   if (op === "preview") {
     out(`预览——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     for (const line of renderPlan(plan)) out(line + "\n");
-    if (!planHasWrites(plan, "connect")) out("结论：已经是想要的形态，接入无需改动（幂等）。\n");
+    if (blocked) {
+      for (const line of renderBlocked(plan, op)) out(line + "\n");
+      return { code: 1, plan };
+    }
+    if (!writes) out("结论：已经是想要的形态，接入无需改动（幂等）。\n");
     return { code: 0, plan };
   }
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
-  if (planHasConflicts(plan)) {
-    out(`发现问题，${op} 没有动任何文件（先处理下面这些再来）：\n`);
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        if (unit.action === "conflict" || unit.action === "blocked") {
-          out(`  ! ${file.absPath} → ${unit.unit.id}：${unit.note}\n`);
-        }
-      }
-    }
+  if (blocked) {
+    for (const line of renderBlocked(plan, op)) out(line + "\n");
     return { code: 1, plan };
   }
 
   // ---- 幂等：没有要写的东西 ----
-  if (!planHasWrites(plan, effectiveMode)) {
+  if (!writes) {
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
     if (interruptedBefore) {
@@ -367,8 +402,11 @@ export async function runHostOperation(
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
         return { code: 0, plan };
       }
+      // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
+      out(`修复 ${host.id}：上次没做完的操作没法安全收尾——现状跟那条记录对不上，看上面 ! 的行。这次没写文件，也没把没验证的记成完成。\n`);
+      return { code: 1, plan };
     }
-    out(`${op === "remove" ? "移除" : "接入"} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
+    out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }
 
@@ -383,7 +421,7 @@ export async function runHostOperation(
     written: false, verified: false,
   }));
   const unitsAfter: Record<string, string> = {};
-  const opLabel = op === "connect" ? "接入" : op === "repair" ? "修复" : "移除";
+  const opLabel = opLabelOf(op);
   const interrupted = probeInterrupted(plan, projectRoot, home);
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
 
@@ -540,9 +578,12 @@ export function runHostStatus(
   opts: HostRunOptions = {},
 ): HostRunResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+  const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const lines: string[] = [];
+  let unknown = false;
+  let conflicts = false;
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
@@ -556,8 +597,15 @@ export function runHostStatus(
   // 接线层 + 宿主验证层。
   for (const hostId of hostIds) {
     const host = getHost(hostId);
-    if (!host) { lines.push(`宿主 ${hostId}：没有这个宿主`); continue; }
+    if (!host) {
+      err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
+      unknown = true;
+      continue;
+    }
     const plan = computePlan(host, "connect", { projectRoot, home });
+    if (planHasConflicts(plan)) {
+      conflicts = true;
+    }
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
     const interrupted = probeInterrupted(plan, projectRoot, home);
     if (interrupted) {
@@ -590,5 +638,6 @@ export function runHostStatus(
   lines.push("  · 密钥本身一个都不看：接线命令全程不读密钥值；这里只报设没设");
 
   out(lines.join("\n") + "\n");
-  return { code: 0 };
+  // 用法错优先于结论：未知宿主是没问对问题，不是「不干净」。
+  return { code: unknown ? 2 : conflicts ? 1 : 0 };
 }
