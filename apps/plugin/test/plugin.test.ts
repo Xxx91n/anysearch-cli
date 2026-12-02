@@ -178,14 +178,14 @@ test("routing card text and the .mdc writer both live in routing-card.ts", () =>
   assert.ok(rcSrc.includes("existsSync"), "routing-card.ts ensureMdc should check if .mdc exists before writing");
 });
 
-test("routing card 4-block structure in shared module", () => {
-  // routing card extracted to routing-card.ts shared module.
-  // Verify 4 blocks: plugin declaration, tools, trigger rules, fail-open.
+test("routing card is rendered from the capability table", () => {
+  // The card text lives in src/capabilities.ts; routing-card.ts only renders it.
   const rcSrc = fs.readFileSync(join(PLUGIN_ROOT, "src", "hooks", "routing-card.ts"), "utf8");
-  assert.ok(rcSrc.includes("[anysearch plugin active]"), "routing-card.ts has block 1");
-  assert.ok(rcSrc.includes("Tools available"), "routing-card.ts has block 2");
-  assert.ok(rcSrc.includes("Trigger rules"), "routing-card.ts has block 3");
-  assert.ok(rcSrc.includes("Fail-open"), "routing-card.ts has block 4");
+  assert.ok(rcSrc.includes("renderCard(CAPABILITIES)"), "routing-card.ts should derive the card from CAPABILITIES");
+  assert.ok(DEFAULT_ROUTING_CARD.includes("[anysearch plugin active]"), "routing card has block 1");
+  assert.ok(DEFAULT_ROUTING_CARD.includes("Tools available"), "routing card has block 2");
+  assert.ok(DEFAULT_ROUTING_CARD.includes("Trigger rules"), "routing card has block 3");
+  assert.ok(DEFAULT_ROUTING_CARD.includes("Fail-open"), "routing card has block 4");
 });
 
 // === Routing card .mdc opt-out (#99) ===

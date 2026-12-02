@@ -18,21 +18,19 @@ Research and fetch information from many sources, with persistent memory.
 
 ## Tools
 
-- **search_web** — Search the web now, across several sources at once (Exa, Tavily, Anysearch). Removes duplicates and merges the ranked lists into one order (RRF). Use it for facts, current events and quick answers.
-- **research_web** — Deep research. Runs for minutes, follows leads across several steps, checks sources and writes up what it found. Use it for questions that need a thorough investigation.
-- **recall_memory** — Look through earlier research results stored in local memory (FTS5 keyword search). Older records slowly lose weight as they age. Always try this before running the same search_web again.
-- **query_knowledge** — Search the organization's own knowledge base. Use it when the question is about internal documents and that knowledge base may hold the answer.
-- **ans_chat** — An agent loop (PiAgentRuntime) for research that needs several tools in a row. Use it when one tool call is not enough. With `operation="consolidate"` it instead turns selected stored materials into long-term knowledge (see below).
+- **search_web** — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order. Without MCP: `ans search --json`.
+- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found. Without MCP: `ans chat -p`.
+- **recall_memory** — Look through research results already kept in local memory, using FTS5 keyword search.
+- **query_knowledge** — Search the organization's own knowledge base through the active domain's retrieval adapter.
+- **ans_chat** — Agent loop for research that needs several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge. Without MCP: `ans consolidate --session <id>`.
 
 ## Decision tree
 
-1. Current events or a fact to look up -> search_web
-2. Research that needs several steps and a written answer -> research_web
-3. Recall earlier research results from memory -> recall_memory
-4. Organization's own knowledge base -> query_knowledge
-5. Research that needs several tools in a row -> ans_chat
-6. If recall_memory already has results that answer the question, skip the extra search. Search again when those results are incomplete, out of date, or the user asks for the latest.
-7. Results are worth keeping as long-term knowledge -> ans_chat with operation="consolidate" (see below).
+1. You need fresh facts, current events, or a quick answer -> search_web
+2. The question needs several rounds of searching and a written answer -> research_web
+3. You may have looked this up before, or you want to reuse an earlier result -> recall_memory
+4. The answer should come from internal documents, not the open web -> query_knowledge
+5. One tool call is not enough, or the results are worth keeping and you can name the scope: a session or memory ids -> ans_chat
 
 ## Saving research results (consolidation)
 

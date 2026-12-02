@@ -6,6 +6,10 @@
       "types": "./src/index.ts",
       "default": "./dist/index.cjs"
     },
+    "./capabilities": {
+      "types": "./src/capabilities.ts",
+      "default": "./dist/capabilities.cjs"
+    },
     "./hooks/core": {
       "types": "./src/hooks/core.ts",
       "default": "./dist/hooks/core.cjs"
@@ -56,8 +60,9 @@
     }
   },
   "scripts": {
-    "build": "pnpm run gen:configs && pnpm run build:server && pnpm run build:hooks",
+    "build": "pnpm run gen:configs && pnpm run gen:capability-docs && pnpm run build:server && pnpm run build:hooks",
     "gen:configs": "node scripts/gen-claude-configs.mjs",
+    "gen:capability-docs": "node --import tsx scripts/gen-capability-docs.mjs",
     "build:hooks": "node scripts/build-hooks.mjs",
     "build:server": "tsup",
     "dev": "tsx src/server/index.ts",

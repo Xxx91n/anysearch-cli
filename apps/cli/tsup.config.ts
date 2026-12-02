@@ -27,7 +27,11 @@ const cli: Options & { noExternal: string[] } = {
   esbuildOptions(options) {
     // The plugin's public default export is its built CJS barrel. Product
     // builds must resolve the source, even when that barrel is absent or old.
-    options.alias = { ...options.alias, "@anysearch-cli/plugin": resolve("../plugin/src/index.ts") };
+    options.alias = {
+      ...options.alias,
+      "@anysearch-cli/plugin": resolve("../plugin/src/index.ts"),
+      "@anysearch-cli/plugin/capabilities": resolve("../plugin/src/capabilities.ts"),
+    };
   },
   noExternal: [
     "@anysearch-cli/retriever",
