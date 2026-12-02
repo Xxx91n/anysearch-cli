@@ -1,4 +1,4 @@
-// 机器契约测试：退出码说真话、假绿、preview 的方向。
+// 机器契约测试：退出码说真话、假绿、--dry-run、preview 钉死。
 // 断言只看退出码、磁盘字节和稳定的标记（单元 id、+ ~ - 记号），不断言散文。
 
 import { test } from "node:test";
@@ -6,8 +6,10 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
-import { wiringRoot } from "../../src/host-wiring/journal.js";
+import { removeJsoncPath } from "../../src/host-wiring/jsonc-edit.js";
+import { appendEntry, wiringRoot } from "../../src/host-wiring/journal.js";
 import { setRenameSeam } from "../../src/fs-atomic.js";
+import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 
 // 手写的同名条目：没有我们写过的基线 → connect/preview 判冲突。
@@ -64,6 +66,54 @@ test("preview 真干净：退 0，打出绿句", async () => {
   assert.ok(f.lines.join("\n").includes("已经是想要的形态"), "干净时给绿句");
 });
 
+test("remove --dry-run：打出 - 动作，配置文件与账本零字节变化", async () => {
+  const f = fixture();
+  await connected(f);
+  const mcpBefore = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  const settingsBefore = readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8");
+  const journalBefore = readFileSync(journalPath(f), "utf8");
+  const result = await runHostOperation("remove", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const text = f.lines.join("\n");
+  assert.match(text, /^\s+- mcp:anysearch/m, "移除动作打 -");
+  assert.match(text, /^\s+- hook:PreToolUse/m, "钩子也打 -");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), mcpBefore);
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), settingsBefore);
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写账本");
+});
+
+test("repair --dry-run：按中断记录的移除方向预览，不把条目接回去", async () => {
+  const f = fixture();
+  await connected(f);
+  // 模拟：remove 只写完了 mcp.json（条目删了），settings 没写，journal 记 partial。
+  const removed = removeJsoncPath(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), ["mcpServers", "anysearch"]);
+  assert.ok(removed.ok);
+  writeProjectFile(f.projectRoot, "mcp.json", removed.text);
+  const settingsBefore = readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8");
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-remove", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true, afterHash: "x" },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+  const journalAfterSeed = readFileSync(journalPath(f), "utf8");
+  const lines: string[] = [];
+  const result = await runHostOperation("repair", "claude", {
+    stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(result.code, 0, lines.join("\n"));
+  const text = lines.join("\n");
+  assert.match(text, /^\s+- hook:PreToolUse/m, "续收方向是移除");
+  assert.ok(!text.includes("+ mcp:anysearch"), text);
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), settingsBefore);
+  assert.equal(readFileSync(journalPath(f), "utf8"), journalAfterSeed, "dry-run 不动账本");
+});
+
 test("status 有冲突：退 1（今天恒 0）", () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
@@ -72,7 +122,7 @@ test("status 有冲突：退 1（今天恒 0）", () => {
   assert.equal(result.code, 1);
 });
 
-test("用法错走 stderr 并退 2：未知宿主、项目目录不存在", async () => {
+test("用法错走 stderr 并退 2：未知宿主、项目目录不存在、--dry-run 配非写命令", async () => {
   const f = fixture();
   const errs: string[] = [];
   const stderr = (text: string) => errs.push(text);
@@ -84,6 +134,12 @@ test("用法错走 stderr 并退 2：未知宿主、项目目录不存在", asyn
     stdout: f.out, stderr, projectRoot: join(f.projectRoot, "not-there"), home: f.home,
   });
   assert.equal(missingDir.code, 2);
+  const previewDryRun = await runHost(["preview", "claude", "--dry-run"], {
+    stdout: f.out, stderr, projectRoot: f.projectRoot,
+  });
+  assert.equal(previewDryRun, 2);
+  const statusDryRun = await runHost(["status", "--dry-run"], { stdout: f.out, stderr, projectRoot: f.projectRoot });
+  assert.equal(statusDryRun, 2);
   assert.equal(f.lines.length, 0, "用法错不进 stdout");
   const text = errs.join("");
   assert.ok(text.includes("no-such-host"));

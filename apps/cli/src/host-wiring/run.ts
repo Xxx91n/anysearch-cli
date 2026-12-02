@@ -34,6 +34,8 @@ export interface HostRunOptions {
   home?: string;
   /** 能力层探测用的环境（测试注入；不传用真实 env）。 */
   env?: NodeJS.ProcessEnv;
+  /** 只算会改什么：不写文件、不记账（preview 恒为 true）。 */
+  dryRun?: boolean;
 }
 
 export interface HostRunResult {
@@ -46,10 +48,12 @@ function newEntryId(): string {
 }
 
 /** 计划 → 预览文本（+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突）。 */
-export function renderPlan(plan: HostPlan): string[] {
+export function renderPlan(plan: HostPlan, mode: PlanMode = "connect"): string[] {
   const lines: string[] = [];
   for (const file of plan.files) {
-    lines.push(`文件 ${file.absPath}${file.exists ? "" : "（不存在，将新建）"}`);
+    // 移除方向不会新建文件，「将新建」只对写入方向成立。
+    const absent = file.exists ? "" : mode === "remove" ? "（不存在）" : "（不存在，将新建）";
+    lines.push(`文件 ${file.absPath}${absent}`);
     for (const unit of file.units) {
       const mark = unit.action === "add" ? "+"
         : unit.action === "replace" ? "~"
@@ -318,6 +322,13 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
+/** 无事可做时的结论句：跟方向走，remove 不说「接入无需改动」。 */
+function idleConclusion(mode: PlanMode): string {
+  return mode === "remove"
+    ? "结论：没有我们的条目，无需移除（幂等）。"
+    : "结论：已经是想要的形态，接入无需改动（幂等）。";
+}
+
 /**
  * 冲突/阻塞的早退报告：先列拦路的，再把这次一起放弃的写入/删除点名——
  * 整体退出是一个字节都不写，那些改动也跟着作废，不能让人以为只差冲突那一条。
@@ -362,7 +373,11 @@ export async function runHostOperation(
     err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
   }
+  // Design: `preview` 不是第四个方向，就是 `connect --dry-run`。`PlanMode` 只认
+  // connect/repair/remove，所以这里把 preview 折成 connect，再由 dryRun 关掉写；
+  // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
+  const dryRun = op === "preview" || opts.dryRun === true;
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
   const interruptedBefore = op === "repair"
@@ -374,15 +389,18 @@ export async function runHostOperation(
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
 
-  // ---- 预览：只算不动 ----
-  if (op === "preview") {
-    out(`预览——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
-    for (const line of renderPlan(plan)) out(line + "\n");
+  // ---- 预览 / --dry-run：算完就出结论，一个字节不写、账本不落 ----
+  if (dryRun) {
+    out(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    if (interruptedBefore) {
+      out(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+    }
+    for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
       for (const line of renderBlocked(plan, op)) out(line + "\n");
       return { code: 1, plan };
     }
-    if (!writes) out("结论：已经是想要的形态，接入无需改动（幂等）。\n");
+    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode) + "\n");
     return { code: 0, plan };
   }
 

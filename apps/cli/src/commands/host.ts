@@ -37,6 +37,12 @@ Exit codes: 0 成功（含幂等无事可做） · 1 有冲突/没写完 · 2 �
 `;
 }
 
+/** --dry-run 只对写操作成立：status / list / preview 带它是用法错。 */
+function rejectDryRun(command: string, err: (text: string) => void): number {
+  err(`ans host: ${command} 不支持 --dry-run（只有 connect / repair / remove 能带；preview 本身就是 connect 的 dry-run）\n`);
+  return 2;
+}
+
 /** 分发 ans host 子命令。 */
 export async function runHost(args: string[], opts: HostCommandOptions = {}): Promise<number> {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
@@ -47,6 +53,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   }
   const [command, ...rest] = args;
   let projectRoot: string | undefined;
+  let dryRun = false;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -61,6 +68,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       i++;
     } else if (arg.startsWith("--project=")) {
       projectRoot = arg.slice("--project=".length);
+    } else if (arg === "--dry-run") {
+      dryRun = true;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
@@ -68,20 +77,24 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  const merged = { stdout: out, stderr: err, projectRoot };
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun };
 
   if (command === "list") {
+    if (dryRun) return rejectDryRun(command, err);
     out(`支持的宿主：${listHostIds().join("、")}\n`);
     out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
     return 0;
   }
   if (command === "status") {
+    if (dryRun) return rejectDryRun(command, err);
     if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
     const hosts = positional.length === 1 ? positional : listHostIds();
     const result = runHostStatus(hosts, merged);
     return result.code;
   }
   if (command === "preview" || command === "connect" || command === "repair" || command === "remove") {
+    // preview 本身就是 dry-run，再带 --dry-run 是重复表达，按用法错处理。
+    if (dryRun && command === "preview") return rejectDryRun(command, err);
     if (positional.length !== 1) {
       err(`ans host: ${command} 需要且只需要一个宿主名\n${renderHelp()}`);
       return 2;
