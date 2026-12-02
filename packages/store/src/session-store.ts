@@ -27,7 +27,12 @@ import { dirname, join } from "node:path";
 import { SCHEMA_SQL } from "./schema-content";
 import type { LegacySummaryState } from "./legacy-summary.js";
 import type { SummaryRead, SummarySourceRef } from "./summary-sources.js";
-import type { SummaryRebuildPlan, SummaryRebuildWriteResult } from "./summary-rebuild.js";
+import type {
+  SummaryRebuildPlan,
+  SummaryRebuildPlanRequest,
+  SummaryRebuildWriteResult,
+  SummaryRebuildWriteRequest,
+} from "./summary-rebuild.js";
 import { SummaryAnchors, type ResumeAnchor } from "./summary-anchors.js";
 export type { ResumeAnchor } from "./summary-anchors.js";
 
@@ -676,7 +681,7 @@ export class SqliteSessionStore implements SessionStore {
   // prepared statements and its bounded block-vector queue.
   private pagesChunksInstance?: PagesAndChunks;
   // Anchors and summaries live in ./summary-anchors.ts over this same connection.
-  private summaryAnchorsInstance?: SummaryAnchors;
+  private readonly summaryAnchors: SummaryAnchors;
   // relation extraction + arm telemetry (report-only, never gated).
   // alert-on-silence — event write failures and bootstrap degradation are counted.
   private readonly accessEventTel: AccessEventTelemetry = { writeFailures: 0, bootstrapFailed: false };
@@ -936,6 +941,9 @@ export class SqliteSessionStore implements SessionStore {
       insertAccessEvent: this.db.prepare("INSERT INTO access_events (memory_id, prev_hash, schema_version, event_type, source_label) VALUES (?, ?, ?, ?, ?)"),
       lastChainedEvent: this.db.prepare("SELECT id, memory_id, accessed_at, prev_hash, schema_version, event_type, source_label FROM access_events WHERE prev_hash IS NOT NULL ORDER BY id DESC LIMIT 1"),
     };
+    // Prepared with the rest of the store: broken SQL or schema fails at open,
+    // not on the first anchor write (some call sites are fail-open).
+    this.summaryAnchors = new SummaryAnchors(this.db);
   }
 
   // chain an access event onto the hash chain. Head-read + insert run in one
@@ -1715,12 +1723,7 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   // Anchors, suspensions and the summary rebuild flow live in
-  // ./summary-anchors.ts; these methods delegate. The module borrows this
-  // store's connection instead of opening its own.
-  private get summaryAnchors(): SummaryAnchors {
-    return (this.summaryAnchorsInstance ??= new SummaryAnchors(this.db));
-  }
-
+  // ./summary-anchors.ts; these methods delegate.
   async saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void> {
     return this.summaryAnchors.saveAnchor(sessionId, anchorType, payload);
   }
@@ -1729,13 +1732,7 @@ export class SqliteSessionStore implements SessionStore {
     return this.summaryAnchors.suspendedSummaryAnchorIds(sessionId);
   }
 
-  planSummaryRebuild(req: {
-    sessionId: string;
-    anchorId: number;
-    factBudgetChars?: number;
-    taskBudgetChars?: number;
-    currentUserTurn?: string;
-  }): SummaryRebuildPlan {
+  planSummaryRebuild(req: SummaryRebuildPlanRequest): SummaryRebuildPlan {
     return this.summaryAnchors.planSummaryRebuild(req);
   }
 
@@ -1752,7 +1749,7 @@ export class SqliteSessionStore implements SessionStore {
     this.summaryAnchors.finishLegacySummary(sessionId, anchorId, evidenceKey, result);
   }
 
-  writeRebuiltSummaryAnchor(req: Parameters<SummaryAnchors["writeRebuiltSummaryAnchor"]>[0]): SummaryRebuildWriteResult {
+  writeRebuiltSummaryAnchor(req: SummaryRebuildWriteRequest): SummaryRebuildWriteResult {
     return this.summaryAnchors.writeRebuiltSummaryAnchor(req);
   }
 
