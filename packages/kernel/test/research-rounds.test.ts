@@ -102,6 +102,7 @@ function run(depth: ResearchDepth, rounds: RoundSpec[] | ((round: number) => Rou
       depth,
       ...(extra.signal ? { signal: extra.signal } : {}),
       engine: script.engine,
+      progress: { rounds: 0 },
     }),
   };
 }

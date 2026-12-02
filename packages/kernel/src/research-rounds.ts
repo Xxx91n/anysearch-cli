@@ -44,11 +44,11 @@ export interface ResearchRoundsInput {
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
   /**
-   * Optional mirror for a caller that sees a throw: after each round's search
-   * returns it is set to the number of rounds settled so far. It never feeds
-   * the returned `rounds`, which this call counts itself.
+   * Mirror for the caller: after each round's search returns it is set to the
+   * rounds started so far (a round the caller aborts still counts, as it does
+   * in the returned `rounds`). Required so a new caller cannot silently read 0.
    */
-  progress?: ResearchRoundsProgress;
+  progress: ResearchRoundsProgress;
 }
 
 /** A round whose arm lists could not be read. Its results still merged. */
@@ -144,7 +144,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       signal,
     });
     rounds++;
-    if (progress) progress.rounds = rounds;
+    progress.rounds = rounds;
     // A custom RetrieverPort may omit these; the shared helper falls back to
     // the engine's own record and keeps the key present.
     const generation = envelopeGeneration(envelope, engine);
