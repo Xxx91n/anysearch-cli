@@ -1,8 +1,6 @@
-// 安装层：这一份装的是哪版、装在哪、跑它的 Node 够不够、完整产品的命令齐不齐。
+// 安装层：版本、安装位置、运行时 Node、完整产品的 bin。
 //
-// Design: 这一层只吃 identity，不碰 HOME、不读配置、不联网，所以测试直接喂一个
-// 造好的上下文就能断言四行，不用为了安装检查起整条 ans doctor。四行顺序就是人
-// 读报告里的顺序：版本 → 安装位置 → 运行时 Node → 完整产品的 bin。
+// Design: 只吃 identity，不碰 HOME、不读配置、不联网；测试直接喂上下文就能断言四行。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -68,33 +66,27 @@ export function produceInstall(ctx: DoctorContext): DiagEntry[] {
   const floor = readNodeFloor(identity.packageRoot);
   const running = process.versions.node;
   const meets = floor ? meetsFloor(running, floor) : null;
+  let nodeState: DiagEntry["state"];
+  let nodeDetail: string;
   if (meets === null) {
-    entries.push({
-      layer: "install",
-      name: "运行时 Node",
-      state: "unchecked",
-      mode: "offline",
-      detail: floor
-        ? `当前 ${running}，包里的 engines.node 写法认不出来：${floor}`
-        : `当前 ${running}，包里没有 engines.node，核对不了下限`,
-    });
+    nodeState = "unchecked";
+    nodeDetail = floor
+      ? `当前 ${running}，包里的 engines.node 写法认不出来：${floor}`
+      : `当前 ${running}，包里没有 engines.node，核对不了下限`;
   } else if (meets) {
-    entries.push({
-      layer: "install",
-      name: "运行时 Node",
-      state: "ready",
-      mode: "offline",
-      detail: `${running}，满足 ${floor}`,
-    });
+    nodeState = "ready";
+    nodeDetail = `${running}，满足 ${floor}`;
   } else {
-    entries.push({
-      layer: "install",
-      name: "运行时 Node",
-      state: "failed",
-      mode: "offline",
-      detail: `${running}，低于包要求的 ${floor}`,
-    });
+    nodeState = "failed";
+    nodeDetail = `${running}，低于包要求的 ${floor}`;
   }
+  entries.push({
+    layer: "install",
+    name: "运行时 Node",
+    state: nodeState,
+    mode: "offline",
+    detail: nodeDetail,
+  });
 
   const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin));
   if (missing.length === 0) {
