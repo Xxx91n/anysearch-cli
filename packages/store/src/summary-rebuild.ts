@@ -35,6 +35,7 @@ import {
   isSourceCurrent,
   liveHeadOf,
   parseSummarySourceRefs,
+  readSummarySourcesForAnchor,
   recordSummarySources,
   type SupersedeChainRow,
   type SummaryAnchorType,
@@ -842,38 +843,51 @@ function collectTaskRecordsWithKnown(
   return out;
 }
 
+/** The input one rebuild plan is computed from. */
+export interface SummaryRebuildPlanRequest {
+  sessionId: string;
+  anchorId: number;
+  factBudgetChars?: number;
+  taskBudgetChars?: number;
+  /**
+   * The user turn this run is handling, when it is not stored yet.
+   *
+   * The runtime persists finalized messages at the END of a run, so the turn
+   * that triggered this rebuild is still missing from `messages` while the
+   * rebuild runs. Without it the plan can look complete (earlier turns are
+   * stored) and the rebuilt summary silently loses THIS turn's change — the
+   * "changed to weekends only" case. Anything that is not a non-empty string
+   * is ignored.
+   */
+  currentUserTurn?: string;
+}
+
+/** Sources and gap reasons recovered for an old summary whose records are missing or unusable. */
+export interface SummaryLegacyInput {
+  sources: SummarySourceRef[];
+  reasons: string[];
+}
+
 /**
  * Everything the rebuild needs, computed without a model call.
  *
  * The plan is deliberately strict: it only reports `complete` when all three
- * halves line up (current facts, the user's own task text, nothing dropped for
- * budget). A caller that generates a summary from an incomplete plan would be
- * the "truncated but called complete" failure the ticket forbids.
+ * conditions hold — current facts exist, the user's own task text exists, and
+ * nothing was dropped for budget. Generating from an incomplete plan would
+ * present a truncated recovery as a full one.
  *
  * @param db - Store connection.
  * @param req.sessionId - Session that owns the suspended summary.
  * @param req.anchorId - The suspended summary anchor.
+ * @param legacy - When given, its sources replace the ones recorded in
+ *   `summary_sources`, its reasons are listed before this run's own reasons,
+ *   and the previous summary text is not handed to the generator. A non-empty
+ *   legacy reasons list makes `complete` false.
  */
 export function planSummaryRebuild(
   db: Database.Database,
-  req: {
-    sessionId: string;
-    anchorId: number;
-    factBudgetChars?: number;
-    taskBudgetChars?: number;
-    /**
-     * The user turn this run is handling, when it is not stored yet.
-     *
-     * The runtime persists finalized messages at the END of a run, so the turn
-     * that triggered this rebuild is still missing from `messages` while the
-     * rebuild runs. Without it the plan can look complete (earlier turns are
-     * stored) and the rebuilt summary silently loses THIS turn's change — the
-     * "changed to weekends only" case. Anything that is not a non-empty string
-     * is ignored.
-     */
-    currentUserTurn?: string;
-  },
-  legacy?: { sources: SummarySourceRef[]; reasons: string[] },
+  req: SummaryRebuildPlanRequest,
+  legacy?: SummaryLegacyInput,
 ): SummaryRebuildPlan {
   const factBudget = req.factBudgetChars ?? SUMMARY_REBUILD_FACT_BUDGET_CHARS;
   const taskBudget = req.taskBudgetChars ?? SUMMARY_REBUILD_TASK_BUDGET_CHARS;
@@ -898,9 +912,7 @@ export function planSummaryRebuild(
   }
   const anchorType: SummaryAnchorType = anchor.anchor_type === "l2_recall" ? "l2_recall" : "rolling_summary";
 
-  const sourceRows = db
-    .prepare("SELECT source_kind AS kind, source_id AS id FROM summary_sources WHERE anchor_id = ? ORDER BY id")
-    .all(req.anchorId) as SummarySourceRef[];
+  const sourceRows = readSummarySourcesForAnchor(db, req.anchorId);
   const recorded = parseSummarySourceRefs(legacy?.sources ?? sourceRows);
 
   const facts: RebuildFact[] = [];
@@ -1034,6 +1046,17 @@ export interface SummaryRebuildWriteResult {
   reason: string | null;
 }
 
+/** The request one summary rebuild commit carries. */
+export interface SummaryRebuildWriteRequest {
+  sessionId: string;
+  rebuildOfAnchorId: number;
+  legacyEvidenceKey?: string;
+  text: string;
+  sources: SummarySourceRef[];
+  taskRecordIds: number[];
+  generator?: { kind: "model"; note?: string };
+}
+
 /**
  * Commit a rebuilt summary: new anchor + its sources, then clear the old
  * suspension — all in one transaction.
@@ -1051,15 +1074,7 @@ export interface SummaryRebuildWriteResult {
  */
 export function writeRebuiltSummaryAnchor(
   db: Database.Database,
-  req: {
-    sessionId: string;
-    rebuildOfAnchorId: number;
-    legacyEvidenceKey?: string;
-    text: string;
-    sources: SummarySourceRef[];
-    taskRecordIds: number[];
-    generator?: { kind: "model"; note?: string };
-  },
+  req: SummaryRebuildWriteRequest,
 ): SummaryRebuildWriteResult {
   if (typeof req.text !== "string" || req.text.trim().length === 0) {
     return { anchorId: null, cleared: false, status: "rejected", reason: "the generated summary was empty" };

@@ -306,6 +306,19 @@ export function suspendedSummaryAnchorIds(db: Database.Database, sessionId: stri
   return new Set(rows.map((r) => r.anchorId));
 }
 
+/**
+ * The dependency rows already recorded for one summary anchor, in write order.
+ *
+ * Shared by the rebuild planner, the legacy inspector and
+ * `summarySourcesForAnchor` so all three read the same rows in the same order.
+ * A commit inherits that order through the `sources` the planner produced.
+ */
+export function readSummarySourcesForAnchor(db: Database.Database, anchorId: number): SummarySourceRef[] {
+  return db
+    .prepare("SELECT source_kind AS kind, source_id AS id FROM summary_sources WHERE anchor_id = ? ORDER BY id")
+    .all(anchorId) as SummarySourceRef[];
+}
+
 /** How many hops a supersede chain may take before the line is treated as dead. */
 export const MAX_SUPERSEDE_CHAIN_HOPS = 64;
 

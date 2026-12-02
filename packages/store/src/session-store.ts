@@ -25,29 +25,16 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { SCHEMA_SQL } from "./schema-content";
-import {
-  prepareLegacySummary, legacySummaryState, claimLegacySummary, finishLegacySummary,
-  type LegacySummaryState,
-} from "./legacy-summary.js";
-import {
-  isSourceCurrent,
-  isSummaryAnchorType,
-  parseSummarySourceRefs,
-  recordSummarySources,
-  resolveSummarySourcesFromUrls,
-  resolveSummarySourcesFromReads,
-  suspendedSummaryAnchorIds,
-  suspendSummaries,
-  type SummaryAnchorType,
-  type SummaryRead,
-  type SummarySourceRef,
-} from "./summary-sources.js";
-import {
-  planSummaryRebuild,
-  writeRebuiltSummaryAnchor,
-  type SummaryRebuildPlan,
-  type SummaryRebuildWriteResult,
+import type { LegacySummaryState } from "./legacy-summary.js";
+import type { SummaryRead, SummarySourceRef } from "./summary-sources.js";
+import type {
+  SummaryRebuildPlan,
+  SummaryRebuildPlanRequest,
+  SummaryRebuildWriteResult,
+  SummaryRebuildWriteRequest,
 } from "./summary-rebuild.js";
+import { SummaryAnchors, type ResumeAnchor } from "./summary-anchors.js";
+export type { ResumeAnchor } from "./summary-anchors.js";
 
 import { registerFreshnessFactorFunction, invalidateOldRecords } from "./time-decay.js";
 import { hasPageBody, HAS_PAGE_BODY_EXPR, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
@@ -241,14 +228,6 @@ export interface ArmProvenance {
   fusedIds: string[];    // full fused id order (pre-limit, pre-secret-filter)
   scoreKind: "rank_fusion"; // fused score is a rank_fusion signal only
   texts: Map<number, string>; // rowid -> role + " " + content for title matching
-}
-
-export interface ResumeAnchor {
-  id: number;
-  sessionId: string;
-  anchorType: string;
-  payload: unknown;
-  createdAt: string;
 }
 
 export interface ChatSessionEntry {
@@ -701,6 +680,8 @@ export class SqliteSessionStore implements SessionStore {
   // instance per store, like the ledgers above, so repeated calls reuse its
   // prepared statements and its bounded block-vector queue.
   private pagesChunksInstance?: PagesAndChunks;
+  // Anchors and summaries live in ./summary-anchors.ts over this same connection.
+  private readonly summaryAnchors: SummaryAnchors;
   // relation extraction + arm telemetry (report-only, never gated).
   // alert-on-silence — event write failures and bootstrap degradation are counted.
   private readonly accessEventTel: AccessEventTelemetry = { writeFailures: 0, bootstrapFailed: false };
@@ -717,16 +698,12 @@ export class SqliteSessionStore implements SessionStore {
     hasFetchTicket: Database.Statement;
     searchRowForFetch: Database.Statement;
     searchResults: Database.Statement;
-    saveAnchor: Database.Statement;
-    getAnchors: Database.Statement;
     searchAllResults: Database.Statement;
     touchAccessed: Database.Statement;
     // append-only access event twin of touchAccessed (transaction-time log; never gated).
     insertAccessEvent: Database.Statement;
     // chain head lookup (latest event with non-NULL prev_hash).
     lastChainedEvent: Database.Statement;
-    // UPSERT for state-type anchors (consolidation_state).
-    saveAnchorUpsert: Database.Statement;
   };
 
   constructor(dbPath: string, opts?: {
@@ -953,8 +930,6 @@ export class SqliteSessionStore implements SessionStore {
       hasFetchTicket: this.db.prepare("SELECT 1 AS present FROM fetch_tickets WHERE session_id = ? AND kind = ? AND value = ?"),
       searchRowForFetch: this.db.prepare("SELECT r.url, r.title FROM retrieval_results r JOIN fetch_tickets t ON t.session_id = ? AND t.kind = 'search' AND t.value = CAST(r.id AS TEXT) WHERE r.id = ? AND r.archived = 0 AND r.quarantine IS NULL"),
       searchResults: this.db.prepare("SELECT r.id as rowid, r.session_id as sessionId, r.title, r.snippet, bm25(retrieval_results_fts) as rank FROM retrieval_results_fts JOIN retrieval_results r ON r.id = retrieval_results_fts.rowid WHERE retrieval_results_fts MATCH ? AND r.session_id = ? AND r.archived = 0 ORDER BY rank LIMIT ?"),
-      saveAnchor: this.db.prepare("INSERT INTO resume_anchors (session_id, anchor_type, payload) VALUES (?, ?, ?)"),
-      getAnchors: this.db.prepare("SELECT id, session_id as sessionId, anchor_type as anchorType, payload, created_at as createdAt FROM resume_anchors WHERE session_id = ? ORDER BY id"),
       // recall_memory searches the research archive (retrieval_results_fts), not messages.
       // ->: freshness_factor in ORDER BY + bi-temporal filter (valid_until IS NULL).
      // MemoryHit.role <-- r.title, MemoryHit.content <-- r.snippet (recall_memory maps these fields).
@@ -965,10 +940,10 @@ export class SqliteSessionStore implements SessionStore {
       // chained insert — prev_hash + schema_version(v1) + event_type per event.
       insertAccessEvent: this.db.prepare("INSERT INTO access_events (memory_id, prev_hash, schema_version, event_type, source_label) VALUES (?, ?, ?, ?, ?)"),
       lastChainedEvent: this.db.prepare("SELECT id, memory_id, accessed_at, prev_hash, schema_version, event_type, source_label FROM access_events WHERE prev_hash IS NOT NULL ORDER BY id DESC LIMIT 1"),
-      // UPSERT for state-type anchors.
-  
-      saveAnchorUpsert: this.db.prepare("INSERT INTO resume_anchors (session_id, anchor_type, payload) VALUES (?, ?, ?) ON CONFLICT(session_id, anchor_type) WHERE anchor_type = 'consolidation_state' DO UPDATE SET payload = excluded.payload, created_at = datetime('now')"),
     };
+    // Prepared with the rest of the store: broken SQL or schema fails at open,
+    // not on the first anchor write (some call sites are fail-open).
+    this.summaryAnchors = new SummaryAnchors(this.db);
   }
 
   // chain an access event onto the hash chain. Head-read + insert run in one
@@ -1747,190 +1722,51 @@ export class SqliteSessionStore implements SessionStore {
     return out;
   }
 
-  // saveAnchor with UPSERT semantics for state-type anchors.
-  // State-type anchors (consolidation_state) use an atomic INSERT ... ON
-  // CONFLICT DO UPDATE against the partial UNIQUE index (see schema.sql),
-  // keeping one row per (session_id, anchor_type) without a DELETE or a schema
-  // migration. All historical anchor types (query, fetch, sufficiency,
-  // rolling_summary, l2_recall) remain append-only INSERT — sufficiency joined
-  // them in #106.
-  //
-  // #263 (D9): a derived summary records the rows it was BUILT FROM, so a later
-  // correction can name exactly which summaries went stale instead of guessing
-  // by session or wording. The payload may carry `sources: SummarySourceRef[]`;
-  // the anchor insert and the dependency rows run in ONE transaction, so a
-  // summary never exists without its dependency list — and a concurrent reader
-  // never sees "summary live, dependencies missing".
-  //
-  // The version check happens HERE, inside that transaction: a summary whose
-  // source was already superseded (a correction landed between generation and
-  // this write) is written SUSPENDED, never marked valid. That is the ticket's
-  // "a summary built on an old version must not be re-marked as valid".
-  /**
-   * #263: summary anchors also carry their dependency list (see below).
-   * Returns nothing, like every other anchor write — the anchor id is only
-   * needed inside this store, where the insert already reports it.
-   */
+  // Anchors, suspensions and the summary rebuild flow live in
+  // ./summary-anchors.ts; these methods delegate.
   async saveAnchor(sessionId: string, anchorType: string, payload: unknown): Promise<void> {
-    const json = JSON.stringify(payload);
-    // write entry: anchors are searchable surfaces too — refuse secret payloads.
-    if (containsSecret(anchorType + " " + json)) return;
-    // ponytail: state-type anchors take the atomic UPSERT statement above;
-    // non-state anchors (including sufficiency, #106) stay append-only INSERT.
-    if (anchorType === "consolidation_state") {
-      this.stmts.saveAnchorUpsert.run(sessionId, anchorType, json);
-      return;
-    }
-    if (isSummaryAnchorType(anchorType)) {
-      this.saveSummaryAnchor(sessionId, anchorType, json, payload as { sources?: unknown });
-      return;
-    }
-    this.stmts.saveAnchor.run(sessionId, anchorType, json);
+    return this.summaryAnchors.saveAnchor(sessionId, anchorType, payload);
   }
 
-  /**
-   * Write one summary anchor plus its dependency rows, atomically.
-   *
-   * A source that is no longer current when this write commits means the
-   * summary describes a version another writer already replaced. The text is
-   * still stored (it is an honest record of what was generated), but the
-   * summary is inserted SUSPENDED so it can never be injected as the current
-   * conclusion. Nothing is invented to "fix" it — the rebuild ticket owns
-   * producing a fresh version.
-   */
-  private saveSummaryAnchor(
-    sessionId: string,
-    anchorType: SummaryAnchorType,
-    json: string,
-    payload: { sources?: unknown },
-  ): number {    const refs = parseSummarySourceRefs(payload?.sources);
-    const write = this.db.transaction((): number => {
-      const info = this.stmts.saveAnchor.run(sessionId, anchorType, json);
-      const anchorId = Number(info.lastInsertRowid);
-      if (refs.length > 0) {
-        // Checked against the CURRENT state at commit time, not at generation
-        // time: that is the whole point of doing it here.
-        const stale = refs.filter((ref) => !isSourceCurrent(this.db, ref));
-        recordSummarySources(this.db, { sessionId, anchorId, anchorType, sources: refs });
-        if (stale.length > 0) {
-          suspendSummaries(
-            this.db,
-            [{ sessionId, anchorId }],
-            {
-              kind: stale[0]!.kind,
-              id: stale[0]!.id,
-              reason: "the summary was built from " + stale.map((r) => r.kind + " " + r.id).join(", ") +
-                ", which had already been replaced when the summary was written",
-            },
-          );
-        }
-      }
-      return anchorId;
-    });
-    return write.immediate();
-  }
-
-  /**
-   * Summary anchors that must not be injected as the current conclusion.
-   *
-   * #263: a correction that replaced a fact those summaries were built from
-   * suspended them. Their text stays readable (`getAnchors`) for anyone
-   * investigating what the session once believed; this set only says which of
-   * them may no longer be injected.
-   */
   suspendedSummaryAnchorIds(sessionId: string): Set<number> {
-    return suspendedSummaryAnchorIds(this.db, sessionId);
+    return this.summaryAnchors.suspendedSummaryAnchorIds(sessionId);
   }
 
-  /**
-   * #264 (D9): what rebuilding one suspended summary would use, without calling
-   * a model.
-   *
-   * Current facts come from the recorded dependencies (resolved forward to the
-   * live version), the task text from this session's own stored user turns.
-   * `complete` is false whenever either half is short, so a caller can report
-   * the gap instead of presenting a partial rebuild as a full recovery.
-   */
-  planSummaryRebuild(req: {
-    sessionId: string;
-    anchorId: number;
-    factBudgetChars?: number;
-    taskBudgetChars?: number;
-    currentUserTurn?: string;
-  }): SummaryRebuildPlan {
-    const legacy = legacySummaryState(this.db, req.sessionId, req.anchorId);
-    return planSummaryRebuild(this.db, req, legacy ? { sources: legacy.sources,
-      reasons: legacy.status === "incomplete" ? legacy.reasons : [],
-    } : undefined);
+  planSummaryRebuild(req: SummaryRebuildPlanRequest): SummaryRebuildPlan {
+    return this.summaryAnchors.planSummaryRebuild(req);
   }
 
   prepareLegacySummary(sessionId: string, anchorId: number): LegacySummaryState | null {
-    return prepareLegacySummary(this.db, sessionId, anchorId);
+    return this.summaryAnchors.prepareLegacySummary(sessionId, anchorId);
   }
 
   claimLegacySummary(sessionId: string, anchorId: number, evidenceKey: string): boolean {
-    return claimLegacySummary(this.db, sessionId, anchorId, evidenceKey);
+    return this.summaryAnchors.claimLegacySummary(sessionId, anchorId, evidenceKey);
   }
 
   finishLegacySummary(sessionId: string, anchorId: number, evidenceKey: string,
     result: { outcome: string; reasons: string[]; newAnchorId: number | null; usage?: unknown }): void {
-    finishLegacySummary(this.db, sessionId, anchorId, evidenceKey, result);
+    this.summaryAnchors.finishLegacySummary(sessionId, anchorId, evidenceKey, result);
   }
 
-  /**
-   * #264 (D9): commit a rebuilt summary and clear the suspension it replaces.
-   *
-   * One transaction. The suspension is cleared only when the new anchor is
-   * current — a source that moved on during the model call leaves both versions
-   * suspended, which is the honest state (no stale fact injected) and lets a
-   * later turn try again.
-   */
-  writeRebuiltSummaryAnchor(req: Parameters<typeof writeRebuiltSummaryAnchor>[1]): SummaryRebuildWriteResult {
-    return writeRebuiltSummaryAnchor(this.db, req);
+  writeRebuiltSummaryAnchor(req: SummaryRebuildWriteRequest): SummaryRebuildWriteResult {
+    return this.summaryAnchors.writeRebuiltSummaryAnchor(req);
   }
 
-  /**
-   * Turn what a summary READ into the rows that back those reads.
-   *
-   * The exact form: a read may carry the archive row id the search path
-   * recorded, which distinguishes two versions of one URL. Without an id the
-   * URL bridge applies (current rows first, else every row). No text matching
-   * and no session guessing either way. See resolveSummarySourcesFromReads.
-   */
   resolveSummarySourcesFromReads(reads: SummaryRead[]): SummarySourceRef[] {
-    return resolveSummarySourcesFromReads(this.db, reads);
+    return this.summaryAnchors.resolveSummarySourcesFromReads(reads);
   }
 
-  /**
-   * Turn the URLs a summary read into the rows that currently hold them.
-   *
-   * The summary gap is distilled from the tool-result JSON the model saw, which
-   * carries `url` and not row ids, so this is the exact bridge — no text
-   * matching and no session guessing. See resolveSummarySourcesFromUrls.
-   */
   resolveSummarySources(urls: string[]): SummarySourceRef[] {
-    return resolveSummarySourcesFromUrls(this.db, urls);
+    return this.summaryAnchors.resolveSummarySources(urls);
   }
 
-  /**
-   * The dependencies already recorded for one anchor.
-   *
-   * Needed because a summary is generated from the previous summary PLUS the
-   * new gap: its dependencies are the previous version's plus the new
-   * material. Without inheriting them, a correction to an old fact would
-   * suspend the earlier summary but leave the newest one — which still states
-   * the replaced fact — happily injected.
-   */
   summarySourcesForAnchor(anchorId: number): SummarySourceRef[] {
-    const rows = this.db
-      .prepare("SELECT source_kind AS kind, source_id AS id FROM summary_sources WHERE anchor_id = ? ORDER BY id")
-      .all(anchorId) as SummarySourceRef[];
-    return rows;
+    return this.summaryAnchors.summarySourcesForAnchor(anchorId);
   }
 
   async getAnchors(sessionId: string): Promise<ResumeAnchor[]> {
-    const rows = this.stmts.getAnchors.all(sessionId) as Array<Omit<ResumeAnchor, "payload"> & { payload: string }>;
-    return rows.map((r) => ({ ...r, payload: JSON.parse(r.payload) }));
+    return this.summaryAnchors.getAnchors(sessionId);
   }
 
   // ---- entity link layer (write link + query arm) ----
