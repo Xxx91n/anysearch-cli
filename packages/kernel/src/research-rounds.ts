@@ -30,10 +30,6 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
-export interface ResearchRoundsProgress {
-  rounds: number;
-}
-
 export interface ResearchRoundsInput {
   question: string;
   depth: ResearchDepth;
@@ -46,7 +42,7 @@ export interface ResearchRoundsInput {
    * Written with the rounds started so far after each round's search returns
    * (an aborted round counts). A throw leaves it readable by the caller.
    */
-  progress: ResearchRoundsProgress;
+  progress: { rounds: number };
 }
 
 /** A round whose arm lists could not be read. Its results still merged. */
