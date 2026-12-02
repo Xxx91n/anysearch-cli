@@ -30,7 +30,7 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
-/** Mutable progress the caller can read if a later round throws. */
+/** Count the caller can read after a throw; the loop overwrites it each call. */
 export interface ResearchRoundsProgress {
   rounds: number;
 }
@@ -44,9 +44,8 @@ export interface ResearchRoundsInput {
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
   /**
-   * Mirror for the caller: after each round's search returns it is set to the
-   * rounds started so far (a round the caller aborts still counts, as it does
-   * in the returned `rounds`). Required so a new caller cannot silently read 0.
+   * Written with the rounds started so far after each round's search returns
+   * (an aborted round counts). A throw leaves it readable by the caller.
    */
   progress: ResearchRoundsProgress;
 }
@@ -91,6 +90,8 @@ export interface ResearchRoundsResult {
 export async function runResearchRounds(input: ResearchRoundsInput): Promise<ResearchRoundsResult> {
   const { question, depth, vertical, taskBudget, span, signal, engine } = input;
   const maxRounds = researchRoundCount(depth);
+  // A reused object must not carry the previous call's count into this one.
+  input.progress.rounds = 0;
 
   let allResults: NormalizedResult[] = [];
   let lastRoundSufficiency: Record<string, unknown> | undefined;

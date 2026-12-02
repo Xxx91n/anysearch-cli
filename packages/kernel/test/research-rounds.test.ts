@@ -255,6 +255,20 @@ test("a caller's progress object cannot change the returned round count", async 
   assert.equal(progress.rounds, 2, "the mirror is overwritten with the real count");
 });
 
+test("a reused progress object starts each call from zero", async () => {
+  const progress = { rounds: 99 };
+  const engine: ResearchRoundsEngine = {
+    retriever: { search: async () => { throw new Error("refused"); } },
+    credentialSources: undefined,
+    providerBuildErrors: {},
+  };
+  await assert.rejects(
+    runResearchRounds({ question: "q", depth: "brief", engine, progress }),
+    /refused/,
+  );
+  assert.equal(progress.rounds, 0, "the first round never returned, so nothing settled");
+});
+
 test("nextQuery keeps round 0 as asked and labels later rounds 1-based", async () => {
   assert.equal(nextQuery(0, "q"), "q");
   assert.equal(nextQuery(1, "q"), "q (round 2)");
