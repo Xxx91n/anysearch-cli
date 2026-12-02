@@ -882,7 +882,7 @@ export interface SummaryLegacyInput {
  * @param legacy - When given, its sources replace the ones recorded in
  *   `summary_sources`, its reasons are listed before this run's own reasons,
  *   and the previous summary text is not handed to the generator. A non-empty
- *   reason makes `complete` false.
+ *   legacy reasons list makes `complete` false.
  */
 export function planSummaryRebuild(
   db: Database.Database,
