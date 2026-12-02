@@ -80,7 +80,7 @@ test("arm lists, failures, answered arms and the crowned page are one report", (
       providersQueried: ["tavily", "exa", "anysearch"],
       providersFailed: ["exa"],
       providersCancelled: ["anysearch"],
-      providerErrorClasses: { exa: "transient" },
+      providerErrorClasses: { exa: "transient", tavily: "quota-exhausted" },
       providerErrorRetryAfterSeconds: { exa: 12 },
     }, 12),
     engine: engine(),
@@ -90,6 +90,7 @@ test("arm lists, failures, answered arms and the crowned page are one report", (
   assert.deepEqual(report.rounds[0].arms.answered, ["tavily"]);
   assert.deepEqual(report.rounds[0].arms.failed, ["exa"]);
   assert.deepEqual(report.rounds[0].arms.cancelled, ["anysearch"]);
+  assert.deepEqual(report.rounds[0].errorClasses, { exa: "transient", tavily: "quota-exhausted" });
   assert.equal(report.failures.length, 1);
   assert.equal(report.failures[0]?.errorClass, "transient");
   assert.equal(report.failures[0]?.retryAfterSeconds, 12);

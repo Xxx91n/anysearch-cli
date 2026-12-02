@@ -124,6 +124,23 @@ test("failed arms become the frozen wire keys, with hints and build errors", () 
   assert.deepEqual(wire.providerBuildErrors, { anysearch: "credential fault" });
 });
 
+test("the engine's whole class map survives, not just the failed arms", () => {
+  const failures = [{ provider: "exa", errorClass: "transient" as const }];
+  const value = report({
+    failures,
+    rounds: [{
+      round: 1,
+      arms: { queried: ["tavily", "exa"], answered: ["tavily"], failed: ["exa"], cancelled: [], buildErrors: {} },
+      errorClasses: { exa: "transient", tavily: "quota-exhausted" },
+      failures,
+      timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
+      outcome: "answer",
+    }],
+  });
+  const wire = serializeSearchReport(value, "text");
+  assert.deepEqual(wire.providerErrorClasses, { exa: "transient", tavily: "quota-exhausted" });
+});
+
 test("a clean search writes no failure group at all", () => {
   const wire = serializeSearchReport(report(), "text");
   for (const key of ["providersFailed", "providerErrorClasses", "providerErrorHints", "providerBuildErrors"]) {

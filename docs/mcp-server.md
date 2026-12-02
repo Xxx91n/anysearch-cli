@@ -159,7 +159,7 @@ the search carried none), `abstain` (null when the run did not abstain),
 exists it also carries `sufficiency` and the provider-failure fields
 (`providersFailed`, `providerErrorClasses`, `providerErrorHints`,
 `providerBuildErrors`). It carries `outcome`
-and, when set, the `abstain` marker, so a text-only reader gets the same verdict. For the search tools,
+and, when set, the `abstain` marker, so a text-only reader gets the same verdict. For `search_web`,
 `structuredContent` is the same report serialized a second time: it carries
 the page of results (`query`, `totalResults`, `showing`, `results` — at most
 10), the answers (`answers`, `answersAvailable`, `providerAnswers`), the
@@ -167,12 +167,14 @@ routed `vertical`, and all the metadata the text half has (the `sufficiency`
 verdict, attribution, abstain, outcome, which arms were asked and which were
 cut off, whether that left the pool short (`partial`) and the wait budget the
 call ran on (`deadlineMs`), how long each answered arm took, and the
-provider-failure fields). `research_web` also carries `citations` when it
-produces them. Both halves come from one report value through
+provider-failure fields). Both halves come from one report value through
 `serializeSearchReport`; the only allowed difference is the serializer's null
 placeholder table — the text half writes `abstain`, `attribution` and
 `vertical` as `null` when absent, the structured half leaves them out. A new
 report field appears in both halves because only the serializer writes it.
+`research_web` still builds its two halves separately and its
+`structuredContent` carries the metadata only; its `citations` stay in the
+text half until its own report migration.
 
 `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
@@ -358,11 +360,13 @@ Every `credentialSources` in the success rows above may itself carry
 `credentialFileFault` when the user credential file exists but cannot be used;
 the credential rules below describe it.
 
-Every successful search row also carries the same page of results in
+Every successful `search_web` row also carries the same page of results in
 `structuredContent` as in the text half — `query`, `totalResults`, `showing`,
 `results` (at most 10), `answers`, `answersAvailable`, `providerAnswers`, and
 `vertical` when one was routed. The rows below name the verdict and failure
 fields; the page is described under [Result shape](#result-shape).
+`research_web` keeps its current two-halves shape until its own report
+migration.
 
 Rules behind the table:
 

@@ -47,6 +47,9 @@ export interface RoundReport {
   arms: RoundArms;
   /** This round's failures. The whole call's union lives on SearchReport. */
   failures: FailureEntry[];
+  /** The engine's class channel exactly as written, whole map — `failures`
+   * names only the arms that failed, and a host envelope may carry more. */
+  errorClasses?: Record<string, ProviderErrorClass>;
   timing: { elapsedMs: number; providerElapsedMs: Record<string, number> };
   outcome: SearchOutcome;
   sufficiency?: SufficiencySignal;
@@ -137,9 +140,11 @@ export type SearchReportSurface = "text" | "structured";
  * per-surface field lists anywhere else.
  */
 
-function failureFields(report: SearchReport, buildErrors: Record<string, string>):
-  | Pick<SerializedSearchReport, "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors">
-  | undefined {
+function failureFields(
+  report: SearchReport,
+  buildErrors: Record<string, string>,
+  engineClasses: Record<string, ProviderErrorClass> | undefined,
+): Pick<SerializedSearchReport, "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors"> | undefined {
   if (report.failures.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
   const classes: Record<string, ProviderErrorClass> = {};
   const hints: Record<string, string> = {};
@@ -149,7 +154,9 @@ function failureFields(report: SearchReport, buildErrors: Record<string, string>
   }
   return {
     providersFailed: report.failures.map((failure) => failure.provider),
-    providerErrorClasses: classes,
+    // The engine's own map wins when the report kept it: an entry for an arm
+    // that did not fail rides along exactly as the old projection spread it.
+    providerErrorClasses: engineClasses === undefined ? classes : { ...engineClasses },
     ...(Object.keys(hints).length > 0 ? { providerErrorHints: hints } : {}),
     providerBuildErrors: { ...buildErrors },
   };
@@ -164,7 +171,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   const round = report.rounds[report.rounds.length - 1];
   if (!round) throw new Error("search report has no rounds");
   const detail = report.detail;
-  const failures = failureFields(report, round.arms.buildErrors);
+  const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
   const attribution = round.attribution ?? null;
   const abstain = report.verdict.abstain ?? null;
   const vertical = report.input.vertical ?? null;

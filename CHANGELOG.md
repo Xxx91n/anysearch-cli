@@ -1,6 +1,6 @@
 ## Unreleased — #828: search_web 的文本和结构化出自同一份检索报告
 
-一句话说清：**`search_web` 的 `structuredContent` 现在和文本半边是同一份检索报告的两个视图：结构化也带 `query`、`totalResults`、`showing`、一页最多 10 条结果、`answers`、`answersAvailable`、`providerAnswers` 和 `vertical`。文本半边原本就有的键一个没少、值没改；两半只在 serializer 的 null 占位表上不同（`abstain`、`attribution`、`vertical` 缺席时文本写 `null`、结构化省略）。**
+一句话说清：**`search_web` 的 `structuredContent` 现在和文本半边是同一份检索报告的两个视图：结构化也带 `query`、`totalResults`、`showing`、一页最多 10 条结果、`answers`、`answersAvailable`、`providerAnswers` 和 `vertical`。文本半边原本就有的键一个没少、值没改；唯一新增是调用方取消时也带 `interrupted: true`（结构化原本就有）。两半只在 serializer 的 null 占位表上不同（`abstain`、`attribution`、`vertical` 缺席时文本写 `null`、结构化省略）。**
 
 ### Changed
 

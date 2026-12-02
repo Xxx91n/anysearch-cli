@@ -82,6 +82,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       buildErrors: generation.providerBuildErrors,
     },
     failures,
+    ...(envelope.metadata.providerErrorClasses !== undefined ? { errorClasses: envelope.metadata.providerErrorClasses } : {}),
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
       providerElapsedMs: envelope.metadata.providerElapsedMs ?? {},
