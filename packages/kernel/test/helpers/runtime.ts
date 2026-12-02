@@ -31,7 +31,7 @@ const noopRetriever: RetrieverPort = {
     return {
       results: [],
       answers: [],
-      metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 0 },
+      metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 0, outcome: "answer" },
     };
   },
 };
