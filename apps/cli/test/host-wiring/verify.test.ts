@@ -22,8 +22,9 @@ class FakeChild {
   onKill: ((signal: NodeJS.Signals) => void) | undefined;
   private readonly closeListeners: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
   private readonly errorListeners: Array<(error: Error) => void> = [];
+  private readonly stdinErrorListeners: Array<(error: Error) => void> = [];
 
-  readonly stdin = {
+  readonly stdin: VerifyChild["stdin"] = {
     write: (chunk: string) => {
       this.written += chunk;
       this.onWrite?.(chunk);
@@ -33,7 +34,15 @@ class FakeChild {
       if (chunk) this.written += chunk;
       this.onEnd?.();
     },
+    on: (_event: "error", listener: (error: Error) => void) => {
+      this.stdinErrorListeners.push(listener);
+      return this.stdin;
+    },
   };
+
+  emitStdinError(error: Error): void {
+    for (const listener of [...this.stdinErrorListeners]) listener(error);
+  }
 
   kill(signal?: NodeJS.Signals): boolean {
     const actual = signal ?? "SIGTERM";
@@ -174,6 +183,43 @@ test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时
   assert.ok(Date.now() - started < 2_000, "测试自己的超时不该等到 5 秒");
 });
 
+test("SIGKILL 后还不 close：硬上限仍给 failed，不把 CLI 挂住", async () => {
+  const { spawn, children } = spawnStub(() => {
+    // 信号全忽略、永远不 close。
+  });
+  const started = Date.now();
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /20ms 内没走完/);
+  assert.deepEqual(children[0].kills, ["SIGTERM", "SIGKILL"]);
+  assert.ok(Date.now() - started < 2_000);
+});
+
+test("stdin 异步 EPIPE：记 failed，不让未捕获异常把 CLI 崩掉", async () => {
+  const { spawn } = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, null, "SIGTERM");
+    child.onWrite = () => {
+      queueMicrotask(() => child.emitStdinError(new Error("write EPIPE")));
+    };
+  });
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /写 stdin 失败/);
+  assert.match(checks[0].detail, /EPIPE/);
+});
+
+test("stdout 一直没有换行：超过上限就 failed，不无限涨内存", async () => {
+  const { spawn } = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, null, "SIGTERM");
+    child.onWrite = () => {
+      queueMicrotask(() => child.stdout.write("x".repeat(33 * 1024)));
+    };
+  });
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /stdout 超过/);
+});
+
 test("会话层：用当前产品的绝对 hook bin，适配器认得出、信封字段齐，ok 带 provenance", async () => {
   const calls: string[] = [];
   const base = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
@@ -201,6 +247,25 @@ test("codex / codebuddy 的 provenance 各说各的", async () => {
   assert.equal(codebuddyChecks[0].state, "ok", codebuddyChecks[0].detail);
   assert.match(codebuddyChecks[0].provenance ?? "", /Verified: CodeBuddy Code 2\.151\.0, 2026-09-16/);
   assert.match(codebuddyChecks[0].provenance ?? "", /ans-hook-codebuddy bin form has not been re-run/);
+});
+
+test("antigravity：喂 PreInvocation，拿到 injectSteps 才算认得出", async () => {
+  const calls: string[] = [];
+  const base = spawnStub(sessionResponder(JSON.stringify({ injectSteps: [{ ephemeralMessage: "routing card" }] })));
+  const spawn: VerifySpawn = (command, args, options) => {
+    calls.push(args[1]);
+    return base.spawn(command, args, options);
+  };
+  const checks = await verifyHost("antigravity", "user", ["session"], { spawn });
+  assert.equal(checks[0].state, "ok", checks[0].detail);
+  assert.equal(calls[0], "PreInvocation");
+  assert.match(checks[0].provenance ?? "", /Antigravity CLI \(agy\) 1\.2\.5/);
+});
+
+test("stderr 里正常的 decode 字样不算解码失败", async () => {
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "decoded 12 hits\n"));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "ok", checks[0].detail);
 });
 
 test("哑适配器只回 {}：会话层 failed", async () => {

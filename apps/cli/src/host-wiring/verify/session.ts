@@ -2,14 +2,20 @@
 // 退出码 0、stdout 能解析成对象、信封字段齐、stderr 没有解码失败行。
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
-import { errorMessage, startKillLadder, type KillLadder, type VerifyChild, type VerifySpawn } from "./child.js";
+import {
+  ChildProbe,
+  errorMessage,
+  stderrSuffix,
+  type ProbeOutcome,
+  type ProbeOutput,
+  type VerifySpawn,
+} from "./child.js";
 import { isRecord } from "./guards.js";
 import type { SessionPayload } from "./payloads.js";
-import type { ProbeOutcome } from "./types.js";
 
-const OUTPUT_LIMIT = 32 * 1024;
-// 适配器自己 catch 住异常时退 0、只往 stderr 写一行；这行不能当没事。
-const DECODE_FAILURE = /\[anysearch\] hook error|decode|解码|unexpected token|unexpected end of json|is not valid json|json\.parse/i;
+// 适配器 fail-open 时只往 stderr 写这一种行；带 decode / json.parse 的宽词会把
+// 正常告警误判成红，别加回来。
+const HOOK_FAILURE_LINE = /\[anysearch\] hook error:/;
 
 export interface SessionProbeOptions {
   payload: SessionPayload;
@@ -22,9 +28,50 @@ export interface SessionProbeOptions {
   killGraceMs: number;
 }
 
+function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: number | null, signal: NodeJS.Signals | null): ProbeOutcome {
+  const payload = options.payload;
+  if (code !== 0) {
+    return {
+      state: "failed",
+      detail: `退出码 ${String(code)}${signal ? `（signal=${signal}）` : ""}${stderrSuffix(output)}`,
+    };
+  }
+  const text = output.stdout.trim();
+  if (!text) {
+    return { state: "failed", detail: `stdout 是空的（退出码 0）${stderrSuffix(output)}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return {
+      state: "failed",
+      detail: `stdout 不是 JSON：${errorMessage(error)}；原文：${text.slice(0, 500)}${stderrSuffix(output)}`,
+    };
+  }
+  if (!isRecord(parsed)) {
+    return { state: "failed", detail: `stdout 解析出来不是对象：${text.slice(0, 500)}${stderrSuffix(output)}` };
+  }
+  const envelopeProblem = payload.checkEnvelope(parsed);
+  if (envelopeProblem) {
+    return {
+      state: "failed",
+      detail: `${payload.host} 信封不对：${envelopeProblem}；stdout：${text.slice(0, 1_000)}${stderrSuffix(output)}`,
+    };
+  }
+  const failureLine = output.stderr.split(/\r?\n/).find((line) => HOOK_FAILURE_LINE.test(line));
+  if (failureLine) {
+    return { state: "failed", detail: `stderr 有解码失败行：${failureLine.trim()}` };
+  }
+  return {
+    state: "ok",
+    detail: `${payload.host} 适配器认得出，信封字段齐（${payload.bin}）`,
+    provenance: payload.provenance,
+  };
+}
+
 /** 喂一次录制载荷，按四件事给结论。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
-  const payload = options.payload;
   if (!existsSync(options.bin)) {
     return Promise.resolve({
       state: "failed",
@@ -32,124 +79,27 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
     });
   }
 
-  let child: VerifyChild;
+  let probe: ChildProbe;
   try {
-    child = options.spawn(process.execPath, [options.bin, ...payload.argv], {
+    const child = options.spawn(process.execPath, [options.bin, ...options.payload.argv], {
       cwd: options.cwd,
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    probe = new ChildProbe(child, {
+      timeoutMs: options.timeoutMs,
+      killGraceMs: options.killGraceMs,
+      onTimeout: (output) => ({
+        state: "failed",
+        detail: `喂 ${options.bin} 后 ${options.timeoutMs}ms 内没有退出${stderrSuffix(output)}`,
+      }),
+      onClose: (code, signal, output) => evaluate(options, output, code, signal),
+    });
   } catch (error) {
-    return Promise.resolve({ state: "failed", detail: `起 ${payload.bin} 失败：${errorMessage(error)}` });
+    return Promise.resolve({ state: "failed", detail: `起 ${options.bin} 失败：${errorMessage(error)}` });
   }
 
-  // ES2022 libs (apps/cli) have no Promise.withResolvers; keep the executor form.
-  return new Promise<ProbeOutcome>((resolve) => {
-    let settled = false;
-    let outcome: ProbeOutcome | undefined;
-    let stdout = "";
-    let stderr = "";
-    let timeoutTimer: NodeJS.Timeout | undefined;
-    let ladder: KillLadder | undefined;
-
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeoutTimer);
-      ladder?.cancel();
-      child.stdout.removeAllListeners("data");
-      child.stderr.removeAllListeners("data");
-      child.stdout.pause();
-      child.stderr.pause();
-      resolve(outcome ?? { state: "failed", detail: "探针结束但没有任何结论" });
-    };
-
-    const stderrSuffix = () => {
-      const text = stderr.trim();
-      return text ? `；stderr：\n${text}` : "；stderr：<空>";
-    };
-
-    const evaluate = (code: number | null, signal: NodeJS.Signals | null): ProbeOutcome => {
-      if (code !== 0) {
-        return {
-          state: "failed",
-          detail: `退出码 ${String(code)}${signal ? `（signal=${signal}）` : ""}${stderrSuffix()}`,
-        };
-      }
-      const text = stdout.trim();
-      if (!text) {
-        return { state: "failed", detail: `stdout 是空的（退出码 0）${stderrSuffix()}` };
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch (error) {
-        return {
-          state: "failed",
-          detail: `stdout 不是 JSON：${errorMessage(error)}；原文：${text.slice(0, 500)}${stderrSuffix()}`,
-        };
-      }
-      if (!isRecord(parsed)) {
-        return { state: "failed", detail: `stdout 解析出来不是对象：${text.slice(0, 500)}${stderrSuffix()}` };
-      }
-      const envelopeProblem = payload.checkEnvelope(parsed);
-      if (envelopeProblem) {
-        return {
-          state: "failed",
-          detail: `${payload.host} 信封不对：${envelopeProblem}；stdout：${text.slice(0, 1_000)}${stderrSuffix()}`,
-        };
-      }
-      const decodeLine = stderr.split(/\r?\n/).find((line) => DECODE_FAILURE.test(line));
-      if (decodeLine) {
-        return { state: "failed", detail: `stderr 有解码失败行：${decodeLine.trim()}` };
-      }
-      return {
-        state: "ok",
-        detail: `${payload.host} 适配器认得出，信封字段齐（${payload.bin}）`,
-        provenance: payload.provenance,
-      };
-    };
-
-    // Design: 超时的结论是「没在 5 秒内退出」，不是「我发了信号」。先定结论
-    // 再收拾进程；清理走共用的 kill 阶梯。
-    const conclude = (result: ProbeOutcome) => {
-      if (outcome) return;
-      outcome = result;
-      clearTimeout(timeoutTimer);
-      ladder = startKillLadder(child, options.killGraceMs, finish);
-    };
-
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string | Buffer) => {
-      if (stdout.length < OUTPUT_LIMIT) stdout = (stdout + String(chunk)).slice(0, OUTPUT_LIMIT);
-    });
-
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string | Buffer) => {
-      if (stderr.length < OUTPUT_LIMIT) stderr = (stderr + String(chunk)).slice(0, OUTPUT_LIMIT);
-    });
-
-    child.on("error", (error) => {
-      conclude({ state: "failed", detail: `起 ${payload.bin} 失败：${errorMessage(error)}` });
-    });
-
-    child.on("close", (code, signal) => {
-      if (!outcome) outcome = evaluate(code, signal);
-      finish();
-    });
-
-    timeoutTimer = setTimeout(() => {
-      conclude({
-        state: "failed",
-        detail: `喂 ${payload.bin} 后 ${options.timeoutMs}ms 内没有退出${stderrSuffix()}`,
-      });
-    }, options.timeoutMs);
-
-    try {
-      child.stdin.end(JSON.stringify(payload.stdin(options.cwd)));
-    } catch (error) {
-      conclude({ state: "failed", detail: `写 hook stdin 失败：${errorMessage(error)}` });
-    }
-  });
+  probe.end(JSON.stringify(options.payload.stdin(options.cwd)));
+  return probe.done;
 }

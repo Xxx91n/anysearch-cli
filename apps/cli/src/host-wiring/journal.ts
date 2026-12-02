@@ -99,7 +99,15 @@ export function readJournal(root: string): { entries: JournalEntry[]; skipped: n
 /** 追加一行（append-only；写坏一行不影响已有行）。 */
 export function appendEntry(root: string, entry: JournalEntry): void {
   mkdirSync(root, { recursive: true });
-  writeFileSync(journalPath(root), JSON.stringify(entry) + "\n", { flag: "a" });
+  const file = journalPath(root);
+  writeFileSync(file, JSON.stringify(entry) + "\n", { flag: "a" });
+  try {
+    // checks.detail 可能带 stderr 原文（token、URL、用户路径），跟备份一样只给
+    // 当前用户读写；Windows 上 chmod 是空操作，别让它挡住记账。
+    chmodSync(file, 0o600);
+  } catch {
+    // 权限收紧失败不阻断写入。
+  }
 }
 
 /** 该宿主最近一条 entry（跨 op 取最新）。 */

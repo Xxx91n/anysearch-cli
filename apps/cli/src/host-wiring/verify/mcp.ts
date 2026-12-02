@@ -2,30 +2,29 @@
 // initialize → notifications/initialized → tools/list，两次排序后比对工具名。
 // 这里只回答「这份产品起不起得来、工具名对不对」，失败时把 stderr 原文带回去。
 import { existsSync } from "node:fs";
-import { errorMessage, startKillLadder, type KillLadder, type VerifyChild, type VerifySpawn } from "./child.js";
+import { KernelToolSchemas } from "@anysearch-cli/kernel";
+import {
+  ChildProbe,
+  errorMessage,
+  stderrSuffix,
+  type ProbeOutcome,
+  type VerifySpawn,
+} from "./child.js";
 import { isRecord } from "./guards.js";
-import type { ProbeOutcome } from "./types.js";
 
-// 与 apps/mcp/src/tools/index.ts 的 TOOL_REGISTRY 同一份名单。cli 不依赖
-// @anysearch-cli/mcp 的源码（产品构建把 MCP 打进自己的 mcp/dist），所以这里
-// 手抄一份；对不上时进程层会红，不会悄悄放过。
-export const EXPECTED_MCP_TOOLS = [
-  "ans_chat",
-  "query_knowledge",
-  "recall_memory",
-  "research_web",
-  "search_web",
-] as const;
+// kernel 的 schema key 就是 apps/mcp 那 5 个工具名，同一份上游；不再手抄。
+const EXPECTED_MCP_TOOLS = Object.keys(KernelToolSchemas);
 
 const INITIALIZE_ID = 1;
 const TOOLS_ID = 2;
-const PROTOCOL_VERSION = "2024-11-05";
-const STDERR_LIMIT = 32 * 1024;
+// 跟仓库其它 MCP 探针（scripts/mcp-smoke.mjs、dsh 插件）用同一个协议版本。
+const PROTOCOL_VERSION = "2025-11-25";
+const STDOUT_LIMIT = 32 * 1024;
 
 export interface McpProbeOptions {
   spawn: VerifySpawn;
-  /** 产品的 mcp bin 绝对路径；找不到时传 undefined。 */
-  mcpBin: string | undefined;
+  /** 产品的 mcp bin 绝对路径。 */
+  mcpBin: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
@@ -34,175 +33,136 @@ export interface McpProbeOptions {
 
 /** 起一次真实的 MCP 并比对工具名。 */
 export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
-  const bin = options.mcpBin;
-  if (!bin || !existsSync(bin)) {
+  if (!existsSync(options.mcpBin)) {
     return Promise.resolve({
       state: "failed",
-      detail: `找不到当前产品的 MCP 入口：${bin ?? "<未找到 bin/ans-mcp.cjs>"}`,
+      detail: `找不到当前产品的 MCP 入口：${options.mcpBin}`,
     });
   }
 
-  let child: VerifyChild;
+  let probe: ChildProbe;
   try {
-    child = options.spawn(process.execPath, [bin], {
+    const child = options.spawn(process.execPath, [options.mcpBin], {
       cwd: options.cwd,
       env: options.env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    probe = new ChildProbe(child, {
+      timeoutMs: options.timeoutMs,
+      killGraceMs: options.killGraceMs,
+      onTimeout: (output) => ({
+        state: "failed",
+        detail: `起 ans-mcp 后 ${options.timeoutMs}ms 内没走完 initialize → notifications/initialized → tools/list${stderrSuffix(output)}`,
+      }),
+      onClose: (code, signal, output) => ({
+        state: "failed",
+        detail: `ans-mcp 在 tools/list 之前退出（code=${String(code)}${signal ? `，signal=${signal}` : ""}）${stderrSuffix(output)}`,
+      }),
+      // tools/list 已经回来，但进程杀不掉：结论不能还写 ok，孤儿进程也算没收干净。
+      onHardCap: (outcome) => outcome.state === "ok"
+        ? { state: "failed", detail: outcome.detail + "；子进程没有在 SIGKILL 后退出" }
+        : outcome,
+    });
   } catch (error) {
     return Promise.resolve({ state: "failed", detail: `起 ans-mcp 失败：${errorMessage(error)}` });
   }
 
-  // ES2022 libs (apps/cli) have no Promise.withResolvers; keep the executor form.
-  return new Promise<ProbeOutcome>((resolve) => {
-    let settled = false;
-    let outcome: ProbeOutcome | undefined;
-    let started = false;
-    let stdoutBuf = "";
-    let stderr = "";
-    let timeoutTimer: NodeJS.Timeout | undefined;
-    let ladder: KillLadder | undefined;
+  let started = false;
+  let stdoutBuf = "";
 
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeoutTimer);
-      ladder?.cancel();
-      child.stdout.removeAllListeners("data");
-      child.stderr.removeAllListeners("data");
-      child.stdout.pause();
-      child.stderr.pause();
-      resolve(outcome ?? { state: "failed", detail: "探针结束但没有任何结论" });
-    };
+  const send = (message: unknown) => {
+    probe.write(JSON.stringify(message) + "\n");
+  };
 
-    const stderrSuffix = () => {
-      const text = stderr.trim();
-      return text ? `；stderr：\n${text}` : "；stderr：<空>";
-    };
+  const handleLine = (line: string) => {
+    let message: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) return;
+      message = parsed;
+    } catch {
+      // 非协议输出（日志之类）不当回包。
+      return;
+    }
 
-    // Design: 结论先定，进程后收——超时是「5 秒内没走完」，不是「我发了
-    // 信号」。清理走共用的 kill 阶梯，硬上限只负责不让 CLI 挂住。
-    const conclude = (result: ProbeOutcome) => {
-      if (outcome) return;
-      outcome = result;
-      clearTimeout(timeoutTimer);
-      ladder = startKillLadder(child, options.killGraceMs, () => {
-        if (outcome?.state === "ok") {
-          outcome = { state: "failed", detail: outcome.detail + "；子进程没有在 SIGKILL 后退出" };
-        }
-        finish();
-      });
-    };
-
-    const send = (message: unknown) => {
-      try {
-        child.stdin.write(JSON.stringify(message) + "\n");
-      } catch (error) {
-        conclude({ state: "failed", detail: `写 MCP 请求失败：${errorMessage(error)}` });
-      }
-    };
-
-    const handleLine = (line: string) => {
-      let message: Record<string, unknown>;
-      try {
-        const parsed: unknown = JSON.parse(line);
-        if (!isRecord(parsed)) return;
-        message = parsed;
-      } catch {
-        // 非协议输出（日志之类）不当回包。
-        return;
-      }
-
-      if (message.id === INITIALIZE_ID) {
-        if (message.error) {
-          conclude({ state: "failed", detail: `initialize 返回错误：${JSON.stringify(message.error)}${stderrSuffix()}` });
-          return;
-        }
-        if (!started) {
-          started = true;
-          send({ jsonrpc: "2.0", method: "notifications/initialized" });
-          send({ jsonrpc: "2.0", id: TOOLS_ID, method: "tools/list", params: {} });
-        }
-        return;
-      }
-
-      if (message.id !== TOOLS_ID) return;
+    if (message.id === INITIALIZE_ID) {
       if (message.error) {
-        conclude({ state: "failed", detail: `tools/list 返回错误：${JSON.stringify(message.error)}${stderrSuffix()}` });
-        return;
-      }
-
-      const result = message.result;
-      const tools = isRecord(result) && Array.isArray(result.tools) ? result.tools : null;
-      if (!tools) {
-        conclude({ state: "failed", detail: `tools/list 没回 tools 数组${stderrSuffix()}` });
-        return;
-      }
-      const actual = tools
-        .map((tool) => (isRecord(tool) && typeof tool.name === "string" ? tool.name : ""))
-        .filter((name) => name.length > 0)
-        .sort();
-      const expected: string[] = [...EXPECTED_MCP_TOOLS].sort();
-      const missing = expected.filter((name) => !actual.includes(name));
-      const extra = actual.filter((name) => !expected.includes(name));
-      if (missing.length === 0 && extra.length === 0 && actual.length === expected.length) {
-        conclude({ state: "ok", detail: `5 个工具名对得上：${actual.join(", ")}` });
-        return;
-      }
-      conclude({
-        state: "failed",
-        detail: `工具名对不上：缺 [${missing.join(", ")}]，多 [${extra.join(", ")}]${stderrSuffix()}`,
-      });
-    };
-
-    child.stdout.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string | Buffer) => {
-      stdoutBuf += String(chunk);
-      for (;;) {
-        const newline = stdoutBuf.indexOf("\n");
-        if (newline < 0) break;
-        const line = stdoutBuf.slice(0, newline).trim();
-        stdoutBuf = stdoutBuf.slice(newline + 1);
-        if (line) handleLine(line);
-      }
-    });
-
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string | Buffer) => {
-      if (stderr.length < STDERR_LIMIT) stderr = (stderr + String(chunk)).slice(0, STDERR_LIMIT);
-    });
-
-    child.on("error", (error) => {
-      conclude({ state: "failed", detail: `起 ans-mcp 失败：${errorMessage(error)}` });
-    });
-
-    child.on("close", (code, signal) => {
-      if (!outcome) {
-        outcome = {
+        probe.conclude({
           state: "failed",
-          detail: `ans-mcp 在 tools/list 之前退出（code=${String(code)}${signal ? `，signal=${signal}` : ""}）${stderrSuffix()}`,
-        };
+          detail: `initialize 返回错误：${JSON.stringify(message.error)}${probe.stderrSuffix()}`,
+        });
+        return;
       }
-      finish();
-    });
+      if (!started) {
+        started = true;
+        send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        send({ jsonrpc: "2.0", id: TOOLS_ID, method: "tools/list", params: {} });
+      }
+      return;
+    }
 
-    timeoutTimer = setTimeout(() => {
-      conclude({
+    if (message.id !== TOOLS_ID) return;
+    if (message.error) {
+      probe.conclude({
         state: "failed",
-        detail: `起 ans-mcp 后 ${options.timeoutMs}ms 内没走完 initialize → notifications/initialized → tools/list${stderrSuffix()}`,
+        detail: `tools/list 返回错误：${JSON.stringify(message.error)}${probe.stderrSuffix()}`,
       });
-    }, options.timeoutMs);
+      return;
+    }
 
-    send({
-      jsonrpc: "2.0",
-      id: INITIALIZE_ID,
-      method: "initialize",
-      params: {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: "ans-host-verify", version: "0" },
-      },
+    const result = message.result;
+    const tools = isRecord(result) && Array.isArray(result.tools) ? result.tools : null;
+    if (!tools) {
+      probe.conclude({ state: "failed", detail: `tools/list 没回 tools 数组${probe.stderrSuffix()}` });
+      return;
+    }
+    const actual = tools
+      .map((tool) => (isRecord(tool) && typeof tool.name === "string" ? tool.name : ""))
+      .filter((name) => name.length > 0)
+      .sort();
+    const expected = [...EXPECTED_MCP_TOOLS].sort();
+    const missing = expected.filter((name) => !actual.includes(name));
+    const extra = actual.filter((name) => !expected.includes(name));
+    if (missing.length === 0 && extra.length === 0) {
+      probe.conclude({ state: "ok", detail: `${expected.length} 个工具名对得上：${actual.join(", ")}` });
+      return;
+    }
+    probe.conclude({
+      state: "failed",
+      detail: `工具名对不上：缺 [${missing.join(", ")}]，多 [${extra.join(", ")}]${probe.stderrSuffix()}`,
     });
+  };
+
+  probe.child.stdout.on("data", (chunk: string | Buffer) => {
+    stdoutBuf += String(chunk);
+    if (stdoutBuf.length > STDOUT_LIMIT) {
+      probe.conclude({
+        state: "failed",
+        detail: `stdout 超过 ${STDOUT_LIMIT} 字节还没有换行，这个 bin 不像在说 JSON-RPC${probe.stderrSuffix()}`,
+      });
+      stdoutBuf = "";
+      return;
+    }
+    for (;;) {
+      const newline = stdoutBuf.indexOf("\n");
+      if (newline < 0) break;
+      const line = stdoutBuf.slice(0, newline).trim();
+      stdoutBuf = stdoutBuf.slice(newline + 1);
+      if (line) handleLine(line);
+    }
   });
+
+  send({
+    jsonrpc: "2.0",
+    id: INITIALIZE_ID,
+    method: "initialize",
+    params: {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: "ans-host-verify", version: "0" },
+    },
+  });
+
+  return probe.done;
 }

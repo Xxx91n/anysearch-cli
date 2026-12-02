@@ -1,25 +1,26 @@
 // 装完验证的两层探针：进程层真起 MCP 比工具名，会话层按宿主喂录制载荷。
-// 这里只产出 JournalCheck[]：不排版、不定退出码、不写 journal——接进 connect /
-// status 的那一层（#810）负责决定失败算不算红。
+// 这里只产出 JournalCheck[]：不排版、不定退出码、不写 journal——失败算不算红
+// 由调用方决定。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getHost } from "../hosts.js";
-import type { JournalCheck } from "../journal.js";
+import { installedProduct } from "../../build-identity.js";
+import { getHost, type HostFileDef } from "../hosts.js";
+import type { CheckLayer, JournalCheck } from "../journal.js";
 import {
   DEFAULT_KILL_GRACE_MS,
   DEFAULT_VERIFY_TIMEOUT_MS,
   defaultVerifySpawn,
   errorMessage,
+  type ProbeOutcome,
   type VerifySpawn,
 } from "./child.js";
-import { findProductRoot, productBin } from "./commands.js";
+import { productBin } from "./commands.js";
 import { probeMcp } from "./mcp.js";
-import { SESSION_PAYLOADS } from "./payloads.js";
+import { SESSION_HOSTS, SESSION_PAYLOADS, type SessionHost, type SessionPayload } from "./payloads.js";
 import { probeSession } from "./session.js";
-import type { ProbeOutcome, VerifyLayer, VerifyScope } from "./types.js";
 
-export type { JournalCheck, VerifyLayer, VerifyScope };
+export type { JournalCheck };
 
 export interface VerifyIo {
   /** 测试注入；不传就是真的 spawn。 */
@@ -29,13 +30,19 @@ export interface VerifyIo {
   /** SIGTERM 到 SIGKILL 之间的宽限。 */
   killGraceMs?: number;
   env?: NodeJS.ProcessEnv;
-  /** 固定探针目录；不传给会话层一个用完就删的中性临时目录。 */
+  /** 固定探针目录；不传给探针一个用完就删的中性临时目录。 */
   cwd?: string;
-  /** 当前产品根；不传从本模块位置向上找。 */
+  /** 当前产品根；不传用本进程所在安装的包根。 */
   productRoot?: string;
 }
 
-async function timed(layer: VerifyLayer, run: () => Promise<ProbeOutcome>): Promise<JournalCheck> {
+function sessionPayloadFor(host: string): SessionPayload | undefined {
+  return (SESSION_HOSTS as readonly string[]).includes(host)
+    ? SESSION_PAYLOADS[host as SessionHost]
+    : undefined;
+}
+
+async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promise<JournalCheck> {
   const started = Date.now();
   try {
     const outcome = await run();
@@ -58,8 +65,9 @@ async function timed(layer: VerifyLayer, run: () => Promise<ProbeOutcome>): Prom
 }
 
 /**
- * 会话层喂的是录制载荷，不是用户当前项目；一个用完就删的中性目录让
- * 「没有项目身份」这件事是稳定的，不随用户盘上的 .ans / 服务状态飘。
+ * 探针跑在一个用完就删的中性目录里，不拿用户当前项目当探针现场：
+ * MCP 启动时不会去搬用户项目里的旧目录，会话层的「没有项目身份」也不会
+ * 随用户盘上的 .ans / 服务状态飘。
  */
 function makeProbeCwd(fixed?: string): { cwd: string; cleanup: () => void } {
   if (fixed) return { cwd: fixed, cleanup: () => {} };
@@ -82,21 +90,21 @@ function makeProbeCwd(fixed?: string): { cwd: string; cleanup: () => void } {
  */
 export async function verifyHost(
   host: string,
-  scope: VerifyScope,
-  layers: readonly VerifyLayer[],
+  scope: HostFileDef["scope"],
+  layers: readonly CheckLayer[],
   io: VerifyIo = {},
 ): Promise<JournalCheck[]> {
   const def = getHost(host);
   if (!def || !def.files.some((file) => file.scope === scope)) return [];
 
-  const productRoot = io.productRoot ?? findProductRoot();
+  const productRoot = io.productRoot ?? installedProduct().packageRoot;
   const spawn = io.spawn ?? defaultVerifySpawn;
   const timeoutMs = io.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
   const killGraceMs = io.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const env = io.env ?? process.env;
-  const wantsSession = layers.includes("session");
-  const probeCwd = wantsSession ? makeProbeCwd(io.cwd) : null;
-  const processCwd = io.cwd ?? process.cwd();
+  const wantsProbeCwd = layers.some((layer) => layer === "process" || layer === "session");
+  const probeCwd = wantsProbeCwd ? makeProbeCwd(io.cwd) : null;
+  const cwd = probeCwd?.cwd ?? io.cwd ?? process.cwd();
 
   try {
     const checks: JournalCheck[] = [];
@@ -104,8 +112,8 @@ export async function verifyHost(
       if (layer === "process") {
         checks.push(await timed("process", () => probeMcp({
           spawn,
-          mcpBin: productRoot ? productBin(productRoot, "ans-mcp.cjs") : undefined,
-          cwd: processCwd,
+          mcpBin: productBin(productRoot, "ans-mcp"),
+          cwd,
           env,
           timeoutMs,
           killGraceMs,
@@ -113,26 +121,26 @@ export async function verifyHost(
         continue;
       }
 
-      const payload = SESSION_PAYLOADS[host];
-      if (!payload) continue;
-      const bin = productRoot ? productBin(productRoot, payload.bin) : undefined;
-      checks.push(await timed("session", () => {
-        if (!bin) {
-          return Promise.resolve({
-            state: "failed" as const,
-            detail: "找不到当前产品根，没法喂 hook bin",
-          });
-        }
-        return probeSession({
-          payload,
-          spawn,
-          bin,
-          cwd: probeCwd?.cwd ?? processCwd,
-          env,
-          timeoutMs,
-          killGraceMs,
+      const payload = sessionPayloadFor(host);
+      if (!payload) {
+        // 以后加宿主忘了配载荷，红的是探针，不是用户。
+        checks.push({
+          layer: "session",
+          state: "failed",
+          detail: `没有 ${host} 的录制载荷`,
+          ms: 0,
         });
-      }));
+        continue;
+      }
+      checks.push(await timed("session", () => probeSession({
+        payload,
+        spawn,
+        bin: productBin(productRoot, payload.bin),
+        cwd,
+        env,
+        timeoutMs,
+        killGraceMs,
+      })));
     }
     return checks;
   } finally {
