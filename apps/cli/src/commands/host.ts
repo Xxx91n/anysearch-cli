@@ -3,7 +3,7 @@
 // 密钥全程不看——接线不依赖任何 API key 配置。
 
 import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
-import { getHost, hostLocation, listHostIds } from "../host-wiring/hosts.js";
+import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -12,10 +12,9 @@ export interface HostCommandOptions {
 }
 
 function renderHelp(): string {
-  const hosts = listHostIds().map((id) => {
-    const host = getHost(id);
-    return host ? `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）` : `  ${id}`;
-  }).join("\n");
+  const hosts = Object.entries(HOSTS)
+    .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）`)
+    .join("\n");
   return `Usage: ans host <command> [host] [options]
 
 Commands:

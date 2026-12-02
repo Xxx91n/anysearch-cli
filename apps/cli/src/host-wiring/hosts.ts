@@ -206,9 +206,9 @@ export function listHostIds(): string[] {
 }
 
 /**
- * 宿主标题后面的位置说明：把 scope + relPath 拼一次，help / preview / status
- * 共用。项目级直接写相对路径，用户级补上 `~/`，同一级的多个文件用 ` + ` 连。
- * 今天四个宿主各只有一个 scope，两个文件也都在同一级。
+ * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
+ * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
+ * 项目级直接写相对路径，用户级补 `~/`，同一级的多个文件用 ` + ` 连。
  */
 export function hostLocation(host: HostDef): string {
   const parts: string[] = [];
