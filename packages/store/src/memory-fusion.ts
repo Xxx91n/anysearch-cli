@@ -213,7 +213,7 @@ export class MemoryFusion {
     for (const h of armHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of vecHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of relHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
-    for (const h of semHits) byId.set(h.rowid, h); // semantic ids must resolve on the single-query path (was silent drop, atomcode Spec-1)
+    for (const h of semHits) byId.set(h.rowid, h); // semantic ids must resolve on the single-query path (was a silent drop before)
     // RRF arms, in push order: FTS (1.0), content (1.0), vector (0.5), entity
     // (0.5), relation (0.5), semantic (0.5); an absent arm adds no list.
     // MemoryFusion consumes the registry — k_fusion.memory + weights.memory.
