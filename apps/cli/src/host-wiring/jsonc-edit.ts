@@ -79,7 +79,12 @@ function scanValueEnd(text: string, pos: number): number {
   if (ch === "[") return scanBracketEnd(text, pos);
   if (ch === '"') return scanStringEnd(text, pos);
   let i = pos;
-  while (i < text.length && text[i] !== "," && text[i] !== "}" && text[i] !== "]") i++;
+  while (
+    i < text.length
+    && text[i] !== "," && text[i] !== "}" && text[i] !== "]"
+    && text[i] !== " " && text[i] !== "\t" && text[i] !== "\r" && text[i] !== "\n"
+    && text[i] !== "/"
+  ) i++;
   return i;
 }
 
@@ -460,17 +465,7 @@ export function removeJsoncItem(text: string, path: JsoncPath, index: number): J
   const items = scanArrayItems(text, range.valueStart, range.valueEnd);
   const item = items[index];
   if (!item) return { ok: true, text };
-  let delStart = item.valueStart;
-  let delEnd = item.valueEnd;
-  if (item.commaBefore >= 0) {
-    // 前面有逗号：连逗号一起删（保留上一元素之后的空白开头）。
-    delStart = item.commaBefore;
-  } else {
-    // 首元素：看后面有没有逗号（后面还有成员就一起删）。
-    const after = skipWsAndComments(text, delEnd, range.valueEnd);
-    if (text[after] === ",") delEnd = after + 1;
-  }
-  return guardParse(text.slice(0, delStart) + text.slice(delEnd));
+  return guardParse(spliceOutEntry(text, item.valueStart, item.valueEnd, item.commaBefore, range.valueEnd));
 }
 
 // ---------------------------------------------------------------------------
@@ -500,17 +495,48 @@ export function removeJsoncPath(text: string, path: JsoncPath): JsoncEditResult 
   const members = scanObjectMembers(text, parentRange.valueStart, parentRange.valueEnd);
   const member = members.find((m) => m.keyName === last);
   if (!member) return { ok: true, text }; // 键不存在 → 幂等
-  let delStart = member.keyStart;
-  let delEnd = member.valueEnd;
-  if (member.commaBefore >= 0) {
-    // 前面有逗号：连逗号一起删（逗号前的空白保留，交给 JSON 容错）。
-    delStart = member.commaBefore;
-  } else {
-    // 首成员：看后面有没有逗号。
-    const after = skipWsAndComments(text, delEnd, parentRange.valueEnd);
-    if (text[after] === ",") delEnd = after + 1;
+  return guardParse(spliceOutEntry(text, member.keyStart, member.valueEnd, member.commaBefore, parentRange.valueEnd));
+}
+
+/**
+ * 从原文里抠掉一个条目（对象成员或数组元素）和它配对的那个逗号，
+ * 夹在条目和逗号之间的注释原样留下来。
+ */
+function spliceOutEntry(
+  text: string,
+  entryStart: number,
+  entryEnd: number,
+  commaBefore: number,
+  containerEnd: number,
+): string {
+  if (commaBefore >= 0) {
+    // 非首项：前面有逗号。逗号和条目之间只有空白时一块删掉（不留多余空行）；
+    // 夹了注释就分成两刀，只删逗号和条目本身，注释和它后面的换行原样留着。
+    const between = text.slice(commaBefore + 1, entryStart);
+    if (isBlank(between)) {
+      return text.slice(0, commaBefore) + text.slice(entryEnd);
+    }
+    return text.slice(0, commaBefore) + between + text.slice(entryEnd);
   }
-  return guardParse(text.slice(0, delStart) + text.slice(delEnd));
+  // 首项：看后面有没有逗号。有就一起处理，同样保住中间夹的注释。
+  const after = skipWsAndComments(text, entryEnd, containerEnd);
+  if (text[after] !== ",") {
+    return text.slice(0, entryStart) + text.slice(entryEnd);
+  }
+  const between = text.slice(entryEnd, after);
+  if (isBlank(between)) {
+    return text.slice(0, entryStart) + text.slice(after + 1);
+  }
+  return text.slice(0, entryStart) + between + text.slice(after + 1);
+}
+
+/** 一段文本是不是全是空白字符（不含任何注释）。 */
+function isBlank(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
