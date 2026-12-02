@@ -8,7 +8,7 @@ export * from "./num";
 export * from "./rrf";
 export * from "./fusion-registry";
 export * from "./content-trust";
-export { canonicalHostnames, hostMatchesEntry, hostnameProblem, isValidHostname, normalizeHostname } from "./url-decision";
+export { canonicalHostnames, hostMatchesEntry, hostnameProblem, normalizeHostname } from "./url-decision";
 export * from "./redact";
 export * from "./stderr";
 export * from "./url-identity";

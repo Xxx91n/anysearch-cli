@@ -234,7 +234,7 @@ export function resolve(
 }
 
 // Hostnames only, validated and stored in canonical spelling, so matching and the
-// policy hash never see two rules for `example.com.`/`example.com` (#774).
+// policy hash never see two rules for `example.com.`/`example.com`.
 function checkHostnameList(list: unknown, field: string): string[] {
   if (!Array.isArray(list)) throw new Error("Domain schema: sources." + field + " must be an array of hostnames");
   return canonicalHostnames(list, "Domain schema: sources." + field);
@@ -283,8 +283,8 @@ export function validate(schema: DomainSchema): void {
         throw new Error("Domain schema: sources.weights." + key + " must be a finite number > 0");
     }
   }
-  // #774: the lists are replaced by their canonical form here, at the one place
-  // every load path runs, so allow and deny carry the same spelling the matcher
+  // The lists are replaced by their canonical form here, at the one place every
+  // load path runs, so allow and deny carry the same spelling the matcher
   // compares against.
   if (schema.sources.urlAllowlist !== undefined) schema.sources.urlAllowlist = checkHostnameList(schema.sources.urlAllowlist, "urlAllowlist");
   // deny channel — first-class, evaluated last, never merged into allow.

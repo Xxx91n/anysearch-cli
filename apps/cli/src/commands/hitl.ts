@@ -78,7 +78,7 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
     }
   }
   // The new TOML has to load while it is still the temp copy, so a bad entry
-  // never reaches the real file (#774).
+  // never reaches the real file.
   let after: { allow: string[]; deny: string[] } = { allow: [], deny: [] };
   atomicWriteFileVerified(tomlPath, next.join("\n"), (tmp) => {
     const written = loadDomainAtPath(tmp, dirs);
@@ -142,7 +142,7 @@ export async function runHitl(args: string[]): Promise<number> {
   if (sub === "review" && allowHostArg) {
     // Same predicate the schema uses, before anything is written: a name the
     // loader would reject stops here, with the reason, and the TOML keeps the
-    // bytes it had (#774).
+    // bytes it had.
     const problem = hostnameProblem(allowHostArg);
     if (problem) {
       process.stderr.write(

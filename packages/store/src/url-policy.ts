@@ -34,7 +34,7 @@ export function parseEnvOverrideSwitch(raw: string | undefined | null): boolean 
 }
 
 // env entries validated to the same bar as the TOML list, with the same predicate
-// and normalization, so a trailing dot works here too (#774).
+// and normalization, so a trailing dot works here too.
 export function parseEnvHosts(raw: string | undefined | null): string[] {
   const entries = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   return canonicalHostnames(entries, "Refusing to start: " + ENV_URL_ALLOWLIST);
@@ -42,7 +42,7 @@ export function parseEnvHosts(raw: string | undefined | null): string[] {
 
 // canonical = sort(dedupe(normalize(hosts))) — the hash input contract.
 // Normalization is the matcher's, so `example.com.` and `example.com` are one
-// site and cannot produce two policy versions (#774).
+// site and cannot produce two policy versions.
 export function canonicalizeHosts(hosts: readonly string[]): string[] {
   return [...new Set(hosts.map(normalizeHostname).filter(Boolean))].sort();
 }
@@ -143,7 +143,7 @@ export function domainTomlPath(
 /**
  * Atomic write with a check in between: `verify` reads the temp copy, and only a
  * check that passes lets the rename happen, so a TOML the loader would reject
- * never replaces the real file (#774).
+ * never replaces the real file.
  *
  * A failed check removes the temp file and rethrows; the original is untouched.
  */

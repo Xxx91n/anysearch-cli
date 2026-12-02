@@ -144,7 +144,7 @@ export function loadDomainByName(
 /**
  * Load a domain TOML that is not at its final path yet — a temp copy waiting to
  * be renamed over the real file. `domainsDirs` is the chain the real file will
- * live on, so a `base` resolves exactly as it would after the rename (#774).
+ * live on, so a `base` resolves exactly as it would after the rename.
  */
 export function loadDomainAtPath(tomlPath: string, domainsDirs: string[]): DomainSchema {
   return loadDomain(tomlPath, parentLookup(domainsDirs));

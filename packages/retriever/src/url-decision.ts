@@ -97,7 +97,7 @@ function trimPunctuation(candidate: string): string {
 
 /**
  * The one spelling of a host: trimmed, lowercased, dots at either end dropped, so
- * `example.com.`, `.example.com` and `example.com` are one site (#774).
+ * `example.com.`, `.example.com` and `example.com` are one site.
  */
 export function normalizeHostname(value: string): string {
   return value.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
@@ -110,7 +110,7 @@ const MAX_HOSTNAME_LENGTH = 253;
 /**
  * Why this entry is not a hostname, or `undefined` when it is. Checked per label:
  * one label (`localhost`), dotted-decimal IPv4 and punycode are legal, an empty
- * label or a hyphen at either end is not — the caller can name the entry (#774).
+ * label or a hyphen at either end is not — the caller can name the entry.
  */
 export function hostnameProblem(value: unknown): string | undefined {
   if (typeof value !== "string") return "not a string";
@@ -125,8 +125,8 @@ export function hostnameProblem(value: unknown): string | undefined {
   return undefined;
 }
 
-/** The same question as a yes/no. */
-export function isValidHostname(value: unknown): boolean {
+/** The same question as a yes/no. True also means the value is a string. */
+export function isValidHostname(value: unknown): value is string {
   return hostnameProblem(value) === undefined;
 }
 
@@ -138,13 +138,13 @@ function invalidHostnameMessage(values: readonly unknown[], prefix: string): str
 
 /**
  * Validate a whole list and hand it back in canonical spelling, one entry per
- * site; throws naming every entry that is not a hostname (#774).
+ * site; throws naming every entry that is not a hostname.
  */
 export function canonicalHostnames(values: readonly unknown[], prefix: string): string[] {
   const good: string[] = [];
   const bad: unknown[] = [];
   for (const value of values) {
-    if (typeof value === "string" && isValidHostname(value)) good.push(value);
+    if (isValidHostname(value)) good.push(value);
     else bad.push(value);
   }
   if (bad.length > 0) throw new Error(invalidHostnameMessage(bad, prefix));
