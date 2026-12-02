@@ -1186,22 +1186,25 @@ function blobToFloat32(b: Buffer): Float32Array {
   return new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
 }
 
-export interface ConsolidateRunOptions {
+export type ConsolidateRunOptions = {
+  // Which materials to read — and the only way to name any. Both product entry
+  // points resolve caller input through resolveConsolidateScope, so a scope that
+  // reaches here is already validated. The two eval runners that used to rely on
+  // "omit it, read the whole archive" now pass `{ by: "archive" }` explicitly:
+  // a forgotten scope is a compile error, never a library-wide consolidation.
+  // Why judgment is in kernel and writing is here: see the Design note at the
+  // top of packages/kernel/src/consolidation.ts.
+  scope: ConsolidateScope;
+} & {
   dryRun?: boolean;
   thetaDup?: number;
   limit?: number;
-  // Which materials to read. Product entry points resolve caller input through
-  // resolveConsolidateScope, so this is already validated. Absent keeps the
-  // internal full-archive mode that the eval runner and the existing
-  // regression tests call directly; no product surface can reach it without
-  // an explicit scope.
-  scope?: ConsolidateScope;
   // D6: let one reliable material correct an existing knowledge row even
   // though it cannot pass the batch threshold (CLUSTER_MIN). Opt-in: the batch
   // gate stays the default, and a lone material may only UPDATE existing
   // knowledge, never ADD a new long-term conclusion.
   allowSingleEvidence?: boolean;
-}
+};
 
 /** A validated scope. The store derives every count it reports from this. */
 export interface ConsolidateScope {
@@ -1222,10 +1225,10 @@ export interface ConsolidateScope {
 // (see resolveCollisions); a replacement closed by THIS run keeps the
 // same-run conflict report it always had.
 //
-// Scope (D5/Q18): the scan reads only the resolved scope. The archive mode is
-// internal; both product entry points refuse to build it from a missing or
-// malformed caller scope, so a forgotten flag can never become "consolidate
-// everything".
+// Scope (D5/Q18): the scan reads only the resolved scope, and `opts.scope` is
+// required. The archive mode is a value a caller writes down (`{ by: "archive" }`),
+// never a default a forgotten argument can produce: both product entry points
+// refuse to build it from a missing or malformed caller scope.
 export async function consolidateMemoryRun(
   db: Database.Database,
   deps: {
@@ -1235,12 +1238,12 @@ export async function consolidateMemoryRun(
     verifyFinal?: ConsolidateFinalCheckFn;
     // #277: cross-script entity judge. Proposals only — see entity-alias.ts.
     judgeEntityAlias?: AliasJudgeFn;
-  } = {},
-  opts: ConsolidateRunOptions = {},
+  },
+  opts: ConsolidateRunOptions,
 ): Promise<ConsolidateReport> {
   const dryRun = opts.dryRun === true;
   const theta = opts.thetaDup ?? THETA_DUP;
-  const scope = opts.scope ?? { by: "archive" as const, sessionIds: [], memoryIds: [], sessionIdNotApplied: false };
+  const scope = opts.scope;
   const report: ConsolidateReport = {
     dryRun, clustersScanned: 0, clustersTriggered: 0,
     materialsFed: [], quotes: [], quotesMissing: 0, quotesMalformed: 0,

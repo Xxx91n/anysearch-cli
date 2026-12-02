@@ -28,6 +28,10 @@ function vecFor(input: string): Float32Array {
 }
 __setExtractorForTest(async (input: string) => ({ data: vecFor(input) }));
 
+// #778: `scope` is required. This file exercises the store-level pipeline over
+// the whole archive, so it spells that scope out instead of relying on a default.
+const ARCHIVE = { by: "archive" as const, sessionIds: [], memoryIds: [], sessionIdNotApplied: false };
+
 const dir = mkdtempSync(join(tmpdir(), "ans-cons-"));
 const dbPath = join(dir, "cons.db");
 const semRows = () => {
@@ -93,19 +97,19 @@ for (let i = 1; i <= 3; i++) {
 }
 
 // dry-run == apply prediction (D7-6), and dry-run writes nothing
-let rep = await store.consolidateMemory({ dryRun: true });
+let rep = await store.consolidateMemory({ scope: ARCHIVE, dryRun: true });
 assert(rep.dryRun === true && rep.clustersTriggered === 1, "dry-run triggers the one cluster");
 assert(rep.add === 1 && rep.noop === 0 && rep.update === 0, "dry-run predicts one ADD");
 assert(semRows().length === 0, "dry-run wrote nothing (rolled-back tx)");
 
-rep = await store.consolidateMemory();
+rep = await store.consolidateMemory({ scope: ARCHIVE });
 assert(rep.add === 1 && rep.semanticIds.length === 1, "apply writes exactly one semantic row (matches dry-run)");
 let sem = semRows();
 assert(sem.length === 1 && sem[0].vu === null, "one live semantic row");
 assert(Math.abs(sem[0].confidence - 0.92) < 1e-9, "fidelity confidence propagates to row");
 
 // rerun -> NOOP (same summary => cos 1.0 > 0.90); NOOP touches access_count
-let rep2 = await store.consolidateMemory();
+let rep2 = await store.consolidateMemory({ scope: ARCHIVE });
 assert(rep2.noop === 1 && rep2.add === 0 && rep2.update === 0, "rerun is NOOP (idempotent, D4)");
 assert(semRows()[0].ac === 1, "NOOP touched access_count");
 
@@ -122,7 +126,7 @@ const store2 = new SqliteSessionStore(dbPath, {
   consolidateClassify: () => ({ label: "supported", confidence: 0.95 }),
   ...CORRECTION_OK,
 });
-rep2 = await store2.consolidateMemory();
+rep2 = await store2.consolidateMemory({ scope: ARCHIVE });
 assert(rep2.update === 1, "contradicting summary -> UPDATE op (D4)");
 sem = semRows();
 assert(sem.length === 2 && sem.filter((r) => r.vu === null).length === 1, "UPDATE soft-closes old row, writes new (bi-temporal)");
@@ -147,7 +151,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
     consolidateClassify: () => ({ label: "unsupported", confidence: 0.1 }),
     ...CORRECTION_OK,
   });
-  const repNeg = await rejecting.consolidateMemory();
+  const repNeg = await rejecting.consolidateMemory({ scope: ARCHIVE });
   assert(repNeg.gateRejected === 1 && repNeg.add === 0 && repNeg.update === 0 && repNeg.noop === 0,
     "unsupported claim rejected by fidelity gate (D7-1); got gateRejected=" + repNeg.gateRejected);
   const gn = new Database(gateDb2, { readonly: true });
@@ -173,7 +177,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
       { url: "https://ex.com/delta/" + i, title: "Delta note v" + i, snippet: "Delta runs on Epsilon, revision " + i, source: "exa", evidence: 0.9, entity: "Delta" },
     ]);
   }
-  const rep4 = await seed.consolidateMemory();
+  const rep4 = await seed.consolidateMemory({ scope: ARCHIVE });
   assert(rep4.add === 1, "gate absent still runs ops (add expected here)");
   const gd = new Database(gateDb, { readonly: true });
   const gateRows = gd.prepare("SELECT confidence as c, valid_until as vu FROM semantic_memories ORDER BY id").all() as Array<{ c: number; vu: string | null }>;
@@ -187,7 +191,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
   // run above replaced every material of ITS cluster, so a rerun over that
   // archive skips it rather than re-summarizing replaced facts.
   const store4 = new SqliteSessionStore(dbPath, { consolidateSummarize: async () => SUMMARY_A });
-  rep2 = await store4.consolidateMemory();
+  rep2 = await store4.consolidateMemory({ scope: ARCHIVE });
   assert(rep2.supersededClusterSkipped === 1 && rep2.add === 0 && rep2.update === 0,
     "all materials replaced: the cluster is skipped, not re-summarized (got " +
     rep2.supersededClusterSkipped + ", add=" + rep2.add + ", update=" + rep2.update + ")");
@@ -213,7 +217,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
       { url: "https://ex.com/alpha/" + i, title: "Alpha build note v" + i, snippet: "Alpha uses Beta for builds, revision " + i, source: "exa", evidence: 0.9, entity: "AlphaBuild" },
     ]);
   }
-  const seededReport = await seed.consolidateMemory();
+  const seededReport = await seed.consolidateMemory({ scope: ARCHIVE });
   assert(seededReport.add === 1, "no checker setup: one knowledge row was built");
 
   const counter = new SqliteSessionStore(nocheckDb, {
@@ -221,7 +225,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
     consolidateClassify: () => ({ label: "supported", confidence: 0.95 }),
     // deliberately no verify / verifyFinal
   });
-  const repNoCheck = await counter.consolidateMemory();
+  const repNoCheck = await counter.consolidateMemory({ scope: ARCHIVE });
   assert(repNoCheck.update === 0 && repNoCheck.verifyRejected === 1,
     "no checker: a contradiction is refused, not replaced (update=" + repNoCheck.update + ", verifyRejected=" + repNoCheck.verifyRejected + ")");
   const refused = repNoCheck.verifyDetails[0];
@@ -265,7 +269,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
   // A store with no summarize seam at all: the cluster triggers, the missing
   // seam is reported, and nothing is written.
   const bare = new SqliteSessionStore(llmDb);
-  const repBare = await bare.consolidateMemory();
+  const repBare = await bare.consolidateMemory({ scope: ARCHIVE });
   assert(repBare.llmUnavailable === 1 && repBare.add === 0 && repBare.update === 0 && repBare.noop === 0,
     "missing summarize seam -> llmUnavailable, fail-open; got llmUnavailable=" + repBare.llmUnavailable);
   seed.close();
@@ -287,7 +291,7 @@ assert(JSON.parse(sem[1].src).length === 3, "UPDATE unions source episode ids");
   const quotesOnly = new SqliteSessionStore(qDb, {
     consolidateSummarize: async () => '<quotes>[1] "Omicron is served by Pi."</quotes>',
   });
-  const repQuotes = await quotesOnly.consolidateMemory();
+  const repQuotes = await quotesOnly.consolidateMemory({ scope: ARCHIVE });
   assert(repQuotes.noConclusion === 1 && repQuotes.add === 0 && repQuotes.update === 0,
     "a quotes-only reply writes nothing and counts as noConclusion (got " + repQuotes.noConclusion + ")");
   assert(repQuotes.llmUnavailable === 0, "a reply without a conclusion is not a model failure");
@@ -374,10 +378,10 @@ assert(prep.archived === 0 && prep.skipped === 1, "explicit pinned id refused at
         { url: "https://ex.com/pn" + i, title: "pnpm note v" + i, snippet: "pin drift note revision " + i, source: "exa", evidence: 0.9, entity: "PnpmPinning" },
       ]);
     }
-    const repA1 = await storeA.consolidateMemory();
+    const repA1 = await storeA.consolidateMemory({ scope: ARCHIVE });
     assert(repA1.add === 1 && repA1.noop === 0, "absent arm: first consolidate adds (got add=" + repA1.add + " noop=" + repA1.noop + ")");
     assert(repA1.embeddingAbsent === 0, "absent arm: no live rows yet -> no degraded decision counted");
-    const repA2 = await storeA.consolidateMemory();
+    const repA2 = await storeA.consolidateMemory({ scope: ARCHIVE });
     assert(repA2.noop === 1 && repA2.add === 0, "absent arm: verbatim rerun noops via theta_jac (got add=" + repA2.add + " noop=" + repA2.noop + ")");
     assert(repA2.embeddingAbsent === 1, "absent arm: degraded dedup decision counted (embeddingAbsent=" + repA2.embeddingAbsent + ")");
     const semRowsA = (() => { const d = new Database(dbPath2, { readonly: true }); const rows = d.prepare("SELECT COUNT(*) c FROM semantic_memories").get() as { c: number }; d.close(); return rows.c; })();

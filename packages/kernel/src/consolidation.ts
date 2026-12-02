@@ -9,6 +9,16 @@
 // never "free". A figure only counts as server-reported when the provider sent
 // it. Every dimension that never arrived is named in `missing[]` instead of
 // being rendered as a silent zero.
+//
+// Design (#758, #778): judging stays here, writing stays in the store. The four
+// prompts, the model call, its budget and the fidelity verdict answer "should
+// this fact be dropped, and what does it belong with" — judgment, so this
+// package owns them. SQL, transactions and write ordering answer "put it in the
+// cabinet and lock the door" — persistence, so `packages/store` owns those. The
+// boundary is exactly the five seams `consolidateMemoryRun(db, deps, opts)`
+// takes (summarize, classify, verify, verifyFinal, judgeEntityAlias): the store
+// calls them and reports what they said, this file decides what they say. No
+// transaction is opened here; no prompt is composed in the store.
 
 import {
   CONSOLIDATION_CLUSTER_TOKEN_BUDGET,

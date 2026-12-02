@@ -447,7 +447,9 @@ async function runArm(
       return result;
     };
     const run = await seeded.store.consolidateMemory(
-      {},
+      // #778: scope is required now. This eval reads the whole archive on
+      // purpose, so it says so instead of relying on a default.
+      { scope: { by: "archive", sessionIds: [], memoryIds: [], sessionIdNotApplied: false } },
       {
         summarize,
         classify: seams.classify,

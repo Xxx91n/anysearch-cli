@@ -531,7 +531,10 @@ export async function runCase(spec: CaseSpec, makeStore: StoreFactory = defaultF
           }
           case "consolidate": {
             // -1/2: consolidation against golden stubs; report counters are asserted directly.
-            const rep = await store.consolidateMemory();
+            const rep = await store.consolidateMemory(
+              // #778: scope is required; this golden reads the whole archive on purpose.
+              { scope: { by: "archive", sessionIds: [], memoryIds: [], sessionIdNotApplied: false } },
+            );
             const fails: string[] = [];
             if (op.expectAdd !== undefined && rep.add !== op.expectAdd) fails.push("add " + rep.add + " != " + op.expectAdd);
             if (op.expectNoop !== undefined && rep.noop !== op.expectNoop) fails.push("noop " + rep.noop + " != " + op.expectNoop);
