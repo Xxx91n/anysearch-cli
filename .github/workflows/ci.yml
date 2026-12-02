@@ -22,6 +22,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # 30 min: this job runs the full suite on top of build, pack and the two
+    # smokes, so it gets more room than install-smoke's 20; the cap only stops a
+    # wedged runner.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -34,27 +38,21 @@ jobs:
       - name: Validate calibration labels
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/eval-labels.mjs validate
-      - name: Preflight selection tests
+      # Design: one directory glob — a new scripts/test/*.test.mjs runs without
+      # anyone remembering to add a step, and every file here is stdlib node:test.
+      - name: Script tests — preflight rules, change policy, workflow checker, guards
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test "scripts/test/preflight-*.test.mjs"
-      - name: Change detection tests
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test scripts/test/ci-changes.test.mjs
-      - name: Workflow checker tests
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test scripts/test/check-workflows.test.mjs
-      - name: Backfill checks
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test scripts/test/badcase-backfill.test.mjs
-      - name: Dependabot coverage matches the workspace
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test scripts/test/dependabot-coverage.test.mjs
+        run: node --test "scripts/test/*.test.mjs"
       - name: Skill spec check — every SKILL.md, same rules as ans skill validate
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node scripts/check-skills.mjs
-      - name: Skill spec check tests
+      # Design: whole checkout, not the change set — the tripwire asks "does a
+      # second copy exist", which a diff cannot answer. `shell: bash` keeps the
+      # step identical on the windows leg; node parses `git ls-files -z` itself.
+      - name: URL policy check — one host rule, one file (whole checkout)
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: node --test scripts/test/check-skills.test.mjs
+        shell: bash
+        run: node scripts/check-url-policy.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"

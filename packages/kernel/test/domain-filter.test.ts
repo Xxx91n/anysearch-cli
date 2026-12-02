@@ -106,6 +106,85 @@ async function main() {
   const r6 = await eng5.search({ query: "q", mode: "fast", span: s6.sink });
   assert(s6.attrs["anysearch.outcome"] === "answer", "outcome=answer on surviving results");
 
+  // 6b. A deny list with no allow list still filters: no domain cap, but the
+  // denied host is dropped and nothing is sent up as includeDomains.
+  const cap6b = mockProvider("cap", ["https://bad.com/x", "https://good.com/y"], true);
+  const eng6b = new RetroaererdEngine([cap6b], {
+    urlPolicy: () => ({ allow: [], deny: ["bad.com"], policyVersion: "deny-only" }),
+    domainName: "docs",
+  });
+  const s6b = fakeSink();
+  const r6b = await eng6b.search({ query: "q", mode: "fast", span: s6b.sink });
+  assert(r6b.results.length === 1 && r6b.results[0].url.includes("good.com"),
+    "deny-only policy: the denied host is dropped, the rest survives (got " + JSON.stringify(r6b.results.map((r) => r.url)) + ")");
+  assert((cap6b as any).lastReq?.includeDomains === undefined, "deny-only policy: no includeDomains is sent");
+  const pre6b = s6b.events.find((e) => e.name === "retrieval.domain_filter.pre");
+  const sent6b = pre6b?.attributes?.["anysearch.domain_filter.sent"];
+  assert(Array.isArray(sent6b) && sent6b.length === 0, "deny-only audit: nothing went down as includeDomains");
+  const degraded6b = pre6b?.attributes?.["anysearch.domain_filter.degraded"] as string[] | undefined;
+  assert(Array.isArray(degraded6b) && degraded6b.join(",") === "cap",
+    "deny-only audit: every provider is named as post-filter-only (got " + JSON.stringify(degraded6b) + ")");
+
+  // 6c. Both lists empty: no cap at all, every result passes.
+  const cap6c = mockProvider("cap", ["https://anything.com/x"], true);
+  const eng6c = new RetroaererdEngine([cap6c], {
+    urlPolicy: () => ({ allow: [], deny: [], policyVersion: "empty" }),
+    domainName: "docs",
+  });
+  const r6c = await eng6c.search({ query: "q", mode: "fast" });
+  assert(r6c.results.length === 1, "empty policy: results untouched");
+
+  // 6d. A deny-only policy that drops every arrival abstains, but the reason
+  // names the denylist: "no results within allowed domains" is false when there
+  // is no allowlist.
+  const cap6d = mockProvider("cap", ["https://bad.com/x"], true);
+  const eng6d = new RetroaererdEngine([cap6d], {
+    urlPolicy: () => ({ allow: [], deny: ["bad.com"], policyVersion: "deny-only" }),
+    domainName: "docs",
+  });
+  const r6d = await eng6d.search({ query: "q", mode: "fast" });
+  assert(r6d.results.length === 0, "deny-only abstain: every arrival dropped");
+  assert(r6d.metadata.outcome === "abstain", "deny-only abstain: outcome=abstain");
+  assert(r6d.metadata.abstain?.reason === "domain_filter_denied", "deny-only abstain: reason names the denylist");
+  assert(r6d.metadata.abstain?.gate === "post", "deny-only abstain: gate=post");
+
+  // 6e. Both lists set and every arrival dropped: the gate cannot say which
+  // list did it, so the reason names neither and the CLI must not blame the
+  // allowlist when the denylist may have done it.
+  const cap6e = mockProvider("cap", ["https://bad.docs.example/x", "https://other.com/y"], true);
+  const eng6e = new RetroaererdEngine([cap6e], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: ["bad.docs.example"], policyVersion: "both" }),
+    domainName: "docs",
+  });
+  const r6e = await eng6e.search({ query: "q", mode: "fast" });
+  assert(r6e.results.length === 0, "both lists: every arrival dropped");
+  assert(r6e.metadata.abstain?.reason === "domain_filter_blocked", "both lists: reason does not pick a list");
+  assert(r6e.metadata.abstain?.gate === "post", "both lists: gate=post");
+
+  // 6f. Both lists set, but every drop is a deny match: the denylist alone
+  // accounts for the empty pool, so the reason may still name it.
+  const cap6f = mockProvider("cap", ["https://bad.docs.example/x"], true);
+  const eng6f = new RetroaererdEngine([cap6f], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: ["bad.docs.example"], policyVersion: "both-deny" }),
+    domainName: "docs",
+  });
+  const r6f = await eng6f.search({ query: "q", mode: "fast" });
+  assert(r6f.results.length === 0, "both lists, all denied: every arrival dropped");
+  assert(r6f.metadata.abstain?.reason === "domain_filter_denied", "both lists, all denied: reason names the denylist");
+
+  // 6g. An arrival whose URL cannot be parsed is neither an allowlist miss nor
+  // a deny match. The reason must stay neutral instead of blaming a whitelist
+  // that never saw a valid host.
+  const cap6g = mockProvider("cap", ["javascript:alert(1)"], true);
+  const eng6g = new RetroaererdEngine([cap6g], {
+    urlPolicy: () => ({ allow: ["docs.example"], deny: [], policyVersion: "invalid-url" }),
+    domainName: "docs",
+  });
+  const r6g = await eng6g.search({ query: "q", mode: "fast" });
+  assert(r6g.results.length === 0, "invalid url: dropped");
+  assert(r6g.metadata.abstain?.reason === "domain_filter_blocked", "invalid url: reason does not blame the allowlist");
+  assert(r6g.metadata.abstain?.gate === "post", "invalid url: gate=post");
+
   // 7. No policy resolver -> legacy behavior (no events, no abstain, no filtering).
   const eng7 = new RetroaererdEngine([mockProvider("m", ["https://anything.com/x"], false)]);
   const s7 = fakeSink();

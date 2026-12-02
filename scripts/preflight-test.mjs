@@ -72,10 +72,11 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // Design: one `node --test` per group — a red group is named by the run that
 // failed, instead of parsed out of a reporter.
 //
-// Design: a full run covers the shared judgments too — the gate is the only
-// mechanical stop before a push, so a broken change policy, workflow checker,
-// backfill fixture check or dependabot directory check should not wait for CI to
-// notice. Incremental pushes skip all of it.
+// Design: a full run covers every scripts/test guard — the gate is the only
+// mechanical stop before a push, so a broken URL policy guard, change policy,
+// workflow checker, backfill fixture check, dependabot directory check, skill
+// checker or probe helper should not wait for CI to notice. Incremental pushes
+// skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.
@@ -84,10 +85,13 @@ function gateGroups() {
   if (override) return [{ name: "PREFLIGHT_GATE_TESTS override", files: override.split(",") }];
   return [
     { name: "push gate", files: ["scripts/test/preflight-*.test.mjs"] },
+    { name: "URL policy guard", files: ["scripts/test/check-url-policy.test.mjs"], shared: true },
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
     { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },
     { name: "dependabot coverage", files: ["scripts/test/dependabot-coverage.test.mjs"], shared: true },
+    { name: "skill spec check", files: ["scripts/test/check-skills.test.mjs"], shared: true },
+    { name: "probe process ownership", files: ["scripts/test/probe-process.test.mjs"], shared: true },
   ];
 }
 

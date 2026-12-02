@@ -45,13 +45,27 @@ async function main() {
   assert(searchExitCode({ outcome: "empty", failOnAbstain: true }) === 1, "no abstain + flag -> still 1");
 
   // 2. One-line message contract: domain + pre/post counts + gate.
-  const line = formatAbstainLine({ domain: "docs", preFiltered: 10, postFiltered: 0, gate: "post" });
+  const line = formatAbstainLine({ reason: "domain_filter_empty", domain: "docs", preFiltered: 10, postFiltered: 0, gate: "post" });
   assert(line.split(String.fromCharCode(10)).length === 1, "abstain message is a single line");
   for (const tok of ["abstain", "docs", "pre-filtered 10", "post-filtered 0", "gate post"]) {
     assert(line.includes(tok), "abstain line missing token: " + tok);
   }
-  const cold = formatAbstainLine({ domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  const cold = formatAbstainLine({ reason: "domain_filter_empty", domain: "cold", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  assert(cold.includes("no results came back for cold domain"), "zero arrivals names the checked domain");
+  assert(!cold.includes("within allowed"), "zero arrivals has no allowed domain to name");
   assert(cold.includes("gate pre"), "cold-domain line reports gate=pre");
+  const denyOnlyEmpty = formatAbstainLine({ reason: "domain_filter_empty", preFiltered: 0, postFiltered: 0, gate: "pre" });
+  assert(denyOnlyEmpty.includes("no results came back"), "deny-only zero arrivals says nothing came back");
+  assert(!denyOnlyEmpty.includes("within allowed"), "deny-only zero arrivals claims no allowlist");
+  const denied = formatAbstainLine({ reason: "domain_filter_denied", preFiltered: 4, postFiltered: 0, gate: "post" });
+  assert(denied.includes("denylist"), "deny-only line says the denylist did it");
+  assert(!denied.includes("allowed"), "deny-only line does not claim an allowlist");
+  assert(denied.includes("pre-filtered 4"), "deny-only line still carries the counts");
+  const blocked = formatAbstainLine({ reason: "domain_filter_blocked", domain: "docs", preFiltered: 2, postFiltered: 0, gate: "post" });
+  assert(blocked.includes("blocked by the domain policy"), "both-list line names the policy, not one list");
+  assert(!blocked.includes("allowed"), "both-list line does not blame the allowlist");
+  assert(!blocked.includes("denylist"), "both-list line does not blame only the denylist");
+  assert(blocked.includes("pre-filtered 2"), "both-list line still carries the counts");
 
   // 3. Provider build-failure absence line (#180): id + safe category per
   // absent arm on one line, undefined when the record is empty (zero-noise
@@ -260,7 +274,8 @@ async function main() {
       });
       const def = await run([]);
       assert(def.code === 0, "stub abstain default exit 0 (got " + def.code + ") out=" + def.out.slice(-300));
-      assert(/abstain: no results within allowed cold domain/.test(def.out), "stub abstain line printed");
+      assert(/abstain: no results came back for cold domain/.test(def.out), "zero arrivals names the checked domain");
+      assert(!/within allowed/.test(def.out), "zero arrivals names no allowed domain");
       const strict = await run(["--fail-on-abstain"]);
       assert(strict.code === 3, "stub abstain --fail-on-abstain exit 3 (got " + strict.code + ")");
     } finally {

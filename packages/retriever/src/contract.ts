@@ -429,6 +429,9 @@ export interface EnvelopeFailedCredentialSources {
 }
 export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | EnvelopeFailedCredentialSources;
 
+/** Why the domain policy left nothing. */
+export type AbstainReason = "domain_filter_empty" | "domain_filter_denied" | "domain_filter_blocked";
+
 // Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
   results: NormalizedResult[];
@@ -494,7 +497,14 @@ export interface FusedEnvelope {
     // one-line message (exit 0) and MCP structuredContent.abstain (isError:false).
     abstain?: {
       abstain: true;
-      reason: "domain_filter_empty";
+      // `domain_filter_empty`: the allowlist left nothing, or no policy list
+      // existed; `gate: "pre"` means the providers returned nothing.
+      // `domain_filter_denied`: the denylist dropped every arrival — a
+      // deny-only policy, or a mixed policy where every drop was a deny match.
+      // `domain_filter_blocked`: the gate cannot attribute every removal to one
+      // list — the allowlist and denylist each dropped an arrival, or an
+      // arrival's URL did not parse. Callers must not blame the allowlist.
+      reason: AbstainReason;
       domain?: string;
       preFiltered: number;
       postFiltered: number;

@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./canonical-json": "./src/canonical-json.ts",
     "./num": "./src/num.ts",
+    "./url-decision": "./src/url-decision.ts",
+    "./tlds.generated": "./src/tlds.generated.ts",
     "./providers": "./src/providers/index.ts"
   },
   "scripts": {

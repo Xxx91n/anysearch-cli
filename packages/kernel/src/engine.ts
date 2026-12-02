@@ -4,8 +4,8 @@
 // request-level deadline + abort_all + drain, providers_cancelled distinct state, RRF(k=60) fusion.
 // JS adaptation: Promise.all + Promise.race + AbortController; the deadline runs from fan-out.
 
-import type { SearchProvider, SearchRequest, NormalizedResult, FusedEnvelope, SufficiencySignal, ProviderAnswer, WebProviderLedger, ProviderEnvelope, ProviderErrorClass } from "@anysearch-cli/retriever";
-import { rrfRank, FUSION_REGISTRY, SCORE_KIND, sanitizeRetrieved, shouldAllowUrl, canonicalizeVertical, classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, classifySearchOutcome, isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
+import type { SearchProvider, SearchRequest, NormalizedResult, FusedEnvelope, SufficiencySignal, ProviderAnswer, WebProviderLedger, ProviderEnvelope, ProviderErrorClass, AbstainReason } from "@anysearch-cli/retriever";
+import { rrfRank, FUSION_REGISTRY, SCORE_KIND, sanitizeRetrieved, decideUrlPolicy, type UrlPolicyDecision, canonicalizeVertical, classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, classifySearchOutcome, isPositiveWholeInt, normalizeUrlIdentity } from "@anysearch-cli/retriever";
 import { randomUUID } from "node:crypto";
 import type { Query, RetrieverPort } from "./ports";
 import type { BudgetLedgerPort, ResumeAnchorsPort } from "./ports";
@@ -201,22 +201,17 @@ function computeVariance(values: number[]): number {
   return values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
 }
 
-// post-filter adjudication — reuses shouldAllowUrl so the gate
+// post-filter adjudication — reuses decideUrlPolicy so the gate
 // shares the store-level policy semantics (deny evaluated first; an allow entry
-// matches host or subdomain suffix; the user-labelled early-allow branch is
-// irrelevant because the label here is always "retrieved"). Scheme-less
-// normalized URLs get an https:// prefix so URL parsing sees the same host.
+// matches host or subdomain suffix; every verdict but "allow" drops).
+// Scheme-less normalized URLs get an https:// prefix so URL parsing sees the
+// same host.
 function adjudicateUrlPolicy(
   url: string,
   policy: { allow: readonly string[]; deny: readonly string[] },
-): boolean {
+): UrlPolicyDecision {
   const withScheme = url.includes("://") ? url : "https://" + url;
-  return shouldAllowUrl(
-    withScheme,
-    { source: "retrieved", traceId: "domain-filter" },
-    policy.allow,
-    policy.deny,
-  ).allowed;
+  return decideUrlPolicy(withScheme, policy.allow, policy.deny);
 }
 
 export class RetroaererdEngine {
@@ -238,8 +233,9 @@ export class RetroaererdEngine {
   // root (which owns the revision-root file I/O). Absent = legacy 0.6 floor.
   private attributionCalibration?: AttributionCalibration;
   // request-time domain URL policy resolver (allow/deny/
-  // policyVersion) + active domain name for audit attributes. Absent resolver or
-  // empty allow = domain filtering inactive (full fanout, legacy behavior). The
+  // policyVersion) + active domain name for audit attributes. Absent resolver =
+  // filtering inactive (full fanout, legacy behavior); a deny list alone still
+  // counts as active, and an empty allow list is no cap rather than an off switch. The
   // resolver is invoked inside every search() — no cached policy snapshot lives
   // in the retriever (AFR tag-freshness lesson: 9.7% re-leak on stale snapshots).
   private urlPolicy?: () => { allow: readonly string[]; deny: readonly string[]; policyVersion: string };
@@ -359,19 +355,28 @@ export class RetroaererdEngine {
     }
 
     // domain policy resolved per request — the resolver reads
-    // the single source via a lazy-mtime reloader; nothing is cached in
-    // the retriever. Empty allow = policy inactive (fail-open full fanout).
+    // the single source via a lazy-mtime reloader; nothing is cached in the retriever.
     const domainPolicy = this.urlPolicy?.() ?? null;
-    const domainActive = !!domainPolicy && domainPolicy.allow.length > 0;
+    // Design: a deny list alone still decides something — results from those hosts
+    // must be dropped. An empty allow list is no cap, not an inactive policy.
+    const domainActive = !!domainPolicy && (domainPolicy.allow.length > 0 || domainPolicy.deny.length > 0);
+    // Only a non-empty allow list can be sent to a provider as includeDomains.
+    const domainCapped = !!domainPolicy && domainPolicy.allow.length > 0;
     // Capability-negotiated pre-filter: includeDomains is sent only to providers
     // that declare domainFilterSupported; the rest degrade to post-filter-only
     // and are named in the pre audit event (no faked filtering).
-    const sentProviders = domainActive
+    const sentProviders = domainCapped
       ? allProviders.filter((p) => p.domainFilterSupported).map((p) => p.id)
       : [];
-    const degradedProviders = domainActive
-      ? allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id)
-      : [];
+    // Design: with no allow list there is nothing to send as includeDomains, so
+    // every provider filters afterwards — naming them keeps a deny-only audit row
+    // from reading as "nothing was filtered".
+    let degradedProviders: string[] = [];
+    if (domainCapped) {
+      degradedProviders = allProviders.filter((p) => !p.domainFilterSupported).map((p) => p.id);
+    } else if (domainActive) {
+      degradedProviders = allProviders.map((p) => p.id);
+    }
     if (domainActive) {
       q.span?.addEvent("retrieval.domain_filter.pre", {
         "anysearch.domain": this.domainName ?? "",
@@ -417,7 +422,7 @@ export class RetroaererdEngine {
     const providerRequest = (p: SearchProvider): SearchRequest => {
       const req: SearchRequest = { query: q.query, mode: q.mode };
       if (q.maxResults !== undefined) req.maxResults = q.maxResults;
-      if (domainActive && p.domainFilterSupported) req.includeDomains = [...domainPolicy.allow];
+      if (domainCapped && p.domainFilterSupported) req.includeDomains = [...domainPolicy.allow];
       // Capability-negotiated vertical passthrough: non-declaring providers keep
       // the general fanout (hint semantics — a lost hint never kills the arm).
       if (verticalActive && p.verticalDomainSupported) req.vertical = resolvedVertical;
@@ -518,6 +523,8 @@ export class RetroaererdEngine {
     // gate removals (dedup collapse must not inflate it); survivors = allResults.size.
     let gateIn = 0;
     let gateDropped = 0;
+    let gateDenied = 0;
+    let gateAllowMissed = 0;
     let gateSurvivors = 0;
     // Request-level deadline: the clock starts at fan-out, not when enough
     // results arrive. Unsettled arms are aborted at the deadline; if every arm
@@ -646,8 +653,16 @@ export class RetroaererdEngine {
             };
             // authoritative egress gate — adjudicated on the
             // sanitized result URL so out-of-domain entries never reach fusion,
-            // MVSS, attribution, or output. Deny wins (shouldAllowUrl order).
-            if (domainActive && !adjudicateUrlPolicy(r.url, domainPolicy)) { gateDropped += 1; continue; }
+            // MVSS, attribution, or output. Deny wins (decideUrlPolicy order).
+            if (domainActive) {
+              const verdict = adjudicateUrlPolicy(r.url, domainPolicy);
+              if (verdict !== "allow") {
+                gateDropped += 1;
+                if (verdict === "deny") gateDenied += 1;
+                else if (verdict === "ask") gateAllowMissed += 1;
+                continue;
+              }
+            }
             gateSurvivors += 1;
             const norm = normalizeUrlIdentity(r.url);
             if (!allResults.has(norm)) {
@@ -802,6 +817,20 @@ export class RetroaererdEngine {
         ...armCounts,
       });
     }
+    // Attribute the drop only when one cause accounts for every removal. A deny
+    // match is not "outside the allowed domains": the denylist overrode the
+    // allowlist. A pure allowlist miss is the allowlist story. Anything else —
+    // both lists contributing, or an arrival whose URL did not parse — cannot
+    // be pinned on one list, so the reason stays neutral and the CLI/MCP line
+    // names neither.
+    let abstainReason: AbstainReason;
+    if (!domainPolicy || gateDropped === 0 || gateAllowMissed === gateDropped) {
+      abstainReason = "domain_filter_empty";
+    } else if (gateDenied === gateDropped) {
+      abstainReason = "domain_filter_denied";
+    } else {
+      abstainReason = "domain_filter_blocked";
+    }
 
     const envelope: FusedEnvelope = {
       results: rankedResults,
@@ -845,7 +874,7 @@ export class RetroaererdEngine {
         // policy is the evidence-backed reason (see contract.ts metadata.abstain).
         // All-failed and all-cancelled searches never abstain. Never an error.
         ...(outcome === "abstain"
-          ? { abstain: { abstain: true as const, reason: "domain_filter_empty" as const, ...(this.domainName ? { domain: this.domainName } : {}), preFiltered: gateIn, postFiltered: gateSurvivors, gate: gateIn === 0 ? "pre" as const : "post" as const } }
+          ? { abstain: { abstain: true as const, reason: abstainReason, ...(this.domainName ? { domain: this.domainName } : {}), preFiltered: gateIn, postFiltered: gateSurvivors, gate: gateIn === 0 ? "pre" as const : "post" as const } }
           : {}),
       },
     };

@@ -9,8 +9,9 @@
 // Run: npx tsx apps/plugin/test/url-candidates.test.ts
 
 import assert from "node:assert/strict";
-import { hostCandidates, toolInputCandidates } from "../src/hooks/url-candidates.js";
-import { TLD_SNAPSHOT, TLD_SNAPSHOT_VERSION } from "../src/hooks/tlds.generated.js";
+import { hostCandidates } from "@anysearch-cli/retriever/url-decision";
+import { toolInputCandidates } from "../src/hooks/url-candidates.js";
+import { TLD_SNAPSHOT, TLD_SNAPSHOT_VERSION } from "@anysearch-cli/retriever/tlds.generated";
 
 let passed = 0;
 let failed = 0;
@@ -28,7 +29,7 @@ function hosts(text: string): string[] {
 }
 
 test("a bare domain with a path is a host", () => {
-  assert.deepEqual(hostCandidates("查一下 example.com/a"), [{ host: "example.com", raw: "example.com/a" }]);
+  assert.deepEqual(hostCandidates("查一下 example.com/a"), [{ host: "example.com", raw: "example.com/a", from: "bare" }]);
 });
 
 test("port, uppercase, trailing dot and punycode all resolve to the same host", () => {
@@ -42,7 +43,7 @@ test("port, uppercase, trailing dot and punycode all resolve to the same host", 
 });
 
 test("an explicit http(s) URL is a host, path and query stripped", () => {
-  assert.deepEqual(hostCandidates("看 https://Example.COM/a?b=1#c 这个"), [{ host: "example.com", raw: "https://Example.COM/a?b=1#c" }]);
+  assert.deepEqual(hostCandidates("看 https://Example.COM/a?b=1#c 这个"), [{ host: "example.com", raw: "https://Example.COM/a?b=1#c", from: "scheme" }]);
   assert.deepEqual(hosts("http://example.com"), ["example.com"]);
 });
 
@@ -70,6 +71,8 @@ test("a URL the parser rejects keeps its host", () => {
   // a host the policy has to see.
   assert.deepEqual(hosts("http://denied.com:999999/x"), ["denied.com"]);
   assert.deepEqual(hosts("https://denied.com/%zz"), ["denied.com"]);
+  assert.deepEqual(hosts("https://denied.com:abc/x"), ["denied.com"]);
+  assert.deepEqual(hosts("https://denied.com%zz/x"), ["denied.com"]);
 });
 
 test("a search operator is not a scheme, so its host is judged", () => {
@@ -112,11 +115,14 @@ test("a path or a port is a strong signal, so those forms are still read", () =>
 test("trailing punctuation is trimmed, paired brackets inside the path are kept", () => {
   assert.deepEqual(hosts("(example.com/a)."), ["example.com"]);
   assert.deepEqual(hosts("example.com/a,"), ["example.com"]);
-  assert.deepEqual(hosts("see example.com/wiki/Foo_(bar)"), ["example.com"]);
+  // A balanced pair belongs to the path; the reason must not show a mangled URL.
+  assert.deepEqual(hostCandidates("see example.com/wiki/Foo_(bar)"), [
+    { host: "example.com", raw: "example.com/wiki/Foo_(bar)", from: "bare" },
+  ]);
 });
 
 test("CJK glued to the URL is not swallowed", () => {
-  assert.deepEqual(hostCandidates("看example.com/a这个"), [{ host: "example.com", raw: "example.com/a" }]);
+  assert.deepEqual(hostCandidates("看example.com/a这个"), [{ host: "example.com", raw: "example.com/a", from: "bare" }]);
 });
 
 test("the same host twice is reported once", () => {
@@ -157,6 +163,28 @@ test("non-text fields and opaque handles are not scanned", () => {
     [],
   );
   assert.deepEqual(toolInputCandidates("mcp__anysearch__ans_chat", { sessionId: "example.com/a" }), []);
+});
+
+test("a vertical id is not a host; a URL written in that field is", () => {
+  // verticalDomain / verticalSubDomain are routed ids (`academic`, `finance`,
+  // `ip.global`). `ip.global` is the real `ip` sub-domain id and `global` is a
+  // real TLD, so a bare host read there asks about a site nobody named. A value
+  // shaped like a URL still leaves the machine and is judged.
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "finance" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "ip.global" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "bad.com" }), []);
+  assert.deepEqual(
+    toolInputCandidates("search_web", { query: "x", verticalDomain: "https://bad.com/x" }).map((c) => c.host),
+    ["bad.com"],
+  );
+  assert.deepEqual(
+    toolInputCandidates("search_web", { query: "x", verticalSubDomain: "bad.com/path" }).map((c) => c.host),
+    ["bad.com"],
+  );
+  // verticalParams is a tool parameter, so its text is reported as a field too.
+  const [param] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "example.com/a" } });
+  assert.equal(param?.from, "field");
 });
 
 test("a country or brand TLD used as a file suffix is read as a host on purpose", () => {

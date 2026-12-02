@@ -107,7 +107,7 @@ export ANS_DOMAIN=docs      # 选当前域
 筛完一个结果都不剩时，`ans` 可能会**拒答（abstain）**——但得说得出理由：要么闸门自己筛掉过东西，要么问过的每一家都答完、一家没失败。这是正常结果，不是报错：
 
 ```text
-abstain: no results within allowed cold domain(s) (pre-filtered 0, post-filtered 0, gate pre)
+abstain: no results came back for cold domain (pre-filtered 0, post-filtered 0, gate pre)
 ```
 
 - 默认退出码 **0**（拒答也算正常完成）；加 `--fail-on-abstain` 时，自动化会拿到专用退出码 **3**。

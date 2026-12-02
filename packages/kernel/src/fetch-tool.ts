@@ -29,6 +29,7 @@ import {
   type ProviderErrorClass,
   type RetrievalContent,
 } from "@anysearch-cli/retriever";
+import type { HostPolicy } from "@anysearch-cli/retriever/url-decision";
 import type { BudgetLedgerPort, RetrievalObservationSink } from "./ports";
 import {
   FETCH_LIMITS,
@@ -40,7 +41,6 @@ import {
   makeRequestUrl,
   parseSearchHandle,
   requestUrlFor,
-  type FetchPolicy,
   type FetchRejectReason,
   type FetchTicketSource,
 } from "./fetch-admission";
@@ -87,7 +87,7 @@ export interface FetchToolOptions {
   sessionId: string;
   providers: readonly FetchProvider[];
   /** Read at call time, so a live domain TOML edit applies to the next read. */
-  policy: () => FetchPolicy;
+  policy: () => HostPolicy;
   ledger?: BudgetLedgerPort;
   budgetId?: string;
   span?: RetrievalObservationSink;
@@ -301,7 +301,7 @@ function resolveTicket(
   handle: string,
   store: FetchStorePort,
   sessionId: string,
-  policy: FetchPolicy,
+  policy: HostPolicy,
   span: RetrievalObservationSink | undefined,
   trustFor: (host: string) => { trustAvailable: boolean; trustRefused: boolean },
 ): { ok: true; target: Target } | { ok: false; rejection: Rejection } {

@@ -106,7 +106,7 @@ Filtering only runs when the effective allowlist is non-empty. A domain TOML wit
 When filtering leaves zero results, `ans` may **abstain** — but only when it can say why: either the gate dropped results, or every provider was asked and none failed. It is a normal result, not an error:
 
 ```text
-abstain: no results within allowed cold domain(s) (pre-filtered 0, post-filtered 0, gate pre)
+abstain: no results came back for cold domain (pre-filtered 0, post-filtered 0, gate pre)
 ```
 
 - Default exit code is **0** (abstaining counts as a successful run). When you pass `--fail-on-abstain`, automation gets a dedicated exit code **3**.

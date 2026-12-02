@@ -12,7 +12,7 @@ import type { CredentialSourceLabel, CredentialSources } from "@anysearch-cli/ke
 import type { SearchProviderId } from "@anysearch-cli/store";
 // 判据只有一份，在 retriever 的 outcome 模块里。这里只借 SearchOutcome
 // 类型 —— 退出码表读的就是引擎写进信封的那个值。
-import type { SearchOutcome } from "@anysearch-cli/retriever";
+import type { AbstainReason, SearchOutcome } from "@anysearch-cli/retriever";
 
 // Exit codes: 0 = ok (including abstain), 1 = generic failure, all providers
 // failed, or zero results that are not an abstain (empty), 2 = usage error,
@@ -26,8 +26,31 @@ export function searchExitCode(input: { outcome: SearchOutcome; failOnAbstain: b
 
 // One-line structured abstain message: domain, pre/post gate
 // counts, and which gate left the pool empty. Single line so it survives pipes.
-export function formatAbstainLine(abstain: { domain?: string; preFiltered: number; postFiltered: number; gate: "pre" | "post" }): string {
-  return "abstain: no results within allowed " + (abstain.domain ?? "domain") + " domain(s)" +
+export function formatAbstainLine(abstain: {
+  reason: AbstainReason;
+  domain?: string;
+  preFiltered: number;
+  postFiltered: number;
+  gate: "pre" | "post";
+}): string {
+  // A deny-only policy has no allowlist, so "within allowed <domain>" would tell
+  // the user the wrong cause: nothing was outside the allowlist, the denylist
+  // dropped every arrival. When the gate cannot attribute every drop to one
+  // list (both lists contributed, or a URL did not parse), the line names
+  // neither. `gate: "pre"` means nothing arrived, so no allowlist emptied the
+  // pool either; the domain still names which policy was checked.
+  const domain = abstain.domain ?? "the";
+  let why: string;
+  if (abstain.reason === "domain_filter_denied") {
+    why = "abstain: every result was on the denylist";
+  } else if (abstain.reason === "domain_filter_blocked") {
+    why = "abstain: every result was blocked by the domain policy";
+  } else if (abstain.gate === "pre") {
+    why = "abstain: no results came back for " + domain + " domain";
+  } else {
+    why = "abstain: no results within allowed " + domain + " domain(s)";
+  }
+  return why +
     " (pre-filtered " + abstain.preFiltered + ", post-filtered " + abstain.postFiltered + ", gate " + abstain.gate + ")";
 }
 

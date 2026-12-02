@@ -4,9 +4,8 @@
 // memories go in before the call, so the agent has context first.
 // URL authorization policy comes from the server's single parse point
 // (GET /policy) or the materialized cache — hooks NEVER read ANS_URL_ALLOWLIST directly.
-// It judges hosts written in the fields that leave the machine (see
-// url-candidates.ts): search_web.query, research_web.question, ans_chat.message
-// and verticalParams, bare domains included.
+// It judges hosts written in the fields that leave the machine — the table in
+// url-candidates.ts is the list; bare domains are read there too.
 //
 // Both the policy and the recall belong to the explicit project this hook runs
 // in. When that project cannot be identified, the hook says the project-scoped
@@ -16,6 +15,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAnsTool, callServer, type HookInput, type HookDecision } from "./core.js";
 import { toolInputCandidates } from "./url-candidates.js";
+import { decideHost, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 import { resolveHookProject } from "./project-identity.js";
 // the server never runs open; resolve the installation token and published address.
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
@@ -173,6 +173,12 @@ export async function readPolicy(serverUrl: string, token: string, projectRoot: 
   };
 }
 
+// A host read out of a tool field rather than the user's own words: worth
+// saying, because there is no sentence around it for the user to recognize.
+function hostFieldNote(candidate: HostCandidate): string {
+  return candidate.from === "field" ? "（工具参数里的站点）" : "";
+}
+
 export async function makePreToolUseDecision(input: HookInput): Promise<HookDecision> {
   if (!isAnsTool(input.toolName)) {
     return {};
@@ -230,23 +236,31 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
           (policy.materialized_at ?? "更早") + " 写下的，服务没连上），不是当前项目的实时规则。";
       }
       if (policy === null) {
+        // Fail-closed asks for the whole call, so it names every host it is
+        // asking about rather than the first one.
         return {
           permission: "ask",
-          permissionReason: "URL policy unavailable (server unreachable, no cache) — asking for: " + candidates[0].raw,
+          permissionReason: "URL policy unavailable (server unreachable, no cache) — asking for: " +
+            candidates.map((candidate) => candidate.raw).join(", "),
         };
       }
-      // Deny is decided over every host before any ask: one query can name several
-      // hosts, and asking about the first non-allowlisted one would let the others
-      // — including a denied one — ride along once the user says yes.
-      const denied = candidates.find(({ host }) => policy.deny.some((h) => host === h || host.endsWith("." + h)));
-      if (denied) {
-        return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + cacheNote };
+      // Design: one verdict per host from the shared rule, deny looked up across
+      // every host first — asking about the first unlisted one would let the
+      // others, a denied one included, ride along once the user says yes.
+      let denied: HostCandidate | undefined;
+      let notAllowed: HostCandidate | undefined;
+      for (const candidate of candidates) {
+        const verdict = decideHost(candidate.host, policy);
+        if (verdict === "deny") { denied = candidate; break; }
+        if (verdict === "ask" && !notAllowed) notAllowed = candidate;
       }
-      const notAllowed = candidates.find(({ host }) => !policy.allow.some((h) => host === h || host.endsWith("." + h)));
+      if (denied) {
+        return { permission: "deny", permissionReason: "URL host on denylist: " + denied.raw + hostFieldNote(denied) + cacheNote };
+      }
       if (notAllowed) {
         return {
           permission: "ask",
-          permissionReason: "URL not on allowlist: " + notAllowed.raw +
+          permissionReason: "URL not on allowlist: " + notAllowed.raw + hostFieldNote(notAllowed) +
             " (persistent allow: ans hitl review --allow-url " + notAllowed.host + ")" + cacheNote,
         };
       }

@@ -4,6 +4,7 @@
 // authorization predicates, and tool-result JSON wrapping.
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
+import { decideHost, type HostDecision } from "./url-decision.js";
 
 export const CONTENT_TRUST_SCHEMA_VERSION = 1;
 export const RETRIEVAL_CONTENT_SCHEMA_URL = "anysearch://schemas/retrieval-content/1";
@@ -188,16 +189,32 @@ export function isRetrievedOrMemoryLabel(label: SourceTraceLabel | undefined): b
   return label?.source === "retrieved" || label?.source === "memory";
 }
 
-export function hostMatchesEntry(entry: string, host: string): boolean {
-  const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
-  const bareHost = host.toLowerCase().replace(/\.$/, "");
-  return normalized.length > 0 && (bareHost === normalized || bareHost.endsWith("." + normalized));
-}
-
 /** Same host after folding case, trailing dots and a leading www. */
 export function sameHostname(a: string, b: string): boolean {
   const norm = (host: string) => host.toLowerCase().replace(/\.$/, "").replace(/^\./, "").replace(/^www\./, "");
   return norm(a) === norm(b);
+}
+
+// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` exposes
+// the host verdict for the engine gate; `shouldAllowUrl` translates it into the
+// {allowed, requiresHitl} pair the HITL/eval callers consume.
+export type UrlPolicyDecision = HostDecision | "invalid";
+
+/** The raw host verdict, before the label translation. One parse for both
+ * shouldAllowUrl and the engine gate, so they cannot disagree. */
+export function decideUrlPolicy(
+  url: string,
+  allowlistedHosts: readonly string[],
+  denylistedHosts: readonly string[] = [],
+): UrlPolicyDecision {
+  if (!url) return "invalid";
+  let host = "";
+  try {
+    host = new URL(url).hostname.toLowerCase().replace(/^\./, "");
+  } catch {
+    return "invalid";
+  }
+  return decideHost(host, { allow: allowlistedHosts, deny: denylistedHosts });
 }
 
 export function shouldAllowUrl(
@@ -206,23 +223,16 @@ export function shouldAllowUrl(
   allowlistedHosts: readonly string[],
   denylistedHosts: readonly string[] = [],
 ): { allowed: boolean; requiresHitl: boolean } {
-  if (!url) return { allowed: false, requiresHitl: false };
-  let host = "";
-  try {
-    host = new URL(url).hostname.toLowerCase().replace(/^\./, "");
-  } catch {
-    return { allowed: false, requiresHitl: false };
-  }
-  // deny is a first-class channel evaluated LAST — it overrides any allow,
-  // including a hook-returned allow or a user-source label (Cedar forbid-overrides-permit).
-  if (denylistedHosts.some((entry) => hostMatchesEntry(entry, host))) {
-    return { allowed: false, requiresHitl: false };
-  }
-  if (label.source === "user") return { allowed: true, requiresHitl: false };
-  if (allowlistedHosts.some((entry) => hostMatchesEntry(entry, host))) {
-    return { allowed: true, requiresHitl: false };
-  }
-  return { allowed: false, requiresHitl: true };
+  const decision = decideUrlPolicy(url, allowlistedHosts, denylistedHosts);
+  // deny is a first-class channel — it overrides any allow, including a
+  // user-source label (Cedar forbid-overrides-permit).
+  if (decision === "deny" || decision === "invalid") return { allowed: false, requiresHitl: false };
+  if (decision === "allow") return { allowed: true, requiresHitl: false };
+  // No list decided. A URL the user wrote is theirs to open, so there is nobody
+  // to ask; anything else is a question for a human.
+  return label.source === "user"
+    ? { allowed: true, requiresHitl: false }
+    : { allowed: false, requiresHitl: true };
 }
 
 // shared pre-LLM judgment assertion. Every LLM judgment boundary asserts
