@@ -225,3 +225,148 @@ test("字符串里的注释符号和括号不会骗到扫描器", () => {
   assert.equal((parsed.value as any).note, "has // slash and { bracket } inside");
   assert.deepEqual((parsed.value as any).mcpServers.anysearch, { command: "ans-mcp" });
 });
+
+test("删键（值 → 注释 → 逗号）：保留中间注释、不留纯空格行且仍是合法 JSONC", () => {
+  const before = [
+    "{",
+    "  \"mcpServers\": {",
+    "    \"anysearch\": { \"command\": \"ans\" }",
+    "    // note about next",
+    "    ,",
+    "    \"other\": { \"command\": \"x\" }",
+    "  }",
+    "}",
+  ].join("\n");
+  const result = removeJsoncPath(before, ["mcpServers", "anysearch"]);
+  assert.ok(result.ok);
+  assert.ok(result.text.includes("// note about next"), "comment between value and comma survives");
+  assert.ok(!result.text.includes("\"anysearch\""));
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
+  const parsed = parseJsonc(result.text);
+  assert.ok(parsed.ok);
+  assert.deepEqual((parsed.value as any).mcpServers, { other: { command: "x" } });
+});
+
+test("删键（逗号在值前、上方有尾注释）：不吞掉上一条的尾注释和上方注释，也不留纯空格行", () => {
+  const before = [
+    "{",
+    "  \"mcpServers\": {",
+    "    \"other\": { \"command\": \"x\" }, // keep previous entry note",
+    "    // keep note above anysearch",
+    "    \"anysearch\": { \"command\": \"ans\" }",
+    "  }",
+    "}",
+  ].join("\n");
+  const result = removeJsoncPath(before, ["mcpServers", "anysearch"]);
+  assert.ok(result.ok);
+  assert.ok(result.text.includes("// keep previous entry note"), "trailing comment after comma survives");
+  assert.ok(result.text.includes("// keep note above anysearch"), "comment above removed key survives");
+  assert.ok(!result.text.includes("\"anysearch\""));
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
+  const parsed = parseJsonc(result.text);
+  assert.ok(parsed.ok);
+  assert.deepEqual((parsed.value as any).mcpServers, { other: { command: "x" } });
+});
+
+test("删数组项（值 → 注释 → 逗号）：行注释和块注释都能保住，不留纯空格行", () => {
+  const multiLine = [
+    "{",
+    "  \"hooks\": {",
+    "    \"PreToolUse\": [",
+    "      { \"matcher\": \".*\", \"hooks\": [{ \"type\": \"command\", \"command\": \"ans-hook-claude\" }] }",
+    "      // trailing note before comma",
+    "      ,",
+    "      { \"matcher\": \"x\", \"hooks\": [{ \"type\": \"command\", \"command\": \"someone-else\" }] }",
+    "    ]",
+    "  }",
+    "}",
+  ].join("\n");
+  const r1 = removeJsoncItem(multiLine, ["hooks", "PreToolUse"], 0);
+  assert.ok(r1.ok);
+  assert.ok(r1.text.includes("// trailing note before comma"), "line comment between item and comma survives");
+  assert.ok(!/^[ \t]+$/m.test(r1.text), "no whitespace-only line left behind");
+  const p1 = parseJsonc(r1.text);
+  assert.ok(p1.ok);
+  assert.deepEqual((p1.value as any).hooks.PreToolUse, [
+    { matcher: "x", hooks: [{ type: "command", command: "someone-else" }] },
+  ]);
+
+  const inlineBlock = "{\"items\": [\"one\" /* trailing note */ , \"two\"]}";
+  const r2 = removeJsoncItem(inlineBlock, ["items"], 0);
+  assert.ok(r2.ok);
+  assert.ok(r2.text.includes("/* trailing note */"), "block comment between item and comma survives");
+  const p2 = parseJsonc(r2.text);
+  assert.ok(p2.ok);
+  assert.deepEqual((p2.value as any).items, ["two"]);
+});
+
+test("删数组项（逗号在值前、上方有尾注释）：不吞掉上一项的尾注释和上方注释，也不留纯空格行", () => {
+  const before = [
+    "{",
+    "  \"hooks\": {",
+    "    \"PreToolUse\": [",
+    "      { \"matcher\": \"x\", \"hooks\": [{ \"type\": \"command\", \"command\": \"someone-else\" }] }, // keep previous hook note",
+    "      // keep note above ours",
+    "      { \"matcher\": \".*\", \"hooks\": [{ \"type\": \"command\", \"command\": \"ans-hook-claude\" }] }",
+    "    ]",
+    "  }",
+    "}",
+  ].join("\n");
+  const result = removeJsoncItem(before, ["hooks", "PreToolUse"], 1);
+  assert.ok(result.ok);
+  assert.ok(result.text.includes("// keep previous hook note"), "trailing comment after comma survives");
+  assert.ok(result.text.includes("// keep note above ours"), "comment above removed item survives");
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
+  const parsed = parseJsonc(result.text);
+  assert.ok(parsed.ok);
+  assert.deepEqual((parsed.value as any).hooks.PreToolUse, [
+    { matcher: "x", hooks: [{ type: "command", command: "someone-else" }] },
+  ]);
+});
+
+test("删中间项、裸值紧贴注释、唯一项与 CRLF：注释和换行风格都保住", () => {
+  const middleKey = [
+    "{",
+    "  \"first\": 1, // note on first",
+    "  // note above middle",
+    "  \"anysearch\": 2 // note after middle",
+    "  , // note after comma",
+    "  \"third\": 3",
+    "}",
+  ].join("\n");
+  const rKey = removeJsoncPath(middleKey, ["anysearch"]);
+  assert.ok(rKey.ok);
+  assert.ok(rKey.text.includes("// note on first"));
+  assert.ok(rKey.text.includes("// note above middle"));
+  assert.ok(rKey.text.includes("// note after middle"));
+  assert.ok(rKey.text.includes("// note after comma"));
+  const pKey = parseJsonc(rKey.text);
+  assert.ok(pKey.ok);
+  assert.deepEqual(pKey.value, { first: 1, third: 3 });
+
+  const primitiveItem = [
+    "{",
+    "  \"flags\": [",
+    "    true// note right after primitive",
+    "    ,",
+    "    false",
+    "  ]",
+    "}",
+  ].join("\n");
+  const rItem = removeJsoncItem(primitiveItem, ["flags"], 0);
+  assert.ok(rItem.ok);
+  assert.ok(rItem.text.includes("// note right after primitive"));
+  const pItem = parseJsonc(rItem.text);
+  assert.ok(pItem.ok);
+  assert.deepEqual((pItem.value as any).flags, [false]);
+
+  const onlyEntryCrlf = "{\r\n  // keep me\r\n  \"anysearch\": { \"command\": \"ans\" }\r\n}\r\n";
+  const rOnly = removeJsoncPath(onlyEntryCrlf, ["anysearch"]);
+  assert.ok(rOnly.ok);
+  assert.ok(rOnly.text.includes("// keep me"));
+  assert.ok(rOnly.text.includes("\r\n"), "CRLF preserved");
+  assert.ok(!/^[ \t]+\r?$/m.test(rOnly.text), "no whitespace-only line left behind");
+  const pOnly = parseJsonc(rOnly.text);
+  assert.ok(pOnly.ok);
+  assert.deepEqual(pOnly.value, {});
+});
