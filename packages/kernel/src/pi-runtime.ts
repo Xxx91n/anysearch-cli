@@ -213,8 +213,9 @@ function warnOnce(key: string, message: string): void {
  * Both halves absent is normal for a host with no session concept — but it is
  * also exactly the shape that hid #129 for months, so it still gets one line.
  */
-function warnMissingMemoryWiring(opts: PiAgentRuntimeOptions): void {
-  const missing = opts.store ? "sessionId" : opts.sessionId ? "store" : "store and sessionId";
+function warnMissingMemoryWiring(memory: MemoryWiring): void {
+  if (memory.kind === "wired") return;
+  const missing = memory.missing;
   if (warnedWiring.has(missing)) return;
   warnedWiring.add(missing);
   // stdout stays protocol-pure for MCP; a dead stderr must not break construction.
@@ -558,6 +559,95 @@ export interface PiAgentRuntimeOptions {
   includeAnswer?: boolean;
 }
 
+/** The one archive writer: `store && sessionId` (§129 keeps that gate). */
+export interface ArchiveWiring {
+  store: ArchiveStorePort;
+  sessionId: string;
+}
+
+/**
+ * The memory gate names its half-wiring instead of silently closing: both
+ * absent is a supported no-memory runtime, while one half missing is the shape
+ * that hid #129 for months.
+ */
+export type MemoryWiring =
+  | { kind: "wired"; store: RuntimeStorePort; sessionId: string }
+  | { kind: "none"; missing: "store" | "sessionId" | "store and sessionId" };
+
+/** Whether this run can register the built-in fetch tool, and why not. */
+export interface FetchWiring {
+  registered: boolean;
+  allowed: boolean;
+  collision: boolean;
+  store?: FetchStorePort;
+}
+
+/**
+ * The five states the old constructor derived from "which field is present".
+ * Named once so the run gate, the archive writer, the retrieval scope, the
+ * billing route and the fetch registration cannot drift apart.
+ */
+export interface RuntimeWiring {
+  archive?: ArchiveWiring;
+  memory: MemoryWiring;
+  billingScope?: TaskBudgetScope;
+  scopedRetriever: RetrieverPort;
+  /** Live: a domain TOML reload changes `allowed` on the next call. */
+  fetch: () => FetchWiring;
+}
+
+export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
+  const store = opts.store && opts.sessionId ? opts.store : undefined;
+  const sessionId = store ? opts.sessionId : undefined;
+  const archive: ArchiveWiring | undefined = store && sessionId ? { store, sessionId } : undefined;
+  const memory: MemoryWiring = store && sessionId
+    ? { kind: "wired", store, sessionId }
+    : { kind: "none", missing: store ? "sessionId" : opts.sessionId ? "store" : "store and sessionId" };
+
+  const scopedRetriever: RetrieverPort = sessionId || opts.taskBudget || opts.includeAnswer
+    ? {
+      search: (q) => opts.retriever.search({
+        ...q,
+        ...(sessionId ? { sessionId: q.sessionId ?? sessionId } : {}),
+        taskBudget: opts.taskBudget ?? q.taskBudget,
+        ...(opts.includeAnswer ? { includeSourceUrls: true } : {}),
+      }),
+    }
+    : opts.retriever;
+
+  // #302: the session half keeps the old three-part gate (#178: store +
+  // sessionId + ledger) — a half-wired runtime cannot bill the conversation; a
+  // task scope needs no session because its rows live in task_budgets.
+  const billingScope = opts.taskBudget
+    ?? (store && sessionId && opts.ledger ? { taskId: sessionId, ledger: opts.ledger } : undefined);
+
+  const fetch = (): FetchWiring => {
+    const fetchStore = archive?.store;
+    const allowed = domainAllowsTool(opts.domain, BUILTIN_FETCH_TOOL);
+    const collision = (opts.tools ?? []).some((tool) => tool.name === BUILTIN_FETCH_TOOL);
+    const wiring = !!fetchStore
+      && typeof fetchStore.savePage === "function"
+      && typeof fetchStore.saveFetchTickets === "function"
+      && typeof fetchStore.hasFetchTicket === "function"
+      && typeof fetchStore.searchRowForFetch === "function";
+    const hasProviders = !!opts.fetchProviders?.length;
+    return {
+      registered: allowed && hasProviders && wiring && !collision,
+      allowed,
+      collision,
+      ...(fetchStore ? { store: fetchStore } : {}),
+    };
+  };
+
+  return {
+    ...(archive ? { archive } : {}),
+    memory,
+    ...(billingScope ? { billingScope } : {}),
+    scopedRetriever,
+    fetch,
+  };
+}
+
 // pure event mapping extracted for tests — pi-ai's
 // AssistantMessageEvent union has NO "text" type; text streams as
 // text_delta.delta chunks (+ text_end.content as non-streamed fallback).
@@ -799,6 +889,8 @@ export class PiAgentRuntime {
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
   private readonly archive?: { store: ArchiveStorePort; sessionId: string };
+  /** The five derived gates, resolved once at construction. */
+  private readonly wiring: RuntimeWiring;
   // How much of the memory pipeline's own spend has already been settled, so a
   // repeated flushMemory adds only the new delta instead of billing twice.
   private settledMemoryTokens = 0;
@@ -828,26 +920,15 @@ export class PiAgentRuntime {
     // session row (ensureSession) before the first search; otherwise the
     // resume_anchors FK would reject the anchor write. `opts` is not mutated
     // after construction, so this captured id is the runtime's only session id.
-    const wiredSessionId = opts.store && opts.sessionId ? opts.sessionId : undefined;
-    this.archive = wiredSessionId ? { store: opts.store!, sessionId: wiredSessionId } : undefined;
-    this.scopedRetriever = wiredSessionId || opts.taskBudget || opts.includeAnswer
-      ? {
-        search: (q) => opts.retriever.search({
-          ...q,
-          ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
-          taskBudget: opts.taskBudget ?? q.taskBudget,
-          ...(opts.includeAnswer ? { includeSourceUrls: true } : {}),
-        }),
-      }
-      : opts.retriever;
+    //
     // #302: the session half of the routing keeps the old three-part gate
     // (#178: store + sessionId + ledger) — a half-wired runtime cannot bill the
     // conversation; a task scope needs no session because its rows live in
     // task_budgets, not the session's FK tree.
-    this.billingScope = opts.taskBudget
-      ?? (opts.store && opts.sessionId && opts.ledger
-        ? { taskId: opts.sessionId, ledger: opts.ledger }
-        : undefined);
+    this.wiring = resolveWiring(opts);
+    this.archive = this.wiring.archive;
+    this.scopedRetriever = this.wiring.scopedRetriever;
+    this.billingScope = this.wiring.billingScope;
 
     const taskStream = opts.enforceTaskBudgetPerCall && opts.taskBudget
       ? this.budgetedModelStream(opts.streamFn as StreamFunction, opts.taskBudget)
@@ -861,21 +942,22 @@ export class PiAgentRuntime {
     // and `ans_chat` ran without memory for so long. Both-absent remains a
     // supported "no memory" runtime, but it now announces itself instead of
     // degrading silently.
-    if (opts.store && opts.sessionId) {
+    if (this.wiring.memory.kind === "wired") {
+      const memory = this.wiring.memory;
       this.pipeline = new MemoryPipeline({
-        store: opts.store,
+        store: memory.store,
         models: opts.models as any,
         retriever: this.scopedRetriever,
         domain: opts.domain,
         model: opts.model as any,
         streamFn: taskStream ?? opts.streamFn,
-        sessionId: opts.sessionId,
+        sessionId: memory.sessionId,
         getApiKey: opts.getApiKey,
         providerName: (opts as any).providerName,
         contextWindow: opts.contextWindow,
       });
     } else {
-      warnMissingMemoryWiring(opts);
+      warnMissingMemoryWiring(this.wiring.memory);
     }
     this.gate = new SufficiencyEvaluator({
       retriever: this.scopedRetriever,
@@ -920,30 +1002,8 @@ export class PiAgentRuntime {
     });
   }
 
-  private fetchRegistration(): {
-    registered: boolean;
-    allowed: boolean;
-    collision: boolean;
-    store?: FetchStorePort;
-  } {
-    const store = this.archive?.store;
-    const allowed = domainAllowsTool(this.opts.domain, BUILTIN_FETCH_TOOL);
-    const collision = (this.opts.tools ?? []).some((tool) => tool.name === BUILTIN_FETCH_TOOL);
-    const wiring = !!store
-      && typeof store.savePage === "function"
-      && typeof store.saveFetchTickets === "function"
-      && typeof store.hasFetchTicket === "function"
-      && typeof store.searchRowForFetch === "function";
-    const hasProviders = !!this.opts.fetchProviders?.length;
-    return {
-      registered: allowed && hasProviders && wiring && !collision,
-      allowed, collision,
-      ...(store ? { store } : {}),
-    };
-  }
-
   private fetchEligible(): boolean {
-    return this.fetchRegistration().registered;
+    return this.wiring.fetch().registered;
   }
 
   // run returns AsyncIterable<AgentEvent>, mapping PI session events.
@@ -1093,7 +1153,7 @@ export class PiAgentRuntime {
     const sources = new Set<string>();
     // Decide fetch registration before search or user tickets are written, so
     // no handle exists for a tool the model cannot call.
-    const fetchState = this.fetchRegistration();
+    const fetchState = this.wiring.fetch();
     const fetchStore = fetchState.store;
     const extraTools = this.opts.tools || [];
     const hostFetchCollision = fetchState.collision;
