@@ -86,8 +86,9 @@ export class EntityResolution {
     }
   }
 
-  // Closest live entity allowed through the caller's type gate. Ties keep the
-  // first row seen, so both call sites preserve their original pick.
+  // Closest live entity allowed through the caller's type gate. The highest
+  // similarity wins; a tie keeps the earlier row, so the caller's ordering
+  // decides.
   private bestMatch(
     live: readonly LiveEntityRow[],
     norm: string,
