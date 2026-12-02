@@ -21,6 +21,7 @@ const INITIALIZE_ID = 1;
 const TOOLS_ID = 2;
 // 跟仓库其它 MCP 探针（scripts/mcp-smoke.mjs、dsh 插件）用同一个协议版本。
 const PROTOCOL_VERSION = "2025-11-25";
+// 单行上限借用输出上限：都防内存无限涨，值同源；真要分别调时再拆成两个常量。
 
 export interface McpProbeOptions {
   spawn: VerifySpawn;
