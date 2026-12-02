@@ -98,7 +98,7 @@ test("移除时条目被用户改过 → 照样按接线证明删，输出里说
   assert.ok(text.includes("你改过"), "modified state reported");
   const after = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(after.ok);
-  assert.equal((after.value as any).mcpServers.anysearch, undefined, "removed by ownership");
+  assert.equal((after.value as any).mcpServers.anysearch, undefined, "removed by wiring proof");
 });
 
 test("移除手写的本工具条目（认得出命令、没有写入记录）：照样删，说清没有写入记录", async () => {
