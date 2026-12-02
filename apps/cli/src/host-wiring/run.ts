@@ -513,6 +513,8 @@ export function runHostOperation(
     if (interruptedBefore) {
       const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
       if (closed) {
+        // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
+        for (const line of foreignKeptLines(plan)) out(line + "\n");
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
         return { code: 0, plan };
       }

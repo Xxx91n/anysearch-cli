@@ -59,7 +59,7 @@ export interface HostPlan {
  * 把「当前内容 vs 候选 vs 基线」归类。归属已经由调用方判过：foreign / mixed
  * 不进这里（connect 直接冲突，remove 直接保留）。
  */
-function classify(
+function classifyDifference(
   currentCanonical: string | undefined,
   candidateCanonical: string,
   baselineCanonical: string | undefined,
@@ -72,7 +72,7 @@ function classify(
 }
 
 /** connect / repair 对一个单元的决定：动作 + 给人看的一句话。 */
-function connectDecision(state: ReturnType<typeof classify>): { action: UnitActionKind; note: string } {
+function connectDecision(state: ReturnType<typeof classifyDifference>): { action: UnitActionKind; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
     case "unchanged": return { action: "unchanged", note: "已是想要的形态，不动（幂等）" };
@@ -195,6 +195,29 @@ function presenceFor(text: string, unit: UnitDef): Presence | { error: string } 
   }
 }
 
+/**
+ * 槽位里的东西不是我们的：mixed 两个方向都保留现场报冲突；foreign 在接入方向
+ * 挡路（冲突），在移除方向保留、单独点名（n/a）。
+ */
+function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: PlanMode): UnitPlan {
+  if (ownership === "mixed") {
+    return {
+      unit, action: "conflict", ownership,
+      note: mode === "remove"
+        ? "条目里既有本工具的命令，也有别人的命令——整条删会连别人的一起删掉，保留现场，需要人工拆分"
+        : "条目里既有本工具的命令，也有别人的命令——整条覆盖会连别人的一起改掉，保留现场，需要人工拆分",
+    };
+  }
+  return {
+    unit,
+    action: mode === "remove" ? "n/a" : "conflict",
+    ownership,
+    note: mode === "remove"
+      ? "同名但不是本工具的条目，保留不动；要清掉请手动编辑"
+      : "同名但不是本工具的条目，需要人工处理（改名、删除或移走后再接入）",
+  };
+}
+
 /** 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。 */
 export function computePlan(
   host: HostDef,
@@ -267,16 +290,8 @@ export function computePlan(
       if (mode === "remove") {
         // 移除只认接线证明：内容里认得出本工具的命令才敢删。槽位空着 → 幂等；
         // 认不出本工具 → foreign，保留并单独说一句；混合 → 不删，报冲突。
-        if (presence.ownership === "mixed") {
-          filePlan.units.push({
-            unit, action: "conflict", ownership: "mixed",
-            note: "条目里既有本工具的命令，也有别人的命令——整条删会连别人的一起删掉，保留现场，需要人工拆分",
-          });
-        } else if (presence.ownership === "none") {
-          filePlan.units.push({
-            unit, action: "n/a", ownership: "none",
-            note: "同名但不是本工具的条目，保留不动；要清掉请手动编辑",
-          });
+        if (presence.ownership === "mixed" || presence.ownership === "none") {
+          filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
         } else if (presence.extra) {
           filePlan.units.push({ unit, action: "conflict", note: presence.extra });
         } else if (presence.oursCanonical === undefined) {
@@ -285,7 +300,7 @@ export function computePlan(
           const modified = baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
           const noRecord = baselineCanonical === undefined;
           filePlan.units.push({
-            unit, action: "remove", ownership: "ours",
+            unit, action: "remove", ownership: presence.ownership,
             note: modified
               ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
               : noRecord
@@ -298,25 +313,15 @@ export function computePlan(
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       // 别人的条目（foreign）和混着别人的条目（mixed）一律冲突：不覆盖、不整条改。
-      if (presence.ownership === "mixed") {
-        filePlan.units.push({
-          unit, action: "conflict", ownership: "mixed",
-          note: "条目里既有本工具的命令，也有别人的命令——整条覆盖会连别人的一起改掉，保留现场，需要人工拆分",
-        });
-        continue;
-      }
-      if (presence.ownership === "none") {
-        filePlan.units.push({
-          unit, action: "conflict", ownership: "none",
-          note: "同名但不是本工具的条目，需要人工处理（改名、删除或移走后再接入）",
-        });
+      if (presence.ownership === "mixed" || presence.ownership === "none") {
+        filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
         continue;
       }
       if (presence.extra) {
         filePlan.units.push({ unit, action: "conflict", note: presence.extra });
         continue;
       }
-      const state = classify(presence.oursCanonical, candidateCanonical, baselineCanonical);
+      const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
       const decision = connectDecision(state);
       filePlan.units.push({
         unit,
