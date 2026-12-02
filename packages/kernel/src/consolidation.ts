@@ -1207,7 +1207,7 @@ export function createConsolidationSeams(
 export async function resolveConsolidationMetering(opts: {
   // 这里只用这四个方法，形参按实际用法取，不用整个 SessionPort。
   store: Pick<SessionPort, "ensureSession" | "initBudget" | "clearBudgetCaps" | "createBudgetLedger">;
-  scope: { by: string; sessionIds: string[] };
+  scope: { by: string; readonly sessionIds: readonly string[] };
   domain?: { budget?: unknown };
   // The wire caps for a declared [budget]. Takes `unknown` because kernel does
   // not own the store's BudgetConfig type; the caller's mapper narrows it.
