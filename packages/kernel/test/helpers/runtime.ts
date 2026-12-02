@@ -14,6 +14,9 @@ import {
 import type { DomainConfigPort, RetrieverPort } from "../../src/ports";
 
 const runtimeCwd = mkdtempSync(join(tmpdir(), "ans-runtime-cwd-"));
+process.on("exit", () => {
+  try { rmSync(runtimeCwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+});
 
 export function makeDomain(overrides: Partial<DomainConfigPort> = {}): DomainConfigPort {
   return {

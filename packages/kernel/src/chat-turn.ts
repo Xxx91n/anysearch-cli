@@ -701,6 +701,9 @@ export async function runChatTurn(
         : sessionWiring.sessionLock;
       let sessionPlan: SessionWiring = { kind: "none" };
       if (sessionId) {
+        // `piSessionDir` exists only when durableStore produced a session id
+        // (see the `piSessionOptions` call above), so the full arm already
+        // implies durableStore; no second gate here.
         sessionPlan = sessionWiring.piSessionDir
           ? {
             kind: "full",
@@ -708,7 +711,7 @@ export async function runChatTurn(
             store,
             piSessionDir: sessionWiring.piSessionDir,
             lock,
-            requireRecord: input.request.mustResume === true && input.engine.durableStore,
+            requireRecord: input.request.mustResume === true,
           }
           : { kind: "memory", sessionId, store };
       }

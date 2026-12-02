@@ -538,7 +538,10 @@ export interface RunWiring {
    * sees as output happens after it.
    */
   onRunStart?: () => void;
-  /** Include the final answer and its search sources in the done event. */
+  /**
+   * Include the final answer and its search sources in the done event, and ask
+   * the retriever for source URLs (`includeSourceUrls`).
+   */
   includeAnswer: boolean;
 }
 
@@ -572,7 +575,7 @@ export interface ArchiveWiring {
  * the shape that hid #129 for months.
  */
 export type MemoryWiring =
-  | { kind: "wired"; store: RuntimeStorePort; sessionId: string }
+  | { kind: "wired"; archive: ArchiveWiring }
   | { kind: "none"; missing: "store" | "store and sessionId" };
 
 /** Whether this run can register the built-in fetch tool, and why not. */
@@ -607,8 +610,8 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   const store = session.kind === "memory" || session.kind === "full" ? session.store : undefined;
   const sessionId = session.kind === "none" ? undefined : session.sessionId;
   const archive: ArchiveWiring | undefined = store && sessionId ? { store, sessionId } : undefined;
-  const memory: MemoryWiring = store && sessionId
-    ? { kind: "wired", store, sessionId }
+  const memory: MemoryWiring = archive
+    ? { kind: "wired", archive }
     : { kind: "none", missing: sessionId ? "store" : "store and sessionId" };
 
   const budget = opts.budget;
@@ -910,7 +913,7 @@ export class PiAgentRuntime {
     return this.opts.run.signal;
   }
   private get includeAnswer(): boolean {
-    return this.opts.run.includeAnswer === true;
+    return this.opts.run.includeAnswer;
   }
   private warnedEnvIgnored = false;
   /** One line, once, when an undeclared domain's TOML turns out to be absent. */
@@ -1005,13 +1008,13 @@ export class PiAgentRuntime {
     if (this.wiring.memory.kind === "wired") {
       const memory = this.wiring.memory;
       this.pipeline = new MemoryPipeline({
-        store: memory.store,
+        store: memory.archive.store,
         models: opts.model.models as any,
         retriever: this.scopedRetriever,
         domain: opts.domain.config,
         model: opts.model.model as any,
         streamFn: taskStream ?? opts.model.stream,
-        sessionId: memory.sessionId,
+        sessionId: memory.archive.sessionId,
         getApiKey: opts.model.getApiKey,
         contextWindow: opts.model.contextWindow,
       });

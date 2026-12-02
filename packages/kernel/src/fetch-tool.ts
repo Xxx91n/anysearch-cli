@@ -552,8 +552,9 @@ async function handleTrustRequest(
   } catch {
     verdict = undefined;
   }
-  if (verdict === undefined) {
-    // Nobody was asked: this is the same unavailable path as no adapter at all.
+  if (verdict !== true && verdict !== false) {
+    // Invalid answer (including undefined): nobody reliably answered, so this is
+    // the same unavailable path as no adapter at all.
     state.releaseTrustPromptSlot();
     return rejectTrustUnavailable(options, state, domain, address.host);
   }

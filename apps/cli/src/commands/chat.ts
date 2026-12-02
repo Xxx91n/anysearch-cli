@@ -326,7 +326,9 @@ export async function runChat(argv: string[]): Promise<number> {
       // Design: a scripted run never waits on another process; an interactive one
       // asks a person. No callback means "do not ask" — the kernel then refuses
       // with the busy answer instead of inventing a prompt.
-      onBusy: interactive ? (sessionId) => chooseChatCollision(sessionId, true) : undefined,
+      onBusy: interactive
+        ? (sessionId) => chooseChatCollision(sessionId, canAskTerminal(host.env, process.stdin))
+        : undefined,
       progress: (event) => {
         switch (event.kind) {
           case "session":

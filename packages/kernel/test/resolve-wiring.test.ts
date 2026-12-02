@@ -94,8 +94,8 @@ test("a store always carries its sessionId now, so the memory gate is wired", ()
   assert.equal(wiring.memory.kind, "wired");
   assert.deepEqual(wiring.archive, { store: memoryStore, sessionId: "s1" });
   if (wiring.memory.kind === "wired") {
-    assert.equal(wiring.memory.store, memoryStore);
-    assert.equal(wiring.memory.sessionId, "s1");
+    assert.equal(wiring.memory.archive.store, memoryStore);
+    assert.equal(wiring.memory.archive.sessionId, "s1");
   }
 });
 

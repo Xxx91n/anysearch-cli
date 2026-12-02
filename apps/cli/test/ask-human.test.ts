@@ -16,7 +16,7 @@ test("没有终端就不给 adapter，kernel 走无人可问的路径", () => {
   assert.equal(canAskTerminal({ ANS_NO_INTERACTIVE: "1" }, terminal(true).input), false);
 });
 
-test("y 是 yes，n / 空行 / EOF / abort 都是 no", async () => {
+test("y 是 yes，n / 空行是 no，EOF / abort 是 cannot-ask", async () => {
   for (const [typed, expected] of [["y\n", "yes"], ["n\n", "no"], ["\n", "no"]] as const) {
     const t = terminal(true);
     const human = terminalAskHuman({}, t)!;
@@ -28,7 +28,7 @@ test("y 是 yes，n / 空行 / EOF / abort 都是 no", async () => {
   const eof = terminal(true);
   const eofAnswer = terminalAskHuman({}, eof)!({ kind: "url-once", url: "https://example.com/b" });
   eof.input.end();
-  assert.equal(await eofAnswer, "no");
+  assert.equal(await eofAnswer, "cannot-ask");
 
   const aborted = terminal(true);
   const controller = new AbortController();
@@ -37,7 +37,7 @@ test("y 是 yes，n / 空行 / EOF / abort 都是 no", async () => {
     controller.signal,
   );
   controller.abort();
-  assert.equal(await abortedAnswer, "no");
+  assert.equal(await abortedAnswer, "cannot-ask");
 });
 
 test("TTY 中途消失时明确回 cannot-ask，而不是假装用户拒绝", async () => {

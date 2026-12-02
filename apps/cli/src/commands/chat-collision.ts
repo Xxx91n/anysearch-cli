@@ -18,11 +18,11 @@ export async function chooseChatCollision(
 ): Promise<ChatCollisionChoice> {
   if (!interactive) return "stop";
   const question = "这段会话正在别处运行（" + sessionId + "）。[1/fork] 另开一份接着聊，[2/wait] 等它跑完；直接回车不动：";
-  let answer: string;
+  let answer: string | undefined;
   try {
     answer = await (terminal.ask ? terminal.ask(question) : readAnswer(question, terminal.input ?? process.stdin, terminal.output ?? process.stderr));
   } catch { return "stop"; }
-  switch (answer.trim().toLowerCase()) {
+  switch ((answer ?? "").trim().toLowerCase()) {
     case "1": case "f": case "fork": return { fork: (terminal.newHandle ?? randomUUID)() };
     case "2": case "w": case "wait": return "wait";
     default: return "stop";
@@ -34,12 +34,12 @@ export function readAnswer(
   input: Readable,
   output: Writable,
   signal?: AbortSignal,
-): Promise<string> {
-  if (signal?.aborted) return Promise.resolve("");
+): Promise<string | undefined> {
+  if (signal?.aborted) return Promise.resolve(undefined);
   return new Promise(resolve => {
     const rl = createInterface({ input, output, terminal: false });
     let settled = false;
-    const finish = (answer = "") => {
+    const finish = (answer?: string) => {
       if (settled) return;
       settled = true;
       input.removeListener("error", onError);
@@ -57,7 +57,7 @@ export function readAnswer(
     rl.once("close", onClose);
     input.once("error", onError);
     signal?.addEventListener("abort", onAbort, { once: true });
-    if (signal?.aborted || input.readableEnded || input.destroyed) {
+    if (input.readableEnded || input.destroyed) {
       finish();
       return;
     }

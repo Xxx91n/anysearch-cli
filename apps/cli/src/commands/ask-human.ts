@@ -27,6 +27,7 @@ export function terminalAskHuman(env: NodeJS.ProcessEnv, terminal: HumanTerminal
   return async (request, signal) => {
     if (!input.isTTY) return "cannot-ask";
     const answer = await readAnswer(humanRequestPrompt(request), input, output, signal);
+    if (answer === undefined) return "cannot-ask";
     return /^y(es)?$/i.test(answer.trim()) ? "yes" : "no";
   };
 }
