@@ -102,7 +102,12 @@ export async function runChat(argv: string[]): Promise<number> {
     return 2;
   }
   const printOnly = options.print || options.retryInterrupted;
-  const logProgress = printOnly ? console.error : console.log;
+  // Progress lines are diagnostics in -p mode: they must survive a closed
+  // stderr exactly like the rest of the file's warnings. Interactive output
+  // stays on stdout.
+  const logProgress: (line: string) => void = printOnly
+    ? (line) => writeStderrDiagnostic(line + "\n")
+    : (line) => console.log(line);
   // One frozen environment for the whole chat run; env/home/cwd reads below come from it.
   const host = captureHostEnv();
   const project = resolveProjectContext(host.cwd, host.env);

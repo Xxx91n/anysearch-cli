@@ -592,9 +592,7 @@ export async function runChatTurn(
     });
     taskBudgetScope = wiring.taskBudget;
     taskBudgetFault = wiring.taskBudgetFault;
-    // A handed-over task object promises task billing: a scripted run needs a
-    // scope or a fault. Omitting the object is the session form, where only a
-    // DECLARED [budget] stops (the wiring above already said so).
+    // Task object = scripted billing promise; see ChatTurnTask.
     if (task && input.request.scripted && !taskBudgetFault && !taskBudgetScope) {
       taskBudgetFault = "no task budget scope was established";
     }
