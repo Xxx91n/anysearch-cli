@@ -22,7 +22,7 @@
 - **宿主插件**:装进各种 agent 宿主的插件，带钩子、长驻 MCP server 和项目索引（代码里叫 `@anysearch-cli/plugin`）。
   _Avoid_: Anysearch Plugin、插件形态
 
-- **能力表**:一张写清五个用途（查事实、深研、回忆、知识库、保存）的表，每行是一个 intent，带 MCP 工具名、CLI 命令（没有就空着）、一句话用途和触发条件；路由卡、`apps/plugin/skills/ans/SKILL.md` 的工具段和 `apps/plugin/AGENTS.md` 的工具清单都从它渲染（代码里叫 CAPABILITIES / Capability）。
+- **能力表**:写清产品能干的五个用途（查事实、深研、回忆、知识库、保存）的那张表，每行一个用途，带 MCP 工具名、CLI 命令（没有就空着）、一句话说明和触发条件；路由卡和两份 agent 文档都从它生成（代码里叫 CAPABILITIES / Capability）。
   _Avoid_: 工具清单、能力清单、capability matrix
 
 - **技能安装器**:把本地仓库里带 `SKILL.md` 的目录装进 skills 目录，并记下来源方便以后更新（代码里叫 skill-store）。

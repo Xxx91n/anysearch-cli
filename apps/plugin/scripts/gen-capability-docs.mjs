@@ -1,5 +1,5 @@
 // Generate the capability prose from src/capabilities.ts: the ## Tools and
-// ## Decision tree sections of skills/ans/SKILL.md, and the ## Tool whitelist
+// ## Decision tree sections of skills/ans/SKILL.md, and the ## Capabilities
 // section of AGENTS.md.
 //
 // Run it through tsx: `pnpm -C apps/plugin gen:capability-docs`. The drift test
@@ -16,7 +16,7 @@ import {
   CAPABILITIES,
   renderSkillTools,
   renderSkillDecisionTree,
-  renderToolWhitelist,
+  renderAgentsCapabilities,
 } from "../src/capabilities.ts";
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -43,7 +43,7 @@ const edits = [
         renderSkillDecisionTree(CAPABILITIES),
       ),
   ],
-  ["AGENTS.md", (text) => replaceSection(text, "Tool whitelist", renderToolWhitelist(CAPABILITIES))],
+  ["AGENTS.md", (text) => replaceSection(text, "Capabilities", renderAgentsCapabilities(CAPABILITIES))],
 ];
 
 for (const [rel, edit] of edits) {

@@ -13,7 +13,7 @@ import {
   renderCard,
   renderSkillTools,
   renderSkillDecisionTree,
-  renderToolWhitelist,
+  renderAgentsCapabilities,
 } from "../src/capabilities.js";
 
 let passed = 0;
@@ -53,7 +53,7 @@ test("every render names every row", () => {
   const card = renderCard(CAPABILITIES);
   const tools = renderSkillTools(CAPABILITIES);
   const tree = renderSkillDecisionTree(CAPABILITIES);
-  const whitelist = renderToolWhitelist(CAPABILITIES);
+  const whitelist = renderAgentsCapabilities(CAPABILITIES);
   for (const capability of CAPABILITIES) {
     assert.ok(card.includes(capability.mcpTool), "routing card misses " + capability.mcpTool);
     assert.ok(tools.includes("**" + capability.mcpTool + "**"), "## Tools misses " + capability.mcpTool);

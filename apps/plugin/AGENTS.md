@@ -1,6 +1,6 @@
 # AGENTS.md — anysearch plugin
 
-## Tool whitelist
+## Capabilities
 
 These are the tools the anysearch plugin handles. All use the `ans_*` prefix. A host may add its own prefix, for example `mcp__anysearch__search_web`.
 

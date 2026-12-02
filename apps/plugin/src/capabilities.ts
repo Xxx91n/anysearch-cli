@@ -84,8 +84,8 @@ export function renderSkillDecisionTree(capabilities: readonly Capability[]): st
     .join("\n");
 }
 
-/** The `## Tool whitelist` section of this package's AGENTS.md. */
-export function renderToolWhitelist(capabilities: readonly Capability[]): string {
+/** The `## Capabilities` section of this package's AGENTS.md. */
+export function renderAgentsCapabilities(capabilities: readonly Capability[]): string {
   const intro =
     "These are the tools the anysearch plugin handles. All use the `ans_*` prefix. " +
     "A host may add its own prefix, for example `mcp__anysearch__search_web`.";

@@ -1,6 +1,6 @@
 // Capability-doc drift — scripts/gen-capability-docs.mjs rewrites the
 // ## Tools and ## Decision tree sections of skills/ans/SKILL.md plus the
-// ## Tool whitelist section of AGENTS.md from src/capabilities.ts. This check
+// ## Capabilities section of AGENTS.md from src/capabilities.ts. This check
 // runs the generator into a temp dir and compares every file it wrote with HEAD.
 // The git walk lives in head-drift.ts, shared with the config drift check.
 //
