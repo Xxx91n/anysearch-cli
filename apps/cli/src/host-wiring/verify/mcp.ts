@@ -2,7 +2,7 @@
 // initialize → notifications/initialized → tools/list，两次排序后比对工具名。
 // 这里只回答「这份产品起不起得来、工具名对不对」，失败时把 stderr 原文带回去。
 import { existsSync } from "node:fs";
-import { errorMessage, type VerifyChild, type VerifySpawn } from "./child.js";
+import { errorMessage, startKillLadder, type KillLadder, type VerifyChild, type VerifySpawn } from "./child.js";
 import { isRecord } from "./guards.js";
 import type { ProbeOutcome } from "./types.js";
 
@@ -62,15 +62,13 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
     let stdoutBuf = "";
     let stderr = "";
     let timeoutTimer: NodeJS.Timeout | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    let hardTimer: NodeJS.Timeout | undefined;
+    let ladder: KillLadder | undefined;
 
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutTimer);
-      clearTimeout(killTimer);
-      clearTimeout(hardTimer);
+      ladder?.cancel();
       child.stdout.removeAllListeners("data");
       child.stderr.removeAllListeners("data");
       child.stdout.pause();
@@ -83,22 +81,18 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
       return text ? `；stderr：\n${text}` : "；stderr：<空>";
     };
 
-    // 结论先定，进程后收：超时是「5 秒内没走完」，不是「我发了信号」。
-    // 先挂好终止计时器再发信号，测试里的假子进程同步 close 也不会留下悬空定时器。
+    // Design: 结论先定，进程后收——超时是「5 秒内没走完」，不是「我发了
+    // 信号」。清理走共用的 kill 阶梯，硬上限只负责不让 CLI 挂住。
     const conclude = (result: ProbeOutcome) => {
       if (outcome) return;
       outcome = result;
       clearTimeout(timeoutTimer);
-      killTimer = setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* close/hard timer 仍会给结论 */ }
-      }, options.killGraceMs);
-      hardTimer = setTimeout(() => {
+      ladder = startKillLadder(child, options.killGraceMs, () => {
         if (outcome?.state === "ok") {
           outcome = { state: "failed", detail: outcome.detail + "；子进程没有在 SIGKILL 后退出" };
         }
         finish();
-      }, options.killGraceMs * 3);
-      try { child.kill("SIGTERM"); } catch { /* 同上 */ }
+      });
     };
 
     const send = (message: unknown) => {

@@ -2,12 +2,12 @@
 // 退出码 0、stdout 能解析成对象、信封字段齐、stderr 没有解码失败行。
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
-import { errorMessage, type VerifyChild, type VerifySpawn } from "./child.js";
+import { errorMessage, startKillLadder, type KillLadder, type VerifyChild, type VerifySpawn } from "./child.js";
 import { isRecord } from "./guards.js";
 import type { SessionPayload } from "./payloads.js";
 import type { ProbeOutcome } from "./types.js";
 
-const STDERR_LIMIT = 32 * 1024;
+const OUTPUT_LIMIT = 32 * 1024;
 // 适配器自己 catch 住异常时退 0、只往 stderr 写一行；这行不能当没事。
 const DECODE_FAILURE = /\[anysearch\] hook error|decode|解码|unexpected token|unexpected end of json|is not valid json|json\.parse/i;
 
@@ -51,15 +51,13 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
     let stdout = "";
     let stderr = "";
     let timeoutTimer: NodeJS.Timeout | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    let hardTimer: NodeJS.Timeout | undefined;
+    let ladder: KillLadder | undefined;
 
     const finish = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timeoutTimer);
-      clearTimeout(killTimer);
-      clearTimeout(hardTimer);
+      ladder?.cancel();
       child.stdout.removeAllListeners("data");
       child.stderr.removeAllListeners("data");
       child.stdout.pause();
@@ -113,34 +111,27 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
       };
     };
 
-    // 超时的结论是「没在 5 秒内退出」，不是「我发了信号」。先定结论再收拾进程。
-    const concludeTimeout = () => {
+    // Design: 超时的结论是「没在 5 秒内退出」，不是「我发了信号」。先定结论
+    // 再收拾进程；清理走共用的 kill 阶梯。
+    const conclude = (result: ProbeOutcome) => {
       if (outcome) return;
-      outcome = {
-        state: "failed",
-        detail: `喂 ${payload.bin} 后 ${options.timeoutMs}ms 内没有退出${stderrSuffix()}`,
-      };
+      outcome = result;
       clearTimeout(timeoutTimer);
-      killTimer = setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* close/hard timer 仍会给结论 */ }
-      }, options.killGraceMs);
-      hardTimer = setTimeout(finish, options.killGraceMs * 3);
-      try { child.kill("SIGTERM"); } catch { /* 同上 */ }
+      ladder = startKillLadder(child, options.killGraceMs, finish);
     };
 
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string | Buffer) => {
-      if (stdout.length < STDERR_LIMIT) stdout = (stdout + String(chunk)).slice(0, STDERR_LIMIT);
+      if (stdout.length < OUTPUT_LIMIT) stdout = (stdout + String(chunk)).slice(0, OUTPUT_LIMIT);
     });
 
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string | Buffer) => {
-      if (stderr.length < STDERR_LIMIT) stderr = (stderr + String(chunk)).slice(0, STDERR_LIMIT);
+      if (stderr.length < OUTPUT_LIMIT) stderr = (stderr + String(chunk)).slice(0, OUTPUT_LIMIT);
     });
 
     child.on("error", (error) => {
-      if (!outcome) outcome = { state: "failed", detail: `起 ${payload.bin} 失败：${errorMessage(error)}` };
-      finish();
+      conclude({ state: "failed", detail: `起 ${payload.bin} 失败：${errorMessage(error)}` });
     });
 
     child.on("close", (code, signal) => {
@@ -148,13 +139,17 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
       finish();
     });
 
-    timeoutTimer = setTimeout(concludeTimeout, options.timeoutMs);
+    timeoutTimer = setTimeout(() => {
+      conclude({
+        state: "failed",
+        detail: `喂 ${payload.bin} 后 ${options.timeoutMs}ms 内没有退出${stderrSuffix()}`,
+      });
+    }, options.timeoutMs);
 
     try {
       child.stdin.end(JSON.stringify(payload.stdin(options.cwd)));
     } catch (error) {
-      if (!outcome) outcome = { state: "failed", detail: `写 hook stdin 失败：${errorMessage(error)}` };
-      finish();
+      conclude({ state: "failed", detail: `写 hook stdin 失败：${errorMessage(error)}` });
     }
   });
 }

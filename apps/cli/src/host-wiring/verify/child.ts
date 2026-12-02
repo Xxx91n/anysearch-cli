@@ -33,3 +33,27 @@ export const DEFAULT_KILL_GRACE_MS = 500;
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+export interface KillLadder {
+  /** 子进程已 close：撤掉还没触发的 SIGKILL / 硬上限。 */
+  cancel(): void;
+}
+
+/**
+ * Design: 结论先定、进程后收。这里只负责收拾进程——SIGTERM，宽限后
+ * SIGKILL，再给一个硬上限免得 CLI 挂死；调用方不能把「我发了信号」当成
+ * 探针通过。
+ */
+export function startKillLadder(child: VerifyChild, killGraceMs: number, onHardCap: () => void): KillLadder {
+  const killTimer = setTimeout(() => {
+    try { child.kill("SIGKILL"); } catch { /* 硬上限仍会给结论 */ }
+  }, killGraceMs);
+  const hardTimer = setTimeout(onHardCap, killGraceMs * 3);
+  try { child.kill("SIGTERM"); } catch { /* 同上 */ }
+  return {
+    cancel() {
+      clearTimeout(killTimer);
+      clearTimeout(hardTimer);
+    },
+  };
+}

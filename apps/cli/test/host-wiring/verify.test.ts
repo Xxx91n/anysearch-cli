@@ -174,12 +174,33 @@ test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时
   assert.ok(Date.now() - started < 2_000, "测试自己的超时不该等到 5 秒");
 });
 
-test("会话层：适配器认得出、信封字段齐，ok 带 provenance", async () => {
-  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+test("会话层：用当前产品的绝对 hook bin，适配器认得出、信封字段齐，ok 带 provenance", async () => {
+  const calls: string[] = [];
+  const base = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const spawn: VerifySpawn = (command, args, options) => {
+    calls.push(args[0]);
+    return base.spawn(command, args, options);
+  };
   const checks = await verifyHost("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "ok", checks[0].detail);
   assert.equal(checks[0].layer, "session");
+  assert.ok(isAbsolute(calls[0]), "hook bin 必须是绝对路径");
+  assert.ok(calls[0].endsWith(join("bin", "ans-hook-claude.cjs")), calls[0]);
   assert.match(checks[0].provenance ?? "", /Verified: Claude Code 2\.1\.251, 2026-09-17/);
+});
+
+test("codex / codebuddy 的 provenance 各说各的", async () => {
+  const codex = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const codexChecks = await verifyHost("codex", "user", ["session"], { spawn: codex.spawn });
+  assert.equal(codexChecks[0].state, "ok", codexChecks[0].detail);
+  assert.match(codexChecks[0].provenance ?? "", /Verified: codex-cli 0\.142\.5, 2026-09-17/);
+
+  const codebuddyEnvelope = JSON.stringify({ hookSpecificOutput: { additionalContext: "context" } });
+  const codebuddy = spawnStub(sessionResponder(codebuddyEnvelope));
+  const codebuddyChecks = await verifyHost("codebuddy", "project", ["session"], { spawn: codebuddy.spawn });
+  assert.equal(codebuddyChecks[0].state, "ok", codebuddyChecks[0].detail);
+  assert.match(codebuddyChecks[0].provenance ?? "", /Verified: CodeBuddy Code 2\.151\.0, 2026-09-16/);
+  assert.match(codebuddyChecks[0].provenance ?? "", /ans-hook-codebuddy bin form has not been re-run/);
 });
 
 test("哑适配器只回 {}：会话层 failed", async () => {
