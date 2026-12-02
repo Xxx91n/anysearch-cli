@@ -21,7 +21,6 @@ const INITIALIZE_ID = 1;
 const TOOLS_ID = 2;
 // 跟仓库其它 MCP 探针（scripts/mcp-smoke.mjs、dsh 插件）用同一个协议版本。
 const PROTOCOL_VERSION = "2025-11-25";
-// 单行上限借用输出上限：都防内存无限涨，值同源；真要分别调时再拆成两个常量。
 
 export interface McpProbeOptions {
   spawn: VerifySpawn;
@@ -140,7 +139,7 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
     if (missing.length === 0 && extra.length === 0) {
       probe.conclude({
         state: "ok",
-        detail: `${expected.length} 个工具名对得上：${actual.join(", ")}；协商协议 ${negotiatedProtocol || "未回显"}`,
+        detail: `${expected.length} 个工具名对得上：${actual.join(", ")}`,
       });
       return;
     }
@@ -160,10 +159,11 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
       stdoutBuf = stdoutBuf.slice(newline + 1);
       if (line) handleLine(line);
     }
+    // 单行上限借用输出上限：都防内存无限涨，值同源；真要分别调时再拆成两个常量。
     if (stdoutBuf.length > OUTPUT_LIMIT) {
       probe.conclude({
         state: "failed",
-        detail: `stdout 里有一行超过 ${OUTPUT_LIMIT} 字节还没有换行，这个 bin 不像在说 JSON-RPC${probe.stderrSuffix()}`,
+        detail: `stdout 里有一行超过 ${OUTPUT_LIMIT} 个字符还没有换行，这个 bin 不像在说 JSON-RPC${probe.stderrSuffix()}`,
       });
       stdoutBuf = "";
     }

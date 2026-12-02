@@ -178,7 +178,7 @@ export async function runLlm(args: string[]): Promise<number> {
     try {
       const path = writeUserLlmConfig({ provider, model });
       console.log("Written to " + path + " ([llm] section; env vars still override it).");
-    } catch (e: any) {
+    } catch (e) {
       process.stderr.write(errorText(e) + "\n");
       return 1;
     }
@@ -188,7 +188,7 @@ export async function runLlm(args: string[]): Promise<number> {
     try {
       await PROVIDER_FACTORIES[provider]();
       console.log("[OK] Provider " + provider + " factory loaded successfully.");
-    } catch (e: any) {
+    } catch (e) {
       console.log("[WARN] Provider factory failed: " + errorText(e));
       console.log("Make sure the SDK is installed.");
       console.log("If the provider needs a key: " + storeKeyCommand(provider) + "   (or export " + (API_KEYS[provider] || "ITS_API_KEY") + ")");
@@ -219,7 +219,7 @@ export async function runLlm(args: string[]): Promise<number> {
       try {
         await factoryFn();
         console.log("  " + name + ": [" + where + "]");
-      } catch (e: any) {
+      } catch (e) {
         console.log("  " + name + ": [ERROR] " + errorText(e));
       }
     }

@@ -148,7 +148,7 @@ export async function runChat(argv: string[]): Promise<number> {
       credentialsFile: credentialFile,
     });
     domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs) as DomainConfigPort;
-  } catch (e: any) {
+  } catch (e) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the
     // operator's domain (allowlist / weights / compaction) to the default.
@@ -178,7 +178,7 @@ export async function runChat(argv: string[]): Promise<number> {
       });
     } catch (e2: any) {
       persistentOk = false;
-      writeStderrDiagnostic("[warn] Durable database unavailable (" + (e2?.message || String(e2)) +
+      writeStderrDiagnostic("[warn] Durable database unavailable (" + errorText(e2) +
         "); continuing with an in-memory store — memory will NOT persist across runs.\n");
       // Design: 这条兜底也把解析好的 key 递给引擎 — exa 的工厂只按传进来的值分岔
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
@@ -251,7 +251,7 @@ export async function runChat(argv: string[]): Promise<number> {
       // reads the env here (kernel stays env-free). Unknown window -> 128000.
       contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
-  } catch (e: any) {
+  } catch (e) {
     writeStderrDiagnostic("Failed to initialize LLM: " + errorText(e) + "\n");
     return 3;
   }

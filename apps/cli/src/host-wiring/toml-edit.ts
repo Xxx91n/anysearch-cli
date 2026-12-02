@@ -356,7 +356,7 @@ function tomlValue(value: unknown): string {
     return "[\n" + value.map((v) => "  " + tomlValue(v) + ",\n").join("") + "]";
   }
   if (isRecord(value)) {
-    const entries = Object.entries(value as Record<string, unknown>);
+    const entries = Object.entries(value);
     if (entries.length === 0) return "{}";
     return "{ " + entries.map(([k, v]) => `${k} = ${tomlValue(v)}`).join(", ") + " }";
   }
@@ -379,8 +379,8 @@ function sortKeysDeep(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeysDeep);
   if (isRecord(value)) {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      out[key] = sortKeysDeep((value as Record<string, unknown>)[key]);
+    for (const key of Object.keys(value).sort()) {
+      out[key] = sortKeysDeep(value[key]);
     }
     return out;
   }

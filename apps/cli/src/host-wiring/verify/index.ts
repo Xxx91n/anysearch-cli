@@ -4,7 +4,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveProjectContext } from "@anysearch-cli/store/project-context";
+import { resolveProjectContext } from "@anysearch-cli/store";
 import { installedProduct } from "../../build-identity.js";
 import { getHost, hookCommandFor, listHostIds, type HostFileDef } from "../hosts.js";
 import type { CheckLayer, JournalCheck } from "../journal.js";
@@ -67,7 +67,12 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
  * 项目目录，在里面 mkdir 再删会被文件监听/构建/备份抓到。祖先里已经有
  * .git / .ans/config.toml 的候选也跳过，免得 TMPDIR 恰好落在仓库里。
  */
-export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): { cwd: string; cleanup: () => void } {
+export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): {
+  cwd: string;
+  cleanup: () => void;
+  /** 所有候选都在项目里：探针结论可能受项目身份影响，调用方要把这句话带给用户。 */
+  limitation?: string;
+} {
   const make = (base: string) => {
     const dir = mkdtempSync(join(base, "ans-verify-"));
     return {
@@ -87,9 +92,12 @@ export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): 
     }
   }
   try {
-    return make(tmpdir());
+    return {
+      ...make(tmpdir()),
+      limitation: "探针目录的祖先里有 .git 或 .ans/config.toml，判定可能受项目身份影响",
+    };
   } catch {
-    return { cwd: tmpdir(), cleanup: () => {} };
+    return { cwd: tmpdir(), cleanup: () => {}, limitation: "临时探针目录建不出来，判定可能受当前目录影响" };
   }
 }
 
@@ -124,6 +132,10 @@ export async function verifyHost(
     delete isolated.ANS_DB_PATH;
     delete isolated.ANS_PROJECT_DB;
     delete isolated.ANS_DOMAINS_DIR;
+    delete isolated.ANS_SERVER_URL;
+    delete isolated.ANS_SERVER_TOKEN;
+    delete isolated.ANS_SERVER_REGISTRY;
+    delete isolated.ANS_PI_SESSION_DIR;
     return isolated;
   })();
 
@@ -169,6 +181,11 @@ export async function verifyHost(
         timeoutMs: sessionTimeoutMs,
         killGraceMs,
       })));
+    }
+    if (probeCwd.limitation) {
+      for (const check of checks) {
+        if (check.state === "failed") check.detail += `；${probeCwd.limitation}`;
+      }
     }
     return checks;
   } finally {

@@ -77,7 +77,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   };
 }
 
-/** 喂一次录制载荷，按四件事给结论。 */
+/** 喂一次录制载荷，按五件事给结论。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
   if (!existsSync(options.bin)) {
     return Promise.resolve({

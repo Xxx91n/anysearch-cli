@@ -156,7 +156,6 @@ test("进程层：用当前产品的绝对路径起，5 个工具名对得上才
   assert.equal(checks.length, 1);
   assert.equal(checks[0].layer, "process");
   assert.equal(checks[0].state, "ok", checks[0].detail);
-  assert.match(checks[0].detail, /协商协议 2025-11-25/);
   assert.ok(checks[0].ms >= 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, process.execPath);
@@ -491,6 +490,19 @@ test("hookCommandFor 从已注册的 candidate 回读，不另造表", () => {
   assert.equal(hookCommandFor("codebuddy"), "ans-hook-codebuddy");
   assert.equal(hookCommandFor("antigravity"), "ans-hook-antigravity");
   assert.equal(hookCommandFor("constructor"), undefined);
+});
+
+test("临时目录：两个 base 都脏时带限制说明，不静默降级", (t) => {
+  const a = mkdtempSync(join(tmpdir(), "ans-dirty-a-"));
+  const b = mkdtempSync(join(tmpdir(), "ans-dirty-b-"));
+  t.after(() => { rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true }); });
+  mkdirSync(join(a, ".git"));
+  mkdirSync(join(b, ".git"));
+  const probe = makeProbeCwd([a, b]);
+  t.after(() => probe.cleanup());
+  assert.match(probe.limitation ?? "", /项目身份/);
+  assert.equal(readdirSync(a).filter((name) => name.startsWith("ans-verify-")).length, 0);
+  assert.equal(readdirSync(b).filter((name) => name.startsWith("ans-verify-")).length, 0);
 });
 
 test("临时目录：祖先有 .git 就换下一个 base，脏候选被删掉", (t) => {
