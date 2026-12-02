@@ -4,7 +4,6 @@
 
 import type Database from "better-sqlite3";
 import {
-  extractEntityCandidates,
   normalizeEntityName,
   trigramSimilarity,
   ENTITY_ALIAS_THRESHOLD,
