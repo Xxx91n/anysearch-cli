@@ -144,7 +144,7 @@ test("scoped retriever carries the wired session, task budget and answer sources
     session: { kind: "memory", sessionId: "s1", store: store() },
     run: { includeAnswer: true },
   }));
-  await wiring.scopedRetriever.search({ query: "q" });
+  await wiring.scopedRetriever.search({ query: "q", mode: "fast" });
   assert.equal(seen[0]?.sessionId, "s1");
   assert.equal(seen[0]?.includeSourceUrls, true);
 });
