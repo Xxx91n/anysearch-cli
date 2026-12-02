@@ -47,7 +47,7 @@ function defaultStream() {
 }
 
 export type RuntimeOverrides =
-  & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human" | "run" | "interactive" | "confirmFetchTrust">>
+  & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human" | "run">>
   & {
     host?: Partial<PiAgentRuntimeOptions["host"]>;
     domain?: Partial<PiAgentRuntimeOptions["domain"]>;
@@ -56,7 +56,7 @@ export type RuntimeOverrides =
   };
 
 export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
-  const { host, domain, model, retrieval, session, budget, human, run, interactive, confirmFetchTrust } = overrides;
+  const { host, domain, model, retrieval, session, budget, human, run } = overrides;
   return new PiAgentRuntime({
     host: { cwd: process.cwd(), env: process.env, ...host },
     domain: { config: makeDomain(), ...domain },
@@ -66,8 +66,6 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     budget: budget ?? { kind: "unmetered" },
     ...(human ? { human } : {}),
     ...(run ? { run } : {}),
-    ...(interactive !== undefined ? { interactive } : {}),
-    ...(confirmFetchTrust ? { confirmFetchTrust } : {}),
   });
 }
 

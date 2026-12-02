@@ -20,7 +20,7 @@ import type { RunContextUsage, RunUsage, RuntimeErrorReason, SummaryRebuildRepor
 import type { CompositionResult } from "./composition";
 import type { LlmSession } from "./llm-init";
 import type { HostEnv } from "./host-env";
-import { PiAgentRuntime, askFetchTrust, type BudgetWiring, type SessionWiring } from "./pi-runtime";
+import { PiAgentRuntime, type AskHuman, type BudgetWiring, type SessionWiring } from "./pi-runtime";
 import { piSessionOptions } from "./pi-session";
 import { runChatAttempt, ChatAttemptBusyError, type ChatAttemptOutcome, type ChatCollisionChoice } from "./chat-attempt";
 import { isBudgetStopReason, wireTaskBudget, type TaskBudgetWiring } from "./task-budget";
@@ -436,8 +436,8 @@ export type ChatTurnSessionOptions =
   };
 
 export interface ChatTurnRuntimeOptions {
-  /** A person is at the terminal: trust prompts are allowed to ask. */
-  interactive?: boolean;
+  /** The host's terminal adapter; omitted when nobody can be asked. */
+  human?: AskHuman;
   /** The caller's observation span; retrieval audit events land in it. */
   span?: RetrievalObservationSink;
   /**
@@ -695,7 +695,7 @@ export async function runChatTurn(
         host.env,
         host.cwd,
       );
-      const interactive = input.runtime?.interactive === true;
+      const human = input.runtime?.human;
       const lock = input.request.scripted
         ? { ...sessionWiring.sessionLock, waitMs: 0 }
         : sessionWiring.sessionLock;
@@ -759,10 +759,7 @@ export async function runChatTurn(
         },
         session: sessionPlan,
         budget: budgetPlan,
-        interactive,
-        // Only an interactive CLI can really ask a human; the prompt re-checks
-        // the TTY, so a redirected stdin still refuses.
-        ...(interactive ? { confirmFetchTrust: askFetchTrust } : {}),
+        ...(human ? { human } : {}),
         run: {
           signal,
           onRunStart: () => { attempt.markStarted(); },

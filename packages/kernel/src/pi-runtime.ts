@@ -56,44 +56,6 @@ import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
 
-// HITL gate helpers for decideHost (TTY ask / headless deny-first).
-// Kernel reads no env config (r94 discipline): the wiring passes
-// `interactive` in PiAgentRuntimeOptions; this helper is the TTY capability check only.
-export function isInteractive(): boolean {
-  return Boolean(process.stdin.isTTY);
-}
-
-// TTY y/N prompt; deny-first default on EOF/error/abort. No timeout — waits for
-// input (ponytail: add clock timeout if HITL UX reports stuck prompts).
-async function askYesNo(question: string, signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return false;
-  try {
-    const readline = await import("node:readline");
-    // Re-check after the await: an abort landing during the import would
-    // otherwise have no listener registered when the question starts.
-    if (signal?.aborted) return false;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stderr });
-    let onAbort: (() => void) | undefined;
-    const answer = await new Promise<string | null>((resolve) => {
-      rl.question(question, (text) => resolve(text));
-      if (signal) {
-        onAbort = () => resolve(null);
-        signal.addEventListener("abort", onAbort, { once: true });
-      }
-    }).finally(() => {
-      rl.close();
-      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
-    });
-    return answer === null ? false : /^y(es)?$/i.test(answer.trim());
-  } catch {
-    return false;
-  }
-}
-
-export async function askAllowUrl(url: string): Promise<boolean> {
-  return askYesNo("[anysearch] retrieved-derived URL not on allowlist: " + url + " — allow once? [y/N] ");
-}
-
 /**
  * The exact text a TOFU prompt shows: every URL the model wants to read, then
  * the one host the ticket would cover. Exported so the user-facing text has a
@@ -107,12 +69,17 @@ export function fetchTrustPrompt(request: FetchTrustRequest): string {
     "[anysearch] 信任 " + clean(request.domain) + " 这个主机吗？只对本会话的这个主机生效，不写域名配置。[y/N] ";
 }
 
-// Session TOFU prompt. Only an interactive CLI calls it; it still re-checks the
-// TTY, so a redirected stdin refuses instead of waiting on nobody. Abort counts
-// as "no", so Ctrl-C ends the wait instead of leaving it stuck.
-export async function askFetchTrust(request: FetchTrustRequest, signal?: AbortSignal): Promise<boolean> {
-  if (!isInteractive()) return false;
-  return askYesNo(fetchTrustPrompt(request), signal);
+/**
+ * The text the host's terminal adapter shows for a `HumanRequest`. Product
+ * copy stays in the kernel; reading the terminal belongs to the CLI (#775).
+ */
+export function humanRequestPrompt(request: HumanRequest): string {
+  switch (request.kind) {
+    case "fetch-trust":
+      return fetchTrustPrompt(request);
+    case "url-once":
+      return "[anysearch] retrieved-derived URL not on allowlist: " + request.url + " — allow once? [y/N] ";
+  }
 }
 
 // Headless deny path: queue the blocked URL for `ans hitl review` recovery.
@@ -543,7 +510,7 @@ export type HumanRequest =
   | { kind: "fetch-trust"; domain: string; urls: string[] }
   | { kind: "url-once"; url: string };
 
-/** `cannot-ask` is a real answer: no TTY, no interactive flag, no prompt. */
+/** `cannot-ask` is a real answer: no TTY, no host adapter, no prompt. */
 export type AskHuman = (request: HumanRequest, signal?: AbortSignal) => Promise<"yes" | "no" | "cannot-ask">;
 
 /** Per-run observation and cancellation. */
@@ -582,13 +549,6 @@ export interface PiAgentRuntimeOptions {
   /** Omitted means every prompt is answered `cannot-ask`. */
   human?: AskHuman;
   run?: RunWiring;
-  /**
-   * Transitional (#775 step 2): the old TTY-ask flag and prompt. Step 3 moves
-   * the terminal implementation to the CLI and deletes both; no host sets them
-   * once `human` lands.
-   */
-  interactive?: boolean;
-  confirmFetchTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean>;
 }
 
 
@@ -1251,6 +1211,7 @@ export class PiAgentRuntime {
       }
     }, this.archive, fetchRegistered);
     let fetchTool: AgentTool | undefined;
+    const human = this.opts.human;
     if (fetchRegistered && this.archive && fetchStore) {
       fetchTool = createFetchTool({
         store: fetchStore,
@@ -1263,8 +1224,11 @@ export class PiAgentRuntime {
         },
         ...(this.billingScope ? { ledger: this.billingScope.ledger, budgetId: this.billingScope.taskId } : {}),
         ...(this.opts.retrieval.span ? { span: this.opts.retrieval.span } : {}),
-        ...(this.opts.interactive && isInteractive() && this.opts.confirmFetchTrust
-          ? { confirmTrust: this.opts.confirmFetchTrust }
+        ...(human
+          ? {
+            confirmTrust: async (request: FetchTrustRequest, signal?: AbortSignal) =>
+              (await human({ kind: "fetch-trust", domain: request.domain, urls: [...request.urls] }, signal)) === "yes",
+          }
           : {}),
       });
     } else if (this.opts.retrieval.fetchProviders?.length) {
@@ -1618,7 +1582,7 @@ export class PiAgentRuntime {
           if (decideHost(candidate.host, policy) !== "ask") continue;
           // The user wrote this host themselves; their own text is the permission.
           if (typeof input === "string" && input.includes(candidate.raw)) continue;
-          if ((this.opts.interactive ?? false) && isInteractive() && (await askAllowUrl(candidate.raw))) continue;
+          if (human && (await human({ kind: "url-once", url: candidate.raw })) === "yes") continue;
           enqueueHitl({
             url: candidate.raw,
             host: candidate.host,

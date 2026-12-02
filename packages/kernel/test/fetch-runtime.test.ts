@@ -281,7 +281,7 @@ async function main() {
     }
   }
 
-  // ---- #612: without interactive, a supplied trust prompt is never wired ----
+  // ---- #612/#775: no human wired means the trust path is unavailable ----
   {
     const workDir = mkdtempSync(join(tmpdir(), "ans-fetch-runtime-trust-"));
     const store = new SqliteSessionStore(join(workDir, "test.db"));
@@ -300,7 +300,6 @@ async function main() {
         hooks: { toolWhitelist: ["search", "fetch"] },
         rag: { adapter: "none" },
       };
-      let asked = 0;
       let seen = "";
       let turn = 0;
       const provider = scriptedProvider((context) => {
@@ -336,13 +335,10 @@ async function main() {
           sessionId: session.id,
           store: store,
         },
-        interactive: false,
-        confirmFetchTrust: async () => { asked++; return true; },
       });
       await drain(runtime.run("read the docs"));
-      assert(asked === 0, "a non-interactive runtime never reaches the trust prompt");
       assert(!store.hasFetchTicket(session.id, "tofu", "docs.trust.example"),
-        "a non-interactive trust request writes no ticket");
+        "a trust request without a human writes no ticket");
       assert(seen.includes("非交互模式"), "the model reads the non-interactive refusal");
       store.close();
     } finally {
