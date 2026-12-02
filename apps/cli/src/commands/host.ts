@@ -20,7 +20,7 @@ function renderHelp(): string {
 Commands:
   list                     列出支持的宿主
   status [host]            看接线状态（安装/接线/宿主验证分层；密钥不看）
-  preview <host>           只看会改什么，不动任何文件
+  preview <host>           等于 connect <host> --dry-run：只看会改什么，不动任何文件
   connect <host>           接入选定宿主（幂等；写前备份；写后验证）
   repair <host>            修复：续上中断的操作 / 补缺失 / 更新老条目
   remove <host>            移除本工具条目（只摘配置条目；资料/对话/账目/凭据不动）
@@ -30,10 +30,11 @@ ${hosts}
 
 Options:
   --project <dir>          项目目录（默认当前目录）
+  --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
-Exit codes: 0 成功（含幂等无事可做） · 1 有冲突/没写完 · 2 用法错误
+Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 冲突、语法坏、读不出、写失败、写后验证不过 · 2 用法错误
 `;
 }
 
