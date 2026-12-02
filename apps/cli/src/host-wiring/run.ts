@@ -294,9 +294,14 @@ function verifyInterruptedRecord(
   const mode = interrupted.op;
   let verified = true;
   for (const file of plan.files) {
-    if (readFileSyncSafe(file.absPath) === null && file.file.scope === "project") {
-      out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
-      return false;
+    // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
+    // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
+    if (readFileSyncSafe(file.absPath) === null) {
+      if (mode === "remove") continue;
+      if (file.file.scope === "project") {
+        out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
+        return false;
+      }
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
     // 方向就是我们的条目不在）。verifyFile 重读磁盘比对。
@@ -363,6 +368,11 @@ function idleConclusion(mode: PlanMode, op: HostOp | "preview"): string {
     : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
 }
 
+/** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
+function closeoutFailedLine(prefix: string): string {
+  return `${prefix}上次没做完的操作没法安全收尾——现状跟那条记录对不上，看上面 ! 的行；没把没验证的记成完成。`;
+}
+
 /** 拦路的冲突/阻塞，一行一条。 */
 function conflictLines(plan: HostPlan): string[] {
   const lines: string[] = [];
@@ -400,11 +410,11 @@ function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
   ];
 }
 
-export async function runHostOperation(
+export function runHostOperation(
   op: HostOp | "preview",
   hostId: string,
   opts: HostRunOptions = {},
-): Promise<HostRunResult> {
+): HostRunResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
@@ -423,11 +433,15 @@ export async function runHostOperation(
   // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
+  // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
+  // 只拿它出结论——宿主有中断时 preview 不能说「无需改动」退 0（status 对同一份
+  // 现场退 1，脚本就撞出两种答案）。
+  const pendingInterruption = probeInterrupted(
+    computePlan(host, "connect", { projectRoot, home }), projectRoot, home,
+  );
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
-  const interruptedBefore = op === "repair"
-    ? probeInterrupted(computePlan(host, "connect", { projectRoot, home }), projectRoot, home)
-    : null;
+  const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
   // 先算结论，再定退出码：拦住的东西和要做的改动都从同一份计划来。
@@ -439,6 +453,8 @@ export async function runHostOperation(
     out(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
       out(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+    } else if (pendingInterruption) {
+      out(`发现上次 ${pendingInterruption.op} 没做完（${pendingInterruption.ts} 开始的那次）——先跑 ans host repair ${host.id} 收尾。\n`);
     }
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
@@ -450,11 +466,15 @@ export async function runHostOperation(
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
       if (!verifyInterruptedRecord(plan, interruptedBefore, out)) {
-        out("结论：上次没做完的操作没法安全收尾——现状跟那条记录对不上，看上面 ! 的行；本次一个字节都没写。\n");
+        out(closeoutFailedLine("结论：") + "本次一个字节都没写。\n");
         return { code: 1, plan };
       }
       out("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
       return { code: 0, plan };
+    }
+    if (!writes && pendingInterruption) {
+      out(`结论：没有要改的条目，但上次的 ${pendingInterruption.op} 没续上——先跑 ans host repair ${host.id} 收尾；本次一个字节都没写。\n`);
+      return { code: 1, plan };
     }
     out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
     return { code: 0, plan };
@@ -477,7 +497,7 @@ export async function runHostOperation(
         return { code: 0, plan };
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
-      out(`修复 ${host.id}：上次没做完的操作没法安全收尾——现状跟那条记录对不上，看上面 ! 的行。这次没写文件，也没把没验证的记成完成。\n`);
+      out(closeoutFailedLine(`修复 ${host.id}：`) + "这次没写文件。\n");
       return { code: 1, plan };
     }
     out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
@@ -656,8 +676,9 @@ export function runHostStatus(
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const lines: string[] = [];
-  // 需要人动手的都算退 1：冲突/阻塞，以及没续上的中断记录（status 打了 ! 就该
-  // 让 `ans host status && ...` 停下来，不然「催你修复」的那一行本身就是假绿）。
+  // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
+  // 了 ! 就该让 `ans host status && ...` 停下来）。安装层缺 bin 是环境信息——
+  // 报告里说清，但不改退出码，也不用 ! 占同一个记号。
   let attention = false;
   if (!existsSync(projectRoot)) {
     err(`项目目录不存在：${projectRoot}\n`);
@@ -670,7 +691,7 @@ export function runHostStatus(
   if (missing.length === 0) {
     lines.push(`  ✓ 全部就位（${PRODUCT_COMMANDS.length} 个 bin 都能找到）`);
   } else {
-    lines.push(`  ! 未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说）`);
+    lines.push(`  未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
   // 接线层 + 宿主验证层。

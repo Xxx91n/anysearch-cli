@@ -241,9 +241,10 @@ test("status 记号：在位 ✓、缺 ·，没有第二份映射", async () => 
   assert.match(f2.lines.join("\n"), /^\s+✓ .*mcp:anysearch/m, "在位 → ✓");
 });
 
-test("repair 收尾验证不过：中断记录里的项目文件不见了，退 1 不拿幂等话术冒充", async () => {
+test("repair 收尾：中断的 remove 之后项目文件已经不存在 → 算到位，退 0 并收尾", () => {
   const f = fixture();
-  // 中断的 remove 之后项目配置被整个删掉：没有文件就证明不了上次的移除到位。
+  // remove 的目标就是「我们的条目不在」：文件整个没了已经到位，不能反过来报
+  // 「证明不了」——否则 repair 每次都退 1，中断记录永远收不掉。
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-fake-remove-gone", ts: new Date().toISOString(), op: "remove", host: "claude",
     status: "partial",
@@ -253,28 +254,32 @@ test("repair 收尾验证不过：中断记录里的项目文件不见了，退 
     ],
     units: {},
   });
-  const result = await runHostOperation("repair", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  assert.equal(result.code, 1, f.lines.join("\n"));
-  const text = f.lines.join("\n");
-  assert.match(text, /文件不见了/, "点名文件不见了");
-  assert.ok(!text.includes("无需改动"), "不退成幂等绿句");
+  const result = runHostOperation("repair", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.match(f.lines.join("\n"), /日志收尾完成/, "收尾成功");
+  const last = JSON.parse(readFileSync(journalPath(f), "utf8").trimEnd().split("\n").pop()!);
+  assert.equal(last.status, "done", "补了 done 行");
+  // status 不再催修复，也不退 1。
+  const status = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(status.code, 0);
+  assert.ok(!f.lines.join("\n").includes("中断"), "中断已经收掉");
 });
 
-test("repair 收尾验证不过：中断记录里的文件读不回来，退 1", async () => {
+test("repair 收尾：中断记录指向的用户级文件已经不在，同样算到位", () => {
   const f = fixture();
-  // codex 的用户级配置在中断后被删：读不回来 = 证明不了，退 1。
   appendEntry(wiringRoot("user", f.projectRoot, f.home), {
     id: "op-fake-remove-user", ts: new Date().toISOString(), op: "remove", host: "codex",
     status: "partial",
     files: [{ path: join(f.home, ".codex/config.toml"), scope: "user", written: true, verified: false }],
     units: {},
   });
-  const result = await runHostOperation("repair", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  assert.equal(result.code, 1, f.lines.join("\n"));
-  assert.match(f.lines.join("\n"), /读不回来/, "一个字节都不写，如实报读不回来");
+  const result = runHostOperation("repair", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const last = JSON.parse(readFileSync(join(wiringRoot("user", f.projectRoot, f.home), "journal.jsonl"), "utf8").trimEnd().split("\n").pop()!);
+  assert.equal(last.status, "done", "用户级的中断记录也收掉了");
 });
 
-test("repair --dry-run 跟真跑同一结论：收尾验证不过也退 1，日志零字节变化", async () => {
+test("repair --dry-run 跟真跑同一结论：remove 中断 + 文件已不在，两边都退 0", () => {
   const f = fixture();
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-fake-remove-gone", ts: new Date().toISOString(), op: "remove", host: "claude",
@@ -286,20 +291,58 @@ test("repair --dry-run 跟真跑同一结论：收尾验证不过也退 1，日�
     units: {},
   });
   const journalBefore = readFileSync(journalPath(f), "utf8");
-  const result = await runHostOperation("repair", "claude", {
+  const dry = runHostOperation("repair", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
   });
-  assert.equal(result.code, 1, "同一份现场，dry-run 的结论跟真跑一致");
-  const text = f.lines.join("\n");
-  assert.match(text, /文件不见了/, "! 行照打");
-  assert.match(text, /没法安全收尾/, "结论说清没法收尾");
-  assert.ok(!text.includes("无需改动"), "不退成幂等绿句");
+  assert.equal(dry.code, 0, f.lines.join("\n"));
+  assert.match(f.lines.join("\n"), /已验证到位/, "dry-run 说清会收尾");
   assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写日志");
+  const real = runHostOperation("repair", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(real.code, 0, "真跑同一个结论");
 });
 
-test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件", async () => {
+test("preview / connect --dry-run 有没续上的中断：退 1，不打印绿句（跟 status 一个口径）", () => {
   const f = fixture();
-  await connected(f);
+  // 接线本身已经到位（没有要改的条目），只剩上次的中断没续上。
+  connected(f);
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-interrupted", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false }],
+    units: {},
+  });
+  const preview = runHostOperation("preview", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(preview.code, 1, "同一份现场，preview 不能说无需改动");
+  const text = f.lines.join("\n");
+  assert.match(text, /先跑 ans host repair claude 收尾/, "点名先收尾");
+  assert.ok(!text.includes("无需改动"), "不打印幂等绿句");
+  const dry = runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(dry.code, 1, "connect --dry-run 同样退 1");
+  const status = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(status.code, 1, "status 对同一份现场也是 1");
+});
+
+test("status 安装层缺 bin：报告里说清，但不改退出码、也不占 ! 记号", () => {
+  const f = fixture();
+  const savedPath = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const result = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+    assert.equal(result.code, 0, "安装层是环境信息，不改退出码");
+    const text = f.lines.join("\n");
+    assert.match(text, /未找到：/, "缺 bin 如实报出来");
+    assert.ok(!/^\s+! .*未找到/m.test(text), "安装层不占用 ! 记号");
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+  }
+});
+
+test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件", () => {
+  const f = fixture();
+  connected(f);
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-fake-done-gap", ts: new Date().toISOString(), op: "connect", host: "claude",
     status: "partial",
@@ -307,7 +350,7 @@ test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件"
     units: {},
   });
   const journalBefore = readFileSync(journalPath(f), "utf8");
-  const result = await runHostOperation("repair", "claude", {
+  const result = runHostOperation("repair", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
   });
   assert.equal(result.code, 0, f.lines.join("\n"));
