@@ -1215,6 +1215,78 @@ export interface ConsolidateScope {
 }
 
 // ---------------------------------------------------------------------------
+// #778 (step 4): scan and cluster are reads.
+//
+// The scan used to fold its WHERE construction, the query, the report counters
+// and the read set into one block inside `plan`. It is now one function that
+// reads and returns rows; the caller keeps the counters because they describe
+// the run. Clustering is data in, groups out — the cross-script alias pass,
+// which WRITES, stays with the caller for a reason it has held since #277: an
+// alias is a saved change like any other, so it must stay outside the main
+// transaction and be skipped under --dry-run.
+// ---------------------------------------------------------------------------
+
+/**
+ * Read the materials a scope selects. Cluster scan INCLUDES superseded rows
+ * (`valid_until NOT NULL`): same-entity writes soft-close the prior version
+ * immediately, so episodic history *is* the closed-row set.
+ *
+ * Scope selection: memoryIds wins over sessionIds (the explicit list is the
+ * scope; a sessionId alongside it never widens it). Every filter that already
+ * applies to a full-archive scan still applies inside the scope.
+ */
+export function scanConsolidationMaterials(
+  db: Database.Database,
+  scope: ConsolidateScope,
+): EpisodeRow[] {
+  const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
+  const params: Array<string | number> = [];
+  if (scope.by === "memory") {
+    where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
+    params.push(...scope.memoryIds);
+  } else if (scope.by === "session") {
+    where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
+    params.push(...scope.sessionIds);
+  }
+  return (db
+    .prepare(
+      "SELECT r.id, r.entity, r.title, r.snippet, r.url, r.created_at, r.last_accessed, r.access_count, " +
+        "r.superseded_by, r.valid_until, " +
+        "CASE WHEN " + HAS_PAGE_BODY_EXPR + " THEN 1 ELSE 0 END AS hasBody " +
+        "FROM retrieval_results r WHERE " + where.join(" AND ") + " ORDER BY entity, id",
+    )
+    .all(...params) as ClusterScanRow[])
+    .map((r) => ({ ...r, content: null, hasBody: r.hasBody === 1 }));
+}
+
+/**
+ * #277: cluster by the OBJECT, not by the entity key string.
+ *
+ * `entity` is the URL (or a declared key) the material was written under, so
+ * two materials about one company land in two clusters whenever they came from
+ * different pages — and a Chinese page and an English page could never be
+ * summarized onto one knowledge row, which is exactly the case #277 fixes.
+ *
+ * Pure on purpose: the caller reads the canonical keys (a db read) and hands
+ * them in, so a grouping test needs rows and a map, nothing else. A row with no
+ * object at all is dropped: it cannot be summarized onto knowledge.
+ */
+export function clusterMaterialsByEntity(
+  rows: readonly EpisodeRow[],
+  canonicalByMemory: ReadonlyMap<number, string>,
+): Map<string, EpisodeRow[]> {
+  const byEntity = new Map<string, EpisodeRow[]>();
+  for (const r of rows) {
+    const key = canonicalByMemory.get(r.id) ?? r.entity ?? "";
+    if (!key) continue;
+    const arr = byEntity.get(key) ?? [];
+    arr.push(r);
+    byEntity.set(key, arr);
+  }
+  return byEntity;
+}
+
+// ---------------------------------------------------------------------------
 // #778 (step 3): the five judgment calls, as pure functions.
 //
 // These used to be inline in `consolidateMemoryRun`, interleaved with writes to
@@ -1793,30 +1865,7 @@ export async function consolidateMemoryRun(
   };
 
   const plan = async (): Promise<void> => {
-    // Cluster scan INCLUDES superseded rows (valid_until NOT NULL): same-entity writes soft-close
-    // the prior version immediately, so episodic history *is* the closed-row set.
-    //
-    // Scope selection: memoryIds wins over sessionIds (the explicit list is the
-    // scope; a sessionId alongside it never widens it). Every filter that
-    // already applies to a full-archive scan still applies inside the scope.
-    const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
-    const params: Array<string | number> = [];
-    if (scope.by === "memory") {
-      where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
-      params.push(...scope.memoryIds);
-    } else if (scope.by === "session") {
-      where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
-      params.push(...scope.sessionIds);
-    }
-    const rows = (db
-      .prepare(
-        "SELECT r.id, r.entity, r.title, r.snippet, r.url, r.created_at, r.last_accessed, r.access_count, " +
-          "r.superseded_by, r.valid_until, " +
-          "CASE WHEN " + HAS_PAGE_BODY_EXPR + " THEN 1 ELSE 0 END AS hasBody " +
-          "FROM retrieval_results r WHERE " + where.join(" AND ") + " ORDER BY entity, id",
-      )
-      .all(...params) as ClusterScanRow[])
-      .map((r) => ({ ...r, content: null, hasBody: r.hasBody === 1 }));
+    const rows = scanConsolidationMaterials(db, scope);
     report.scope.materialsRead = rows.length;
     // "In scope" means "this run read it", not "it belongs to the cluster being
     // processed": dedup compares against every live knowledge row, so a matched
@@ -1840,22 +1889,9 @@ export async function consolidateMemoryRun(
       report.crossScriptNeedsMerge = cs.needsMerge;
     }
 
-    // #277: cluster by the OBJECT, not by the entity key string.
-    //
-    // `entity` is the URL (or a declared key) the material was written under, so
-    // two materials about one company land in two clusters whenever they came
-    // from different pages — and a Chinese page and an English page could never
-    // be summarized onto one knowledge row, which is exactly the case this
-    // ticket fixes.
-    const canonicalByMemory = canonicalEntityKeys(db, rows);
-    const byEntity = new Map<string, EpisodeRow[]>();
-    for (const r of rows) {
-      const key = canonicalByMemory.get(r.id) ?? r.entity ?? "";
-      if (!key) continue;
-      const arr = byEntity.get(key) ?? [];
-      arr.push(r);
-      byEntity.set(key, arr);
-    }
+    // #277: group by the object; the alias write above already ran, outside
+    // the transaction, so the mapping a page stated applies to this same run.
+    const byEntity = clusterMaterialsByEntity(rows, canonicalEntityKeys(db, rows));
 
     const nowMs = Date.now();
     let processed = 0;
