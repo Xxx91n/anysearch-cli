@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  canonicalHostnames,
   decideHost,
   hostCandidates,
   hostMatchesEntry,
@@ -154,4 +155,26 @@ test("a routing-id field names a host only when it is URL-shaped", () => {
   const [prose] = routingFieldCandidates("see bad.com");
   assert.equal(prose?.host, "bad.com");
   assert.equal(prose?.from, "field");
+});
+
+test("canonicalHostnames folds one site into one entry", () => {
+  assert.deepEqual(canonicalHostnames(["Example.COM.", ".example.com", " example.com "], "x"), ["example.com"]);
+  assert.deepEqual(canonicalHostnames([], "x"), []);
+});
+
+test("canonicalHostnames names the bad entries and only those", () => {
+  assert.throws(
+    () => canonicalHostnames(["ok.example.com", "example..com"], "Refusing to start: X"),
+    /^Error: Refusing to start: X entries must be hostnames \(no scheme\/port\/wildcard\); invalid: "example\.\.com" \(empty label/,
+  );
+  // The valid entry beside it must not be reported, and must not print "(undefined)":
+  // the function filters for itself instead of trusting the caller to pre-filter.
+  try {
+    canonicalHostnames(["ok.example.com", "example..com"], "p");
+    assert.fail("expected a throw");
+  } catch (e) {
+    assert.equal((e as Error).message.includes("ok.example.com"), false);
+    assert.equal((e as Error).message.includes("undefined"), false);
+  }
+  assert.throws(() => canonicalHostnames([42], "p"), /invalid: 42 \(not a string\)/);
 });

@@ -65,8 +65,8 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
     if (alIdx >= 0) {
       const m = lines[alIdx]!.match(/^(.*urlAllowlist\s*=\s*\[)([^\]]*)(\].*)$/);
       if (!m) throw new Error("cannot parse urlAllowlist line: " + lines[alIdx]);
-      // Rewrite the whole line in canonical spelling: a `example.com.` an older
-      // CLI left behind folds into `example.com` instead of becoming a second copy.
+      // Rewrite the whole line in canonical spelling: an older CLI's
+      // `example.com.` folds into `example.com` instead of becoming a second copy.
       const hosts = [...new Set([
         ...m[2]!.split(",").map((s) => normalizeHostname(s.trim().replace(/^"|"$/g, ""))).filter(Boolean),
         host,

@@ -4,7 +4,7 @@
 // [prompts], [skills], [sources], [rag], [hooks] = entire section replace
 // ref: atomcode-cc-persona-toml research,.
 
-import { FUSION_REGISTRY, invalidHostnameList, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
+import { canonicalHostnames, FUSION_REGISTRY } from "@anysearch-cli/retriever";
 
 export interface DomainSchema {
   name: string;
@@ -233,14 +233,11 @@ export function resolve(
   };
 }
 
-// Hostnames only — no scheme/port/wildcard, checked by the matcher's own predicate
-// per label (#774). Passed entries are stored in canonical spelling, one per site,
-// so matching and the policy hash never see two rules for `example.com.`/`example.com`.
+// Hostnames only, validated and stored in canonical spelling, so matching and the
+// policy hash never see two rules for `example.com.`/`example.com` (#774).
 function checkHostnameList(list: unknown, field: string): string[] {
   if (!Array.isArray(list)) throw new Error("Domain schema: sources." + field + " must be an array of hostnames");
-  const bad = list.filter((v) => !isValidHostname(v));
-  if (bad.length > 0) throw new Error(invalidHostnameList(bad, "Domain schema: sources." + field));
-  return [...new Set(list.map(normalizeHostname))];
+  return canonicalHostnames(list, "Domain schema: sources." + field);
 }
 
 // #162/#167: single classifier for "the domain was found but its configuration is

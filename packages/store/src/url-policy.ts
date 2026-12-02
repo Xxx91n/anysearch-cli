@@ -13,7 +13,7 @@ import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError, type DomainSchema } from "./domain-schema";
-import { invalidHostnameList, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
+import { canonicalHostnames, normalizeHostname } from "@anysearch-cli/retriever";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
 import { readSessionId } from "./session-id";
 
@@ -33,16 +33,14 @@ export function parseEnvOverrideSwitch(raw: string | undefined | null): boolean 
   );
 }
 
-// env entries validated to the same bar as TOML (D7 equal strictness), with the
-// same predicate and normalization, so a trailing dot works here too (#774).
+// env entries validated to the same bar as the TOML list, with the same predicate
+// and normalization, so a trailing dot works here too (#774).
 export function parseEnvHosts(raw: string | undefined | null): string[] {
   const entries = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  const bad = entries.filter((h) => !isValidHostname(h));
-  if (bad.length > 0) throw new Error(invalidHostnameList(bad, "Refusing to start: " + ENV_URL_ALLOWLIST));
-  return [...new Set(entries.map(normalizeHostname))];
+  return canonicalHostnames(entries, "Refusing to start: " + ENV_URL_ALLOWLIST);
 }
 
-// canonical = sort(dedupe(normalize(hosts))) (D6 hash-input contract).
+// canonical = sort(dedupe(normalize(hosts))) — the hash input contract.
 // Normalization is the matcher's, so `example.com.` and `example.com` are one
 // site and cannot produce two policy versions (#774).
 export function canonicalizeHosts(hosts: readonly string[]): string[] {
@@ -166,7 +164,7 @@ export function atomicWriteFileVerified(
   renameSync(tmp, path);
 }
 
-/** D4/D5: the same write with nothing to check. */
+/** The same write with nothing to check in between. */
 export function atomicWriteFile(path: string, content: string): void {
   atomicWriteFileVerified(path, content, () => {});
 }

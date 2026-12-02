@@ -130,14 +130,25 @@ export function isValidHostname(value: unknown): boolean {
   return hostnameProblem(value) === undefined;
 }
 
-/**
- * The whole rejection sentence for a batch: the caller's prefix, one shared
- * wording, then each bad entry with its own reason. The domain TOML and
- * `ANS_URL_ALLOWLIST` say the same thing because they build it here (#774).
- */
-export function invalidHostnameList(values: readonly unknown[], prefix: string): string {
+/** The rejection sentence: the caller's prefix, then each bad entry with its own reason. */
+function invalidHostnameMessage(values: readonly unknown[], prefix: string): string {
   return prefix + " entries must be hostnames (no scheme/port/wildcard); invalid: "
     + values.map((v) => JSON.stringify(v) + " (" + hostnameProblem(v) + ")").join(", ");
+}
+
+/**
+ * Validate a whole list and hand it back in canonical spelling, one entry per
+ * site; throws naming every entry that is not a hostname (#774).
+ */
+export function canonicalHostnames(values: readonly unknown[], prefix: string): string[] {
+  const good: string[] = [];
+  const bad: unknown[] = [];
+  for (const value of values) {
+    if (typeof value === "string" && isValidHostname(value)) good.push(value);
+    else bad.push(value);
+  }
+  if (bad.length > 0) throw new Error(invalidHostnameMessage(bad, prefix));
+  return [...new Set(good.map(normalizeHostname))];
 }
 
 /** Structural check for a host we inferred ourselves: LDH labels, no empties, sane lengths. */

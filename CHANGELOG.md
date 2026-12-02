@@ -10,7 +10,7 @@
 - **环境变量同一把尺**（`packages/store/src/url-policy.ts`）：`ANS_URL_ALLOWLIST` 的条目同样归一化（尾点也认）和校验，坏条目拒绝启动并点名。`canonicalizeHosts` 走同一个归一化，`["example.com.", "example.com"]` 收敛成一条，`canonicalVersion` 不会再因为一个尾点算出两个版本。
 - **写盘事务化**（`packages/store/src/url-policy.ts`、`packages/store/src/domain-loader.ts`）：新增 `atomicWriteFileVerified`（写临时文件 → 交给调用方校验 → 通过才 rename，失败删临时文件、原文件不动）和 `loadDomainAtPath`（按真文件将来所在的目录链解析 `base`）。`allowHost` 用它替换“写后回读再抛错”，并且顺手把 `urlAllowlist` 那一行按规范写法重写，不会因为一个尾点攒出两份同一个站点。
 - **钩子那份哈希副本跟上**（`apps/plugin/src/hooks/preheat.ts`）：钩子为了不拖进 store 的原生依赖，内联了一份 `canonicalVersion`。归一化挪到 store 之后这份没跟着改，带点的条目让缓存的完整性自检对不上，钩子把缓存判成“没有缓存”，`deny` 退化成 `ask`（PR #844 的 CI 就是这么红的）。现在归一化直接 `import` 同一份，钩子只镜像哈希的输入形状，不再抄规则。
-- **拒绝文案只有一处**（`packages/retriever/src/url-decision.ts`）：新增 `invalidHostnameList`，领域 TOML 和 `ANS_URL_ALLOWLIST` 的“哪些条目不行、各自为什么”都从它出，两边不会再各改各的。
+- **拒绝文案只有一处**（`packages/retriever/src/url-decision.ts`）：新增 `canonicalHostnames`，把“筛出坏条目 → 有就抛并点名 → 剩下的归一化去重”收成一个函数，领域 TOML 和 `ANS_URL_ALLOWLIST` 都只剩一行调用，两边不会再各改各的；文案函数留在模块内部，不对外导出。
 - **回溯影响**：升级后，已有 TOML 里写着 `example..com`、`a-.com` 的领域会加载失败（`fault:"broken"`），错误信息点名具体条目，改掉那一条就好；反过来，以前因为 `example.com.`、`.example.com` 被判坏掉的领域，现在能正常加载。
 
 ### Tests
