@@ -16,6 +16,7 @@ test("MCP 条目：command 是本工具的 bin（含路径、Windows 后缀、�
   assert.equal(classifyOwnership({ command: "C:\\Users\\me\\AppData\\Roaming\\npm\\ans-mcp.cmd" }), "ours");
   // 解释器直接启动本工具包或包内入口脚本（CodeBuddy 文档形态 + Windows 路径）也认。
   assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/mcp" }), "ours");
+  assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/mcp@0.2.0" }), "ours");
   assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\npx.cmd" -y @anysearch-cli/mcp' }), "ours");
   assert.equal(classifyOwnership({ command: "pnpm dlx @anysearch-cli/mcp" }), "ours");
   assert.equal(classifyOwnership({ command: "pnpm.cmd dlx @anysearch-cli/mcp" }), "ours");

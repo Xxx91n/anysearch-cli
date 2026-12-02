@@ -8,7 +8,7 @@
 // args: ["-y", "@anysearch-cli/mcp"]）故意不认；按 args 认会把别人提到 anysearch
 // 的手写条目当成自己的删掉。
 
-import { PRODUCT_COMMANDS } from "../install-layout.js";
+import { PRODUCT_COMMANDS, PRODUCT_PACKAGE } from "../install-layout.js";
 
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -21,22 +21,24 @@ function leadingCommand(nameExpr: string): string {
   return `(?:(?:[^\\s"'/\\\\]*[/\\\\])*${nameExpr}|"(?:[^"/\\\\]*[/\\\\])*${nameExpr}"|'(?:[^'/\\\\]*[/\\\\])*${nameExpr}')`;
 }
 
-// 从 PRODUCT_COMMANDS 派生（去掉顶层 CLI `ans`），跟产品 bin 清单共用同一份真源，
-// 以后新增 bin 不会在这里漏判。
+// 接线 bin 与包 scope 都从 install-layout 派生，跟产品清单共用同一份真源。
 const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans")
   .sort((a, b) => b.length - a.length);
+const PACKAGE_SCOPE = escapeRegex(PRODUCT_PACKAGE.slice(0, PRODUCT_PACKAGE.indexOf("/")));
+const PACKAGE_NAME_SEG = "[a-z0-9][a-z0-9._-]*";
+
 const OUR_BIN_NAME = `(?:${WIRING_BINS.map(escapeRegex).join("|")})${WIN_EXT}`;
-const PKG_RUNNER = `(?:${leadingCommand(`(?:npx|bunx|pnpx)${WIN_EXT}`)}|${leadingCommand(`pnpm${WIN_EXT}`)}\\s+dlx)`;
-const PKG_SPEC = `@anysearch-cli\\/[a-z0-9-]+(?:@[^\\s"']+)?`;
-const JS_RUNTIME = leadingCommand(`(?:node|bun|tsx)${WIN_EXT}`);
-const PKG_ENTRY_CORE = `[/\\\\]@anysearch-cli[/\\\\][a-z0-9-]+[/\\\\]`;
-const ENTRY_EXT = `\\.(?:[cm]?js|ts)`;
+const PKG_RUNNER = `(?:${leadingCommand(`(?:npx|bunx)${WIN_EXT}`)}|${leadingCommand(`pnpm${WIN_EXT}`)}\\s+dlx)`;
+const PKG_SPEC = `${PACKAGE_SCOPE}\\/${PACKAGE_NAME_SEG}(?:@[^\\s"']+)?`;
+const NODE_RUNTIME = leadingCommand(`node${WIN_EXT}`);
+const PKG_ENTRY_CORE = `[/\\\\]${PACKAGE_SCOPE}[/\\\\]${PACKAGE_NAME_SEG}[/\\\\]`;
+const ENTRY_EXT = `\\.[cm]?js`;
 
 /**
  * command 字段的归属信号：
  *   1) 命令首段是本产品接线 bin（裸名、无空格路径或带引号路径，支持 Windows 后缀），后跟空白或行尾；
- *   2) 包执行器（npx / bunx / pnpx / pnpm dlx）直接跑 @anysearch-cli/<pkg>；
- *   3) JS 运行时（node / bun / tsx）直接跑 @anysearch-cli/<pkg>/... 里的入口脚本（兼容正反斜杠）。
+ *   2) 包执行器（npx / bunx / pnpm dlx）直接跑本作用域下的包（允许 @version 后缀）；
+ *   3) node 直接跑本作用域包内的 JS 入口文件（兼容正反斜杠与带引号路径）。
  * 这样 npm i -g @anysearch-cli/cli、docker run -v /opt/@anysearch-cli/...、
  * sh -c 'ls /data/@anysearch-cli'、node -e "...@anysearch-cli/..." 都不会被误判成本工具。
  */
@@ -45,9 +47,9 @@ const ANS_COMMAND_PATTERNS: readonly RegExp[] = [
   new RegExp(`^\\s*${leadingCommand(OUR_BIN_NAME)}(?=\\s|$)`),
   // 包执行器直接启动：npx -y @anysearch-cli/mcp、pnpm.cmd dlx @anysearch-cli/mcp、"C:\...\npx.cmd" -y @anysearch-cli/mcp
   new RegExp(`^\\s*${PKG_RUNNER}(?:\\s+(?:-y|--yes))*\\s+(?:${PKG_SPEC}|"${PKG_SPEC}"|'${PKG_SPEC}')(?=\\s|$)`),
-  // JS 运行时直接启动包内入口文件（含 Windows 反斜杠和带引号含空格解释器路径）
+  // node 直接启动包内入口文件（含 Windows 反斜杠和带引号含空格解释器路径）
   new RegExp(
-    `^\\s*${JS_RUNTIME}\\s+(?:[^\\s"']*${PKG_ENTRY_CORE}[^\\s"']+${ENTRY_EXT}|"[^"]*${PKG_ENTRY_CORE}[^"]+${ENTRY_EXT}"|'[^']*${PKG_ENTRY_CORE}[^']+${ENTRY_EXT}')(?=\\s|$)`,
+    `^\\s*${NODE_RUNTIME}\\s+(?:[^\\s"']*${PKG_ENTRY_CORE}[^\\s"']+${ENTRY_EXT}|"[^"]*${PKG_ENTRY_CORE}[^"]+${ENTRY_EXT}"|'[^']*${PKG_ENTRY_CORE}[^']+${ENTRY_EXT}')(?=\\s|$)`,
   ),
 ];
 
