@@ -66,15 +66,15 @@ import {
   type ResolvedLlmConfig,
 } from "../config-llm";
 import { DiagReport, type DiagEntry, type DiagState } from "../diagnostics";
-import { describeIdentity, installedProduct } from "../build-identity";
-import { binOnPath, getHost, listHostIds } from "../host-wiring/hosts";
-import { PRODUCT_COMMANDS } from "../install-layout";
+import { installedProduct } from "../build-identity";
+import { getHost, listHostIds } from "../host-wiring/hosts";
+import { produceInstall } from "./doctor/install";
 import { computePlan } from "../host-wiring/plan";
 import { findInterrupted, wiringRoot } from "../host-wiring/journal";
 import { readSwitchHistory } from "../upgrade-record";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../skill-store";
 import { probeDetail, probeState } from "../probe-report";
-import { accessSync, constants, existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import path from "node:path";
 import { BROKEN_FILE_LABEL, describeCredentialSource, describeUnconfiguredSource } from "./search-abstain";
 
@@ -334,38 +334,6 @@ async function probeQuietly(
   }
 }
 
-function readNodeFloor(packageRoot: string): string | null {
-  try {
-    const parsed = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8")) as {
-      engines?: { node?: unknown };
-    };
-    const floor = parsed.engines?.node;
-    return typeof floor === "string" ? floor : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseVersion(value: string): [number, number, number] | null {
-  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(value);
-  if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-/** 只认 `>=X.Y.Z` 这种写法；认不出来就返回 null，不猜。 */
-function meetsFloor(running: string, floor: string): boolean | null {
-  const match = /^>=\s*(\d+)\.(\d+)\.(\d+)/.exec(floor);
-  if (!match) return null;
-  const actual = parseVersion(running);
-  if (!actual) return null;
-  const wanted: [number, number, number] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  for (let index = 0; index < 3; index += 1) {
-    if (actual[index] > wanted[index]) return true;
-    if (actual[index] < wanted[index]) return false;
-  }
-  return true;
-}
-
 export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): Promise<number> {
   const write = opts.stdout ?? ((line: string) => process.stdout.write(line + "\n"));
   const json = args.includes("--json");
@@ -396,73 +364,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   const identity = installedProduct();
 
   // ── 安装层 ────────────────────────────────────────────────────────────
-  report.add({
-    layer: "install",
-    name: "版本",
-    // 没打标就是没法核对版本号，报"未检查"比报"可用"诚实。
-    state: identity.buildId ? "ready" : "unchecked",
-    mode: "offline",
-    detail: describeIdentity(identity),
-  });
-  report.add({
-    layer: "install",
-    name: "安装位置",
-    state: "ready",
-    mode: "offline",
-    detail: identity.packageRoot,
-  });
-  {
-    const floor = readNodeFloor(identity.packageRoot);
-    const running = process.versions.node;
-    const meets = floor ? meetsFloor(running, floor) : null;
-    if (meets === null) {
-      report.add({
-        layer: "install",
-        name: "运行时 Node",
-        state: "unchecked",
-        mode: "offline",
-        detail: floor
-          ? `当前 ${running}，包里的 engines.node 写法认不出来：${floor}`
-          : `当前 ${running}，包里没有 engines.node，核对不了下限`,
-      });
-    } else if (meets) {
-      report.add({
-        layer: "install",
-        name: "运行时 Node",
-        state: "ready",
-        mode: "offline",
-        detail: `${running}，满足 ${floor}`,
-      });
-    } else {
-      report.add({
-        layer: "install",
-        name: "运行时 Node",
-        state: "failed",
-        mode: "offline",
-        detail: `${running}，低于包要求的 ${floor}`,
-      });
-    }
-  }
-  {
-    const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin));
-    if (missing.length === 0) {
-      report.add({
-        layer: "install",
-        name: "完整产品的 bin",
-        state: "ready",
-        mode: "offline",
-        detail: `${PRODUCT_COMMANDS.length} 个都在 PATH 上`,
-      });
-    } else {
-      report.add({
-        layer: "install",
-        name: "完整产品的 bin",
-        state: "unconfigured",
-        mode: "offline",
-        detail: `PATH 上缺 ${missing.join(", ")}；从检出直接跑时正常，装好以后应该都在`,
-      });
-    }
-  }
+  for (const entry of produceInstall({ identity })) report.add(entry);
 
   // ── 能力层 ────────────────────────────────────────────────────────────
   // Design: 一次诊断只读一次凭据文件，读坏了只报一条 — 搜索解析器、模型解析器和
