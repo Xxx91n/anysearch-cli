@@ -39,7 +39,7 @@ export interface ResearchRoundsInput {
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
   /** Called after a round's search returns, so a throw later can still say how many settled. */
-  onRoundSettled?: (round: number) => void;
+  onRoundSettled?: () => void;
 }
 
 /** A round whose arm lists could not be read. Its results still merged. */
@@ -118,10 +118,14 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // Set when a round's envelope cannot be read for its arm lists: the round's
   // results are still merged, but its arm state is unknown.
   let armStateUnknown: ArmStateUnknown | null = null;
+  // Both the readable path and the unreadable-envelope path merge this way.
+  const mergeRound = (envelope: FusedEnvelope) => {
+    allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+  };
 
-  for (let round = 0; round < maxRounds; round++) {
+  for (let roundIndex = 0; roundIndex < maxRounds; roundIndex++) {
     const envelope = await engine.retriever.search({
-      query: nextQuery(round, question),
+      query: nextQuery(roundIndex, question),
       mode: "deep" as const,
       maxResults: 10,
       ...(vertical ? { vertical } : {}),
@@ -130,7 +134,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       signal,
     });
     rounds++;
-    onRoundSettled?.(round);
+    onRoundSettled?.();
     // A custom RetrieverPort may omit these; the shared helper falls back to
     // the engine's own record and keeps the key present.
     const generation = envelopeGeneration(envelope, engine);
@@ -143,13 +147,13 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     if (signal?.aborted) break;
     let arms: EnvelopeArmLists;
     try {
-      arms = envelopeArmLists(envelope.metadata, "research_web round " + (round + 1));
+      arms = envelopeArmLists(envelope.metadata, "research_web round " + (roundIndex + 1));
     } catch (e) {
       // One round's arm lists are unreadable. Merge what that round did
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
-      armStateUnknown = { round: round + 1, message: e instanceof Error ? e.message : String(e) };
-      allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+      armStateUnknown = { round: roundIndex + 1, message: e instanceof Error ? e.message : String(e) };
+      mergeRound(envelope);
       break;
     }
     // Only a readable round may hand over its sufficiency, abstain and
@@ -179,7 +183,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     }
 
     // Rounds dedupe on the URL identity using the same rule as the engine.
-    allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+    mergeRound(envelope);
 
     // Stop early when sufficiency verdict is "correct" (engine D5).
     if (envelope.metadata?.sufficiency?.verdict === "correct") break;

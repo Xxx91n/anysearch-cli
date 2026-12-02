@@ -82,12 +82,9 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
 
           const mergedAttribution = merged.attribution;
           const lastRound = allResults.slice(-10);
-          // The last readable round's marker — the same round sufficiency
-          // describes, never a union across rounds.
+          // These all come from the merged call; the loop owns the windows and
+          // the verdict, this file only renders them.
           const lastAbstain = merged.lastRoundAbstain;
-          // This call's verdict, computed from the merged pool plus the last
-          // readable round. An interrupted call still reports its merged
-          // results; the cut-off arms ride providersCancelled.
           const callOutcome = merged.outcome;
           // Same one read as search_web: the text JSON and structuredContent carry
           // the same budget.

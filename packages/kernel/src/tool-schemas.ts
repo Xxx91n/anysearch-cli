@@ -12,7 +12,7 @@ import {
   RECALL_MAX_PROJECT_PATH_LENGTH,
   RECALL_MAX_PROJECT_PATHS,
 } from "@anysearch-cli/store/limits";
-import { RESEARCH_DEPTH_DESCRIPTION, type ResearchDepth } from "./research-depth";
+import { RESEARCH_DEPTHS, RESEARCH_DEPTH_DESCRIPTION, type ResearchDepth } from "./research-depth";
 
 // query-level vertical — when verticalDomain is
 // present the three args form a complete spec that REPLACES the repo-level
@@ -62,11 +62,10 @@ export type SearchWebInput = {
 export const ResearchWebInput = Type.Object({
   question: Type.String({ minLength: 1, description: "The research question to investigate" }),
   depth: Type.Optional(
-    Type.Union([
-      Type.Literal("brief"),
-      Type.Literal("standard"),
-      Type.Literal("deep"),
-    ], { description: RESEARCH_DEPTH_DESCRIPTION })
+    Type.Union(
+      RESEARCH_DEPTHS.map((value) => Type.Literal(value)),
+      { description: RESEARCH_DEPTH_DESCRIPTION },
+    )
   ),
   // Same shared fragment as search_web ( / a06).
   ...verticalSpecProps,
