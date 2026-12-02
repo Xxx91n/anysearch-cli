@@ -191,6 +191,18 @@ test("用法错走 stderr 并退 2：未知宿主、项目目录不存在、--dr
   assert.ok(text.includes("not-there"));
 });
 
+test("写临时文件就失败：退 1，目标文件不动", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    write: { writeFile: () => { throw new Error("injected write failure"); } },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), MCP_JSON_WITH_COMMENT, "目标文件没动");
+});
+
 test("写盘失败：退 1，不冒充写完", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);

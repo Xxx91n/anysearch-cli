@@ -45,7 +45,7 @@ export interface HostRunOptions {
 export interface HostWriteSeam {
   /** 替换写临时文件那一步（默认 writeFileSync）。 */
   writeFile?: (path: string, content: string) => void;
-  /** rename 之前调用——测试用来制造「重读之后又被改」的窗口。 */
+  /** rename 之前调用——T17 的竞态测试用它制造「重读之后又被改」的窗口。 */
   beforeWrite?: (absPath: string) => void;
   /** 替换最后的 rename（默认走 atomicRename 的有界重试）。 */
   rename?: (from: string, to: string) => void;
@@ -534,7 +534,7 @@ export async function runHostOperation(
         break;
       }
       currentText = applied.text;
-      const mark = action === "add" ? "+" : action === "replace" ? "~" : "-";
+      const mark = actionMark(action);
       out(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
       // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
       // 归因（你改过 vs 没有我们写过的记录）才准。
