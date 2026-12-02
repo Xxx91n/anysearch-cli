@@ -1207,8 +1207,8 @@ export type ConsolidateRunOptions = {
 /** A validated scope. The store derives every count it reports from this. */
 export interface ConsolidateScope {
   by: ConsolidateScopeBy;
-  sessionIds: string[];
-  memoryIds: number[];
+  readonly sessionIds: readonly string[];
+  readonly memoryIds: readonly number[];
   sessionIdNotApplied: boolean;
 }
 
@@ -1217,12 +1217,14 @@ export interface ConsolidateScope {
  * that mean "read everything" use this constant instead of repeating the four
  * fields; a caller at a product entry point never reaches it.
  */
-export const FULL_ARCHIVE_SCOPE: ConsolidateScope = {
-  by: "archive",
-  sessionIds: [],
-  memoryIds: [],
+export const FULL_ARCHIVE_SCOPE: ConsolidateScope = Object.freeze({
+  by: "archive" as const,
+  // Frozen too: eval runners and tests share this one object, and a stray push
+  // into it would silently change what every later case reads.
+  sessionIds: Object.freeze([]) as readonly string[],
+  memoryIds: Object.freeze([]) as readonly number[],
   sessionIdNotApplied: false,
-};
+});
 
 // ---------------------------------------------------------------------------
 // Design (#778 step 4): scan and cluster are reads.
@@ -1251,15 +1253,20 @@ export function scanConsolidationMaterials(
 ): EpisodeRow[] {
   const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
   const params: Array<string | number> = [];
-  // An explicit list with nothing in it selects nothing. Without this guard the
-  // clause would read `IN ()`, which SQLite rejects with a syntax error instead
-  // of the answer the caller asked for: no materials.
+  // An explicitly empty list is a malformed scope, not "read nothing": the
+  // resolver refuses it at the entry points, so the read seam refuses it too
+  // instead of answering "finished, nothing read". (A session that simply has
+  // no materials still names one id and reads zero rows.)
   if (scope.by === "memory") {
-    if (scope.memoryIds.length === 0) return [];
+    if (scope.memoryIds.length === 0) {
+      throw new ConsolidateScopeError("memoryIds must be a non-empty list of positive integer ids; got []");
+    }
     where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
     params.push(...scope.memoryIds);
   } else if (scope.by === "session") {
-    if (scope.sessionIds.length === 0) return [];
+    if (scope.sessionIds.length === 0) {
+      throw new ConsolidateScopeError("sessionIds must be a non-empty list; got []");
+    }
     where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
     params.push(...scope.sessionIds);
   }
@@ -1302,23 +1309,22 @@ export function clusterMaterialsByEntity(
 }
 
 // ---------------------------------------------------------------------------
-// Design (#778 step 3): the five judgment calls, as pure functions.
+// Design (#778 step 3): the judgment calls, as pure functions.
 //
-// These used to sit inline in the consolidation pipeline, interleaved with
-// writes to `report` and with `continue`. Nothing here touches the database or
-// the report:
-// each function takes what the scan read and returns a decision, so a test can
-// feed numbers and rows instead of standing up sqlite. The caller does the
-// accounting (which counter moved, which refusal detail was recorded), which is
-// why the rejection arms return a description rather than incrementing anything.
+// Each function takes what the scan read and returns a decision, so a test can
+// feed numbers and rows instead of standing up sqlite. Nothing here touches the
+// database or the report: the caller does the accounting (which counter moved,
+// which refusal detail was recorded), which is why the rejection arms return a
+// description rather than incrementing anything.
 // ---------------------------------------------------------------------------
 
 /**
  * What the cluster gate decided for one cluster of materials.
  *
- * The four skip arms are different facts and stay apart: "all superseded" is
- * history, "below threshold" is too little independent evidence, "not due" is
- * the deterministic trigger saying wait, and only `trigger` spends a model call.
+ * The three skip arms and the trigger are different facts and stay apart: "all
+ * superseded" is history, "below threshold" is too little independent evidence,
+ * "not due" is the deterministic trigger saying wait, and only `trigger` spends
+ * a model call.
  */
 export type ClusterGate =
   | { kind: "superseded"; duplicateSkipped: number }

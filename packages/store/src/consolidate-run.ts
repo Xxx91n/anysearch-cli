@@ -58,6 +58,7 @@ import type {
   ConsolidateOp,
   ConsolidateReport,
   ConsolidateRunOptions,
+  ConsolidateScope,
   ConsolidateSummarizeFn,
   ConsolidateVerifyFn,
   ConsolidateVerifyVerdict,
@@ -95,8 +96,8 @@ export async function consolidateMemoryRun(
   deps: ConsolidateRunDeps,
   opts: ConsolidateRunOptions,
 ): Promise<ConsolidateReport> {
-  const dryRun = opts.dryRun === true;
-  const scope = opts.scope;
+  const settings = runSettings(opts);
+  const { dryRun, scope } = settings;
   const report: ConsolidateReport = {
     dryRun, clustersScanned: 0, clustersTriggered: 0,
     materialsFed: [], quotes: [], quotesMissing: 0, quotesMalformed: 0,
@@ -135,12 +136,23 @@ export async function consolidateMemoryRun(
     crossScriptUndetermined: 0,
     crossScriptNeedsMerge: [],
   };
-  const run = createConsolidationRun({ db, deps, opts, report });
+  const run = createConsolidationRun({ db, deps, opts, report, settings });
   if (db.inTransaction) throw new Error("consolidateMemoryRun must not run inside an open transaction");
   await run.plan();
   run.commit();
   await run.resolveCollisions();
   return report;
+}
+
+/** The values one run derives from its options; derived once, handed in as one. */
+interface ConsolidationRunSettings {
+  dryRun: boolean;
+  theta: number;
+  scope: ConsolidateScope;
+}
+
+function runSettings(opts: ConsolidateRunOptions): ConsolidationRunSettings {
+  return { dryRun: opts.dryRun === true, theta: opts.thetaDup ?? THETA_DUP, scope: opts.scope };
 }
 
 interface ConsolidationRun {
@@ -157,13 +169,10 @@ function createConsolidationRun(input: {
   deps: ConsolidateRunDeps;
   opts: ConsolidateRunOptions;
   report: ConsolidateReport;
+  settings: ConsolidationRunSettings;
 }): ConsolidationRun {
-  const { db, deps, opts, report } = input;
-  // Read once here instead of being handed in: the pipeline and its caller
-  // must not be able to disagree about the scope, the threshold or dry-run.
-  const dryRun = opts.dryRun === true;
-  const theta = opts.thetaDup ?? THETA_DUP;
-  const scope = opts.scope;
+  const { db, deps, opts, report, settings } = input;
+  const { dryRun, theta, scope } = settings;
 
   // The materials this run read, kept at run scope (#262): the collision
   // resolution reports `withinScope` for updates it writes after the main

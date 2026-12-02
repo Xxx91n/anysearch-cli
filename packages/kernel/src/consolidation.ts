@@ -17,7 +17,8 @@
 // `packages/store` owns those. The boundary is the five seams
 // `consolidateMemoryRun(db, deps, opts)` takes (summarize, classify, verify,
 // verifyFinal, judgeEntityAlias): the store calls them and reports what they
-// said, this file decides what they say.
+// said, this file decides what they say. No transaction is opened here; no
+// prompt is composed in the store.
 
 import {
   CONSOLIDATION_CLUSTER_TOKEN_BUDGET,

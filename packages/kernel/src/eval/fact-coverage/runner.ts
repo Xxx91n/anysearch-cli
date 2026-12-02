@@ -448,7 +448,8 @@ async function runArm(
       return result;
     };
     const run = await seeded.store.consolidateMemory(
-      // #778: scope is required now; this eval reads the whole archive.
+      // The same fact may be stated in two sessions; a narrower scope could not
+      // cluster them, so this eval always reads the whole archive.
       { scope: FULL_ARCHIVE_SCOPE },
       {
         summarize,

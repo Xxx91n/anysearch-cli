@@ -1,9 +1,6 @@
 // Design (#758/#778): one receipt for "did this consolidation run finish?".
-// The CLI and the MCP consolidate tool used to decide this from the same
-// counters in two copies, and the copies disagreed (MCP was missing the fourth
-// condition). The decision is made here once; a host only turns the outcome
-// into an exit code or an `isError` flag and prints the sentence this file
-// gives it.
+// This is the only place that decides it. A host turns the outcome into an exit
+// code or an `isError` flag and prints the sentence this file gives it.
 
 /**
  * How a consolidation run ended.
@@ -100,10 +97,11 @@ export function consolidationOutcomeMessage(
 }
 
 /**
- * The CLI's sentence, or null when it should stay quiet. #778 freezes the CLI's
- * output: before this split it exited 1 without a sentence when nothing
- * finished. MCP is the one host that gains this state, so only this host drops
- * it — the rule lives here, beside the table, instead of in the print call.
+ * The CLI's sentence, or null when it should stay quiet. Per surface, "nothing
+ * finished" means different things: a person at the CLI already sees a non-zero
+ * exit, while an automated MCP caller reads silence as success — so only MCP
+ * speaks for this state. The rule lives beside the table, not in a print call,
+ * so the next host inherits it instead of re-deriving it.
  */
 export function consolidationCliMessage(
   outcome: ConsolidationOutcome,

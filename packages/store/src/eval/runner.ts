@@ -532,7 +532,8 @@ export async function runCase(spec: CaseSpec, makeStore: StoreFactory = defaultF
           }
           case "consolidate": {
             // -1/2: consolidation against golden stubs; report counters are asserted directly.
-            // #778: scope is required; this golden reads the whole archive.
+            // The golden's counters cover every session, so the scope is the
+            // whole archive rather than one the case names.
             const rep = await store.consolidateMemory({ scope: FULL_ARCHIVE_SCOPE });
             const fails: string[] = [];
             if (op.expectAdd !== undefined && rep.add !== op.expectAdd) fails.push("add " + rep.add + " != " + op.expectAdd);
