@@ -866,13 +866,16 @@ export interface SummaryRebuildPlanRequest {
  * Everything the rebuild needs, computed without a model call.
  *
  * The plan is deliberately strict: it only reports `complete` when all three
- * halves line up (current facts, the user's own task text, nothing dropped for
- * budget). A caller that generates a summary from an incomplete plan would be
- * the "truncated but called complete" failure the ticket forbids.
+ * conditions hold — current facts exist, the user's own task text exists, and
+ * nothing was dropped for budget. Generating from an incomplete plan would
+ * present a truncated recovery as a full one.
  *
  * @param db - Store connection.
  * @param req.sessionId - Session that owns the suspended summary.
  * @param req.anchorId - The suspended summary anchor.
+ * @param legacy - When given, these sources and reasons replace the ones
+ *   recorded in `summary_sources`; the legacy inspector passes what it
+ *   recovered for an old summary that recorded no dependencies.
  */
 export function planSummaryRebuild(
   db: Database.Database,

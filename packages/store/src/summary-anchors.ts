@@ -122,28 +122,25 @@ export class SummaryAnchors {
   /**
    * Summary anchors that must not be injected as the current conclusion.
    *
-   * A correction that replaced a fact those summaries were built from
-   * suspended them. Their text stays readable (`getAnchors`) for anyone
-   * investigating what the session once believed; this set only says which of
-   * them may no longer be injected.
+   * An anchor is suspended when a correction replaces a fact the summary was
+   * built from. Its text stays readable (`getAnchors`) so anyone can inspect
+   * what the session once believed; this set only names the anchors that may
+   * no longer be injected.
    */
   suspendedSummaryAnchorIds(sessionId: string): Set<number> {
     return readSuspendedAnchorIds(this.db, sessionId);
   }
 
-  /**
-   * What rebuilding one suspended summary would use, without calling a model.
-   *
-   * Current facts come from the recorded dependencies (resolved forward to the
-   * live version), the task text from this session's own stored user turns.
-   * `complete` is false whenever either half is short, so a caller can report
-   * the gap instead of presenting a partial rebuild as a full recovery.
-   */
+  /** Plan one rebuild, handing the planner this anchor's legacy state. */
   planSummaryRebuild(req: SummaryRebuildPlanRequest): SummaryRebuildPlan {
     const legacy = legacySummaryState(this.db, req.sessionId, req.anchorId);
-    const legacyInput = legacy
-      ? { sources: legacy.sources, reasons: legacy.status === "incomplete" ? legacy.reasons : [] }
-      : undefined;
+    let legacyInput: { sources: SummarySourceRef[]; reasons: string[] } | undefined;
+    if (legacy) {
+      legacyInput = {
+        sources: legacy.sources,
+        reasons: legacy.status === "incomplete" ? legacy.reasons : [],
+      };
+    }
     return buildRebuildPlan(this.db, req, legacyInput);
   }
 
