@@ -1,0 +1,104 @@
+// Capability table — one source for the three lists rendered from it: the
+// runtime routing card, skills/ans/SKILL.md (## Tools and ## Decision tree),
+// and this package's AGENTS.md capabilities section.
+//
+// One row per intent: MCP tool name, CLI commands for the same job without MCP
+// (empty when the CLI has no equivalent), one sentence on what it does, and
+// when to pick it. The renderers below turn rows into prose; generated files
+// are compared with HEAD, so a hand edit is caught after it is committed.
+// The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
+// hand-written guidance, not generated. Code-level matchers (the ans_* regex
+// in hooks/core.ts, the CLI's host-wiring matcher) are separate too.
+//
+// Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
+// skill.
+
+export interface Capability {
+  /** MCP tool name as the server registers it. */
+  mcpTool: string;
+  /** CLI commands for the same job; absent when the CLI has no equivalent. */
+  cliCommands?: readonly string[];
+  /** One sentence: what it does. */
+  purpose: string;
+  /** One sentence: when an agent should pick it. No trailing period. */
+  trigger: string;
+}
+
+export const CAPABILITIES: readonly Capability[] = [
+  {
+    mcpTool: "search_web",
+    cliCommands: ["ans search --json"],
+    purpose: "Search the web right now across several sources, drop duplicates and merge the ranked lists into one order.",
+    trigger: "You need fresh facts, current events, or a quick answer",
+  },
+  {
+    mcpTool: "research_web",
+    purpose: "Deep research: runs for several rounds, checks the sources and writes up what it found.",
+    trigger: "The question needs several rounds of searching and a written answer",
+  },
+  {
+    mcpTool: "recall_memory",
+    purpose: "Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.",
+    trigger: "You may have looked this up before, or you want to reuse an earlier result",
+  },
+  {
+    mcpTool: "query_knowledge",
+    purpose: "Search the organization's own knowledge base through the active domain's retrieval adapter.",
+    trigger: "The answer should come from internal documents, not the open web",
+  },
+  {
+    mcpTool: "ans_chat",
+    cliCommands: ["ans chat -p", "ans consolidate --session <id> | --memory <id>"],
+    purpose: "Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation=\"consolidate\" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode).",
+    trigger: "The work needs several tools in a row, or the results are worth keeping and you can name the scope: a session or memory ids",
+  },
+];
+
+/** The routing card every wired host sees at session start. */
+export function renderCard(): string {
+  return [
+    "[anysearch plugin active]",
+    "Tools available (ans_* prefix):",
+    ...CAPABILITIES.map((capability) => "- " + capability.mcpTool + ": " + capability.purpose),
+    "",
+    "Trigger rules:",
+    ...CAPABILITIES.map((capability) => "- " + capability.trigger + " -> " + capability.mcpTool),
+    "",
+    "Fail-open: if anysearch server is down, tools degrade gracefully (no block).",
+    "For detailed guidance: see SKILL.md (ans skill).",
+  ].join("\n");
+}
+
+/** The `## Tools` section of skills/ans/SKILL.md. */
+export function renderSkillTools(): string {
+  return CAPABILITIES
+    .map((capability) => {
+      const cli = capability.cliCommands?.length
+        ? " Without MCP: " + capability.cliCommands.map((command) => "`" + command + "`").join(" or ") + "."
+        : "";
+      return "- **" + capability.mcpTool + "** — " + capability.purpose + cli;
+    })
+    .join("\n");
+}
+
+/** The `## Decision tree` section of skills/ans/SKILL.md. */
+export function renderSkillDecisionTree(): string {
+  return CAPABILITIES
+    .map((capability, index) => index + 1 + ". " + capability.trigger + " -> " + capability.mcpTool)
+    .join("\n");
+}
+
+/** The `## Capabilities` section of this package's AGENTS.md. */
+export function renderAgentsCapabilities(): string {
+  const intro =
+    "These are the tools the anysearch plugin handles. All use the `ans_*` prefix. " +
+    "A host may add its own prefix, for example `mcp__anysearch__search_web`.";
+  return [
+    intro,
+    "",
+    ...CAPABILITIES.map((capability) => {
+      const name = capability.mcpTool.startsWith("ans_") ? capability.mcpTool : "ans_" + capability.mcpTool;
+      return "- `" + name + "` — " + capability.purpose;
+    }),
+  ].join("\n");
+}

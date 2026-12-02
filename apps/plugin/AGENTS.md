@@ -1,14 +1,14 @@
 # AGENTS.md — anysearch plugin
 
-## Tool whitelist
+## Capabilities
 
 These are the tools the anysearch plugin handles. All use the `ans_*` prefix. A host may add its own prefix, for example `mcp__anysearch__search_web`.
 
-- `ans_search_web` — search the web now, across several sources at once.
-- `ans_research_web` — deep research. Runs for minutes and follows several steps.
-- `ans_recall_memory` — look through earlier research results stored in local memory (FTS5 keyword search).
-- `ans_query_knowledge` — search the organization's own knowledge base.
-- `ans_ans_chat` — an agent loop for research that needs several tool calls.
+- `ans_search_web` — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order.
+- `ans_research_web` — Deep research: runs for several rounds, checks the sources and writes up what it found.
+- `ans_recall_memory` — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
+- `ans_query_knowledge` — Search the organization's own knowledge base through the active domain's retrieval adapter.
+- `ans_chat` — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode).
 
 ## Fail-open behavior
 

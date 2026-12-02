@@ -2,12 +2,14 @@ import { defineConfig, type Options } from "tsup";
 import { NATIVE_EXTERNALS } from "./scripts/externals.mjs";
 
 export const pluginBuildOptions: Options = {
-  // ponytail: two entries — src/index.ts (side-effect-free barrel re-export,
-  // referenced by package.json "main"/"exports") and src/server/index.ts
+  // ponytail: three entries — src/index.ts (side-effect-free barrel re-export,
+  // referenced by package.json "main"/"exports"), src/capabilities.ts (the
+  // capability table; package.json exposes it as its own "./capabilities"
+  // subpath for the CLI's read-only skill), and src/server/index.ts
   // (long-running HTTP server, side-effect on import, only used via bin spawn).
-  // Collapsing both into one entry made require('@anysearch-cli/plugin') launch
+  // Collapsing them into one entry made require('@anysearch-cli/plugin') launch
   // an HTTP server and crash on EADDRINUSE.
-  entry: ["src/index.ts", "src/server/index.ts"],
+  entry: ["src/index.ts", "src/capabilities.ts", "src/server/index.ts"],
   format: ["cjs"],
   target: "es2022",
   platform: "node",

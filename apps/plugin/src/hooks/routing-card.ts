@@ -7,29 +7,9 @@
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ansProjectRoutingCardPath } from "@anysearch-cli/store/paths";
+import { renderCard } from "../capabilities.js";
 
-export const DEFAULT_ROUTING_CARD = [
-  "[anysearch plugin active]",
-  "Tools available (ans_* prefix):",
-  "- search_web: real-time multi-source web search",
-  "- research_web: deep research (minute-level, multi-hop)",
-  "- recall_memory: search the local research archive (FTS5; older results slowly lose weight)",
-  "- query_knowledge: query the knowledge base through the domain's retrieval adapter (with fts, it reads the whole store)",
-  "- ans_chat: agent loop with retrieval augmentation; with operation=consolidate it saves selected materials as long-term knowledge",
-  "",
-  "Trigger rules:",
-  "- Fresh facts / current events -> search_web",
-  "- Complex multi-step research -> research_web",
-  "- Recall prior search results -> recall_memory",
-  "- Domain-specific knowledge base -> query_knowledge",
-  "- Complex multi-tool research -> ans_chat",
-  "- Results worth keeping as long-term knowledge -> ans_chat operation=consolidate with memoryIds or sessionId (a scope is required; there is no whole-archive mode)",
-  "- One reliable material that corrects existing knowledge -> same call with allowSingleEvidence plus either a single memoryIds entry or a sessionId whose scope holds one material for that entity (preview with dryRun first); a refusal returns what to check next",
-  "- Skip a repeat search when recall_memory results already answer the question; search again when they are incomplete, out of date, or you need the latest",
-  "",
-  "Fail-open: if anysearch server is down, tools degrade gracefully (no block).",
-  "For detailed guidance: see SKILL.md (ans skill).",
-].join("\n");
+export const DEFAULT_ROUTING_CARD = renderCard();
 
 export const MDC_CONTENT = [
   "---",
