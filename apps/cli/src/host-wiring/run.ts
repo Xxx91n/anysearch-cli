@@ -344,11 +344,11 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
-/** 无事可做时的结论句：跟方向走，remove 不说「接入无需改动」。 */
-function idleConclusion(mode: PlanMode): string {
+/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，repair 不说「接入」。 */
+function idleConclusion(mode: PlanMode, op: HostOp | "preview"): string {
   return mode === "remove"
     ? "结论：没有我们的条目，无需移除（幂等）。"
-    : "结论：已经是想要的形态，接入无需改动（幂等）。";
+    : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
 }
 
 /** 拦路的冲突/阻塞，一行一条。 */
@@ -430,12 +430,11 @@ export async function runHostOperation(
     }
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
-      // 计划里已经用 ! 标过冲突，这里只补「一起放弃的改动」和结论，不重复列一遍。
-      for (const line of abandonedLines(plan)) out(line + "\n");
+      // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
       out("结论：上面 ! 的冲突/阻塞要先处理；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
-    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode) + "\n");
+    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
     return { code: 0, plan };
   }
 

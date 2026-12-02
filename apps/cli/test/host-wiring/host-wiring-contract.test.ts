@@ -1,5 +1,6 @@
 // 机器契约测试：退出码说真话、假绿、--dry-run、preview 钉死。
-// 断言只看退出码、磁盘字节和稳定的标记（单元 id、+ ~ - 记号），不断言散文。
+// 断言只看退出码、磁盘字节和稳定的标记（单元 id、+ ~ - 记号）。唯一的散文断言是
+// 「已经是想要的形态」这句绿句——它正是本票要钉的假绿，别处不断言措辞。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -149,7 +150,7 @@ test("repair --dry-run：按中断记录的移除方向预览，不把条目接�
   assert.equal(readFileSync(journalPath(f), "utf8"), journalAfterSeed, "dry-run 不动日志");
 });
 
-test("status 有冲突：退 1（今天恒 0）", () => {
+test("status 有冲突：退 1", () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
