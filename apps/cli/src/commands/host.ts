@@ -78,8 +78,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  // 只有写操作收 --dry-run；其余命令带了就是用法错。一处判掉，加命令不会漏。
-  if (dryRun && command !== "connect" && command !== "repair" && command !== "remove") {
+  // --dry-run 只对写操作成立：这三个只读命令带它是用法错（未知子命令走下面那条）。
+  if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
   }
   const merged = { stdout: out, stderr: err, projectRoot, dryRun };

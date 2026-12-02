@@ -39,11 +39,47 @@ test("preview 有冲突：退 1，不打印绿句，并把一起放弃的写入�
   assert.equal(result.code, 1);
   const text = f.lines.join("\n");
   assert.ok(!text.includes("已经是想要的形态"), "冲突时不打印绿句");
-  // 整体退出会把 settings.json 的写入一起放弃，报告要点名（不能静默丢）。
-  assert.match(text, /^\s+\+ .*hook:PreToolUse/m, "被放弃的写入点名");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), HANDWRITTEN_ANYSEARCH);
   assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), SETTINGS_WITH_FOREIGN_HOOK);
   assert.ok(!existsSync(journalPath(f)), "预览不写日志");
+});
+
+test("connect 有冲突：退 1，文件不动，报告列出被一起放弃的写入", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const result = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 1);
+  // 非 dry-run 的冲突早退不打印计划：+ 行只可能来自「一起放弃的改动」。
+  assert.match(f.lines.join("\n"), /^\s+\+ .*hook:PreToolUse/m, "被放弃的写入点名");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), HANDWRITTEN_ANYSEARCH);
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), SETTINGS_WITH_FOREIGN_HOOK);
+});
+
+test("remove 有冲突：退 1，报告列出被一起放弃的删除", async () => {
+  const f = fixture();
+  // 混合钩子组 → remove 判冲突；mcp.json 里我们的条目本来能删，这次跟着放弃。
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: [], env: {} } },
+  }, null, 2));
+  writeProjectFile(f.projectRoot, ".claude/settings.json", JSON.stringify({
+    hooks: {
+      PreToolUse: [{
+        matcher: ".*",
+        hooks: [
+          { type: "command", command: "their-lint-step", timeout: 3 },
+          { type: "command", command: "ans-hook-claude", timeout: 5 },
+        ],
+      }],
+    },
+  }, null, 2));
+  const mcpBefore = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  const settingsBefore = readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8");
+  const result = await runHostOperation("remove", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /^\s+- .*mcp:anysearch/m, "被放弃的删除点名");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), mcpBefore);
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), settingsBefore);
 });
 
 test("preview 只有语法阻塞：退 1，不打印绿句，文件一个字节不动", async () => {
@@ -65,7 +101,7 @@ test("preview 真干净：退 0，打出绿句", async () => {
   assert.ok(f.lines.join("\n").includes("已经是想要的形态"), "干净时给绿句");
 });
 
-test("remove --dry-run：打出 - 动作，配置文件与账本零字节变化", async () => {
+test("remove --dry-run：打出 - 动作，配置文件与操作日志零字节变化", async () => {
   const f = fixture();
   await connected(f);
   const mcpBefore = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");

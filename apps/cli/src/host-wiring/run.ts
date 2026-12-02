@@ -197,8 +197,8 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
     // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
   }
   seam.beforeWrite?.(absPath);
-  if (seam.rename) seam.rename(tmp, absPath);
-  else atomicRename(tmp, absPath);
+  // 注入的 rename 也走 atomicRename：有界重试和 setRenameSeam 都还在。
+  atomicRename(tmp, absPath, seam.rename ? { rename: seam.rename } : {});
 }
 
 /**
@@ -672,7 +672,11 @@ export function runHostStatus(
     }
     for (const file of plan.files) {
       for (const unit of file.units) {
-        const mark = unit.action === "unchanged" ? "✓" : unit.action === "add" ? "·" : "!";
+        // 记号跟 actionMark 一个口径：~ 是「能修」，只有 conflict/blocked 才是 !。
+        const mark = unit.action === "unchanged" ? "✓"
+          : unit.action === "add" ? "·"
+          : unit.action === "replace" ? "~"
+          : "!";
         lines.push(`  ${mark} ${file.absPath} → ${unit.unit.id}：${
           unit.action === "unchanged" ? "在位（内容就是想要的）" : unit.note}`);
       }
