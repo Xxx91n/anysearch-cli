@@ -843,18 +843,7 @@ function collectTaskRecordsWithKnown(
   return out;
 }
 
-/**
- * Everything the rebuild needs, computed without a model call.
- *
- * The plan is deliberately strict: it only reports `complete` when all three
- * halves line up (current facts, the user's own task text, nothing dropped for
- * budget). A caller that generates a summary from an incomplete plan would be
- * the "truncated but called complete" failure the ticket forbids.
- *
- * @param db - Store connection.
- * @param req.sessionId - Session that owns the suspended summary.
- * @param req.anchorId - The suspended summary anchor.
- */
+/** The input one rebuild plan is computed from. */
 export interface SummaryRebuildPlanRequest {
   sessionId: string;
   anchorId: number;
@@ -873,6 +862,18 @@ export interface SummaryRebuildPlanRequest {
   currentUserTurn?: string;
 }
 
+/**
+ * Everything the rebuild needs, computed without a model call.
+ *
+ * The plan is deliberately strict: it only reports `complete` when all three
+ * halves line up (current facts, the user's own task text, nothing dropped for
+ * budget). A caller that generates a summary from an incomplete plan would be
+ * the "truncated but called complete" failure the ticket forbids.
+ *
+ * @param db - Store connection.
+ * @param req.sessionId - Session that owns the suspended summary.
+ * @param req.anchorId - The suspended summary anchor.
+ */
 export function planSummaryRebuild(
   db: Database.Database,
   req: SummaryRebuildPlanRequest,

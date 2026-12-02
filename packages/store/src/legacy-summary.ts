@@ -3,7 +3,12 @@ import { createHash } from "node:crypto";
 import type Database from "better-sqlite3";
 import { unwrapRetrieved } from "@anysearch-cli/retriever";
 import { collectTaskRecords, planSummaryRebuild, readStoredMessageText } from "./summary-rebuild.js";
-import { parseSummarySourceRefs, signedRowIdRef, type SummarySourceRef } from "./summary-sources.js";
+import {
+  parseSummarySourceRefs,
+  readSummarySourcesForAnchor,
+  signedRowIdRef,
+  type SummarySourceRef,
+} from "./summary-sources.js";
 
 export interface LegacySummaryState {
   anchorId: number;
@@ -97,8 +102,7 @@ export function prepareLegacySummary(db: Database.Database, sessionId: string, a
     const embedded = parseSummarySourceRefs(payload?.sources);
     const malformed = !!payload && Object.hasOwn(payload, "sources") &&
       (!Array.isArray(payload.sources) || payload.sources.some((ref) => parseSummarySourceRefs([ref]).length !== 1));
-    const stored = db.prepare("SELECT source_kind AS kind, source_id AS id FROM summary_sources WHERE anchor_id = ?")
-      .all(anchorId) as SummarySourceRef[];
+    const stored = readSummarySourcesForAnchor(db, anchorId);
     // Existing writers kept the raw payload but filtered malformed refs before
     // inserting provenance. A nonempty table can therefore still be incomplete.
     const missingDeclared = embedded.some((ref) => !stored.some((row) => row.kind === ref.kind && row.id === ref.id));

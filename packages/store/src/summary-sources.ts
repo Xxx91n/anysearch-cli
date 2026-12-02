@@ -309,9 +309,9 @@ export function suspendedSummaryAnchorIds(db: Database.Database, sessionId: stri
 /**
  * The dependency rows already recorded for one summary anchor, in write order.
  *
- * Shared by the rebuild planner and the rebuilt-summary writer so the two read
- * the same list: a commit that inherited a different order would spend the
- * budget differently from the plan it claims to follow.
+ * Shared by the rebuild planner, the legacy inspector and
+ * `summarySourcesForAnchor` so all three read the same rows in the same order.
+ * A commit inherits that order through the `sources` the planner produced.
  */
 export function readSummarySourcesForAnchor(db: Database.Database, anchorId: number): SummarySourceRef[] {
   return db

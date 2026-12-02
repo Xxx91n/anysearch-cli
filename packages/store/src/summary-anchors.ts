@@ -122,7 +122,7 @@ export class SummaryAnchors {
   /**
    * Summary anchors that must not be injected as the current conclusion.
    *
-   * #263: a correction that replaced a fact those summaries were built from
+   * A correction that replaced a fact those summaries were built from
    * suspended them. Their text stays readable (`getAnchors`) for anyone
    * investigating what the session once believed; this set only says which of
    * them may no longer be injected.
@@ -132,8 +132,7 @@ export class SummaryAnchors {
   }
 
   /**
-   * #264 (D9): what rebuilding one suspended summary would use, without calling
-   * a model.
+   * What rebuilding one suspended summary would use, without calling a model.
    *
    * Current facts come from the recorded dependencies (resolved forward to the
    * live version), the task text from this session's own stored user turns.
@@ -142,9 +141,10 @@ export class SummaryAnchors {
    */
   planSummaryRebuild(req: SummaryRebuildPlanRequest): SummaryRebuildPlan {
     const legacy = legacySummaryState(this.db, req.sessionId, req.anchorId);
-    return buildRebuildPlan(this.db, req, legacy ? { sources: legacy.sources,
-      reasons: legacy.status === "incomplete" ? legacy.reasons : [],
-    } : undefined);
+    const legacyInput = legacy
+      ? { sources: legacy.sources, reasons: legacy.status === "incomplete" ? legacy.reasons : [] }
+      : undefined;
+    return buildRebuildPlan(this.db, req, legacyInput);
   }
 
   prepareLegacySummary(sessionId: string, anchorId: number): LegacySummaryState | null {
@@ -161,7 +161,7 @@ export class SummaryAnchors {
   }
 
   /**
-   * #264 (D9): commit a rebuilt summary and clear the suspension it replaces.
+   * Commit a rebuilt summary and clear the suspension it replaces.
    *
    * One transaction. The suspension is cleared only when the new anchor is
    * current — a source that moved on during the model call leaves both versions
