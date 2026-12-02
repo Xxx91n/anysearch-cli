@@ -384,6 +384,26 @@ test("会话层失败分支：退出码非 0、stdout 不是 JSON、stdout 不�
   }
 });
 
+test("stderr 超 32KB 且信封正常：不能确认没有报错行，仍然 failed", async () => {
+  const big = "e".repeat(40 * 1024);
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, big));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /没法确认后面没有适配器报错行/);
+});
+
+test("脏目录里的 ok 也带限制说明，不只失败才说", async (t) => {
+  const a = mkdtempSync(join(tmpdir(), "ans-dirty-ok-a-"));
+  const b = mkdtempSync(join(tmpdir(), "ans-dirty-ok-b-"));
+  t.after(() => { rmSync(a, { recursive: true, force: true }); rmSync(b, { recursive: true, force: true }); });
+  mkdirSync(join(a, ".git"));
+  mkdirSync(join(b, ".git"));
+  const { spawn } = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, probeBases: [a, b] });
+  assert.equal(checks[0].state, "ok", checks[0].detail);
+  assert.match(checks[0].detail, /判定可能受项目身份影响/);
+});
+
 test("stderr 超 32KB：失败 detail 明说已截断，不装完整", async () => {
   const big = "e".repeat(40 * 1024);
   const { spawn } = spawnStub(sessionResponder("{}", big));
@@ -501,8 +521,7 @@ test("临时目录：两个 base 都脏时带限制说明，不静默降级", (t
   const probe = makeProbeCwd([a, b]);
   t.after(() => probe.cleanup());
   assert.match(probe.limitation ?? "", /项目身份/);
-  assert.equal(readdirSync(a).filter((name) => name.startsWith("ans-verify-")).length, 0);
-  assert.equal(readdirSync(b).filter((name) => name.startsWith("ans-verify-")).length, 0);
+  assert.ok(probe.cwd.startsWith(a), "兜底用调用方给的第一档，不跳回系统 tmpdir");
 });
 
 test("临时目录：祖先有 .git 就换下一个 base，脏候选被删掉", (t) => {

@@ -34,6 +34,8 @@ export interface VerifyIo {
   env?: NodeJS.ProcessEnv;
   /** 当前产品根；不传用本进程所在安装的包根。 */
   productRoot?: string;
+  /** 测试注入探针目录候选；不传用 tmpdir / home。 */
+  probeBases?: readonly string[];
 }
 
 async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promise<JournalCheck> {
@@ -93,7 +95,7 @@ export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): 
   }
   try {
     return {
-      ...make(tmpdir()),
+      ...make(bases[0] ?? tmpdir()),
       limitation: "探针目录的祖先里有 .git 或 .ans/config.toml，判定可能受项目身份影响",
     };
   } catch {
@@ -120,22 +122,20 @@ export async function verifyHost(
   const mcpTimeoutMs = io.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
   const sessionTimeoutMs = io.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
   const killGraceMs = io.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-  const probeCwd = makeProbeCwd();
+  const probeCwd = makeProbeCwd(io.probeBases);
   const cwd = probeCwd.cwd;
   // 探针起的是真 ans-mcp / hook；默认把 HOME/USERPROFILE 指到临时目录，别往
   // 用户的 ~/.ans 里登记进程或建库。调用方显式给 env 时按调用方的来。
   const env = io.env ?? (() => {
     const home = join(cwd, "home");
     try { mkdirSync(home, { recursive: true }); } catch { /* 起不来会由探针报 */ }
-    const isolated: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
-    // 用户设过的库/域目录也要摘掉，否则 ANS_DB_PATH 会把探针又指回真实库。
-    delete isolated.ANS_DB_PATH;
-    delete isolated.ANS_PROJECT_DB;
-    delete isolated.ANS_DOMAINS_DIR;
-    delete isolated.ANS_SERVER_URL;
-    delete isolated.ANS_SERVER_TOKEN;
-    delete isolated.ANS_SERVER_REGISTRY;
-    delete isolated.ANS_PI_SESSION_DIR;
+    // 所有 ANS_* 一把摘掉：库/域/服务地址/模型 key 都不该把探针指回用户的真实环境。
+    const isolated: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(process.env)) {
+      if (!/^ANS_/.test(key)) isolated[key] = value;
+    }
+    isolated.HOME = home;
+    isolated.USERPROFILE = home;
     return isolated;
   })();
 
@@ -183,9 +183,7 @@ export async function verifyHost(
       })));
     }
     if (probeCwd.limitation) {
-      for (const check of checks) {
-        if (check.state === "failed") check.detail += `；${probeCwd.limitation}`;
-      }
+      for (const check of checks) check.detail += `；${probeCwd.limitation}`;
     }
     return checks;
   } finally {

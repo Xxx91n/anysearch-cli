@@ -70,6 +70,12 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   if (failureLine) {
     return { state: "failed", detail: `stderr 有适配器报错行：${failureLine.trim()}` };
   }
+  if (output.stderrTruncated) {
+    return {
+      state: "failed",
+      detail: `stderr 超过 ${OUTPUT_LIMIT} 个字符被截断，没法确认后面没有适配器报错行`,
+    };
+  }
   return {
     state: "ok",
     detail: `${payload.host} 适配器认得出，信封字段齐`,

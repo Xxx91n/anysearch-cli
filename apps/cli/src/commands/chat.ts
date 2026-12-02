@@ -92,7 +92,7 @@ export function createChatEngine(
 export async function runChat(argv: string[]): Promise<number> {
   let flags, options;
   try { ({ flags, options } = parseChatArgv(argv)); }
-  catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 2; }
+  catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 2; }
   const query = options.retryInterrupted ? undefined : options.query;
   if (!options.retryInterrupted && !options.list && !(options.print ? query?.trim() : query)) {
     writeStderrDiagnostic('用法：ans chat [-p] [--continue | --session ID] "问题"\n接着问被打断的那轮：ans chat -c [--session ID]\n查看会话：ans chat --list [--unassigned]\n');
@@ -176,7 +176,7 @@ export async function runChat(argv: string[]): Promise<number> {
         host,
         credentialsFile: credentialFile,
       });
-    } catch (e2: any) {
+    } catch (e2) {
       persistentOk = false;
       writeStderrDiagnostic("[warn] Durable database unavailable (" + errorText(e2) +
         "); continuing with an in-memory store — memory will NOT persist across runs.\n");
@@ -218,7 +218,7 @@ export async function runChat(argv: string[]): Promise<number> {
     requestedSessionId = selectChatSession(store, options, project.root,
       printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
-  } catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 1; }
+  } catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
   const cfg = resolveLlmConfig({ home: host.home, env: host.env, cwd: host.cwd, flags, credentialsFile: credentialFile });
