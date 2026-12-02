@@ -1069,7 +1069,7 @@ async function main() {
       const third = await tool.execute("t25u-" + mode + "-3", {
         handles: ["https://docs.dirty.example/c"], requestTrustFor: "docs.dirty.example",
       });
-      assert(rawText(third).includes("不再受理 requestTrustFor") && asked === 2,
+      assert(asked === 2 && rawText(third).includes("别再带 requestTrustFor"),
         mode + ": a closed path never reaches the adapter again");
     }
 
