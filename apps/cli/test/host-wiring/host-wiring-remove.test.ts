@@ -408,6 +408,45 @@ test("remove --dry-run 撞上别人的同名条目：退 0、单独点名、不�
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
 });
 
+test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry-run 都退 1 且点名保留", async () => {
+  const f = fixture();
+  const foreign = JSON.stringify({
+    mcpServers: { anysearch: { command: "npm i -g @anysearch-cli/cli" } },
+  }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-pending-connect", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+  // dry-run：退 1、计划行点名、结论同时说保留别人条目和中断没续上。
+  const dryLines: string[] = [];
+  const dryRes = await runHostOperation("remove", "claude", {
+    stdout: (t) => dryLines.push(t), projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(dryRes.code, 1, dryLines.join("\n"));
+  const dryText = dryLines.join("\n");
+  assert.ok(dryText.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "dry-run 点名保留");
+  assert.ok(dryText.includes("上面点名的是别人的，保留"), "dry-run 结论同步说明保留");
+  assert.ok(dryText.includes("中断也没续上"), "dry-run 指出中断");
+  // 真跑：退 1、同样点名保留别人条目并提示中断没续上，文件不动。
+  const realLines: string[] = [];
+  const realRes = await runHostOperation("remove", "claude", {
+    stdout: (t) => realLines.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(realRes.code, 1, realLines.join("\n"));
+  const realText = realLines.join("\n");
+  assert.ok(realText.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "真跑点名保留");
+  assert.ok(realText.includes("上面点名的是别人的，保留"), "真跑结论说明保留");
+  assert.ok(realText.includes("中断没续上"), "真跑指出中断");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
+});
+
 test("移除写路径（删我们的钩子 + 留着别人同名的 MCP 条目）：只删我们的，别人的保留并点名", async () => {
   const f = fixture();
   const foreignMcp = JSON.stringify({

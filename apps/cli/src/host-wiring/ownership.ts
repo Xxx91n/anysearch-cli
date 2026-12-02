@@ -1,39 +1,73 @@
 // 归属判定：内容里认不认得出本工具。键名只回答「看哪个位置」（槽位），
 // 不回答「这块是谁的」。归属看两样证明：内容里的 command（接线证明，本文件）
 // 和 journal 里我们写过的基线（写入证明，见 journal.ts）。
-// 依据：command 里认得出我们的 bin（bin 名可含连字符，如 ans-hook-session-start），
-// 或 CodeBuddy 文档形态 command 里的 @anysearch-cli/ 包路径。
+// 依据：command 首段认得出本产品的接线 bin（派生自 PRODUCT_COMMANDS），或由
+// node/npx/pnpm dlx/bunx 等解释器直接启动 @anysearch-cli/ 包入口。
 //
-// Design: 只认 command、不认 args — 包名写在 args 里（如 npx -y @anysearch-cli/mcp）
-// 故意不认；按 args 认会把别人提到 anysearch 的手写条目当成自己的删掉。
+// Design: 只认 command、不认 args — 包名拆在 args 里（如 command: "npx",
+// args: ["-y", "@anysearch-cli/mcp"]）故意不认；按 args 认会把别人提到 anysearch
+// 的手写条目当成自己的删掉。
 
-const OUR_BIN_NAME = "(?:ans-hook-[a-z0-9-]+|ans-mcp|ans-plugin-server)(?:\\.(?:cmd|exe|bat|ps1))?";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
+
+function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const WIN_EXT = "(?:\\.(?:cmd|exe|bat|ps1))?";
+
+/** 命令首段：支持裸名、无空格路径，或用成对引号包住的含空格路径（不引入捕获组）。 */
+function leadingCommand(nameExpr: string): string {
+  return `(?:(?:[^\\s"'/\\\\]*[/\\\\])*${nameExpr}|"(?:[^"/\\\\]*[/\\\\])*${nameExpr}"|'(?:[^'/\\\\]*[/\\\\])*${nameExpr}')`;
+}
+
+// 从 PRODUCT_COMMANDS 派生（去掉顶层 CLI `ans`），跟产品 bin 清单共用同一份真源，
+// 以后新增 bin 不会在这里漏判。
+const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans")
+  .sort((a, b) => b.length - a.length);
+const OUR_BIN_NAME = `(?:${WIRING_BINS.map(escapeRegex).join("|")})${WIN_EXT}`;
+const PKG_RUNNER = `(?:${leadingCommand(`(?:npx|bunx|pnpx)${WIN_EXT}`)}|${leadingCommand(`pnpm${WIN_EXT}`)}\\s+dlx)`;
+const PKG_SPEC = `@anysearch-cli\\/[a-z0-9-]+(?:@[^\\s"']+)?`;
+const JS_RUNTIME = leadingCommand(`(?:node|bun|tsx)${WIN_EXT}`);
+const PKG_ENTRY_CORE = `[/\\\\]@anysearch-cli[/\\\\][a-z0-9-]+[/\\\\]`;
+const ENTRY_EXT = `\\.(?:[cm]?js|ts)`;
 
 /**
  * command 字段的归属信号：
- *   1) 命令首段是本工具的 bin（裸名、无空格路径或带引号路径，允许 Windows 可执行后缀），
- *      后紧跟空白或行尾；
- *   2) 或行首/空白/引号/路径分隔后出现 @anysearch-cli/ 包路径（CodeBuddy 文档形态）。
- * 无引号分支不允许空格，防止 /usr/bin/docker run ghcr.io/someone/ans-mcp、
- * ./wrapper.sh /path/to/ans-mcp、bash run-ans-mcp.sh 等多词命令绕过边界。
+ *   1) 命令首段是本产品接线 bin（裸名、无空格路径或带引号路径，支持 Windows 后缀），后跟空白或行尾；
+ *   2) 包执行器（npx / bunx / pnpx / pnpm dlx）直接跑 @anysearch-cli/<pkg>；
+ *   3) JS 运行时（node / bun / tsx）直接跑 @anysearch-cli/<pkg>/... 里的入口脚本（兼容正反斜杠）。
+ * 这样 npm i -g @anysearch-cli/cli、docker run -v /opt/@anysearch-cli/...、
+ * sh -c 'ls /data/@anysearch-cli'、node -e "...@anysearch-cli/..." 都不会被误判成本工具。
  */
-const ANS_COMMAND_RE = new RegExp(
-  [
-    // 裸名或无空格路径作为命令首段：ans-mcp、/usr/local/bin/ans-mcp --stdio、C:\Users\me\ans-mcp.cmd
-    `^\\s*(?:[^\\s"'/\\\\]*[/\\\\])*${OUR_BIN_NAME}(?=\\s|$)`,
-    // 带引号路径作为命令首段（路径带空格时必须加引号）："/Program Files/ans-mcp.cmd" --stdio
-    `^\\s*(["'])(?:[^"'/\\\\]*[/\\\\])*${OUR_BIN_NAME}\\1(?=\\s|$)`,
-    // command 里直接带本工具包路径：npx -y @anysearch-cli/mcp、node "$(npm root -g)/@anysearch-cli/..."
-    `(?:^|[\\s"'/\\\\])@anysearch-cli\\/`,
-  ].join("|"),
-);
+const ANS_COMMAND_PATTERNS: readonly RegExp[] = [
+  // 本产品接线 bin 首段：ans-mcp、/usr/local/bin/ans-mcp --stdio、"/Program Files/ans-mcp.cmd"
+  new RegExp(`^\\s*${leadingCommand(OUR_BIN_NAME)}(?=\\s|$)`),
+  // 包执行器直接启动：npx -y @anysearch-cli/mcp、pnpm.cmd dlx @anysearch-cli/mcp、"C:\...\npx.cmd" -y @anysearch-cli/mcp
+  new RegExp(`^\\s*${PKG_RUNNER}(?:\\s+(?:-y|--yes))*\\s+(?:${PKG_SPEC}|"${PKG_SPEC}"|'${PKG_SPEC}')(?=\\s|$)`),
+  // JS 运行时直接启动包内入口文件（含 Windows 反斜杠和带引号含空格解释器路径）
+  new RegExp(
+    `^\\s*${JS_RUNTIME}\\s+(?:[^\\s"']*${PKG_ENTRY_CORE}[^\\s"']+${ENTRY_EXT}|"[^"]*${PKG_ENTRY_CORE}[^"]+${ENTRY_EXT}"|'[^']*${PKG_ENTRY_CORE}[^']+${ENTRY_EXT}')(?=\\s|$)`,
+  ),
+];
+
+function isOurCommand(command: unknown): boolean {
+  return typeof command === "string" && ANS_COMMAND_PATTERNS.some((re) => re.test(command));
+}
 
 /** 槽位里的内容算谁的：全是我们的 / 混着别人的 / 一个都认不出。 */
 export type OwnershipState = "ours" | "mixed" | "none";
 
 function countCommand(command: unknown, counts: { ours: number; theirs: number }): void {
-  if (typeof command === "string" && ANS_COMMAND_RE.test(command)) counts.ours++;
+  if (isOurCommand(command)) counts.ours++;
   else counts.theirs++;
+}
+
+function inspectHookList(hooks: readonly unknown[], counts: { ours: number; theirs: number }): void {
+  for (const child of hooks) {
+    if (child === null || typeof child !== "object" || Array.isArray(child)) continue;
+    countCommand((child as Record<string, unknown>).command, counts);
+  }
 }
 
 /** 检查单条钩子条目（自身的 command 和/或 hooks[] 子项），不钻进同级无关字段。 */
@@ -43,12 +77,7 @@ function inspectHookItem(item: unknown, counts: { ours: number; theirs: number }
   const hasCommand = Object.prototype.hasOwnProperty.call(record, "command");
   const hooks = Array.isArray(record.hooks) ? record.hooks : null;
   if (hasCommand) countCommand(record.command, counts);
-  if (hooks) {
-    for (const child of hooks) {
-      if (child === null || typeof child !== "object" || Array.isArray(child)) continue;
-      countCommand((child as Record<string, unknown>).command, counts);
-    }
-  }
+  if (hooks) inspectHookList(hooks, counts);
   if (!hasCommand && !hooks) {
     // 钩子数组里既没写 command 也没包 hooks[] 的外部条目（例如 url/prompt 钩子），
     // 计入别人的条目，免得跟我们的条目混在一起时被整条删掉。
@@ -61,9 +90,17 @@ function verdictFrom(counts: { ours: number; theirs: number }): OwnershipState {
   return counts.theirs === 0 ? "ours" : "mixed";
 }
 
+/** 单层 hooks[] 数组判定（给 Codex [[hooks.X]] 的 hooks 字段用）。 */
+export function classifyHookList(hooks: unknown): OwnershipState {
+  if (!Array.isArray(hooks)) return "none";
+  const counts = { ours: 0, theirs: 0 };
+  inspectHookList(hooks, counts);
+  return verdictFrom(counts);
+}
+
 /**
- * 单条钩子条目判定（给 json-hook-array 和 toml-array-table 用）：只看条目自己的
- * command 和单层 hooks[].command，不把其他无关字段当事件映射往下扫。
+ * 单条钩子条目判定（给 json-hook-array 用）：只看条目自己的 command 和单层
+ * hooks[].command，不把其他无关字段当事件映射往下扫。
  */
 export function classifyHookEntry(entry: unknown): OwnershipState {
   const counts = { ours: 0, theirs: 0 };

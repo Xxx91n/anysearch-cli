@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyOwnership } from "../../src/host-wiring/ownership.js";
+import { classifyOwnership, classifyHookList } from "../../src/host-wiring/ownership.js";
 
 test("MCP 条目：command 是本工具的 bin（含路径、Windows 后缀、包路径）→ ours", () => {
   assert.equal(classifyOwnership({ command: "ans-mcp", args: [], env: {} }), "ours");
@@ -14,9 +14,16 @@ test("MCP 条目：command 是本工具的 bin（含路径、Windows 后缀、�
   assert.equal(classifyOwnership({ command: '"/Program Files/anysearch/ans-mcp.cmd" --stdio' }), "ours");
   assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\ans-mcp.cmd"' }), "ours");
   assert.equal(classifyOwnership({ command: "C:\\Users\\me\\AppData\\Roaming\\npm\\ans-mcp.cmd" }), "ours");
-  // command 里直接带包路径（CodeBuddy 文档形态）也认。
+  // 解释器直接启动本工具包或包内入口脚本（CodeBuddy 文档形态 + Windows 路径）也认。
   assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/mcp" }), "ours");
+  assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\npx.cmd" -y @anysearch-cli/mcp' }), "ours");
+  assert.equal(classifyOwnership({ command: "pnpm dlx @anysearch-cli/mcp" }), "ours");
+  assert.equal(classifyOwnership({ command: "pnpm.cmd dlx @anysearch-cli/mcp" }), "ours");
+  assert.equal(classifyOwnership({ command: "bunx @anysearch-cli/mcp" }), "ours");
   assert.equal(classifyOwnership({ command: 'node "$(npm root -g)/@anysearch-cli/plugin/dist/hooks/adapters/codebuddy.cjs"' }), "ours");
+  assert.equal(classifyOwnership({ command: "node /usr/lib/node_modules/@anysearch-cli/plugin/dist/server/index.cjs --port 33333" }), "ours");
+  assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\node.exe" "C:\\Program Files\\npm\\node_modules\\@anysearch-cli\\plugin\\dist\\server\\index.cjs"' }), "ours");
+  assert.equal(classifyOwnership({ command: "node C:\\Users\\me\\npm\\node_modules\\@anysearch-cli\\plugin\\dist\\hooks\\adapters\\codebuddy.cjs" }), "ours");
   // 同级带其他载荷字段（env / 对象数组等）不会误判成 mixed。
   assert.equal(classifyOwnership({ command: "ans-mcp", args: [], env: { command: "other" }, headers: [{ k: "v" }] }), "ours");
 });
@@ -26,7 +33,7 @@ test("别人的实现、没有 command、包名只写在 args 里、子串或路
   assert.equal(classifyOwnership({ url: "https://example.com/mcp" }), "none");
   // 明确定死：command 是 npx、包名在 args 里，认不出——按 args 认会误删别人提到 anysearch 的条目。
   assert.equal(classifyOwnership({ command: "npx", args: ["-y", "@anysearch-cli/mcp"] }), "none");
-  // 词/路径边界：子串撞车和多词命令参数里带 /ans-mcp 都不算本工具。
+  // 词/路径边界：子串撞车、伪造后缀、多词命令参数里带 /ans-mcp 都不算本工具。
   assert.equal(classifyOwnership({ command: "bash run-ans-mcp.sh" }), "none");
   assert.equal(classifyOwnership({ command: "docker run my-ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "docker run ans-mcp" }), "none");
@@ -36,12 +43,27 @@ test("别人的实现、没有 command、包名只写在 args 里、子串或路
   assert.equal(classifyOwnership({ command: "./wrapper.sh /path/to/ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "/opt/ans-mcp/xxx" }), "none");
   assert.equal(classifyOwnership({ command: "ans-mcp-custom-edited" }), "none");
+  assert.equal(classifyOwnership({ command: "ans-hook-claude-custom-edited" }), "none");
+  // 非运行本工具入口、只是提到 @anysearch-cli/ 的命令不认。
+  assert.equal(classifyOwnership({ command: "npm i -g @anysearch-cli/cli" }), "none");
+  assert.equal(classifyOwnership({ command: "pnpm dlx.cmd @anysearch-cli/mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "docker run -v /opt/@anysearch-cli/foo:/p image" }), "none");
+  assert.equal(classifyOwnership({ command: "sh -c 'ls /data/@anysearch-cli/bar'" }), "none");
+  assert.equal(classifyOwnership({ command: "node -e \"console.log('@anysearch-cli/mcp')\"" }), "none");
+  assert.equal(classifyOwnership({ command: "node /opt/other/script.js /data/@anysearch-cli/plugin/dist/index.js" }), "none");
   // 无关子对象里的 command 不应把别人的钩子条目标成我们的。
   assert.equal(classifyOwnership({
     matcher: ".*",
     hooks: [{ type: "command", command: "other-hook" }],
     meta: { command: "ans-mcp" },
   }), "none");
+});
+
+test("单层 hooks[] 列表判定（Codex hooks 段用）：只看单层 command", () => {
+  assert.equal(classifyHookList([{ type: "command", command: "ans-hook-codex" }]), "ours");
+  assert.equal(classifyHookList([{ type: "command", command: "ans-hook-codex" }, { hooks: [] }]), "mixed");
+  assert.equal(classifyHookList([{ hooks: [{ command: "ans-hook-codex" }] }]), "none");
+  assert.equal(classifyHookList("not-an-array"), "none");
 });
 
 test("antigravity 命名钩子多走两层：全部是我们的 → ours", () => {

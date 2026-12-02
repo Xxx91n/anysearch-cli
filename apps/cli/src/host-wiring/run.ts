@@ -373,11 +373,16 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
+/** 移除撞上别人同名条目时的收尾句：dry-run 和真跑共用一句，省得措辞漂成两份。 */
+function foreignKeptConclusion(prefix: string): string {
+  return `${prefix}没有我们的条目，文件一个都没动（上面点名的是别人的，保留）。`;
+}
+
 /** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，撞上别人的条目不拿「幂等」糊过去。 */
 function idleConclusion(mode: PlanMode, op: HostOp | "preview", hasForeignKept = false): string {
   if (mode === "remove") {
     return hasForeignKept
-      ? "结论：没有我们的条目，不会改动任何文件（上面点名的是别人的，保留）。"
+      ? foreignKeptConclusion("结论：")
       : "结论：没有我们的条目，无需移除（幂等）。";
   }
   return `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
@@ -467,9 +472,10 @@ export function runHostOperation(
   const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
-  // 先算结论，再定退出码：拦住的东西和要做的改动都从同一份计划来。
+  // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
+  const foreignKept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
@@ -496,11 +502,13 @@ export function runHostOperation(
       return { code: 0, plan };
     }
     if (!writes && pendingInterruption) {
-      out("结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
+      // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
+      out(foreignKept.length > 0
+        ? "结论：没有我们的条目（上面点名的是别人的，保留），中断也没续上（上面那条）；本次一个字节都没写。\n"
+        : "结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
-    const hasForeignKept = effectiveMode === "remove" && foreignKeptLines(plan).length > 0;
-    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op, hasForeignKept) + "\n");
+    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op, foreignKept.length > 0) + "\n");
     return { code: 0, plan };
   }
 
@@ -518,7 +526,7 @@ export function runHostOperation(
       const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
       if (closed) {
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
-        for (const line of foreignKeptLines(plan)) out(line + "\n");
+        for (const line of foreignKept) out(line + "\n");
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
         return { code: 0, plan };
       }
@@ -527,17 +535,20 @@ export function runHostOperation(
       return { code: 1, plan };
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
+    // 移除撞上别人的同名条目时照样点名保留，不让用户只看到「文件没动」以为清干净了。
     if (pendingInterruption) {
+      for (const line of foreignKept) out(line + "\n");
       out(interruptionNotice(pendingInterruption, host.id, false));
-      out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
+      out(foreignKept.length > 0
+        ? `${opLabelOf(op)} ${host.id}：没有我们的条目，文件一个都没动（上面点名的是别人的，保留）；中断没续上，所以不退 0。\n`
+        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
       return { code: 1, plan };
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
     // 不能只说「幂等」让人以为清干净了。
-    const kept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
-    for (const line of kept) out(line + "\n");
-    out(kept.length > 0
-      ? `${opLabelOf(op)} ${host.id}：没有我们的条目，文件一个都没动（上面点名的是别人的，保留）。\n`
+    for (const line of foreignKept) out(line + "\n");
+    out(foreignKept.length > 0
+      ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`) + "\n"
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }
@@ -670,9 +681,7 @@ export function runHostOperation(
   }
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
-  if (effectiveMode === "remove") {
-    for (const line of foreignKeptLines(plan)) out(line + "\n");
-  }
+  for (const line of foreignKept) out(line + "\n");
 
   // journal 收尾：done 行。基线记全单元（不只本次动过的）：unchanged 的单元也
   // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有写入记录」）。

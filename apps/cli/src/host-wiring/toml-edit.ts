@@ -5,7 +5,7 @@
 // 段内容解析（判定归属、做规范化比较）。
 
 import { parse as tomlParse } from "smol-toml";
-import { classifyHookEntry } from "./ownership.js";
+import { classifyHookList } from "./ownership.js";
 
 export interface TomlEditError {
   reason: "parse" | "shape";
@@ -293,8 +293,7 @@ export function readTomlNamedTable(text: string, name: string): Record<string, u
 
 /** Codex [[hooks.X]] 段的 hooks 数组里认得出我们的 bin → 归属本工具。 */
 export function codexHookSegmentIsOurs(values: Record<string, unknown>): boolean {
-  const hooks = values["hooks"];
-  return Array.isArray(hooks) && classifyHookEntry({ hooks }) !== "none";
+  return classifyHookList(values["hooks"]) !== "none";
 }
 
 /**
@@ -302,8 +301,7 @@ export function codexHookSegmentIsOurs(values: Record<string, unknown>): boolean
  * 这种段删整段会连别人的条目一起删掉——上层保留现场报冲突。
  */
 export function codexHookSegmentIsMixed(values: Record<string, unknown>): boolean {
-  const hooks = values["hooks"];
-  return Array.isArray(hooks) && classifyHookEntry({ hooks }) === "mixed";
+  return classifyHookList(values["hooks"]) === "mixed";
 }
 
 // ---------------------------------------------------------------------------
