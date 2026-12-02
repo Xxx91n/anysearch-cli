@@ -1,0 +1,133 @@
+// The assembly is where the three engine-only facts enter a report: the
+// deadline the fanout ran with, the credential generation (with the engine's
+// fallback when an envelope omits it), and construction-time build errors.
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { FusedEnvelope } from "@anysearch-cli/retriever";
+import { serializeSearchReport } from "@anysearch-cli/retriever";
+import { assembleSearchReport, type SearchReportEngine } from "../src/search-report";
+
+const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
+
+function envelope(over: Partial<FusedEnvelope["metadata"]> = {}, results = 2): FusedEnvelope {
+  return {
+    results: Array.from({ length: results }, (_, i) => ({
+      url: "https://e.example/" + i,
+      title: "T" + i,
+      snippet: "s" + i,
+      source: "tavily",
+    })),
+    answers: ["one answer"],
+    metadata: {
+      providersQueried: ["tavily", "exa"],
+      providersFailed: [],
+      providersCancelled: [],
+      providerElapsedMs: { tavily: 7 },
+      elapsedMs: 42,
+      answersAvailable: true,
+      outcome: "answer",
+      ...over,
+    },
+  };
+}
+
+function engine(over: Record<string, unknown> = {}): SearchReportEngine {
+  return {
+    retriever: { requestTimeoutMs: 500 },
+    requestTimeoutMs: 9000,
+    credentialSources: generation,
+    providerBuildErrors: { exa: "credential fault" },
+    ...over,
+  } as unknown as SearchReportEngine;
+}
+
+test("the deadline is the fanout's budget, not the wrapper's", () => {
+  const report = assembleSearchReport({ envelope: envelope(), engine: engine(), input: { query: "q" } });
+  assert.equal(report.timing.deadlineMs, 500);
+  assert.equal(report.timing.elapsedMs, 42);
+});
+
+test("an envelope without a credential generation falls back to the engine's record", () => {
+  const report = assembleSearchReport({ envelope: envelope(), engine: engine(), input: { query: "q" } });
+  assert.deepEqual(report.credentials.generation, generation);
+  assert.deepEqual(report.rounds[0].arms.buildErrors, { exa: "credential fault" });
+});
+
+test("the envelope's own generation wins over the engine's", () => {
+  const own = { status: "failed", error: "unreadable file" } as const;
+  const report = assembleSearchReport({
+    envelope: envelope({ credentialSources: own, providerBuildErrors: {} }),
+    engine: engine(),
+    input: { query: "q" },
+  });
+  assert.deepEqual(report.credentials.generation, own);
+  assert.deepEqual(report.rounds[0].arms.buildErrors, {});
+});
+
+test("a resolved generation carries its file fault into the report", () => {
+  const fault = { kind: "unreadable" as const, notice: "cannot read the credential file", errno: "EACCES" as const };
+  const report = assembleSearchReport({
+    envelope: envelope({ credentialSources: { ...generation, credentialFileFault: fault }, providerBuildErrors: undefined }),
+    engine: engine(),
+    input: { query: "q" },
+  });
+  assert.deepEqual(report.credentials.fileFault, fault);
+});
+
+test("arm lists, failures, answered arms and the crowned page are one report", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({
+      providersQueried: ["tavily", "exa", "anysearch"],
+      providersFailed: ["exa"],
+      providersCancelled: ["anysearch"],
+      providerErrorClasses: { exa: "transient" },
+      providerErrorRetryAfterSeconds: { exa: 12 },
+    }, 12),
+    engine: engine(),
+    input: { query: "q" },
+  });
+  assert.deepEqual(report.rounds[0].arms.queried, ["tavily", "exa", "anysearch"]);
+  assert.deepEqual(report.rounds[0].arms.answered, ["tavily"]);
+  assert.deepEqual(report.rounds[0].arms.failed, ["exa"]);
+  assert.deepEqual(report.rounds[0].arms.cancelled, ["anysearch"]);
+  assert.equal(report.failures.length, 1);
+  assert.equal(report.failures[0]?.errorClass, "transient");
+  assert.equal(report.failures[0]?.retryAfterSeconds, 12);
+  assert.match(report.failures[0]?.hint ?? "", /12 seconds/);
+  assert.equal(report.coverage.total, 12);
+  assert.equal(report.coverage.shown, 10);
+  assert.equal(report.detail?.results.length, 10);
+  assert.equal(report.coverage.partial, true);
+  assert.equal(report.verdict.outcome, "answer");
+});
+
+test("interrupted and abstain live on the verdict, not re-derived here", () => {
+  const abstain = { abstain: true as const, reason: "domain_filter_empty" as const, preFiltered: 0, postFiltered: 0, gate: "pre" as const };
+  const report = assembleSearchReport({
+    envelope: envelope({ outcome: "abstain", abstain }, 0),
+    engine: engine(),
+    input: { query: "q" },
+    interrupted: true,
+    round: 2,
+  });
+  assert.equal(report.verdict.outcome, "abstain");
+  assert.deepEqual(report.verdict.abstain, abstain);
+  assert.equal(report.verdict.interrupted, true);
+  assert.equal(report.rounds[0]?.round, 2);
+});
+
+test("the assembled report serializes to the historical wire keys", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({ providerBuildErrors: { exa: "credential fault" } }),
+    engine: engine(),
+    input: { query: "q" },
+  });
+  const wire = serializeSearchReport(report, "text");
+  assert.equal(wire.query, "q");
+  assert.equal(wire.totalResults, 2);
+  assert.equal(wire.showing, 2);
+  assert.equal(wire.deadlineMs, 500);
+  assert.equal(wire.providerElapsedMs.tavily, 7);
+  assert.deepEqual(wire.providerBuildErrors, { exa: "credential fault" });
+  assert.equal(wire.answersAvailable, true);
+});

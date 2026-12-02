@@ -1,14 +1,15 @@
 // search_web tool: fast/index search via engine.retriever.
-// thin wrapper, engine result directly to MCP JSON.
+// thin wrapper: the report comes from kernel's assembler and both halves come
+// from the retriever's one serializer.
 // no console.* in MCP source — write to stderr explicitly.
 // provider answers marked as provider-generated (verified:false at contract).
-// attribution is always in the content JSON (null when it could not be computed) and
-// only present in structuredContent when it was.
+// text and structuredContent differ only by the serializer's null placeholders
+// (abstain, attribution, vertical), so a field cannot be added to one alone.
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, envelopeArmLists, envelopeGeneration, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, type CompositionResult, type RunRecordPort, type SessionPort } from "@anysearch-cli/kernel";
-import { buildVerticalSpec, isPartialPool } from "@anysearch-cli/retriever";
+import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, serializeSearchReport, type CompositionResult, type RunRecordPort, type SessionPort } from "@anysearch-cli/kernel";
+import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";
@@ -17,7 +18,6 @@ import {
   allProvidersFailedText,
   isInterrupted,
   outcomeOf,
-  providerFailureMetadata,
   toolError,
   toolFailure,
 } from "./failure.js";
@@ -57,9 +57,10 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
         const budget = beginToolBudget(eng, "search_web");
         if ("stop" in budget) return budget.stop;
         try {
+          const resolvedMode = (mode ?? "fast") as "fast" | "index" | "deep" | "answer";
           const envelope = await eng.retriever.search({
             query,
-            mode: (mode as any) ?? "fast",
+            mode: resolvedMode,
             ...(vertical ? { vertical } : {}),
             ...(budget.taskBudget ? { taskBudget: budget.taskBudget } : {}),
             span,
@@ -69,75 +70,34 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           // Arm lists first: outcomeOf reads metadata.outcome, so a host that
           // sent no metadata at all would get a TypeError about `outcome`
           // instead of the message naming the fields it has to write.
-          const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
+          const { failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
           // Only `failed` is an error: every queried arm died. The other four
           // verdicts are successes with their value named in the output; the
           // engine decides which, this surface never re-judges.
           const outcome = outcomeOf(envelope);
-          const providerElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
-          const providerErrorClasses = envelope.metadata?.providerErrorClasses;
-          const providerErrorRetryAfter = envelope.metadata?.providerErrorRetryAfterSeconds;
           if (outcome === "failed") {
-            return toolFailure(allProvidersFailedText("search_web", failedProviders, providerErrorClasses, providerErrorRetryAfter));
+            return toolFailure(allProvidersFailedText(
+              "search_web",
+              failedProviders,
+              envelope.metadata?.providerErrorClasses,
+              envelope.metadata?.providerErrorRetryAfterSeconds,
+            ));
           }
-          // Partial success: at least one arm answered, so isError stays false
-          // while these fields name the degraded arms. The generation is read
-          // from this envelope; a custom RetrieverPort that omits it falls back
-          // to the engine's own record, and the helper keeps the key present.
-          const generation = envelopeGeneration(envelope, eng);
-          const providerFailures = providerFailureMetadata(failedProviders, generation.providerBuildErrors, providerErrorClasses, providerErrorRetryAfter);
-          const credentialSources = generation.credentialSources;
-          const partial = isPartialPool(cancelledProviders);
-          const topResults = envelope.results.slice(0, 10);
-          // One read for both halves: the same budget in the text JSON and in
-          // structuredContent, so the two copies cannot drift.
-          const deadlineMs = reportedDeadlineMs(eng);
 
-          // provider answers pass through as first-class fields.
-          // attribution attached to envelope by engine.attachAttribution.
-          const summary = JSON.stringify(
-            {
-              query,
-              totalResults: envelope.results.length,
-              showing: topResults.length,
-              results: topResults,
-              // first-class answers marked providerGenerated+unverified.
-              // Stable output shape; the field list lives in docs/mcp-server.md.
-              // verified:false is locked at contract layer (ProviderAnswer); do not re-stamp here.
-              answers: envelope.answers ?? [],
-              answersAvailable: envelope.metadata?.answersAvailable ?? false,
-              providerAnswers: envelope.metadata?.providerAnswers ?? [],
-              providersQueried: queriedProviders,
-              // Arms we cut off ourselves: the deadline ran out, or the caller
-              // went away. Paired with providersQueried, so neither case reads as
-              // an arm that never ran.
-              providersCancelled: cancelledProviders,
-              partial,
-              // The budget the engine gave this fanout.
-              deadlineMs,
-              // What each answered arm said it took. Cut and failed arms have no
-              // key, so this map never reads as a 0ms answer.
-              providerElapsedMs,
-              // Some hosts give the model only this text half, so the credential
-              // record goes in both halves.
-              credentialSources,
-              // attribution = claim-level evidence linkage report (present iff search ran).
-              ...(envelope.attribution ? { attribution: envelope.attribution } : { attribution: null }),
-              // first-class abstain marker — policy success, not error.
-              abstain: envelope.metadata?.abstain ?? null,
-              // How this run ended: answer / failed / cancelled / abstain / empty.
-              outcome,
-              // resolved vertical routing (query-level args; repo-level
-              // defaults surface via the retrieval.vertical.pre audit event).
-              vertical: vertical ?? null,
-              // MCP sufficiency annotation — A+ dual-channel.
-              ...(envelope.metadata?.sufficiency ? { sufficiency: envelope.metadata.sufficiency } : {}),
-              // Partial-failure metadata rides the successful result.
-              ...(providerFailures ?? {}),
-            },
-            null,
-            2,
-          );
+          // Design: one report, one serializer. The text half and
+          // structuredContent are two serializations of the same value; the
+          // serializer's null placeholder table is the only allowed difference
+          // (abstain, attribution, vertical), so neither half can grow a field
+          // alone.
+          const report = assembleSearchReport({
+            envelope,
+            engine: eng,
+            input: { query, mode: resolvedMode, vertical: vertical ?? null },
+            interrupted: isInterrupted(outcome, signal),
+            where: "search_web",
+          });
+          const summary = JSON.stringify(serializeSearchReport(report, "text"), null, 2);
+          const structuredContent = serializeSearchReport(report, "structured");
 
           // Auto-index into session store (best-effort, fail-open).
           // #209: cancellation is not a completed search — no session write for
@@ -154,34 +114,6 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
             }
           }
 
-          const attribution = envelope.attribution;
-          const abstain = envelope.metadata?.abstain;
-          // 拒答标记放在 structuredContent.abstain，isError 仍为 false。成功
-          // 结果一定带 structuredContent：outcome、credentialSources、
-          // providersQueried、providersCancelled、partial、deadlineMs、
-          // providerElapsedMs 恒有值；sufficiency / attribution / provider failures
-          // 有值时才加。
-          const structuredContent = {
-            ...(isInterrupted(outcome, signal) ? { interrupted: true } : {}),
-            ...(envelope.metadata?.sufficiency ? { sufficiency: envelope.metadata.sufficiency } : {}),
-            ...(attribution ? { attribution } : {}),
-            ...(abstain ? { abstain } : {}),
-            outcome,
-            ...(providerFailures ?? {}),
-            // The same two fields the content JSON carries. Paired with
-            // providersQueried, a cut-off arm is named outright instead of being
-            // inferred from which other fields are missing.
-            providersQueried: queriedProviders,
-            providersCancelled: cancelledProviders,
-            // Both always present so a host never confuses "complete" with
-            // "field missing".
-            partial,
-            deadlineMs,
-            // 答完的臂各自花了多久；被掐、失败的臂没有键。
-            providerElapsedMs,
-            // 这一代 fanout 用的凭据记录，原样透出；没接凭据时是 null。
-            credentialSources,
-          };
           return {
             content: [{ type: "text" as const, text: summary }],
             structuredContent,
