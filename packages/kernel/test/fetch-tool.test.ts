@@ -1031,7 +1031,7 @@ async function main() {
         handles: ["https://docs.cannot.example/guide"],
         requestTrustFor: "docs.cannot.example",
       });
-      assert(rawText(refused).includes("非交互模式"),
+      assert(rawText(refused).includes("没能向用户确认"),
         "an unanswered prompt reads as unavailable, not as a user refusal");
       assert(!store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
         "an unanswered prompt writes no ticket");
@@ -1229,7 +1229,7 @@ async function main() {
       assert(received !== undefined && received === controller.signal, "the prompt receives the caller's abort signal");
       controller.abort();
       const result = await pending;
-      assert(rawText(result).includes("没有同意"), "an aborted prompt counts as a decline");
+      assert(rawText(result).includes("取消") && !rawText(result).includes("没有同意"), "an aborted prompt names cancellation, not a decline");
       assert(provider.calls.length === 0, "an aborted prompt reads no page");
     }
 

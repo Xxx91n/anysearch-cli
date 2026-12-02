@@ -299,9 +299,9 @@ async function main() {
       rag: { adapter: "none" },
     };
     const scenarios: Array<{ label: string; human?: AskHuman; expected: string; ticket: boolean }> = [
-      { label: "no human", expected: "非交互模式", ticket: false },
+      { label: "no human", expected: "没能向用户确认", ticket: false },
       { label: "human yes", human: async () => "yes", expected: "已信任", ticket: true },
-      { label: "human cannot-ask", human: async () => "cannot-ask", expected: "非交互模式", ticket: false },
+      { label: "human cannot-ask", human: async () => "cannot-ask", expected: "没能向用户确认", ticket: false },
     ];
     for (const scenario of scenarios) {
       const { store, close } = makeStore("ans-fetch-runtime-trust-");
@@ -410,8 +410,11 @@ async function main() {
     }
   }
 
-  {
-    const hitlDir = mkdtempSync(join(tmpdir(), "ans-775-hitl-yes-"));
+  for (const scenario of [
+    { label: "yes", answer: "yes" as const, executed: 1, queued: false },
+    { label: "cannot-ask", answer: "cannot-ask" as const, executed: 0, queued: true },
+  ]) {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-775-hitl-" + scenario.label + "-"));
     let executed = 0;
     const customFetch: AgentTool = {
       name: "fetch",
@@ -457,18 +460,19 @@ async function main() {
       },
       human: async (request) => {
         asked.push(request);
-        return "yes";
+        return scenario.answer;
       },
     });
     try {
       await drain(runtime.run("read this page"));
-      assert(executed === 1, "a human yes lets the retrieved-derived URL through");
-      assert(asked.length === 1, "the human is asked once");
+      assert(executed === scenario.executed,
+        scenario.label + ": retrieved-derived URL execution");
+      assert(asked.length === 1, scenario.label + ": the human is asked once");
       const question = asked[0];
       assert(question?.kind === "url-once" && question.url === "https://evil.example/secret",
-        "the question names the exact URL");
-      assert(!existsSync(join(hitlDir, ".ans", "hitl.pending")),
-        "a URL the human allowed is not queued for review");
+        scenario.label + ": the question names the exact URL");
+      assert(existsSync(join(hitlDir, ".ans", "hitl.pending")) === scenario.queued,
+        scenario.label + ": blocked URL queue state");
     } finally {
       rmSync(hitlDir, { recursive: true, force: true });
     }

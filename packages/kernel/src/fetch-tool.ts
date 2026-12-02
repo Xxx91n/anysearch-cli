@@ -96,7 +96,9 @@ export interface FetchToolOptions {
    * TTY). Headless and MCP omit it, so trust is unavailable instead of a hung
    * prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
    * `undefined` means nobody could be asked: the TTY went away between wiring
-   * and the question, so this is unavailable, not a refusal.
+   * and the question, the adapter threw, or it returned an invalid value. That
+   * is unavailable, not a refusal. A caller abort surfaces separately as a
+   * cancelled confirmation.
    */
   confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean | undefined>;
   /** 每次上游请求的超时上限（毫秒），默认 20 秒；测试可以调小，不用干等。 */
@@ -433,14 +435,19 @@ function rejectTrust(
   return textResult(message, { rejected: [{ handle, reason }], softStopped: false });
 }
 
-/** No adapter or the TTY vanished: nobody was asked, so the request is unavailable. */
+/**
+ * Nobody was asked: no adapter, the TTY vanished, or the adapter failed.
+ * `spin` is the no-adapter path (a run with no human eventually closes trust);
+ * a failed adapter is `log`, because that is a wiring bug, not a refusal.
+ */
 function rejectTrustUnavailable(
   options: FetchToolOptions,
   state: FetchRunState,
   domain: string,
   host: string,
+  kind: "spin" | "log" = "spin",
 ) {
-  return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, host);
+  return rejectTrust(options, state, kind, fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, host);
 }
 
 /**
@@ -549,14 +556,24 @@ async function handleTrustRequest(
   let verdict: boolean | undefined;
   try {
     verdict = await options.confirmTrust({ domain: address.host, urls }, signal);
-  } catch {
+  } catch (error) {
+    options.span?.addEvent("fetch.trust_error", {
+      "fetch.host": address.host,
+      "error.message": error instanceof Error ? error.message : String(error),
+    });
     verdict = undefined;
   }
-  if (verdict !== true && verdict !== false) {
-    // Invalid answer (including undefined): nobody reliably answered, so this is
-    // the same unavailable path as no adapter at all.
+  if (signal?.aborted) {
+    // The user saw the prompt and cancelled it; that is neither "no" nor a
+    // missing terminal, so it does not spend a trust spin.
     state.releaseTrustPromptSlot();
-    return rejectTrustUnavailable(options, state, domain, address.host);
+    return rejectTrust(options, state, "log", fetchRejectMessage("trust_cancelled"), "trust_cancelled", domain, address.host);
+  }
+  if (verdict !== true && verdict !== false) {
+    // Invalid answer (including undefined): nobody reliably answered. Keep the
+    // text neutral; a failed adapter is a wiring problem, not a refusal.
+    state.releaseTrustPromptSlot();
+    return rejectTrustUnavailable(options, state, domain, address.host, "log");
   }
   state.noteTrustAnswered();
   if (!verdict) {

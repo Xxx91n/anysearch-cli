@@ -274,9 +274,7 @@ export async function runChat(argv: string[]): Promise<number> {
 
   const cliTask = currentCliTask();
   // `-p` is scripted: it never waits on another process and never prompts.
-  // One check decides both the human adapter and the busy prompt.
-  const interactive = !printOnly && canAskTerminal(host.env, process.stdin);
-  const human = interactive ? terminalAskHuman(host.env) : undefined;
+  const human = printOnly ? undefined : terminalAskHuman();
 
   let result: ChatTurnResult;
   try {
@@ -326,9 +324,9 @@ export async function runChat(argv: string[]): Promise<number> {
       // Design: a scripted run never waits on another process; an interactive one
       // asks a person. No callback means "do not ask" — the kernel then refuses
       // with the busy answer instead of inventing a prompt.
-      onBusy: interactive
-        ? (sessionId) => chooseChatCollision(sessionId, canAskTerminal(host.env, process.stdin))
-        : undefined,
+      onBusy: printOnly
+        ? undefined
+        : (sessionId) => chooseChatCollision(sessionId, canAskTerminal(host.env, process.stdin)),
       progress: (event) => {
         switch (event.kind) {
           case "session":

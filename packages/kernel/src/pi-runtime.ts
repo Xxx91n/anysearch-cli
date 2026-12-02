@@ -509,7 +509,7 @@ export type SessionWiring =
  * established), which stops the run before any controlled call.
  */
 export type BudgetWiring =
-  | { kind: "unmetered" }
+  | { kind: "unmetered"; reason?: string }
   | { kind: "session"; ledger: BudgetLedgerPort }
   | { kind: "task"; scope: TaskBudgetScope; enforcePerCall?: boolean }
   | { kind: "fault"; reason: string };
@@ -542,7 +542,7 @@ export interface RunWiring {
    * Include the final answer and its search sources in the done event, and ask
    * the retriever for source URLs (`includeSourceUrls`).
    */
-  includeAnswer: boolean;
+  includeAnswer?: boolean;
 }
 
 /**
@@ -559,8 +559,8 @@ export interface PiAgentRuntimeOptions {
   budget: BudgetWiring;
   /** Omitted means no terminal adapter: trust is unavailable and URLs go to HITL. */
   human?: AskHuman;
-  /** Per-run observation and cancellation; `includeAnswer` is always explicit. */
-  run: RunWiring;
+  /** Per-run observation and cancellation; omitted means no signal and no answer sources. */
+  run?: RunWiring;
 }
 
 /** The one archive writer: `store && sessionId` (§129 keeps that gate). */
@@ -620,13 +620,13 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   // #129/#178: only a registered session row is allowed to ride along. A
   // serialize/durable arm has an id but no store, so it must not thread one.
   const wiredSessionId = store && sessionId ? sessionId : undefined;
-  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run.includeAnswer
+  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run?.includeAnswer
     ? {
       search: (q) => opts.retrieval.retriever.search({
         ...q,
         ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
         taskBudget: taskBudget ?? q.taskBudget,
-        ...(run.includeAnswer ? { includeSourceUrls: true } : {}),
+        ...(run?.includeAnswer ? { includeSourceUrls: true } : {}),
       }),
     }
     : opts.retrieval.retriever;
@@ -910,10 +910,10 @@ export class PiAgentRuntime {
     return this.opts.budget.kind === "fault" ? this.opts.budget.reason : undefined;
   }
   private get runSignal(): AbortSignal | undefined {
-    return this.opts.run.signal;
+    return this.opts.run?.signal;
   }
   private get includeAnswer(): boolean {
-    return this.opts.run.includeAnswer;
+    return this.opts.run?.includeAnswer === true;
   }
   private warnedEnvIgnored = false;
   /** One line, once, when an undeclared domain's TOML turns out to be absent. */
@@ -980,17 +980,6 @@ export class PiAgentRuntime {
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
     parseEnvOverrideSwitch(env[ENV_ALLOW_OVERRIDE]);
     this.opts = opts;
-    // T2 #177: one scoped retriever for the whole runtime. `store && sessionId`
-    // is the same gate MemoryPipeline uses — the handle is only trusted when the
-    // store is wired too. PREcondition: the wiring has registered the
-    // session row (ensureSession) before the first search; otherwise the
-    // resume_anchors FK would reject the anchor write. `opts` is not mutated
-    // after construction, so this captured id is the runtime's only session id.
-    //
-    // #302: the session half of the routing keeps the old three-part gate
-    // (#178: store + sessionId + ledger) — a half-wired runtime cannot bill the
-    // conversation; a task scope needs no session because its rows live in
-    // task_budgets, not the session's FK tree.
     this.wiring = resolveWiring(opts);
 
     const taskStream = opts.budget.kind === "task" && opts.budget.enforcePerCall
@@ -1146,7 +1135,7 @@ export class PiAgentRuntime {
 
     // SECURITY: timeout to prevent agent loop hang (CWE-400, CWE-840).
     // ponytail: 5-minute default, override via opts.run.timeoutMs.
-    const timeoutMs = this.opts.run.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
+    const timeoutMs = this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS;
     const startTime = Date.now();
     const timedOut = () => Date.now() - startTime > timeoutMs;
 
@@ -1240,7 +1229,8 @@ export class PiAgentRuntime {
         store: fetchStore,
         sessionId: this.archive.sessionId,
         providers: this.opts.retrieval.fetchProviders!,
-        // Live read: a domain TOML edit applies to the next read.
+        // Read `this.opts.domain.config` here, not a captured schema: a reload
+        // replaces that property and the next read must see it.
         policy: () => {
           const resolved = resolveDomainPolicy(this.opts.domain.config, this.env);
           return { allow: resolved.allow, deny: resolved.deny };
@@ -2095,7 +2085,7 @@ export class PiAgentRuntime {
       // leave the old row reading "complete" with no trace that this attempt
       // happened, and `--continue` would pick the wrong conversation. "写盘失败
       // 即停" applies here exactly as it does to the completion write.
-      this.opts.run.onRunStart?.();
+      this.opts.run?.onRunStart?.();
       // Start the session prompt in background. Prompt templates stay off: a
       // user message beginning with "/" is text, not a host command.
       promptPromise = session.prompt(input, { expandPromptTemplates: false }).catch((e: any) => {
@@ -2380,7 +2370,7 @@ export class PiAgentRuntime {
     takeReservation?: () => ReturnType<typeof reserveTaskModelCall> | undefined,
   ): StreamFunction {
     return (model, context, options) => {
-      const signals = [AbortSignal.timeout(this.opts.run.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
+      const signals = [AbortSignal.timeout(this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
       if (options?.signal) signals.push(options.signal);
       if (this.runSignal) signals.push(this.runSignal);
       const signal = AbortSignal.any(signals);

@@ -60,17 +60,12 @@ import { assertJudgmentInput, combineLabels, isPositiveWholeInt, unwrapRetrieved
 import type { LlmRewriteFn } from "./query-rewrite";
 
 const warnedSummaryModel = new Set<string>();
-export function resetSummaryModelWarnings(): void {
-  warnedSummaryModel.clear();
-}
 
-function warnSummaryModelOnce(provider: string, model: string, reason: string): void {
-  const key = provider + "\0" + model;
-  if (warnedSummaryModel.has(key)) return;
-  warnedSummaryModel.add(key);
-  if (!process.stderr.writable) return;
+function warnSummaryModelOnce(label: string, reason: string): void {
+  if (warnedSummaryModel.has(label)) return;
+  warnedSummaryModel.add(label);
   try {
-    process.stderr.write("[anysearch] summary model not used: " + reason + "; falling back to the main model\n");
+    process.stderr.write("[anysearch] summary model " + label + ": " + reason + "; falling back to the main model\n");
   } catch { /* stderr unavailable */ }
 }
 
@@ -1471,15 +1466,16 @@ export class MemoryPipeline {
         ? models.getModel(provider, summaryModelId)
         : undefined;
       if (summaryModelId && !summaryModel) {
+        const label = provider ? provider + "/" + summaryModelId : summaryModelId;
         let reason: string;
         if (!models?.getModel) {
           reason = "no model registry was supplied";
         } else if (!provider) {
           reason = "the main model has no provider";
         } else {
-          reason = "provider " + provider + " has no model " + summaryModelId;
+          reason = "not found in that provider";
         }
-        warnSummaryModelOnce(provider ?? "unknown", summaryModelId, reason);
+        warnSummaryModelOnce(label, reason);
       }
       const actualModel = summaryModel || (model as any);
 

@@ -10,12 +10,17 @@ import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import {
   PiAgentRuntime,
   type PiAgentRuntimeOptions,
+  type RunWiring,
 } from "../../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../../src/ports";
 
 const runtimeCwd = mkdtempSync(join(tmpdir(), "ans-runtime-cwd-"));
+const storeDirs: string[] = [];
 process.on("exit", () => {
   try { rmSync(runtimeCwd, { recursive: true, force: true }); } catch { /* best-effort */ }
+  for (const dir of storeDirs) {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  }
 });
 
 export function makeDomain(overrides: Partial<DomainConfigPort> = {}): DomainConfigPort {
@@ -34,26 +39,30 @@ const noopRetriever: RetrieverPort = {
     return {
       results: [],
       answers: [],
-      metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 0, outcome: "answer" },
+      metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 0, outcome: "empty" },
     };
   },
 };
 
 /** One `done`-only stream; tests override it when they need turns. */
 export function makeStream() {
-  const message = {
-    role: "assistant",
-    content: [{ type: "text", text: "ok" }],
-    stopReason: "stop",
-    usage: { input: 0, output: 0, totalTokens: 0 },
-    timestamp: Date.now(),
+  return (_model: unknown, _context: unknown, _options?: unknown) => {
+    // Fresh per call: a test that slices turns by timestamp must not see one
+    // frozen value for the whole file.
+    const message = {
+      role: "assistant",
+      content: [{ type: "text", text: "ok" }],
+      stopReason: "stop",
+      usage: { input: 0, output: 0, totalTokens: 0 },
+      timestamp: Date.now(),
+    };
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield { type: "done", message, partial: message };
+      },
+      result: async () => message,
+    };
   };
-  return (_model: unknown, _context: unknown, _options?: unknown) => ({
-    async *[Symbol.asyncIterator]() {
-      yield { type: "done", message, partial: message };
-    },
-    result: async () => message,
-  });
 }
 
 export type RuntimeOverrides =
@@ -63,17 +72,23 @@ export type RuntimeOverrides =
     domain?: Partial<PiAgentRuntimeOptions["domain"]>;
     model?: Partial<PiAgentRuntimeOptions["model"]>;
     retrieval?: Partial<PiAgentRuntimeOptions["retrieval"]>;
-    run?: Partial<PiAgentRuntimeOptions["run"]>;
+    run?: Partial<RunWiring>;
   };
 
 export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
   const { host, domain, model, retrieval, session, budget, human, run } = overrides;
   return new PiAgentRuntime({
+    // Empty env is deliberate isolation; a test that needs the host's real
+    // environment passes `host: { env: process.env }`.
     host: { ...host, cwd: host?.cwd ?? runtimeCwd, env: host?.env ?? {} },
     domain: { ...domain, config: domain?.config ?? makeDomain() },
-    model: { ...model, model: model?.model ?? { id: "test" }, stream: model?.stream ?? makeStream() },
+    // Merge the whole ModelWiring: dropping apiKey/getApiKey/models/contextWindow
+    // here would silently change the path under test.
+    model: { ...model, model: model?.model ?? { id: "test", provider: "test" }, stream: model?.stream ?? makeStream() },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },
     session: session ?? { kind: "none" },
+    // No budget means "not metered"; a session test that wants billing must pass
+    // `{ kind: "session", ledger }` itself.
     budget: budget ?? { kind: "unmetered" },
     ...(human ? { human } : {}),
     run: { includeAnswer: false, ...run },
@@ -87,6 +102,7 @@ export function makeStore(prefix = "ans-kernel-runtime-"): {
   close: () => void;
 } {
   const dir = mkdtempSync(join(tmpdir(), prefix));
+  storeDirs.push(dir);
   const store = new SqliteSessionStore(join(dir, "test.db"));
   return {
     store,

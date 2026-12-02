@@ -723,7 +723,10 @@ export async function runChatTurn(
       } else if (ledger && store && sessionId) {
         budgetPlan = { kind: "session", ledger };
       } else {
-        budgetPlan = { kind: "unmetered" };
+        budgetPlan = {
+          kind: "unmetered",
+          reason: store && sessionId ? "session has no ledger" : "no billing inputs",
+        };
       }
       const activeRuntime = new PiAgentRuntime({
         host: { cwd: host.cwd, env: host.env },
