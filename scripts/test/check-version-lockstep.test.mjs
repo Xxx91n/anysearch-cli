@@ -3,7 +3,7 @@
 // discovery covers, and the drift each target has to catch.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import { NODE_FLOOR } from "../runtime-floor.mjs";
 
 const CLI = fileURLToPath(new URL("../check-version-lockstep.mjs", import.meta.url));
-const FLOOR = NODE_FLOOR;
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -38,14 +37,14 @@ function fixture(t, overrides = {}) {
   const {
     version = "1.2.3",
     cliVersion = version,
-    cliFloor = FLOOR,
+    cliFloor = NODE_FLOOR,
     kernelFloor = ">=22.0.0",
     mcp = version,
     dsh = version,
   } = overrides;
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-version-lockstep-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  json(root, "package.json", { name: "root", private: true, version, engines: { node: FLOOR } });
+  json(root, "package.json", { name: "root", private: true, version });
   json(root, "apps/cli/package.json", { name: "@x/cli", version: cliVersion, engines: { node: cliFloor } });
   json(root, "packages/kernel/package.json", { name: "@x/kernel", private: true, version, engines: { node: kernelFloor } });
   write(root, "packages/retriever/src/providers/provider-facts.ts", `export const MCP_CLIENT_VERSION = "${mcp}";\n`);
@@ -94,7 +93,7 @@ test("a private package may keep a lower Node floor", (t) => {
 
 test("a package added later is covered without editing the checker", (t) => {
   const root = fixture(t);
-  json(root, "apps/late/package.json", { name: "@x/late", version: "1.2.2", engines: { node: FLOOR } });
+  json(root, "apps/late/package.json", { name: "@x/late", version: "1.2.2", engines: { node: NODE_FLOOR } });
   const run = check(root);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /\[FAIL\] apps\/late\/package\.json: version "1\.2\.2" != "1\.2\.3"/);
@@ -143,6 +142,45 @@ test("an unreadable workspace manifest exits 2", (t) => {
   const run = check(root);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stdout, /\[ERROR\] apps\/cli\/package\.json/);
+});
+
+test("a publish-ready package without engines exits 1", (t) => {
+  const root = fixture(t);
+  json(root, "apps/cli/package.json", { name: "@x/cli", version: "1.2.3" });
+  const run = check(root);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.ok(
+    run.stdout.includes('[FAIL] apps/cli/package.json: engines.node undefined != ' + JSON.stringify(NODE_FLOOR)),
+    run.stdout,
+  );
+});
+
+test("an unreadable source file exits 2", (t) => {
+  const root = fixture(t);
+  const file = path.join(root, "packages/retriever/src/providers/provider-facts.ts");
+  try {
+    chmodSync(file, 0o000);
+  } catch {
+    t.skip("cannot change file permissions here");
+    return;
+  }
+  try {
+    try {
+      readFileSync(file);
+    } catch {
+      const run = check(root);
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+      assert.match(run.stdout, /\[ERROR\] packages\/retriever\/src\/providers\/provider-facts\.ts/);
+      return;
+    }
+    t.skip("this machine does not enforce file permissions (Windows)");
+  } finally {
+    try {
+      chmodSync(file, 0o644);
+    } catch {
+      // The fixture's cleanup may have removed the tree already.
+    }
+  }
 });
 
 test("an unreadable root manifest exits 2", (t) => {

@@ -83,8 +83,19 @@ function installTargets(args) {
   return targets;
 }
 
-function lineOf(text, index) {
-  return text.slice(0, index).split("\n").length;
+/** Backslash-continued lines read as one command, reported at the line it starts on. */
+function logicalLines(text) {
+  const raw = text.split("\n");
+  const lines = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    let joined = raw[i];
+    const line = i + 1;
+    while (/\\\s*$/.test(joined) && i + 1 < raw.length) {
+      joined = joined.replace(/\\\s*$/, " ") + raw[(i += 1)];
+    }
+    lines.push({ line, text: joined });
+  }
+  return lines;
 }
 
 function run() {
@@ -113,18 +124,20 @@ function run() {
       process.stdout.write("[ERROR] " + relative(file) + ": " + error.message + "\n");
       continue;
     }
-    for (const match of text.matchAll(INSTALL_COMMAND)) {
-      const names = installTargets(match[1]);
-      if (names.length === 0) continue;
-      commands += 1;
-      for (const name of names) {
-        targets += 1;
-        if (ALLOWED.has(name)) continue;
-        violations += 1;
-        process.stdout.write(
-          "[FAIL] " + relative(file) + ":" + lineOf(text, match.index) +
-          ": npm i -g names " + name + " — docs may only install @anysearch-cli/cli (or @anysearch-cli/embedding)\n",
-        );
+    for (const { line, text: source } of logicalLines(text)) {
+      for (const match of source.matchAll(INSTALL_COMMAND)) {
+        const names = installTargets(match[1]);
+        if (names.length === 0) continue;
+        commands += 1;
+        for (const name of names) {
+          targets += 1;
+          if (ALLOWED.has(name)) continue;
+          violations += 1;
+          process.stdout.write(
+            "[FAIL] " + relative(file) + ":" + line +
+            ": npm i -g names " + name + " — docs may only install @anysearch-cli/cli (or @anysearch-cli/embedding)\n",
+          );
+        }
       }
     }
   }

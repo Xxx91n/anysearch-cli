@@ -20,7 +20,6 @@ function write(root, rel, content) {
 
 function check(root) {
   const result = spawnSync(process.execPath, [CLI], {
-    cwd: root,
     encoding: "utf8",
     timeout: 60_000,
     env: { ...process.env, ANS_CHECK_DOCS_INSTALL_ROOT: root },
@@ -88,6 +87,21 @@ test("npm install --global is read the same way as npm i -g", (t) => {
   }));
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /\[FAIL\] docs\/global-integration\.md:2: npm i -g names @anysearch-cli\/plugin/);
+});
+
+test("a backslash-continued install is read as one command", (t) => {
+  const run = check(fixture(t, {
+    "docs/continued-integration.md": "```bash\nnpm install -g \\\n  @anysearch-cli/mcp\n```\n",
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] docs\/continued-integration\.md:2: npm i -g names @anysearch-cli\/mcp/);
+});
+
+test("a clean backslash-continued install passes", (t) => {
+  const run = check(fixture(t, {
+    "docs/continued-integration.md": "```bash\nnpm install -g \\\n  @anysearch-cli/cli\n```\n",
+  }));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
 test("a non-global install is not judged", (t) => {

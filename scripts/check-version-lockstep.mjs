@@ -77,7 +77,7 @@ function typeScriptFiles(dir, found = []) {
   return found;
 }
 
-/** Every inline copy of the version, found by content, not by a hardcoded path. */
+/** The inline copies under apps/* and packages/*: every .ts file is scanned, build output and .d.ts excluded, so test fixtures count too. */
 function inlineVersions() {
   const mcp = [];
   const dsh = [];
