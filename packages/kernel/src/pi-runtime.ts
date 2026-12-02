@@ -882,7 +882,9 @@ export class PiAgentRuntime {
   }
   private get sessionLock(): SessionLockWindows | undefined {
     const session = this.opts.session;
-    return session.kind === "none" ? undefined : session.lock;
+    return session.kind === "serialize" || session.kind === "durable" || session.kind === "full"
+      ? session.lock
+      : undefined;
   }
   private get requireSessionRecord(): boolean {
     const session = this.opts.session;
