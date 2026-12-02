@@ -1,0 +1,258 @@
+// verify 模块的反假绿测试：每一层都用假子进程跑，不依赖本机装没装产品。
+// 重点不是「函数返回了」，而是六种看起来绿的情况都必须 failed：
+// 假 bin 只挂 3 个工具、哑适配器只回 {}、hook 空 stdout 退 0、永不退出的 bin、
+// --verify=config 的账本没有 checks、会话层失败不改 entry.status。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { PassThrough } from "node:stream";
+import { verifyHost } from "../../src/host-wiring/verify/index.js";
+import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
+import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
+
+class FakeChild {
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly kills: NodeJS.Signals[] = [];
+  written = "";
+  onWrite: ((chunk: string) => void) | undefined;
+  onEnd: (() => void) | undefined;
+  onKill: ((signal: NodeJS.Signals) => void) | undefined;
+  private readonly closeListeners: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
+  private readonly errorListeners: Array<(error: Error) => void> = [];
+
+  readonly stdin = {
+    write: (chunk: string) => {
+      this.written += chunk;
+      this.onWrite?.(chunk);
+      return true;
+    },
+    end: (chunk?: string) => {
+      if (chunk) this.written += chunk;
+      this.onEnd?.();
+    },
+  };
+
+  kill(signal?: NodeJS.Signals): boolean {
+    const actual = signal ?? "SIGTERM";
+    this.kills.push(actual);
+    this.onKill?.(actual);
+    return true;
+  }
+
+  on(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "close" | "error", listener: ((code: number | null, signal: NodeJS.Signals | null) => void) | ((error: Error) => void)): unknown {
+    if (event === "close") this.closeListeners.push(listener as (code: number | null, signal: NodeJS.Signals | null) => void);
+    else this.errorListeners.push(listener as (error: Error) => void);
+    return this;
+  }
+
+  emitClose(code: number | null, signal: NodeJS.Signals | null = null): void {
+    for (const listener of [...this.closeListeners]) listener(code, signal);
+  }
+
+  emitError(error: Error): void {
+    for (const listener of [...this.errorListeners]) listener(error);
+  }
+
+  asChild(): VerifyChild {
+    return this as unknown as VerifyChild;
+  }
+}
+
+function spawnStub(script: (child: FakeChild) => void): { spawn: VerifySpawn; children: FakeChild[] } {
+  const children: FakeChild[] = [];
+  const spawn: VerifySpawn = () => {
+    const child = new FakeChild();
+    children.push(child);
+    script(child);
+    return child.asChild();
+  };
+  return { spawn, children };
+}
+
+function closeSoon(child: FakeChild, code: number | null, signal: NodeJS.Signals | null = null): void {
+  setImmediate(() => child.emitClose(code, signal));
+}
+
+/** 正常 MCP：initialize 回包后 tools/list 回给定名单。 */
+function mcpResponder(names: string[], stderr = "") {
+  return (child: FakeChild) => {
+    let stderrWritten = false;
+    child.onWrite = (chunk) => {
+      if (stderr && !stderrWritten) {
+        stderrWritten = true;
+        child.stderr.write(stderr);
+      }
+      for (const line of chunk.split("\n")) {
+        if (!line.trim()) continue;
+        const message = JSON.parse(line) as { id?: number; method?: string };
+        if (message.method === "initialize") {
+          queueMicrotask(() => child.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              protocolVersion: "2024-11-05",
+              capabilities: { tools: {} },
+              serverInfo: { name: "anysearch", version: "0" },
+            },
+          }) + "\n"));
+        } else if (message.method === "tools/list") {
+          queueMicrotask(() => child.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { tools: names.map((name) => ({ name, description: "", inputSchema: { type: "object" } })) },
+          }) + "\n"));
+        }
+      }
+    };
+    child.onKill = () => closeSoon(child, 0, null);
+  };
+}
+
+function sessionResponder(stdout: string, stderr = "", code: number | null = 0) {
+  return (child: FakeChild) => {
+    child.onEnd = () => {
+      if (stdout) child.stdout.write(stdout);
+      if (stderr) child.stderr.write(stderr);
+      child.stdout.end();
+      child.stderr.end();
+      closeSoon(child, code, null);
+    };
+  };
+}
+
+const CLAUDE_ENVELOPE = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    additionalContext: "[anysearch] project index unavailable: No Git root or .ans/config.toml found.",
+  },
+});
+
+test("进程层：用当前产品的绝对路径起，5 个工具名对得上才算 ok", async () => {
+  const calls: Array<{ command: string; args: string[] }> = [];
+  const base = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
+  const spawn: VerifySpawn = (command, args, options) => {
+    calls.push({ command, args });
+    return base.spawn(command, args, options);
+  };
+
+  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0].layer, "process");
+  assert.equal(checks[0].state, "ok", checks[0].detail);
+  assert.ok(checks[0].ms >= 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, process.execPath);
+  assert.ok(isAbsolute(calls[0].args[0]), "MCP bin 必须是绝对路径");
+  assert.ok(calls[0].args[0].endsWith(join("bin", "ans-mcp.cjs")), calls[0].args[0]);
+});
+
+test("假 bin 只挂 3 个工具：failed，detail 带缺的工具名和 stderr 原文", async () => {
+  const { spawn } = spawnStub(mcpResponder(["search_web", "ans_chat", "recall_memory"], "server exploded\n"));
+  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /research_web/);
+  assert.match(checks[0].detail, /query_knowledge/);
+  assert.match(checks[0].detail, /server exploded/);
+});
+
+test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时不是 ok", async () => {
+  const { spawn, children } = spawnStub((child) => {
+    child.onKill = (signal) => {
+      if (signal === "SIGKILL") closeSoon(child, null, "SIGKILL");
+    };
+  });
+  const started = Date.now();
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /20ms 内没走完/);
+  assert.deepEqual(children[0].kills, ["SIGTERM", "SIGKILL"]);
+  assert.ok(Date.now() - started < 2_000, "测试自己的超时不该等到 5 秒");
+});
+
+test("会话层：适配器认得出、信封字段齐，ok 带 provenance", async () => {
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "ok", checks[0].detail);
+  assert.equal(checks[0].layer, "session");
+  assert.match(checks[0].provenance ?? "", /Verified: Claude Code 2\.1\.251, 2026-09-17/);
+});
+
+test("哑适配器只回 {}：会话层 failed", async () => {
+  const { spawn } = spawnStub(sessionResponder("{}"));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /信封不对/);
+});
+
+test("hook 空 stdout 但退 0：必须 failed", async () => {
+  const { spawn } = spawnStub(sessionResponder(""));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /stdout 是空的/);
+});
+
+test("stderr 有解码失败行：即使退出码 0、信封也对，仍然 failed", async () => {
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "[anysearch] hook error: Unexpected token in JSON\n"));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /解码失败行/);
+});
+
+test("只跑请求的层：process 不喂 hook，session 不起 MCP", async () => {
+  const processOnly = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
+  const processChecks = await verifyHost("claude", "project", ["process"], { spawn: processOnly.spawn });
+  assert.deepEqual(processChecks.map((check) => check.layer), ["process"]);
+  assert.equal(processOnly.children.length, 1);
+
+  const sessionOnly = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const sessionChecks = await verifyHost("claude", "project", ["session"], { spawn: sessionOnly.spawn });
+  assert.deepEqual(sessionChecks.map((check) => check.layer), ["session"]);
+  assert.equal(sessionOnly.children.length, 1);
+  assert.ok(sessionOnly.children[0].written.includes("PreToolUse"), "喂的是录制的宿主载荷");
+});
+
+test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数组", async () => {
+  const { spawn, children } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  assert.deepEqual(await verifyHost("codex", "project", ["process", "session"], { spawn }), []);
+  assert.deepEqual(await verifyHost("dsh", "user", ["process"], { spawn }), []);
+  assert.equal(children.length, 0);
+});
+
+test("会话层失败不改 entry.status：done + failed check 不算中断；config 账本没有 checks", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ans-verify-journal-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  appendEntry(root, {
+    id: "op-config",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "claude",
+    status: "done",
+    files: [],
+  });
+
+  appendEntry(root, {
+    id: "op-session-failed",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "claude",
+    status: "done",
+    files: [],
+    checks: [{ layer: "session", state: "failed", detail: "stdout 是空的", ms: 12 }],
+  });
+
+  const lines = readFileSync(join(root, "journal.jsonl"), "utf8").trim().split("\n");
+  assert.ok(!("checks" in JSON.parse(lines[0])), "--verify=config 的账本不写 checks");
+  assert.deepEqual(JSON.parse(lines[1]).checks, [
+    { layer: "session", state: "failed", detail: "stdout 是空的", ms: 12 },
+  ]);
+
+  const { entries } = readJournal(root);
+  assert.equal(entries.find((entry) => entry.id === "op-session-failed")?.status, "done");
+  assert.equal(findInterrupted(root, "claude"), null, "会话层失败不等于操作中断");
+});

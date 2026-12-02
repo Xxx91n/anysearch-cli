@@ -18,6 +18,24 @@ import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@an
 export type HostOp = "connect" | "repair" | "remove";
 export type EntryStatus = "planned" | "partial" | "done";
 
+export type CheckLayer = "process" | "session";
+export type CheckState = "ok" | "failed";
+
+/**
+ * 装完验证的一层结论。它只记账，不参与恢复判定：entry.status 与 repair 的
+ * 方向仍只看配置层和文件事实；没跑的层压根不写，旧账本也不用迁移。
+ * Design: 加这个字段是纯加字段，findInterrupted 和 repair 一个字不用动。
+ */
+export interface JournalCheck {
+  layer: CheckLayer;
+  state: CheckState;
+  /** 给人看的结论；失败时带原始 stderr / 缺的工具名。 */
+  detail: string;
+  ms: number;
+  /** 会话层引用 docs/per-platform-verification.md 的 Verified 行。 */
+  provenance?: string;
+}
+
 export interface JournalFileRecord {
   /** 目标文件绝对路径。 */
   path: string;
@@ -41,6 +59,8 @@ export interface JournalEntry {
   files: JournalFileRecord[];
   /** 每个 unit 上次我们写入的规范化内容（冲突检测基线）。 */
   units?: Record<string, string>;
+  /** 进程层 / 会话层的验证结论；没跑的层没有这一项。 */
+  checks?: JournalCheck[];
 }
 
 /** journal 与备份的存放根目录。 */
