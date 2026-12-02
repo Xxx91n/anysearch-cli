@@ -436,9 +436,9 @@ function rejectTrust(
 }
 
 /**
- * Nobody was asked: no adapter, the TTY vanished, or the adapter failed.
- * `spin` is the no-adapter path (a run with no human eventually closes trust);
- * a failed adapter is `log`, because that is a wiring bug, not a refusal.
+ * Nobody answered: no adapter, the TTY vanished, the adapter threw, or it
+ * returned an invalid value. Every one of those spends a trust spin, so a
+ * broken adapter cannot retry forever; only a user cancellation is `log`.
  */
 function rejectTrustUnavailable(
   options: FetchToolOptions,

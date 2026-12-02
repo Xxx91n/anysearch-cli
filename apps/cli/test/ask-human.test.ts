@@ -14,6 +14,7 @@ test("没有终端就不给 adapter，kernel 走无人可问的路径", () => {
   assert.equal(canAskTerminal({}, t.input), false);
   assert.equal(terminalAskHuman({}, t), undefined);
   assert.equal(canAskTerminal({ ANS_NO_INTERACTIVE: "1" }, terminal(true).input), false);
+  assert.equal(canAskTerminal({ ANS_NO_INTERACTIVE: "0" }, terminal(true).input), true);
   assert.equal(terminalAskHuman({ ANS_NO_INTERACTIVE: "1" }, terminal(true)), undefined);
 });
 

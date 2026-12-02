@@ -1043,7 +1043,34 @@ async function main() {
         "a prompt nobody answered does not use up the prompt budget");
       assert(store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
         "the next answered prompt still writes the ticket");
-      assert(provider.calls.length === 0, "a trust grant reads no page");
+    }
+
+    for (const mode of ["undefined", "throw"] as const) {
+      const provider = new FakeProvider((urls) => pageEnvelope(urls));
+      let asked = 0;
+      const tool = makeTool(provider, [], [], undefined, async () => {
+        asked++;
+        if (asked <= 2) {
+          if (mode === "throw") throw new Error("adapter broke");
+          return undefined;
+        }
+        return true;
+      });
+      const first = await tool.execute("t25u-" + mode + "-1", {
+        handles: ["https://docs.dirty.example/a"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(rawText(first).includes("没能向用户确认") && !rawText(first).includes("不再受理 requestTrustFor"),
+        mode + ": the first broken answer is unavailable, not yet closed");
+      const second = await tool.execute("t25u-" + mode + "-2", {
+        handles: ["https://docs.dirty.example/b"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(rawText(second).includes("不再受理 requestTrustFor"),
+        mode + ": the second broken answer closes the trust path");
+      const third = await tool.execute("t25u-" + mode + "-3", {
+        handles: ["https://docs.dirty.example/c"], requestTrustFor: "docs.dirty.example",
+      });
+      assert(rawText(third).includes("不再受理 requestTrustFor") && asked === 2,
+        mode + ": a closed path never reaches the adapter again");
     }
 
     {

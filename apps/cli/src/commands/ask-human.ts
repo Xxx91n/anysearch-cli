@@ -13,7 +13,8 @@ export interface HumanTerminal {
 
 /** 终端能不能问人：必须是 TTY，且没有显式关掉交互。 */
 export function canAskTerminal(env: NodeJS.ProcessEnv, input: TerminalInput): boolean {
-  return Boolean(input.isTTY) && !env.ANS_NO_INTERACTIVE;
+  const disabled = env.ANS_NO_INTERACTIVE === "1" || env.ANS_NO_INTERACTIVE === "true";
+  return Boolean(input.isTTY) && !disabled;
 }
 
 /**
