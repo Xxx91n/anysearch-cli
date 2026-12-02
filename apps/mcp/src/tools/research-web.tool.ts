@@ -51,7 +51,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         const budget = beginToolBudget(eng, "research_web");
         if ("stop" in budget) return budget.stop;
         // Mirrors the settled-round count for the budget-stop message below.
-        const progress: { rounds: number } = { rounds: 0 };
+        const progress = { rounds: 0 };
         try {
           const merged = await runResearchRounds({
             question,
