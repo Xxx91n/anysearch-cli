@@ -36,7 +36,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     mcpTool: "recall_memory",
-    purpose: "Look through research results already kept in local memory, using FTS5 keyword search.",
+    purpose: "Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.",
     trigger: "You may have looked this up before, or you want to reuse an earlier result",
   },
   {
@@ -46,8 +46,8 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     mcpTool: "ans_chat",
-    cliCommand: "ans consolidate --session <id>",
-    purpose: "Save selected stored materials as long-term knowledge: call ans_chat with operation=\"consolidate\" and a scope (a session or memory ids); one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode.",
+    cliCommand: "ans consolidate --session <id> | --memory <id>",
+    purpose: "With ans_chat operation=\"consolidate\", save selected stored materials as long-term knowledge; name a scope (a session or memory ids), one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode.",
     trigger: "The results are worth keeping and you can name the scope: a session or memory ids",
   },
 ];
@@ -93,8 +93,7 @@ export function renderToolWhitelist(capabilities: readonly Capability[]): string
     intro,
     "",
     ...capabilities.map((capability) => {
-      const lowerPurpose = capability.purpose.charAt(0).toLowerCase() + capability.purpose.slice(1);
-      return "- `ans_" + capability.mcpTool + "` — " + lowerPurpose;
+      return "- `ans_" + capability.mcpTool + "` — " + capability.purpose;
     }),
   ].join("\n");
 }

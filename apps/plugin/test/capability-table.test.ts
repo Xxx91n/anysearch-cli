@@ -39,11 +39,11 @@ test("five intents, every row complete", () => {
   }
 });
 
-test("the CLI column matches the CLI surface", () => {
+test("the CLI column lists the three CLI entry points", () => {
   const withCli = CAPABILITIES.filter((capability) => capability.cliCommand);
   assert.deepEqual(
     withCli.map((capability) => capability.cliCommand),
-    ["ans search --json", "ans chat -p", "ans consolidate --session <id>"],
+    ["ans search --json", "ans chat -p", "ans consolidate --session <id> | --memory <id>"],
   );
   const without = CAPABILITIES.filter((capability) => !capability.cliCommand).map((capability) => capability.mcpTool);
   assert.deepEqual(without, ["recall_memory", "query_knowledge"], "the CLI has no recall or knowledge-base command");

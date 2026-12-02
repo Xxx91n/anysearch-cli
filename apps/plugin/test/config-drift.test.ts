@@ -1,14 +1,9 @@
 // Generated-config drift — scripts/gen-claude-configs.mjs writes the Claude and
 // Codex templates plus the plugin skeleton from one spec. This check
 // regenerates them into a temp dir and compares every emitted file with the
-// version committed in HEAD. The git walk lives in head-drift.ts, shared with
-// the capability-doc check.
-//
-// Design: compare with HEAD, not the working tree — `pnpm test` from the repo
-// root runs `gen:configs` before the tests (the build task), so a hand-edited
-// file is overwritten and a worktree comparison always agrees. HEAD is the copy
-// a build cannot wash. A file the generator emits but HEAD lacks fails here:
-// commit the regenerated file.
+// version committed in HEAD. The comparison contract lives in head-drift.ts,
+// shared with the capability-doc check; a file the generator emits but HEAD
+// lacks fails here, so commit the regenerated file.
 //
 // Without git or HEAD (a source tarball) the check skips and says why — it
 // must not pass silently, because there is nothing to compare against.

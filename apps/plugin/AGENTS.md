@@ -4,11 +4,11 @@
 
 These are the tools the anysearch plugin handles. All use the `ans_*` prefix. A host may add its own prefix, for example `mcp__anysearch__search_web`.
 
-- `ans_search_web` — search the web right now across several sources, drop duplicates and merge the ranked lists into one order.
-- `ans_research_web` — deep research: runs for several rounds, checks the sources and writes up what it found; use ans_chat when the work needs several tools in a row.
-- `ans_recall_memory` — look through research results already kept in local memory, using FTS5 keyword search.
-- `ans_query_knowledge` — search the organization's own knowledge base through the active domain's retrieval adapter.
-- `ans_ans_chat` — save selected stored materials as long-term knowledge: call ans_chat with operation="consolidate" and a scope (a session or memory ids); one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode.
+- `ans_search_web` — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order.
+- `ans_research_web` — Deep research: runs for several rounds, checks the sources and writes up what it found; use ans_chat when the work needs several tools in a row.
+- `ans_recall_memory` — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
+- `ans_query_knowledge` — Search the organization's own knowledge base through the active domain's retrieval adapter.
+- `ans_ans_chat` — With ans_chat operation="consolidate", save selected stored materials as long-term knowledge; name a scope (a session or memory ids), one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode.
 
 ## Fail-open behavior
 

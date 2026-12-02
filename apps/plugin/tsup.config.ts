@@ -4,9 +4,9 @@ import { NATIVE_EXTERNALS } from "./scripts/externals.mjs";
 export const pluginBuildOptions: Options = {
   // ponytail: three entries — src/index.ts (side-effect-free barrel re-export,
   // referenced by package.json "main"/"exports"), src/capabilities.ts (the
-  // capability table, its own subpath so cli can import it without the barrel),
-  // and src/server/index.ts (long-running HTTP server, side-effect on import,
-  // only used via bin spawn).
+  // capability table; package.json exposes it as its own "./capabilities"
+  // subpath), and src/server/index.ts (long-running HTTP server, side-effect on
+  // import, only used via bin spawn).
   // Collapsing both into one entry made require('@anysearch-cli/plugin') launch
   // an HTTP server and crash on EADDRINUSE.
   entry: ["src/index.ts", "src/capabilities.ts", "src/server/index.ts"],
