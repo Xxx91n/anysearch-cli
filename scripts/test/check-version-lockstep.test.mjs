@@ -8,9 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { NODE_FLOOR } from "../runtime-floor.mjs";
 
 const CLI = fileURLToPath(new URL("../check-version-lockstep.mjs", import.meta.url));
-const FLOOR = ">=22.19.0";
+const FLOOR = NODE_FLOOR;
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -79,7 +80,10 @@ test("the dsh inline client version drifting exits 1", (t) => {
 test("a publish-ready package must declare the shared Node floor", (t) => {
   const run = check(fixture(t, { cliFloor: ">=22.0.0" }));
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: engines\.node ">=22\.0\.0" != ">=22\.19\.0"/);
+  assert.ok(
+    run.stdout.includes('[FAIL] apps/cli/package.json: engines.node ">=22.0.0" != ' + JSON.stringify(NODE_FLOOR)),
+    run.stdout,
+  );
 });
 
 test("a private package may keep a lower Node floor", (t) => {
@@ -131,6 +135,14 @@ test("a checkout the scanner cannot read exits 2 instead of throwing", (t) => {
   const run = check(root);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /cannot read the checkout/);
+});
+
+test("an unreadable workspace manifest exits 2", (t) => {
+  const root = fixture(t);
+  write(root, "apps/cli/package.json", "{ not json");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[ERROR\] apps\/cli\/package\.json/);
 });
 
 test("an unreadable root manifest exits 2", (t) => {
