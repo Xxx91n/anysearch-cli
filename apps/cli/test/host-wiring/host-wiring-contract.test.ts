@@ -32,7 +32,7 @@ function journalPath(f: ReturnType<typeof fixture>): string {
   return join(wiringRoot("project", f.projectRoot, f.home), "journal.jsonl");
 }
 
-test("preview 有冲突：退 1，不打印绿句，并把一起放弃的写入列出来", async () => {
+test("preview 有冲突：退 1，不打印绿句", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
