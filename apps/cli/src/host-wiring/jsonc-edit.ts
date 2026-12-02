@@ -69,6 +69,11 @@ function scanBracketEnd(text: string, pos: number): number {
   return i;
 }
 
+/** 单个字符是不是 JSON 空白。 */
+function isWs(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\r" || ch === "\n";
+}
+
 /**
  * 从一个「值」的起点（调用方保证停在非空白非逗号非冒号的字符上）扫到该值
  * 结束，返回结束位置（不含尾随空白）。对象/数组/字符串/裸值都覆盖。
@@ -82,7 +87,7 @@ function scanValueEnd(text: string, pos: number): number {
   while (
     i < text.length
     && text[i] !== "," && text[i] !== "}" && text[i] !== "]"
-    && text[i] !== " " && text[i] !== "\t" && text[i] !== "\r" && text[i] !== "\n"
+    && !isWs(text[i])
     && text[i] !== "/"
   ) i++;
   return i;
@@ -92,7 +97,7 @@ function scanValueEnd(text: string, pos: number): number {
 function skipWsAndComments(text: string, i: number, limit: number): number {
   while (i < limit) {
     const ch = text[i];
-    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") { i++; continue; }
+    if (isWs(ch)) { i++; continue; }
     if (ch === "/" && text[i + 1] === "/") {
       while (i < text.length && text[i] !== "\n") i++;
       continue;
@@ -465,7 +470,12 @@ export function removeJsoncItem(text: string, path: JsoncPath, index: number): J
   const items = scanArrayItems(text, range.valueStart, range.valueEnd);
   const item = items[index];
   if (!item) return { ok: true, text };
-  return guardParse(spliceOutEntry(text, item.valueStart, item.valueEnd, item.commaBefore, range.valueEnd));
+  return guardParse(spliceOutEntry(text, {
+    entryStart: item.valueStart,
+    entryEnd: item.valueEnd,
+    commaBefore: item.commaBefore,
+    containerEnd: range.valueEnd,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -495,46 +505,46 @@ export function removeJsoncPath(text: string, path: JsoncPath): JsoncEditResult 
   const members = scanObjectMembers(text, parentRange.valueStart, parentRange.valueEnd);
   const member = members.find((m) => m.keyName === last);
   if (!member) return { ok: true, text }; // 键不存在 → 幂等
-  return guardParse(spliceOutEntry(text, member.keyStart, member.valueEnd, member.commaBefore, parentRange.valueEnd));
+  return guardParse(spliceOutEntry(text, {
+    entryStart: member.keyStart,
+    entryEnd: member.valueEnd,
+    commaBefore: member.commaBefore,
+    containerEnd: parentRange.valueEnd,
+  }));
+}
+
+interface EntryRemovalSpan {
+  entryStart: number;
+  entryEnd: number;
+  commaBefore: number;
+  containerEnd: number;
 }
 
 /**
  * 从原文里抠掉一个条目（对象成员或数组元素）和它配对的那个逗号，
  * 夹在条目和逗号之间的注释原样留下来。
  */
-function spliceOutEntry(
-  text: string,
-  entryStart: number,
-  entryEnd: number,
-  commaBefore: number,
-  containerEnd: number,
-): string {
+function spliceOutEntry(text: string, span: EntryRemovalSpan): string {
+  const { entryStart, entryEnd, commaBefore, containerEnd } = span;
   if (commaBefore >= 0) {
     // 非首项：前面有逗号。逗号和条目之间只有空白时一块删掉（不留多余空行）；
     // 夹了注释就分成两刀，只删逗号和条目本身，注释和它后面的换行原样留着。
     const between = text.slice(commaBefore + 1, entryStart);
-    if (isBlank(between)) {
-      return text.slice(0, commaBefore) + text.slice(entryEnd);
-    }
-    return text.slice(0, commaBefore) + between + text.slice(entryEnd);
+    return text.slice(0, commaBefore) + (isBlank(between) ? "" : between) + text.slice(entryEnd);
   }
   // 首项：看后面有没有逗号。有就一起处理，同样保住中间夹的注释。
   const after = skipWsAndComments(text, entryEnd, containerEnd);
-  if (text[after] !== ",") {
+  if (after >= containerEnd || text[after] !== ",") {
     return text.slice(0, entryStart) + text.slice(entryEnd);
   }
   const between = text.slice(entryEnd, after);
-  if (isBlank(between)) {
-    return text.slice(0, entryStart) + text.slice(after + 1);
-  }
-  return text.slice(0, entryStart) + between + text.slice(after + 1);
+  return text.slice(0, entryStart) + (isBlank(between) ? "" : between) + text.slice(after + 1);
 }
 
 /** 一段文本是不是全是空白字符（不含任何注释）。 */
 function isBlank(text: string): boolean {
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch !== " " && ch !== "\t" && ch !== "\r" && ch !== "\n") return false;
+    if (!isWs(text[i])) return false;
   }
   return true;
 }
