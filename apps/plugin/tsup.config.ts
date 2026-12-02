@@ -5,7 +5,7 @@ export const pluginBuildOptions: Options = {
   // ponytail: three entries — src/index.ts (side-effect-free barrel re-export,
   // referenced by package.json "main"/"exports"), src/capabilities.ts (the
   // capability table; package.json exposes it as its own "./capabilities"
-  // subpath for the CLI's read-only skill, T11), and src/server/index.ts
+  // subpath for the CLI's read-only skill), and src/server/index.ts
   // (long-running HTTP server, side-effect on import, only used via bin spawn).
   // Collapsing them into one entry made require('@anysearch-cli/plugin') launch
   // an HTTP server and crash on EADDRINUSE.

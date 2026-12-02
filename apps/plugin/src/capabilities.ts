@@ -6,11 +6,12 @@
 // (empty when the CLI has no equivalent), one sentence on what it does, and
 // when to pick it. The renderers below turn rows into prose; generated files
 // are compared with HEAD, so a hand edit is caught after it is committed.
-// Code-level matchers (the ans_* regex in hooks/core.ts, the CLI's host-wiring
-// matcher) are separate and not generated from this table.
+// The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
+// hand-written guidance, not generated. Code-level matchers (the ans_* regex
+// in hooks/core.ts, the CLI's host-wiring matcher) are separate too.
 //
 // Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
-// skill (T11).
+// skill.
 
 export interface Capability {
   /** MCP tool name as the server registers it. */
