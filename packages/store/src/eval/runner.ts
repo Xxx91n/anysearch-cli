@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { openDatabase } from "../db";
+import { FULL_ARCHIVE_SCOPE } from "../consolidate";
 import { SqliteSessionStore } from "../session-store";
 import { normalizeEntityName } from "../entity";
 import { parseSqliteUtc } from "../sqlite-time";
@@ -531,10 +532,8 @@ export async function runCase(spec: CaseSpec, makeStore: StoreFactory = defaultF
           }
           case "consolidate": {
             // -1/2: consolidation against golden stubs; report counters are asserted directly.
-            const rep = await store.consolidateMemory(
-              // #778: scope is required; this golden reads the whole archive on purpose.
-              { scope: { by: "archive", sessionIds: [], memoryIds: [], sessionIdNotApplied: false } },
-            );
+            // #778: scope is required; this golden reads the whole archive.
+            const rep = await store.consolidateMemory({ scope: FULL_ARCHIVE_SCOPE });
             const fails: string[] = [];
             if (op.expectAdd !== undefined && rep.add !== op.expectAdd) fails.push("add " + rep.add + " != " + op.expectAdd);
             if (op.expectNoop !== undefined && rep.noop !== op.expectNoop) fails.push("noop " + rep.noop + " != " + op.expectNoop);

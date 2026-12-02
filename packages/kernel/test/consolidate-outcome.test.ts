@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   CONSOLIDATION_OUTCOME_TEXT,
+  consolidationCliMessage,
   consolidationExitCode,
-  consolidationIsError,
   consolidationOutcome,
   consolidationOutcomeMessage,
   type ConsolidationOutcomeSource,
@@ -32,7 +32,6 @@ test("a quiet run finished: exit 0, not an error", () => {
   assert.equal(outcome.state, "completed");
   assert.deepEqual(outcome.reasons, []);
   assert.equal(consolidationExitCode(outcome), 0);
-  assert.equal(consolidationIsError(outcome), false);
   assert.equal(consolidationOutcomeMessage(outcome, report()), null);
 });
 
@@ -54,7 +53,6 @@ test("the budget is the first thing reported, even when other things also went w
     "nothing-finished",
   ]);
   assert.equal(consolidationExitCode(outcome), 1);
-  assert.equal(consolidationIsError(outcome), true);
   assert.match(consolidationOutcomeMessage(outcome, r)!, /budget/);
   assert.match(consolidationOutcomeMessage(outcome, r)!, /2 model call/);
 });
@@ -69,7 +67,6 @@ test("a withheld correction outranks a conflict", () => {
 test("an unresolved conflict is its own state", () => {
   const outcome = consolidationOutcome(report({ conflicts: 1 }));
   assert.equal(outcome.state, "conflicts-unresolved");
-  assert.equal(consolidationIsError(outcome), true);
   assert.match(consolidationOutcomeMessage(outcome, report({ conflicts: 1 }))!, /1 concurrent correction/);
 });
 
@@ -83,6 +80,18 @@ test("a missing or conclusion-less model with nothing written is 'nothing finish
   }
 });
 
+test("the 'nothing finished' sentence names only what happened", () => {
+  const noConclusionOnly = report({ noConclusion: 2 });
+  const text = consolidationOutcomeMessage(consolidationOutcome(noConclusionOnly), noConclusionOnly)!;
+  assert.doesNotMatch(text, /not available/i, "a zero llmUnavailable count must not be mentioned");
+  assert.match(text, /no conclusion \(2 cluster/);
+
+  const unavailableOnly = report({ llmUnavailable: 3 });
+  const text2 = consolidationOutcomeMessage(consolidationOutcome(unavailableOnly), unavailableOnly)!;
+  assert.doesNotMatch(text2, /no conclusion/i);
+  assert.match(text2, /not available \(3 cluster/);
+});
+
 test("a run that wrote something did not finish nothing", () => {
   // The fourth condition is about the whole RUN, not one cluster: one add is
   // enough to say work landed, so an unavailable model elsewhere is a counter,
@@ -94,6 +103,18 @@ test("a run that wrote something did not finish nothing", () => {
   const updated = report({ noConclusion: 1, update: 1 });
   assert.equal(consolidationOutcome(updated).state, "completed");
   assert.equal(consolidationExitCode(consolidationOutcome(updated)), 0);
+});
+
+test("the CLI keeps its silence on 'nothing finished', the table still speaks for MCP", () => {
+  // #778 freezes the CLI's output: it exited 1 without a sentence for this
+  // state before the split, and only MCP gains it.
+  const r = report({ noConclusion: 2 });
+  const outcome = consolidationOutcome(r);
+  assert.equal(consolidationCliMessage(outcome, r), null);
+  assert.match(consolidationOutcomeMessage(outcome, r)!, /nothing was written/);
+
+  const conflicts = report({ conflicts: 1 });
+  assert.match(consolidationCliMessage(consolidationOutcome(conflicts), conflicts)!, /conflict/);
 });
 
 test("the message table covers every non-completed state", () => {

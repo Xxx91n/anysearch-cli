@@ -1,12 +1,9 @@
 // Design (#758/#778): one receipt for "did this consolidation run finish?".
-//
-// The CLI and the MCP `ans_chat operation=consolidate` tool used to decide this
-// twice, from the same four counters: budget refused, correction withheld,
-// concurrent conflict, and "the model was not there or said nothing while
-// nothing was written". Two copies already disagreed — MCP was missing the
-// fourth condition and reported success where the CLI exited 1. The decision is
-// made here once; a host only turns the outcome into an exit code or an
-// `isError` flag and prints the sentence this file gives it.
+// The CLI and the MCP consolidate tool used to decide this from the same
+// counters in two copies, and the copies disagreed (MCP was missing the fourth
+// condition). The decision is made here once; a host only turns the outcome
+// into an exit code or an `isError` flag and prints the sentence this file
+// gives it.
 
 /**
  * How a consolidation run ended.
@@ -61,11 +58,6 @@ export function consolidationExitCode(outcome: ConsolidationOutcome): number {
   return outcome.state === "completed" ? 0 : 1;
 }
 
-/** The MCP equivalent of a non-zero exit: an automated caller reads the flag. */
-export function consolidationIsError(outcome: ConsolidationOutcome): boolean {
-  return outcome.state !== "completed";
-}
-
 /**
  * One sentence per non-completed state, host-neutral on purpose: the CLI and
  * the MCP tool prefix their own command name and print the rest verbatim, so
@@ -87,9 +79,15 @@ export const CONSOLIDATION_OUTCOME_TEXT: Record<
   "conflicts-unresolved": (r) =>
     r.conflicts + " concurrent correction conflict(s) unresolved — this run did not replace the current knowledge; " +
     "both sides' evidence is in the report.",
-  "nothing-finished": (r) =>
-    "nothing was written: the model was not available (" + r.llmUnavailable +
-    " cluster(s)) or gave no conclusion (" + r.noConclusion + " cluster(s)).",
+  "nothing-finished": (r) => {
+    // Name only what actually happened: saying "the model was not available
+    // (0 cluster(s))" next to a real no-conclusion count describes a run that
+    // never happened.
+    const reasons: string[] = [];
+    if (r.llmUnavailable > 0) reasons.push("the model was not available (" + r.llmUnavailable + " cluster(s))");
+    if (r.noConclusion > 0) reasons.push("the model gave no conclusion (" + r.noConclusion + " cluster(s))");
+    return "nothing was written: " + reasons.join(" and ") + ".";
+  },
 };
 
 /** The host-facing message, or null when the run finished. */
@@ -99,4 +97,17 @@ export function consolidationOutcomeMessage(
 ): string | null {
   if (outcome.state === "completed") return null;
   return CONSOLIDATION_OUTCOME_TEXT[outcome.state](report);
+}
+
+/**
+ * The CLI's sentence, or null when it should stay quiet. #778 freezes the CLI's
+ * output: before this split it exited 1 without a sentence when nothing
+ * finished. MCP is the one host that gains this state, so only this host drops
+ * it — the rule lives here, beside the table, instead of in the print call.
+ */
+export function consolidationCliMessage(
+  outcome: ConsolidationOutcome,
+  report: ConsolidationOutcomeSource,
+): string | null {
+  return outcome.state === "nothing-finished" ? null : consolidationOutcomeMessage(outcome, report);
 }

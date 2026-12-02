@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { SqliteSessionStore } from "../src/session-store";
-import { decideOp } from "../src/consolidate";
+import { decideOp, FULL_ARCHIVE_SCOPE } from "../src/consolidate";
 import { __setEmbeddingModuleForTest } from "../src/embedding-arm";
 import { __setExtractorForTest } from "@anysearch-cli/embedding";
 
@@ -29,8 +29,8 @@ function vecFor(input: string): Float32Array {
 __setExtractorForTest(async (input: string) => ({ data: vecFor(input) }));
 
 // #778: `scope` is required. This file exercises the store-level pipeline over
-// the whole archive, so it spells that scope out instead of relying on a default.
-const ARCHIVE = { by: "archive" as const, sessionIds: [], memoryIds: [], sessionIdNotApplied: false };
+// the whole archive, so it names the shared archive scope instead of a default.
+const ARCHIVE = FULL_ARCHIVE_SCOPE;
 
 const dir = mkdtempSync(join(tmpdir(), "ans-cons-"));
 const dbPath = join(dir, "cons.db");

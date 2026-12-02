@@ -18,9 +18,9 @@ import {
   taskBudgetMetering,
   wireTaskBudget,
   CONSOLIDATION_UNMETERED_TEXT,
+  consolidationCliMessage,
   consolidationExitCode,
   consolidationOutcome,
-  consolidationOutcomeMessage,
   MISSING_CONSOLIDATION_USAGE,
   MISSING_CONSOLIDATION_CACHE,
   MISSING_CONSOLIDATION_COST,
@@ -516,11 +516,8 @@ export async function runConsolidate(argv: string[]): Promise<number> {
   // kernel so `ans_chat operation=consolidate` cannot answer it differently.
   // This host only prints that decision and turns it into an exit code.
   const outcome = consolidationOutcome(r);
-  const outcomeMessage = consolidationOutcomeMessage(outcome, r);
-  // #778: the "nothing finished" case exited 1 silently before this ticket, and
-  // this surface must not gain a message it never had. The sentence is still
-  // built from the one table — MCP prints it; the CLI keeps its old silence.
-  if (outcomeMessage !== null && outcome.state !== "nothing-finished") {
+  const outcomeMessage = consolidationCliMessage(outcome, r);
+  if (outcomeMessage !== null) {
     process.stderr.write("ans consolidate: " + outcomeMessage + "\n");
   }
   return consolidationExitCode(outcome);

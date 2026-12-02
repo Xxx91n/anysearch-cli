@@ -91,7 +91,7 @@ import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
 import type { EntityType, EntityCandidate, CrossScriptPair } from "./entity.js";
 import { rrfRankWithPreferred, FUSION_REGISTRY, SCORE_KIND, registryWeight, normalizeTrustDomain, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
 import { scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
-import { consolidateMemoryRun } from "./consolidate-run.js";
+import { consolidateMemoryRun, type ConsolidateRunDeps } from "./consolidate-run.js";
 import type {
   ConsolidateSummarizeFn,
   ConsolidateClassifyFn,
@@ -417,15 +417,7 @@ export interface SessionStore {
   // `deps` carries one run's own seams: the MCP server builds its LLM session
   // after the engine exists, and a per-call dependency keeps two concurrent
   // requests from reading each other's usage.
-  consolidateMemory?(opts: ConsolidateRunOptions, deps?: {
-    summarize?: ConsolidateSummarizeFn;
-    classify?: ConsolidateClassifyFn;
-    verify?: ConsolidateVerifyFn;
-    verifyFinal?: ConsolidateFinalCheckFn;
-    // #277: cross-script entity judge for the materials this run read. Its
-    // proposals go to the review queue; nothing is applied without a human.
-    judgeEntityAlias?: AliasJudgeFn;
-  }): Promise<ConsolidateReport>;
+  consolidateMemory?(opts: ConsolidateRunOptions, deps?: ConsolidateRunDeps): Promise<ConsolidateReport>;
   // #264 (D9): rebuild one suspended summary from its own recorded sources
   // (resolved to their current versions) plus the owning session's stored user
   // turns. The plan is free; only a complete plan may be generated, and only a
@@ -2045,13 +2037,7 @@ export class SqliteSessionStore implements SessionStore {
    */
   async consolidateMemory(
     opts: ConsolidateRunOptions,
-    deps?: {
-      summarize?: ConsolidateSummarizeFn;
-      classify?: ConsolidateClassifyFn;
-      verify?: ConsolidateVerifyFn;
-      verifyFinal?: ConsolidateFinalCheckFn;
-      judgeEntityAlias?: AliasJudgeFn;
-    },
+    deps?: ConsolidateRunDeps,
   ): Promise<ConsolidateReport> {
     return consolidateMemoryRun(this.db, {
       summarize: deps?.summarize ?? this.consolidateSummarize,

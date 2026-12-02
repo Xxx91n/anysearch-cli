@@ -26,7 +26,6 @@ import {
   resolveConsolidationMetering,
   taskBudgetMetering,
   CONSOLIDATION_UNMETERED_TEXT,
-  consolidationIsError,
   consolidationOutcome,
   consolidationOutcomeMessage,
   MISSING_CONSOLIDATION_USAGE,
@@ -461,7 +460,7 @@ export function registerAnsChat(
             ? {}
             : { budgetUnmetered: true, budgetUnmeteredReason: CONSOLIDATION_UNMETERED_TEXT[metering.reason] });
           const outcomeMessage = consolidationOutcomeMessage(outcome, report);
-          if (!consolidationIsError(outcome) || outcomeMessage === null) return result;
+          if (outcomeMessage === null) return result;
           return {
             ...result,
             isError: true,

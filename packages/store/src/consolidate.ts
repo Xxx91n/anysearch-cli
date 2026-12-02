@@ -1212,6 +1212,18 @@ export interface ConsolidateScope {
   sessionIdNotApplied: boolean;
 }
 
+/**
+ * The library-wide scope, written out once. Eval runners and store-level tests
+ * that mean "read everything" use this constant instead of repeating the four
+ * fields; a caller at a product entry point never reaches it.
+ */
+export const FULL_ARCHIVE_SCOPE: ConsolidateScope = {
+  by: "archive",
+  sessionIds: [],
+  memoryIds: [],
+  sessionIdNotApplied: false,
+};
+
 // ---------------------------------------------------------------------------
 // Design (#778 step 4): scan and cluster are reads.
 //
@@ -1239,10 +1251,15 @@ export function scanConsolidationMaterials(
 ): EpisodeRow[] {
   const where: string[] = ["entity IS NOT NULL", "quarantine IS NULL", "archived = 0"];
   const params: Array<string | number> = [];
+  // An explicit list with nothing in it selects nothing. Without this guard the
+  // clause would read `IN ()`, which SQLite rejects with a syntax error instead
+  // of the answer the caller asked for: no materials.
   if (scope.by === "memory") {
+    if (scope.memoryIds.length === 0) return [];
     where.push("id IN (" + scope.memoryIds.map(() => "?").join(", ") + ")");
     params.push(...scope.memoryIds);
   } else if (scope.by === "session") {
+    if (scope.sessionIds.length === 0) return [];
     where.push("session_id IN (" + scope.sessionIds.map(() => "?").join(", ") + ")");
     params.push(...scope.sessionIds);
   }
@@ -1287,8 +1304,9 @@ export function clusterMaterialsByEntity(
 // ---------------------------------------------------------------------------
 // Design (#778 step 3): the five judgment calls, as pure functions.
 //
-// These used to be inline in `consolidateMemoryRun`, interleaved with writes to
-// `report` and with `continue`. Nothing here touches the database or the report:
+// These used to sit inline in the consolidation pipeline, interleaved with
+// writes to `report` and with `continue`. Nothing here touches the database or
+// the report:
 // each function takes what the scan read and returns a decision, so a test can
 // feed numbers and rows instead of standing up sqlite. The caller does the
 // accounting (which counter moved, which refusal detail was recorded), which is
@@ -1309,8 +1327,6 @@ export type ClusterGate =
   | {
     kind: "trigger";
     duplicateSkipped: number;
-    /** Live materials before URL dedupe: the update chain and `epsIds` need them. */
-    liveRows: EpisodeRow[];
     /** One live material per URL: exactly what the summarizer is fed. */
     liveEps: EpisodeRow[];
     /**
@@ -1363,7 +1379,6 @@ export function gateCluster(
   return {
     kind: "trigger",
     duplicateSkipped,
-    liveRows,
     liveEps,
     epsIds: liveRows.map((e) => e.id),
     singleEvidence,
@@ -1388,11 +1403,13 @@ export type ClaimGate =
  */
 export function decideClaimGate(args: {
   claims: readonly string[];
+  // The caller passes no classifier to mean "this gate does not run": no
+  // classifier configured, or a verifier-backed single correction whose check
+  // is the gate instead. One input, so the two cannot disagree.
   classify?: ConsolidateClassifyFn;
   evidence: ConsolidateEvidence[];
-  skipped: boolean;
 }): ClaimGate {
-  if (args.skipped || !args.classify) return { kind: "skipped", confidence: LOW_CONFIDENCE };
+  if (!args.classify) return { kind: "skipped", confidence: LOW_CONFIDENCE };
   const classify = args.classify;
   let uncertain = false;
   let minConf = 1;

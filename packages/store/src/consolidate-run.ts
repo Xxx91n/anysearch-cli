@@ -58,7 +58,6 @@ import type {
   ConsolidateOp,
   ConsolidateReport,
   ConsolidateRunOptions,
-  ConsolidateScope,
   ConsolidateSummarizeFn,
   ConsolidateVerifyFn,
   ConsolidateVerifyVerdict,
@@ -97,7 +96,6 @@ export async function consolidateMemoryRun(
   opts: ConsolidateRunOptions,
 ): Promise<ConsolidateReport> {
   const dryRun = opts.dryRun === true;
-  const theta = opts.thetaDup ?? THETA_DUP;
   const scope = opts.scope;
   const report: ConsolidateReport = {
     dryRun, clustersScanned: 0, clustersTriggered: 0,
@@ -137,7 +135,7 @@ export async function consolidateMemoryRun(
     crossScriptUndetermined: 0,
     crossScriptNeedsMerge: [],
   };
-  const run = createConsolidationRun({ db, deps, opts, report, dryRun, theta, scope });
+  const run = createConsolidationRun({ db, deps, opts, report });
   if (db.inTransaction) throw new Error("consolidateMemoryRun must not run inside an open transaction");
   await run.plan();
   run.commit();
@@ -159,11 +157,13 @@ function createConsolidationRun(input: {
   deps: ConsolidateRunDeps;
   opts: ConsolidateRunOptions;
   report: ConsolidateReport;
-  dryRun: boolean;
-  theta: number;
-  scope: ConsolidateScope;
 }): ConsolidationRun {
-  const { db, deps, opts, report, dryRun, theta, scope } = input;
+  const { db, deps, opts, report } = input;
+  // Read once here instead of being handed in: the pipeline and its caller
+  // must not be able to disagree about the scope, the threshold or dry-run.
+  const dryRun = opts.dryRun === true;
+  const theta = opts.thetaDup ?? THETA_DUP;
+  const scope = opts.scope;
 
   // The materials this run read, kept at run scope (#262): the collision
   // resolution reports `withinScope` for updates it writes after the main
@@ -401,6 +401,18 @@ function createConsolidationRun(input: {
     report.quotes.push({ cluster, quotes });
   };
 
+  // One "same fact, nothing written" touch: merge this cluster's materials into
+  // the live row's source set and count the noop. The exact-restatement path,
+  // the verified-noop path and the collision resolution's duplicate verdict all
+  // go through here, so a rule added later (an access event, say) cannot land in
+  // one and miss the others.
+  const touchRow = (row: { id: number }, current: number[], ids: number[]): void => {
+    const merged = Array.from(new Set([...current, ...ids])).sort((a, b) => a - b);
+    db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
+      .run(JSON.stringify(merged), row.id);
+    report.noop++;
+  };
+
   const plan = async (): Promise<void> => {
     const rows = scanConsolidationMaterials(db, scope);
     report.scope.materialsRead = rows.length;
@@ -544,9 +556,10 @@ function createConsolidationRun(input: {
       const verifierBackedSingle = singleEvidence && deps.verify !== undefined;
       const claimGate = decideClaimGate({
         claims: splitClaims(summary),
-        classify: deps.classify,
+        // No classifier is the signal that this gate does not run: configured
+        // absent, or a verifier-backed single correction (the check gates it).
+        classify: verifierBackedSingle ? undefined : deps.classify,
         evidence,
-        skipped: !deps.classify || verifierBackedSingle,
       });
       const claimGateRejected = claimGate.kind === "rejected";
       const confidence = claimGate.kind === "rejected" ? LOW_CONFIDENCE : claimGate.confidence;
@@ -587,10 +600,7 @@ function createConsolidationRun(input: {
           // the row's source set. Otherwise a later correction only retires the
           // OLD sources, and these stay live with the stale text still in them —
           // so the fact this noop confirmed could come back after a correction.
-          const merged = Array.from(new Set([...current, ...epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), row.id);
-          report.noop++;
+          touchRow(row, current, epsIds);
         });
         continue;
       }
@@ -673,14 +683,12 @@ function createConsolidationRun(input: {
         else report.gateRejected++;
         continue;
       }
-      const insert = (extraSources: number[] = [], content: string | null = summary, buffer: Buffer | null = embBuf): number => {
-        const src = Array.from(new Set([...epsIds, ...extraSources])).sort((a, b) => a - b);
+      const insert = (): void => {
+        const src = Array.from(new Set(epsIds)).sort((a, b) => a - b);
         const info = db
           .prepare("INSERT INTO semantic_memories (content, source_episode_ids, salience, confidence, embedding) VALUES (?, ?, ?, ?, ?)")
-          .run(content, JSON.stringify(src), salience, confidence, buffer);
-        const id = Number(info.lastInsertRowid);
-        report.semanticIds.push(id);
-        return id;
+          .run(summary, JSON.stringify(src), salience, confidence, embBuf);
+        report.semanticIds.push(Number(info.lastInsertRowid));
       };
 
       if (op === "noop") {
@@ -712,10 +720,7 @@ function createConsolidationRun(input: {
           // the row's source set. Otherwise a later correction only retires the
           // OLD sources, and these stay live with the stale text still in them —
           // so the fact this noop confirmed could come back after a correction.
-          const merged = Array.from(new Set([...current, ...epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), row.id);
-          report.noop++;
+          touchRow(row, current, epsIds);
         });
       } else if (op === "update" && best) {
         // D8: the replacement must carry the old knowledge's uncorrected facts.
@@ -998,10 +1003,7 @@ function createConsolidationRun(input: {
         const wrote = resolutionTxn((): boolean | null => {
           const current = currentSources(head);
           if (!current) return null;
-          const merged = Array.from(new Set([...current, ...pending.epsIds])).sort((a, b) => a - b);
-          db.prepare("UPDATE semantic_memories SET access_count = access_count + 1, last_accessed = datetime('now'), source_episode_ids = ? WHERE id = ?")
-            .run(JSON.stringify(merged), head.id);
-          report.noop++;
+          touchRow(head, current, pending.epsIds);
           report.resolvedCollisions.push({
             plannedTargetId: pending.planned.id,
             targetId: head.id,

@@ -12,13 +12,12 @@
 //
 // Design (#758, #778): judging stays here, writing stays in the store. The four
 // prompts, the model call, its budget and the fidelity verdict answer "should
-// this fact be dropped, and what does it belong with" — judgment, so this
-// package owns them. SQL, transactions and write ordering answer "put it in the
-// cabinet and lock the door" — persistence, so `packages/store` owns those. The
-// boundary is exactly the five seams `consolidateMemoryRun(db, deps, opts)`
-// takes (summarize, classify, verify, verifyFinal, judgeEntityAlias): the store
-// calls them and reports what they said, this file decides what they say. No
-// transaction is opened here; no prompt is composed in the store.
+// this fact be dropped, and what does it belong with", so this package owns
+// them; SQL, transactions and write ordering are persistence, so
+// `packages/store` owns those. The boundary is the five seams
+// `consolidateMemoryRun(db, deps, opts)` takes (summarize, classify, verify,
+// verifyFinal, judgeEntityAlias): the store calls them and reports what they
+// said, this file decides what they say.
 
 import {
   CONSOLIDATION_CLUSTER_TOKEN_BUDGET,

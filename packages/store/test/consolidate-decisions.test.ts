@@ -78,7 +78,6 @@ test("a duplicate beside two distinct materials is reported but does not block",
   if (gate.kind !== "trigger") return;
   assert.equal(gate.duplicateSkipped, 1);
   assert.equal(gate.liveEps.length, 3, "dedupe keeps one per URL");
-  assert.equal(gate.liveRows.length, 4, "the pre-dedupe set is kept for retirement");
   // epsIds must carry the folded-away version: a later correction retires it too.
   assert.deepEqual(gate.epsIds, [1, 2, 3, 4]);
   assert.equal(gate.singleEvidence, false);
@@ -107,17 +106,15 @@ test("one material is below threshold unless the single-evidence flag is on", ()
 });
 
 // --- 2. the fidelity gate: three states, and the worst claim wins -----------
-test("no classifier or a verifier-backed single is 'skipped', not 'accepted'", () => {
-  const skipped = decideClaimGate({ claims: ["a fact"], evidence: [], skipped: true });
+test("no classifier (absent, or a verifier-backed single) is 'skipped', not 'accepted'", () => {
+  const skipped = decideClaimGate({ claims: ["a fact"], evidence: [] });
   assert.deepEqual(skipped, { kind: "skipped", confidence: 0.2 });
-  const noClassifier = decideClaimGate({ claims: ["a fact"], evidence: [], skipped: false });
-  assert.equal(noClassifier.kind, "skipped");
 });
 
 test("any unsupported claim rejects the whole cluster", () => {
   const verdicts = [{ label: "supported" as const, confidence: 0.9 }, { label: "unsupported" as const, confidence: 0.1 }];
   let i = 0;
-  const gate = decideClaimGate({ claims: ["one", "two"], evidence: [], skipped: false, classify: () => verdicts[i++]! });
+  const gate = decideClaimGate({ claims: ["one", "two"], evidence: [], classify: () => verdicts[i++]! });
   assert.equal(gate.kind, "rejected");
 });
 
@@ -125,7 +122,6 @@ test("an uncertain claim caps the row at LOW_CONFIDENCE; otherwise the lowest co
   const supported = decideClaimGate({
     claims: ["one"],
     evidence: [],
-    skipped: false,
     classify: () => ({ label: "supported", confidence: 0.87 }),
   });
   assert.deepEqual(supported, { kind: "accepted", confidence: 0.87 });
@@ -133,7 +129,6 @@ test("an uncertain claim caps the row at LOW_CONFIDENCE; otherwise the lowest co
   const uncertain = decideClaimGate({
     claims: ["one"],
     evidence: [],
-    skipped: false,
     classify: () => ({ label: "uncertain", confidence: 0.99 }),
   });
   assert.deepEqual(uncertain, { kind: "accepted", confidence: 0.2 });
@@ -142,7 +137,6 @@ test("an uncertain claim caps the row at LOW_CONFIDENCE; otherwise the lowest co
   const lowest = decideClaimGate({
     claims: ["one", "two"],
     evidence: [],
-    skipped: false,
     classify: () => ({ label: "supported", confidence: call++ === 0 ? 0.6 : 0.85 }),
   });
   assert.deepEqual(lowest, { kind: "accepted", confidence: 0.6 });

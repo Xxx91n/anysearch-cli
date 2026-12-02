@@ -394,8 +394,16 @@ function stepStaticAssertions() {
       const conPath = path.join(ROOT, "packages/store/src/consolidate.ts");
       if (!fs.existsSync(conPath)) fail("1n: packages/store/src/consolidate.ts missing");
       const con = fs.readFileSync(conPath, "utf8");
-      for (const tok of ["consolidateMemoryRun", "decideOp", "THETA_DUP", "BEGIN IMMEDIATE", "scanArchiveCandidates", "undoArchive", "applyArchive"])
+      for (const tok of ["decideOp", "THETA_DUP", "scanArchiveCandidates", "undoArchive", "applyArchive"])
         if (!con.includes(tok)) fail("1n: consolidate.ts missing" + tok);
+      // #778: the write pipeline (the one transaction and the consolidation
+      // entry point) moved out of consolidate.ts. Assert it where it lives, or
+      // this gate would pass on a checkout that lost it.
+      const conRunPath = path.join(ROOT, "packages/store/src/consolidate-run.ts");
+      if (!fs.existsSync(conRunPath)) fail("1n: packages/store/src/consolidate-run.ts missing");
+      const conRun = fs.readFileSync(conRunPath, "utf8");
+      for (const tok of ["consolidateMemoryRun", "BEGIN IMMEDIATE"])
+        if (!conRun.includes(tok)) fail("1n: consolidate-run.ts missing" + tok);
       const sql2 = fs.readFileSync(path.join(ROOT, "packages/store/src/schema.sql"), "utf8");
       for (const tok of ["semantic_memories", "archive_log", "archived INTEGER NOT NULL DEFAULT 0"])
         if (!sql2.includes(tok)) fail("1n: schema.sql missing" + tok);

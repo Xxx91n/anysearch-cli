@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  FULL_ARCHIVE_SCOPE,
   splitConsolidateSummary,
   SqliteSessionStore,
   type ConsolidateReport,
@@ -447,9 +448,8 @@ async function runArm(
       return result;
     };
     const run = await seeded.store.consolidateMemory(
-      // #778: scope is required now. This eval reads the whole archive on
-      // purpose, so it says so instead of relying on a default.
-      { scope: { by: "archive", sessionIds: [], memoryIds: [], sessionIdNotApplied: false } },
+      // #778: scope is required now; this eval reads the whole archive.
+      { scope: FULL_ARCHIVE_SCOPE },
       {
         summarize,
         classify: seams.classify,

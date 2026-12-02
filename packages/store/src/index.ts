@@ -63,8 +63,6 @@ export * from "./entity-alias";
 
 // consolidation + reversible forgetting (sixth arm, serving at weight 0.5).
 export * from "./consolidate";
-// #778: the pipeline that plans, writes and resolves collisions.
-export * from "./consolidate-run";
 
 // #263: summary provenance and the suspension a correction causes (D8/D9).
 export * from "./summary-sources";
