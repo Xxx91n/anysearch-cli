@@ -1,7 +1,7 @@
 // Domain Loader test (G005). smol-toml parse + domain-schema resolve/validate.
 // Self-check via assert-based demo (ponytail: no test framework).
 
-import { parseDomainToml, loadDomainFromString, loadDomainByName, loadDomainByNameIn } from "../src/domain-loader";
+import { parseDomainToml, loadDomainFromString, loadDomainByName, loadDomainByNameIn, loadDomainAtPath } from "../src/domain-loader";
 import { InvalidDomainNameError } from "../src/domain-name";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -214,6 +214,25 @@ async function testLoadByName() {
       }
       assert(message.includes("Domain schema: Base domain not found"), "bad base keeps the Domain schema contract");
       assert(!(message.includes("名字不合法")), "a bad base is not reported as an invalid requested name");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // #774: the temp copy is checked before the rename, so a `base` has to resolve
+  // against the domains dir the real file will live in — not the temp path's own
+  // directory, and not "no chain at all".
+  {
+    const dir = mkdtempSync(join(os.tmpdir(), "ans-774-tmpbase-"));
+    try {
+      writeFileSync(join(dir, "parent.toml"), 'name = "parent"\n[settings]\ntimeout = 7000\n[rag]\nadapter = "none"\n', "utf8");
+      const tmp = join(dir, "child.toml.tmp");
+      writeFileSync(tmp, 'name = "child"\nbase = "parent"\n', "utf8");
+      const loaded = loadDomainAtPath(tmp, [dir]);
+      assert(loaded.settings.timeout === 7000, "loadDomainAtPath resolves base against the domains chain");
+      let message = "";
+      try { loadDomainAtPath(tmp, []); } catch (e: any) { message = e.message; }
+      assert(message.includes("Base domain not found"), "loadDomainAtPath with no chain cannot resolve base");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

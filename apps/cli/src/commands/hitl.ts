@@ -65,8 +65,8 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
     if (alIdx >= 0) {
       const m = lines[alIdx]!.match(/^(.*urlAllowlist\s*=\s*\[)([^\]]*)(\].*)$/);
       if (!m) throw new Error("cannot parse urlAllowlist line: " + lines[alIdx]);
-      // Rewrite the whole line in the canonical spelling: a `example.com.` an
-      // older CLI left behind becomes `example.com`, not a second copy of it.
+      // Rewrite the whole line in canonical spelling: a `example.com.` an older
+      // CLI left behind folds into `example.com` instead of becoming a second copy.
       const hosts = [...new Set([
         ...m[2]!.split(",").map((s) => normalizeHostname(s.trim().replace(/^"|"$/g, ""))).filter(Boolean),
         host,
@@ -77,8 +77,8 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
       next = [...lines.slice(0, srcStart + 1), 'urlAllowlist = ["' + host + '"]', ...lines.slice(srcStart + 1)];
     }
   }
-  // D5: structured atomic write (tmp + rename). The new TOML has to load while
-  // it is still the temp copy, so a bad entry never reaches the real file (#774).
+  // The new TOML has to load while it is still the temp copy, so a bad entry
+  // never reaches the real file (#774).
   let after: { allow: string[]; deny: string[] } = { allow: [], deny: [] };
   atomicWriteFileVerified(tomlPath, next.join("\n"), (tmp) => {
     const written = loadDomainAtPath(tmp, dirs);
@@ -86,8 +86,8 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
       allow: written.sources.urlAllowlist ?? [],
       deny: written.sources.urlDenylist ?? [],
     };
-    // Parsing is not the same as landing: the line splice above could have put
-    // the host in the wrong section, and that must fail before the rename.
+    // Parsing is not landing: the splice above could have put the host in the
+    // wrong section, and that must fail before the rename.
     if (!after.allow.includes(host)) {
       throw new Error("allowlist write did not round-trip for host " + host);
     }

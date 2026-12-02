@@ -13,7 +13,7 @@ import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
 import { isDomainNotFoundError, type DomainSchema } from "./domain-schema";
-import { hostnameProblem, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
+import { invalidHostnameList, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
 import { readSessionId } from "./session-id";
 
@@ -33,24 +33,18 @@ export function parseEnvOverrideSwitch(raw: string | undefined | null): boolean 
   );
 }
 
-// env entries validated to the same bar as TOML (D7 equal strictness).
-// #774: the same predicate and the same normalization as the TOML list, so a
-// trailing dot works here too instead of reading as a different host.
+// env entries validated to the same bar as TOML (D7 equal strictness), with the
+// same predicate and normalization, so a trailing dot works here too (#774).
 export function parseEnvHosts(raw: string | undefined | null): string[] {
   const entries = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const bad = entries.filter((h) => !isValidHostname(h));
-  if (bad.length > 0) {
-    throw new Error(
-      "Refusing to start: " + ENV_URL_ALLOWLIST + " entries must be hostnames (no scheme/port/wildcard); invalid: "
-      + bad.map((h) => JSON.stringify(h) + " (" + hostnameProblem(h) + ")").join(", "),
-    );
-  }
+  if (bad.length > 0) throw new Error(invalidHostnameList(bad, "Refusing to start: " + ENV_URL_ALLOWLIST));
   return [...new Set(entries.map(normalizeHostname))];
 }
 
 // canonical = sort(dedupe(normalize(hosts))) (D6 hash-input contract).
-// Normalization is the matcher's: `example.com.` and `example.com` are one site,
-// so they cannot produce two policy versions (#774).
+// Normalization is the matcher's, so `example.com.` and `example.com` are one
+// site and cannot produce two policy versions (#774).
 export function canonicalizeHosts(hosts: readonly string[]): string[] {
   return [...new Set(hosts.map(normalizeHostname).filter(Boolean))].sort();
 }
@@ -148,20 +142,10 @@ export function domainTomlPath(
   return join(ansProjectDomainsDir(cwd), domainName + ".toml");
 }
 
-// D4/D5 structured atomic write: tmp + rename.
-export function atomicWriteFile(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = path + ".tmp";
-  writeFileSync(tmp, content, "utf8");
-  renameSync(tmp, path);
-}
-
 /**
- * The same write, except the content has to pass `verify` while it is still a
- * temp file. `verify` gets the temp path and reads exactly the bytes that are
- * about to land, so a TOML the loader would reject never replaces the real one
- * — the old order (write, then read back and throw) left a broken file behind
- * and the next load called the whole domain broken (#774).
+ * Atomic write with a check in between: `verify` reads the temp copy, and only a
+ * check that passes lets the rename happen, so a TOML the loader would reject
+ * never replaces the real file (#774).
  *
  * A failed check removes the temp file and rethrows; the original is untouched.
  */
@@ -180,6 +164,11 @@ export function atomicWriteFileVerified(
     throw e;
   }
   renameSync(tmp, path);
+}
+
+/** D4/D5: the same write with nothing to check. */
+export function atomicWriteFile(path: string, content: string): void {
+  atomicWriteFileVerified(path, content, () => {});
 }
 
 // One file's identity for "has this declaration changed since?" questions.

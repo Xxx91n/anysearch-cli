@@ -151,6 +151,18 @@ async function main() {
     (await makePreToolUseDecision(input("https://denied.example/x"))).permission === "deny",
   );
 
+  // 3d2. The trailing dot is the spelling that actually broke, and two spellings of
+  // one site must hash as one entry on both sides: the store folds `denied.example.`
+  // into `denied.example` before hashing, so a hook that only lowercased, or folded
+  // dots but kept both entries, computes a different digest and reads "no cache".
+  const trailing = { allow: ["good.example"], deny: ["denied.example.", "denied.example"] };
+  writeCache(envelope({ ...trailing, policy_version: canonicalVersion(trailing.allow, trailing.deny) }));
+  assert("a trailing-dot cache still verifies", (await readPolicy(DEAD, "", dir)) !== null);
+  assert(
+    "a trailing-dot deny entry still denies through the cache",
+    (await makePreToolUseDecision(input("https://denied.example/x"))).permission === "deny",
+  );
+
   // 4. tampered cache: content replaced but self-declared version kept -> rejected
   writeCache(envelope({ allow: [], deny: [], policy_version: goodPolicy.policy_version }));
   const p4 = await readPolicy(DEAD, "", dir);

@@ -96,13 +96,8 @@ function trimPunctuation(candidate: string): string {
 }
 
 /**
- * The one spelling of a host: trimmed, lowercased, with the dots at either end
- * dropped. `example.com.` (the root dot an FQDN carries) and `.example.com`
- * (the suffix form people write in a list) both mean `example.com`.
- *
- * Everything that stores or compares a host goes through here — the matcher,
- * the schema check, the env list and the policy hash. Two spellings of one site
- * used to survive as two entries and two policy versions (#774).
+ * The one spelling of a host: trimmed, lowercased, dots at either end dropped, so
+ * `example.com.`, `.example.com` and `example.com` are one site (#774).
  */
 export function normalizeHostname(value: string): string {
   return value.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
@@ -113,15 +108,9 @@ const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_HOSTNAME_LENGTH = 253;
 
 /**
- * Why this entry is not a hostname, or `undefined` when it is.
- *
- * The reason is the point. `example..com` and `a-.com` used to pass a loose
- * shape check, land in a domain TOML and stay there forever: a host that never
- * matches anything, so the allow list silently stopped covering the site. The
- * check is per label now, and whoever rejects an entry can say which one and why.
- *
- * A single label is legal (`localhost`), and so are dotted-decimal IPv4 and a
- * punycode label — they are all just LDH labels.
+ * Why this entry is not a hostname, or `undefined` when it is. Checked per label:
+ * one label (`localhost`), dotted-decimal IPv4 and punycode are legal, an empty
+ * label or a hyphen at either end is not — the caller can name the entry (#774).
  */
 export function hostnameProblem(value: unknown): string | undefined {
   if (typeof value !== "string") return "not a string";
@@ -139,6 +128,16 @@ export function hostnameProblem(value: unknown): string | undefined {
 /** The same question as a yes/no. */
 export function isValidHostname(value: unknown): boolean {
   return hostnameProblem(value) === undefined;
+}
+
+/**
+ * The whole rejection sentence for a batch: the caller's prefix, one shared
+ * wording, then each bad entry with its own reason. The domain TOML and
+ * `ANS_URL_ALLOWLIST` say the same thing because they build it here (#774).
+ */
+export function invalidHostnameList(values: readonly unknown[], prefix: string): string {
+  return prefix + " entries must be hostnames (no scheme/port/wildcard); invalid: "
+    + values.map((v) => JSON.stringify(v) + " (" + hostnameProblem(v) + ")").join(", ");
 }
 
 /** Structural check for a host we inferred ourselves: LDH labels, no empties, sane lengths. */

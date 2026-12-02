@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAnsTool, callServer, type HookInput, type HookDecision } from "./core.js";
 import { toolInputCandidates } from "./url-candidates.js";
-import { decideHost, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
+import { decideHost, normalizeHostname, type HostCandidate } from "@anysearch-cli/retriever/url-decision";
 import { resolveHookProject } from "./project-identity.js";
 // the server never runs open; resolve the installation token and published address.
 import { resolveActiveDomain, resolveServerEndpoint } from "../server/token.js";
@@ -63,17 +63,12 @@ function policyCachePath(projectRoot: string): string {
 }
 
 // canonical hash mirror of packages/store/src/url-policy.ts canonicalVersion() - the STORE
-// implementation is authoritative for this digest; this inlined copy exists only because hook
-// bundles must stay dependency-free (esbuild --bundle breaks on the store index's native deps),
-// and policy.test.ts guards drift by comparing the two implementations through the cache
-// round-trip. Change the store version first, then mirror it here.
+// implementation is authoritative for this digest; only the input shape is mirrored here,
+// because hook bundles must stay free of the store index's native deps (esbuild --bundle
+// breaks on them). Normalization itself is imported, so a change there reaches both sides;
+// policy.test.ts guards the rest through the cache round-trip.
 function canonicalVersion(allow: readonly string[], deny: readonly string[]): string {
-  // The dots at either end go too: the store's canonicalizeHosts() calls
-  // normalizeHostname(), so `example.com.` and `example.com` hash the same
-  // there (#774). Leaving them here made the self-check reject every cache
-  // written with a dotted entry, and the hook fell back to "ask" (#844).
-  const canon = (h: readonly string[]) =>
-    [...new Set(h.map((x) => x.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "")).filter(Boolean))].sort();
+  const canon = (h: readonly string[]) => [...new Set(h.map(normalizeHostname).filter(Boolean))].sort();
   return createHash("sha256").update(JSON.stringify({ allow: canon(allow), deny: canon(deny) })).digest("hex");
 }
 

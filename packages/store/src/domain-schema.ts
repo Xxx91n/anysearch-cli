@@ -4,7 +4,7 @@
 // [prompts], [skills], [sources], [rag], [hooks] = entire section replace
 // ref: atomcode-cc-persona-toml research,.
 
-import { FUSION_REGISTRY, hostnameProblem, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
+import { FUSION_REGISTRY, invalidHostnameList, isValidHostname, normalizeHostname } from "@anysearch-cli/retriever";
 
 export interface DomainSchema {
   name: string;
@@ -233,24 +233,14 @@ export function resolve(
   };
 }
 
-// entries are hostnames only — no scheme/port/wildcard. A malformed entry could
-// never match a real host and would silently deaden allow/deny. The check is the
-// matcher's own (`isValidHostname`), per label: one label is legal (`localhost`),
-// a trailing dot is normalized away, an empty label or a dangling hyphen is not.
-// #774: the old single regex let `example..com` and `a-.com` through, so a typo
-// became a dead entry nobody could see.
+// Hostnames only — no scheme/port/wildcard, checked by the matcher's own predicate
+// per label (#774). Passed entries are stored in canonical spelling, one per site,
+// so matching and the policy hash never see two rules for `example.com.`/`example.com`.
 function checkHostnameList(list: unknown, field: string): string[] {
   if (!Array.isArray(list)) throw new Error("Domain schema: sources." + field + " must be an array of hostnames");
   const bad = list.filter((v) => !isValidHostname(v));
-  if (bad.length > 0) {
-    throw new Error(
-      "Domain schema: sources." + field + " entries must be hostnames (no scheme/port/wildcard); invalid: "
-      + bad.map((v) => JSON.stringify(v) + " (" + hostnameProblem(v) + ")").join(", "),
-    );
-  }
-  // Store the canonical spelling, one entry per site: matching and the policy
-  // hash must not see `example.com.` and `example.com` as two different rules.
-  return [...new Set((list as string[]).map(normalizeHostname))];
+  if (bad.length > 0) throw new Error(invalidHostnameList(bad, "Domain schema: sources." + field));
+  return [...new Set(list.map(normalizeHostname))];
 }
 
 // #162/#167: single classifier for "the domain was found but its configuration is
