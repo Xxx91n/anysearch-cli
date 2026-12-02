@@ -2,10 +2,8 @@
 // Deterministic core; LLM only behind injected seams (summarize / classify). Fail-open:
 // summarize null or absent -> cluster skipped (llmUnavailable); classify absent -> semantic row
 // written at LOW_CONFIDENCE (0.2), never blocks the write.
-// The write pipeline (dry-run = BEGIN IMMEDIATE + ROLLBACK exact prediction, r87
-// pattern; no RETURNING inside a transaction touching FTS5 content tables,
-// better-sqlite3 #654 -> inserts use lastInsertRowid) lives in consolidate-run.ts,
-// next to the transaction those rules describe.
+// The write pipeline — the transaction, the dry-run prediction and the FTS5
+// insert rule — lives in consolidate-run.ts, next to the code it governs.
 
 import type Database from "better-sqlite3";
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";

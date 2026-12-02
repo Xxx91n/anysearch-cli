@@ -1,4 +1,4 @@
-// #758/#778: one receipt for "did this consolidation run finish?".
+// Design (#758/#778): one receipt for "did this consolidation run finish?".
 //
 // The CLI and the MCP `ans_chat operation=consolidate` tool used to decide this
 // twice, from the same four counters: budget refused, correction withheld,
