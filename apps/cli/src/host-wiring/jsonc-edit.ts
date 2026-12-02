@@ -588,7 +588,8 @@ function isBlank(text: string): boolean {
  * hooks[] 子项）的 command 里认得出我们的 bin。只看 command 是有意的：另一
  * 种形态（command 是 node、脚本路径在 args 里）我们没有宿主在写，按 args 的
  * 内容认条目会把手写条目里提到 anysearch 的别人的钩子也当成自己的删掉。
- * 键名（mcpServers.anysearch / 顶层 anysearch）归属由宿主定义直接给出，不走这里。
+ * 键名只是槽位：json-key / toml-named-table 的归属走 ownership.ts 的
+ * classifyOwnership（递归找 command），不靠这里的单层判定。
  */
 export function hookEntryIsOurs(entry: unknown): boolean {
   if (entry === null || typeof entry !== "object") return false;

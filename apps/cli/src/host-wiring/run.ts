@@ -305,9 +305,10 @@ function verifyInterruptedRecord(
       }
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
-    // 方向就是我们的条目不在）。verifyFile 重读磁盘比对。
+    // 方向就是我们的条目不在）。foreign 本来就不是我们的，留着不动不算没做完。
     const expectedById = new Map<string, string | undefined>();
     for (const unit of file.units) {
+      if (mode === "remove" && unit.ownership === "none") continue;
       expectedById.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
     }
     const check = verifyFile(file, expectedById);
@@ -394,6 +395,13 @@ function conflictLines(plan: HostPlan): string[] {
     }
   }
   return lines;
+}
+
+/** 移除时点名「同名但不是本工具的」条目：退 0 不等于什么都没发生，不能只说幂等。 */
+function foreignKeptLines(plan: HostPlan): string[] {
+  return plan.files.flatMap((file) => file.units
+    .filter((unit) => unit.action === "n/a" && unit.ownership === "none")
+    .map((unit) => `  · ${file.absPath} → ${unit.unit.id}：${unit.note}`));
 }
 
 /**
@@ -517,7 +525,13 @@ export function runHostOperation(
       out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
       return { code: 1, plan };
     }
-    out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
+    // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
+    // 不能只说「幂等」让人以为清干净了。
+    const kept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
+    for (const line of kept) out(line + "\n");
+    out(kept.length > 0
+      ? `${opLabelOf(op)} ${host.id}：没有我们的条目，文件一个都没动（上面点名的是别人的，保留）。\n`
+      : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }
 
@@ -595,7 +609,7 @@ export function runHostOperation(
       const mark = actionMark(action);
       out(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
       // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
-      // 归因（你改过 vs 没有我们写过的记录）才准。
+      // 归因（你改过 vs 没有写入记录）才准。
       if (effectiveMode !== "remove") unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
     }
     if (failed) break;
@@ -648,8 +662,13 @@ export function runHostOperation(
     }
   }
 
+  // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
+  if (effectiveMode === "remove") {
+    for (const line of foreignKeptLines(plan)) out(line + "\n");
+  }
+
   // journal 收尾：done 行。基线记全单元（不只本次动过的）：unchanged 的单元也
-  // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有我们写过的记录」）。
+  // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有写入记录」）。
   if (effectiveMode !== "remove") {
     for (const file of plan.files) {
       for (const unit of file.units) {

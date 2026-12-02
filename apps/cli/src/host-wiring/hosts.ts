@@ -8,7 +8,7 @@ import { accessSync } from "node:fs";
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
   | {
-    /** JSON 对象键：键名即归属（如 mcpServers.anysearch、顶层 anysearch）。 */
+    /** JSON 对象键：键名只是槽位（如 mcpServers.anysearch、顶层 anysearch），归属按内容判。 */
     type: "json-key";
     id: string;
     path: JsoncPath;
@@ -22,7 +22,7 @@ export type UnitDef =
     candidate: unknown;
   }
   | {
-    /** TOML 命名表：[mcp_servers.anysearch] 表名即归属。 */
+    /** TOML 命名表：[mcp_servers.anysearch] 表名只是槽位，归属按内容判。 */
     type: "toml-named-table";
     id: string;
     name: string;

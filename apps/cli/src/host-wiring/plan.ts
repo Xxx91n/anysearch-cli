@@ -3,10 +3,12 @@
 //   add       还没有我们的条目，准备加
 //   replace   有我们的老条目，准备换成新候选（仅当条目仍是基线内容）
 //   unchanged 已经是想要的形态，什么都不动（幂等）
-//   conflict  有东西但没法证明是我们写的（或用户后来改过）→ 保留现场，不写
-//   n/a       移除时没有我们的条目（幂等空操作）
+//   conflict  槽位里有东西但不是我们的（或我们写过后被改过、混着别人的）→ 保留现场，不写
+//   n/a       没有我们的条目可动（移除时的幂等空操作；foreign 也走这里，但会单独点名）
 // 文件解析不安全（语法错）→ 该文件整体 blocked，一个字节不写。
-// 冲突基线来自 journal 里上次我们写入的规范化内容（见 journal.ts）。
+// 归属只看内容里的 command（接线证明，见 ownership.ts）；基线是 journal 里上次
+// 我们写入的规范化内容（写入证明，见 journal.ts）——它只决定 connect 敢不敢原地
+// replace，不决定 remove 敢不敢删。
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolveConfigHome } from "@anysearch-cli/store";
@@ -16,12 +18,15 @@ import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
 import { baselineEntryFor, wiringRoot } from "./journal.js";
+import { classifyOwnership, type OwnershipState } from "./ownership.js";
 
 export type UnitActionKind = "add" | "replace" | "remove" | "unchanged" | "n/a" | "conflict" | "blocked";
 
 export interface UnitPlan {
   unit: UnitDef;
   action: UnitActionKind;
+  /** 内容判定（json-key / toml-named-table）：槽位里的东西算谁的；hook 单元不设。 */
+  ownership?: OwnershipState;
   /** 当前条目的规范化内容（我们的条目或归属键），没有 → undefined。 */
   currentCanonical?: string;
   /** journal 基线（上次我们写入的规范化内容），没有记录 → undefined。 */
@@ -50,18 +55,18 @@ export interface HostPlan {
   files: FilePlan[];
 }
 
-/** 冲突归类：有东西，但跟候选/基线对不上时的具体原因。 */
-type ForeignState = "foreign" | "modified";
-
-/** 把「当前内容 vs 候选 vs 基线」归类。 */
+/**
+ * 把「当前内容 vs 候选 vs 基线」归类。归属已经由调用方判过：foreign / mixed
+ * 不进这里（connect 直接冲突，remove 直接保留）。
+ */
 function classify(
   currentCanonical: string | undefined,
   candidateCanonical: string,
   baselineCanonical: string | undefined,
-): "missing" | "unchanged" | "stale-ours" | ForeignState {
+): "missing" | "unchanged" | "stale-ours" | "unrecorded" | "modified" {
   if (currentCanonical === undefined) return "missing";
   if (currentCanonical === candidateCanonical) return "unchanged";
-  if (baselineCanonical === undefined) return "foreign";
+  if (baselineCanonical === undefined) return "unrecorded";
   if (currentCanonical === baselineCanonical) return "stale-ours";
   return "modified";
 }
@@ -71,30 +76,30 @@ function actionForConnect(state: ReturnType<typeof classify>): UnitActionKind {
     case "missing": return "add";
     case "unchanged": return "unchanged";
     case "stale-ours": return "replace";
-    case "foreign": return "conflict";
+    case "unrecorded": return "conflict";
     case "modified": return "conflict";
   }
 }
 
-function noteForConnect(unit: UnitDef, state: ReturnType<typeof classify>): string {
+function noteForConnect(state: ReturnType<typeof classify>): string {
   switch (state) {
     case "missing": return "还没有我们的条目，准备新增";
     case "unchanged": return "已是想要的形态，不动（幂等）";
     case "stale-ours": return "是我们上次写的老版本，准备更新为新候选";
-    case "foreign": return "位置上已有内容，但没有我们写过的记录——保留现场，不覆盖";
+    case "unrecorded": return "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖";
     case "modified": return "我们的条目后来被改过——保留现场，不覆盖";
   }
-  void unit;
 }
 
 export type PlanMode = "connect" | "repair" | "remove";
 
 /** 单元归属判定拿到的「我们的条目」下标或表段（含 canonical）。 */
 interface Presence {
+  /** 内容判定（json-key / toml-named-table）：槽位里的东西算谁的。 */
+  ownership?: OwnershipState;
   /** 我们的条目/键的规范化内容；undefined = 没有我们的东西。 */
   oursCanonical?: string;
-  /** 位置上有没有「别人的/未知的内容」（键存在但非我们写、多条目等）。 */
-  foreignCanonical?: string;
+  /** 人话补充（多条我们的条目、夹着别人的命令等）。 */
   extra?: string;
 }
 
@@ -102,7 +107,11 @@ function jsonKeyPresence(text: string, path: JsoncPath): Presence | { error: str
   const probe = readJsoncPath(text, path);
   if (!probe.ok) return { error: probe.error.message };
   if (probe.value === undefined) return {};
-  return { oursCanonical: canonicalJson(probe.value) };
+  // 键名只是槽位：内容里认得出本工具的命令才算我们的。
+  const ownership = classifyOwnership(probe.value);
+  return ownership === "ours"
+    ? { ownership, oursCanonical: canonicalJson(probe.value) }
+    : { ownership };
 }
 
 function jsonHookArrayPresence(text: string, path: JsoncPath): Presence | { error: string } {
@@ -121,11 +130,10 @@ function jsonHookArrayPresence(text: string, path: JsoncPath): Presence | { erro
     };
   }
   if (ours.length === 1) {
-    return { oursCanonical: canonicalJson(values.value[ours[0]]), foreignCanonical: undefined };
+    return { oursCanonical: canonicalJson(values.value[ours[0]]) };
   }
   return {
     oursCanonical: canonicalJson(values.value[ours[0]]),
-    foreignCanonical: canonicalJson(values.value),
     extra: `发现 ${ours.length} 条归属本工具的条目（我们从不写两条），需要人工处理`,
   };
 }
@@ -147,7 +155,11 @@ function tomlNamedPresence(text: string, name: string): Presence | { error: stri
     return {};
   }
   if ("reason" in seg) return { error: String(seg.message) };
-  return { oursCanonical: canonicalJson(seg) };
+  // 表名只是槽位：表内容里认得出本工具的命令才算我们的。
+  const ownership = classifyOwnership(seg);
+  return ownership === "ours"
+    ? { ownership, oursCanonical: canonicalJson(seg) }
+    : { ownership };
 }
 
 function tomlArrayTablePresence(text: string, name: string): Presence | { error: string } {
@@ -165,7 +177,6 @@ function tomlArrayTablePresence(text: string, name: string): Presence | { error:
   if (ours.length === 1) return { oursCanonical: canonicalJson(ours[0].values) };
   return {
     oursCanonical: canonicalJson(ours[0].values),
-    foreignCanonical: canonicalJson(ours.map((o) => o.values)),
     extra: `发现 ${ours.length} 段归属本工具的 [[${name}]]，我们从不写两段，需要人工处理`,
   };
 }
@@ -249,27 +260,53 @@ export function computePlan(
         continue;
       }
       if (mode === "remove") {
-        // 移除：按归属删（键名/认得出的 bin 就是本工具命名空间）；没有 → 幂等空操作。
-        if (presence.oursCanonical === undefined && presence.foreignCanonical === undefined && presence.extra === undefined) {
-          filePlan.units.push({ unit, action: "n/a", note: "没有我们的条目，无事可做（幂等）" });
+        // 移除只认接线证明：内容里认得出本工具的命令才敢删。槽位空着 → 幂等；
+        // 认不出本工具 → foreign，保留并单独说一句；混合 → 不删，报冲突。
+        if (presence.ownership === "mixed") {
+          filePlan.units.push({
+            unit, action: "conflict", ownership: "mixed",
+            note: "条目里既有本工具的命令，也有别人的命令——整条删会连别人的一起删掉，保留现场，需要人工拆分",
+          });
+        } else if (presence.ownership === "none") {
+          filePlan.units.push({
+            unit, action: "n/a", ownership: "none",
+            note: "同名但不是本工具的条目，保留不动；要清掉请手动编辑",
+          });
         } else if (presence.extra) {
           filePlan.units.push({ unit, action: "conflict", note: presence.extra });
+        } else if (presence.oursCanonical === undefined) {
+          filePlan.units.push({ unit, action: "n/a", note: "没有我们的条目，无事可做（幂等）" });
         } else {
-          const modified = presence.oursCanonical !== undefined && baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
-          const noRecord = presence.oursCanonical !== undefined && baselineCanonical === undefined;
+          const modified = baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
+          const noRecord = baselineCanonical === undefined;
           filePlan.units.push({
-            unit, action: "remove",
+            unit, action: "remove", ownership: "ours",
             note: modified
-              ? "条目跟上次我们写的不一样（你改过），仍按归属移除，原内容在备份里"
+              ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
               : noRecord
-                ? "没有我们写过的记录（可能是你手写的同名条目），仍按归属移除，原内容在备份里"
-                : "按归属移除本工具条目",
+                ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
+                : "按接线证明移除本工具条目",
           });
         }
         continue;
       }
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
+      // 别人的条目（foreign）和混着别人的条目（mixed）一律冲突：不覆盖、不整条改。
+      if (presence.ownership === "mixed") {
+        filePlan.units.push({
+          unit, action: "conflict", ownership: "mixed",
+          note: "条目里既有本工具的命令，也有别人的命令——整条覆盖会连别人的一起改掉，保留现场，需要人工拆分",
+        });
+        continue;
+      }
+      if (presence.ownership === "none") {
+        filePlan.units.push({
+          unit, action: "conflict", ownership: "none",
+          note: "同名但不是本工具的条目，需要人工处理（改名、删除或移走后再接入）",
+        });
+        continue;
+      }
       if (presence.extra) {
         filePlan.units.push({ unit, action: "conflict", note: presence.extra });
         continue;
@@ -278,9 +315,10 @@ export function computePlan(
       filePlan.units.push({
         unit,
         action: actionForConnect(state),
+        ownership: presence.ownership,
         currentCanonical: presence.oursCanonical,
         baselineCanonical,
-        note: noteForConnect(unit, state),
+        note: noteForConnect(state),
       });
     }
     plan.files.push(filePlan);
