@@ -12,10 +12,6 @@ import type { ProductIdentity } from "../src/build-identity.js";
 import { produceInstall } from "../src/commands/doctor/install.js";
 import { PRODUCT_COMMANDS } from "../src/install-layout.js";
 
-function tempDir(): string {
-  return mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
-}
-
 function identityAt(packageRoot: string, buildId: string | null = null): ProductIdentity {
   return { packageRoot, packageName: "@anysearch-cli/cli", info: null, buildId, source: "checkout" };
 }
@@ -31,7 +27,8 @@ function withPath<T>(value: string, run: () => T): T {
   try {
     return run();
   } finally {
-    process.env.PATH = before;
+    if (before === undefined) delete process.env.PATH;
+    else process.env.PATH = before;
   }
 }
 
