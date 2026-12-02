@@ -15,8 +15,8 @@ export function envelopeGeneration(
     credentialSources: envelope.metadata?.credentialSources === undefined
       ? engine.credentialSources ?? null
       : envelope.metadata.credentialSources,
-    providerBuildErrors: envelope.metadata?.providerBuildErrors === undefined
+    providerBuildErrors: (envelope.metadata?.providerBuildErrors === undefined
       ? engine.providerBuildErrors
-      : envelope.metadata.providerBuildErrors,
+      : envelope.metadata.providerBuildErrors) ?? {},
   };
 }

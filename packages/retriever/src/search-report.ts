@@ -136,6 +136,37 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
+/** The four frozen wire keys for a degraded fanout, or undefined when nothing
+ * failed and every arm built. */
+export type FailureWireFields = Pick<
+  SerializedSearchReport,
+  "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors"
+>;
+
+/**
+ * Design: the one mapping from arm facts to the failure keys. The report
+ * serializer and apps/mcp's `providerFailureMetadata` both call this, so a
+ * change to the gating, the maps, or the hint slot cannot land in one surface
+ * alone. `hints` is passed in because only the kernel owns the remedy table.
+ */
+export function failureWireFields(input: {
+  failed: readonly string[];
+  classes?: Record<string, ProviderErrorClass>;
+  hints?: Record<string, string>;
+  buildErrors?: Record<string, string>;
+}): FailureWireFields | undefined {
+  const buildErrors = input.buildErrors ?? {};
+  if (input.failed.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
+  const classes = input.classes ?? {};
+  const hints = input.hints ?? {};
+  return {
+    providersFailed: [...input.failed],
+    providerErrorClasses: { ...classes },
+    ...(Object.keys(hints).length > 0 ? { providerErrorHints: { ...hints } } : {}),
+    providerBuildErrors: { ...buildErrors },
+  };
+}
+
 /**
  * The two halves' one sanctioned difference lives in `placeholders` inside
  * `serializeSearchReport`: the text half always writes those keys (null when
@@ -148,25 +179,21 @@ function failureFields(
   report: SearchReport,
   buildErrors: Record<string, string>,
   engineClasses: Record<string, ProviderErrorClass> | undefined,
-): Pick<SerializedSearchReport, "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors"> | undefined {
-  // Design: temporary second copy of apps/mcp's providerFailureMetadata, while
-  // research_web still calls that one. #835 deletes the old function and this
-  // becomes the only mapping; until then, a change here needs the same change there.
-  if (report.failures.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
-  const classes: Record<string, ProviderErrorClass> = {};
+): FailureWireFields | undefined {
+  const derivedClasses: Record<string, ProviderErrorClass> = {};
   const hints: Record<string, string> = {};
   for (const failure of report.failures) {
-    if (failure.errorClass !== undefined) classes[failure.provider] = failure.errorClass;
+    if (failure.errorClass !== undefined) derivedClasses[failure.provider] = failure.errorClass;
     if (failure.hint !== undefined) hints[failure.provider] = failure.hint;
   }
-  return {
-    providersFailed: report.failures.map((failure) => failure.provider),
+  return failureWireFields({
+    failed: report.failures.map((failure) => failure.provider),
     // The engine's own map wins when the report kept it: an entry for an arm
     // that did not fail rides along exactly as the old projection spread it.
-    providerErrorClasses: engineClasses === undefined ? classes : { ...engineClasses },
-    ...(Object.keys(hints).length > 0 ? { providerErrorHints: hints } : {}),
-    providerBuildErrors: { ...buildErrors },
-  };
+    classes: engineClasses ?? derivedClasses,
+    hints,
+    buildErrors,
+  });
 }
 
 /**
@@ -175,14 +202,17 @@ function failureFields(
  * historical text half so moving onto this function does not reorder output.
  */
 export function serializeSearchReport(report: SearchReport, surface: SearchReportSurface = "text"): SerializedSearchReport {
-  // Design: the wire's arm fields describe the last completed round, while the
-  // failure fields are the call-level union — the two windows are separate on
-  // purpose (spec C6). search_web has exactly one round; research_web's
-  // rounds[] keeps the per-round detail and is wired in #835. Picking the last
-  // round here is that contract, not a silent drop: the earlier rounds already
-  // contributed to `report.failures` and to merged results.
-  const round = report.rounds[report.rounds.length - 1];
-  if (!round) throw new Error("search report has no rounds");
+  // Design: this serializer projects exactly one round. search_web is the only
+  // caller; research_web's per-round `rounds[]` output lands in its own
+  // migration. Until then a multi-round report fails loudly instead of
+  // silently serializing only the last round. The failure fields stay the
+  // call-level union.
+  if (report.rounds.length !== 1) {
+    throw new Error(report.rounds.length === 0
+      ? "search report has no rounds"
+      : "search report has more than one round; rounds[] is not serialized yet");
+  }
+  const round = report.rounds[0];
   const detail = report.detail;
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
   const attribution = round.attribution ?? null;

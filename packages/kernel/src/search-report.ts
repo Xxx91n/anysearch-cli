@@ -79,7 +79,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       answered,
       failed: arms.failed,
       cancelled: arms.cancelled,
-      buildErrors: generation.providerBuildErrors ?? {},
+      buildErrors: generation.providerBuildErrors,
     },
     failures,
     ...(envelope.metadata.providerErrorClasses !== undefined ? { errorClasses: envelope.metadata.providerErrorClasses } : {}),

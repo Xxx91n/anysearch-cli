@@ -159,3 +159,14 @@ test("unknown arm state drops partial and names the round", () => {
 test("a report with no rounds is refused, not serialized empty", () => {
   assert.throws(() => serializeSearchReport(report({ rounds: [] })), /search report has no rounds/);
 });
+
+test("a multi-round report is refused until rounds[] is serialized", () => {
+  const one = report();
+  const two = report({
+    rounds: [
+      ...one.rounds,
+      { ...one.rounds[0], round: 2 },
+    ],
+  });
+  assert.throws(() => serializeSearchReport(two), /more than one round/);
+});
