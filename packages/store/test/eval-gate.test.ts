@@ -133,12 +133,13 @@ try {
   const g = evaluateGate(fakeReport(m), baseline);
   assert(g.exitCode === 0, "N1: observational injection must not change gate outcome (got " + g.exitCode + ")");
 }
-// N2: read-path contamination guard — no aggregation SQL over access_events in session-store's
+// N2: read-path contamination guard — no aggregation SQL over access_events in the memory
 // read statements (touch path only INSERTs; aggregation lives in the runner's offline snapshot).
 {
-  const src = readFileSync(join(__dirname, "..", "src", "session-store.ts"), "utf8");
-  const reads = src.match(/searchAllResults[^`]*?prepare("([^"]+)")/g) ?? [];
-  for (const r of reads) assert(!r.includes("access_events"), "N2: read path must never query access_events");
+  const src = readFileSync(join(__dirname, "..", "src", "memory-fusion.ts"), "utf8");
+  const reads = src.match(/searchAllResults\s*=\s*db\.prepare\(/g) ?? [];
+  assert(reads.length > 0, "N2: the memory FTS read statement is findable");
+  assert(!src.includes("access_events"), "N2: read path must never query access_events");
 }
 
 // reverse weakest-link harm gate — clear negative paired sample is a confirmed

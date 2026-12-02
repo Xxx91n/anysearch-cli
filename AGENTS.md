@@ -52,6 +52,7 @@ Branch protection on `main` blocks merging only while a review conversation is u
 
 ## Directory conventions
 - `packages/{kernel,store,retriever,embedding}` are shared libraries. `apps/{cli,mcp,plugin,dsh-plugin}` are the four ways users run the tool. `GLOSSARY.md` is the word list. `docs/agents/` holds notes for agents.
+- `packages/store` 的叶模块都收 `Database` 句柄、不各开连接；`SqliteSessionStore` 是门面，端口方法留在类上，实现转调叶模块。
 - `providers/` holds per-provider notes and manual probes, one subfolder per provider id (`exa`/`tavily`/`anysearch`); a probe runs with plain `node <file>` from the repo root and stays out of the build. The one file at the root, `providers/probe-credentials.mjs`, is shared by all three probes: the `.ts` loader hook, the one `resolveSearchCredentials` call, and the value mask.
 
 ## Docs
