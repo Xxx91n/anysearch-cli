@@ -59,10 +59,10 @@ export type RuntimeOverrides =
 export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
   const { host, domain, model, retrieval, session, budget, human, run } = overrides;
   return new PiAgentRuntime({
-    host: { cwd: process.cwd(), env: process.env, ...host },
-    domain: { config: makeDomain(), ...domain },
-    model: { model: { id: "test" }, stream: makeStream(), ...model },
-    retrieval: { retriever: noopRetriever, ...retrieval },
+    host: { ...host, cwd: host?.cwd ?? process.cwd(), env: host?.env ?? process.env },
+    domain: { ...domain, config: domain?.config ?? makeDomain() },
+    model: { ...model, model: model?.model ?? { id: "test" }, stream: model?.stream ?? makeStream() },
+    retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },
     session: session ?? { kind: "none" },
     budget: budget ?? { kind: "unmetered" },
     ...(human ? { human } : {}),

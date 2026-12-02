@@ -607,11 +607,14 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   const budget = opts.budget;
   const run = opts.run;
   const taskBudget = budget.kind === "task" ? budget.scope : undefined;
-  const scopedRetriever: RetrieverPort = sessionId || taskBudget || run?.includeAnswer
+  // #129/#178: only a registered session row is allowed to ride along. A
+  // serialize/durable arm has an id but no store, so it must not thread one.
+  const wiredSessionId = store && sessionId ? sessionId : undefined;
+  const scopedRetriever: RetrieverPort = wiredSessionId || taskBudget || run?.includeAnswer
     ? {
       search: (q) => opts.retrieval.retriever.search({
         ...q,
-        ...(sessionId ? { sessionId: q.sessionId ?? sessionId } : {}),
+        ...(wiredSessionId ? { sessionId: q.sessionId ?? wiredSessionId } : {}),
         taskBudget: taskBudget ?? q.taskBudget,
         ...(run?.includeAnswer ? { includeSourceUrls: true } : {}),
       }),
@@ -866,7 +869,8 @@ export class PiAgentRuntime {
   }
 
   private get sessionId(): string | undefined {
-    return this.opts.session.kind === "none" ? undefined : this.opts.session.sessionId;
+    const session = this.opts.session;
+    return session.kind === "none" ? undefined : session.sessionId;
   }
   private get sessionStore(): RuntimeStorePort | undefined {
     const session = this.opts.session;
@@ -877,7 +881,8 @@ export class PiAgentRuntime {
     return session.kind === "durable" || session.kind === "full" ? session.piSessionDir : undefined;
   }
   private get sessionLock(): SessionLockWindows | undefined {
-    return this.opts.session.kind === "none" ? undefined : this.opts.session.lock;
+    const session = this.opts.session;
+    return session.kind === "none" ? undefined : session.lock;
   }
   private get requireSessionRecord(): boolean {
     const session = this.opts.session;
@@ -1560,7 +1565,7 @@ export class PiAgentRuntime {
           };
         }
         if (domainProbe?.kind === "reloaded") {
-          (this.opts as { domain: DomainConfigPort }).domain = domainProbe.schema as DomainConfigPort;
+          this.opts.domain.config = domainProbe.schema as DomainConfigPort;
           // The next run's mtime probe will see no change; remember this one so
           // the budget caps still refresh at that run boundary.
           this.pendingBudgetRefresh = true;
