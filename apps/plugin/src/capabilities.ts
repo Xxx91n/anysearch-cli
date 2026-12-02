@@ -1,6 +1,6 @@
 // Capability table — one source for the three places the product lists its
 // tools: the runtime routing card, skills/ans/SKILL.md (## Tools and
-// ## Decision tree), and this package's AGENTS.md tool whitelist.
+// ## Decision tree), and this package's AGENTS.md capabilities section.
 //
 // Design: one row per intent. A row names the MCP tool, the CLI command that
 // does the same job without MCP (absent when the CLI has no equivalent), one
