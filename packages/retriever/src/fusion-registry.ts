@@ -16,14 +16,14 @@ export const FUSION_REGISTRY = Object.freeze({
   // Read-only, deprecate-only enum (D2). Switch governed by D5; never flipped in a governance round.
   algorithm: Object.freeze({ memory: "weighted-rrf", web: "rrf" }),
   // Three historically-collapsed 60s, split into separately registered keys (D2):
-  // k_fusion.memory consumed by session-store.ts:searchMemory + fts5.ts:searchMemoryMultiQuery
+  // k_fusion.memory consumed by memory-fusion.ts:search + fts5.ts:searchMemoryMultiQuery
   // (one MemoryFusion decision point); k_fusion.web consumed by engine.ts:search (WebFusion).
   k_fusion: Object.freeze({ memory: 60, web: 60 }),
   // Consumed by: standalone rrf primitive probes (retriever tests) — was the implicit k default.
   rank_window: 60,
   // Consumed by: packages/store src/eval/runner.ts ROR_WINDOW (RoR ablation window).
   ror_window: 60,
-  // weights.memory is read by session-store.ts (page fusion), fts5.ts (multi-query)
+  // weights.memory is read by memory-fusion.ts (page fusion), fts5.ts (multi-query)
   // and retrieval-chunks.ts (block fusion, fts/vector only); knowledge-ranking.ts
   // reads only k_fusion.memory. weights.web by engine.ts (equal weight = null
   // model; sources.weights is a user preference overlay, not evidence).

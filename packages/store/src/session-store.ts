@@ -1106,13 +1106,10 @@ export class SqliteSessionStore implements SessionStore {
   // the external contract — do not consume from apps/ or kernel.
   public lastArmProvenance: ArmProvenance | null = null;
 
-  /**
-   * Memory fusion lives in ./memory-fusion.ts over this same connection; the
-   * search methods below only delegate, then record the exact-once access
-   * signal. The keyword lane goes through the store's own method so a caller
-   * (or a test) that replaces it still sees its write land between the keyword
-   * and vector reads.
-   */
+  // Memory fusion lives in ./memory-fusion.ts over this same connection; the
+  // search methods below delegate, then record the exactly-once access signal.
+  // The keyword lane stays on this facade so a test can replace it and still
+  // interpose a write between the keyword read and the vector read.
   private memoryFusionInstance?: MemoryFusion;
 
   private get memoryFusion(): MemoryFusion {
@@ -1123,22 +1120,22 @@ export class SqliteSessionStore implements SessionStore {
     ));
   }
 
+  // The lane recall calls through; a test replaces this property to interpose a
+  // write between the keyword read and the vector read.
   private semanticKeywordRows(query: string, limit: number, objectForms?: readonly string[]): MemoryHit[] {
     return this.memoryFusion.semanticKeywordRows(query, limit, objectForms);
   }
 
-  // L2: refresh last_accessed for each hit (access-time signal). Both recall
-  // paths feed the same exactly-once signal.
-  private touchHits(hits: MemoryHit[]): void {
-    for (const hit of hits) {
-      try { this.stmts.touchAccessed.run(hit.rowid); this.recordAccessEventChained(hit.rowid); } catch { this.accessEventTel.writeFailures += 1; }
-    }
+  // L2: one exactly-once access signal. Both recall paths pass their hits; the
+  // single-row write paths pass an id. The failure counter stays in one place.
+  private touchRow(id: number): void {
+    try { this.stmts.touchAccessed.run(id); this.recordAccessEventChained(id); } catch { this.accessEventTel.writeFailures += 1; }
   }
 
-  // Design: research archive reads are store-scoped, not session- or domain-scoped —
-  // session_id is per-call (MCP search_web mints a fresh session each call) and no
-  // row records a domain origin; the store is the isolation unit.
-  // See docs/rag-adapters.md §作用范围 for the evidence and rejected alternatives.
+  private touchHits(hits: MemoryHit[]): void {
+    for (const hit of hits) this.touchRow(hit.rowid);
+  }
+
   async searchMemory(query: string, limit = 20): Promise<MemoryHit[]> {
     const { hits, provenance } = await this.memoryFusion.search(query, limit);
     this.lastArmProvenance = provenance;
@@ -1244,9 +1241,7 @@ export class SqliteSessionStore implements SessionStore {
       }
     });
     insertMany.immediate(results);
-    for (const id of attached) {
-      try { this.stmts.touchAccessed.run(id); this.recordAccessEventChained(id); } catch { this.accessEventTel.writeFailures += 1; }
-    }
+    for (const id of attached) this.touchRow(id);
     return ids;
   }
 
@@ -1316,7 +1311,7 @@ export class SqliteSessionStore implements SessionStore {
       // there is nothing to review when the stronger tier is already there.
       const contentRowId = this.pagesChunks.livePageBodyId(url, km.url !== url ? km.url : undefined);
       if (contentRowId !== undefined) {
-        try { this.stmts.touchAccessed.run(contentRowId); this.recordAccessEventChained(contentRowId); } catch { this.accessEventTel.writeFailures += 1; }
+        this.touchRow(contentRowId);
         out.push({ action: "accept", insertedId: contentRowId });
         continue;
       }

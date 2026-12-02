@@ -17,6 +17,7 @@ import {
   coversMajority,
   appendRelaxed,
   searchMemoryMultiQuery,
+  type SearchableStoreLike,
 } from "./fts5.js";
 import { extractEntityCandidates, normalizeEntityName } from "./entity.js";
 import {
@@ -26,11 +27,6 @@ import {
   type LiveEntityRow,
 } from "./entity-alias.js";
 import { embedText, embeddingModelId, cosineSimilarity } from "./embedding-arm.js";
-
-// semantic arm mode. Phase-1 was shadow; landed Phase-2 serve below.
-// Phase-2 = "serve" (conditioned activation, weight 0.5 via fts5.ts extra arms).
-// Phase-2: arm live at weight 0.5, conditional activation; regression gate fail-closed (runner sem counterfactual).
-const SEMANTIC_ARM_MODE: "shadow" | "serve" = "serve";
 
 export interface MemoryHit {
   rowid: number;
@@ -128,10 +124,10 @@ export class MemoryFusion {
   constructor(
     private readonly db: Database.Database,
     private readonly tel: MemoryFusionCounters,
-    // The knowledge keyword lane, when the store exposes one that a test can
-    // replace. Recall must go through the store's method, not a copy, so an
-    // interposed write still lands between the keyword read and the vector read.
-    private readonly keywordLane?: (query: string, limit: number, objectForms?: readonly string[]) => MemoryHit[],
+    // The knowledge keyword lane is the store's method, not this module's own:
+    // a test replaces that method to interpose a write between the keyword read
+    // and the vector read, and recall must go through the replaced one.
+    private readonly keywordLane: (query: string, limit: number, objectForms?: readonly string[]) => MemoryHit[],
   ) {
     this.searchAllResults = db.prepare(
       "SELECT r.id as rowid, r.session_id as sessionId, r.title as role, r.snippet as content, " +
@@ -140,13 +136,6 @@ export class MemoryFusion {
       "WHERE retrieval_results_fts MATCH ? AND (r.valid_until IS NULL) AND (r.quarantine IS NULL) AND (r.archived = 0) AND (r.superseded_by IS NULL) " +
       "ORDER BY rank LIMIT ?",
     );
-  }
-
-  // structural-typing seam for the multi-query fusion: it takes a dbQuery
-  // function, not a store, because nominal-private fields do not type-check
-  // structurally.
-  dbQuery<Row = unknown>(sql: string, ...params: unknown[]): Row[] {
-    return this.db.prepare(sql).all(...params) as Row[];
   }
 
   // Design: research archive reads are store-scoped, not session- or domain-scoped —
@@ -207,7 +196,6 @@ export class MemoryFusion {
     // An undetermined object offers no knowledge row: "cannot tell which object"
     // is the answer, not a guess. Materials stay (they carry their own URL).
     const semHits = objectResolution.kind === "ambiguous" ? [] : semHitsRaw;
-    const semHitsGated = semHits;
     const byId = new Map<number, MemoryHit>();
     for (const h of rawHits) byId.set(h.rowid, h);
     // A page hit by the title/snippet lane keeps its rank, but the content arm's
@@ -222,7 +210,7 @@ export class MemoryFusion {
     for (const h of armHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of vecHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
     for (const h of relHits) if (!byId.has(h.rowid)) byId.set(h.rowid, h);
-    for (const h of semHitsGated) byId.set(h.rowid, h); // semantic ids must resolve on the single-query path (was silent drop, atomcode Spec-1)
+    for (const h of semHits) byId.set(h.rowid, h); // semantic ids must resolve on the single-query path (was silent drop, atomcode Spec-1)
     // RRF arms, in push order: FTS (1.0), content (1.0), vector (0.5), entity
     // (0.5), relation (0.5), semantic (0.5); an absent arm adds no list.
     // MemoryFusion consumes the registry — k_fusion.memory + weights.memory.
@@ -240,7 +228,7 @@ export class MemoryFusion {
     if (vecHits.length > 0) { lists.push(vecHits.map((h) => String(h.rowid))); weights.push(registryWeight("memory", "vector")); }
     if (armHits.length > 0) { lists.push(armHits.map((h) => String(h.rowid))); weights.push(registryWeight("memory", "entity")); }
     if (relHits.length > 0) { lists.push(relHits.map((h) => String(h.rowid))); weights.push(registryWeight("memory", "relation")); }
-    if (SEMANTIC_ARM_MODE === "serve" && semHitsGated.length > 0) { lists.push(semHitsGated.map((h) => String(h.rowid))); weights.push(registryWeight("memory", "semantic")); }
+    if (semHits.length > 0) { lists.push(semHits.map((h) => String(h.rowid))); weights.push(registryWeight("memory", "semantic")); }
     // Material candidates from the episode arms were read BEFORE the awaits that
     // fetch vectors and knowledge. A correction committed in that window leaves
     // them holding rows that are now closed, while the knowledge lane already
@@ -275,7 +263,7 @@ export class MemoryFusion {
     const entIds = new Set(armHits.map((h) => h.rowid));
     const vecIds = new Set([...vecHits.map((h) => h.rowid), ...contentVector.map((h) => h.rowid)]);
     const relIds = new Set(relHits.map((h) => h.rowid));
-    const semIds = new Set(semHitsGated.map((h) => h.rowid));
+    const semIds = new Set(semHits.map((h) => h.rowid));
     // provenance snapshot taken BEFORE the read-side secret filter (the filter can
     // only remove rows; golden fixtures carry no secrets, so on/off deltas are unaffected).
     const armLabels: string[] = ["fts"];
@@ -283,11 +271,11 @@ export class MemoryFusion {
     if (contentVector.length > 0 || vecHits.length > 0) armLabels.push("vector");
     if (armHits.length > 0) armLabels.push("entity");
     if (relHits.length > 0) armLabels.push("relation");
-    if (SEMANTIC_ARM_MODE === "serve" && semHitsGated.length > 0) armLabels.push("semantic");
+    if (semHits.length > 0) armLabels.push("semantic");
     const provTexts = new Map<number, string>();
     for (const h of byId.values()) provTexts.set(h.rowid, h.role + " " + h.content);
     const provenance: ArmProvenance = { instance: "memory", labels: armLabels, lists: lists.map((l) => [...l]), weights: [...weights], fusedIds: [...fusedIds], scoreKind: SCORE_KIND, texts: provTexts };
-    for (const h of fusedHits) { const al: string[] = []; if (ftsIds.has(h.rowid)) al.push("fts"); if (contentIds.has(h.rowid)) al.push("content"); if (entIds.has(h.rowid)) al.push("entity"); if (vecIds.has(h.rowid)) al.push("vector"); if (relIds.has(h.rowid)) al.push("relation"); if (SEMANTIC_ARM_MODE === "serve" && semIds.has(h.rowid)) al.push("semantic"); h.arms = al; }
+    for (const h of fusedHits) { const al: string[] = []; if (ftsIds.has(h.rowid)) al.push("fts"); if (contentIds.has(h.rowid)) al.push("content"); if (entIds.has(h.rowid)) al.push("entity"); if (vecIds.has(h.rowid)) al.push("vector"); if (relIds.has(h.rowid)) al.push("relation"); if (semIds.has(h.rowid)) al.push("semantic"); h.arms = al; }
     // URL / fetch time / body flag / section list, one batch for every hit.
     this.attachPageFacts(fusedHits, materialFacts);
     return { hits: fusedHits, provenance };
@@ -326,10 +314,15 @@ export class MemoryFusion {
     const semHits = multiObject.kind === "ambiguous"
       ? []
       : await this.semanticArmRows(queries[0] ?? "", limit, multiObject.kind === "resolved" ? multiObject.forms : undefined, queryVector);
-    if (SEMANTIC_ARM_MODE === "serve" && semHits.length > 0) arms.push({ label: "semantic", ids: semHits.map((h) => String(h.rowid)) });
+    if (semHits.length > 0) arms.push({ label: "semantic", ids: semHits.map((h) => String(h.rowid)) });
     let multiFacts: Map<number, PageFact> | undefined;
+    // The fusion helper takes a dbQuery function, not a store, because
+    // nominal-private fields do not type-check structurally.
+    const queryStore: SearchableStoreLike = {
+      dbQuery: <Row = unknown>(sql: string, ...params: unknown[]) => this.db.prepare(sql).all(...params) as Row[],
+    };
     const hits = await searchMemoryMultiQuery<MemoryHit>(
-      this, queries, limit, arms, (ids) => {
+      queryStore, queries, limit, arms, (ids) => {
         const state = this.materialState(ids);
         multiFacts = state.facts;
         return state.body;
@@ -465,7 +458,7 @@ export class MemoryFusion {
     // Both lanes read one view of the knowledge table; the vector comes from
     // the caller (computed once per search).
 
-    const keyword = this.keywordRows(query, limit, objectForms);
+    const keyword = this.keywordLane(query, limit, objectForms);
     let vector: MemoryHit[] = [];
     if (queryVector) {
       // Known gap: semantic_memories has no model column, so vectors written
@@ -509,12 +502,8 @@ export class MemoryFusion {
     }
     const out = rankKnowledge(query, [keyword, vector]).slice(0, limit);
     this.tel.semantic.hits += out.length;
-    if (SEMANTIC_ARM_MODE === "serve") this.tel.semantic.served += out.length;
-    return out.slice(0, limit);
-  }
-
-  private keywordRows(query: string, limit: number, objectForms: readonly string[] | undefined): MemoryHit[] {
-    return this.keywordLane ? this.keywordLane(query, limit, objectForms) : this.semanticKeywordRows(query, limit, objectForms);
+    this.tel.semantic.served += out.length;
+    return out;
   }
 
   // Keyword recall over live knowledge rows (semantic_memories_fts). Independent
@@ -782,6 +771,9 @@ export class MemoryFusion {
     return rankKnowledge(query, lanes).slice(0, limit);
   }
 
+  // The read rule lives in loadLiveEntities — the same function
+  // EntityResolution.liveEntities delegates to. Sharing the leaf function (not
+  // the store facade) keeps one rule; there is no second alias/filter copy here.
   private liveEntities(): LiveEntityRow[] {
     return loadLiveEntities(this.db);
   }

@@ -338,11 +338,11 @@ function stepStaticAssertions() {
       const regSrc = fs.readFileSync(path.join(ROOT, "packages", "retriever", "src", "fusion-registry.ts"), "utf8");
       if (!regSrc.includes("anysearch/fusion-registry@1")) fail("fusion-registry.ts missing schema marker");
       const wiring = [
-        ["packages/store/src/session-store.ts", "FUSION_REGISTRY.k_fusion.memory"],
+        ["packages/store/src/memory-fusion.ts", "FUSION_REGISTRY.k_fusion.memory"],
         ["packages/store/src/fts5.ts", "FUSION_REGISTRY.k_fusion.memory"],
         ["packages/kernel/src/engine.ts", "FUSION_REGISTRY.k_fusion.web"],
         ["packages/store/src/eval/runner.ts", "FUSION_REGISTRY.ror_window"],
-        ['packages/store/src/session-store.ts', 'registryWeight("memory", "fts")'],
+        ['packages/store/src/memory-fusion.ts', 'registryWeight("memory", "fts")'],
         ["packages/kernel/src/engine.ts", "FUSION_REGISTRY.weights.web"],
         ["packages/retriever/src/fusion-registry.ts", "armAbsentSemantics"],
       ];
@@ -366,8 +366,8 @@ function stepStaticAssertions() {
       if (!contractSrc.includes('scoreKind: "rank_fusion"')) fail("contract.ts missing rank_fusion scoreKind");
       const engSrc = fs.readFileSync(path.join(ROOT, "packages", "kernel", "src", "engine.ts"), "utf8");
       if (!engSrc.includes("SCORE_KIND")) fail("engine.ts missing score_kind provenance annotation");
-      const ssSrc = fs.readFileSync(path.join(ROOT, "packages", "store", "src", "session-store.ts"), "utf8");
-      if (!ssSrc.includes("SCORE_KIND")) fail("session-store.ts missing score_kind provenance annotation");
+      const memSrc = fs.readFileSync(path.join(ROOT, "packages", "store", "src", "memory-fusion.ts"), "utf8");
+      if (!memSrc.includes("SCORE_KIND")) fail("memory-fusion.ts missing score_kind provenance annotation");
       report("pass", " score_kind discipline: no bare fused score on NormalizedResult");
     }
 
@@ -384,7 +384,8 @@ function stepStaticAssertions() {
       const ss = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
       for (const tok of ["relationArmRows", "backfillRelations", "relationTelemetry", "linkRelations"])
         if (!ss.includes(tok)) fail("1j: session-store.ts missing" + tok);
-      if (!ss.includes('label: "relation"')) fail("1j: session-store.ts missing the fifth-arm label (RRF extraArms wiring)");
+      const fusionSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/memory-fusion.ts"), "utf8");
+      if (!fusionSrc.includes('label: "relation"')) fail("1j: memory-fusion.ts missing the fifth-arm label (RRF extraArms wiring)");
       const cliRel = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/relation.ts"), "utf8");
       if (!cliRel.includes("backfill-relations")) fail("1j: CLI relation command missing backfill-relations");
       report("pass", " entity-relation layer: relation module + edges schema + store hooks + fifth-arm label + CLI present");
