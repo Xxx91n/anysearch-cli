@@ -10,6 +10,7 @@
 // Q5: only intercept ans_* tools.
 
 import { isAnsTool, unwrapToolResponse } from "../core.js";
+import { HOOK_ERROR_PREFIX } from "../error-prefix.js";
 import { resolveHookProject } from "../project-identity.js";
 import { indexToProject } from "../index-entries.js";
 import { makePostToolUseDecision } from "../distill.js";
@@ -107,7 +108,7 @@ async function main(): Promise<void> {
     }
   } catch (e) {
     // fail-open. stderr warn, exit 0, raw output passes through.
-    process.stderr.write("[anysearch] hook error: " + (e instanceof Error ? e.message : String(e)) + "\n");
+    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
     process.exit(0);
   }
 }

@@ -3,23 +3,24 @@
 // 这里只回答「这份产品起不起得来、工具名对不对」，失败时把 stderr 原文带回去。
 import { existsSync } from "node:fs";
 import { KernelToolSchemas } from "@anysearch-cli/kernel";
+import { errorText } from "../../error-text.js";
 import {
   ChildProbe,
-  errorMessage,
+  OUTPUT_LIMIT,
   stderrSuffix,
   type ProbeOutcome,
   type VerifySpawn,
 } from "./child.js";
 import { isRecord } from "./guards.js";
 
-// kernel 的 schema key 就是 apps/mcp 那 5 个工具名，同一份上游；不再手抄。
+// 真正对外注册的是 apps/mcp 的 TOOL_REGISTRY；它和 KernelToolSchemas 的名字
+// 由 apps/mcp 的 sdk-v2-schema 测试钉成双向相等，这里直接用 kernel 的 key。
 const EXPECTED_MCP_TOOLS = Object.keys(KernelToolSchemas);
 
 const INITIALIZE_ID = 1;
 const TOOLS_ID = 2;
 // 跟仓库其它 MCP 探针（scripts/mcp-smoke.mjs、dsh 插件）用同一个协议版本。
 const PROTOCOL_VERSION = "2025-11-25";
-const STDOUT_LIMIT = 32 * 1024;
 
 export interface McpProbeOptions {
   spawn: VerifySpawn;
@@ -65,7 +66,7 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
         : outcome,
     });
   } catch (error) {
-    return Promise.resolve({ state: "failed", detail: `起 ans-mcp 失败：${errorMessage(error)}` });
+    return Promise.resolve({ state: "failed", detail: `起 ans-mcp 失败：${errorText(error)}` });
   }
 
   let started = false;
@@ -136,20 +137,20 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
 
   probe.child.stdout.on("data", (chunk: string | Buffer) => {
     stdoutBuf += String(chunk);
-    if (stdoutBuf.length > STDOUT_LIMIT) {
-      probe.conclude({
-        state: "failed",
-        detail: `stdout 超过 ${STDOUT_LIMIT} 字节还没有换行，这个 bin 不像在说 JSON-RPC${probe.stderrSuffix()}`,
-      });
-      stdoutBuf = "";
-      return;
-    }
+    // 先把完整行消费掉，再看剩下的半行：一次 chunk 里带很多条完整回包不该误判。
     for (;;) {
       const newline = stdoutBuf.indexOf("\n");
       if (newline < 0) break;
       const line = stdoutBuf.slice(0, newline).trim();
       stdoutBuf = stdoutBuf.slice(newline + 1);
       if (line) handleLine(line);
+    }
+    if (stdoutBuf.length > OUTPUT_LIMIT) {
+      probe.conclude({
+        state: "failed",
+        detail: `stdout 里有一行超过 ${OUTPUT_LIMIT} 字节还没有换行，这个 bin 不像在说 JSON-RPC${probe.stderrSuffix()}`,
+      });
+      stdoutBuf = "";
     }
   });
 

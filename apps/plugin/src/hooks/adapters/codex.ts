@@ -7,6 +7,7 @@
 // the --envelope flag (generated codex config passes it).
 
 import { isAnsTool, unwrapToolResponse } from "../core.js";
+import { HOOK_ERROR_PREFIX } from "../error-prefix.js";
 import { resolveHookProject } from "../project-identity.js";
 import { indexToProject } from "../index-entries.js";
 import { makePostToolUseDecision } from "../distill.js";
@@ -96,7 +97,7 @@ async function main(): Promise<void> {
       process.exit(0);
     }
   } catch (e) {
-    process.stderr.write("[anysearch] hook error: " + (e instanceof Error ? e.message : String(e)) + "\n");
+    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
     process.exit(0);
   }
 }

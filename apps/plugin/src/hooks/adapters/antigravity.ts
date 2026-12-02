@@ -29,6 +29,7 @@
 // ephemeralMessage injectSteps by the next invocation event.
 
 import { isAnsTool, unwrapToolResponse } from "../core.js";
+import { HOOK_ERROR_PREFIX } from "../error-prefix.js";
 import { resolveHookProject } from "../project-identity.js";
 import { indexToProject } from "../index-entries.js";
 import { makePostToolUseDecision } from "../distill.js";
@@ -208,7 +209,7 @@ async function main(): Promise<void> {
     emit({});
     process.exit(0);
   } catch (e) {
-    process.stderr.write("[anysearch] hook error: " + (e instanceof Error ? e.message : String(e)) + "\n");
+    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
     // Fail-open must not block a tool call: PreToolUse {} would deny, so the
     // error path emits an explicit allow there and {} elsewhere.
     emit(event === "PreToolUse" ? { decision: "allow" } : {});

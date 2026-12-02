@@ -5,13 +5,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installedProduct } from "../../build-identity.js";
-import { getHost, type HostFileDef } from "../hosts.js";
+import { getHost, listHostIds, type HostFileDef } from "../hosts.js";
 import type { CheckLayer, JournalCheck } from "../journal.js";
+import { errorText } from "../../error-text.js";
 import {
   DEFAULT_KILL_GRACE_MS,
   DEFAULT_VERIFY_TIMEOUT_MS,
   defaultVerifySpawn,
-  errorMessage,
   type ProbeOutcome,
   type VerifySpawn,
 } from "./child.js";
@@ -30,8 +30,6 @@ export interface VerifyIo {
   /** SIGTERM 到 SIGKILL 之间的宽限。 */
   killGraceMs?: number;
   env?: NodeJS.ProcessEnv;
-  /** 固定探针目录；不传给探针一个用完就删的中性临时目录。 */
-  cwd?: string;
   /** 当前产品根；不传用本进程所在安装的包根。 */
   productRoot?: string;
 }
@@ -58,7 +56,7 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
     return {
       layer,
       state: "failed",
-      detail: `探针抛错：${errorMessage(error)}`,
+      detail: `探针抛错：${errorText(error)}`,
       ms: Math.max(0, Date.now() - started),
     };
   }
@@ -69,8 +67,7 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
  * MCP 启动时不会去搬用户项目里的旧目录，会话层的「没有项目身份」也不会
  * 随用户盘上的 .ans / 服务状态飘。
  */
-function makeProbeCwd(fixed?: string): { cwd: string; cleanup: () => void } {
-  if (fixed) return { cwd: fixed, cleanup: () => {} };
+function makeProbeCwd(): { cwd: string; cleanup: () => void } {
   try {
     const dir = mkdtempSync(join(tmpdir(), "ans-verify-"));
     return {
@@ -94,7 +91,8 @@ export async function verifyHost(
   layers: readonly CheckLayer[],
   io: VerifyIo = {},
 ): Promise<JournalCheck[]> {
-  const def = getHost(host);
+  if (layers.length === 0) return [];
+  const def = listHostIds().includes(host) ? getHost(host) : undefined;
   if (!def || !def.files.some((file) => file.scope === scope)) return [];
 
   const productRoot = io.productRoot ?? installedProduct().packageRoot;
@@ -102,17 +100,21 @@ export async function verifyHost(
   const timeoutMs = io.timeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS;
   const killGraceMs = io.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const env = io.env ?? process.env;
-  const wantsProbeCwd = layers.some((layer) => layer === "process" || layer === "session");
-  const probeCwd = wantsProbeCwd ? makeProbeCwd(io.cwd) : null;
-  const cwd = probeCwd?.cwd ?? io.cwd ?? process.cwd();
+  const probeCwd = makeProbeCwd();
+  const cwd = probeCwd.cwd;
 
   try {
     const checks: JournalCheck[] = [];
     for (const layer of layers) {
       if (layer === "process") {
+        const mcp = productBin(productRoot, "ans-mcp");
+        if (!mcp.ok) {
+          checks.push({ layer: "process", state: "failed", detail: mcp.detail, ms: 0 });
+          continue;
+        }
         checks.push(await timed("process", () => probeMcp({
           spawn,
-          mcpBin: productBin(productRoot, "ans-mcp"),
+          mcpBin: mcp.path,
           cwd,
           env,
           timeoutMs,
@@ -132,10 +134,15 @@ export async function verifyHost(
         });
         continue;
       }
+      const bin = productBin(productRoot, `ans-hook-${payload.host}`);
+      if (!bin.ok) {
+        checks.push({ layer: "session", state: "failed", detail: bin.detail, ms: 0 });
+        continue;
+      }
       checks.push(await timed("session", () => probeSession({
         payload,
         spawn,
-        bin: productBin(productRoot, payload.bin),
+        bin: bin.path,
         cwd,
         env,
         timeoutMs,

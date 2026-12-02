@@ -6,8 +6,7 @@
 import { spawn } from "node:child_process";
 import type { Readable } from "node:stream";
 import type { CheckState } from "../journal.js";
-
-export type { CheckState };
+import { errorText } from "../../error-text.js";
 
 export interface ProbeOutcome {
   state: CheckState;
@@ -50,11 +49,7 @@ export const DEFAULT_KILL_GRACE_MS = 500;
 /** SIGKILL 之后最多再等几个宽限期，防止 CLI 被一个收不掉的子进程挂住。 */
 const KILL_HARD_CAP_FACTOR = 3;
 /** 单边输出留这么多字；journal 里不塞整段日志。 */
-const OUTPUT_LIMIT = 32 * 1024;
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+export const OUTPUT_LIMIT = 32 * 1024;
 
 /** 失败结论里那半句 stderr；空也要写出来，别让人以为没看。 */
 export function stderrSuffix(output: ProbeOutput): string {
@@ -62,7 +57,7 @@ export function stderrSuffix(output: ProbeOutput): string {
   return text ? `；stderr：\n${text}` : "；stderr：<空>";
 }
 
-export interface KillLadder {
+interface KillLadder {
   /** 子进程已 close：撤掉还没触发的 SIGKILL / 硬上限。 */
   cancel(): void;
 }
@@ -72,7 +67,7 @@ export interface KillLadder {
  * SIGKILL，再给一个硬上限免得 CLI 挂死；调用方不能把「我发了信号」当成
  * 探针通过。
  */
-export function startKillLadder(child: VerifyChild, killGraceMs: number, onHardCap: () => void): KillLadder {
+function startKillLadder(child: VerifyChild, killGraceMs: number, onHardCap: () => void): KillLadder {
   const killTimer = setTimeout(() => {
     try { child.kill("SIGKILL"); } catch { /* 硬上限仍会给结论 */ }
   }, killGraceMs);
@@ -134,10 +129,10 @@ export class ChildProbe {
 
     // 异步 EPIPE 没人接会直接把 CLI 弄崩；这是探针最该抓的坏安装场景之一。
     child.stdin.on("error", (error) => {
-      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorMessage(error)}` });
+      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorText(error)}` });
     });
     child.on("error", (error) => {
-      this.conclude({ state: "failed", detail: `起子进程失败：${errorMessage(error)}` });
+      this.conclude({ state: "failed", detail: `起子进程失败：${errorText(error)}` });
     });
     child.on("close", (code, signal) => {
       const result = this.outcome ?? options.onClose(code, signal, this.output());
@@ -157,9 +152,9 @@ export class ChildProbe {
     return stderrSuffix(this.output());
   }
 
-  /** 结论先定；重复调用忽略。 */
+  /** 结论先定；重复调用忽略（close 之后的迟到 EPIPE 也不再起一次收尾）。 */
   conclude(result: ProbeOutcome): void {
-    if (this.outcome) return;
+    if (this.outcome || this.settled) return;
     this.outcome = result;
     clearTimeout(this.timeoutTimer);
     this.ladder = startKillLadder(this.child, this.options.killGraceMs, () => {
@@ -172,7 +167,7 @@ export class ChildProbe {
     try {
       this.child.stdin.write(chunk);
     } catch (error) {
-      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorMessage(error)}` });
+      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorText(error)}` });
     }
   }
 
@@ -180,13 +175,14 @@ export class ChildProbe {
     try {
       this.child.stdin.end(chunk);
     } catch (error) {
-      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorMessage(error)}` });
+      this.conclude({ state: "failed", detail: `写 stdin 失败：${errorText(error)}` });
     }
   }
 
   private finish(result: ProbeOutcome): void {
     if (this.settled) return;
     this.settled = true;
+    this.outcome = result;
     clearTimeout(this.timeoutTimer);
     this.ladder?.cancel();
     this.child.stdout.removeAllListeners("data");

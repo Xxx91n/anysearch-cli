@@ -12,9 +12,7 @@ export type SessionHost = (typeof SESSION_HOSTS)[number];
 
 export interface SessionPayload {
   host: SessionHost;
-  /** 产品 package.json 里的命令名；落点由 commands.ts 查映射。 */
-  bin: string;
-  /** 放在 bin 后面的参数（antigravity 的事件名走 argv）。 */
+  /** 放在 hook bin 后面的参数（antigravity 的事件名走 argv）。 */
   argv: string[];
   provenance: string;
   stdin: (cwd: string) => Record<string, unknown>;
@@ -43,13 +41,11 @@ function checkHookSpecificOutput(value: Record<string, unknown>, requireEventNam
  */
 function makeHookPayload(
   host: SessionHost,
-  bin: string,
   provenance: string,
   requireEventName: boolean,
 ): SessionPayload {
   return {
     host,
-    bin,
     argv: [],
     provenance,
     stdin: (cwd) => ({
@@ -66,19 +62,16 @@ function makeHookPayload(
 export const SESSION_PAYLOADS: Record<SessionHost, SessionPayload> = {
   claude: makeHookPayload(
     "claude",
-    "ans-hook-claude",
     PROVENANCE_PREFIX + "Verified: Claude Code 2.1.251, 2026-09-17.",
     true,
   ),
   codex: makeHookPayload(
     "codex",
-    "ans-hook-codex",
     PROVENANCE_PREFIX + "Verified: codex-cli 0.142.5, 2026-09-17.",
     true,
   ),
   codebuddy: makeHookPayload(
     "codebuddy",
-    "ans-hook-codebuddy",
     PROVENANCE_PREFIX
       + "Verified: CodeBuddy Code 2.151.0, 2026-09-16. "
       + "The probe matrix ran the long `node \"$(npm root -g)/...\"` command; the shipped "
@@ -89,7 +82,6 @@ export const SESSION_PAYLOADS: Record<SessionHost, SessionPayload> = {
   ),
   antigravity: {
     host: "antigravity",
-    bin: "ans-hook-antigravity",
     // 事件名走 argv；PreInvocation 是这份接线里唯一能稳定拿到 injectSteps 的事件。
     argv: ["PreInvocation"],
     provenance: PROVENANCE_PREFIX

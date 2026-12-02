@@ -1,10 +1,11 @@
 // 会话层：把该宿主的录制载荷喂给当前产品的 hook bin，四件事都得对：
-// 退出码 0、stdout 能解析成对象、信封字段齐、stderr 没有解码失败行。
+// 退出码 0、stdout 能解析成对象、信封字段齐、stderr 没有适配器报错行。
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
+import { errorText } from "../../error-text.js";
+import { HOOK_ERROR_PREFIX } from "../../../../plugin/src/hooks/error-prefix.js";
 import {
   ChildProbe,
-  errorMessage,
   stderrSuffix,
   type ProbeOutcome,
   type ProbeOutput,
@@ -13,9 +14,8 @@ import {
 import { isRecord } from "./guards.js";
 import type { SessionPayload } from "./payloads.js";
 
-// 适配器 fail-open 时只往 stderr 写这一种行；带 decode / json.parse 的宽词会把
-// 正常告警误判成红，别加回来。
-const HOOK_FAILURE_LINE = /\[anysearch\] hook error:/;
+// 适配器 fail-open 时只往 stderr 写这一种行；前缀跟插件共用一份常量，
+// 带 decode / json.parse 的宽词会把正常告警误判成红，别加回来。
 
 export interface SessionProbeOptions {
   payload: SessionPayload;
@@ -46,7 +46,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   } catch (error) {
     return {
       state: "failed",
-      detail: `stdout 不是 JSON：${errorMessage(error)}；原文：${text.slice(0, 500)}${stderrSuffix(output)}`,
+      detail: `stdout 不是 JSON：${errorText(error)}；原文：${text.slice(0, 500)}${stderrSuffix(output)}`,
     };
   }
   if (!isRecord(parsed)) {
@@ -59,13 +59,13 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
       detail: `${payload.host} 信封不对：${envelopeProblem}；stdout：${text.slice(0, 1_000)}${stderrSuffix(output)}`,
     };
   }
-  const failureLine = output.stderr.split(/\r?\n/).find((line) => HOOK_FAILURE_LINE.test(line));
+  const failureLine = output.stderr.split(/\r?\n/).find((line) => line.startsWith(HOOK_ERROR_PREFIX));
   if (failureLine) {
-    return { state: "failed", detail: `stderr 有解码失败行：${failureLine.trim()}` };
+    return { state: "failed", detail: `stderr 有适配器报错行：${failureLine.trim()}` };
   }
   return {
     state: "ok",
-    detail: `${payload.host} 适配器认得出，信封字段齐（${payload.bin}）`,
+    detail: `${payload.host} 适配器认得出，信封字段齐`,
     provenance: payload.provenance,
   };
 }
@@ -97,7 +97,7 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
       onClose: (code, signal, output) => evaluate(options, output, code, signal),
     });
   } catch (error) {
-    return Promise.resolve({ state: "failed", detail: `起 ${options.bin} 失败：${errorMessage(error)}` });
+    return Promise.resolve({ state: "failed", detail: `起 ${options.bin} 失败：${errorText(error)}` });
   }
 
   probe.end(JSON.stringify(options.payload.stdin(options.cwd)));

@@ -100,14 +100,14 @@ export function readJournal(root: string): { entries: JournalEntry[]; skipped: n
 export function appendEntry(root: string, entry: JournalEntry): void {
   mkdirSync(root, { recursive: true });
   const file = journalPath(root);
-  writeFileSync(file, JSON.stringify(entry) + "\n", { flag: "a" });
-  try {
-    // checks.detail 可能带 stderr 原文（token、URL、用户路径），跟备份一样只给
-    // 当前用户读写；Windows 上 chmod 是空操作，别让它挡住记账。
-    chmodSync(file, 0o600);
-  } catch {
-    // 权限收紧失败不阻断写入。
+  // checks.detail 可能带 stderr 原文（token、URL、用户路径），跟备份一样只给
+  // 当前用户读写。已有文件先收紧再追加，别让这一行在 chmod 之前露出去；
+  // 新建文件直接以 0600 建，Windows 上 chmod 是空操作，别让它挡住记账。
+  if (existsSync(file)) {
+    try { chmodSync(file, 0o600); } catch { /* 收紧失败不阻断写入 */ }
   }
+  writeFileSync(file, JSON.stringify(entry) + "\n", { flag: "a", mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* 兜底 */ }
 }
 
 /** 该宿主最近一条 entry（跨 op 取最新）。 */

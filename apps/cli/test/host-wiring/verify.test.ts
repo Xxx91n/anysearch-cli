@@ -4,12 +4,14 @@
 // --verify=config 的账本没有 checks、会话层失败不改 entry.status。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { listHostIds } from "../../src/host-wiring/hosts.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
+import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
 import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
 
 class FakeChild {
@@ -104,7 +106,7 @@ function mcpResponder(names: string[], stderr = "") {
             jsonrpc: "2.0",
             id: message.id,
             result: {
-              protocolVersion: "2024-11-05",
+              protocolVersion: "2025-11-25",
               capabilities: { tools: {} },
               serverInfo: { name: "anysearch", version: "0" },
             },
@@ -169,6 +171,86 @@ test("假 bin 只挂 3 个工具：failed，detail 带缺的工具名和 stderr 
   assert.match(checks[0].detail, /server exploded/);
 });
 
+test("spawn 抛错：failed 带原因，不把异常抛给调用方", async () => {
+  const spawn: VerifySpawn = () => {
+    throw new Error("spawn nope");
+  };
+  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /起 ans-mcp 失败/);
+  assert.match(checks[0].detail, /spawn nope/);
+});
+
+test("bin 不存在：failed 指向真正缺的路径", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ans-product-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ bin: { "ans-mcp": "bin/nope.cjs" } }));
+  const { spawn, children } = spawnStub(mcpResponder(["search_web"]));
+  const checks = await verifyHost("claude", "project", ["process"], { spawn, productRoot: root });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /找不到当前产品的 MCP 入口/);
+  assert.equal(children.length, 0, "bin 不存在就不该 spawn");
+});
+
+test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：都 failed", async () => {
+  const initError = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, 0);
+    child.onWrite = (chunk) => {
+      const message = JSON.parse(chunk) as { id?: number };
+      child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { message: "init boom" } }) + "\n");
+    };
+  });
+  const a = await verifyHost("claude", "project", ["process"], { spawn: initError.spawn });
+  assert.equal(a[0].state, "failed");
+  assert.match(a[0].detail, /initialize 返回错误/);
+  assert.match(a[0].detail, /init boom/);
+
+  const toolsError = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, 0);
+    child.onWrite = (chunk) => {
+      const message = JSON.parse(chunk) as { id?: number; method?: string };
+      if (message.method === "initialize") {
+        child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }) + "\n");
+      } else if (message.method === "tools/list") {
+        child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { message: "tools boom" } }) + "\n");
+      }
+    };
+  });
+  const b = await verifyHost("claude", "project", ["process"], { spawn: toolsError.spawn });
+  assert.equal(b[0].state, "failed");
+  assert.match(b[0].detail, /tools\/list 返回错误/);
+  assert.match(b[0].detail, /tools boom/);
+
+  const noArray = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, 0);
+    child.onWrite = (chunk) => {
+      const message = JSON.parse(chunk) as { id?: number; method?: string };
+      child.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: message.id,
+        result: message.method === "initialize" ? {} : {},
+      }) + "\n");
+    };
+  });
+  const c = await verifyHost("claude", "project", ["process"], { spawn: noArray.spawn });
+  assert.equal(c[0].state, "failed");
+  assert.match(c[0].detail, /没回 tools 数组/);
+});
+
+test("stdout 混了非 JSON 行：跳过它，后面的协议回包照常认", async () => {
+  const base = mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]);
+  const { spawn } = spawnStub((child) => {
+    base(child);
+    const inner = child.onWrite;
+    child.onWrite = (chunk) => {
+      child.stdout.write("not json\n");
+      inner?.(chunk);
+    };
+  });
+  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  assert.equal(checks[0].state, "ok", checks[0].detail);
+});
+
 test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时不是 ok", async () => {
   const { spawn, children } = spawnStub((child) => {
     child.onKill = (signal) => {
@@ -217,7 +299,7 @@ test("stdout 一直没有换行：超过上限就 failed，不无限涨内存", 
   });
   const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
   assert.equal(checks[0].state, "failed");
-  assert.match(checks[0].detail, /stdout 超过/);
+  assert.match(checks[0].detail, /stdout 里有一行超过/);
 });
 
 test("会话层：用当前产品的绝对 hook bin，适配器认得出、信封字段齐，ok 带 provenance", async () => {
@@ -282,11 +364,11 @@ test("hook 空 stdout 但退 0：必须 failed", async () => {
   assert.match(checks[0].detail, /stdout 是空的/);
 });
 
-test("stderr 有解码失败行：即使退出码 0、信封也对，仍然 failed", async () => {
+test("stderr 有适配器报错行：即使退出码 0、信封也对，仍然 failed", async () => {
   const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "[anysearch] hook error: Unexpected token in JSON\n"));
   const checks = await verifyHost("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
-  assert.match(checks[0].detail, /解码失败行/);
+  assert.match(checks[0].detail, /适配器报错行/);
 });
 
 test("只跑请求的层：process 不喂 hook，session 不起 MCP", async () => {
@@ -307,6 +389,28 @@ test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数�
   assert.deepEqual(await verifyHost("codex", "project", ["process", "session"], { spawn }), []);
   assert.deepEqual(await verifyHost("dsh", "user", ["process"], { spawn }), []);
   assert.equal(children.length, 0);
+});
+
+test("每个在册宿主都有录制载荷", () => {
+  assert.deepEqual([...SESSION_HOSTS].sort(), listHostIds().sort());
+});
+
+test("journal 首次写入就是 0600", (t) => {
+  if (process.platform === "win32") {
+    t.skip("Windows 上 chmod 是空操作");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "ans-verify-mode-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  appendEntry(root, {
+    id: "op-mode",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "claude",
+    status: "done",
+    files: [],
+  });
+  assert.equal(statSync(join(root, "journal.jsonl")).mode & 0o777, 0o600);
 });
 
 test("会话层失败不改 entry.status：done + failed check 不算中断；config 账本没有 checks", async (t) => {
