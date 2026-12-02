@@ -10,7 +10,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, listHostIds, binOnPath, INSTALL_BINS, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -545,9 +546,9 @@ export function runHostStatus(
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
-  const missing = INSTALL_BINS.filter((b) => !binOnPath(b));
+  const missing = PRODUCT_COMMANDS.filter((b) => !binOnPath(b));
   if (missing.length === 0) {
-    lines.push(`  ✓ 全部就位（${INSTALL_BINS.length} 个 bin 都能找到）`);
+    lines.push(`  ✓ 全部就位（${PRODUCT_COMMANDS.length} 个 bin 都能找到）`);
   } else {
     lines.push(`  ! 未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说）`);
   }
