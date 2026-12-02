@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
+import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import {
   PiAgentRuntime,
   type PiAgentRuntimeOptions,
@@ -26,7 +27,7 @@ export function makeDomain(overrides: Partial<DomainConfigPort> = {}): DomainCon
 }
 
 const noopRetriever: RetrieverPort = {
-  async search() {
+  async search(): Promise<FusedEnvelope> {
     return {
       results: [],
       answers: [],
