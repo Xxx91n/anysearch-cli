@@ -4,11 +4,11 @@
 // it into the active domain's [sources] urlAllowlist and drops matching pending entries.
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { ansProjectHitlPath, atomicWriteFile, canonicalVersion, defaultDomainsDirs, domainTomlPath, emitConfigChangeAudit, loadDomainByNameIn } from "@anysearch-cli/store";
+import { ansProjectHitlPath, atomicWriteFileVerified, canonicalVersion, defaultDomainsDirs, domainTomlPath, emitConfigChangeAudit, loadDomainAtPath, loadDomainByNameIn } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { domainSearchDirs } from "../db";
 import { captureHostEnv, resolveDbPath, type HostEnv } from "@anysearch-cli/kernel";
-import { hostMatchesEntry } from "@anysearch-cli/retriever";
+import { hostMatchesEntry, hostnameProblem, normalizeHostname } from "@anysearch-cli/retriever";
 
 interface HitlEntry {
   url: string;
@@ -65,28 +65,40 @@ function allowHost(host: string, hostEnv: HostEnv): boolean {
     if (alIdx >= 0) {
       const m = lines[alIdx]!.match(/^(.*urlAllowlist\s*=\s*\[)([^\]]*)(\].*)$/);
       if (!m) throw new Error("cannot parse urlAllowlist line: " + lines[alIdx]);
-      const hosts = m[2]!.split(",").map((s) => s.trim().replace(/^"|"$/g, "")).filter(Boolean);
-      hosts.push(host);
+      // Rewrite the whole line in the canonical spelling: a `example.com.` an
+      // older CLI left behind becomes `example.com`, not a second copy of it.
+      const hosts = [...new Set([
+        ...m[2]!.split(",").map((s) => normalizeHostname(s.trim().replace(/^"|"$/g, ""))).filter(Boolean),
+        host,
+      ])];
       next = [...lines];
       next[alIdx] = m[1] + hosts.map((h) => '"' + h + '"').join(", ") + m[3];
     } else {
       next = [...lines.slice(0, srcStart + 1), 'urlAllowlist = ["' + host + '"]', ...lines.slice(srcStart + 1)];
     }
   }
-  // D5: structured atomic write (tmp + rename); round-trip verify below.
-  atomicWriteFile(tomlPath, next.join("\n"));
-  // Verify: the written TOML must still parse and expose the host.
-  const schema = loadDomainByNameIn(domainName, dirs);
-  if (!(schema.sources.urlAllowlist ?? []).includes(host)) {
-    throw new Error("allowlist write did not round-trip for host" + host);
-  }
+  // D5: structured atomic write (tmp + rename). The new TOML has to load while
+  // it is still the temp copy, so a bad entry never reaches the real file (#774).
+  let after: { allow: string[]; deny: string[] } = { allow: [], deny: [] };
+  atomicWriteFileVerified(tomlPath, next.join("\n"), (tmp) => {
+    const written = loadDomainAtPath(tmp, dirs);
+    after = {
+      allow: written.sources.urlAllowlist ?? [],
+      deny: written.sources.urlDenylist ?? [],
+    };
+    // Parsing is not the same as landing: the line splice above could have put
+    // the host in the wrong section, and that must fail before the rename.
+    if (!after.allow.includes(host)) {
+      throw new Error("allowlist write did not round-trip for host " + host);
+    }
+  });
   // D8: ConfigChange audit event into the local trace store (fail-open).
   void emitConfigChangeAudit(resolveDbPath(hostEnv.env), {
     actor: "cli",
     source: "cli",
     path: tomlPath,
-    change: { before: beforeHosts, after: schema.sources.urlAllowlist ?? [] },
-    policyVersion: canonicalVersion(schema.sources.urlAllowlist ?? [], schema.sources.urlDenylist ?? []),
+    change: { before: beforeHosts, after: after.allow },
+    policyVersion: canonicalVersion(after.allow, after.deny),
   });
   return true;
 }
@@ -128,19 +140,26 @@ export async function runHitl(args: string[]): Promise<number> {
   }
 
   if (sub === "review" && allowHostArg) {
-    const host = allowHostArg.trim().toLowerCase().replace(/^\.+/, "");
-    if (!/^[a-z0-9.-]+$/.test(host)) {
-      process.stderr.write("ans hitl: invalid host" + allowHostArg + "\n");
+    // Same predicate the schema uses, before anything is written: a name the
+    // loader would reject stops here, with the reason, and the TOML keeps the
+    // bytes it had (#774).
+    const problem = hostnameProblem(allowHostArg);
+    if (problem) {
+      process.stderr.write(
+        "ans hitl: " + JSON.stringify(allowHostArg) + " is not a hostname: " + problem
+        + ". Write the site on its own, like example.com\n",
+      );
       return 1;
     }
+    const host = normalizeHostname(allowHostArg);
     const changed = allowHost(host, hostEnv);
     const queueFile = ansProjectHitlPath(hostEnv.cwd);
     const remaining = readQueue(queueFile).filter((e) => !hostMatchesEntry(host, e.host));
     mkdirSync(dirname(queueFile), { recursive: true });
     writeFileSync(queueFile, remaining.map((e) => JSON.stringify(e)).join("\n") + (remaining.length ? "\n" : ""), "utf8");
     process.stdout.write(
-      (changed ? "allowed " + host : "already allowed" + host) +
-      "; queue now" + remaining.length + " pending\n",
+      (changed ? "allowed " + host : "already allowed " + host) +
+      "; queue now " + remaining.length + " pending\n",
     );
     return 0;
   }

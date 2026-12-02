@@ -141,6 +141,15 @@ export function loadDomainByName(
   return loadDomain(tomlPath, parentLookup(dirs, lookup));
 }
 
+/**
+ * Load a domain TOML that is not at its final path yet — a temp copy waiting to
+ * be renamed over the real file. `domainsDirs` is the chain the real file will
+ * live on, so a `base` resolves exactly as it would after the rename (#774).
+ */
+export function loadDomainAtPath(tomlPath: string, domainsDirs: string[]): DomainSchema {
+  return loadDomain(tomlPath, parentLookup(domainsDirs));
+}
+
 // B1: domains-dir resolution chain. Each entry IS a domains directory
 // (contains <name>.toml directly). Lets an installed CLI find the builtin
 // domains shipped inside the package while CWD stays the first-class override.

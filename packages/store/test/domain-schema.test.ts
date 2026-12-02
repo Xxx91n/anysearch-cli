@@ -96,6 +96,31 @@ let goodOk = true;
 try { validate(goodHosts); } catch { goodOk = false; }
 assert("valid hostnames pass (case tolerated, canonicalized downstream)", goodOk);
 
+// #774: the check is per label, and the schema keeps the canonical spelling.
+// `example..com` and `a-.com` used to pass the old single regex and sit in the
+// file as entries that can never match anything.
+const deadEntries = resolve({ name: "dead", rag: { adapter: "x" }, sources: { urlAllowlist: ["example..com", "a-.com"] } } as unknown as RawDomain, () => undefined);
+let deadThrew = "";
+try { validate(deadEntries); } catch (e) { deadThrew = (e as Error).message; }
+assert("#774 an empty label and a dangling hyphen are rejected, each named with its reason",
+  deadThrew.includes("example..com") && deadThrew.includes("empty label") &&
+  deadThrew.includes("a-.com") && deadThrew.includes("hyphen"));
+
+const dotted = resolve({ name: "dotted", rag: { adapter: "x" }, sources: { urlAllowlist: ["example.com.", ".example.com", "example.com"] } } as unknown as RawDomain, () => undefined);
+validate(dotted);
+assert("#774 trailing and leading dots normalize to one canonical entry",
+  (dotted.sources.urlAllowlist ?? []).join(",") === "example.com");
+
+const denyDotted = resolve({ name: "denydotted", rag: { adapter: "x" }, sources: { urlDenylist: ["Evil.COM."] } } as unknown as RawDomain, () => undefined);
+validate(denyDotted);
+assert("#774 the deny list is normalized the same way",
+  (denyDotted.sources.urlDenylist ?? []).join(",") === "evil.com");
+
+const oneLabel = resolve({ name: "lan", rag: { adapter: "x" }, sources: { urlAllowlist: ["localhost", "1.2.3.4", "xn--fsq.example"] } } as unknown as RawDomain, () => undefined);
+let oneLabelOk = true;
+try { validate(oneLabel); } catch { oneLabelOk = false; }
+assert("#774 a single label, dotted-decimal IPv4 and punycode stay legal", oneLabelOk);
+
 // sources.vertical — parse + resolve chain
 // + shape-only validation (no vocabulary enum; unknown values NOT rejected).
 
