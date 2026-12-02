@@ -82,7 +82,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   };
 }
 
-/** 喂一次录制载荷，按下面的分支给结论。 */
+/** 喂一次录制载荷；判定见 evaluate()。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
   if (!existsSync(options.bin)) {
     return Promise.resolve({
