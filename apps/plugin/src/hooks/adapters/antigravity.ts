@@ -29,7 +29,7 @@
 // ephemeralMessage injectSteps by the next invocation event.
 
 import { isAnsTool, unwrapToolResponse } from "../core.js";
-import { HOOK_ERROR_PREFIX } from "../error-prefix.js";
+import { HOOK_ERROR_PREFIX } from "@anysearch-cli/kernel/hook-error-prefix";
 import { resolveHookProject } from "../project-identity.js";
 import { indexToProject } from "../index-entries.js";
 import { makePostToolUseDecision } from "../distill.js";

@@ -7,6 +7,7 @@
 //
 // 两个入口走同一段代码，说的就是同一件事；不各写一份。
 
+import { errorText } from "../error-text.js";
 import { resolve } from "node:path";
 import { ansInstallMigrationsDir } from "@anysearch-cli/store/paths";
 import {
@@ -116,7 +117,7 @@ export async function runUpgradeInstall(
   try {
     inspection = inspectInstall(prefix, prefixSource);
   } catch (e) {
-    err("ans upgrade install: 看不了 " + prefix + "（" + errText(e) + "）\n");
+    err("ans upgrade install: 看不了 " + prefix + "（" + errorText(e) + "）\n");
     return 1;
   }
 
@@ -153,7 +154,7 @@ export async function runUpgradeInstall(
       ...(opts.now ? { now: opts.now } : {}),
     });
   } catch (e) {
-    err("ans upgrade install: 没执行（" + errText(e) + "）\n");
+    err("ans upgrade install: 没执行（" + errorText(e) + "）\n");
     return 1;
   }
 
@@ -203,10 +204,6 @@ export async function runUpgradeInstall(
   }
   out("[安装] 换好了。重开终端和宿主：已经在跑的进程还执行着旧代码，重启或重连才会用上新版。\n");
   return 0;
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /**

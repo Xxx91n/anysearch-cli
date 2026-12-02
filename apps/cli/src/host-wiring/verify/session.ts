@@ -3,15 +3,16 @@
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
 import { errorText } from "../../error-text.js";
-import { HOOK_ERROR_PREFIX } from "../../../../plugin/src/hooks/error-prefix.js";
+import { HOOK_ERROR_PREFIX } from "@anysearch-cli/kernel/hook-error-prefix";
 import {
   ChildProbe,
+  OUTPUT_LIMIT,
   stderrSuffix,
   type ProbeOutcome,
   type ProbeOutput,
   type VerifySpawn,
 } from "./child.js";
-import { isRecord } from "./guards.js";
+import { isRecord } from "../../type-guards.js";
 import type { SessionPayload } from "./payloads.js";
 
 // 适配器 fail-open 时只往 stderr 写这一种行；前缀跟插件共用一份常量，
@@ -39,6 +40,12 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   const text = output.stdout.trim();
   if (!text) {
     return { state: "failed", detail: `stdout 是空的（退出码 0）${stderrSuffix(output)}` };
+  }
+  if (output.stdoutTruncated) {
+    return {
+      state: "failed",
+      detail: `stdout 超过 ${OUTPUT_LIMIT} 字节被截断，没法当完整 JSON 解析${stderrSuffix(output)}`,
+    };
   }
   let parsed: unknown;
   try {
@@ -77,6 +84,12 @@ export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome
       state: "failed",
       detail: `找不到当前产品的 hook bin：${options.bin}`,
     });
+  }
+
+  try {
+    options.payload.prepare?.(options.cwd);
+  } catch (error) {
+    return Promise.resolve({ state: "failed", detail: `准备探针现场失败：${errorText(error)}` });
   }
 
   let probe: ChildProbe;

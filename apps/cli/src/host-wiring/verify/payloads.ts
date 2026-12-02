@@ -5,7 +5,9 @@
 // 载荷故意用一句普通的 query、cwd 由探针给一个中性临时目录：没有项目身份时
 // 适配器会回「project index unavailable」，这是稳定的 additionalContext，
 // 不依赖用户当前项目、服务或密钥。
-import { isRecord } from "./guards.js";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { isRecord } from "../../type-guards.js";
 
 export const SESSION_HOSTS = ["claude", "codex", "codebuddy", "antigravity"] as const;
 export type SessionHost = (typeof SESSION_HOSTS)[number];
@@ -18,9 +20,12 @@ export interface SessionPayload {
   stdin: (cwd: string) => Record<string, unknown>;
   /** 通过返回 null；不通过返回缺什么。 */
   checkEnvelope: (value: Record<string, unknown>) => string | null;
+  /** 起进程前在探针目录里铺的现场（antigravity 的 pending 暂存）。 */
+  prepare?: (cwd: string) => void;
 }
 
 const TOOL_INPUT = { query: "ans host verify" };
+const ANTIGRAVITY_PENDING_TEXT = "ans host verify pending card";
 const PROVENANCE_PREFIX = "docs/per-platform-verification.md（历史人工记录，不是本次探针结论） — ";
 
 function checkHookSpecificOutput(value: Record<string, unknown>, requireEventName: boolean): string | null {
@@ -91,13 +96,19 @@ export const SESSION_PAYLOADS: Record<SessionHost, SessionPayload> = {
       conversationId: "ans-host-verify",
       invocationNum: 0,
       workspacePaths: [cwd],
+      artifactDirectoryPath: join(cwd, ".antigravity"),
       stepIdx: 0,
     }),
+    prepare: (cwd) => {
+      const dir = join(cwd, ".antigravity");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "anysearch-pending.jsonl"), JSON.stringify({ text: ANTIGRAVITY_PENDING_TEXT }) + "\n");
+    },
     checkEnvelope: (value) => {
       const steps = value.injectSteps;
       if (!Array.isArray(steps) || steps.length === 0) return "缺少 injectSteps";
       const hasMessage = steps.some(
-        (step) => isRecord(step) && typeof step.ephemeralMessage === "string" && step.ephemeralMessage.length > 0,
+        (step) => isRecord(step) && step.ephemeralMessage === ANTIGRAVITY_PENDING_TEXT,
       );
       return hasMessage ? null : "injectSteps 里没有 ephemeralMessage";
     },

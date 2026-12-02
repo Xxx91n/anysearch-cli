@@ -30,6 +30,7 @@
 //
 // Run from tests: pnpm --filter @anysearch-cli/cli test
 
+import { errorText } from "./error-text.js";
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, ensureOwnerOnlyDb, openTaskRegistry, type RegisteredProcess, type RegisteredTask, type TaskRegistry, type TaskRole } from "@anysearch-cli/store";
 import { executingBuildId } from "./build-identity";
@@ -153,7 +154,7 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
       taskRecord = registry.registerTask({ kind, role, entry: "cli" });
     } catch (e) {
       if (e instanceof AdmissionClosedError) admissionRefusal = e;
-      else warnOnce("task registration failed (" + (e instanceof Error ? e.message : String(e)) + ") — continuing without task registration");
+      else warnOnce("task registration failed (" + errorText(e) + ") — continuing without task registration");
     }
     if (taskRecord) {
       identity = { taskId: taskRecord.taskId, kind, role, attachSession: (s) => taskRecord!.attachSession(s) };

@@ -4,7 +4,7 @@
 // --verify=config 的账本没有 checks、会话层失败不改 entry.status。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -13,6 +13,7 @@ import { verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
 import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
+import { productBin } from "../../src/host-wiring/verify/commands.js";
 
 class FakeChild {
   readonly stdout = new PassThrough();
@@ -155,6 +156,7 @@ test("进程层：用当前产品的绝对路径起，5 个工具名对得上才
   assert.equal(checks.length, 1);
   assert.equal(checks[0].layer, "process");
   assert.equal(checks[0].state, "ok", checks[0].detail);
+  assert.match(checks[0].detail, /协商协议 2025-11-25/);
   assert.ok(checks[0].ms >= 0);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, process.execPath);
@@ -251,6 +253,18 @@ test("stdout 混了非 JSON 行：跳过它，后面的协议回包照常认", a
   assert.equal(checks[0].state, "ok", checks[0].detail);
 });
 
+test("子进程异步 error：failed，不把异常抛给调用方", async () => {
+  const { spawn, children } = spawnStub((child) => {
+    child.onKill = () => closeSoon(child, 0);
+  });
+  const pending = verifyHost("claude", "project", ["process"], { spawn });
+  children[0].emitError(new Error("ENOENT"));
+  const checks = await pending;
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /起子进程失败/);
+  assert.match(checks[0].detail, /ENOENT/);
+});
+
 test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时不是 ok", async () => {
   const { spawn, children } = spawnStub((child) => {
     child.onKill = (signal) => {
@@ -333,7 +347,7 @@ test("codex / codebuddy 的 provenance 各说各的", async () => {
 
 test("antigravity：喂 PreInvocation，拿到 injectSteps 才算认得出", async () => {
   const calls: string[] = [];
-  const base = spawnStub(sessionResponder(JSON.stringify({ injectSteps: [{ ephemeralMessage: "routing card" }] })));
+  const base = spawnStub(sessionResponder(JSON.stringify({ injectSteps: [{ ephemeralMessage: "ans host verify pending card" }] })));
   const spawn: VerifySpawn = (command, args, options) => {
     calls.push(args[1]);
     return base.spawn(command, args, options);
@@ -342,6 +356,33 @@ test("antigravity：喂 PreInvocation，拿到 injectSteps 才算认得出", asy
   assert.equal(checks[0].state, "ok", checks[0].detail);
   assert.equal(calls[0], "PreInvocation");
   assert.match(checks[0].provenance ?? "", /Antigravity CLI \(agy\) 1\.2\.5/);
+});
+
+test("会话层失败分支：退出码非 0、stdout 不是 JSON、stdout 不是对象", async () => {
+  const exit = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "", 1));
+  const a = await verifyHost("claude", "project", ["session"], { spawn: exit.spawn });
+  assert.equal(a[0].state, "failed");
+  assert.match(a[0].detail, /退出码 1/);
+
+  const notJson = spawnStub(sessionResponder("not json"));
+  const b = await verifyHost("claude", "project", ["session"], { spawn: notJson.spawn });
+  assert.equal(b[0].state, "failed");
+  assert.match(b[0].detail, /stdout 不是 JSON/);
+
+  for (const wrongShape of ["[]", JSON.stringify("string")]) {
+    const shape = spawnStub(sessionResponder(wrongShape));
+    const c = await verifyHost("claude", "project", ["session"], { spawn: shape.spawn });
+    assert.equal(c[0].state, "failed", wrongShape);
+    assert.match(c[0].detail, /不是对象/, wrongShape);
+  }
+});
+
+test("stdout 超 32KB：先说被截断，不误报 JSON 格式", async () => {
+  const big = "x".repeat(40 * 1024);
+  const { spawn } = spawnStub(sessionResponder(big));
+  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  assert.equal(checks[0].state, "failed");
+  assert.match(checks[0].detail, /被截断/);
 });
 
 test("stderr 里正常的 decode 字样不算解码失败", async () => {
@@ -384,6 +425,39 @@ test("只跑请求的层：process 不喂 hook，session 不起 MCP", async () =
   assert.ok(sessionOnly.children[0].written.includes("PreToolUse"), "喂的是录制的宿主载荷");
 });
 
+test("两层一起跑：顺序固定，共用一个临时目录，跑完删掉", async () => {
+  const names = ["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"];
+  const mcp = spawnStub(mcpResponder(names));
+  const hook = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const cwds: string[] = [];
+  const spawn: VerifySpawn = (command, args, options) => {
+    cwds.push(options.cwd);
+    return args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : hook.spawn(command, args, options);
+  };
+  const checks = await verifyHost("claude", "project", ["process", "session"], { spawn });
+  assert.deepEqual(checks.map((check) => check.layer), ["process", "session"]);
+  assert.equal(cwds.length, 2);
+  assert.equal(cwds[0], cwds[1]);
+  assert.equal(existsSync(cwds[0]), false, "临时目录用完要删");
+});
+
+test("productBin：package.json 是 null、没有 bin、没有这条命令都带原因返回", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "ans-product-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, "package.json"), "null");
+  assert.deepEqual(productBin(root, "ans-mcp"), { ok: false, detail: `${root}/package.json 不是对象` });
+
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x" }));
+  const noBin = productBin(root, "ans-mcp");
+  assert.equal(noBin.ok, false);
+  if (!noBin.ok) assert.match(noBin.detail, /没有可用的 bin 映射/);
+
+  writeFileSync(join(root, "package.json"), JSON.stringify({ bin: { other: "bin/other.cjs" } }));
+  const noCommand = productBin(root, "ans-mcp");
+  assert.equal(noCommand.ok, false);
+  if (!noCommand.ok) assert.match(noCommand.detail, /没有 ans-mcp 这条 bin/);
+});
+
 test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数组", async () => {
   const { spawn, children } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
   assert.deepEqual(await verifyHost("codex", "project", ["process", "session"], { spawn }), []);
@@ -410,7 +484,23 @@ test("journal 首次写入就是 0600", (t) => {
     status: "done",
     files: [],
   });
-  assert.equal(statSync(join(root, "journal.jsonl")).mode & 0o777, 0o600);
+  const file = join(root, "journal.jsonl");
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+
+  // 老文件先是松的，追加前要先收紧。
+  const loose = mkdtempSync(join(tmpdir(), "ans-verify-mode-loose-"));
+  t.after(() => rmSync(loose, { recursive: true, force: true }));
+  const looseFile = join(loose, "journal.jsonl");
+  writeFileSync(looseFile, "", { mode: 0o644 });
+  appendEntry(loose, {
+    id: "op-mode-2",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "claude",
+    status: "done",
+    files: [],
+  });
+  assert.equal(statSync(looseFile).mode & 0o777, 0o600);
 });
 
 test("会话层失败不改 entry.status：done + failed check 不算中断；config 账本没有 checks", async (t) => {

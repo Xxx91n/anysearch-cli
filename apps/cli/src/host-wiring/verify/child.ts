@@ -17,6 +17,9 @@ export interface ProbeOutcome {
 export interface ProbeOutput {
   stdout: string;
   stderr: string;
+  /** 超过 OUTPUT_LIMIT：内容已经少了一截，别再当完整 JSON 解析。 */
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
 }
 
 export interface VerifyChild {
@@ -42,8 +45,10 @@ export type VerifySpawn = (
 export const defaultVerifySpawn: VerifySpawn = (command, args, options) =>
   spawn(command, args, options) as unknown as VerifyChild;
 
-/** 默认 5 秒，与写进宿主配置的 hook timeout 同值。 */
-export const DEFAULT_VERIFY_TIMEOUT_MS = 5_000;
+/** hook 层默认 5 秒，与写进宿主配置的 hook timeout 同值。 */
+export const DEFAULT_SESSION_TIMEOUT_MS = 5_000;
+/** MCP 进程层默认 60 秒，与 hosts.ts 里 MCP 注册的 startup_timeout_sec 同值。 */
+export const DEFAULT_MCP_TIMEOUT_MS = 60_000;
 /** SIGTERM 之后等这么久再 SIGKILL。 */
 export const DEFAULT_KILL_GRACE_MS = 500;
 /** SIGKILL 之后最多再等几个宽限期，防止 CLI 被一个收不掉的子进程挂住。 */
@@ -66,6 +71,10 @@ interface KillLadder {
  * Design: 结论先定、进程后收。这里只负责收拾进程——SIGTERM，宽限后
  * SIGKILL，再给一个硬上限免得 CLI 挂死；调用方不能把「我发了信号」当成
  * 探针通过。
+ *
+ * skill-store.ts 的 isDirty 也有一小段 SIGTERM→SIGKILL，但它只回一个
+ * boolean、看到第一行就主动收，和这里的「等结论 / 输出上限 / 硬上限翻案」
+ * 不是一套契约；硬并过来会把 host-wiring 的类型拖进安装流程，先留两套。
  */
 function startKillLadder(child: VerifyChild, killGraceMs: number, onHardCap: () => void): KillLadder {
   const killTimer = setTimeout(() => {
@@ -105,6 +114,8 @@ export class ChildProbe {
   private settled = false;
   private stdoutText = "";
   private stderrText = "";
+  private stdoutTruncated = false;
+  private stderrTruncated = false;
   private ladder: KillLadder | undefined;
   private timeoutTimer: NodeJS.Timeout | undefined;
 
@@ -116,15 +127,15 @@ export class ChildProbe {
 
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string | Buffer) => {
-      if (this.stdoutText.length < OUTPUT_LIMIT) {
-        this.stdoutText = (this.stdoutText + String(chunk)).slice(0, OUTPUT_LIMIT);
-      }
+      const next = this.stdoutText + String(chunk);
+      if (next.length > OUTPUT_LIMIT) this.stdoutTruncated = true;
+      this.stdoutText = next.slice(0, OUTPUT_LIMIT);
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk: string | Buffer) => {
-      if (this.stderrText.length < OUTPUT_LIMIT) {
-        this.stderrText = (this.stderrText + String(chunk)).slice(0, OUTPUT_LIMIT);
-      }
+      const next = this.stderrText + String(chunk);
+      if (next.length > OUTPUT_LIMIT) this.stderrTruncated = true;
+      this.stderrText = next.slice(0, OUTPUT_LIMIT);
     });
 
     // 异步 EPIPE 没人接会直接把 CLI 弄崩；这是探针最该抓的坏安装场景之一。
@@ -145,7 +156,12 @@ export class ChildProbe {
   }
 
   output(): ProbeOutput {
-    return { stdout: this.stdoutText, stderr: this.stderrText };
+    return {
+      stdout: this.stdoutText,
+      stderr: this.stderrText,
+      stdoutTruncated: this.stdoutTruncated,
+      stderrTruncated: this.stderrTruncated,
+    };
   }
 
   stderrSuffix(): string {

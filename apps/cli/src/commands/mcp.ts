@@ -1,6 +1,7 @@
 // ans mcp subcommand: forward to the packaged MCP entry.
 // Passes every argument through unchanged; the entry's own flags are --transport and --port.
 
+import { errorText } from "../error-text.js";
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +39,7 @@ export async function runMcp(args: string[]): Promise<number> {
     });
     child.on("error", (e) => {
       cleanup();
-      process.stderr.write("ans mcp: failed to start MCP server: " + (e instanceof Error ? e.message : String(e)) + "\n");
+      process.stderr.write("ans mcp: failed to start MCP server: " + errorText(e) + "\n");
       resolve(1);
     });
   });

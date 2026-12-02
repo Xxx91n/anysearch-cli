@@ -15,6 +15,9 @@ export function productBin(root: string, command: string): ProductBin {
   } catch (error) {
     return { ok: false, detail: `读不了 ${root}/package.json：${errorText(error)}` };
   }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, detail: `${root}/package.json 不是对象` };
+  }
   if (typeof parsed.bin !== "object" || parsed.bin === null || Array.isArray(parsed.bin)) {
     return { ok: false, detail: `${root}/package.json 没有可用的 bin 映射` };
   }

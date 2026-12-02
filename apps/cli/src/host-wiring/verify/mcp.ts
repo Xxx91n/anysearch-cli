@@ -11,7 +11,7 @@ import {
   type ProbeOutcome,
   type VerifySpawn,
 } from "./child.js";
-import { isRecord } from "./guards.js";
+import { isRecord } from "../../type-guards.js";
 
 // 真正对外注册的是 apps/mcp 的 TOOL_REGISTRY；它和 KernelToolSchemas 的名字
 // 由 apps/mcp 的 sdk-v2-schema 测试钉成双向相等，这里直接用 kernel 的 key。
@@ -70,6 +70,7 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
   }
 
   let started = false;
+  let negotiatedProtocol = "";
   let stdoutBuf = "";
 
   const send = (message: unknown) => {
@@ -97,6 +98,9 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
       }
       if (!started) {
         started = true;
+        negotiatedProtocol = isRecord(message.result) && typeof message.result.protocolVersion === "string"
+          ? message.result.protocolVersion
+          : "";
         send({ jsonrpc: "2.0", method: "notifications/initialized" });
         send({ jsonrpc: "2.0", id: TOOLS_ID, method: "tools/list", params: {} });
       }
@@ -126,7 +130,10 @@ export function probeMcp(options: McpProbeOptions): Promise<ProbeOutcome> {
     const missing = expected.filter((name) => !actual.includes(name));
     const extra = actual.filter((name) => !expected.includes(name));
     if (missing.length === 0 && extra.length === 0) {
-      probe.conclude({ state: "ok", detail: `${expected.length} 个工具名对得上：${actual.join(", ")}` });
+      probe.conclude({
+        state: "ok",
+        detail: `${expected.length} 个工具名对得上：${actual.join(", ")}；协商协议 ${negotiatedProtocol || "未回显"}`,
+      });
       return;
     }
     probe.conclude({
