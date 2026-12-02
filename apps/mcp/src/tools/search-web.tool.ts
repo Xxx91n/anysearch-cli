@@ -8,7 +8,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, serializeSearchReport, type CompositionResult, type RunRecordPort, type SessionPort } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, serializeSearchReport, type CompositionResult, type RunRecordPort, type SearchWebInput, type SessionPort } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -41,7 +41,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
         // public schema (additionalProperties:false) — exposing it is a feature
         // decision, not hygiene; the dead destructure is removed, engine
         // default (10) rules uniformly across surfaces.
-        const { query, mode, verticalDomain, verticalSubDomain, verticalParams } = args as { query: string; mode?: string; verticalDomain?: string; verticalSubDomain?: string; verticalParams?: Record<string, unknown> };
+        const { query, mode, verticalDomain, verticalSubDomain, verticalParams } = args as SearchWebInput;
         // args validated by AJV upstream (fromJsonSchema).
         // + /: guard +
         // assembly share buildVerticalSpec — the copy below is this surface's
@@ -57,7 +57,7 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
         const budget = beginToolBudget(eng, "search_web");
         if ("stop" in budget) return budget.stop;
         try {
-          const resolvedMode = (mode ?? "fast") as "fast" | "index" | "deep" | "answer";
+          const resolvedMode = mode ?? "fast";
           const envelope = await eng.retriever.search({
             query,
             mode: resolvedMode,

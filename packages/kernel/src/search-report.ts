@@ -17,8 +17,11 @@ import type { CompositionResult } from "./composition";
  * so a test can pass only what the assembly reads. */
 export type SearchReportEngine = Pick<
   CompositionResult,
-  "requestTimeoutMs" | "retriever" | "credentialSources" | "providerBuildErrors"
->;
+  "requestTimeoutMs" | "retriever" | "credentialSources"
+> & {
+  /** Hand-built engines may omit a build-error record; assembly normalizes it. */
+  providerBuildErrors?: Record<string, string>;
+};
 
 export interface AssembleSearchReportInput {
   envelope: FusedEnvelope;

@@ -1,10 +1,9 @@
-// One search's report, and the one pure serializer every surface calls.
+// One search's report and the one pure serializer every surface calls.
 //
-// Design: the report is the value both halves of a tool response come from.
-// Types live here (retriever) because both hosts read them; the facts only the
-// engine knows — deadline, credential-generation fallback, build errors — are
-// filled by kernel's assembleSearchReport, so this module stays a pure function
-// over a report value.
+// Types live here because both hosts read them; the facts only the engine
+// knows — deadline, credential-generation fallback, build errors — are filled
+// by kernel's assembleSearchReport, so this module stays a pure function over
+// a report value.
 import type { AttributionReport } from "./attribution";
 import type {
   AbstainMarker,
@@ -136,18 +135,18 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** The four frozen wire keys for a degraded fanout, or undefined when nothing
- * failed and every arm built. */
-export type FailureWireFields = Pick<
-  SerializedSearchReport,
-  "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors"
->;
+/** The four failure keys a successful result carries. */
+export interface FailureWireFields {
+  providersFailed: string[];
+  providerErrorClasses: Record<string, ProviderErrorClass>;
+  providerErrorHints?: Record<string, string>;
+  providerBuildErrors: Record<string, string>;
+}
 
 /**
- * Design: the one mapping from arm facts to the failure keys. The report
- * serializer and apps/mcp's `providerFailureMetadata` both call this, so a
- * change to the gating, the maps, or the hint slot cannot land in one surface
- * alone. `hints` is passed in because only the kernel owns the remedy table.
+ * Returns undefined when no arm failed and no arm failed to build; otherwise
+ * the four wire keys. `hints` arrives precomputed because only the kernel owns
+ * the remedy table.
  */
 export function failureWireFields(input: {
   failed: readonly string[];
@@ -166,14 +165,6 @@ export function failureWireFields(input: {
     providerBuildErrors: { ...buildErrors },
   };
 }
-
-/**
- * The two halves' one sanctioned difference lives in `placeholders` inside
- * `serializeSearchReport`: the text half always writes those keys (null when
- * absent) so a model reading only the text never has to tell "absent" from
- * "this build forgot"; the structured half omits them when absent. Do not add
- * per-surface field lists anywhere else.
- */
 
 function failureFields(
   report: SearchReport,
@@ -196,10 +187,21 @@ function failureFields(
   });
 }
 
+function armStateFields(
+  coverage: SearchReport["coverage"],
+): Pick<SerializedSearchReport, "partial" | "armStateUnknown"> {
+  if (coverage.armStateUnknown) return { armStateUnknown: coverage.armStateUnknown };
+  if (coverage.partial === "unknown") return {};
+  return { partial: coverage.partial };
+}
+
 /**
- * The one serializer. Same report in, one wire object out; the surface picks
- * the null-placeholder rule above and nothing else. Field order follows the
- * historical text half so moving onto this function does not reorder output.
+ * The one serializer. Same report in, one wire object out. The text half keeps
+ * the three null placeholders (attribution, abstain, vertical) so a model
+ * reading only the text never has to tell "absent" from "this build forgot";
+ * the structured half omits them when absent. That is the only difference.
+ * Field order follows the historical text half, so moving onto this function
+ * does not reorder output.
  */
 export function serializeSearchReport(report: SearchReport, surface: SearchReportSurface = "text"): SerializedSearchReport {
   // Design: this serializer projects exactly one round. search_web is the only
@@ -222,9 +224,6 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   // structured half drops a null. This is the only difference between the two
   // serializations of the same report value.
   const placeholders = { attribution, abstain, vertical };
-  // Field order follows the historical text half, so moving onto this function
-  // does not reorder its output. The structured half uses the same order: one
-  // serializer, one shape, the placeholders below pick what is emitted.
   return {
     ...(report.input.query !== undefined ? { query: report.input.query } : {}),
     ...(report.input.question !== undefined ? { question: report.input.question } : {}),
@@ -240,11 +239,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
     providersCancelled: round.arms.cancelled,
     // "unknown" means the arm state could not be read; false would claim a
     // complete pool, so the key is left out and armStateUnknown names the round.
-    ...(report.coverage.armStateUnknown
-      ? { armStateUnknown: report.coverage.armStateUnknown }
-      : report.coverage.partial === "unknown"
-        ? {}
-        : { partial: report.coverage.partial }),
+    ...armStateFields(report.coverage),
     deadlineMs: report.timing.deadlineMs,
     providerElapsedMs: round.timing.providerElapsedMs,
     credentialSources: report.credentials.generation,
