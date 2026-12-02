@@ -1683,7 +1683,7 @@ function makeMockStreamFn(decision: string): any {
     // schema of a successful re-read.
     const probe = (runtime as any).domainReloader();
     assert(probe.kind === "reloaded", "#188: the mid-run reload sees the new file");
-    (runtime as any).opts.domain = probe.schema;
+    (runtime as any).opts.domain.config = probe.schema;
     (runtime as any).pendingBudgetRefresh = true;
 
     const resumed: any[] = [];
