@@ -163,6 +163,26 @@ test("进程层：用当前产品的绝对路径起，5 个工具名对得上才
   assert.ok(calls[0].args[0].endsWith(join("bin", "ans-mcp.cjs")), calls[0].args[0]);
 });
 
+test("隔离环境：ANS_* 全摘，HOME/USERPROFILE 落在探针目录", async () => {
+  const seen: Array<{ cwd: string; env: NodeJS.ProcessEnv }> = [];
+  const base = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
+  const spawn: VerifySpawn = (command, args, options) => {
+    seen.push({ cwd: options.cwd, env: options.env });
+    return base.spawn(command, args, options);
+  };
+  process.env.ANS_VERIFY_TEST = "should-be-dropped";
+  try {
+    const checks = await verifyHost("claude", "project", ["process"], { spawn });
+    assert.equal(checks[0].state, "ok", checks[0].detail);
+  } finally {
+    delete process.env.ANS_VERIFY_TEST;
+  }
+  assert.equal(seen.length, 1);
+  assert.equal(Object.keys(seen[0].env).some((key) => key.startsWith("ANS_")), false);
+  assert.ok((seen[0].env.HOME ?? "").startsWith(seen[0].cwd), seen[0].env.HOME);
+  assert.ok((seen[0].env.USERPROFILE ?? "").startsWith(seen[0].cwd), seen[0].env.USERPROFILE);
+});
+
 test("协议回显不是请求值：failed，不把没协商当 ok", async () => {
   const { spawn } = spawnStub(mcpResponder(["search_web"], "", "2024-11-05"));
   const checks = await verifyHost("claude", "project", ["process"], { spawn });

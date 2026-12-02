@@ -1,4 +1,4 @@
-// 会话层：把该宿主的录制载荷喂给当前产品的 hook bin，五件事都得对：
+// 会话层：把该宿主的录制载荷喂给当前产品的 hook bin，六件事都得对：
 // 退出码 0、stdout 没被截断、能解析成对象、信封字段齐、stderr 没有适配器报错行。
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
@@ -73,7 +73,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   if (output.stderrTruncated) {
     return {
       state: "failed",
-      detail: `stderr 超过 ${OUTPUT_LIMIT} 个字符被截断，没法确认后面没有适配器报错行`,
+      detail: `stderr 超过 ${OUTPUT_LIMIT} 个字符被截断，没法确认后面没有适配器报错行${stderrSuffix(output)}`,
     };
   }
   return {
@@ -83,7 +83,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   };
 }
 
-/** 喂一次录制载荷，按五件事给结论。 */
+/** 喂一次录制载荷，按六件事给结论。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
   if (!existsSync(options.bin)) {
     return Promise.resolve({

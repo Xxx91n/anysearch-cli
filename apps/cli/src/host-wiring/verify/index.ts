@@ -69,7 +69,23 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
  * 项目目录，在里面 mkdir 再删会被文件监听/构建/备份抓到。祖先里已经有
  * .git / .ans/config.toml 的候选也跳过，免得 TMPDIR 恰好落在仓库里。
  */
-export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): {
+/** 探针子进程的隔离环境：HOME 指到探针目录，所有 ANS_* 一把摘掉。 */
+function isolatedEnv(cwd: string): NodeJS.ProcessEnv {
+  const home = join(cwd, "home");
+  try { mkdirSync(home, { recursive: true }); } catch { /* 起不来会由探针报 */ }
+  const isolated: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!/^ANS_/.test(key)) isolated[key] = value;
+  }
+  isolated.HOME = home;
+  isolated.USERPROFILE = home;
+  return isolated;
+}
+
+export function makeProbeCwd(
+  bases: readonly string[] = [tmpdir(), homedir()],
+  explicitEnv?: NodeJS.ProcessEnv,
+): {
   cwd: string;
   cleanup: () => void;
   /** 所有候选都在项目里：探针结论可能受项目身份影响，调用方要把这句话带给用户。 */
@@ -87,7 +103,10 @@ export function makeProbeCwd(bases: readonly string[] = [tmpdir(), homedir()]): 
   for (const base of bases) {
     try {
       const candidate = make(base);
-      if (!resolveProjectContext(candidate.cwd, process.env).root) return candidate;
+      // 判定用的 env 必须和子进程拿到的是同一份：HOME 被换掉以后，
+      // resolveProjectContext 眼里的「用户根」也跟着变。
+      const env = explicitEnv ?? isolatedEnv(candidate.cwd);
+      if (!resolveProjectContext(candidate.cwd, env).root) return candidate;
       candidate.cleanup();
     } catch {
       // 换下一个 base。
@@ -122,23 +141,11 @@ export async function verifyHost(
   const mcpTimeoutMs = io.timeoutMs ?? DEFAULT_MCP_TIMEOUT_MS;
   const sessionTimeoutMs = io.timeoutMs ?? DEFAULT_SESSION_TIMEOUT_MS;
   const killGraceMs = io.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-  const probeCwd = makeProbeCwd(io.probeBases);
+  const probeCwd = makeProbeCwd(io.probeBases, io.env);
   const cwd = probeCwd.cwd;
   // 探针起的是真 ans-mcp / hook；默认把 HOME/USERPROFILE 指到临时目录，别往
   // 用户的 ~/.ans 里登记进程或建库。调用方显式给 env 时按调用方的来。
-  const env = io.env ?? (() => {
-    const home = join(cwd, "home");
-    try { mkdirSync(home, { recursive: true }); } catch { /* 起不来会由探针报 */ }
-    // 所有 ANS_* 一把摘掉：库/域/服务地址/模型 key 都不该把探针指回用户的真实环境。
-    const isolated: NodeJS.ProcessEnv = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (!/^ANS_/.test(key)) isolated[key] = value;
-    }
-    isolated.HOME = home;
-    isolated.USERPROFILE = home;
-    return isolated;
-  })();
-
+  const env = io.env ?? isolatedEnv(cwd);
   try {
     const checks: JournalCheck[] = [];
     for (const layer of layers) {
