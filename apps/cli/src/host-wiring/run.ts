@@ -18,7 +18,8 @@ import {
   findOurArrayTables, codexHookSegmentIsOurs, canonicalJson, readTomlNamedTable,
 } from "./toml-edit.js";
 import {
-  computePlan, planHasConflicts, planHasWrites, type HostPlan, type PlanMode, type UnitPlan,
+  computePlan, planHasConflicts, planHasWrites,
+  type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
   appendEntry, backupFile, findInterrupted, shortHash, wiringRoot,
@@ -28,10 +29,25 @@ import { atomicRename } from "../fs-atomic.js";
 
 export interface HostRunOptions {
   stdout?: (text: string) => void;
+  /** 用法错（未知宿主、目录不存在）走这里，不混进人话正文。 */
+  stderr?: (text: string) => void;
   projectRoot?: string;
   home?: string;
   /** 能力层探测用的环境（测试注入；不传用真实 env）。 */
   env?: NodeJS.ProcessEnv;
+  /** 只算会改什么：不写文件、不落日志（preview 恒为 true）。 */
+  dryRun?: boolean;
+  /** 写盘的可注入点（测试用；不传时行为不变）。 */
+  write?: HostWriteSeam;
+}
+
+/** 写盘的可注入点：写临时文件、rename 本身。 */
+export interface HostWriteSeam {
+  /** 替换写临时文件那一步（默认 writeFileSync）。注入的函数必须真的写到给定路径：
+   *  后面的 chmod 和 rename 照旧作用在它上面，不写就会在 rename 处失败。 */
+  writeFile?: (path: string, content: string) => void;
+  /** 替换最后的 rename（默认走 atomicRename 的有界重试）。 */
+  rename?: (from: string, to: string) => void;
 }
 
 export interface HostRunResult {
@@ -43,19 +59,32 @@ function newEntryId(): string {
   return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** 计划 → 预览文本（+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突）。 */
-export function renderPlan(plan: HostPlan): string[] {
+/** 单元动作的记号：+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突。 */
+function actionMark(action: UnitActionKind): string {
+  return action === "add" ? "+"
+    : action === "replace" ? "~"
+    : action === "remove" ? "-"
+    : action === "unchanged" ? "="
+    : action === "n/a" ? "·"
+    : "!";
+}
+
+/** 状态记号：在位 ✓、缺 ·，其余（~ 老版本、! 冲突/阻塞）沿用动作记号。 */
+const STATUS_MARK: Partial<Record<UnitActionKind, string>> = { unchanged: "✓", add: "·" };
+
+function statusMark(action: UnitActionKind): string {
+  return STATUS_MARK[action] ?? actionMark(action);
+}
+
+/** 计划 → 预览文本（记号见 actionMark）。 */
+export function renderPlan(plan: HostPlan, mode: PlanMode): string[] {
   const lines: string[] = [];
   for (const file of plan.files) {
-    lines.push(`文件 ${file.absPath}${file.exists ? "" : "（不存在，将新建）"}`);
+    // 移除方向不会新建文件，「将新建」只对写入方向成立。
+    const absent = file.exists ? "" : mode === "remove" ? "（不存在）" : "（不存在，将新建）";
+    lines.push(`文件 ${file.absPath}${absent}`);
     for (const unit of file.units) {
-      const mark = unit.action === "add" ? "+"
-        : unit.action === "replace" ? "~"
-        : unit.action === "remove" ? "-"
-        : unit.action === "unchanged" ? "="
-        : unit.action === "n/a" ? "·"
-        : "!";
-      lines.push(`  ${mark} ${unit.unit.id}：${unit.note}`);
+      lines.push(`  ${actionMark(unit.action)} ${unit.unit.id}：${unit.note}`);
     }
   }
   return lines;
@@ -156,11 +185,11 @@ function applyUnit(
  * （POSIX 上 rename 不继承权限，明改）；备份写入时同样给 0o600。这样别的
  * MCP 条目里可能带的密钥不会被一次接入放宽成全世界可读。
  */
-function writeAtomic(absPath: string, content: string, entryId: string): void {
+function writeAtomic(absPath: string, content: string, entryId: string, seam: HostWriteSeam = {}): void {
   mkdirSync(dirname(absPath), { recursive: true });
   const base = absPath.split(/[\\/]/).pop() ?? "file";
   const tmp = join(dirname(absPath), `.${base}.tmp-anshost-${entryId}`);
-  writeFileSync(tmp, content, "utf8");
+  (seam.writeFile ?? ((path: string, text: string) => writeFileSync(path, text, "utf8")))(tmp, content);
   try {
     chmodSync(tmp, 0o600);
     // 已有目标文件的权限原样继承；新文件就用 0o600。
@@ -173,7 +202,8 @@ function writeAtomic(absPath: string, content: string, entryId: string): void {
   } catch {
     // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
   }
-  atomicRename(tmp, absPath);
+  // 注入的 rename 也走 atomicRename：有界重试和 setRenameSeam 都还在。
+  atomicRename(tmp, absPath, seam.rename ? { rename: seam.rename } : {});
 }
 
 /**
@@ -254,29 +284,28 @@ function readFileSyncSafe(absPath: string): string | null {
 }
 
 /**
- * 收尾一条已中断的记录（文件其实都写完了、幂等路径用）：当前计划是按中断
- * 记录的原始方向刚重读磁盘算出来的——每个单元都达到 unchanged/n/a（即该在
- * 都在、该删的都没了）才会走到这里。收尾前实际重跑一遍写后验证（按中断方向
- * 的期望逐单元比对磁盘现状），全过才补一条 done 行——不是把「没验证过」的
- * 记录直接标成已验证。返回 true = 收尾成功。
+ * 中断记录的收尾判定（只读）：实际重跑一遍写后验证（按中断方向的期望逐单元
+ * 比对磁盘现状）。全过 = true。dry-run 和真跑共用这一份，结论才不会两边不一样。
  */
-async function closeInterruptedRecord(
+function verifyInterruptedRecord(
   plan: HostPlan,
   interrupted: JournalEntry,
-  projectRoot: string,
-  home: string,
   out: (text: string) => void,
-): Promise<boolean> {
+): boolean {
   const mode = interrupted.op;
   let verified = true;
   for (const file of plan.files) {
-    if (readFileSyncSafe(file.absPath) === null && file.file.scope === "project") return false;
-    if (file.units.some((u) => u.action === "conflict" || u.action === "blocked")) {
-      out(`  ! ${file.absPath}：中断的 ${mode} 无法安全收尾（现状跟预期不一致），需要人工看\n`);
-      return false;
+    // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
+    // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
+    if (readFileSyncSafe(file.absPath) === null) {
+      if (mode === "remove") continue;
+      if (file.file.scope === "project") {
+        out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
+        return false;
+      }
     }
-    // 实际重验：期望 = 该单元达到中断方向的目标状态（connect 方向就是候选
-    // 内容；remove 方向就是我们的条目不在）。verifyFile 重读磁盘比对。
+    // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
+    // 方向就是我们的条目不在）。verifyFile 重读磁盘比对。
     const expectedById = new Map<string, string | undefined>();
     for (const unit of file.units) {
       expectedById.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
@@ -287,6 +316,23 @@ async function closeInterruptedRecord(
       for (const problem of check.problems) out(`  ! ${file.absPath}：${problem}\n`);
     }
   }
+  return verified;
+}
+
+/**
+ * 收尾一条已中断的记录（文件其实都写完了、幂等路径用）：当前计划是按中断
+ * 记录的原始方向刚重读磁盘算出来的——每个单元都达到 unchanged/n/a（即该在
+ * 都在、该删的都没了）才会走到这里。收尾前实际重跑一遍收尾判定，全过才补一条
+ * done 行——不是把「没验证过」的记录直接标成已验证。返回 true = 收尾成功。
+ */
+function closeInterruptedRecord(
+  plan: HostPlan,
+  interrupted: JournalEntry,
+  projectRoot: string,
+  home: string,
+  out: (text: string) => void,
+): boolean {
+  const verified = verifyInterruptedRecord(plan, interrupted, out);
   // 补 done 行（沿用中断记录的 id；verified 按实际重验结果写）。
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
   for (const root of roots) {
@@ -300,75 +346,178 @@ async function closeInterruptedRecord(
   return verified;
 }
 
-/** 计划涉及的所有 scope 里，该宿主最近一次没做完的操作（中断诊断用）。 */
-function probeInterrupted(plan: HostPlan, projectRoot: string, home: string): JournalEntry | null {
-  const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
-  return [...roots].map((r) => findInterrupted(r, plan.host.id)).find((e) => e !== null) ?? null;
+/** 该宿主在各 scope 里最近一次没做完的操作（中断诊断用）。只看宿主注册的目录，
+ *  跟计划方向无关——所以算计划之前就能探，不用为它多算一份计划。 */
+function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
+  const roots = new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)));
+  return [...roots].map((r) => findInterrupted(r, host.id)).find((e) => e !== null) ?? null;
+}
+
+/** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
+ *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
+function interruptionNotice(pending: JournalEntry, hostId: string, writes: boolean): string {
+  return writes
+    ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
+    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
 }
 
 // ---------------------------------------------------------------------------
 // 主入口：connect / repair / remove / preview
 // ---------------------------------------------------------------------------
 
-export async function runHostOperation(
+/** 操作方向的人话标签。preview 就是 connect 的预览，共用「接入」。 */
+function opLabelOf(op: HostOp | "preview"): string {
+  if (op === "preview" || op === "connect") return "接入";
+  return op === "repair" ? "修复" : "移除";
+}
+
+/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，repair 不说「接入」。 */
+function idleConclusion(mode: PlanMode, op: HostOp | "preview"): string {
+  return mode === "remove"
+    ? "结论：没有我们的条目，无需移除（幂等）。"
+    : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
+}
+
+/** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
+function closeoutFailedLine(prefix: string): string {
+  return `${prefix}上次没做完的操作没法安全收尾——现状跟那条记录对不上，看上面 ! 的行；没把没验证的记成完成。`;
+}
+
+/** 拦路的冲突/阻塞，一行一条。 */
+function conflictLines(plan: HostPlan): string[] {
+  const lines: string[] = [];
+  for (const file of plan.files) {
+    for (const unit of file.units) {
+      if (unit.action === "conflict" || unit.action === "blocked") {
+        lines.push(`  ! ${file.absPath} → ${unit.unit.id}：${unit.note}`);
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * 整体退出时被一起放弃的写入/删除。一个字节都不写，那些改动也跟着作废——
+ * 不点名，人就会以为只差冲突那一条。
+ */
+function abandonedLines(plan: HostPlan): string[] {
+  const abandoned = plan.files.flatMap((file) => file.units
+    .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
+    .map((unit) => ({ file, unit })));
+  if (abandoned.length === 0) return [];
+  return [
+    "这次一起放弃的改动（冲突处理完再跑一次）：",
+    ...abandoned.map(({ file, unit }) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`),
+  ];
+}
+
+/** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
+function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+  return [
+    `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
+    ...conflictLines(plan),
+    ...abandonedLines(plan),
+  ];
+}
+
+export function runHostOperation(
   op: HostOp | "preview",
   hostId: string,
   opts: HostRunOptions = {},
-): Promise<HostRunResult> {
+): HostRunResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+  const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const host = getHost(hostId);
   if (!host) {
-    out(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
+    err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
     return { code: 2 };
   }
   if (!existsSync(projectRoot)) {
-    out(`项目目录不存在：${projectRoot}\n`);
+    err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
   }
+  // Design: `preview` 不是第四个方向，就是 `connect --dry-run`。`PlanMode` 只认
+  // connect/repair/remove，所以这里把 preview 折成 connect，再由 dryRun 关掉写；
+  // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
+  const dryRun = op === "preview" || opts.dryRun === true;
+  // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
+  // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
+  // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
+  // 方向无关，所以这里不用先算一份计划。
+  const pendingInterruption = probeInterruptedForHost(host, projectRoot, home);
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
-  const interruptedBefore = op === "repair"
-    ? probeInterrupted(computePlan(host, "connect", { projectRoot, home }), projectRoot, home)
-    : null;
+  // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
+  // pendingInterruption 那条分支天然互斥。
+  const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
+  // 先算结论，再定退出码：拦住的东西和要做的改动都从同一份计划来。
+  const blocked = planHasConflicts(plan);
+  const writes = planHasWrites(plan, effectiveMode);
 
-  // ---- 预览：只算不动 ----
-  if (op === "preview") {
-    out(`预览——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
-    for (const line of renderPlan(plan)) out(line + "\n");
-    if (!planHasWrites(plan, "connect")) out("结论：已经是想要的形态，接入无需改动（幂等）。\n");
+  // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
+  if (dryRun) {
+    out(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    if (interruptedBefore) {
+      out(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+    } else if (pendingInterruption) {
+      out(interruptionNotice(pendingInterruption, host.id, writes));
+    }
+    for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
+    if (blocked) {
+      // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
+      out("结论：上面 ! 的冲突/阻塞要先处理；本次一个字节都没写。\n");
+      return { code: 1, plan };
+    }
+    if (!writes && interruptedBefore) {
+      // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
+      // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
+      if (!verifyInterruptedRecord(plan, interruptedBefore, out)) {
+        out(closeoutFailedLine("结论：") + "本次一个字节都没写。\n");
+        return { code: 1, plan };
+      }
+      out("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
+      return { code: 0, plan };
+    }
+    if (!writes && pendingInterruption) {
+      out("结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
+      return { code: 1, plan };
+    }
+    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
     return { code: 0, plan };
   }
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
-  if (planHasConflicts(plan)) {
-    out(`发现问题，${op} 没有动任何文件（先处理下面这些再来）：\n`);
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        if (unit.action === "conflict" || unit.action === "blocked") {
-          out(`  ! ${file.absPath} → ${unit.unit.id}：${unit.note}\n`);
-        }
-      }
-    }
+  if (blocked) {
+    for (const line of renderBlocked(plan, op)) out(line + "\n");
     return { code: 1, plan };
   }
 
   // ---- 幂等：没有要写的东西 ----
-  if (!planHasWrites(plan, effectiveMode)) {
+  if (!writes) {
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
     if (interruptedBefore) {
-      const closed = await closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
+      const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
       if (closed) {
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
         return { code: 0, plan };
       }
+      // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
+      out(closeoutFailedLine(`修复 ${host.id}：`) + "这次没写文件。\n");
+      return { code: 1, plan };
     }
-    out(`${op === "remove" ? "移除" : "接入"} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
+    // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
+    if (pendingInterruption) {
+      out(interruptionNotice(pendingInterruption, host.id, false));
+      out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
+      return { code: 1, plan };
+    }
+    out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }
 
@@ -383,8 +532,7 @@ export async function runHostOperation(
     written: false, verified: false,
   }));
   const unitsAfter: Record<string, string> = {};
-  const opLabel = op === "connect" ? "接入" : op === "repair" ? "修复" : "移除";
-  const interrupted = probeInterrupted(plan, projectRoot, home);
+  const opLabel = opLabelOf(op);
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
 
   // journal 先落 planned（中断可诊断的第一步）。
@@ -399,8 +547,8 @@ export async function runHostOperation(
   };
   for (const root of roots) appendEntry(root, plannedEntry);
 
-  if (interrupted) {
-    out(`发现上次 ${interrupted.op} 没做完（${interrupted.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+  if (pendingInterruption) {
+    out(interruptionNotice(pendingInterruption, host.id, true));
   }
 
   out(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
@@ -444,7 +592,7 @@ export async function runHostOperation(
         break;
       }
       currentText = applied.text;
-      const mark = action === "add" ? "+" : action === "replace" ? "~" : "-";
+      const mark = actionMark(action);
       out(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
       // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
       // 归因（你改过 vs 没有我们写过的记录）才准。
@@ -453,7 +601,7 @@ export async function runHostOperation(
     if (failed) break;
     // 原子写盘。
     try {
-      writeAtomic(file.absPath, currentText, entryId);
+      writeAtomic(file.absPath, currentText, entryId, opts.write);
     } catch (e) {
       out(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
       failed = true;
@@ -540,9 +688,18 @@ export function runHostStatus(
   opts: HostRunOptions = {},
 ): HostRunResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+  const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
   const lines: string[] = [];
+  // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
+  // 了 ! 就该让 `ans host status && ...` 停下来）。安装层缺 bin 是环境信息——
+  // 报告里说清，但不改退出码，也不用 ! 占同一个记号。
+  let attention = false;
+  if (!existsSync(projectRoot)) {
+    err(`项目目录不存在：${projectRoot}\n`);
+    return { code: 2 };
+  }
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
@@ -550,17 +707,31 @@ export function runHostStatus(
   if (missing.length === 0) {
     lines.push(`  ✓ 全部就位（${PRODUCT_COMMANDS.length} 个 bin 都能找到）`);
   } else {
-    lines.push(`  ! 未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说）`);
+    lines.push(`  未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  // 接线层 + 宿主验证层。
-  for (const hostId of hostIds) {
+  // 用法错在打报告之前整体退：先把宿主 id 全校验一遍，免得循环里退 2 时把前面
+  // 已经攒下的 attention（冲突/中断）连着报告一起丢掉。
+  const hosts = hostIds.map((hostId) => {
     const host = getHost(hostId);
-    if (!host) { lines.push(`宿主 ${hostId}：没有这个宿主`); continue; }
+    if (!host) {
+      err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
+      return null;
+    }
+    return host;
+  });
+  if (hosts.some((h) => h === null)) return { code: 2 };
+
+  // 接线层 + 宿主验证层。
+  for (const host of hosts as HostDef[]) {
     const plan = computePlan(host, "connect", { projectRoot, home });
+    if (planHasConflicts(plan)) {
+      attention = true;
+    }
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
-    const interrupted = probeInterrupted(plan, projectRoot, home);
+    const interrupted = probeInterruptedForHost(host, projectRoot, home);
     if (interrupted) {
+      attention = true;
       const unwritten = interrupted.files.filter((f) => !f.written).map((f) => f.path);
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
         unwritten.length > 0 ? unwritten.join("、") + " 没写" : "有文件写了但没验证"
@@ -568,8 +739,7 @@ export function runHostStatus(
     }
     for (const file of plan.files) {
       for (const unit of file.units) {
-        const mark = unit.action === "unchanged" ? "✓" : unit.action === "add" ? "·" : "!";
-        lines.push(`  ${mark} ${file.absPath} → ${unit.unit.id}：${
+        lines.push(`  ${statusMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${
           unit.action === "unchanged" ? "在位（内容就是想要的）" : unit.note}`);
       }
     }
@@ -590,5 +760,5 @@ export function runHostStatus(
   lines.push("  · 密钥本身一个都不看：接线命令全程不读密钥值；这里只报设没设");
 
   out(lines.join("\n") + "\n");
-  return { code: 0 };
+  return { code: attention ? 1 : 0 };
 }

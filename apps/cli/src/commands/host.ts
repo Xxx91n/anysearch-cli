@@ -20,7 +20,7 @@ function renderHelp(): string {
 Commands:
   list                     列出支持的宿主
   status [host]            看接线状态（安装/接线/宿主验证分层；密钥不看）
-  preview <host>           只看会改什么，不动任何文件
+  preview <host>           等于 connect <host> --dry-run：只看会改什么，不动任何文件
   connect <host>           接入选定宿主（幂等；写前备份；写后验证）
   repair <host>            修复：续上中断的操作 / 补缺失 / 更新老条目
   remove <host>            移除本工具条目（只摘配置条目；资料/对话/账目/凭据不动）
@@ -30,11 +30,18 @@ ${hosts}
 
 Options:
   --project <dir>          项目目录（默认当前目录）
+  --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
-Exit codes: 0 成功（含幂等无事可做） · 1 有冲突/没写完 · 2 用法错误
+Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 证明不了（冲突、读不出、写或验证失败、中断没收尾） · 2 用法错误
 `;
+}
+
+/** --dry-run 只对写操作成立：status / list / preview 带它是用法错。 */
+function rejectDryRun(command: string, err: (text: string) => void): number {
+  err(`ans host: ${command} 不支持 --dry-run（只有 connect / repair / remove 能带；preview 本身就是 connect 的 dry-run）\n`);
+  return 2;
 }
 
 /** 分发 ans host 子命令。 */
@@ -47,6 +54,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   }
   const [command, ...rest] = args;
   let projectRoot: string | undefined;
+  let dryRun = false;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -61,6 +69,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       i++;
     } else if (arg.startsWith("--project=")) {
       projectRoot = arg.slice("--project=".length);
+    } else if (arg === "--dry-run") {
+      dryRun = true;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
@@ -68,7 +78,11 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  const merged = { stdout: out, projectRoot };
+  // --dry-run 只对写操作成立：这三个只读命令带它是用法错（未知子命令走下面那条）。
+  if (dryRun && (command === "list" || command === "status" || command === "preview")) {
+    return rejectDryRun(command, err);
+  }
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);
