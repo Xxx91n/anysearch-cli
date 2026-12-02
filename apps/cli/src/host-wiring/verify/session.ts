@@ -1,6 +1,4 @@
-// 会话层：把该宿主的录制载荷喂给当前产品的 hook bin，逐项对：
-// 退出码 0、stdout 非空且没被截断、能解析成对象、信封字段齐、
-// stderr 没有适配器报错行且没被截断。
+// 会话层：把该宿主的录制载荷喂给当前产品的 hook bin。
 // 只断退出码 0 就是 context-mode 那次假绿：hook 空 stdout 退 0，宿主当没发生。
 import { existsSync } from "node:fs";
 import { errorText } from "../../error-text.js";
@@ -84,7 +82,7 @@ function evaluate(options: SessionProbeOptions, output: ProbeOutput, code: numbe
   };
 }
 
-/** 喂一次录制载荷，按这些项给结论。 */
+/** 喂一次录制载荷，按下面的分支给结论。 */
 export function probeSession(options: SessionProbeOptions): Promise<ProbeOutcome> {
   if (!existsSync(options.bin)) {
     return Promise.resolve({
