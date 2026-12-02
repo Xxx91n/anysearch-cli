@@ -51,8 +51,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         const budget = beginToolBudget(eng, "research_web");
         if ("stop" in budget) return budget.stop;
         // The one thing the loop cannot give back is how much already settled
-        // when a later round throws; it reports that as each round returns.
-        let rounds = 0;
+        // when a later round throws; it keeps that count in this object.
+        const progress = { rounds: 0 };
         try {
           const merged = await runResearchRounds({
             question,
@@ -62,7 +62,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             span,
             signal,
             engine: eng,
-            onRoundSettled: () => { rounds++; },
+            progress,
           });
           const allResults = merged.results;
           // Nothing merged and the arm state is unknown: fail closed rather than
@@ -170,7 +170,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             return toolBudgetStop(
               "research_web",
               "budget-rejected",
-              e.message + " (" + rounds + " round(s) settled before the stop)",
+              e.message + " (" + progress.rounds + " round(s) settled before the stop)",
             );
           }
           // #306: the domain constraint is re-read per round, so it can break

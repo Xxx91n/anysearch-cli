@@ -13,6 +13,7 @@ import { KernelJsonSchemas } from "../src/tool-json-schemas";
 import {
   RESEARCH_DEPTH_DESCRIPTION,
   RESEARCH_DEPTH_ROUNDS,
+  RESEARCH_DEPTHS,
   nextQuery,
   researchRoundCount,
   type ResearchDepth,
@@ -244,7 +245,12 @@ test("the schema's promised round counts come from the one table", () => {
   const depth = researchSchema.properties.depth;
 
   assert.equal(depth.description, RESEARCH_DEPTH_DESCRIPTION, "the schema reads the shared description");
-  assert.deepEqual(depth.anyOf.map((option) => option.const), Object.keys(RESEARCH_DEPTH_ROUNDS));
+  // Membership, not order: the union is generated, so a table reorder is a
+  // schema change, but the accepted set must stay exactly the table's keys.
+  assert.deepEqual(
+    depth.anyOf.map((option) => option.const).sort(),
+    [...RESEARCH_DEPTHS].sort(),
+  );
   for (const value of Object.keys(RESEARCH_DEPTH_ROUNDS) as ResearchDepth[]) {
     assert.equal(researchRoundCount(value), RESEARCH_DEPTH_ROUNDS[value]);
     assert.match(depth.description, new RegExp(value + " \\(" + RESEARCH_DEPTH_ROUNDS[value] + " round"));

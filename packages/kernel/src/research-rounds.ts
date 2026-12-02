@@ -30,6 +30,11 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
+/** Mutable progress the caller can read if a later round throws. */
+export interface ResearchRoundsProgress {
+  rounds: number;
+}
+
 export interface ResearchRoundsInput {
   question: string;
   depth: ResearchDepth;
@@ -38,8 +43,12 @@ export interface ResearchRoundsInput {
   span?: RetrievalObservationSink;
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
-  /** Called after a round's search returns, so a throw later can still say how many settled. */
-  onRoundSettled?: () => void;
+  /**
+   * Optional shared counter. The loop increments it as each round's search
+   * returns, so a caller that sees a throw can still say how many settled.
+   * The result's `rounds` is the same number.
+   */
+  progress?: ResearchRoundsProgress;
 }
 
 /** A round whose arm lists could not be read. Its results still merged. */
@@ -80,7 +89,7 @@ export interface ResearchRoundsResult {
 }
 
 export async function runResearchRounds(input: ResearchRoundsInput): Promise<ResearchRoundsResult> {
-  const { question, depth, vertical, taskBudget, span, signal, engine, onRoundSettled } = input;
+  const { question, depth, vertical, taskBudget, span, signal, engine } = input;
   const maxRounds = researchRoundCount(depth);
 
   let allResults: NormalizedResult[] = [];
@@ -103,7 +112,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // results, even when the last round came back whole. The arm list stays
   // last-round only; this flag is the call-level fact.
   let partial = false;
-  let rounds = 0;
+  const progress = input.progress ?? { rounds: 0 };
   // Failure metadata is aggregated across rounds and exposed once on the merged
   // result — an arm that failed in any round counts, so this set is a union
   // while the arm lists above are last-round only. The two answer different
@@ -118,12 +127,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // Set when a round's envelope cannot be read for its arm lists: the round's
   // results are still merged, but its arm state is unknown.
   let armStateUnknown: ArmStateUnknown | null = null;
-  // Both the readable path and the unreadable-envelope path merge this way.
   const mergeRound = (envelope: FusedEnvelope) => {
     allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
   };
 
   for (let roundIndex = 0; roundIndex < maxRounds; roundIndex++) {
+    const roundNo = roundIndex + 1;
     const envelope = await engine.retriever.search({
       query: nextQuery(roundIndex, question),
       mode: "deep" as const,
@@ -133,8 +142,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       span,
       signal,
     });
-    rounds++;
-    onRoundSettled?.();
+    progress.rounds++;
     // A custom RetrieverPort may omit these; the shared helper falls back to
     // the engine's own record and keeps the key present.
     const generation = envelopeGeneration(envelope, engine);
@@ -147,12 +155,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     if (signal?.aborted) break;
     let arms: EnvelopeArmLists;
     try {
-      arms = envelopeArmLists(envelope.metadata, "research_web round " + (roundIndex + 1));
+      arms = envelopeArmLists(envelope.metadata, "research_web round " + roundNo);
     } catch (e) {
       // One round's arm lists are unreadable. Merge what that round did
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
-      armStateUnknown = { round: roundIndex + 1, message: e instanceof Error ? e.message : String(e) };
+      armStateUnknown = { round: roundNo, message: e instanceof Error ? e.message : String(e) };
       mergeRound(envelope);
       break;
     }
@@ -214,7 +222,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   return {
     results: allResults,
     attribution,
-    rounds,
+    rounds: progress.rounds,
     outcome,
     lastRoundOutcome,
     lastRoundSufficiency,

@@ -11,7 +11,9 @@ export const RESEARCH_DEPTH_ROUNDS = {
 export type ResearchDepth = keyof typeof RESEARCH_DEPTH_ROUNDS;
 
 /** The depth values in table order; the schema's union is built from this list. */
-export const RESEARCH_DEPTHS = Object.keys(RESEARCH_DEPTH_ROUNDS) as ResearchDepth[];
+export const RESEARCH_DEPTHS: readonly ResearchDepth[] = Object.freeze(
+  Object.keys(RESEARCH_DEPTH_ROUNDS) as ResearchDepth[],
+);
 
 /** The `depth` argument's description, built from the same table. */
 export const RESEARCH_DEPTH_DESCRIPTION =
