@@ -116,7 +116,7 @@ const CODEX_FILES_UNITS: UnitDef[] = [
   },
 ];
 
-/** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键即归属。 */
+/** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
 const ANTIGRAVITY_MATCHER = "call_mcp_tool|.*ans_.*|.*search_web|.*research_web|.*recall_memory|.*query_knowledge";
 const ANTIGRAVITY_CANDIDATE = {
   PreToolUse: [{ matcher: ANTIGRAVITY_MATCHER, hooks: [{ type: "command", command: "ans-hook-antigravity PreToolUse", timeout: 5 }] }],

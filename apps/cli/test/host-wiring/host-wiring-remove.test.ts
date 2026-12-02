@@ -297,6 +297,20 @@ test("codex 移除撞上别人的同名表：不删、退 0、单独点名", asy
   assert.equal(readFileSync(join(f.home, ".codex/config.toml"), "utf8"), config, "一个字节没动");
 });
 
+test("移除撞上空壳槽位（anysearch: null）：不当成别人的条目，退 0 不说 foreign", async () => {
+  const f = fixture();
+  const shell = JSON.stringify({ mcpServers: { anysearch: null } }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", shell);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const lines2: string[] = [];
+  const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 0, lines2.join("\n"));
+  const text = lines2.join("\n");
+  assert.ok(!text.includes("同名但不是本工具的条目"), "空壳不当 foreign");
+  assert.ok(text.includes("幂等"), "generic idempotent note");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), shell, "空壳不动");
+});
+
 test("移除撞上混合条目（一部分是我们的、一部分是别人的）：不删、退 1", async () => {
   const f = fixture();
   // antigravity 命名钩子：一个事件是我们的命令，另一个是别人的——整条删会连别人的一起删。

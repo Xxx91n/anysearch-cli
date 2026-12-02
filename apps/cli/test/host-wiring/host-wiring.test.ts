@@ -231,6 +231,19 @@ test("antigravity 撞上混合条目：接入冲突退 1，一个字节不写", 
   assert.equal(readFileSync(join(f.home, ".gemini/antigravity-cli/hooks.json"), "utf8"), hooks, "一个字节不写");
 });
 
+test("空壳槽位（anysearch: {}）不算别人的条目：接入直接写，不报 foreign", async () => {
+  const f = fixture();
+  // 空对象里没有任何人的内容：按「没值」处理，接入照常落座。
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({ mcpServers: { anysearch: {} } }, null, 2));
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const result = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.ok(!f.lines.join("\n").includes("同名但不是本工具的条目"), "空壳不当 foreign");
+  const parsed = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  assert.ok(parsed.ok);
+  assert.deepEqual(shapeOf((parsed.value as any).mcpServers.anysearch), { command: "ans-mcp", args: [], env: {} });
+});
+
 test("接入后用户改过我们的条目 → 修复报冲突、保留现场、不套旧备份", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);

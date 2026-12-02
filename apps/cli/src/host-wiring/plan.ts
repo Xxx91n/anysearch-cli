@@ -27,7 +27,7 @@ export interface UnitPlan {
   action: UnitActionKind;
   /** 内容判定（json-key / toml-named-table）：槽位里的东西算谁的；hook 单元不设。 */
   ownership?: OwnershipState;
-  /** 当前条目的规范化内容（我们的条目或归属键），没有 → undefined。 */
+  /** 当前条目的规范化内容（认得出是本工具的那份），没有 → undefined。 */
   currentCanonical?: string;
   /** journal 基线（上次我们写入的规范化内容），没有记录 → undefined。 */
   baselineCanonical?: string;
@@ -103,10 +103,18 @@ interface Presence {
   extra?: string;
 }
 
+/** 槽位里只有空壳（null / {} / []）：没有内容可算谁的，按「没值」处理。 */
+function isEmptySlotValue(value: unknown): boolean {
+  if (value === null) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === "object") return Object.keys(value as Record<string, unknown>).length === 0;
+  return false;
+}
+
 function jsonKeyPresence(text: string, path: JsoncPath): Presence | { error: string } {
   const probe = readJsoncPath(text, path);
   if (!probe.ok) return { error: probe.error.message };
-  if (probe.value === undefined) return {};
+  if (probe.value === undefined || isEmptySlotValue(probe.value)) return {};
   // 键名只是槽位：内容里认得出本工具的命令才算我们的。
   const ownership = classifyOwnership(probe.value);
   return ownership === "ours"
@@ -155,7 +163,8 @@ function tomlNamedPresence(text: string, name: string): Presence | { error: stri
     return {};
   }
   if ("reason" in seg) return { error: String(seg.message) };
-  // 表名只是槽位：表内容里认得出本工具的命令才算我们的。
+  // 空表壳按「没值」处理；表名只是槽位，内容里认得出本工具的命令才算我们的。
+  if (isEmptySlotValue(seg)) return {};
   const ownership = classifyOwnership(seg);
   return ownership === "ours"
     ? { ownership, oursCanonical: canonicalJson(seg) }
