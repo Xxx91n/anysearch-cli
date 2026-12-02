@@ -12,9 +12,9 @@ import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { Type } from "@sinclair/typebox";
-import { fetchTrustPrompt, PiAgentRuntime } from "../src/pi-runtime";
+import { fetchTrustPrompt, humanRequestPrompt, type AskHuman } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
-import { makeRuntime } from "./helpers/runtime";
+import { makeRuntime, makeStore } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -112,6 +112,8 @@ async function main() {
     assert(prompt.includes("信任 docs.example.com 这个主机"), "the prompt names the exact host");
     assert(!prompt.includes("含子域"), "the prompt never claims a subdomain-wide grant");
     assert(!prompt.includes("\u001b"), "the prompt strips terminal control characters");
+    const urlPrompt = humanRequestPrompt({ kind: "url-once", url: "https://docs.example.com/\u001b[31mred" });
+    assert(!urlPrompt.includes("\u001b"), "the url-once prompt strips terminal control characters");
   }
 
   // ---- registration: store + providers make fetch model-visible ----------
@@ -281,68 +283,63 @@ async function main() {
     }
   }
 
-  // ---- #612/#775: no human wired means the trust path is unavailable ----
+  // ---- #612/#775: no human is unavailable; yes grants; cannot-ask stays unavailable ----
   {
-    const workDir = mkdtempSync(join(tmpdir(), "ans-fetch-runtime-trust-"));
-    const store = new SqliteSessionStore(join(workDir, "test.db"));
-    try {
-      const session = await store.createSession("chat");
-      const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
-      const fetchProvider: FetchProvider = {
-        id: "exa",
-        maxUrlsPerCall: 5,
-        async fetch() { return { provider: "exa", pages: [], failures: [] }; },
-      };
-      const domain: DomainConfigPort = {
-        sources: { enabled: ["exa"] },
-        prompts: [],
-        skills: { active: ["search"] },
-        hooks: { toolWhitelist: ["search", "fetch"] },
-        rag: { adapter: "none" },
-      };
-      let seen = "";
-      let turn = 0;
-      const provider = scriptedProvider((context) => {
-        turn++;
-        if (turn === 1) {
-          return assistantMessage([{
-            type: "toolCall",
-            id: "f1",
-            name: "fetch",
-            arguments: {
-              handles: ["https://docs.trust.example/guide"],
-              requestTrustFor: "docs.trust.example",
-            },
-          }], "toolUse");
-        }
-        seen = JSON.stringify(context.messages ?? []);
-        return assistantMessage([{ type: "text", text: "ok" }], "stop");
-      });
-      const runtime = makeRuntime({
-        domain: {
-          config: domain,
-        },
-        model: {
-          model: model,
-          stream: provider.fn,
-        },
-        retrieval: {
-          retriever: retriever,
-          fetchProviders: [fetchProvider],
-        },
-        session: {
-          kind: "memory",
-          sessionId: session.id,
-          store: store,
-        },
-      });
-      await drain(runtime.run("read the docs"));
-      assert(!store.hasFetchTicket(session.id, "tofu", "docs.trust.example"),
-        "a trust request without a human writes no ticket");
-      assert(seen.includes("非交互模式"), "the model reads the non-interactive refusal");
-      store.close();
-    } finally {
-      try { rmSync(workDir, { recursive: true, force: true }); } catch {}
+    const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
+    const fetchProvider: FetchProvider = {
+      id: "exa",
+      maxUrlsPerCall: 5,
+      async fetch() { return { provider: "exa", pages: [], failures: [] }; },
+    };
+    const domain: DomainConfigPort = {
+      sources: { enabled: ["exa"] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const scenarios: Array<{ label: string; human?: AskHuman; expected: string; ticket: boolean }> = [
+      { label: "no human", expected: "非交互模式", ticket: false },
+      { label: "human yes", human: async () => "yes", expected: "已信任", ticket: true },
+      { label: "human cannot-ask", human: async () => "cannot-ask", expected: "非交互模式", ticket: false },
+    ];
+    for (const scenario of scenarios) {
+      const { store, close } = makeStore("ans-fetch-runtime-trust-");
+      try {
+        const session = await store.createSession("chat");
+        let seen = "";
+        let turn = 0;
+        const provider = scriptedProvider((context) => {
+          turn++;
+          if (turn === 1) {
+            return assistantMessage([{
+              type: "toolCall",
+              id: "f1",
+              name: "fetch",
+              arguments: {
+                handles: ["https://docs.trust.example/guide"],
+                requestTrustFor: "docs.trust.example",
+              },
+            }], "toolUse");
+          }
+          seen = JSON.stringify(context.messages ?? []);
+          return assistantMessage([{ type: "text", text: "ok" }], "stop");
+        });
+        const runtime = makeRuntime({
+          domain: { config: domain },
+          model: { model, stream: provider.fn },
+          retrieval: { retriever, fetchProviders: [fetchProvider] },
+          session: { kind: "memory", sessionId: session.id, store },
+          ...(scenario.human ? { human: scenario.human } : {}),
+        });
+        await drain(runtime.run("read the docs"));
+        assert(store.hasFetchTicket(session.id, "tofu", "docs.trust.example") === scenario.ticket,
+          scenario.label + ": ticket state");
+        assert(seen.includes(scenario.expected),
+          scenario.label + ": the model reads the expected answer");
+      } finally {
+        close();
+      }
     }
   }
 

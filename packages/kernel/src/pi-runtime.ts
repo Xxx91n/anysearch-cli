@@ -56,17 +56,20 @@ import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
 
+/** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
+function stripControl(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
+}
+
 /**
  * The exact text a TOFU prompt shows: every URL the model wants to read, then
  * the one host the ticket would cover. Exported so the user-facing text has a
- * test that does not need a TTY. Control characters are stripped so a crafted
- * URL cannot rewrite the terminal line.
+ * test that does not need a TTY.
  */
 export function fetchTrustPrompt(request: FetchTrustRequest): string {
-  const clean = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, "");
-  const lines = request.urls.map((url) => "  - " + clean(url)).join("\n");
+  const lines = request.urls.map((url) => "  - " + stripControl(url)).join("\n");
   return "[anysearch] 模型想读这些网址，但本会话还没有读它们的凭据：\n" + lines + "\n\n" +
-    "[anysearch] 信任 " + clean(request.domain) + " 这个主机吗？只对本会话的这个主机生效，不写域名配置。[y/N] ";
+    "[anysearch] 信任 " + stripControl(request.domain) + " 这个主机吗？只对本会话的这个主机生效，不写域名配置。[y/N] ";
 }
 
 /**
@@ -78,7 +81,7 @@ export function humanRequestPrompt(request: HumanRequest): string {
     case "fetch-trust":
       return fetchTrustPrompt(request);
     case "url-once":
-      return "[anysearch] retrieved-derived URL not on allowlist: " + request.url + " — allow once? [y/N] ";
+      return "[anysearch] retrieved-derived URL not on allowlist: " + stripControl(request.url) + " — allow once? [y/N] ";
   }
 }
 
@@ -548,7 +551,7 @@ export interface PiAgentRuntimeOptions {
   retrieval: RetrievalWiring;
   session: SessionWiring;
   budget: BudgetWiring;
-  /** Omitted means every prompt is answered `cannot-ask`. */
+  /** Omitted means no terminal adapter: trust is unavailable and URLs go to HITL. */
   human?: AskHuman;
   run?: RunWiring;
 }
@@ -937,7 +940,7 @@ export class PiAgentRuntime {
   // #259: the one archive writer this runtime has — `store && sessionId`, the
   // same gate the pipeline uses. Absent for a half-wired runtime, which then
   // indexes nothing.
-  private readonly archive?: { store: ArchiveStorePort; sessionId: string };
+  private readonly archive?: ArchiveWiring;
   /** The five derived gates, resolved once at construction. */
   private readonly wiring: RuntimeWiring;
   // How much of the memory pipeline's own spend has already been settled, so a
@@ -1236,8 +1239,10 @@ export class PiAgentRuntime {
         ...(this.opts.retrieval.span ? { span: this.opts.retrieval.span } : {}),
         ...(human
           ? {
-            confirmTrust: async (request: FetchTrustRequest, signal?: AbortSignal) =>
-              (await human({ kind: "fetch-trust", domain: request.domain, urls: [...request.urls] }, signal)) === "yes",
+            confirmTrust: async (request: FetchTrustRequest, signal?: AbortSignal) => {
+              const answer = await human({ kind: "fetch-trust", domain: request.domain, urls: [...request.urls] }, signal);
+              return answer === "cannot-ask" ? "cannot-ask" : answer === "yes";
+            },
           }
           : {}),
       });

@@ -95,8 +95,10 @@ export interface FetchToolOptions {
    * Present only when the host can really ask a human (interactive CLI on a
    * TTY). Headless and MCP omit it, so a trust request is a refusal, not a
    * hung prompt. `signal` aborts the wait, so Ctrl-C does not leave the prompt stuck.
+   * `cannot-ask` means the TTY went away between wiring and the question; it is
+   * unavailable, not a refusal.
    */
-  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean>;
+  confirmTrust?: (request: FetchTrustRequest, signal?: AbortSignal) => Promise<boolean | "cannot-ask">;
   /** 每次上游请求的超时上限（毫秒），默认 20 秒；测试可以调小，不用干等。 */
   callTimeoutMs?: number;
 }
@@ -525,12 +527,17 @@ async function handleTrustRequest(
   // The model followed the documented escape hatch and a human is about to
   // decide. The earlier no_ticket is answered, not repeated.
   state.resetRejectedStreak();
-  let granted = false;
+  let verdict: boolean | "cannot-ask" = false;
   try {
-    granted = await options.confirmTrust({ domain: address.host, urls }, signal);
+    verdict = await options.confirmTrust({ domain: address.host, urls }, signal);
   } catch {
-    granted = false;
+    verdict = false;
   }
+  if (verdict === "cannot-ask") {
+    // Nobody was asked: this is the same unavailable path as no prompt at all.
+    return rejectTrust(options, state, "spin", fetchRejectMessage("trust_unavailable"), "trust_unavailable", domain, address.host);
+  }
+  const granted = verdict === true;
   if (!granted) {
     return rejectTrustSettled(options, state, "trust_declined", domain, address.host, "answered");
   }

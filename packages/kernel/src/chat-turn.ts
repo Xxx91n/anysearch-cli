@@ -701,36 +701,27 @@ export async function runChatTurn(
         : sessionWiring.sessionLock;
       let sessionPlan: SessionWiring = { kind: "none" };
       if (sessionId) {
-        if (sessionWiring.piSessionDir) {
-          sessionPlan = store
-            ? {
-              kind: "full",
-              sessionId,
-              store,
-              piSessionDir: sessionWiring.piSessionDir,
-              lock,
-              requireRecord: input.request.mustResume === true,
-            }
-            : {
-              kind: "durable",
-              sessionId,
-              piSessionDir: sessionWiring.piSessionDir,
-              lock,
-              requireRecord: input.request.mustResume === true,
-            };
-        } else if (store) {
-          sessionPlan = { kind: "memory", sessionId, store };
-        } else {
-          sessionPlan = { kind: "serialize", sessionId, lock };
-        }
+        sessionPlan = sessionWiring.piSessionDir
+          ? {
+            kind: "full",
+            sessionId,
+            store,
+            piSessionDir: sessionWiring.piSessionDir,
+            lock,
+            requireRecord: input.request.mustResume === true,
+          }
+          : { kind: "memory", sessionId, store };
       }
-      const budgetPlan: BudgetWiring = taskBudgetScope
-        ? { kind: "task", scope: taskBudgetScope, enforcePerCall: input.request.scripted === true }
-        : taskBudgetFault
-          ? { kind: "fault", reason: taskBudgetFault }
-          : ledger && store && sessionId
-            ? { kind: "session", ledger }
-            : { kind: "unmetered" };
+      let budgetPlan: BudgetWiring;
+      if (taskBudgetScope) {
+        budgetPlan = { kind: "task", scope: taskBudgetScope, enforcePerCall: input.request.scripted === true };
+      } else if (taskBudgetFault) {
+        budgetPlan = { kind: "fault", reason: taskBudgetFault };
+      } else if (ledger && store && sessionId) {
+        budgetPlan = { kind: "session", ledger };
+      } else {
+        budgetPlan = { kind: "unmetered" };
+      }
       const activeRuntime = new PiAgentRuntime({
         host: { cwd: host.cwd, env: host.env },
         domain: {

@@ -91,7 +91,7 @@ async function main() {
       allow: string[] = [],
       deny: string[] = [],
       ledger?: BudgetLedgerPort,
-      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean>,
+      confirmTrust?: (request: { domain: string; urls: readonly string[] }, signal?: AbortSignal) => Promise<boolean | "cannot-ask">,
       storePort: FetchStorePort = fetchStore,
     ) =>
       createFetchTool({
@@ -1018,6 +1018,20 @@ async function main() {
       }));
       assert(repeat.pages.length === 1 && asked.length === 2,
         "a trust parameter on an already-trusted host falls through to reading");
+    }
+
+    {
+      const provider = new FakeProvider((urls) => pageEnvelope(urls, "DOC BODY"));
+      const tool = makeTool(provider, [], [], undefined, async () => "cannot-ask");
+      const refused = await tool.execute("t25f", {
+        handles: ["https://docs.cannot.example/guide"],
+        requestTrustFor: "docs.cannot.example",
+      });
+      assert(rawText(refused).includes("非交互模式"),
+        "cannot-ask reads as unavailable, not as a user refusal");
+      assert(!store.hasFetchTicket(session.id, "tofu", "docs.cannot.example"),
+        "cannot-ask writes no ticket");
+      assert(provider.calls.length === 0, "cannot-ask reads no page");
     }
 
     {

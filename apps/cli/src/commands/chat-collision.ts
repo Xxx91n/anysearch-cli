@@ -29,22 +29,31 @@ export async function chooseChatCollision(
   }
 }
 
-function readAnswer(question: string, input: Readable, output: Writable): Promise<string> {
+export function readAnswer(
+  question: string,
+  input: Readable,
+  output: Writable,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) return Promise.resolve("");
   return new Promise(resolve => {
     const rl = createInterface({ input, output, terminal: false });
     const finish = (answer = "") => {
       input.removeListener("error", onError);
       rl.removeListener("line", onLine);
       rl.removeListener("close", onClose);
+      signal?.removeEventListener("abort", onAbort);
       rl.close();
       resolve(answer);
     };
     const onLine = (line: string) => finish(line);
     const onClose = () => finish();
     const onError = () => finish();
+    const onAbort = () => finish();
     rl.once("line", onLine);
     rl.once("close", onClose);
     input.once("error", onError);
+    signal?.addEventListener("abort", onAbort, { once: true });
     output.write(question);
     if (input.readableEnded || input.destroyed) finish();
   });

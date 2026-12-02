@@ -15,16 +15,11 @@ import {
   type RuntimeStorePort,
   type SessionWiring,
 } from "../src/pi-runtime";
-import type { BudgetLedgerPort, DomainConfigPort, Query, RetrieverPort, TaskBudgetScope } from "../src/ports";
+import type { BudgetLedgerPort, Query, RetrieverPort, TaskBudgetScope } from "../src/ports";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { makeDomain } from "./helpers/runtime";
 
-const domain: DomainConfigPort = {
-  sources: { enabled: [] },
-  prompts: [],
-  skills: { active: ["search"] },
-  hooks: { toolWhitelist: ["search", "fetch"] },
-  rag: { adapter: "none" },
-};
+const domain = makeDomain();
 
 function retriever(seen: Query[] = []): RetrieverPort {
   return {

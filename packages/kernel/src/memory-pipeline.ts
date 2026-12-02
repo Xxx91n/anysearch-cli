@@ -1448,13 +1448,11 @@ export class MemoryPipeline {
       if (gap && gap.text) assertJudgmentInput(gap, "gap-distillation");
 
       // Shell: execute I/O based on pure decision.
-      const modelsObj = models;
-      const compaction = domain.compaction;
       // #775: the provider comes from the model the run really uses. When it is
       // unknown, do not guess "openai" — keep the main model.
       const provider = typeof model?.provider === "string" ? model.provider : undefined;
-      const summaryModel = compaction?.model && provider && modelsObj?.getModel
-        ? modelsObj.getModel(provider, compaction.model)
+      const summaryModel = compactionCfg?.model && provider && models?.getModel
+        ? models.getModel(provider, compactionCfg.model)
         : undefined;
       const actualModel = summaryModel || (model as any);
 

@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync, utimesSync, mkdirSync } from "node:
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
-import { makeRuntime } from "./helpers/runtime";
+import { makeRuntime, makeStream } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -133,7 +133,7 @@ function mockStreamFn(_model: any, _context: any, _options?: any): any {
     },
     model: {
       model: { id: "test" } as any,
-      stream: mockStreamFn,
+      stream: makeStream(),
     },
     retrieval: {
       retriever: new MockRetriever(),
