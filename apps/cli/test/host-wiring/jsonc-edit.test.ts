@@ -226,7 +226,7 @@ test("字符串里的注释符号和括号不会骗到扫描器", () => {
   assert.deepEqual((parsed.value as any).mcpServers.anysearch, { command: "ans-mcp" });
 });
 
-test("删键（值 → 注释 → 逗号）：保留中间注释且结果仍是合法 JSONC", () => {
+test("删键（值 → 注释 → 逗号）：保留中间注释、不留纯空格行且仍是合法 JSONC", () => {
   const before = [
     "{",
     "  \"mcpServers\": {",
@@ -241,12 +241,13 @@ test("删键（值 → 注释 → 逗号）：保留中间注释且结果仍是�
   assert.ok(result.ok);
   assert.ok(result.text.includes("// note about next"), "comment between value and comma survives");
   assert.ok(!result.text.includes("\"anysearch\""));
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
   const parsed = parseJsonc(result.text);
   assert.ok(parsed.ok);
   assert.deepEqual((parsed.value as any).mcpServers, { other: { command: "x" } });
 });
 
-test("删键（逗号在值前、上方有尾注释）：不吞掉上一条的尾注释和上方注释", () => {
+test("删键（逗号在值前、上方有尾注释）：不吞掉上一条的尾注释和上方注释，也不留纯空格行", () => {
   const before = [
     "{",
     "  \"mcpServers\": {",
@@ -261,12 +262,13 @@ test("删键（逗号在值前、上方有尾注释）：不吞掉上一条的�
   assert.ok(result.text.includes("// keep previous entry note"), "trailing comment after comma survives");
   assert.ok(result.text.includes("// keep note above anysearch"), "comment above removed key survives");
   assert.ok(!result.text.includes("\"anysearch\""));
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
   const parsed = parseJsonc(result.text);
   assert.ok(parsed.ok);
   assert.deepEqual((parsed.value as any).mcpServers, { other: { command: "x" } });
 });
 
-test("删数组项（值 → 注释 → 逗号）：行注释和块注释都能保住", () => {
+test("删数组项（值 → 注释 → 逗号）：行注释和块注释都能保住，不留纯空格行", () => {
   const multiLine = [
     "{",
     "  \"hooks\": {",
@@ -282,6 +284,7 @@ test("删数组项（值 → 注释 → 逗号）：行注释和块注释都能�
   const r1 = removeJsoncItem(multiLine, ["hooks", "PreToolUse"], 0);
   assert.ok(r1.ok);
   assert.ok(r1.text.includes("// trailing note before comma"), "line comment between item and comma survives");
+  assert.ok(!/^[ \t]+$/m.test(r1.text), "no whitespace-only line left behind");
   const p1 = parseJsonc(r1.text);
   assert.ok(p1.ok);
   assert.deepEqual((p1.value as any).hooks.PreToolUse, [
@@ -297,7 +300,7 @@ test("删数组项（值 → 注释 → 逗号）：行注释和块注释都能�
   assert.deepEqual((p2.value as any).items, ["two"]);
 });
 
-test("删数组项（逗号在值前、上方有尾注释）：不吞掉上一项的尾注释和上方注释", () => {
+test("删数组项（逗号在值前、上方有尾注释）：不吞掉上一项的尾注释和上方注释，也不留纯空格行", () => {
   const before = [
     "{",
     "  \"hooks\": {",
@@ -313,6 +316,7 @@ test("删数组项（逗号在值前、上方有尾注释）：不吞掉上一�
   assert.ok(result.ok);
   assert.ok(result.text.includes("// keep previous hook note"), "trailing comment after comma survives");
   assert.ok(result.text.includes("// keep note above ours"), "comment above removed item survives");
+  assert.ok(!/^[ \t]+$/m.test(result.text), "no whitespace-only line left behind");
   const parsed = parseJsonc(result.text);
   assert.ok(parsed.ok);
   assert.deepEqual((parsed.value as any).hooks.PreToolUse, [
@@ -320,7 +324,7 @@ test("删数组项（逗号在值前、上方有尾注释）：不吞掉上一�
   ]);
 });
 
-test("删中间项且两侧都有注释，以及裸值紧贴注释：全部保留且语法合法", () => {
+test("删中间项、裸值紧贴注释、唯一项与 CRLF：注释和换行风格都保住", () => {
   const middleKey = [
     "{",
     "  \"first\": 1, // note on first",
@@ -355,4 +359,14 @@ test("删中间项且两侧都有注释，以及裸值紧贴注释：全部保�
   const pItem = parseJsonc(rItem.text);
   assert.ok(pItem.ok);
   assert.deepEqual((pItem.value as any).flags, [false]);
+
+  const onlyEntryCrlf = "{\r\n  // keep me\r\n  \"anysearch\": { \"command\": \"ans\" }\r\n}\r\n";
+  const rOnly = removeJsoncPath(onlyEntryCrlf, ["anysearch"]);
+  assert.ok(rOnly.ok);
+  assert.ok(rOnly.text.includes("// keep me"));
+  assert.ok(rOnly.text.includes("\r\n"), "CRLF preserved");
+  assert.ok(!/^[ \t]+\r?$/m.test(rOnly.text), "no whitespace-only line left behind");
+  const pOnly = parseJsonc(rOnly.text);
+  assert.ok(pOnly.ok);
+  assert.deepEqual(pOnly.value, {});
 });
