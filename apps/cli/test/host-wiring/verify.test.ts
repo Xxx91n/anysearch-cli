@@ -532,6 +532,19 @@ test("hookCommandFor 从已注册的 candidate 回读，不另造表", () => {
   assert.equal(hookCommandFor("constructor"), undefined);
 });
 
+test("判项目身份用真实 home：用户根的 .ans/config.toml 不算项目", (t) => {
+  const fakeHome = mkdtempSync(join(tmpdir(), "ans-fake-home-"));
+  t.after(() => rmSync(fakeHome, { recursive: true, force: true }));
+  const base = mkdtempSync(join(fakeHome, "work-"));
+  mkdirSync(join(fakeHome, ".ans"));
+  writeFileSync(join(fakeHome, ".ans", "config.toml"), "");
+  const env = { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome };
+  const probe = makeProbeCwd([base], env);
+  t.after(() => probe.cleanup());
+  assert.equal(probe.limitation, undefined, "用户根不是项目，不该掉进兜底");
+  assert.ok(probe.cwd.startsWith(base));
+});
+
 test("临时目录：两个 base 都脏时带限制说明，不静默降级", (t) => {
   const a = mkdtempSync(join(tmpdir(), "ans-dirty-a-"));
   const b = mkdtempSync(join(tmpdir(), "ans-dirty-b-"));

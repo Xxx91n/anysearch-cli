@@ -60,15 +60,6 @@ async function timed(layer: CheckLayer, run: () => Promise<ProbeOutcome>): Promi
   }
 }
 
-/**
- * 探针跑在一个用完就删的中性目录里，不拿用户当前项目当探针现场：
- * MCP 启动时不会去搬用户项目里的旧目录，会话层的「没有项目身份」也不会
- * 随用户盘上的 .ans / 服务状态飘。
- *
- * base 先试系统 tmp，再试 home；process.cwd() 不进候选——那本来就是用户的
- * 项目目录，在里面 mkdir 再删会被文件监听/构建/备份抓到。祖先里已经有
- * .git / .ans/config.toml 的候选也跳过，免得 TMPDIR 恰好落在仓库里。
- */
 /** 探针子进程的隔离环境：HOME 指到探针目录，所有 ANS_* 一把摘掉。 */
 function isolatedEnv(cwd: string): NodeJS.ProcessEnv {
   const home = join(cwd, "home");
@@ -82,6 +73,16 @@ function isolatedEnv(cwd: string): NodeJS.ProcessEnv {
   return isolated;
 }
 
+/**
+ * 探针跑在一个用完就删的中性目录里，不拿用户当前项目当探针现场：
+ * MCP 启动时不会去搬用户项目里的旧目录，会话层的「没有项目身份」也不会
+ * 随用户盘上的 .ans / 服务状态飘。
+ *
+ * base 先试系统 tmp，再试 home；process.cwd() 不进候选——那本来就是用户的
+ * 项目目录，在里面 mkdir 再删会被文件监听/构建/备份抓到。祖先里已经有
+ * .git / .ans/config.toml 的候选也跳过，免得 TMPDIR 恰好落在仓库里。
+ * 这里的 env 只用来认「用户根」，子进程的 HOME 由 verifyHost 另外隔离。
+ */
 export function makeProbeCwd(
   bases: readonly string[] = [tmpdir(), homedir()],
   explicitEnv?: NodeJS.ProcessEnv,
@@ -103,10 +104,9 @@ export function makeProbeCwd(
   for (const base of bases) {
     try {
       const candidate = make(base);
-      // 判定用的 env 必须和子进程拿到的是同一份：HOME 被换掉以后，
-      // resolveProjectContext 眼里的「用户根」也跟着变。
-      const env = explicitEnv ?? isolatedEnv(candidate.cwd);
-      if (!resolveProjectContext(candidate.cwd, env).root) return candidate;
+      // 判项目身份要用真实的 home：隔离只对子进程生效。若把 HOME 换成候选目录，
+      // 用户根下的 .ans/config.toml 会被当成项目标记，TMPDIR 在 home 下时全判脏。
+      if (!resolveProjectContext(candidate.cwd, explicitEnv ?? process.env).root) return candidate;
       candidate.cleanup();
     } catch {
       // 换下一个 base。
