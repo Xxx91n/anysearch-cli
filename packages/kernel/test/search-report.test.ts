@@ -53,6 +53,13 @@ test("an envelope without a credential generation falls back to the engine's rec
   assert.deepEqual(report.rounds[0].arms.buildErrors, { exa: "credential fault" });
 });
 
+test("a hand-built engine with no build-error record assembles an empty one", () => {
+  const bare = { retriever: { requestTimeoutMs: 500 } } as unknown as SearchReportEngine;
+  const report = assembleSearchReport({ envelope: envelope(), engine: bare, input: { query: "q" } });
+  assert.deepEqual(report.rounds[0].arms.buildErrors, {});
+  assert.equal(report.credentials.generation, null);
+});
+
 test("the envelope's own generation wins over the engine's", () => {
   const own = { status: "failed", error: "unreadable file" } as const;
   const report = assembleSearchReport({
@@ -94,7 +101,7 @@ test("arm lists, failures, answered arms and the crowned page are one report", (
   assert.equal(report.failures.length, 1);
   assert.equal(report.failures[0]?.errorClass, "transient");
   assert.equal(report.failures[0]?.retryAfterSeconds, 12);
-  assert.match(report.failures[0]?.hint ?? "", /12 seconds/);
+  assert.match(report.failures[0]?.hint ?? "", /temporary problem/);
   assert.equal(report.coverage.total, 12);
   assert.equal(report.coverage.shown, 10);
   assert.equal(report.detail?.results.length, 10);

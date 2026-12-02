@@ -99,8 +99,12 @@ export interface SearchReport {
 
 /** One serialized report object. The text half is this object as JSON; the
  * structured half is the same object with the null placeholders dropped, which
- * is the only difference the wire contract allows. */
-export interface SerializedSearchReport {
+ * is the only difference the wire contract allows.
+ *
+ * A type alias, not an interface: an interface has no implicit index signature,
+ * so it would not assign to the SDK's `Record<string, unknown>` structured
+ * content slot, while this object type does. */
+export type SerializedSearchReport = {
   query?: string;
   question?: string;
   depth?: string;
@@ -128,7 +132,7 @@ export interface SerializedSearchReport {
   providerErrorHints?: Record<string, string>;
   providerBuildErrors?: Record<string, string>;
   armStateUnknown?: { round: number; message: string };
-}
+};
 
 export type SearchReportSurface = "text" | "structured";
 
@@ -145,6 +149,9 @@ function failureFields(
   buildErrors: Record<string, string>,
   engineClasses: Record<string, ProviderErrorClass> | undefined,
 ): Pick<SerializedSearchReport, "providersFailed" | "providerErrorClasses" | "providerErrorHints" | "providerBuildErrors"> | undefined {
+  // Design: temporary second copy of apps/mcp's providerFailureMetadata, while
+  // research_web still calls that one. #835 deletes the old function and this
+  // becomes the only mapping; until then, a change here needs the same change there.
   if (report.failures.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
   const classes: Record<string, ProviderErrorClass> = {};
   const hints: Record<string, string> = {};
@@ -168,6 +175,12 @@ function failureFields(
  * historical text half so moving onto this function does not reorder output.
  */
 export function serializeSearchReport(report: SearchReport, surface: SearchReportSurface = "text"): SerializedSearchReport {
+  // Design: the wire's arm fields describe the last completed round, while the
+  // failure fields are the call-level union — the two windows are separate on
+  // purpose (spec C6). search_web has exactly one round; research_web's
+  // rounds[] keeps the per-round detail and is wired in #835. Picking the last
+  // round here is that contract, not a silent drop: the earlier rounds already
+  // contributed to `report.failures` and to merged results.
   const round = report.rounds[report.rounds.length - 1];
   if (!round) throw new Error("search report has no rounds");
   const detail = report.detail;

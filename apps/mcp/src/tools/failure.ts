@@ -41,6 +41,11 @@ export interface ProviderFailureMetadata {
  * answered). Runtime failures and construction-time build faults travel
  * together so a host can audit the whole chain. Undefined when every arm is
  * healthy, which keeps the output shape of a clean search unchanged.
+ *
+ * Design: this is the pre-report mapping. search_web now uses
+ * `failureFields` in retriever's search-report; research_web still calls this
+ * one, and #835 deletes it once that tool moves onto the report. Keep the two
+ * in lockstep until then.
  */
 export function providerFailureMetadata(
   providersFailed: string[],
