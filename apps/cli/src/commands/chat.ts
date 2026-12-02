@@ -333,7 +333,7 @@ export async function runChat(argv: string[]): Promise<number> {
             logProgress("[session] " + event.sessionId);
             break;
           case "session-fork":
-            console.log("[session] 已 fork，新句柄：" + event.sessionId);
+            logProgress("[session] 已 fork，新句柄：" + event.sessionId);
             break;
           case "start":
             listenForInterrupt();
