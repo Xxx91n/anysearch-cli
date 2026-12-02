@@ -28,6 +28,9 @@
 - **一轮对话**:一条用户消息进去，一个答案和一份账出来。租约和 attempt 行挂在它外面，不算这一轮的一部分；`ans chat` 和 MCP 的 `ans_chat` 走的是同一份（代码里叫 `runChatTurn` / `ChatTurnResult`）。
   _Avoid_: turn、chat turn、会话轮次、一次问答
 
+- **整理结论**:一次整理跑完时给出的那张收据——干完了，或者没干完并说清是哪一种：预算被拒、纠正没落地、并发冲突没解决、模型没给结论且一个字没写。宿主只负责把它翻成退出码或 `isError`，不自己再判一遍（代码里叫 `ConsolidationOutcome`）。
+  _Avoid_: 整理结果、consolidation result、成功标志
+
 ## 检索与运行时
 
 - **统一装配入口**:启动时把信息源、存储、运行时拼到一起的入口，CLI、MCP、插件三处共用（代码里叫 createEngine）。
