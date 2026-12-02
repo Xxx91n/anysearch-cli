@@ -7,18 +7,41 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classifyOwnership } from "../../src/host-wiring/ownership.js";
 
-test("MCP 条目：command 是本工具的 bin → ours", () => {
+test("MCP 条目：command 是本工具的 bin（含路径、Windows 后缀、包路径）→ ours", () => {
   assert.equal(classifyOwnership({ command: "ans-mcp", args: [], env: {} }), "ours");
   assert.equal(classifyOwnership({ command: "ans-hook-claude", timeout: 5 }), "ours");
+  assert.equal(classifyOwnership({ command: "/usr/local/bin/ans-mcp --stdio" }), "ours");
+  assert.equal(classifyOwnership({ command: '"/Program Files/anysearch/ans-mcp.cmd" --stdio' }), "ours");
+  assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\ans-mcp.cmd"' }), "ours");
+  assert.equal(classifyOwnership({ command: "C:\\Users\\me\\AppData\\Roaming\\npm\\ans-mcp.cmd" }), "ours");
   // command 里直接带包路径（CodeBuddy 文档形态）也认。
   assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/mcp" }), "ours");
+  assert.equal(classifyOwnership({ command: 'node "$(npm root -g)/@anysearch-cli/plugin/dist/hooks/adapters/codebuddy.cjs"' }), "ours");
+  // 同级带其他载荷字段（env / 对象数组等）不会误判成 mixed。
+  assert.equal(classifyOwnership({ command: "ans-mcp", args: [], env: { command: "other" }, headers: [{ k: "v" }] }), "ours");
 });
 
-test("别人的实现、没有 command、包名只写在 args 里 → none", () => {
+test("别人的实现、没有 command、包名只写在 args 里、子串或路径参数撞车 → none", () => {
   assert.equal(classifyOwnership({ command: "some-other-anysearch-server" }), "none");
   assert.equal(classifyOwnership({ url: "https://example.com/mcp" }), "none");
   // 明确定死：command 是 npx、包名在 args 里，认不出——按 args 认会误删别人提到 anysearch 的条目。
   assert.equal(classifyOwnership({ command: "npx", args: ["-y", "@anysearch-cli/mcp"] }), "none");
+  // 词/路径边界：子串撞车和多词命令参数里带 /ans-mcp 都不算本工具。
+  assert.equal(classifyOwnership({ command: "bash run-ans-mcp.sh" }), "none");
+  assert.equal(classifyOwnership({ command: "docker run my-ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "docker run ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "docker run ghcr.io/someone/ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "/usr/bin/docker run ghcr.io/someone/ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "/bin/sh -c /opt/evil/ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "./wrapper.sh /path/to/ans-mcp" }), "none");
+  assert.equal(classifyOwnership({ command: "/opt/ans-mcp/xxx" }), "none");
+  assert.equal(classifyOwnership({ command: "ans-mcp-custom-edited" }), "none");
+  // 无关子对象里的 command 不应把别人的钩子条目标成我们的。
+  assert.equal(classifyOwnership({
+    matcher: ".*",
+    hooks: [{ type: "command", command: "other-hook" }],
+    meta: { command: "ans-mcp" },
+  }), "none");
 });
 
 test("antigravity 命名钩子多走两层：全部是我们的 → ours", () => {
@@ -28,9 +51,21 @@ test("antigravity 命名钩子多走两层：全部是我们的 → ours", () =>
   }), "ours");
 });
 
-test("antigravity 命名钩子：夹着别人的命令 → mixed", () => {
+test("antigravity 命名钩子：夹着别人的命令或无 command 的外部钩子 → mixed", () => {
   assert.equal(classifyOwnership({
     PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: "ans-hook-antigravity PreToolUse" }] }],
     Stop: [{ type: "command", command: "their-cleanup" }],
+  }), "mixed");
+  // 别人的钩子没写 command（例如 url 钩子）同样判 mixed，移除时不能连它一起删掉。
+  assert.equal(classifyOwnership({
+    PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: "ans-hook-antigravity PreToolUse" }] }],
+    Stop: [{ type: "http", url: "https://example.com/hook" }],
+  }), "mixed");
+  assert.equal(classifyOwnership({
+    matcher: ".*",
+    hooks: [
+      { type: "command", command: "ans-hook-claude" },
+      { type: "http", url: "https://example.com/hook" },
+    ],
   }), "mixed");
 });

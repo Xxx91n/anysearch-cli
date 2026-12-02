@@ -190,7 +190,7 @@ export const HOSTS: Record<string, HostDef> = {
     title: "Antigravity CLI",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
-      "规则兑底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
+      "规则兜底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
     ],
     files: [
       {

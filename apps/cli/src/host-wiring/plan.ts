@@ -27,10 +27,6 @@ export interface UnitPlan {
   action: UnitActionKind;
   /** 内容判定（json-key / toml-named-table）：槽位里的东西算谁的；hook 单元不设。 */
   ownership?: OwnershipState;
-  /** 当前条目的规范化内容（认得出是本工具的那份），没有 → undefined。 */
-  currentCanonical?: string;
-  /** journal 基线（上次我们写入的规范化内容），没有记录 → undefined。 */
-  baselineCanonical?: string;
   /** 人话说明（预览/报告直接用）。 */
   note: string;
 }
@@ -287,14 +283,18 @@ export function computePlan(
         filePlan.units.push({ unit, action: "conflict", note: presence.error });
         continue;
       }
+      // 别人的条目（foreign）和混着别人的条目（mixed）先拦：接入一律冲突，移除保留或冲突。
+      if (presence.ownership === "mixed" || presence.ownership === "none") {
+        filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
+        continue;
+      }
+      if (presence.extra) {
+        filePlan.units.push({ unit, action: "conflict", note: presence.extra });
+        continue;
+      }
       if (mode === "remove") {
-        // 移除只认接线证明：内容里认得出本工具的命令才敢删。槽位空着 → 幂等；
-        // 认不出本工具 → foreign，保留并单独说一句；混合 → 不删，报冲突。
-        if (presence.ownership === "mixed" || presence.ownership === "none") {
-          filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
-        } else if (presence.extra) {
-          filePlan.units.push({ unit, action: "conflict", note: presence.extra });
-        } else if (presence.oursCanonical === undefined) {
+        // 移除只认接线证明：内容里认得出本工具的命令才敢删；槽位空着 → 幂等。
+        if (presence.oursCanonical === undefined) {
           filePlan.units.push({ unit, action: "n/a", note: "没有我们的条目，无事可做（幂等）" });
         } else {
           const modified = baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
@@ -312,23 +312,12 @@ export function computePlan(
       }
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
-      // 别人的条目（foreign）和混着别人的条目（mixed）一律冲突：不覆盖、不整条改。
-      if (presence.ownership === "mixed" || presence.ownership === "none") {
-        filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
-        continue;
-      }
-      if (presence.extra) {
-        filePlan.units.push({ unit, action: "conflict", note: presence.extra });
-        continue;
-      }
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
       const decision = connectDecision(state);
       filePlan.units.push({
         unit,
         action: decision.action,
         ownership: presence.ownership,
-        currentCanonical: presence.oursCanonical,
-        baselineCanonical,
         note: decision.note,
       });
     }

@@ -373,11 +373,14 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
-/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，repair 不说「接入」。 */
-function idleConclusion(mode: PlanMode, op: HostOp | "preview"): string {
-  return mode === "remove"
-    ? "结论：没有我们的条目，无需移除（幂等）。"
-    : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
+/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，撞上别人的条目不拿「幂等」糊过去。 */
+function idleConclusion(mode: PlanMode, op: HostOp | "preview", hasForeignKept = false): string {
+  if (mode === "remove") {
+    return hasForeignKept
+      ? "结论：没有我们的条目，不会改动任何文件（上面点名的是别人的，保留）。"
+      : "结论：没有我们的条目，无需移除（幂等）。";
+  }
+  return `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
 }
 
 /** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
@@ -496,7 +499,8 @@ export function runHostOperation(
       out("结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
-    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
+    const hasForeignKept = effectiveMode === "remove" && foreignKeptLines(plan).length > 0;
+    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op, hasForeignKept) + "\n");
     return { code: 0, plan };
   }
 
