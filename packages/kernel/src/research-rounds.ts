@@ -30,7 +30,6 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
-/** Count the caller can read after a throw; the loop overwrites it each call. */
 export interface ResearchRoundsProgress {
   rounds: number;
 }
