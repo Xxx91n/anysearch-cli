@@ -504,8 +504,9 @@ export function removeJsoncPath(text: string, path: JsoncPath): JsoncEditResult 
 }
 
 /**
- * 从原文里抠掉一个条目（对象成员或数组元素）和它配对的那个逗号，
- * 夹在条目和逗号之间的注释原样留下来。
+ * 从原文里抠掉一个条目（对象成员或数组元素）：有配对逗号就连逗号一块删，
+ * 唯一一项没逗号就只删条目本身；夹在条目和逗号之间的注释原样留下来；
+ * 被删片段独占一行时，连该行缩进和换行一并收走。
  */
 function spliceOutEntry(
   text: string,
