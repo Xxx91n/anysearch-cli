@@ -251,6 +251,31 @@ test("中断在半个文件（partial）：repair 只补没写的，已写的不
   assert.ok(!text3.includes("没有写入记录"), "not misattributed as no-record");
 });
 
+test("中断的移除 + 空壳槽位：repair 能收尾，不会永远退 1", async () => {
+  const f = fixture();
+  const shell = JSON.stringify({ mcpServers: { anysearch: {} } }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", shell);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  // 上次 remove 中断、记录没收尾；mcp.json 里剩一个空壳槽位（没有任何人的内容）。
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-remove", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: false },
+    ],
+    units: {},
+  });
+  const lines2: string[] = [];
+  const r = await runHostOperation("repair", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.equal(r.code, 0, lines2.join("\n"));
+  assert.ok(lines2.join("\n").includes("已验证到位"), "收尾成功");
+  const journal = readFileSync(join(wiringRoot("project", f.projectRoot, f.home), "journal.jsonl"), "utf8");
+  const last = JSON.parse(journal.trimEnd().split("\n").pop()!);
+  assert.equal(last.status, "done");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), shell, "空壳不动");
+});
+
 test("journal.ts 的 wiringRoot 与 journal 文件路径一致（项目级/用户级）", () => {
   const f = fixture();
   assert.equal(wiringRoot("project", f.projectRoot, f.home), join(f.projectRoot, ".ans/host-wiring"));

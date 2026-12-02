@@ -71,23 +71,14 @@ function classify(
   return "modified";
 }
 
-function actionForConnect(state: ReturnType<typeof classify>): UnitActionKind {
+/** connect / repair 对一个单元的决定：动作 + 给人看的一句话。 */
+function connectDecision(state: ReturnType<typeof classify>): { action: UnitActionKind; note: string } {
   switch (state) {
-    case "missing": return "add";
-    case "unchanged": return "unchanged";
-    case "stale-ours": return "replace";
-    case "unrecorded": return "conflict";
-    case "modified": return "conflict";
-  }
-}
-
-function noteForConnect(state: ReturnType<typeof classify>): string {
-  switch (state) {
-    case "missing": return "还没有我们的条目，准备新增";
-    case "unchanged": return "已是想要的形态，不动（幂等）";
-    case "stale-ours": return "是我们上次写的老版本，准备更新为新候选";
-    case "unrecorded": return "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖";
-    case "modified": return "我们的条目后来被改过——保留现场，不覆盖";
+    case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
+    case "unchanged": return { action: "unchanged", note: "已是想要的形态，不动（幂等）" };
+    case "stale-ours": return { action: "replace", note: "是我们上次写的老版本，准备更新为新候选" };
+    case "unrecorded": return { action: "conflict", note: "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖" };
+    case "modified": return { action: "conflict", note: "我们的条目后来被改过——保留现场，不覆盖" };
   }
 }
 
@@ -103,23 +94,32 @@ interface Presence {
   extra?: string;
 }
 
-/** 槽位里只有空壳（null / {} / []）：没有内容可算谁的，按「没值」处理。 */
-function isEmptySlotValue(value: unknown): boolean {
-  if (value === null) return true;
+/**
+ * 槽位里只有空壳（null / {} / []）：没有内容可算谁的，按「没值」处理。
+ * Design: 空壳按没值 — 空对象/空表里没有别人的配置可覆盖；当成 foreign 会把
+ * 接入挡在「改名、删除或移走」上，还会让中断的 remove 永远收不了尾。
+ */
+export function isEmptySlotValue(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
   if (Array.isArray(value)) return value.length === 0;
   if (typeof value === "object") return Object.keys(value as Record<string, unknown>).length === 0;
   return false;
 }
 
+/** 槽位里的值 → presence：空壳按没值；认得出本工具的命令才算我们的。 */
+function slotPresence(value: unknown): Presence {
+  if (isEmptySlotValue(value)) return {};
+  const ownership = classifyOwnership(value);
+  return ownership === "ours"
+    ? { ownership, oursCanonical: canonicalJson(value) }
+    : { ownership };
+}
+
 function jsonKeyPresence(text: string, path: JsoncPath): Presence | { error: string } {
   const probe = readJsoncPath(text, path);
   if (!probe.ok) return { error: probe.error.message };
-  if (probe.value === undefined || isEmptySlotValue(probe.value)) return {};
   // 键名只是槽位：内容里认得出本工具的命令才算我们的。
-  const ownership = classifyOwnership(probe.value);
-  return ownership === "ours"
-    ? { ownership, oursCanonical: canonicalJson(probe.value) }
-    : { ownership };
+  return slotPresence(probe.value);
 }
 
 function jsonHookArrayPresence(text: string, path: JsoncPath): Presence | { error: string } {
@@ -164,11 +164,7 @@ function tomlNamedPresence(text: string, name: string): Presence | { error: stri
   }
   if ("reason" in seg) return { error: String(seg.message) };
   // 空表壳按「没值」处理；表名只是槽位，内容里认得出本工具的命令才算我们的。
-  if (isEmptySlotValue(seg)) return {};
-  const ownership = classifyOwnership(seg);
-  return ownership === "ours"
-    ? { ownership, oursCanonical: canonicalJson(seg) }
-    : { ownership };
+  return slotPresence(seg);
 }
 
 function tomlArrayTablePresence(text: string, name: string): Presence | { error: string } {
@@ -321,13 +317,14 @@ export function computePlan(
         continue;
       }
       const state = classify(presence.oursCanonical, candidateCanonical, baselineCanonical);
+      const decision = connectDecision(state);
       filePlan.units.push({
         unit,
-        action: actionForConnect(state),
+        action: decision.action,
         ownership: presence.ownership,
         currentCanonical: presence.oursCanonical,
         baselineCanonical,
-        note: noteForConnect(state),
+        note: decision.note,
       });
     }
     plan.files.push(filePlan);

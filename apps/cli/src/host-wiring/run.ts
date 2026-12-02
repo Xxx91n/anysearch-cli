@@ -18,7 +18,7 @@ import {
   findOurArrayTables, codexHookSegmentIsOurs, canonicalJson, readTomlNamedTable,
 } from "./toml-edit.js";
 import {
-  computePlan, planHasConflicts, planHasWrites,
+  computePlan, planHasConflicts, planHasWrites, isEmptySlotValue,
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
@@ -239,7 +239,8 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
     if (unit.type === "json-key") {
       const probe = readJsoncPath(text, unit.path);
       if (!probe.ok) return { message: probe.error.message };
-      return { canonical: probe.value === undefined ? undefined : canonicalJson(probe.value) };
+      // 跟计划用同一份「槽位里有没有内容」：空壳按没值算，收尾判定才不会两边不一致。
+      return { canonical: isEmptySlotValue(probe.value) ? undefined : canonicalJson(probe.value) };
     }
     if (unit.type === "json-hook-array") {
       const ours = findOurItems(text, unit.path);
@@ -255,7 +256,7 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
       const seg = readTomlNamedTable(text, unit.name);
       if (seg === undefined) return { canonical: undefined };
       if ("reason" in seg) return { message: String(seg.message) };
-      return { canonical: canonicalJson(seg) };
+      return { canonical: isEmptySlotValue(seg) ? undefined : canonicalJson(seg) };
     }
     if (unit.type === "toml-array-table") {
       const ours = findOurArrayTables(text, unit.name, codexHookSegmentIsOurs);
