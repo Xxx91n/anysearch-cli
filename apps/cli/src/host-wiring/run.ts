@@ -43,7 +43,8 @@ export interface HostRunOptions {
 
 /** 写盘的可注入点：写临时文件、rename 本身。 */
 export interface HostWriteSeam {
-  /** 替换写临时文件那一步（默认 writeFileSync）。 */
+  /** 替换写临时文件那一步（默认 writeFileSync）。注入的函数必须真的写到给定路径：
+   *  后面的 chmod 和 rename 照旧作用在它上面，不写就会在 rename 处失败。 */
   writeFile?: (path: string, content: string) => void;
   /** 替换最后的 rename（默认走 atomicRename 的有界重试）。 */
   rename?: (from: string, to: string) => void;
@@ -345,10 +346,19 @@ function closeInterruptedRecord(
   return verified;
 }
 
-/** 计划涉及的所有 scope 里，该宿主最近一次没做完的操作（中断诊断用）。 */
-function probeInterrupted(plan: HostPlan, projectRoot: string, home: string): JournalEntry | null {
-  const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
-  return [...roots].map((r) => findInterrupted(r, plan.host.id)).find((e) => e !== null) ?? null;
+/** 该宿主在各 scope 里最近一次没做完的操作（中断诊断用）。只看宿主注册的目录，
+ *  跟计划方向无关——所以算计划之前就能探，不用为它多算一份计划。 */
+function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
+  const roots = new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)));
+  return [...roots].map((r) => findInterrupted(r, host.id)).find((e) => e !== null) ?? null;
+}
+
+/** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
+ *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
+function interruptionNotice(pending: JournalEntry, hostId: string, writes: boolean): string {
+  return writes
+    ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
+    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
 }
 
 // ---------------------------------------------------------------------------
@@ -434,13 +444,14 @@ export function runHostOperation(
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
   // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
-  // 只拿它出结论——宿主有中断时 preview 不能说「无需改动」退 0（status 对同一份
-  // 现场退 1，脚本就撞出两种答案）。
-  const pendingInterruption = probeInterrupted(
-    computePlan(host, "connect", { projectRoot, home }), projectRoot, home,
-  );
+  // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
+  // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
+  // 方向无关，所以这里不用先算一份计划。
+  const pendingInterruption = probeInterruptedForHost(host, projectRoot, home);
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
+  // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
+  // pendingInterruption 那条分支天然互斥。
   const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
@@ -454,7 +465,7 @@ export function runHostOperation(
     if (interruptedBefore) {
       out(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
     } else if (pendingInterruption) {
-      out(`发现上次 ${pendingInterruption.op} 没做完（${pendingInterruption.ts} 开始的那次）——先跑 ans host repair ${host.id} 收尾。\n`);
+      out(interruptionNotice(pendingInterruption, host.id, writes));
     }
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
@@ -473,7 +484,7 @@ export function runHostOperation(
       return { code: 0, plan };
     }
     if (!writes && pendingInterruption) {
-      out(`结论：没有要改的条目，但上次的 ${pendingInterruption.op} 没续上——先跑 ans host repair ${host.id} 收尾；本次一个字节都没写。\n`);
+      out("结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
       return { code: 1, plan };
     }
     out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
@@ -500,6 +511,12 @@ export function runHostOperation(
       out(closeoutFailedLine(`修复 ${host.id}：`) + "这次没写文件。\n");
       return { code: 1, plan };
     }
+    // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
+    if (pendingInterruption) {
+      out(interruptionNotice(pendingInterruption, host.id, false));
+      out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
+      return { code: 1, plan };
+    }
     out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
     return { code: 0, plan };
   }
@@ -516,7 +533,6 @@ export function runHostOperation(
   }));
   const unitsAfter: Record<string, string> = {};
   const opLabel = opLabelOf(op);
-  const interrupted = probeInterrupted(plan, projectRoot, home);
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
 
   // journal 先落 planned（中断可诊断的第一步）。
@@ -531,8 +547,8 @@ export function runHostOperation(
   };
   for (const root of roots) appendEntry(root, plannedEntry);
 
-  if (interrupted) {
-    out(`发现上次 ${interrupted.op} 没做完（${interrupted.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+  if (pendingInterruption) {
+    out(interruptionNotice(pendingInterruption, host.id, true));
   }
 
   out(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
@@ -694,20 +710,26 @@ export function runHostStatus(
     lines.push(`  未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  // 接线层 + 宿主验证层。
-  for (const hostId of hostIds) {
+  // 用法错在打报告之前整体退：先把宿主 id 全校验一遍，免得循环里退 2 时把前面
+  // 已经攒下的 attention（冲突/中断）连着报告一起丢掉。
+  const hosts = hostIds.map((hostId) => {
     const host = getHost(hostId);
     if (!host) {
-      // 用法错在打报告之前退：stdout 一个字都不出。
       err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
-      return { code: 2 };
+      return null;
     }
+    return host;
+  });
+  if (hosts.some((h) => h === null)) return { code: 2 };
+
+  // 接线层 + 宿主验证层。
+  for (const host of hosts as HostDef[]) {
     const plan = computePlan(host, "connect", { projectRoot, home });
     if (planHasConflicts(plan)) {
       attention = true;
     }
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
-    const interrupted = probeInterrupted(plan, projectRoot, home);
+    const interrupted = probeInterruptedForHost(host, projectRoot, home);
     if (interrupted) {
       attention = true;
       const unwritten = interrupted.files.filter((f) => !f.written).map((f) => f.path);

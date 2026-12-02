@@ -357,3 +357,61 @@ test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件"
   assert.match(f.lines.join("\n"), /已验证到位/, "说清会收尾");
   assert.equal(readFileSync(journalPath(f), "utf8"), journalBefore, "dry-run 不写日志");
 });
+
+test("connect 真跑有中断、又没活干：退 1 并让人先跑 repair（跟 dry-run 一个结论）", () => {
+  const f = fixture();
+  connected(f);
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-interrupted", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false }],
+    units: {},
+  });
+  const real = runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(real.code, 1, f.lines.join("\n"));
+  const text = f.lines.join("\n");
+  assert.match(text, /先跑 ans host repair claude 收尾/, "点名先收尾");
+  assert.ok(!text.includes("没有需要改动的条目（幂等）"), "不拿幂等话术冒充完成");
+});
+
+test("connect 有中断但有活要干：dry-run 和真跑都说会写，两边都退 0，写完中断也清掉", () => {
+  const f = fixture();
+  // 空项目 → connect 有 + 要写；同时有一条旧的 connect 中断。
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-fake-interrupted", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false }],
+    units: {},
+  });
+  const dry = runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(dry.code, 0, f.lines.join("\n"));
+  assert.match(f.lines.join("\n"), /会改上面这些/, "dry-run 说会写");
+  assert.match(f.lines.join("\n"), /写完会记一条新记录/, "dry-run 说清中断怎么收掉");
+  const real = runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(real.code, 0, "真跑同一个结论");
+  const status = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(status.code, 0, "写完的新记录是 done，中断不再报");
+});
+
+test("remove 时文件本来就不存在：退 0，不新建文件", async () => {
+  const f = fixture();
+  const result = runHostOperation("remove", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.ok(!existsSync(join(f.projectRoot, "mcp.json")), "不拿空内容写出一份配置文件");
+  assert.ok(!existsSync(join(f.projectRoot, ".claude/settings.json")), "第二个文件也不新建");
+});
+
+test("status 里夹一个未知宿主：整份报告不出、退 2（前面攒的 attention 不单独外泄）", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const errs: string[] = [];
+  const result = runHostStatus(["claude", "no-such-host"], {
+    stdout: f.out, stderr: (t) => errs.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(result.code, 2);
+  assert.equal(f.lines.length, 0, "用法错优先，stdout 一个字都不出");
+  assert.ok(errs.join("").includes("no-such-host"));
+});
