@@ -44,9 +44,9 @@ export interface ResearchRoundsInput {
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
   /**
-   * Optional shared counter. The loop increments it as each round's search
-   * returns, so a caller that sees a throw can still say how many settled.
-   * The result's `rounds` is the same number.
+   * Optional mirror for a caller that sees a throw: after each round's search
+   * returns it is set to the number of rounds settled so far. It never feeds
+   * the returned `rounds`, which this call counts itself.
    */
   progress?: ResearchRoundsProgress;
 }
@@ -112,7 +112,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // results, even when the last round came back whole. The arm list stays
   // last-round only; this flag is the call-level fact.
   let partial = false;
-  const progress = input.progress ?? { rounds: 0 };
+  let rounds = 0;
+  const progress = input.progress;
   // Failure metadata is aggregated across rounds and exposed once on the merged
   // result — an arm that failed in any round counts, so this set is a union
   // while the arm lists above are last-round only. The two answer different
@@ -142,7 +143,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       span,
       signal,
     });
-    progress.rounds++;
+    rounds++;
+    if (progress) progress.rounds = rounds;
     // A custom RetrieverPort may omit these; the shared helper falls back to
     // the engine's own record and keeps the key present.
     const generation = envelopeGeneration(envelope, engine);
@@ -222,7 +224,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   return {
     results: allResults,
     attribution,
-    rounds: progress.rounds,
+    rounds,
     outcome,
     lastRoundOutcome,
     lastRoundSufficiency,

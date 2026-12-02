@@ -8,7 +8,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type ResearchDepth } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type ResearchDepth, type ResearchRoundsProgress } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -50,9 +50,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         // established stops before the first round.
         const budget = beginToolBudget(eng, "research_web");
         if ("stop" in budget) return budget.stop;
-        // The one thing the loop cannot give back is how much already settled
-        // when a later round throws; it keeps that count in this object.
-        const progress = { rounds: 0 };
+        // Mirrors the settled-round count for the budget-stop message below.
+        const progress: ResearchRoundsProgress = { rounds: 0 };
         try {
           const merged = await runResearchRounds({
             question,

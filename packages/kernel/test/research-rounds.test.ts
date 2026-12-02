@@ -226,6 +226,34 @@ test("the credential generation is read before the abort check (#715)", async ()
   assert.equal(merged.rounds, 1);
 });
 
+test("a throw later still reports how many rounds settled", async () => {
+  const progress = { rounds: 0 };
+  let calls = 0;
+  const engine: ResearchRoundsEngine = {
+    retriever: {
+      search: async () => {
+        if (calls++ === 1) throw new Error("boom");
+        return envelope({ results: [hit("https://a.test/1")] });
+      },
+    },
+    credentialSources: undefined,
+    providerBuildErrors: {},
+  };
+  await assert.rejects(
+    runResearchRounds({ question: "q", depth: "deep", engine, progress }),
+    /boom/,
+  );
+  assert.equal(progress.rounds, 1, "the first round settled before the second threw");
+});
+
+test("a caller's progress object cannot change the returned round count", async () => {
+  const progress = { rounds: 99 };
+  const { engine } = scripted([{ results: [hit("https://a.test/1")] }]);
+  const merged = await runResearchRounds({ question: "q", depth: "standard", engine, progress });
+  assert.equal(merged.rounds, 2, "the call counts its own rounds");
+  assert.equal(progress.rounds, 2, "the mirror is overwritten with the real count");
+});
+
 test("nextQuery keeps round 0 as asked and labels later rounds 1-based", async () => {
   assert.equal(nextQuery(0, "q"), "q");
   assert.equal(nextQuery(1, "q"), "q (round 2)");
