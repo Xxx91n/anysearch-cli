@@ -28,7 +28,7 @@ import {
 } from "./relation.js";
 
 // The counters live on the store and are reported through its telemetry
-// methods; the write path here only bumps them, exactly as before the move.
+// methods; the write path here only bumps them.
 export interface EntityResolutionCounters {
   crossScriptDeclared: number;
   crossScriptNeedsMerge: number;
@@ -79,48 +79,56 @@ export class EntityResolution {
   }
 
   // A model said these two names are one object. Record it for review; do NOT
-  // touch `entities.aliases` — the ticket requires a human to confirm first.
+  // touch `entities.aliases` — a human has to confirm first.
   queueModelAlias(pair: AliasPairRequest, verdict: AliasJudgeVerdict): void {
     if (queueProposedAlias(this.db, this.liveEntities(), pair, verdict)) {
       this.entityCounters.crossScriptProposed += 1;
     }
   }
 
-  // Overflow candidates only enter the review list when they pass the Fellegi-Sunter review band
-  // against a live entity (sub-band noise is just dropped by the cap, as before).
-  logOverflowCandidate(c: EntityCandidate): void {
-    const norm = normalizeEntityName(c.name);
+  // Closest live entity allowed through the caller's type gate. Ties keep the
+  // first row seen, so both call sites preserve their original pick.
+  private bestMatch(
+    live: readonly LiveEntityRow[],
+    norm: string,
+    allow: (e: LiveEntityRow) => boolean,
+  ): { id: number; sim: number } | null {
     let best: { id: number; sim: number } | null = null;
-    for (const e of this.liveEntities()) {
-      if (e.type !== c.type && c.type !== "declared" && e.type !== "declared") continue;
+    for (const e of live) {
+      if (!allow(e)) continue;
       const sims = [e.nameNorm, ...e.aliases].map((v) => trigramSimilarity(norm, v));
       const sim = Math.max(...sims);
       if (!best || sim > best.sim) best = { id: e.id, sim };
     }
+    return best;
+  }
+
+  // Overflow candidates only enter the review list when they pass the review
+  // threshold against a live entity; sub-threshold noise is dropped by the cap.
+  logOverflowCandidate(c: EntityCandidate): void {
+    const norm = normalizeEntityName(c.name);
+    const best = this.bestMatch(this.liveEntities(), norm,
+      (e) => e.type === c.type || c.type === "declared" || e.type === "declared");
     if (best && best.sim >= ENTITY_REVIEW_THRESHOLD) {
       this.logEntityCandidate(c.name, best.id, { sim: best.sim, tier: "truncated" });
     }
   }
 
-  // three-tier match (exact -> trigram) + Fellegi-Sunter two thresholds + type gate.
-  // Type gate: fuzzy tiers are same-type only; exact tier also reuses a declared row (declared is authoritative).
+  // three-tier match (exact -> trigram) with two thresholds and a type gate.
+  // Fuzzy tiers stay within one type: merging across types turns two different
+  // objects into one. The exact tier also reuses a declared row (declared is
+  // authoritative).
   resolveEntity(name: string, type: EntityType): number {
     const norm = normalizeEntityName(name);
     const live = this.liveEntities();
     const normHit = live.find((e) => e.nameNorm === norm || e.aliases.includes(norm));
     if (normHit && (normHit.type === type || type === "declared" || normHit.type === "declared")) return normHit.id;
-    // fuzzy: same-type only (type gate — Mem0 #5438 lesson: no cross-type merge)
-    let best: { id: number; sim: number } | null = null;
-    for (const e of live) {
-      if (e.type !== type) continue;
-      const sims = [e.nameNorm, ...e.aliases].map((v) => trigramSimilarity(norm, v));
-      const sim = Math.max(...sims);
-      if (!best || sim > best.sim) best = { id: e.id, sim };
-    }
+    const best = this.bestMatch(live, norm, (e) => e.type === type);
     if (best && best.sim >= ENTITY_ALIAS_THRESHOLD) {
       const { id: bestId, sim: bestSim } = best;
-      // unmerge wrote kind="override" records for the split pair — auto alias-merge
-      // of that pair is blocked until a human merges manually (Splink override precedent).
+      // unmerge wrote kind="override" records for the split pair, so an
+      // automatic alias-merge of that pair stays blocked until a human merges
+      // the two objects by hand.
       const blocked = this.db
         .prepare("SELECT id FROM entity_merge_log WHERE kind = 'override' AND source_name = ? AND target_entity_id = ? LIMIT 1")
         .get(norm, bestId) as { id: number } | undefined;
@@ -142,13 +150,14 @@ export class EntityResolution {
     try {
       const info = this.db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, ?)").run(name, norm, type);
       newId = Number(info.lastInsertRowid);
-    } catch {
+    } catch (e) {
       const again = this.db.prepare("SELECT id FROM entities WHERE name_norm = ? AND entity_type = ? AND valid_until IS NULL").get(norm, type) as { id: number } | undefined;
-      if (!again) throw new Error("entity insert race for " + norm);
+      if (!again) throw new Error("entity insert race for " + norm, { cause: e });
       newId = again.id;
     }
     if (best && best.sim >= ENTITY_REVIEW_THRESHOLD) {
-      // Fellegi-Sunter review band: keep separate, but log a merge candidate for review (dedup'd).
+      // Review band: keep the rows separate, but log a merge candidate for a
+      // human to look at (deduplicated on repeated hits).
       this.logEntityCandidate(name, best.id, { sim: best.sim, tier: "review", newEntityId: newId });
     }
     return newId;
@@ -168,9 +177,9 @@ export class EntityResolution {
     const live = this.db
       .prepare("SELECT id, episode_memory_id FROM edges WHERE source_entity_id = ? AND relation = ? AND target_entity_id = ? AND valid_until IS NULL")
       .get(s.id, t.relation, o.id) as { id: number; episode_memory_id: number | null } | undefined;
-    // #273 review: an edge whose supporting material was superseded is already
-    // hidden from the relation arm (it describes the past). Counting it as a
-    // live `related_to` duplicate here would block the CURRENT material from
+    // An edge whose supporting material was superseded already describes the
+    // past and is hidden from the relation arm. Counting it as a live
+    // `related_to` duplicate here would block the current material from
     // re-establishing the same relation, so the relation would stay unusable
     // forever. Close the dead edge first, then let this write proceed — the
     // unique index is on live rows, so the old row has to go before the insert.
@@ -192,8 +201,8 @@ export class EntityResolution {
     this.relationCounters.triplesWritten += 1;
   }
 
-  // dedup'd candidate write — a re-hit of the same unresolved (source, target) pair
-  // increments hit_count (Senzing re-resolve evidence accumulation, lightweight proxy).
+  // Candidate write, deduplicated: a re-hit of the same unresolved
+  // (source, target) pair increments hit_count instead of adding a second row.
   private logEntityCandidate(sourceName: string, targetId: number, detail: Record<string, unknown>): void {
     const existing = this.db
       .prepare("SELECT id FROM entity_merge_log WHERE kind = 'candidate' AND source_name = ? AND target_entity_id = ? AND resolved IS NULL AND undone = 0")
@@ -206,8 +215,9 @@ export class EntityResolution {
       .run("candidate", sourceName, targetId, JSON.stringify(detail));
   }
 
-  // a rule-side spans a clause ("CraneLib for batch scheduling"), not an entity name.
-  // Resolve by prefix-containment against any of the entity's surface forms (name + aliases).
+  // A rule-side span can cover a clause ("CraneLib for batch scheduling"), not
+  // just an entity name. Resolve by prefix containment against any of the
+  // entity's surface forms (name + aliases).
   private resolveTripleEnd(surface: string, linked: LinkedEntityRef[]): LinkedEntityRef | undefined {
     const norm = normalizeEntityName(surface);
     if (!norm) return undefined;
@@ -216,7 +226,8 @@ export class EntityResolution {
       return forms.some((f) => norm === f || norm.startsWith(f + " "));
     });
     if (cands.length === 0) return undefined;
-    cands.sort((a2_, b2) => b2.nameNorm.length - a2_.nameNorm.length); // longest match wins
+    // Longest surface form wins, so "acme cloud" beats "acme".
+    cands.sort((a, b) => b.nameNorm.length - a.nameNorm.length);
     return cands[0];
   }
 

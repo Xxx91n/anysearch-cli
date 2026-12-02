@@ -46,7 +46,7 @@ import {
 import type { MemoryExpandRequest, MemoryExpandResult } from "./retrieval-expand.js";
 import { sqliteTimestampToIso } from "./sqlite-time.js";
 import { fts5EscapeQuery, fts5RelaxedQuery, relaxedTerms, coversMajority, appendRelaxed, searchMemoryMultiQuery } from "./fts5.js";
-import { extractEntityCandidates, normalizeEntityName, scriptOf, isCrossScriptPair, extractCrossScriptPairs, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES } from "./entity.js";
+import { extractEntityCandidates, normalizeEntityName, scriptOf, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES } from "./entity.js";
 import {
   findEntityForForm,
   appendAlias,
@@ -54,7 +54,6 @@ import {
   listAliasRows,
   undoAliasRow,
   resolveQueryObject,
-  objectFormsInText,
   formAppearsInText,
   crossScriptPairsInText,
   markMemoryUnresolved,
@@ -72,7 +71,7 @@ import {
 } from "./entity-alias.js";
 import { extractRelations, parseLlmTriples, dedupeTriples, EDGE_PATTERN_ROWS, RELATION_RULES_VERSION } from "./relation.js";
 import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
-import type { EntityType, EntityCandidate, CrossScriptPair } from "./entity.js";
+import type { EntityType, EntityCandidate } from "./entity.js";
 import { EntityResolution } from "./entity-resolution.js";
 import { rrfRankWithPreferred, FUSION_REGISTRY, SCORE_KIND, registryWeight, normalizeTrustDomain, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
 import { scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
