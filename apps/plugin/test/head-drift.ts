@@ -1,7 +1,7 @@
 // Shared plumbing for the generator drift checks: compare what a generator
 // writes with the same files in HEAD. config-drift.test.ts and
-// capability-drift.test.ts differ only in the command they run, so the git
-// walk, the temp-dir file list and the byte comparison live here once.
+// capability-drift.test.ts share the git walk, the temp-dir file list and the
+// byte comparison; each still runs its own generator command.
 //
 // Design: compare with HEAD, not the working tree — `pnpm test` from the repo
 // root builds first and that build regenerates these files, so a worktree

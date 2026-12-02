@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ProjectIndexStore, isAnsTool, distillOutput, makePostToolUseDecision } from "../src/index.js";
 import { DEFAULT_ROUTING_CARD, ensureMdc } from "../src/hooks/routing-card.js";
-import { CAPABILITIES, renderCard } from "../src/capabilities.js";
+import { renderCard } from "../src/capabilities.js";
 import { PLUGIN_ROOT, serverSandbox, spawnServer } from "./server-sandbox.js";
 
 const fs = { readFileSync: fsReadFileSync, existsSync };
@@ -180,7 +180,7 @@ test("routing card text and the .mdc writer both live in routing-card.ts", () =>
 });
 
 test("routing card is the capability table rendering", () => {
-  assert.equal(DEFAULT_ROUTING_CARD, renderCard(CAPABILITIES), "the card must be the table rendering, not a hand-written copy");
+  assert.equal(DEFAULT_ROUTING_CARD, renderCard(), "the card must be the table rendering, not a hand-written copy");
   assert.ok(DEFAULT_ROUTING_CARD.includes("[anysearch plugin active]"), "routing card has block 1");
   assert.ok(DEFAULT_ROUTING_CARD.includes("Tools available"), "routing card has block 2");
   assert.ok(DEFAULT_ROUTING_CARD.includes("Trigger rules"), "routing card has block 3");

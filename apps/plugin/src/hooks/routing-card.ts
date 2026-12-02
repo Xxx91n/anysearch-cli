@@ -7,9 +7,9 @@
 import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ansProjectRoutingCardPath } from "@anysearch-cli/store/paths";
-import { CAPABILITIES, renderCard } from "../capabilities.js";
+import { renderCard } from "../capabilities.js";
 
-export const DEFAULT_ROUTING_CARD = renderCard(CAPABILITIES);
+export const DEFAULT_ROUTING_CARD = renderCard();
 
 export const MDC_CONTENT = [
   "---",

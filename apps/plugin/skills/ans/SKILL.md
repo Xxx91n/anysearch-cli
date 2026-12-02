@@ -19,10 +19,10 @@ Research and fetch information from many sources, with persistent memory.
 ## Tools
 
 - **search_web** — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order. Without MCP: `ans search --json`.
-- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found; use ans_chat when the work needs several tools in a row. Without MCP: `ans chat -p`.
+- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found.
 - **recall_memory** — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
 - **query_knowledge** — Search the organization's own knowledge base through the active domain's retrieval adapter.
-- **ans_chat** — With ans_chat operation="consolidate", save selected stored materials as long-term knowledge; name a scope (a session or memory ids), one reliable material can correct existing knowledge with allowSingleEvidence, and there is no whole-archive mode. Without MCP: `ans consolidate --session <id> | --memory <id>`.
+- **ans_chat** — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode). Without MCP: `ans chat -p` or `ans consolidate --session <id> | --memory <id>`.
 
 ## Decision tree
 
@@ -30,7 +30,7 @@ Research and fetch information from many sources, with persistent memory.
 2. The question needs several rounds of searching and a written answer -> research_web
 3. You may have looked this up before, or you want to reuse an earlier result -> recall_memory
 4. The answer should come from internal documents, not the open web -> query_knowledge
-5. The results are worth keeping and you can name the scope: a session or memory ids -> ans_chat
+5. The work needs several tools in a row, or the results are worth keeping and you can name the scope: a session or memory ids -> ans_chat
 
 ## Saving research results (consolidation)
 

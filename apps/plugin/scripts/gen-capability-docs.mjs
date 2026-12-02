@@ -13,7 +13,6 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  CAPABILITIES,
   renderSkillTools,
   renderSkillDecisionTree,
   renderAgentsCapabilities,
@@ -38,12 +37,12 @@ const edits = [
     "skills/ans/SKILL.md",
     (text) =>
       replaceSection(
-        replaceSection(text, "Tools", renderSkillTools(CAPABILITIES)),
+        replaceSection(text, "Tools", renderSkillTools()),
         "Decision tree",
-        renderSkillDecisionTree(CAPABILITIES),
+        renderSkillDecisionTree(),
       ),
   ],
-  ["AGENTS.md", (text) => replaceSection(text, "Capabilities", renderAgentsCapabilities(CAPABILITIES))],
+  ["AGENTS.md", (text) => replaceSection(text, "Capabilities", renderAgentsCapabilities())],
 ];
 
 for (const [rel, edit] of edits) {
