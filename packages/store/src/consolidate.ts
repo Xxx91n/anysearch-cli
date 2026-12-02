@@ -51,7 +51,7 @@ export const ARCHIVE_AGE_FACTOR = 3;     // D5: age > 3 * tier tau AND access_co
 // (kernel -> store one-way dependency); keep in sync manually.
 const CONTRADICTION_RE = /\b(?:not|never|no longer)\b|(?:\u5E76\u975E|\u6BEB\u65E0|\u5168\u65E0|\u4E0D\u662F|\u4E0D\u542B|\u6CA1[\u6709\u5728]?|\u672A|\u65E0|\u975E(?!\u5E38))/i;
 
-interface EpisodeRow {
+export interface EpisodeRow {
   id: number;
   entity: string | null;
   title: string | null;
@@ -85,7 +85,7 @@ type ArchiveScanRow = Pick<
   "id" | "entity" | "title" | "snippet" | "url" | "created_at" | "last_accessed" | "access_count"
 >;
 
-interface SemanticRow {
+export interface SemanticRow {
   id: number;
   content: string;
   source_episode_ids: string;
@@ -1214,6 +1214,279 @@ export interface ConsolidateScope {
   sessionIdNotApplied: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// #778 (step 3): the five judgment calls, as pure functions.
+//
+// These used to be inline in `consolidateMemoryRun`, interleaved with writes to
+// `report` and with `continue`. Nothing here touches the database or the report:
+// each function takes what the scan read and returns a decision, so a test can
+// feed numbers and rows instead of standing up sqlite. The caller does the
+// accounting (which counter moved, which refusal detail was recorded), which is
+// why the rejection arms return a description rather than incrementing anything.
+// ---------------------------------------------------------------------------
+
+/**
+ * What the cluster gate decided for one cluster of materials.
+ *
+ * The four skip arms are different facts and stay apart: "all superseded" is
+ * history, "below threshold" is too little independent evidence, "not due" is
+ * the deterministic trigger saying wait, and only `trigger` spends a model call.
+ */
+export type ClusterGate =
+  | { kind: "superseded"; duplicateSkipped: number }
+  | { kind: "below-threshold"; duplicateSkipped: number }
+  | { kind: "not-due"; duplicateSkipped: number }
+  | {
+    kind: "trigger";
+    duplicateSkipped: number;
+    /** Live materials before URL dedupe: the update chain and `epsIds` need them. */
+    liveRows: EpisodeRow[];
+    /** One live material per URL: exactly what the summarizer is fed. */
+    liveEps: EpisodeRow[];
+    /**
+     * Every live material's id, pre-dedupe, returned explicitly because the
+     * noop path merges them into the row's source set: recomputing it from
+     * `liveEps` would silently drop the versions dedupe folded away.
+     */
+    epsIds: number[];
+    singleEvidence: boolean;
+    salience: number;
+  };
+
+/**
+ * #273 review: the batch gate counts LIVE materials only. Superseded ones stay
+ * in the cluster for the update chain, but they are already history — letting
+ * three replaced episodes carry a fourth new material past CLUSTER_MIN turns
+ * one lone material into "batch evidence" and lets it write a brand-new
+ * long-term conclusion. That breaks the D6 rule that a single material may only
+ * correct, never create.
+ *
+ * Dedupe runs before CLUSTER_MIN: three versions of one URL are one material,
+ * not three independent sources.
+ */
+export function gateCluster(
+  eps: readonly EpisodeRow[],
+  opts: { nowMs: number; allowSingleEvidence: boolean },
+): ClusterGate {
+  // #261: a cluster made only of already-superseded materials describes the
+  // past. It still joins the scan (the update chain needs the history), but it
+  // may not become a NEW live knowledge row — that would resurrect the facts a
+  // later correction replaced.
+  const liveRows = eps.filter((e) => isLiveMaterial(e));
+  if (liveRows.length === 0) return { kind: "superseded", duplicateSkipped: 0 };
+
+  const liveEps = dedupeLiveMaterials(liveRows);
+  const duplicateSkipped = liveRows.length - liveEps.length;
+  // D6: single-evidence correction is an opt-in exception to the batch
+  // threshold (CLUSTER_MIN stays the default gate).
+  const singleEvidence = liveEps.length === 1 && opts.allowSingleEvidence;
+  if (liveEps.length < CLUSTER_MIN && !singleEvidence) return { kind: "below-threshold", duplicateSkipped };
+
+  // D2 deterministic trigger: oldest episode past its tier half-life OR low
+  // access signal. No LLM scoring at trigger time.
+  const oldest = liveEps[0]!;
+  const tau = TAU_TIER[classifyTier(oldest.title ?? "", oldest.url ?? "")];
+  const ageDays = (opts.nowMs - parseSqliteUtc(oldest.created_at)) / DAY_MS;
+  const avgAccess = liveEps.reduce((a, e) => a + (e.access_count ?? 0), 0) / liveEps.length;
+  if (!(ageDays > tau || avgAccess <= 1)) return { kind: "not-due", duplicateSkipped };
+
+  return {
+    kind: "trigger",
+    duplicateSkipped,
+    liveRows,
+    liveEps,
+    epsIds: liveRows.map((e) => e.id),
+    singleEvidence,
+    salience: clusterSalience(liveEps.length),
+  };
+}
+
+/** The fidelity gate's verdict for one cluster's summary. */
+export type ClaimGate =
+  | { kind: "skipped"; confidence: number }
+  | { kind: "rejected" }
+  | { kind: "accepted"; confidence: number };
+
+/**
+ * D4 fidelity gate: the WORST claim decides the row. Any unsupported claim
+ * rejects the whole consolidation; any uncertain claim caps the row at
+ * LOW_CONFIDENCE; otherwise the lowest claim confidence wins.
+ *
+ * Skipped means "no classifier" or "a verifier-backed single-evidence
+ * correction, where the claim gate is circular" — see the caller. A skipped
+ * gate keeps LOW_CONFIDENCE rather than inventing confidence.
+ */
+export function decideClaimGate(args: {
+  claims: readonly string[];
+  classify?: ConsolidateClassifyFn;
+  evidence: ConsolidateEvidence[];
+  skipped: boolean;
+}): ClaimGate {
+  if (args.skipped || !args.classify) return { kind: "skipped", confidence: LOW_CONFIDENCE };
+  const classify = args.classify;
+  let uncertain = false;
+  let minConf = 1;
+  for (const claim of args.claims) {
+    const v = classify(claim, args.evidence);
+    if (v.label === "unsupported") return { kind: "rejected" };
+    if (v.label === "uncertain") uncertain = true;
+    minConf = Math.min(minConf, v.confidence);
+  }
+  return { kind: "accepted", confidence: uncertain ? LOW_CONFIDENCE : minConf };
+}
+
+/** Which live row this cluster relates to most, and how strongly. */
+export interface DedupScore {
+  best: SemanticRow | null;
+  bestCos: number;
+  bestJac: number;
+  sawCos: boolean;
+  embeddingAbsent: boolean;
+  contradiction: boolean;
+}
+
+/**
+ * Selection vs decision: `best` names the live row this cluster relates to most
+ * (any cosine sign — the correction check, not the similarity score, decides
+ * whether it may be replaced; A2-style different-object rows must still reach
+ * the checker instead of silently reading as "nothing to correct"). `bestCos`
+ * keeps the historical 0 floor, so decideOp's thresholds are unchanged.
+ *
+ * `best` is the row as the scan read it, on purpose: the write phase re-reads
+ * liveness and sources, but re-reading the CONTENT here would score against a
+ * version this plan never saw.
+ */
+export function scoreDedup(args: {
+  summary: string;
+  embedding: Float32Array | null;
+  lives: readonly SemanticRow[];
+}): DedupScore {
+  const sumTokens = tokenize(args.summary);
+  let best: SemanticRow | null = null;
+  let bestScoreCos = -Infinity;
+  let bestCos = 0;
+  let bestJac = 0;
+  let sawCos = false; // at least one cosine actually computed this scan
+  for (const l of args.lives) {
+    const jac = jaccard(sumTokens, tokenize(l.content));
+    let cos = 0;
+    if (args.embedding && l.embedding) {
+      cos = cosineSimilarity(args.embedding, blobToFloat32(l.embedding));
+      sawCos = true;
+    }
+    if (cos > bestScoreCos || (cos === bestScoreCos && jac > bestJac)) {
+      best = l;
+      bestScoreCos = cos;
+      bestCos = Math.max(0, cos);
+      bestJac = jac;
+    }
+  }
+  return {
+    best,
+    bestCos,
+    bestJac,
+    sawCos,
+    // Degraded-path accounting: a dedup decision ran without any cosine signal.
+    embeddingAbsent: !sawCos && args.lives.length > 0,
+    // D7 polarity fix (see polarityContradiction): a negation word in the
+    // candidate alone never selects the update op.
+    contradiction: best ? polarityContradiction(args.summary, best.content) : false,
+  };
+}
+
+/** What to do about a live row this cluster may be about. */
+export type RelationshipRoute =
+  | { kind: "skip-single-evidence"; reason: "no-live-row" | "no-checker" }
+  | { kind: "refuse-without-checker" }
+  | { kind: "check" }
+  | { kind: "none" };
+
+/**
+ * D6/D7: every automatic replacement passes the same correction-relationship
+ * check, so the single-evidence path and the batch path cannot drift apart.
+ *
+ * A lone material may only CORRECT: with no live row there is nothing to
+ * correct, and with no checker similarity alone cannot authorise a
+ * replacement. That is why the single-evidence arm never reaches `add` — its
+ * only outcomes are noop, update, or skip.
+ *
+ * #261 review: polarity alone cannot decide whether a candidate is a
+ * correction. A same-polarity edit ("does not support REST, deploys run
+ * weekly" -> "... monthly") disagrees with nothing by keyword, yet it changes a
+ * fact. So anything above the same-topic floor is handed to the checker, and so
+ * is `op === "noop"`: decideOp calls a high cosine a duplicate, but only an
+ * EXACT restatement is certain, so a paraphrase must be judged rather than
+ * assumed away (#273 review).
+ */
+export function decideRelationshipRoute(args: {
+  singleEvidence: boolean;
+  hasLiveRow: boolean;
+  hasChecker: boolean;
+  bestJac: number;
+  op: ConsolidateOp;
+}): RelationshipRoute {
+  if (args.singleEvidence) {
+    if (!args.hasLiveRow) return { kind: "skip-single-evidence", reason: "no-live-row" };
+    if (!args.hasChecker) return { kind: "skip-single-evidence", reason: "no-checker" };
+    return { kind: "check" };
+  }
+  if (!args.hasLiveRow) return { kind: "none" };
+  if (!(args.bestJac > SAME_TOPIC_JACCARD || args.op === "noop")) return { kind: "none" };
+  return args.hasChecker ? { kind: "check" } : { kind: "refuse-without-checker" };
+}
+
+/** What a correction-relationship verdict authorises. */
+export type CorrectionVerdictDecision =
+  | { kind: "noop" }
+  | { kind: "update" }
+  | { kind: "refused" };
+
+/**
+ * Accept ONLY an explicit correction. A missing or unparseable `relation` is a
+ * refusal, not a pass: treating its absence as "close enough" would let an
+ * incomplete reply replace live knowledge — the same defect as trusting a
+ * keyword.
+ */
+export function decideCorrectionVerdict(verdict: ConsolidateVerifyVerdict): CorrectionVerdictDecision {
+  if (verdict.alreadyCurrent === true || verdict.relation === "same") return { kind: "noop" };
+  if (verdict.relation !== "correction" || !verdict.sameFact || !verdict.reliable) return { kind: "refused" };
+  return { kind: "update" };
+}
+
+/** Whether the planned op may reach the write phase. */
+export type OpAcceptance =
+  | { kind: "gate-rejected" }
+  | { kind: "refuse-update-without-verdict" }
+  | { kind: "write" };
+
+/**
+ * The last two gates before a write. An accepted correction may bypass the
+ * generic negation heuristic, but unsupported additions must still fail the
+ * original fidelity gate; and similarity alone is never an authorisation to
+ * replace live knowledge — an `update` needs an accepted verdict, or it is
+ * refused like any other unproven correction.
+ */
+export function decideOpAcceptance(args: {
+  claimGateRejected: boolean;
+  op: ConsolidateOp;
+  hasAcceptedVerdict: boolean;
+}): OpAcceptance {
+  if (args.claimGateRejected && args.op !== "update") return { kind: "gate-rejected" };
+  if (args.op === "update" && !args.hasAcceptedVerdict) return { kind: "refuse-update-without-verdict" };
+  return { kind: "write" };
+}
+
+/**
+ * #273 review: `noop` must mean "certainly the same text", not "very similar".
+ * A one-value edit ("opens at 09:00" -> "opens at 10:00") scores 0.867 and
+ * would otherwise be skipped as a duplicate, leaving the old time current
+ * forever. Only an exact restatement is short-circuited; everything else above
+ * the same-topic floor goes to the relationship check.
+ */
+export function isExactRestatement(candidate: string, liveContent: string | null): boolean {
+  return liveContent !== null && candidate.trim() === liveContent.trim();
+}
+
 // D2/D4 main pipeline: signal-gated cluster scan -> summarize seam -> fidelity gate ->
 // deterministic ops quadruple. dryRun runs the identical write path inside a rolled-back
 // BEGIN IMMEDIATE transaction, so its counters are an exact prediction of apply
@@ -1627,44 +1900,18 @@ export async function consolidateMemoryRun(
       if (planBudgetStopped) break;
       if (opts.limit && processed >= opts.limit) break;
       report.clustersScanned++;
-      // #261: a cluster made only of already-superseded materials describes the
-      // past. It still joins the scan (the update chain needs the history), but
-      // it may not become a NEW live knowledge row — that would resurrect the
-      // facts a later correction replaced.
-      //
-      // Skipped BEFORE the trigger counters and the summarize call: counting it
-      // as "triggered" would claim work that will not happen, and paying for a
-      // summary whose only possible outcome is "discard" is a real model call
-      // spent on nothing (CodeRabbit review on #273).
-      const liveRows = eps.filter((e) => isLiveMaterial(e));
-      if (liveRows.length === 0) {
-        report.supersededClusterSkipped++;
-        continue;
-      }
-      // #273 review: the batch gate counts LIVE materials only. Superseded ones
-      // stay in the cluster for the update chain, but they are already history —
-      // letting three replaced episodes carry a fourth new material past
-      // CLUSTER_MIN turns one lone material into "batch evidence" and lets it
-      // write a brand-new long-term conclusion. That breaks the D6 rule that a
-      // single material may only correct, never create.
-      //
-      // Dedupe before CLUSTER_MIN: three versions of one URL are one material,
-      // not three independent sources.
-      const liveEps = dedupeLiveMaterials(liveRows);
-      report.duplicateMaterialSkipped += liveRows.length - liveEps.length;
-      // D6: single-evidence correction is an opt-in exception to the batch
-      // threshold (CLUSTER_MIN stays the default gate).
-      const singleEvidence = liveEps.length === 1 && opts.allowSingleEvidence === true;
-      if (liveEps.length < CLUSTER_MIN && !singleEvidence) continue;
-      // D2 deterministic trigger: oldest episode past its tier half-life OR low access signal.
-      // No LLM scoring at trigger time.
-      const oldest = liveEps[0]!;
-      const tau = TAU_TIER[classifyTier(oldest.title ?? "", oldest.url ?? "")];
-      const ageDays = (nowMs - parseSqliteUtc(oldest.created_at)) / DAY_MS;
-      const avgAccess = liveEps.reduce((a, e) => a + (e.access_count ?? 0), 0) / liveEps.length;
-      if (!(ageDays > tau || avgAccess <= 1)) continue;
+      // #778: the gate is one pure decision (gateCluster); the counters stay
+      // here because they describe this run, not the judgment.
+      const gate = gateCluster(eps, {
+        nowMs,
+        allowSingleEvidence: opts.allowSingleEvidence === true,
+      });
+      if (gate.kind === "superseded") { report.supersededClusterSkipped++; continue; }
+      report.duplicateMaterialSkipped += gate.duplicateSkipped;
+      if (gate.kind !== "trigger") continue;
       report.clustersTriggered++;
       processed++;
+      const { liveEps, singleEvidence, salience, epsIds } = gate;
 
       // Summarize seam (fail-open): absent seam or null result -> skip cluster entirely.
       // A budget refusal is different from a summary fault: the caller's cap was
@@ -1722,21 +1969,14 @@ export async function consolidateMemoryRun(
       // invented: with the claim gate skipped the row keeps LOW_CONFIDENCE and
       // the check's verdict + reason are recorded in verifiedCorrections.
       const verifierBackedSingle = singleEvidence && deps.verify !== undefined;
-      let confidence = LOW_CONFIDENCE;
-      let claimGateRejected = false;
-      if (deps.classify && !verifierBackedSingle) {
-        let rejected = false;
-        let uncertain = false;
-        let minConf = 1;
-        for (const claim of splitClaims(summary)) {
-          const v = deps.classify(claim, evidence);
-          if (v.label === "unsupported") { rejected = true; break; }
-          if (v.label === "uncertain") uncertain = true;
-          minConf = Math.min(minConf, v.confidence);
-        }
-        if (rejected) claimGateRejected = true;
-        if (!rejected) confidence = uncertain ? LOW_CONFIDENCE : minConf;
-      }
+      const claimGate = decideClaimGate({
+        claims: splitClaims(summary),
+        classify: deps.classify,
+        evidence,
+        skipped: !deps.classify || verifierBackedSingle,
+      });
+      const claimGateRejected = claimGate.kind === "rejected";
+      const confidence = claimGate.kind === "rejected" ? LOW_CONFIDENCE : claimGate.confidence;
 
       // Embedding seam (fail-open): NULL embedding still inserts; dedup falls back to jaccard
       // (: that fallback now decides noop via THETA_JAC — see decideOp).
@@ -1746,48 +1986,16 @@ export async function consolidateMemoryRun(
       const lives = db
         .prepare("SELECT id, content, source_episode_ids, embedding FROM semantic_memories WHERE valid_until IS NULL")
         .all() as SemanticRow[];
-      // Selection vs decision: `best` names the live row this cluster relates to
-      // most (any cosine sign — the correction check, not the similarity score,
-      // decides whether it may be replaced; A2-style different-object rows must
-      // still reach the checker instead of silently reading as "nothing to
-      // correct"). `bestCos` keeps the historical 0 floor, so decideOp's
-      // thresholds are unchanged.
-      let best: SemanticRow | null = null;
-      let bestScoreCos = -Infinity;
-      let bestCos = 0;
-      let bestJac = 0;
-      let sawCos = false; // at least one cosine actually computed this scan
-      const sumTokens = tokenize(summary);
-      for (const l of lives) {
-        const jac = jaccard(sumTokens, tokenize(l.content));
-        let cos = 0;
-        if (emb && l.embedding) { cos = cosineSimilarity(emb, blobToFloat32(l.embedding)); sawCos = true; }
-        if (cos > bestScoreCos || (cos === bestScoreCos && jac > bestJac)) {
-          best = l; bestScoreCos = cos; bestCos = Math.max(0, cos); bestJac = jac;
-        }
-      }
-      // Degraded-path accounting: a dedup decision ran without any cosine signal.
-      if (!sawCos && lives.length > 0) report.embeddingAbsent++;
+      // #778: which live row this relates to, and how strongly — one pure
+      // scoring pass. `best` stays the scan-time row (see scoreDedup).
+      const score = scoreDedup({ summary, embedding: emb, lives });
+      if (score.embeddingAbsent) report.embeddingAbsent++;
+      const { best, bestCos, bestJac, sawCos, contradiction } = score;
 
-      // D7 polarity fix (see polarityContradiction): a negation word in the
-      // candidate alone never selects the update op.
-      const contradiction = best ? polarityContradiction(summary, best.content) : false;
-
-      // #273 review: `noop` must mean "certainly the same text", not "very
-      // similar". A one-value edit ("opens at 09:00" -> "opens at 10:00") scores
-      // 0.867 and would otherwise be skipped as a duplicate, leaving the old
-      // time as current knowledge forever. So the near-verbatim test is
-      // tightened here — only an exact restatement counts as a duplicate — and
-      // anything else above the same-topic floor goes to the relationship check.
-      // decideOp itself keeps its documented thresholds for the historical ops.
-      // Hoisted above the exact-restatement short-circuit: that branch also
-      // merges this cluster's materials into the row's source set, so it needs
-      // the ids before `insert()` is defined. See the note there.
-      // All live rows, not only the URL-deduped feed: when this knowledge row is
-      // later replaced, the versions that were merged into it must retire too,
-      // or their stale bodies stay live and can be fed back as new material.
-      const epsIds = liveRows.map((e) => e.id);
-      const exactRestatement = best ? summary.trim() === best.content.trim() : false;
+      // #778: only an exact restatement short-circuits (see isExactRestatement).
+      // `epsIds` comes from the gate: it is every live material before URL
+      // dedupe, so a later replacement retires the versions dedupe folded away.
+      const exactRestatement = isExactRestatement(summary, best?.content ?? null);
       if (exactRestatement) {
         // A summarizer may echo old knowledge even when the current material
         // does not support it. Never attach rejected evidence to a live row.
@@ -1836,12 +2044,9 @@ export async function consolidateMemoryRun(
           quotes: quotes ?? undefined,
           evidence,
         });
-        if (verdict.alreadyCurrent === true || verdict.relation === "same") return { kind: "noop" };
-        // Accept ONLY an explicit correction. A missing or unparseable `relation`
-        // is a refusal, not a pass: the checker's prompt asks for it, and treating
-        // its absence as "close enough" would let an incomplete reply replace
-        // live knowledge — the same defect as trusting a keyword.
-        if (verdict.relation !== "correction" || !verdict.sameFact || !verdict.reliable) {
+        const decision = decideCorrectionVerdict(verdict);
+        if (decision.kind === "noop") return { kind: "noop" };
+        if (decision.kind === "refused") {
           refuseCorrection(row, summary, evidence, verdict, quotes ?? undefined);
           return { kind: "refused" };
         }
@@ -1854,52 +2059,25 @@ export async function consolidateMemoryRun(
 
       let op: ConsolidateOp = best ? decideOp(sawCos ? bestCos : null, bestJac, contradiction, theta) : "add";
       let acceptedVerdict: ConsolidateVerifyVerdict | undefined;
-      if (singleEvidence) {
-        // A lone material may correct an existing memory; it may not create
-        // new knowledge and does not count as a duplicate touch.
-        if (!best) { report.singleEvidenceSkipped++; continue; }
-        if (deps.verify) {
-          let checked: CorrectionCheck;
-          try {
-            checked = await runCorrectionCheck(best);
-          } catch (e) {
-            if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
-            throw e;
-          }
-          if (checked.kind === "refused") continue;
-          op = checked.kind;
-          if (checked.kind === "update") acceptedVerdict = checked.verdict;
-        } else {
-          // No checker: a lone material cannot authorize any replacement.
-          // Exact restatements were handled above; similarity or polarity alone
-          // cannot prove same-fact and source reliability.
-          report.singleEvidenceSkipped++;
-          continue;
-        }
-      } else if (best && (bestJac > SAME_TOPIC_JACCARD || op === "noop")) {
-        // #261 review: polarity alone cannot decide whether a candidate is a
-        // correction. A same-polarity edit ("does not support REST, deploys run
-        // weekly" -> "... monthly") disagrees with nothing by keyword, yet it
-        // changes a fact, and treating it as `add` leaves two live rows stating
-        // different cadences. So a candidate that talks about the SAME thing
-        // (high token overlap) is handed to the relationship check, which is the
-        // one place that can tell correction from restatement from new fact.
-        //
-        // `op === "noop"` joins the condition (#273 review): decideOp treats a
-        // cosine above theta as a duplicate, and cosine stays high when the
-        // wording changes but the topic does not. A value edit in different
-        // words ("opens at 09:00" -> "doors open at ten") can score ~0.95
-        // cosine with low token overlap, so it never reached this branch and
-        // was counted as a duplicate — the old value stayed current forever.
-        // Only an EXACT restatement returns above, so anything arriving here
-        // with `noop` is a paraphrase and must be judged, not assumed away.
-        if (!deps.verify) {
-          refuseCorrection(best, summary, evidence, undefined, quotes ?? undefined);
-          continue;
-        }
+      // #778: which relationship this is, as one decision. The check itself
+      // stays here because it is an async seam; the rule about WHEN to ask it
+      // lives in decideRelationshipRoute.
+      const route = decideRelationshipRoute({
+        singleEvidence,
+        hasLiveRow: best !== null,
+        hasChecker: deps.verify !== undefined,
+        bestJac,
+        op,
+      });
+      if (route.kind === "skip-single-evidence") { report.singleEvidenceSkipped++; continue; }
+      if (route.kind === "refuse-without-checker") {
+        refuseCorrection(best!, summary, evidence, undefined, quotes ?? undefined);
+        continue;
+      }
+      if (route.kind === "check") {
         let checked: CorrectionCheck;
         try {
-          checked = await runCorrectionCheck(best);
+          checked = await runCorrectionCheck(best!);
         } catch (e) {
           if (isBudgetRejection(e)) { report.budgetRejected++; planBudgetStopped = true; break; }
           throw e;
@@ -1911,14 +2089,17 @@ export async function consolidateMemoryRun(
 
       // An accepted correction may bypass the generic negation heuristic.
       // Unsupported additions must still fail the original fidelity gate.
-      if (claimGateRejected && op !== "update") { report.gateRejected++; continue; }
-      // Similarity alone is never an authorization to replace live knowledge.
-      if (op === "update" && !acceptedVerdict) {
+      const acceptance = decideOpAcceptance({
+        claimGateRejected,
+        op,
+        hasAcceptedVerdict: acceptedVerdict !== undefined,
+      });
+      if (acceptance.kind === "gate-rejected") { report.gateRejected++; continue; }
+      if (acceptance.kind === "refuse-update-without-verdict") {
         if (best) refuseCorrection(best, summary, evidence, undefined, quotes ?? undefined);
         else report.gateRejected++;
         continue;
       }
-      const salience = clusterSalience(liveEps.length);
       const insert = (extraSources: number[] = [], content: string | null = summary, buffer: Buffer | null = embBuf): number => {
         const src = Array.from(new Set([...epsIds, ...extraSources])).sort((a, b) => a - b);
         const info = db
