@@ -7,8 +7,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
+import { HOSTS } from "../../src/host-wiring/hosts.js";
+import { computePlan } from "../../src/host-wiring/plan.js";
 import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
@@ -199,6 +201,35 @@ test("codex 接入：不设 CODEX_HOME 时仍写 ~/.codex/config.toml，journal 
   assert.equal(status.code, 0, lines.join("\n"));
   assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "status 显示 fallback 位置");
   assert.equal(status.report?.hosts[0]?.files[0]?.path, target);
+});
+
+test("codex 接入：CODEX_HOME 空字符串按没设置处理", async () => {
+  const f = fixture();
+  const result = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "" },
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.ok(existsSync(join(f.home, ".codex/config.toml")), "空值回退到 ~/.codex");
+  assert.ok(!existsSync(join(f.home, "config.toml")), "不会拿空串当根");
+
+  const lines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "" },
+  });
+  assert.equal(status.code, 0, lines.join("\n"));
+  assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "空值的位置说明也回退");
+});
+
+test("computePlan：CODEX_HOME 的 ~ 和相对路径都按绝对路径计算", () => {
+  const f = fixture();
+  const tilde = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "~/custom-codex" },
+  });
+  assert.equal(tilde.files[0].absPath, join(f.home, "custom-codex/config.toml"));
+  const relative = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "relative-codex" },
+  });
+  assert.ok(isAbsolute(relative.files[0].absPath), "journal 里不能记相对路径");
 });
 
 test("语法坏的 TOML → 接入明确失败，文件一个字节不动", async () => {

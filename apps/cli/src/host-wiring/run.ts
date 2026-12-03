@@ -40,7 +40,7 @@ export interface HostRunOptions {
   stderr?: (text: string) => void;
   projectRoot?: string;
   home?: string;
-  /** 能力层探测用的环境（测试注入；不传用真实 env）。 */
+  /** 宿主目标路径、位置说明和能力探测共用的环境（测试注入；不传用真实 env）。 */
   env?: NodeJS.ProcessEnv;
   /** 只算会改什么：不写文件、不落日志（preview 恒为 true）。 */
   dryRun?: boolean;

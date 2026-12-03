@@ -11,11 +11,8 @@ import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
-export function produceHost(
-  ctx: Pick<DoctorContext, "cwd" | "configHome"> & Partial<Pick<DoctorContext, "env">>,
-): DiagEntry[] {
-  const { cwd, configHome } = ctx;
-  const env = ctx.env ?? {};
+export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome" | "env">): DiagEntry[] {
+  const { cwd, configHome, env } = ctx;
   const entries: DiagEntry[] = [];
 
   for (const hostId of listHostIds()) {

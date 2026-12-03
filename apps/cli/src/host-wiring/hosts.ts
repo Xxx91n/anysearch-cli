@@ -4,6 +4,7 @@
 
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
+import { resolve } from "node:path";
 
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
@@ -218,7 +219,7 @@ export function listHostIds(): string[] {
  * shortcut: 单元键现在只有 unit.id，所以要求行内唯一；要让同一个宿主在项目级和
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
-export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv = {}): string | null {
+export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     for (const unit of file.units) {
@@ -264,19 +265,56 @@ export function hookCommandFor(host: string): string | undefined {
 }
 
 /** 宿主用户级配置根的环境变量值；空字符串按没设置处理。 */
-export function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
+function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
   if (!file.userRoot) return undefined;
   const value = env[file.userRoot.env];
   return value && value.length > 0 ? value : undefined;
 }
 
+type HostRootChoice =
+  | { kind: "project" }
+  | { kind: "home" }
+  | { kind: "fallback"; fallback: string }
+  | { kind: "env"; name: string; value: string };
+
+/** 根只在这里选一次：写盘路径和位置说明都用同一份选择。 */
+function hostRootChoice(file: HostFileDef, env: NodeJS.ProcessEnv): HostRootChoice {
+  if (file.scope === "project") return { kind: "project" };
+  if (!file.userRoot) return { kind: "home" };
+  const value = hostRootFromEnv(file, env);
+  return value === undefined
+    ? { kind: "fallback", fallback: file.userRoot.fallback }
+    : { kind: "env", name: file.userRoot.env, value };
+}
+
+/** 目标文件的绝对根：项目根、ans 用户根，或宿主自己的用户级配置根。 */
+export function hostFileBase(
+  file: HostFileDef,
+  projectRoot: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  const root = hostRootChoice(file, env);
+  switch (root.kind) {
+    case "project": return projectRoot;
+    case "home": return home;
+    case "fallback": return resolve(home, root.fallback);
+    case "env":
+      if (root.value === "~") return home;
+      if (root.value.startsWith("~/") || root.value.startsWith("~\\")) return resolve(home, root.value.slice(2));
+      return resolve(root.value);
+  }
+}
+
 /** 一个文件的位置说法：项目级写相对路径，用户级根按环境变量或 fallback 显示。 */
 function fileLocation(file: HostFileDef, env: NodeJS.ProcessEnv): string {
-  if (file.scope === "project") return file.relPath;
-  if (!file.userRoot) return `~/${file.relPath}`;
-  return hostRootFromEnv(file, env) === undefined
-    ? `~/${file.userRoot.fallback}/${file.relPath}`
-    : `$${file.userRoot.env}/${file.relPath}`;
+  const root = hostRootChoice(file, env);
+  switch (root.kind) {
+    case "project": return file.relPath;
+    case "home": return `~/${file.relPath}`;
+    case "fallback": return `~/${root.fallback}/${file.relPath}`;
+    case "env": return `$${root.name}/${file.relPath}`;
+  }
 }
 
 /**
@@ -285,7 +323,7 @@ function fileLocation(file: HostFileDef, env: NodeJS.ProcessEnv): string {
  * 项目级直接写相对路径，用户级根有环境变量时显示 `$变量/相对路径`，否则显示
  * `~/fallback/相对路径`；同一级的多个文件用 ` + ` 连。
  */
-export function hostLocation(host: HostDef, env: NodeJS.ProcessEnv = {}): string {
+export function hostLocation(host: HostDef, env: NodeJS.ProcessEnv): string {
   const parts: string[] = [];
   for (const scope of ["project", "user"] as const) {
     const paths = host.files.filter((file) => file.scope === scope).map((file) => fileLocation(file, env));

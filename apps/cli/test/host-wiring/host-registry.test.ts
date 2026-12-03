@@ -113,7 +113,7 @@ test("没有写入单元的宿主：doctor 不报「配置在位，和候选一�
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
-  const entries = produceHost({ cwd: f.projectRoot, configHome: f.home });
+  const entries = produceHost({ cwd: f.projectRoot, configHome: f.home, env: {} });
   const config = entries.find((entry) => entry.name === `宿主 ${NO_UNIT_ROW.id} 配置`);
   assert.equal(config?.state, "failed", config?.detail);
   assert.ok((config?.detail ?? "").includes("这一行没有可写单元"), config?.detail);

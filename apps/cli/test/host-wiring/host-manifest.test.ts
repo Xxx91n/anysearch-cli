@@ -45,6 +45,8 @@ test("Codex 位置说明认 CODEX_HOME，没设时显示 ~/.codex", async () => 
   assert.ok(withEnv.includes("Codex CLI（用户级：$CODEX_HOME/config.toml）"), withEnv);
   const fallback = await hostHelp({});
   assert.ok(fallback.includes("Codex CLI（用户级：~/.codex/config.toml）"), fallback);
+  const empty = await hostHelp({ CODEX_HOME: "" });
+  assert.ok(empty.includes("Codex CLI（用户级：~/.codex/config.toml）"), empty);
 });
 
 test("Hosts 段按 HOSTS 声明顺序列出每个宿主", async () => {
