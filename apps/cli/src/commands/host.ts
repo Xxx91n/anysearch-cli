@@ -99,7 +99,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const unsafeForReplay = process.platform === "win32" && argv.some((arg) => arg.includes("%"));
   const merged = {
     stdout: out, stderr: err, projectRoot, dryRun, json,
-    command: unsafeForReplay ? "ans host" : argv.map(quoteForTargetShell).join(" "),
+    command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
   };
 
   if (command === "list") {

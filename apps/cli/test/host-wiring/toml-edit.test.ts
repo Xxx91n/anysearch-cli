@@ -145,6 +145,36 @@ test("findOurArrayTables：嵌套数组不会被当成表头，段体完整", ()
     matcher: ".*(search_web)$",
     hooks: [{ type: "command", command: "ans-hook-codex", timeout: 5 }],
   });
+
+  // 单元素字符串数组也是合法续行，不能被当成表头。
+  const stringArray = [
+    "[[hooks.PreToolUse]]",
+    'matcher = ".*"',
+    "hooks = [",
+    '  ["a"]',
+    "]",
+    "",
+    "[[hooks.PreToolUse]]",
+    'matcher = ".*(search_web)$"',
+    'hooks = [{ type = "command", command = "ans-hook-codex", timeout = 5 }]',
+  ].join("\n") + "\n";
+  const foundString = findOurArrayTables(stringArray, "hooks.PreToolUse", codexHookSegmentIsOurs);
+  assert.ok(Array.isArray(foundString));
+  assert.equal(foundString.length, 1, "字符串数组续行不能切坏后面的段");
+});
+
+test("scanTomlSegments：点号两侧有空白的表名也是合法表头", () => {
+  const text = [
+    "[ mcp_servers.anysearch ]",
+    'command = "ans-mcp"',
+    "",
+    "[ a . b ]",
+    'value = 1',
+  ].join("\n") + "\n";
+  const segments = scanTomlSegments(text);
+  assert.deepEqual(segments.map((seg) => seg.name), ["mcp_servers.anysearch", "a . b"]);
+  // 第一段只到第二个表头为止，不能吞掉别人的 [ a . b ]。
+  assert.equal(segments[0].end, text.indexOf("[ a . b ]"));
 });
 
 test("删 [[hooks.X]] 里我们的段：只删我们的，别人的段原样", () => {

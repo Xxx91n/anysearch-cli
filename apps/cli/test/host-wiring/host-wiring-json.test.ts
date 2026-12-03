@@ -106,8 +106,9 @@ test("信封字段齐；files/units 结构固定；原文三样不进文档", ()
   assert.ok(doc);
   assert.equal(code, doc.exitCode);
 
+  // command 由 CLI 命令层给（直接调库没 argv 时省略）；其余信封字段必须齐。
   for (const key of [
-    "product", "version", "generatedAt", "command", "action", "host", "projectRoot",
+    "product", "version", "generatedAt", "action", "host", "projectRoot",
     "dryRun", "exitCode", "summary", "files", "nextSteps",
   ]) {
     assert.ok(key in doc, `信封缺 ${key}`);
@@ -312,7 +313,7 @@ test("Windows 含 % 的参数不写可复现 command（cmd 会展开）", async 
   });
   assert.equal(code, 0);
   const doc = JSON.parse(out.join("")) as HostJson;
-  assert.equal(doc.command, "ans host", "不给一条可能落到别的目录的命令");
+  assert.ok(!("command" in doc), "不给一条可能落到别的目录的命令");
 });
 
 test("--json 下 --help 走 stderr，stdout 不混帮助", async () => {

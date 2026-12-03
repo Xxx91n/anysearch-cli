@@ -49,18 +49,20 @@ export interface TomlSegment {
  * 当成表头（`1, 2` 含逗号/空格，不是合法表名）。
  */
 const TABLE_NAME_RE =
-  /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)(?:\.(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))*$/;
+  /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))*$/;
 
 /** 逐字符扫出所有表头段。正确跳过字符串、多行字符串、跨行数组与注释。 */
 export function scanTomlSegments(text: string): TomlSegment[] {
   const segments: TomlSegment[] = [];
   let i = 0;
+  let bracketDepth = 0;
   const len = text.length;
   while (i < len) {
-    // 行首：先看这一行是不是表头。
+    // 行首：先看这一行是不是表头。跨行数组里的续行（"[1, 2]"、"[\"a\"]"）不是
+    // 表头——只有括号深度回到 0 的行首才允许当表头候选。
     let j = i;
     while (j < len && (text[j] === " " || text[j] === "\t")) j++;
-    if (j < len && text[j] === "[") {
+    if (bracketDepth === 0 && j < len && text[j] === "[") {
       // 表头候选：读到行尾；闭括号之后允许跟注释（如 "]] # 备注"）。
       // 做法：从行首扫描括号深度（跳过字符串），回到深度归零的位置，剩下的
       // 若以 # 开头就是行尾注释，整段去掉。表名是 bare/quoted key，不含 #，
@@ -150,6 +152,9 @@ export function scanTomlSegments(text: string): TomlSegment[] {
         }
         continue;
       }
+      // 跨行数组的括号深度：下一行开头据此判断是不是表头候选。
+      if (ch === "[") bracketDepth++;
+      else if (ch === "]" && bracketDepth > 0) bracketDepth--;
       i++;
     }
     if (i < len && text[i] === "\n") i++; // 过换行

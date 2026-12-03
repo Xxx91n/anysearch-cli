@@ -109,10 +109,10 @@ export interface HostJsonBase {
   version: string;
   generatedAt: string;
   /**
-   * 实际调用的命令（参数按当前平台 shell 规则加引号）。Windows 上带 `%` 的参数
-   * 无法安全复现，此时只给 `ans host` 占位；直接调库没传 argv 时也是占位。
+   * 实际调用的命令（参数按当前平台 shell 规则加引号）。拿不到可复现命令时
+   * 省略字段（Windows 带 `%`、直接调库没传 argv），不给会跑偏的占位命令。
    */
-  command: string;
+  command?: string;
   action: HostAction;
   /** 单宿主时给 id；status 查全部时为 null。 */
   host: string | null;
@@ -189,7 +189,7 @@ export function summarizeFiles(files: HostJsonFile[]): HostJsonSummary {
 
 /** 两个信封共用的字段；status 再加自己的块。 */
 function envelope(input: {
-  command: string;
+  command?: string;
   action: HostAction;
   host: string | null;
   projectRoot: string;
@@ -202,7 +202,7 @@ function envelope(input: {
     product: "ans",
     version: PKG_VERSION,
     generatedAt: new Date().toISOString(),
-    command: input.command,
+    ...(input.command !== undefined ? { command: input.command } : {}),
     action: input.action,
     host: input.host,
     projectRoot: input.projectRoot,
@@ -215,7 +215,7 @@ function envelope(input: {
 }
 
 export function operationJson(input: {
-  command: string;
+  command?: string;
   action: Exclude<HostAction, "status">;
   host: string;
   projectRoot: string;
@@ -228,7 +228,7 @@ export function operationJson(input: {
 }
 
 export function statusJson(input: {
-  command: string;
+  command?: string;
   host: string | null;
   projectRoot: string;
   exitCode: number;

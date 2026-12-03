@@ -529,8 +529,8 @@ export function runHostOperation(
         });
       });
       out(JSON.stringify(operationJson({
-        // 直接调库的测试没给 argv：只给一个明显的占位，不假装是实际命令。
-        command: opts.command ?? "ans host",
+        // 直接调库的测试没给 argv：字段省略，不给会跑偏的占位命令。
+        command: opts.command,
         action: op === "preview" ? "connect" : op,
         host: host.id,
         projectRoot,
@@ -964,7 +964,7 @@ export function runHostStatus(
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
-      command: opts.command ?? "ans host status",
+      command: opts.command,
       host: hostIds.length === 1 ? hostIds[0] : null,
       projectRoot,
       exitCode: code,
