@@ -210,9 +210,9 @@ export function listHostIds(): string[] {
  * 坏在哪用一句人话回，null = 这一行能接线。
  * 调用方：runHostOperation、produceHost；runHostStatus 还没接，status 对坏行仍退 0。
  *
- * Design: 两条都在运行时退 1，不只靠数据集测试拦 — 没有写入单元的行会让 connect
- * 落进幂等分支，把「根本没写」说成「无需改动」；重名 unit.id 会让接线操作日志的
- * 扁平 units 表互相覆盖冲突基线。
+ * Design: runHostOperation 和 produceHost 进门前退 1，不只靠数据集测试拦 — 没有
+ * 写入单元的行会让 connect 落进幂等分支，把「根本没写」说成「无需改动」；重名
+ * unit.id 会让接线操作日志的扁平 units 表互相覆盖冲突基线。
  * shortcut: 单元键现在只有 unit.id，所以要求行内唯一；要让同一个宿主在项目级和
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
