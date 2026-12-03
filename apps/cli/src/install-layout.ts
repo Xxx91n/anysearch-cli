@@ -197,9 +197,10 @@ function defaultRun(command: string, args: string[]): { status: number | null; s
  *
  * 特意不叫 `shellArg`：store 里那个同名函数按 PowerShell 的规矩转义，安全字符集
  * 也不一样。两个同名、规矩不同，改错了不会报错。
- * `%` 在 cmd 里加引号也拦不住展开，那种前缀根本不给命令，见 planSteps。
+ * 本模块的安装/升级命令先过 `unsafeArgForShell`，含 `%` 的前缀根本不给命令；
+ * `ans host --json` 的 command 也用它——Windows 上任何参数含 `%` 都省略命令。
  */
-function quoteForTargetShell(value: string): string {
+export function quoteForTargetShell(value: string): string {
   if (process.platform === "win32") return quoteForCmd(value);
   if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value;
   return "'" + value.replace(/'/g, "'\\''") + "'";
@@ -216,11 +217,11 @@ export function installCommand(prefix: string): string {
 }
 
 /**
- * 这个前缀在 Windows 上不能用 `%` 拼进命令行：cmd 加引号也照样展开 `%VAR%`，
- * 展开后的路径可能是别的目录。能拼的只有 POSIX（`%` 在那里是普通字符）。
+ * 这个参数在 Windows 上不能原样拼进命令行：cmd 加引号也照样展开 `%VAR%`，
+ * 展开后的路径可能指向别处。POSIX 下 `%` 是普通字符。
  */
-export function unsafePrefixForShell(prefix: string): boolean {
-  return process.platform === "win32" && prefix.includes("%");
+export function unsafeArgForShell(arg: string): boolean {
+  return process.platform === "win32" && arg.includes("%");
 }
 
 /** 撞上那种前缀时统一的一句话，预览和报错都用它。 */
@@ -495,7 +496,7 @@ function planSteps(
   const steps: InstallStep[] = [];
   // `%VAR%` 在 cmd 里加引号也照样展开，展开后可能是别人家目录。这种前缀不给人
   // 可抄的命令：预览就说明白，别等人照抄一遍才发现删错了地方。
-  const unsafePrefix = unsafePrefixForShell(prefix);
+  const unsafePrefix = unsafeArgForShell(prefix);
   // 这两条是给人照着敲的，所以也得钉住同一个前缀：不写 `--prefix` 就落到 npm 的
   // 默认全局根，用 `--prefix D:\other` 的人照预览抄一遍，删的和装的都在别的目录。
   const installStep = (text: string): InstallStep => {
@@ -641,7 +642,7 @@ export function applyInstallPlan(
   }
   const removals = inspection.removals;
   // 没有要删的包就不必拦；有的话这条命令真要经 cmd.exe 走一遍。
-  if (removals.length > 0 && unsafePrefixForShell(inspection.prefix)) {
+  if (removals.length > 0 && unsafeArgForShell(inspection.prefix)) {
     throw new Error("这个全局前缀是 " + inspection.prefix + "。" + PERCENT_PREFIX_NOTE + "。一个包都没删。");
   }
   const record: InstallMigrationRecord = {

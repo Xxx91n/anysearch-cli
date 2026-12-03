@@ -44,16 +44,53 @@ export interface TomlSegment {
   body: string;
 }
 
+/**
+ * TOML 表名：点分的 bare key 或 quoted key，点号两侧允许空白。
+ * 表头候选有两道关：行首的 `[` 必须落在跨行数组深度 0 的行首（挡住 `[1, 2]`
+ * 这类续行），再按这条规则过滤表名。
+ */
+const TABLE_NAME_RE =
+  /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))*$/;
+
+/**
+ * 表名归一化：去掉点号两侧空白，quoted key 里的内容原样保留。
+ * `[[ hooks . PreToolUse ]]` 与 `[[hooks.PreToolUse]]` 是同一张表，下游按同一
+ * 个名字比较，才不会出现「认不出旧段、再追加一份」。
+ */
+function normalizeTableName(raw: string): string {
+  let out = "";
+  let part = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote !== null) {
+      part += ch;
+      if (quote === '"' && ch === "\\" && i + 1 < raw.length) {
+        part += raw[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; part += ch; continue; }
+    if (ch === ".") { out += part.trim() + "."; part = ""; continue; }
+    part += ch;
+  }
+  return out + part.trim();
+}
+
 /** 逐字符扫出所有表头段。正确跳过字符串、多行字符串、跨行数组与注释。 */
 export function scanTomlSegments(text: string): TomlSegment[] {
   const segments: TomlSegment[] = [];
   let i = 0;
+  let bracketDepth = 0;
   const len = text.length;
   while (i < len) {
-    // 行首：先看这一行是不是表头。
+    // 行首：先看这一行是不是表头。跨行数组里的续行（"[1, 2]"、"[\"a\"]"）不是
+    // 表头——只有括号深度回到 0 的行首才允许当表头候选。
     let j = i;
     while (j < len && (text[j] === " " || text[j] === "\t")) j++;
-    if (j < len && text[j] === "[") {
+    if (bracketDepth === 0 && j < len && text[j] === "[") {
       // 表头候选：读到行尾；闭括号之后允许跟注释（如 "]] # 备注"）。
       // 做法：从行首扫描括号深度（跳过字符串），回到深度归零的位置，剩下的
       // 若以 # 开头就是行尾注释，整段去掉。表名是 bare/quoted key，不含 #，
@@ -96,8 +133,9 @@ export function scanTomlSegments(text: string): TomlSegment[] {
         : line.startsWith("[") && line.endsWith("]")
           ? line.slice(1, -1)
           : null;
-      if (name !== null && name.trim() !== "") {
-        segments.push({ start: j, end: len, header: line, name: name.trim(), isArray, body: "" });
+      const normalized = name === null ? null : normalizeTableName(name);
+      if (normalized !== null && TABLE_NAME_RE.test(normalized)) {
+        segments.push({ start: j, end: len, header: line, name: normalized, isArray, body: "" });
         i = lineEnd;
         continue;
       }
@@ -143,6 +181,9 @@ export function scanTomlSegments(text: string): TomlSegment[] {
         }
         continue;
       }
+      // 跨行数组的括号深度：下一行开头据此判断是不是表头候选。
+      if (ch === "[") bracketDepth++;
+      else if (ch === "]" && bracketDepth > 0) bracketDepth--;
       i++;
     }
     if (i < len && text[i] === "\n") i++; // 过换行
@@ -268,7 +309,9 @@ export function findOurArrayTables(
   const out: Array<{ start: number; end: number; values: Record<string, unknown> }> = [];
   for (const seg of arr) {
     const parsed = parseSegment(seg);
-    if (parsed === null) continue; // 段体不合法：parseTomlSafe 已拦整份，这里不会走到
+    // 段体解析不出来就报错，不能跳过：扫描器遇到嵌套数组会切坏段，跳过会把
+    // 我们自己的条目当成「没有」，remove 假绿退 0。
+    if (parsed === null) return { reason: "parse", message: `segment [[${name}]] does not parse` };
     if (isOurs(parsed)) out.push({ start: seg.start, end: seg.end, values: parsed });
   }
   return out;
@@ -282,7 +325,8 @@ export function readTomlNamedTable(text: string, name: string): Record<string, u
   const seg = findNamedSegment(segments, name);
   if (!seg) return undefined;
   const parsed = parseSegment(seg);
-  if (parsed === null) return { reason: "shape", message: `segment [${name}] does not parse` };
+  // 段体自己没解析出来 = 语法坏，不是父容器类型不对。
+  if (parsed === null) return { reason: "parse", message: `segment [${name}] does not parse` };
   return parsed;
 }
 

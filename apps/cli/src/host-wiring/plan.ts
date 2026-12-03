@@ -18,6 +18,7 @@ import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
 import { baselineEntryFor, wiringRoot } from "./journal.js";
+import type { HostReason } from "./reasons.js";
 import { classifyOwnership, type OwnershipState } from "./ownership.js";
 
 export type UnitActionKind = "add" | "replace" | "remove" | "unchanged" | "n/a" | "conflict" | "blocked";
@@ -27,6 +28,8 @@ export interface UnitPlan {
   action: UnitActionKind;
   /** 内容判定（json-key / toml-named-table）：槽位里的东西算谁的；hook 单元不设。 */
   ownership?: OwnershipState;
+  /** 为什么是这个动作（机器读）；没有可解释的原因时不给。 */
+  reason?: HostReason;
   /** 人话说明（预览/报告直接用）。 */
   note: string;
 }
@@ -41,6 +44,8 @@ export interface FilePlan {
   readFailed?: string;
   /** 解析不安全（语法错）→ 该文件所有单元 blocked。 */
   unsafe?: string;
+  /** 文件级原因（unreadable / syntax-error 是文件事实，单元上仍复制一份）。 */
+  reason?: HostReason;
   units: UnitPlan[];
 }
 
@@ -55,11 +60,13 @@ export interface HostPlan {
  * 把「当前内容 vs 候选 vs 基线」归类。归属已经由调用方判过：foreign / mixed
  * 不进这里（connect 直接冲突，remove 直接保留）。
  */
+type DifferenceState = "missing" | "unchanged" | "stale-ours" | "unrecorded" | "modified";
+
 function classifyDifference(
   currentCanonical: string | undefined,
   candidateCanonical: string,
   baselineCanonical: string | undefined,
-): "missing" | "unchanged" | "stale-ours" | "unrecorded" | "modified" {
+): DifferenceState {
   if (currentCanonical === undefined) return "missing";
   if (currentCanonical === candidateCanonical) return "unchanged";
   if (baselineCanonical === undefined) return "unrecorded";
@@ -67,14 +74,20 @@ function classifyDifference(
   return "modified";
 }
 
-/** connect / repair 对一个单元的决定：动作 + 给人看的一句话。 */
-function connectDecision(state: ReturnType<typeof classifyDifference>): { action: UnitActionKind; note: string } {
+/** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
+function connectDecision(
+  state: DifferenceState,
+): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
     case "unchanged": return { action: "unchanged", note: "已是想要的形态，不动（幂等）" };
     case "stale-ours": return { action: "replace", note: "是我们上次写的老版本，准备更新为新候选" };
-    case "unrecorded": return { action: "conflict", note: "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖" };
-    case "modified": return { action: "conflict", note: "我们的条目后来被改过——保留现场，不覆盖" };
+    // 认得本工具但没基线，和「基线对不上」是同一类事实：都不是我们上次写的那份。
+    case "unrecorded": return {
+      action: "conflict", reason: "modified",
+      note: "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
+    };
+    case "modified": return { action: "conflict", reason: "modified", note: "我们的条目后来被改过——保留现场，不覆盖" };
   }
 }
 
@@ -86,8 +99,52 @@ interface Presence {
   ownership?: OwnershipState;
   /** 我们的条目/键的规范化内容；undefined = 没有我们的东西。 */
   oursCanonical?: string;
-  /** 人话补充（多条我们的条目、夹着别人的命令等）。 */
-  extra?: string;
+  /** 多条我们的条目、夹着别人的命令等：原因 + 人话。 */
+  problem?: { reason: HostReason; note: string };
+}
+
+/** 读现状失败 → 机器原因 + 人话。 */
+interface PresenceError {
+  error: string;
+  reason: HostReason;
+}
+
+/** jsonc / toml 的编辑错误 → 契约原因：parse 是语法坏，shape 是父容器不对。 */
+function editErrorReason(error: { reason: "parse" | "shape" }): HostReason {
+  return error.reason === "parse" ? "syntax-error" : "parent-not-table";
+}
+
+/** TOML 表内容也可能带一个叫 reason 的键：靠值形状区分错误对象。 */
+function isTomlEditError(
+  value: Record<string, unknown> | { reason: "parse" | "shape"; message: string },
+): value is { reason: "parse" | "shape"; message: string } {
+  return "reason" in value
+    && (value.reason === "parse" || value.reason === "shape")
+    && "message" in value
+    && typeof value.message === "string";
+}
+
+/**
+ * 钩子类单元的共尾：有混杂 → mixed-group；恰好一条 → 我们的；多了 → duplicate。
+ * JSON 数组和 TOML 数组表只是取 canonical 的方式不同，判定规则只留这一份。
+ */
+function hookPresence(
+  matches: Array<{ canonical: string; mixed: boolean }>,
+  notes: { mixed: string; duplicate: (count: number) => string },
+): Presence {
+  if (matches.length === 0) return {};
+  const first = matches[0];
+  if (matches.some((match) => match.mixed)) {
+    return {
+      oursCanonical: first.canonical,
+      problem: { reason: "mixed-group", note: notes.mixed },
+    };
+  }
+  if (matches.length === 1) return { oursCanonical: first.canonical };
+  return {
+    oursCanonical: first.canonical,
+    problem: { reason: "duplicate", note: notes.duplicate(matches.length) },
+  };
 }
 
 /**
@@ -111,41 +168,37 @@ function slotPresence(value: unknown): Presence {
     : { ownership };
 }
 
-function jsonKeyPresence(text: string, path: JsoncPath): Presence | { error: string } {
+function jsonKeyPresence(text: string, path: JsoncPath): Presence | PresenceError {
   const probe = readJsoncPath(text, path);
-  if (!probe.ok) return { error: probe.error.message };
+  if (!probe.ok) return { error: probe.error.message, reason: editErrorReason(probe.error) };
   // 键名只是槽位：内容里认得出本工具的命令才算我们的。
   return slotPresence(probe.value);
 }
 
-function jsonHookArrayPresence(text: string, path: JsoncPath): Presence | { error: string } {
+function jsonHookArrayPresence(text: string, path: JsoncPath): Presence | PresenceError {
   const ours = findOurItems(text, path);
   if (ours === null) return {};
-  if (!Array.isArray(ours)) return { error: ours.message };
+  if (!Array.isArray(ours)) return { error: ours.message, reason: editErrorReason(ours) };
   if (ours.length === 0) return {};
   const values = readJsoncPath(text, path);
-  if (!values.ok || !Array.isArray(values.value)) return { error: "array vanished while scanning" };
+  if (!values.ok || !Array.isArray(values.value)) {
+    return { error: "array vanished while scanning", reason: "syntax-error" };
+  }
   const arrValue = values.value as unknown[];
   // 混合组：组里既有我们的命令也有别人的——删整组会连别人的命令删掉，保留现场。
-  if (ours.some((index) => hookEntryIsMixed(arrValue[index]))) {
-    return {
-      oursCanonical: canonicalJson(values.value[ours[0]]),
-      extra: "这条钩子组里还夹着别人的命令（我们只写自己的组）——保留现场，需要人工拆分",
-    };
-  }
-  if (ours.length === 1) {
-    return { oursCanonical: canonicalJson(values.value[ours[0]]) };
-  }
-  return {
-    oursCanonical: canonicalJson(values.value[ours[0]]),
-    extra: `发现 ${ours.length} 条归属本工具的条目（我们从不写两条），需要人工处理`,
-  };
+  return hookPresence(
+    ours.map((index) => ({ canonical: canonicalJson(arrValue[index]), mixed: hookEntryIsMixed(arrValue[index]) })),
+    {
+      mixed: "这条钩子组里还夹着别人的命令（我们只写自己的组）——保留现场，需要人工拆分",
+      duplicate: (count) => `发现 ${count} 条归属本工具的条目（我们从不写两条），需要人工处理`,
+    },
+  );
 }
 
-function tomlNamedPresence(text: string, name: string): Presence | { error: string } {
+function tomlNamedPresence(text: string, name: string): Presence | PresenceError {
   // 先做 shape 检查：父键（如 mcp_servers）若已存在且不是表 → 没法安全落座。
   const guard = parseTomlSafe(text);
-  if (!guard.ok) return { error: guard.error.message };
+  if (!guard.ok) return { error: guard.error.message, reason: editErrorReason(guard.error) };
   const seg = readTomlNamedTable(text, name);
   if (seg === undefined) {
     // 父键类型检查：mcp_servers.anysearch 的父 mcp_servers。
@@ -153,36 +206,35 @@ function tomlNamedPresence(text: string, name: string): Presence | { error: stri
     if (parentKey) {
       const parent = guard.value[parentKey];
       if (parent !== undefined && (parent === null || typeof parent !== "object" || Array.isArray(parent))) {
-        return { error: `键 "${parentKey}" 已存在但不是表，没法安全落座 [${name}]` };
+        return {
+          error: `键 "${parentKey}" 已存在但不是表，没法安全落座 [${name}]`,
+          reason: "parent-not-table",
+        };
       }
     }
     return {};
   }
-  if ("reason" in seg) return { error: String(seg.message) };
+  if (isTomlEditError(seg)) return { error: seg.message, reason: editErrorReason(seg) };
   // 空表壳按「没值」处理；表名只是槽位，内容里认得出本工具的命令才算我们的。
   return slotPresence(seg);
 }
 
-function tomlArrayTablePresence(text: string, name: string): Presence | { error: string } {
+function tomlArrayTablePresence(text: string, name: string): Presence | PresenceError {
   const ours = findOurArrayTables(text, name, codexHookSegmentIsOurs);
   if (ours === null) return {};
-  if (!Array.isArray(ours)) return { error: ours.message };
+  if (!Array.isArray(ours)) return { error: ours.message, reason: editErrorReason(ours) };
   if (ours.length === 0) return {};
   // 混合段：hooks[] 里既有我们的命令也有别人的——删整段会连别人的命令删掉。
-  if (ours.some((seg) => codexHookSegmentIsMixed(seg.values))) {
-    return {
-      oursCanonical: canonicalJson(ours[0].values),
-      extra: "这段 hooks 里还夹着别人的命令（我们只写自己的段）——保留现场，需要人工拆分",
-    };
-  }
-  if (ours.length === 1) return { oursCanonical: canonicalJson(ours[0].values) };
-  return {
-    oursCanonical: canonicalJson(ours[0].values),
-    extra: `发现 ${ours.length} 段归属本工具的 [[${name}]]，我们从不写两段，需要人工处理`,
-  };
+  return hookPresence(
+    ours.map((seg) => ({ canonical: canonicalJson(seg.values), mixed: codexHookSegmentIsMixed(seg.values) })),
+    {
+      mixed: "这段 hooks 里还夹着别人的命令（我们只写自己的段）——保留现场，需要人工拆分",
+      duplicate: (count) => `发现 ${count} 段归属本工具的 [[${name}]]，我们从不写两段，需要人工处理`,
+    },
+  );
 }
 
-function presenceFor(text: string, unit: UnitDef): Presence | { error: string } {
+function presenceFor(text: string, unit: UnitDef): Presence | PresenceError {
   switch (unit.type) {
     case "json-key": return jsonKeyPresence(text, unit.path);
     case "json-hook-array": return jsonHookArrayPresence(text, unit.path);
@@ -198,7 +250,7 @@ function presenceFor(text: string, unit: UnitDef): Presence | { error: string } 
 function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: PlanMode): UnitPlan {
   if (ownership === "mixed") {
     return {
-      unit, action: "conflict", ownership,
+      unit, action: "conflict", ownership, reason: "mixed-group",
       note: mode === "remove"
         ? "条目里既有本工具的命令，也有别人的命令——整条删会连别人的一起删掉，保留现场，需要人工拆分"
         : "条目里既有本工具的命令，也有别人的命令——整条覆盖会连别人的一起改掉，保留现场，需要人工拆分",
@@ -208,6 +260,7 @@ function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: Plan
     unit,
     action: mode === "remove" ? "n/a" : "conflict",
     ownership,
+    reason: "foreign",
     note: mode === "remove"
       ? "同名但不是本工具的条目，保留不动；要清掉请手动编辑"
       : "同名但不是本工具的条目，需要人工处理（改名、删除或移走后再接入）",
@@ -246,52 +299,59 @@ export function computePlan(
     // 读失败：按不安全处理（绝不当成新建，避免覆盖原配置）。
     if (readFailed) {
       filePlan.readFailed = readFailed;
+      filePlan.reason = "unreadable";
       for (const unit of file.units) {
         filePlan.units.push({
-          unit, action: "blocked",
+          unit, action: "blocked", reason: "unreadable",
           note: `文件在但读不出来（${readFailed}）——怕覆盖你的配置，这个文件不动，先解决读取问题`,
         });
       }
       plan.files.push(filePlan);
       continue;
     }
-    // 解析安全检查：语法错 → 该文件整体 blocked。
-    const guardOk = currentText === null
-      ? true
-      : file.format === "jsonc"
-        ? parseJsonc(currentText).ok
-        : parseTomlSafe(currentText).ok;
-    if (!guardOk) {
-      const message = file.format === "jsonc"
-        ? "JSON 语法解析失败"
-        : "TOML 语法解析失败";
-      filePlan.unsafe = message;
+    // 解析安全检查：语法错 → 该文件整体 blocked。unsafe 存解析器原文，
+    // 不压成固定中文句子（机器要能读到「坏在哪」）。
+    let parseFailure: string | undefined;
+    if (currentText !== null) {
+      const parsed = file.format === "jsonc" ? parseJsonc(currentText) : parseTomlSafe(currentText);
+      if (!parsed.ok) parseFailure = parsed.error.message;
+    }
+    if (parseFailure !== undefined) {
+      filePlan.unsafe = parseFailure;
+      filePlan.reason = "syntax-error";
       for (const unit of file.units) {
-        filePlan.units.push({ unit, action: "blocked", note: `${message}——该文件不动，先修好语法再说` });
+        filePlan.units.push({
+          unit, action: "blocked", reason: "syntax-error",
+          note: `语法解析失败（${parseFailure}）——该文件不动，先修好语法再说`,
+        });
       }
       plan.files.push(filePlan);
       continue;
     }
     for (const unit of file.units) {
       const candidateCanonical = canonicalJson(unit.candidate);
-      let presence: Presence | { error: string } = {};
+      let presence: Presence | PresenceError = {};
       if (currentText !== null) {
         presence = presenceFor(currentText, unit);
       }
       const baselineCanonical = baselines[unit.id];
       if ("error" in presence) {
-        filePlan.units.push({ unit, action: "conflict", note: presence.error });
+        filePlan.units.push({ unit, action: "conflict", reason: presence.reason, note: presence.error });
         continue;
       }
       // 命名槽位撞上别人的条目（foreign）或混着别人的条目（mixed）先拦：接入一律冲突，移除保留或冲突。
       // json-hook-array / toml-array-table 不设 ownership——数组里别人的独立项是正常共存，
-      // 至于单条混杂（mixed）或找到多条本工具条目，都在下面走 presence.extra 报冲突。
+      // 至于单条混杂（mixed）或找到多条本工具条目，都在下面走 presence.problem 报冲突。
       if (presence.ownership === "mixed" || presence.ownership === "none") {
         filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
         continue;
       }
-      if (presence.extra) {
-        filePlan.units.push({ unit, action: "conflict", note: presence.extra });
+      if (presence.problem) {
+        filePlan.units.push({
+          unit, action: "conflict",
+          reason: presence.problem.reason,
+          note: presence.problem.note,
+        });
         continue;
       }
       if (mode === "remove") {
@@ -303,6 +363,7 @@ export function computePlan(
           const noRecord = baselineCanonical === undefined;
           filePlan.units.push({
             unit, action: "remove", ownership: presence.ownership,
+            reason: modified || noRecord ? "modified" : undefined,
             note: modified
               ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
               : noRecord
@@ -320,6 +381,7 @@ export function computePlan(
         unit,
         action: decision.action,
         ownership: presence.ownership,
+        reason: decision.reason,
         note: decision.note,
       });
     }

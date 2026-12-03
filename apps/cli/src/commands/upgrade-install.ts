@@ -18,7 +18,7 @@ import {
   PERCENT_PREFIX_NOTE,
   PRODUCT_PACKAGE,
   resolveNpmPrefix,
-  unsafePrefixForShell,
+  unsafeArgForShell,
   type ApplyResult,
   type InstallInspection,
 } from "../install-layout";
@@ -213,6 +213,6 @@ export async function runUpgradeInstall(
  * 是另一个目录。没有可卸包时 applyInstallPlan 那道检查不会走到，所以这里也判一次。
  */
 function installAdvice(prefix: string): string {
-  if (unsafePrefixForShell(prefix)) return "。" + PERCENT_PREFIX_NOTE + "。";
+  if (unsafeArgForShell(prefix)) return "。" + PERCENT_PREFIX_NOTE + "。";
   return "。重装一次完整产品把名字收回来：" + installCommand(prefix);
 }

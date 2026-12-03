@@ -345,11 +345,18 @@ test("status：分层报告（安装/接线/宿主验证），宿主验证如实
   const result = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
   assert.equal(result.code, 0);
   const text = f.lines.join("\n");
-  assert.ok(text.includes("[安装]"), "install layer");
-  assert.ok(text.includes("[接线]"), "wiring layer");
-  assert.ok(text.includes("[宿主验证] 未验证"), "verification layer says unverified");
-  assert.ok(text.includes("[能力]"), "capability layer");
-  assert.ok(text.includes("不读密钥值"), "keys explicitly out of scope");
+  // 四块标题按结构顺序：安装 → 接线 → 能力 → 宿主验证。
+  const order = ["[安装]", "[接线]", "[能力]", "[宿主验证]"].map((heading) => {
+    const at = text.indexOf(heading);
+    assert.ok(at >= 0, `缺了 ${heading} 标题`);
+    return at;
+  });
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), "四块标题顺序跟结构一致");
+  assert.ok(text.includes("[宿主验证] claude：未验证"), "verification layer says unverified");
+  assert.ok(text.includes("默认离线只看设没设，不读密钥值"), "keys explicitly out of scope offline");
+  // 返回值不只是退出码：四块结构都在。
+  assert.ok(result.report, "status 返回值带结构");
+  assert.equal(result.report.verification.state, "unchecked");
 });
 
 test("antigravity 接入（用户级 named-hook map）→ 顶层 anysearch 键就位", async () => {

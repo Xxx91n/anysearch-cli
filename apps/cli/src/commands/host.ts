@@ -4,6 +4,7 @@
 
 import { runHostOperation, runHostStatus, type HostVerifyLevel } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
+import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -31,10 +32,12 @@ ${hosts}
 Options:
   --project <dir>          项目目录（默认当前目录）
   --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
+  --json                   输出一份 JSON 文档（connect / repair / remove / status / preview；list 不提供）
   --verify <level>         connect / repair 装完验证：config（只配置层）/ session（默认，加会话层）/ deep（再加进程层）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
+--json 下 stdout 只有那一份文档，人话全走 stderr；用法错（退 2）和 --help 不产文档。
 Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 证明不了（冲突、读不出、写或验证失败、中断没收尾） · 2 用法错误
 `;
 }
@@ -59,12 +62,14 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-    out(renderHelp());
+    // --json 下 stdout 只留给结果文档；帮助是例外，改走 stderr。
+    (args.includes("--json") ? err : out)(renderHelp());
     return 0;
   }
   const [command, ...rest] = args;
   let projectRoot: string | undefined;
   let dryRun = false;
+  let json = false;
   let verify: HostVerifyLevel | undefined;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -82,6 +87,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       projectRoot = arg.slice("--project=".length);
     } else if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--json") {
+      json = true;
     } else if (arg === "--verify" || arg.startsWith("--verify=")) {
       const value = arg === "--verify" ? rest[i + 1] : arg.slice("--verify=".length);
       if (value === undefined || value.startsWith("-") || !isVerifyLevel(value)) {
@@ -97,7 +104,14 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };
+  const argv = ["ans", "host", ...args];
+  // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
+  const unsafeForReplay = argv.some(unsafeArgForShell);
+  const merged = {
+    stdout: out, stderr: err, projectRoot, dryRun, json,
+    ...(verify ? { verify } : {}),
+    command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
+  };
   const writeCommand = (op: "preview" | "connect" | "repair" | "remove"): number | Promise<number> => {
     if (positional.length !== 1) {
       err(`ans host: ${op} 需要且只需要一个宿主名\n${renderHelp()}`);
@@ -132,6 +146,11 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   // --dry-run 只对写操作成立：这三个只读命令带它是用法错。
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
+  }
+  // list 的动作枚举里没有 list，也不提供 --json（用法错，退 2，不产文档）。
+  if (json && command === "list") {
+    err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
+    return 2;
   }
   if (verify !== undefined && dryRun) {
     err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect / repair --verify 验）\n");
