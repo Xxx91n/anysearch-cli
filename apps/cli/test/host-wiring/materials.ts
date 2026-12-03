@@ -5,7 +5,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export function fixture() {
+export interface Fixture {
+  home: string;
+  projectRoot: string;
+  lines: string[];
+  out: (text: string) => void;
+}
+
+export function fixture(): Fixture {
   const home = mkdtempSync(join(tmpdir(), "ans-home-"));
   const projectRoot = mkdtempSync(join(tmpdir(), "ans-proj-"));
   const lines: string[] = [];
