@@ -21,6 +21,22 @@
 - `packages/store/test/url-policy.test.ts`：`atomicWriteFileVerified` 校验的是临时副本，失败时保留旧字节且不留 `.tmp`；env 列表尾点归一化、死条目点名；`canonicalizeHosts` 折叠尾点；同一个站点的两种写法 `canonicalVersion` 相同。
 - `apps/plugin/test/policy.test.ts`：带点的缓存仍然通过完整性自检并被消费，`.denied.example` 走缓存依旧是 `deny`——把钩子那份内联哈希和 store 的漂移钉住。尾点（这次真正坏掉的写法）和“`denied.example.` + `denied.example` 归一后只算一条”各压一条。
 - `packages/store/test/domain-loader.test.ts`：`loadDomainAtPath` 在临时副本里写 `base = "parent"` 时，按真文件将来所在的目录链解析到父域并继承字段；给空链则明确报 `Base domain not found`——`parentLookup` 那段不再是没跑过的分支。
+## Unreleased — #828: search_web 的文本和结构化出自同一份检索报告
+
+一句话说清：**`search_web` 的 `structuredContent` 现在和文本半边是同一份检索报告的两个视图：结构化也带 `query`、`totalResults`、`showing`、一页最多 10 条结果、`answers`、`answersAvailable`、`providerAnswers` 和 `vertical`。文本半边原本就有的键一个没少、值没改；唯一新增是调用方取消时也带 `interrupted: true`（结构化原本就有）。两半只在 serializer 的 null 占位表上不同（`abstain`、`attribution`、`vertical` 缺席时文本写 `null`、结构化省略）。**
+
+### Changed
+
+- **报告类型和序列化**（`packages/retriever/src/search-report.ts`，新文件；`packages/retriever/src/contract.ts`）：`SearchReport` / `RoundReport` / `FailureEntry` 落地，拒答标记抽成具名 `AbstainMarker`；`serializeSearchReport(report, "text" | "structured")` 是唯一序列化处，null 占位表只在这里表达。
+- **装配**（`packages/kernel/src/search-report.ts`，新文件）：`assembleSearchReport` 把只有引擎知道的截止时间、凭据代次回退和构建错误填进报告，复用现有的臂名单、凭据代次和截止时间 helper。
+- **search_web**（`apps/mcp/src/tools/search-web.tool.ts`）：两半都走同一个报告值和 serializer，删掉各自拼一遍的字段清单。
+- **文档**（`docs/mcp-server.md`、`GLOSSARY.md`）：契约改成「结构化也带一页结果」，写明两半只差 null 占位；词表补「检索报告」。
+
+### Tests
+
+- `packages/retriever/test/search-report.test.ts`：serializer 的字段表、两半只差 null 占位、失败键映射、`armStateUnknown` 时 `partial` 缺席。
+- `packages/kernel/test/search-report.test.ts`：截止时间取单轮预算、凭据代次回退与信封优先、构建错误、臂名单/失败/结果窗口。
+- `apps/mcp/test/search-report-source.test.ts`：把改之前的投影冻在测试里，逐键断言只增不改；文本解析后去掉 null 占位等于 `structuredContent`。
 
 ## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
 

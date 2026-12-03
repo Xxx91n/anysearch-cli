@@ -8,6 +8,7 @@
 // --live 是唯一联网的开关：只打有 key 的那几家信息源的免费面，没配 key 的源跳过不探；
 // 不跑真搜索、不花额度；模型不验。
 
+import { errorText } from "../error-text.js";
 import { TavilyProvider, AnySearchProvider, createExaProvider, isProbeProviderId, probeProviderAuth } from "@anysearch-cli/retriever/providers";
 import type { SearchProvider } from "@anysearch-cli/retriever";
 import type { ProbeOutcome } from "@anysearch-cli/retriever/providers";
@@ -145,10 +146,6 @@ function chunkBacklogReport(backlog: ChunkVectorBacklog, chunkModel: string): { 
   // 缺块、待补块或缺 embedding 包都是待补能力，不是坏掉。
   const state = needsBlocks || needsVectors || chunkModel === EMBEDDING_MODEL_UNAVAILABLE ? "unconfigured" : "ready";
   return { state, detail: facts.join("；") + "。" + repair };
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 // ── LLM 配置的固定两行 + 值级说明 ────────────────────────────────────

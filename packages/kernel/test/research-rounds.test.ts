@@ -1,0 +1,301 @@
+// The research round loop, tested through its own interface: scripted
+// envelopes, a fake abort signal, and assertions on rounds, queries, the merged
+// pool, the two failure windows and the call verdict. No MCP server involved.
+import assert from "node:assert/strict";
+import test from "node:test";
+import type {
+  EnvelopeCredentialSources,
+  FusedEnvelope,
+  NormalizedResult,
+  SufficiencySignal,
+} from "@anysearch-cli/retriever";
+import { KernelJsonSchemas } from "../src/tool-json-schemas";
+import {
+  RESEARCH_DEPTH_DESCRIPTION,
+  RESEARCH_DEPTH_ROUNDS,
+  RESEARCH_DEPTHS,
+  nextQuery,
+  researchRoundCount,
+  type ResearchDepth,
+} from "../src/research-depth";
+import { runResearchRounds, type ResearchRoundsEngine } from "../src/research-rounds";
+
+function hit(url: string, title = url): NormalizedResult {
+  return { url, title, snippet: "s", source: "exa" };
+}
+
+function sufficiency(verdict: SufficiencySignal["verdict"]): SufficiencySignal {
+  return {
+    verdict,
+    agreement: { jaccardAtK: 0, rboAtK: 0 },
+    volume: { uniqueResults: 0, uniqueDomains: 0, successfulProviders: 1 },
+    spread: { rrfVariance: 0 },
+  };
+}
+
+interface RoundSpec {
+  results?: NormalizedResult[];
+  outcome?: FusedEnvelope["metadata"]["outcome"];
+  queried?: string[];
+  failed?: string[];
+  cancelled?: string[];
+  sufficiency?: SufficiencySignal;
+  credentialSources?: EnvelopeCredentialSources;
+  errorRetryAfterSeconds?: Record<string, number>;
+  /** Leave the three arm lists off, so the round reads as a broken envelope. */
+  omitArms?: boolean;
+}
+
+function envelope(spec: RoundSpec = {}): FusedEnvelope {
+  const metadata: Partial<FusedEnvelope["metadata"]> = {
+    elapsedMs: 1,
+    outcome: spec.outcome ?? "answer",
+    ...(spec.sufficiency ? { sufficiency: spec.sufficiency } : {}),
+    ...(spec.credentialSources ? { credentialSources: spec.credentialSources } : {}),
+    ...(spec.errorRetryAfterSeconds ? { providerErrorRetryAfterSeconds: spec.errorRetryAfterSeconds } : {}),
+  };
+  if (!spec.omitArms) {
+    metadata.providersQueried = spec.queried ?? ["exa"];
+    metadata.providersFailed = spec.failed ?? [];
+    metadata.providersCancelled = spec.cancelled ?? [];
+  }
+  return {
+    results: spec.results ?? [],
+    answers: [],
+    // Deliberate: `omitArms` exists to build the broken envelope the loop must
+    // refuse, which the full type forbids. Only the arm lists may be missing.
+    metadata: metadata as FusedEnvelope["metadata"],
+  };
+}
+
+function scripted(
+  rounds: RoundSpec[] | ((round: number) => RoundSpec),
+  onSearch?: (round: number) => void,
+): { engine: ResearchRoundsEngine; queries: string[]; searches: number } {
+  const queries: string[] = [];
+  const state = { searches: 0 };
+  const engine: ResearchRoundsEngine = {
+    retriever: {
+      search: async (q) => {
+        const round = state.searches++;
+        queries.push(q.query);
+        onSearch?.(round);
+        const spec = typeof rounds === "function" ? rounds(round) : (rounds[round] ?? rounds[rounds.length - 1] ?? {});
+        return envelope(spec);
+      },
+    },
+    credentialSources: undefined,
+    providerBuildErrors: {},
+  };
+  return { engine, queries, get searches() { return state.searches; } };
+}
+
+function run(depth: ResearchDepth, rounds: RoundSpec[] | ((round: number) => RoundSpec), extra: {
+  onSearch?: (round: number) => void;
+  signal?: AbortSignal;
+} = {}) {
+  const script = scripted(rounds, extra.onSearch);
+  return {
+    script,
+    done: runResearchRounds({
+      question: "what changed",
+      depth,
+      ...(extra.signal ? { signal: extra.signal } : {}),
+      engine: script.engine,
+      progress: { rounds: 0 },
+    }),
+  };
+}
+
+test("each depth runs the round count it promises", async () => {
+  for (const depth of ["brief", "standard", "deep"] as const) {
+    const { script, done } = run(depth, [{ results: [hit("https://a.test")] }]);
+    const merged = await done;
+    assert.equal(script.searches, RESEARCH_DEPTH_ROUNDS[depth], depth + " runs its promised rounds");
+    assert.equal(merged.rounds, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports the rounds it ran");
+  }
+});
+
+test("a correct verdict stops the loop before the configured count", async () => {
+  const { script, done } = run("deep", (round) => ({
+    results: [hit("https://a.test/" + round)],
+    sufficiency: sufficiency(round === 1 ? "correct" : "ambiguous"),
+  }));
+  const merged = await done;
+  assert.equal(script.searches, 2, "the second round's correct verdict ends a deep call");
+  assert.equal(merged.rounds, 2);
+  assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/0", "https://a.test/1"]);
+});
+
+test("an abort stops after the round that was already running", async () => {
+  const controller = new AbortController();
+  const { script, done } = run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    signal: controller.signal,
+    onSearch: (round) => { if (round === 1) controller.abort(); },
+  });
+  const merged = await done;
+  assert.equal(script.searches, 2, "no round starts after the abort");
+  assert.equal(merged.rounds, 2, "the aborted round still counts as started");
+  // The aborted round's envelope is not trusted: its results do not merge.
+  assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/0"]);
+  assert.equal(merged.outcome, "answer");
+});
+
+test("a broken envelope with results merges them and stops spending", async () => {
+  const { script, done } = run("deep", [
+    { results: [hit("https://a.test/1")], queried: ["exa"] },
+    { results: [hit("https://a.test/2")], omitArms: true },
+    { results: [hit("https://a.test/3")] },
+  ]);
+  const merged = await done;
+  assert.equal(script.searches, 2, "the unreadable round ends the loop");
+  assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/1", "https://a.test/2"]);
+  assert.equal(merged.armStateUnknown?.round, 2);
+  assert.match(merged.armStateUnknown?.message ?? "", /research_web round 2/);
+  // Only a readable round may hand over its arm state.
+  assert.deepEqual(merged.providersQueried, ["exa"]);
+});
+
+test("a broken envelope with nothing merged leaves the caller to fail closed", async () => {
+  const { done } = run("deep", [{ omitArms: true }]);
+  const merged = await done;
+  assert.equal(merged.rounds, 1);
+  assert.deepEqual(merged.results, []);
+  assert.equal(merged.armStateUnknown?.round, 1);
+  assert.equal(merged.lastRoundOutcome, null, "an unreadable round supplies no verdict");
+  assert.equal(merged.outcome, null);
+});
+
+test("the same URL is merged once across rounds", async () => {
+  const { done } = run("standard", [
+    { results: [hit("https://a.test/x")] },
+    { results: [hit("https://a.test/x"), hit("https://a.test/y")] },
+  ]);
+  const merged = await done;
+  assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/x", "https://a.test/y"]);
+});
+
+test("failures union across rounds while the arm lists stay last-round", async () => {
+  const { done } = run("standard", [
+    {
+      queried: ["exa", "tavily"],
+      failed: ["exa"],
+      errorRetryAfterSeconds: { exa: 30 },
+      results: [hit("https://a.test/1")],
+    },
+    {
+      queried: ["tavily"],
+      failed: ["tavily"],
+      cancelled: ["exa"],
+      results: [hit("https://a.test/2")],
+    },
+  ]);
+  const merged = await done;
+  assert.deepEqual(merged.failedProviders, ["exa", "tavily"], "the failure set is a union");
+  // exa failed in round 1 with a wait and is not in round 2's failed list, so
+  // its number stays; only a later failure of the same arm can replace it.
+  assert.deepEqual(merged.providerErrorRetryAfterSeconds, { exa: 30 });
+  assert.deepEqual(merged.providersQueried, ["tavily"], "arm lists describe only the last readable round");
+  assert.deepEqual(merged.providersCancelled, ["exa"]);
+  assert.equal(merged.partial, true, "a cancelled arm in any readable round marks the call partial");
+});
+
+test("a zero-result call with an answering arm is not an outage", async () => {
+  const { done } = run("brief", [{ queried: ["exa"], outcome: "empty" }]);
+  const merged = await done;
+  assert.equal(merged.anyProviderAnswered, true);
+  assert.equal(merged.outcome, "empty");
+});
+
+test("a zero-result call whose every arm failed reads as empty, not answer", async () => {
+  const { done } = run("brief", [{ queried: ["exa"], failed: ["exa"], outcome: "failed" }]);
+  const merged = await done;
+  assert.equal(merged.anyProviderAnswered, false);
+  assert.equal(merged.lastRoundOutcome, "failed");
+  assert.equal(merged.outcome, "empty");
+});
+
+test("the credential generation is read before the abort check (#715)", async () => {
+  const generation: EnvelopeCredentialSources = { status: "failed", error: "generation 2" };
+  const controller = new AbortController();
+  const { done } = run("deep", [{ credentialSources: generation }], {
+    signal: controller.signal,
+    onSearch: () => controller.abort(),
+  });
+  const merged = await done;
+  assert.deepEqual(merged.credentialSources, generation, "a round that ran still reports the generation it used");
+  assert.equal(merged.rounds, 1);
+});
+
+test("a throw later still reports how many rounds settled", async () => {
+  const progress = { rounds: 0 };
+  let calls = 0;
+  const engine: ResearchRoundsEngine = {
+    retriever: {
+      search: async () => {
+        if (calls++ === 1) throw new Error("boom");
+        return envelope({ results: [hit("https://a.test/1")] });
+      },
+    },
+    credentialSources: undefined,
+    providerBuildErrors: {},
+  };
+  await assert.rejects(
+    runResearchRounds({ question: "q", depth: "deep", engine, progress }),
+    /boom/,
+  );
+  assert.equal(progress.rounds, 1, "the first round settled before the second threw");
+});
+
+test("a caller's progress object cannot change the returned round count", async () => {
+  const progress = { rounds: 99 };
+  const { engine } = scripted([{ results: [hit("https://a.test/1")] }]);
+  const merged = await runResearchRounds({ question: "q", depth: "standard", engine, progress });
+  assert.equal(merged.rounds, 2, "the call counts its own rounds");
+  assert.equal(progress.rounds, 2, "the mirror is overwritten with the real count");
+});
+
+test("a reused progress object starts each call from zero", async () => {
+  const progress = { rounds: 99 };
+  const engine: ResearchRoundsEngine = {
+    retriever: { search: async () => { throw new Error("refused"); } },
+    credentialSources: undefined,
+    providerBuildErrors: {},
+  };
+  await assert.rejects(
+    runResearchRounds({ question: "q", depth: "brief", engine, progress }),
+    /refused/,
+  );
+  assert.equal(progress.rounds, 0, "the first round never returned, so nothing settled");
+});
+
+test("nextQuery keeps round 0 as asked and labels later rounds 1-based", async () => {
+  assert.equal(nextQuery(0, "q"), "q");
+  assert.equal(nextQuery(1, "q"), "q (round 2)");
+  assert.equal(nextQuery(2, "q"), "q (round 3)");
+
+  const { script, done } = run("deep", [{ results: [] }]);
+  await done;
+  assert.deepEqual(script.queries, ["what changed", "what changed (round 2)", "what changed (round 3)"]);
+});
+
+test("the schema's promised round counts come from the one table", () => {
+  // KernelJsonSchemas' declared value type is `{}` for wire purity; tests read
+  // its properties, so name the shape once here instead of inline at the read.
+  const researchSchema = KernelJsonSchemas.research_web as {
+    properties: { depth: { description: string; anyOf: Array<{ const: string }> } };
+  };
+  const depth = researchSchema.properties.depth;
+
+  assert.equal(depth.description, RESEARCH_DEPTH_DESCRIPTION, "the schema reads the shared description");
+  // Membership, not order: the union is generated, so a table reorder is a
+  // schema change, but the accepted set must stay exactly the table's keys.
+  assert.deepEqual(
+    depth.anyOf.map((option) => option.const).sort(),
+    [...RESEARCH_DEPTHS].sort(),
+  );
+  for (const value of Object.keys(RESEARCH_DEPTH_ROUNDS) as ResearchDepth[]) {
+    assert.equal(researchRoundCount(value), RESEARCH_DEPTH_ROUNDS[value]);
+    assert.match(depth.description, new RegExp(value + " \\(" + RESEARCH_DEPTH_ROUNDS[value] + " round"));
+  }
+});

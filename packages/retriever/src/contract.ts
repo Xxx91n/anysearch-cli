@@ -432,6 +432,27 @@ export type EnvelopeCredentialSources = EnvelopeResolvedCredentialSources | Enve
 /** Why the domain policy left nothing. */
 export type AbstainReason = "domain_filter_empty" | "domain_filter_denied" | "domain_filter_blocked";
 
+/** The refusal marker a report and both wire halves carry. Present iff the
+ * engine's own rule in outcome.ts decided the search abstained. */
+export interface AbstainMarker {
+  abstain: true;
+  // `domain_filter_empty`: the allowlist left nothing, or no policy list
+  // existed; `gate: "pre"` means the providers returned nothing.
+  // `domain_filter_denied`: the denylist dropped every arrival — a
+  // deny-only policy, or a mixed policy where every drop was a deny match.
+  // `domain_filter_blocked`: the gate cannot attribute every removal to one
+  // list — the allowlist and denylist each dropped an arrival, or an
+  // arrival's URL did not parse. Callers must not blame the allowlist.
+  reason: AbstainReason;
+  domain?: string;
+  preFiltered: number;
+  postFiltered: number;
+  // which stage left the pool empty — "pre" when providers
+  // returned zero arrivals (pre-filter/provider side), "post" when the
+  // authoritative kernel gate dropped every arrival.
+  gate: "pre" | "post";
+}
+
 // Fused envelope: the output of RRF consensus fusion across N providers.
 export interface FusedEnvelope {
   results: NormalizedResult[];
@@ -490,29 +511,10 @@ export interface FusedEnvelope {
     // evidence-backed reason — that rule is shouldAbstain in outcome.ts and
     // nowhere else. Present iff outcome === "abstain": an all-failed or
     // all-cancelled search writes none. A successful policy execution, never an
-    // error. preFiltered = provider results that
-    // reached the authoritative gate; postFiltered = survivors (0 whenever
-    // abstain is set). gate: "post" = the gate dropped arrivals; "pre" = every
-    // queried arm answered with nothing, none failed. Consumed by the CLI
-    // one-line message (exit 0) and MCP structuredContent.abstain (isError:false).
-    abstain?: {
-      abstain: true;
-      // `domain_filter_empty`: the allowlist left nothing, or no policy list
-      // existed; `gate: "pre"` means the providers returned nothing.
-      // `domain_filter_denied`: the denylist dropped every arrival — a
-      // deny-only policy, or a mixed policy where every drop was a deny match.
-      // `domain_filter_blocked`: the gate cannot attribute every removal to one
-      // list — the allowlist and denylist each dropped an arrival, or an
-      // arrival's URL did not parse. Callers must not blame the allowlist.
-      reason: AbstainReason;
-      domain?: string;
-      preFiltered: number;
-      postFiltered: number;
-      // which stage left the pool empty — "pre" when providers
-      // returned zero arrivals (pre-filter/provider side), "post" when the
-      // authoritative kernel gate dropped every arrival.
-      gate: "pre" | "post";
-    };
+    // error. Consumed by the CLI one-line message (exit 0) and MCP
+    // structuredContent.abstain (isError:false). The field shape lives in
+    // AbstainMarker so the report and both wire halves share one type.
+    abstain?: AbstainMarker;
   };
 
   // first-class attribution field — claim-level evidence linkage, orthogonal to verified:false.

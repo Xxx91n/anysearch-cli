@@ -18,6 +18,23 @@ import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@an
 export type HostOp = "connect" | "repair" | "remove";
 export type EntryStatus = "planned" | "partial" | "done";
 
+export type CheckLayer = "process" | "session";
+export type CheckState = "ok" | "failed";
+
+/**
+ * 装完验证的一层结论。它只记账，不参与恢复判定：entry.status 与 repair 的
+ * 方向仍只看配置层和文件事实；没跑的层压根不写，旧账本也不用迁移。
+ */
+export interface JournalCheck {
+  layer: CheckLayer;
+  state: CheckState;
+  /** 给人看的结论；失败时带原始 stderr / 缺的工具名。 */
+  detail: string;
+  ms: number;
+  /** 会话层引用 docs/per-platform-verification.md 的 Verified 行。 */
+  provenance?: string;
+}
+
 export interface JournalFileRecord {
   /** 目标文件绝对路径。 */
   path: string;
@@ -41,6 +58,8 @@ export interface JournalEntry {
   files: JournalFileRecord[];
   /** 每个 unit 上次我们写入的规范化内容（冲突检测基线）。 */
   units?: Record<string, string>;
+  /** 进程层 / 会话层的验证结论；没跑的层没有这一项。 */
+  checks?: JournalCheck[];
 }
 
 /** journal 与备份的存放根目录。 */
@@ -79,7 +98,15 @@ export function readJournal(root: string): { entries: JournalEntry[]; skipped: n
 /** 追加一行（append-only；写坏一行不影响已有行）。 */
 export function appendEntry(root: string, entry: JournalEntry): void {
   mkdirSync(root, { recursive: true });
-  writeFileSync(journalPath(root), JSON.stringify(entry) + "\n", { flag: "a" });
+  const file = journalPath(root);
+  // checks.detail 可能带 stderr 原文（token、URL、用户路径），跟备份一样只给
+  // 当前用户读写。已有文件先收紧再追加，别让这一行在 chmod 之前露出去；
+  // 新建文件直接以 0600 建，Windows 上 chmod 是空操作，别让它挡住记账。
+  if (existsSync(file)) {
+    try { chmodSync(file, 0o600); } catch { /* 收紧失败不阻断写入 */ }
+  }
+  writeFileSync(file, JSON.stringify(entry) + "\n", { flag: "a", mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* 兜底 */ }
 }
 
 /** 该宿主最近一条 entry（跨 op 取最新）。 */

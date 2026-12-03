@@ -30,6 +30,7 @@
 //
 // Run from tests: pnpm --filter @anysearch-cli/cli test
 
+import { errorText } from "./error-text.js";
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, ensureOwnerOnlyDb, openTaskRegistry, type RegisteredProcess, type RegisteredTask, type TaskRegistry, type TaskRole } from "@anysearch-cli/store";
 import { executingBuildId } from "./build-identity";
@@ -98,8 +99,8 @@ function warnOnce(msg: string): void {
 export function tryRegister<T>(write: () => T, label: string): T | undefined {
   try {
     return write();
-  } catch (e: any) {
-    warnOnce(label + " failed (" + (e?.message || String(e)) + ") — continuing without " + label);
+  } catch (e) {
+    warnOnce(label + " failed (" + errorText(e) + ") — continuing without " + label);
     return undefined;
   }
 }
@@ -120,9 +121,9 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
     const dbPath = resolveDbPath();
     ensureOwnerOnlyDb(dbPath);
     registry = openTaskRegistry(dbPath);
-  } catch (e: any) {
+  } catch (e) {
     warnOnce(
-      "task registry unavailable (" + (e?.message || String(e)) +
+      "task registry unavailable (" + errorText(e) +
       ") — continuing without task registration",
     );
     return { endProcess: () => { /* nothing registered */ } };
@@ -153,7 +154,7 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
       taskRecord = registry.registerTask({ kind, role, entry: "cli" });
     } catch (e) {
       if (e instanceof AdmissionClosedError) admissionRefusal = e;
-      else warnOnce("task registration failed (" + (e instanceof Error ? e.message : String(e)) + ") — continuing without task registration");
+      else warnOnce("task registration failed (" + errorText(e) + ") — continuing without task registration");
     }
     if (taskRecord) {
       identity = { taskId: taskRecord.taskId, kind, role, attachSession: (s) => taskRecord!.attachSession(s) };
@@ -166,8 +167,8 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
           finish: (exitCode: number): void => {
             try {
               taskRecord!.finish({ exitCode });
-            } catch (e: any) {
-              warnOnce("task end registration failed (" + (e?.message || String(e)) + ")");
+            } catch (e) {
+              warnOnce("task end registration failed (" + errorText(e) + ")");
             }
           },
         }

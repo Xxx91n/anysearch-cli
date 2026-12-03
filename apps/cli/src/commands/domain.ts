@@ -8,6 +8,7 @@
 // resolve changes nothing: the previous selection stays, and the exit code says
 // the switch did not happen.
 
+import { errorText } from "../error-text.js";
 import { configPath, readConfig, writeConfig } from "../config-env";
 import { domainSearchDirs } from "../db";
 import {
@@ -111,7 +112,7 @@ export async function runDomain(args: string[]): Promise<number> {
       writeConfig("ANS_DOMAIN", newDomain, host.env);
     } catch (e) {
       process.stderr.write(
-        "没换成 " + newDomain + "。配置写不进去（" + (e instanceof Error ? e.message : String(e)) + "），" +
+        "没换成 " + newDomain + "。配置写不进去（" + errorText(e) + "），" +
         "原来用的是 " + current + "，没动。\n",
       );
       return 1;

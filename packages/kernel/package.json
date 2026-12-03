@@ -12,6 +12,10 @@
     "./wire-headers": {
       "types": "./src/wire-headers.ts",
       "default": "./src/wire-headers.ts"
+    },
+    "./hook-error-prefix": {
+      "types": "./src/hook-error-prefix.ts",
+      "default": "./src/hook-error-prefix.ts"
     }
   },
   "dependencies": {
