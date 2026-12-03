@@ -132,3 +132,16 @@ test("the assembled report serializes to the historical wire keys", () => {
   assert.deepEqual(wire.providerBuildErrors, { exa: "credential fault" });
   assert.equal(wire.answersAvailable, true);
 });
+
+test("a surface's extra detail rides the report without changing the other windows", () => {
+  const fusion = { labels: ["tavily"], lists: {} };
+  const report = assembleSearchReport({
+    envelope: envelope(),
+    engine: engine(),
+    input: { query: "q" },
+    extraDetail: { fusion },
+  });
+  assert.deepEqual(report.detail?.fusion, fusion);
+  assert.equal(report.detail?.results.length, 2, "the result window is untouched");
+  assert.equal("fusion" in (serializeSearchReport(report, "text") as unknown as Record<string, unknown>), false);
+});

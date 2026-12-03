@@ -70,6 +70,9 @@ export interface SearchReportDetail {
   answersAvailable?: boolean;
   providerAnswers?: ProviderAnswer[];
   citations?: SearchReportCitation[];
+  /** Env-gated eval provenance (`ANS_ARM_SNAPSHOT=1`). Only the CLI view
+   * publishes it; the MCP halves never did. */
+  fusion?: unknown;
 }
 
 export interface SearchReport {
@@ -135,6 +138,33 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
+/** `ans search --json`'s document. Its bytes were frozen before the report
+ * existed (#831), so the keys are all-or-nothing and keep the historical
+ * order; this is the only place the CLI shape is written down, and it reads
+ * the report like every other surface. */
+export type SerializedCliSearchReport = {
+  query: string;
+  mode: string;
+  requestTimeoutMs: number;
+  deadlineMs: number;
+  results: NormalizedResult[];
+  providersFailed: string[];
+  providersQueried: string[];
+  providersCancelled: string[];
+  partial: boolean;
+  providerElapsedMs: Record<string, number>;
+  providerErrorClasses: Record<string, ProviderErrorClass>;
+  providerBuildErrors: Record<string, string>;
+  credentialSources: EnvelopeCredentialSources | null;
+  answers: string[];
+  sufficiency: SufficiencySignal | null;
+  attribution: AttributionReport | null;
+  abstain: AbstainMarker | null;
+  outcome: SearchOutcome;
+  vertical: VerticalSpec | null;
+  fusion?: unknown;
+};
+
 /** The four failure keys a successful result carries. They only appear when an
  * arm failed or a build failed; a clean result has none of them. */
 export type FailureWireFields = Required<
@@ -194,6 +224,20 @@ function armStateFields(
 }
 
 /**
+ * Both serializers read exactly one round today. Failing loudly beats
+ * silently publishing the last round; `research_web` gets its own multi-round
+ * mapping when it migrates.
+ */
+function soleRound(report: SearchReport): RoundReport {
+  if (report.rounds.length !== 1) {
+    throw new Error(report.rounds.length === 0
+      ? "search report has no rounds"
+      : "search report has more than one round; rounds[] is not serialized yet");
+  }
+  return report.rounds[0];
+}
+
+/**
  * The one serializer. Same report in, one wire object out. The text half keeps
  * the three null placeholders (attribution, abstain, vertical) so a model
  * reading only the text never has to tell "absent" from "this build forgot";
@@ -207,12 +251,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   // migration. Until then a multi-round report fails loudly instead of
   // silently serializing only the last round. The failure fields stay the
   // call-level union.
-  if (report.rounds.length !== 1) {
-    throw new Error(report.rounds.length === 0
-      ? "search report has no rounds"
-      : "search report has more than one round; rounds[] is not serialized yet");
-  }
-  const round = report.rounds[0];
+  const round = soleRound(report);
   const detail = report.detail;
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
   const attribution = round.attribution ?? null;
@@ -244,5 +283,55 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
     ...(round.sufficiency !== undefined ? { sufficiency: round.sufficiency } : {}),
     ...(report.verdict.interrupted ? { interrupted: true as const } : {}),
     ...(failures ?? {}),
+  };
+}
+
+/**
+ * The CLI `--json` view. Same report, the bytes `ans search --json` published
+ * before it moved onto the report (#831). That document is all-or-nothing —
+ * empty failure maps, `null` placeholders, and both deadline names are always
+ * present — so it cannot reuse the MCP text view's "add only when there is a
+ * value" rules. Keeping the view here means the command no longer picks
+ * envelope fields itself.
+ */
+export function serializeCliSearchReport(report: SearchReport): SerializedCliSearchReport {
+  const round = soleRound(report);
+  const detail = report.detail;
+  // The CLI always had a crude boolean here. "unknown" cannot be published
+  // honestly, and the command's arm-list guard already refuses that envelope;
+  // throwing keeps a hand-built report from claiming a complete pool.
+  const partial = report.coverage.partial;
+  if (partial === "unknown") {
+    throw new Error("cli search report cannot publish an unknown arm state");
+  }
+  return {
+    query: report.input.query ?? "",
+    // Every search names its mode; the fallback exists only so a hand-built
+    // report still gets the historical key.
+    mode: report.input.mode ?? "fast",
+    // The eval harness reads requestTimeoutMs; deadlineMs is the report's own
+    // name for the same per-round budget.
+    requestTimeoutMs: report.timing.deadlineMs,
+    deadlineMs: report.timing.deadlineMs,
+    results: detail?.results ?? [],
+    providersFailed: round.arms.failed,
+    providersQueried: round.arms.queried,
+    providersCancelled: round.arms.cancelled,
+    partial,
+    providerElapsedMs: round.timing.providerElapsedMs,
+    // The engine's whole class map, exactly as the command spread it before:
+    // {} rather than absent when nothing failed.
+    providerErrorClasses: round.errorClasses ?? {},
+    providerBuildErrors: round.arms.buildErrors,
+    credentialSources: report.credentials.generation,
+    answers: detail?.answers ?? [],
+    sufficiency: round.sufficiency ?? null,
+    attribution: round.attribution ?? null,
+    abstain: report.verdict.abstain ?? null,
+    outcome: report.verdict.outcome,
+    vertical: report.input.vertical ?? null,
+    // Env-gated eval provenance: absent unless the command asked the report
+    // for it, and last so the historical byte order holds.
+    ...(detail !== undefined && "fusion" in detail ? { fusion: detail.fusion } : {}),
   };
 }

@@ -30,6 +30,10 @@ export interface AssembleSearchReportInput {
   where?: string;
   /** 1-based round number; search_web is round 1. */
   round?: number;
+  /** Extra `detail` windows only this surface publishes, e.g. the CLI's
+   * env-gated arm snapshot. Merged after the report's own windows so the
+   * report stays the only input to every serializer. */
+  extraDetail?: Pick<SearchReportDetail, "fusion">;
 }
 
 /** The result page a surface publishes. Declared here, not in the serializer:
@@ -63,7 +67,7 @@ function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
 }
 
 export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
-  const { envelope, engine, input, interrupted, where, round = 1 } = args;
+  const { envelope, engine, input, interrupted, where, round = 1, extraDetail } = args;
   const arms = envelopeArmLists(envelope.metadata, where);
   const generation = envelopeGeneration(envelope, engine);
   const failures = reportFailures(envelope, arms.failed);
@@ -114,6 +118,6 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       generation: credentials,
       ...(fileFault !== undefined ? { fileFault } : {}),
     },
-    detail: reportDetail(envelope),
+    detail: { ...reportDetail(envelope), ...(extraDetail ?? {}) },
   };
 }
