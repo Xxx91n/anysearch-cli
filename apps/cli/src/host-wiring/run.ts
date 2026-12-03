@@ -450,7 +450,7 @@ const DETAIL_PREVIEW_CHARS = 300;
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
  * 和前几百字；完整内容留在 0600 的 journal 里。
  */
-function renderVerifyChecks(checks: JournalCheck[]): string[] {
+function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string[] {
   if (checks.length === 0) return [];
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
@@ -462,9 +462,9 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
-    if (check.limitation) lines.push(`     注意：${check.limitation}`);
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
+  if (limitation) lines.push(`     注意：${limitation}`);
   return lines;
 }
 
@@ -485,9 +485,11 @@ function recordVerifyEntry(
   hostId: string,
   roots: ReadonlySet<string>,
   checks: JournalCheck[],
+  limitation?: string,
 ): void {
   appendChecksEntry(roots, {
     id: newEntryId(), op, host: hostId, status: "done", files: [],
+    ...(limitation ? { limitation } : {}),
   }, checks);
 }
 
@@ -594,12 +596,14 @@ export async function runHostOperation(
     out("装完验证：这次续收的是移除，没有接线可验，跳过探测。\n");
   }
 
-  // 探针 → 结论 → 记账的顺序固定在这里；两条路径只决定 checks 记到哪条 entry。
-  const probeAndReport = async (record: (checks: JournalCheck[]) => void): Promise<JournalCheck[]> => {
-    const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
-    for (const line of renderVerifyChecks(checks)) out(line + "\n");
-    record(checks);
-    return checks;
+  // 探针 → 结论打印固定在这里；记账由调用方决定记到哪条 entry。
+  const probeAndReport = async (): Promise<{ checks: JournalCheck[]; limitation?: string }> => {
+    const raw = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+    // 限制是整次探测的环境事实，挪到 entry 级；别再给每条 check 复制一份。
+    const limitation = raw.find((check) => check.limitation)?.limitation;
+    const checks = limitation ? raw.map(({ limitation: _drop, ...check }) => check) : raw;
+    for (const line of renderVerifyChecks(checks, limitation)) out(line + "\n");
+    return { checks, limitation };
   };
 
   // ---- 幂等：没有要写的东西 ----
@@ -609,7 +613,8 @@ export async function runHostOperation(
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const checks = await probeAndReport((found) => recordVerifyEntry(op, host.id, roots, found));
+      const { checks, limitation } = await probeAndReport();
+      recordVerifyEntry(op, host.id, roots, checks, limitation);
       return { code: checksAllOk(checks) ? 0 : 1, plan };
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
@@ -793,7 +798,9 @@ export async function runHostOperation(
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  const checks = await probeAndReport((found) => appendChecksEntry(roots, finalEntry, found));
+  const probe = await probeAndReport();
+  const checks = probe.checks;
+  appendChecksEntry(roots, { ...finalEntry, ...(probe.limitation ? { limitation: probe.limitation } : {}) }, checks);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) out(line + "\n");

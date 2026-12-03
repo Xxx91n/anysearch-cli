@@ -357,7 +357,7 @@ test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
   });
   assert.equal(result.code, 1);
   assert.match(f.lines.join("\n"), /注意：探针目录的祖先里有 \.git/, "限制说明单独印，不被截掉");
-  assert.match(lastEntry(f).checks?.[0].limitation ?? "", /项目身份/, "限制作为独立字段进 journal");
+  assert.match(lastEntry(f).limitation ?? "", /项目身份/, "限制挂在 entry 上进 journal");
 });
 
 test("两层都带同一条限制时，终端只印一次", async (t) => {
@@ -376,7 +376,9 @@ test("两层都带同一条限制时，终端只印一次", async (t) => {
   assert.equal(result.code, 0, f.lines.join("\n"));
   const text = f.lines.join("\n");
   assert.equal((text.match(/注意：探针目录/g) ?? []).length, 1, "同一条限制不因两层各印一遍");
-  assert.equal((lastEntry(f).checks ?? []).filter((check) => check.limitation).length, 1, "账本里也只存一份");
+  const entry = lastEntry(f);
+  assert.match(entry.limitation ?? "", /项目身份/, "限制挂在 entry 上");
+  assert.ok((entry.checks ?? []).every((check) => !check.limitation), "checks 里不再各存一份");
 });
 
 test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {
