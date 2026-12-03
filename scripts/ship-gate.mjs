@@ -560,8 +560,11 @@ function stepStaticAssertions() {
     for (const tok of ["adjudicateUrlPolicy", "retrieval.domain_filter.pre", "retrieval.domain_filter.post", "anysearch.outcome"])
       if (!engineSrc62.includes(tok)) fail("engine missing" + tok);
     const cliSrc = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
-    for (const tok of ["--fail-on-abstain", "formatAbstainLine"])
-      if (!cliSrc.includes(tok)) fail("CLI abstain surface missing" + tok);
+    // The human abstain line moved with the renderer: the flag stays on the
+    // command, the formatting call stays beside the lines it builds.
+    if (!cliSrc.includes("--fail-on-abstain")) fail("CLI abstain surface missing--fail-on-abstain");
+    const cliRenderSrc = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search-render.ts"), "utf8");
+    if (!cliRenderSrc.includes("formatAbstainLine")) fail("CLI abstain surface missingformatAbstainLine");
     const mcpSrc = fs.readFileSync(path.join(ROOT, "apps/mcp/src/tools/search-web.tool.ts"), "utf8");
     if (!mcpSrc.includes("abstain")) fail("MCP search_web missing abstain structuredContent");
     let evalGoldenText;

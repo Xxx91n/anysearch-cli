@@ -232,15 +232,15 @@ function armStateFields(
 }
 
 /**
- * Both serializers read exactly one round today. Failing loudly beats
- * silently publishing the last round; `research_web` gets its own multi-round
- * mapping when it migrates.
+ * Both single-round serializers and the CLI renderer read exactly one round.
+ * Failing loudly beats silently publishing the last round; whoever learns to
+ * read several rounds gives each view its own mapping.
  */
-function soleRound(report: SearchReport): RoundReport {
+export function soleRound(report: SearchReport): RoundReport {
   if (report.rounds.length !== 1) {
     throw new Error(report.rounds.length === 0
       ? "search report has no rounds"
-      : "search report has more than one round; rounds[] is not serialized yet");
+      : "search report has more than one round; this view reads one");
   }
   return report.rounds[0];
 }

@@ -10,6 +10,7 @@
 // here).
 
 import type { SearchReport, RoundReport } from "@anysearch-cli/retriever";
+import { soleRound } from "@anysearch-cli/retriever";
 import { renderAttributionText } from "@anysearch-cli/kernel";
 import {
   formatAbstainLine,
@@ -27,24 +28,10 @@ export interface RenderSearchHumanOptions {
 
 const SNIPPET_LIMIT = 200;
 
-/** `ans search` assembles exactly one round; more than one means the caller
- * handed a research report to the single-search renderer. */
-function soleRound(report: SearchReport): RoundReport {
-  if (report.rounds.length !== 1) {
-    throw new Error(
-      report.rounds.length === 0
-        ? "search report has no rounds"
-        : "ans search renders one round; got " + report.rounds.length,
-    );
-  }
-  return report.rounds[0];
-}
-
 /** The failed-arm block: the "Providers failed" line and one remedy per hint
  * the assembly already filled. Both halves come from the report, so a branch
  * cannot print a remedy for an arm the report does not name. */
 function failedArmLines(report: SearchReport, round: RoundReport): string[] {
-  if (round.arms.failed.length === 0) return [];
   const hints: Record<string, string> = {};
   for (const failure of report.failures) {
     if (failure.hint !== undefined) hints[failure.provider] = failure.hint;
@@ -110,8 +97,8 @@ export function renderSearchHuman(
     const entries = providerAnswers.length > 0
       ? providerAnswers
       : answers.map((text) => ({ provider: "unknown", text }));
+    const cap = options.answerTruncateCap;
     for (const answer of entries) {
-      const cap = options.answerTruncateCap;
       const truncated = cap !== undefined && Number.isFinite(cap) && cap > 0 && answer.text.length > cap;
       const text = truncated ? answer.text.slice(0, cap) + "..." : answer.text;
       lines.push(
@@ -134,8 +121,10 @@ export function renderSearchHuman(
   if (cancelledLine) lines.push(cancelledLine);
   if (absentLine) lines.push(absentLine);
   // "unknown" cannot arrive from `ans search`'s assembly; the count only
-  // claims partial when the report actually knows the pool was cut.
-  lines.push(formatResultsLine(report.coverage.total, report.coverage.partial === true));
+  // claims partial when the report actually knows the pool was cut. The count
+  // and the rows share one window (`coverage.shown` is `detail.results.length`),
+  // so a page cut can never print a total the screen does not show.
+  lines.push(formatResultsLine(report.coverage.shown, report.coverage.partial === true));
   lines.push(elapsedLine);
   return lines;
 }

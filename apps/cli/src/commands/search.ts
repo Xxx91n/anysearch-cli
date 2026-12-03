@@ -245,9 +245,8 @@ export async function runSearch(args: string[]): Promise<number> {
       (span) => retriever.search({ query: queryClean, mode, maxResults: SEARCH_RESULT_PAGE, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
     );
 
-    // One report, two views: --json serializes it, the terminal renders it.
-    // Design: the assembly runs the shared arm and credential guards too, so
-    // neither view can disagree with MCP, and neither reads the envelope again.
+    // Design: one assembly before the branch — the terminal and --json must
+    // read the same report value, or their fields drift apart.
     const report = assembleSearchReport({
       envelope,
       engine,

@@ -274,6 +274,17 @@ test("failed arms carry the report's credential wording, including a broken file
   );
 });
 
+test("the count follows the printed page, not the pool behind it", () => {
+  const report = reportOf({
+    outcome: "answer",
+    results: [{ title: "Only shown result", url: "example.com/one", snippet: "", source: "anysearch" }],
+  });
+  report.coverage.total = 20;
+  const lines = renderSearchHuman(report);
+  assert.ok(lines.includes("Results: 1"), "a shorter page prints the rows it shows");
+  assert.equal(lines.includes("Results: 20"), false, "the unseen part of the pool is not claimed on screen");
+});
+
 test("empty pool: two separators and a plain zero count", () => {
   const report = reportOf({ outcome: "empty", elapsedMs: 3 });
   assert.equal(
