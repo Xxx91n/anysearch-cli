@@ -280,6 +280,7 @@ test("the count follows the printed page, not the pool behind it", () => {
     results: [{ title: "Only shown result", url: "example.com/one", snippet: "", source: "anysearch" }],
   });
   report.coverage.total = 20;
+  report.coverage.shown = 20;
   const lines = renderSearchHuman(report);
   assert.ok(lines.includes("Results: 1"), "a shorter page prints the rows it shows");
   assert.equal(lines.includes("Results: 20"), false, "the unseen part of the pool is not claimed on screen");
@@ -303,7 +304,7 @@ test("empty pool: two separators and a plain zero count", () => {
 test("ANSWER_CLI_TRUNCATE caps each answer and says how to lift it", () => {
   const report = reportOf({ outcome: "answer", answers: ["123456789"] });
   assert.equal(
-    stdoutOf(renderSearchHuman(report, { answerTruncateCap: 5 })),
+    stdoutOf(renderSearchHuman(report, 5)),
     [
       'ans search: {"query":"q","mode":"fast"}',
       "---",
@@ -318,7 +319,7 @@ test("ANSWER_CLI_TRUNCATE caps each answer and says how to lift it", () => {
   );
   // No cap (undefined / NaN / 0) keeps the full text, as the old Number() read did.
   for (const cap of [undefined, Number.NaN, 0]) {
-    const lines = renderSearchHuman(report, { answerTruncateCap: cap });
+    const lines = renderSearchHuman(report, cap);
     assert.ok(lines.includes("  [unknown] 123456789"), "cap " + String(cap) + " passes text through");
   }
 });
@@ -326,6 +327,6 @@ test("ANSWER_CLI_TRUNCATE caps each answer and says how to lift it", () => {
 test("a multi-round report is refused, not rendered as one round", () => {
   const report = reportOf({ outcome: "answer" });
   const multi = { ...report, rounds: [report.rounds[0], report.rounds[0]] };
-  assert.throws(() => renderSearchHuman(multi), /one round/);
+  assert.throws(() => renderSearchHuman(multi), /more than one round/);
   assert.throws(() => renderSearchHuman({ ...report, rounds: [] }), /no rounds/);
 });

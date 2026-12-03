@@ -559,12 +559,12 @@ function stepStaticAssertions() {
     const engineSrc62 = fs.readFileSync(path.join(ROOT, "packages/kernel/src/engine.ts"), "utf8");
     for (const tok of ["adjudicateUrlPolicy", "retrieval.domain_filter.pre", "retrieval.domain_filter.post", "anysearch.outcome"])
       if (!engineSrc62.includes(tok)) fail("engine missing" + tok);
-    const cliSrc = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
-    // The human abstain line moved with the renderer: the flag stays on the
-    // command, the formatting call stays beside the lines it builds.
-    if (!cliSrc.includes("--fail-on-abstain")) fail("CLI abstain surface missing--fail-on-abstain");
-    const cliRenderSrc = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search-render.ts"), "utf8");
-    if (!cliRenderSrc.includes("formatAbstainLine")) fail("CLI abstain surface missingformatAbstainLine");
+    for (const [file, tok] of [
+      ["apps/cli/src/commands/search.ts", "--fail-on-abstain"],
+      ["apps/cli/src/commands/search-render.ts", "formatAbstainLine"],
+    ]) {
+      if (!fs.readFileSync(path.join(ROOT, file), "utf8").includes(tok)) fail("CLI abstain surface missing " + tok + " in " + file);
+    }
     const mcpSrc = fs.readFileSync(path.join(ROOT, "apps/mcp/src/tools/search-web.tool.ts"), "utf8");
     if (!mcpSrc.includes("abstain")) fail("MCP search_web missing abstain structuredContent");
     let evalGoldenText;

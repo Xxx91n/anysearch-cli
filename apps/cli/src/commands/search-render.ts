@@ -1,13 +1,10 @@
 // `ans search` human output, rendered from the one report value that also
 // feeds `--json`.
 //
-// Design: this module takes the assembled SearchReport and nothing else, so a
-// field can never come from a second reading of the envelope. It returns one
-// console.log argument per array entry, in print order; the command writes
-// them, which keeps the byte contract testable without a build. The
-// attribution entry is the one entry that carries its own newlines (the
-// kernel's renderer, the same one the command used before the report moved
-// here).
+// Design: takes the assembled SearchReport and nothing else, so no field can
+// come from a second reading of the envelope; returns one console.log argument
+// per entry, in print order, and the command writes them. The attribution
+// entry is the only one that carries its own newlines.
 
 import type { SearchReport, RoundReport } from "@anysearch-cli/retriever";
 import { soleRound } from "@anysearch-cli/retriever";
@@ -19,12 +16,6 @@ import {
   formatProvidersCancelledLine,
   formatResultsLine,
 } from "./search-abstain";
-
-export interface RenderSearchHumanOptions {
-  /** `ANSWER_CLI_TRUNCATE` as the command read it. Absent or not a positive
-   * number means no cap — answers pass through at full length (D1). */
-  answerTruncateCap?: number;
-}
 
 const SNIPPET_LIMIT = 200;
 
@@ -45,9 +36,9 @@ function failedArmLines(report: SearchReport, round: RoundReport): string[] {
 
 export function renderSearchHuman(
   report: SearchReport,
-  options: RenderSearchHumanOptions = {},
+  answerTruncateCap?: number,
 ): string[] {
-  const round = soleRound(report);
+  const round = soleRound(report, "ans search");
   const lines: string[] = [];
   lines.push("ans search: " + JSON.stringify({ query: report.input.query, mode: report.input.mode }));
   lines.push("---");
@@ -97,9 +88,9 @@ export function renderSearchHuman(
     const entries = providerAnswers.length > 0
       ? providerAnswers
       : answers.map((text) => ({ provider: "unknown", text }));
-    const cap = options.answerTruncateCap;
+    const cap = answerTruncateCap;
     for (const answer of entries) {
-      const truncated = cap !== undefined && Number.isFinite(cap) && cap > 0 && answer.text.length > cap;
+      const truncated = cap !== undefined && cap > 0 && answer.text.length > cap;
       const text = truncated ? answer.text.slice(0, cap) + "..." : answer.text;
       lines.push(
         "  [" + answer.provider + "] " + text +
@@ -122,9 +113,9 @@ export function renderSearchHuman(
   if (absentLine) lines.push(absentLine);
   // "unknown" cannot arrive from `ans search`'s assembly; the count only
   // claims partial when the report actually knows the pool was cut. The count
-  // and the rows share one window (`coverage.shown` is `detail.results.length`),
-  // so a page cut can never print a total the screen does not show.
-  lines.push(formatResultsLine(report.coverage.shown, report.coverage.partial === true));
+  // and the rows read the same array, so the screen cannot print a total it
+  // does not list.
+  lines.push(formatResultsLine(results.length, report.coverage.partial === true));
   lines.push(elapsedLine);
   return lines;
 }

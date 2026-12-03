@@ -268,8 +268,7 @@ export async function runSearch(args: string[]): Promise<number> {
 
     // answers pass through at full length on CLI; if terminal rendering needs
     // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
-    const answerTruncateCap = Number(host.env.ANSWER_CLI_TRUNCATE);
-    for (const line of renderSearchHuman(report, { answerTruncateCap })) console.log(line);
+    for (const line of renderSearchHuman(report, Number(host.env.ANSWER_CLI_TRUNCATE))) console.log(line);
 
     return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
   } catch (e: any) {
