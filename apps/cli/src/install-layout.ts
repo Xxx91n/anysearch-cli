@@ -197,7 +197,9 @@ function defaultRun(command: string, args: string[]): { status: number | null; s
  *
  * 特意不叫 `shellArg`：store 里那个同名函数按 PowerShell 的规矩转义，安全字符集
  * 也不一样。两个同名、规矩不同，改错了不会报错。
- * `%` 在 cmd 里加引号也拦不住展开，那种前缀根本不给命令，见 planSteps。
+ * 本模块的安装/升级命令先过 `unsafePrefixForShell`，`%` 前缀根本不给命令；
+ * `ans host --json` 的 command 也用它，但用户传的 `--project` 不经过那层检查，
+ * Windows 上含 `%` 时只记录、不保证可复现。
  */
 export function quoteForTargetShell(value: string): string {
   if (process.platform === "win32") return quoteForCmd(value);

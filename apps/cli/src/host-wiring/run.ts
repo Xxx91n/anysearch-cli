@@ -17,7 +17,7 @@ import {
   type HostStatusInstallBlock, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
-import { PRODUCT_COMMANDS } from "../install-layout.js";
+import { PRODUCT_COMMANDS, quoteForTargetShell } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -506,6 +506,10 @@ export function runHostOperation(
   const human = opts.json ? err : out;
   const afterTexts = new Map<string, string>();
   const backups = new Map<string, string>();
+  // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
+  const plannedTexts = dryRun
+    ? new Map(plan.files.map((file) => [file.absPath, plannedAfterText(file, effectiveMode)]))
+    : undefined;
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
       const files: HostJsonFile[] = plan.files.map((file) => {
@@ -514,7 +518,7 @@ export function runHostOperation(
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         const afterText = wrote
           ? afterTexts.get(file.absPath) ?? null
-          : dryRun ? plannedAfterText(file, effectiveMode) : null;
+          : dryRun ? plannedTexts?.get(file.absPath) ?? null : null;
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
@@ -524,7 +528,7 @@ export function runHostOperation(
         });
       });
       out(JSON.stringify(operationJson({
-        command: opts.command ?? `ans host ${op}`,
+        command: opts.command ?? ["ans", "host", op, host.id].map(quoteForTargetShell).join(" "),
         action: op === "preview" ? "connect" : op,
         host: host.id,
         projectRoot,
@@ -542,10 +546,12 @@ export function runHostOperation(
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
     // 计划后的内容算不出来 = 我们自己的编辑逻辑出问题：不能假装预览成功。
-    const broken = plan.files.find((file) =>
-      actingUnitsOf(file, effectiveMode).length > 0 && plannedAfterText(file, effectiveMode) === null);
-    if (broken) {
-      human(`  ! ${broken.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
+    const broken = plan.files.filter((file) =>
+      actingUnitsOf(file, effectiveMode).length > 0 && plannedTexts?.get(file.absPath) === null);
+    if (broken.length > 0) {
+      for (const file of broken) {
+        human(`  ! ${file.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
+      }
       return finish(1, [repairStep]);
     }
     human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
@@ -792,6 +798,13 @@ export function runHostOperation(
 // status：先算结构（安装 / 接线 / 能力 / 宿主验证），再渲染人话
 // ---------------------------------------------------------------------------
 
+/** 能力层的 provider / model 文案：两处共用一份，别一边改一边漏。 */
+function capabilityLabel(block: HostStatusCapabilityBlock["provider"]): string {
+  if (!block.configured) return "未配置";
+  if (block.source) return `已配置（${block.source} 层）`;
+  return "已配置（来源未知）";
+}
+
 export interface HostStatusResult {
   code: number;
   /** 用法错（退 2）时没有报告：stdout 不产出文档。 */
@@ -938,11 +951,8 @@ export function runHostStatus(
   for (const item of capability.env) {
     lines.push(`  · ${item.key}：${item.set ? "已设置" : "未设置"}`);
   }
-  const labelOf = (block: { configured: boolean; source?: string }) => block.configured
-    ? (block.source ? `已配置（${block.source} 层）` : "已配置（来源未知）")
-    : "未配置";
-  lines.push(`  · 模型 provider：${labelOf(capability.provider)}`);
-  lines.push(`  · 模型 model：${labelOf(capability.model)}`);
+  lines.push(`  · 模型 provider：${capabilityLabel(capability.provider)}`);
+  lines.push(`  · 模型 model：${capabilityLabel(capability.model)}`);
   lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
 
   for (const { host } of rendered) {
@@ -952,7 +962,7 @@ export function runHostStatus(
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
-      command: opts.command ?? (hostIds.length === 0 ? "ans host status" : `ans host status ${hostIds.join(" ")}`),
+      command: opts.command ?? ["ans", "host", "status", ...hostIds].map(quoteForTargetShell).join(" "),
       host: hostIds.length === 1 ? hostIds[0] : null,
       projectRoot,
       exitCode: code,

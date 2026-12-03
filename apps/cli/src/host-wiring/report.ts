@@ -108,6 +108,10 @@ export interface HostJsonBase {
   product: "ans";
   version: string;
   generatedAt: string;
+  /**
+   * 实际调用的命令（参数按当前平台 shell 规则加引号）。Windows 上带 `%` 的参数
+   * 无法安全复现，粘贴前要先确认。
+   */
   command: string;
   action: HostAction;
   /** 单宿主时给 id；status 查全部时为 null。 */
