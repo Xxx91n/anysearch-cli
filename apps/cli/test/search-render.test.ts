@@ -327,6 +327,6 @@ test("ANSWER_CLI_TRUNCATE caps each answer and says how to lift it", () => {
 test("a multi-round report is refused, not rendered as one round", () => {
   const report = reportOf({ outcome: "answer" });
   const multi = { ...report, rounds: [report.rounds[0], report.rounds[0]] };
-  assert.throws(() => renderSearchHuman(multi), /more than one round/);
-  assert.throws(() => renderSearchHuman({ ...report, rounds: [] }), /no rounds/);
+  assert.throws(() => renderSearchHuman(multi), /ans search reads one round; the report has 2 rounds/);
+  assert.throws(() => renderSearchHuman({ ...report, rounds: [] }), /ans search reads one round; the report has 0 rounds/);
 });

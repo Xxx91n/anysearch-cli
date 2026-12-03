@@ -268,11 +268,8 @@ export async function runSearch(args: string[]): Promise<number> {
 
     // answers pass through at full length on CLI; if terminal rendering needs
     // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
-    // An unset variable stays undefined rather than becoming Number(undefined) = NaN.
-    const answerTruncateCap = host.env.ANSWER_CLI_TRUNCATE === undefined
-      ? undefined
-      : Number(host.env.ANSWER_CLI_TRUNCATE);
-    for (const line of renderSearchHuman(report, answerTruncateCap)) console.log(line);
+    const rawAnswerCap = host.env.ANSWER_CLI_TRUNCATE;
+    for (const line of renderSearchHuman(report, rawAnswerCap === undefined ? undefined : Number(rawAnswerCap))) console.log(line);
 
     return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
   } catch (e: any) {

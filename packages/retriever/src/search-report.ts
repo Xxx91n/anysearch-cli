@@ -233,14 +233,12 @@ function armStateFields(
 
 /**
  * One-round views read exactly one round and refuse anything else: failing
- * loudly beats silently publishing the last round. `where` names the caller,
+ * loudly beats silently publishing the last round. `where` is the view's name,
  * so both refusals say who is reading.
  */
 export function soleRound(report: SearchReport, where: string): RoundReport {
   if (report.rounds.length !== 1) {
-    throw new Error(report.rounds.length === 0
-      ? "search report for " + where + " has no rounds"
-      : "search report has more than one round; " + where + " reads one");
+    throw new Error(where + " reads one round; the report has " + report.rounds.length + " rounds");
   }
   return report.rounds[0];
 }
