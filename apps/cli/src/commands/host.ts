@@ -70,7 +70,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     return 0;
   }
   const [command, ...rest] = args;
-  let projectRoot: string | undefined;
+  let projectRoot = opts.projectRoot;
   let dryRun = false;
   let json = false;
   let live = false;
@@ -114,7 +114,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
   const unsafeForReplay = argv.some(unsafeArgForShell);
   const merged = {
-    stdout: out, stderr: err, projectRoot, home: opts.home, dryRun, json, live,
+    stdout: out, stderr: err, projectRoot, home: opts.home, dryRun, json,
     ...(verify ? { verify } : {}),
     command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
   };
@@ -156,7 +156,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     return rejectDryRun(command, err);
   }
   if (live && command !== "status") {
-    err("ans host: --live 只支持 status（connect / repair 请用 --verify）\n");
+    const hint = command === "connect" || command === "repair" ? "（connect / repair 请用 --verify）" : "";
+    err(`ans host: --live 只支持 status${hint}\n`);
     return 2;
   }
   // list 的动作枚举里没有 list，也不提供 --json（用法错，退 2，不产文档）。

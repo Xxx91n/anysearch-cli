@@ -124,6 +124,22 @@ function hostJournalRoots(host: HostDef, projectRoot: string, home: string): Set
   return new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)));
 }
 
+/** 该宿主跨 scope 的最近一条记录。 */
+export function lastEntryForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string = resolveConfigHome(),
+): JournalEntry | null {
+  let latest: JournalEntry | null = null;
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
+    const { entries } = readJournal(root);
+    for (const entry of entries) {
+      if (entry.host === host.id && (latest === null || entry.ts > latest.ts)) latest = entry;
+    }
+  }
+  return latest;
+}
+
 /** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
 export function lastChecksEntryForHost(
   host: HostDef,

@@ -28,7 +28,7 @@ import {
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, lastChecksEntryForHost, probeInterruptedForHost, shortHash, wiringRoot,
+  appendEntry, backupFile, lastChecksEntryForHost, lastEntryForHost, probeInterruptedForHost, shortHash, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
@@ -484,6 +484,18 @@ function clipDetailLine(line: string): string {
   return line.length > DETAIL_PREVIEW_CHARS ? `${line.slice(0, DETAIL_PREVIEW_CHARS)}…` : line;
 }
 
+function detailLinesOf(check: JournalCheck): string[] {
+  return check.detail.split(/\r?\n/);
+}
+
+function firstDetailLineOf(check: JournalCheck): string {
+  return detailLinesOf(check).find((line) => line.trim().length > 0) ?? "";
+}
+
+function provenanceOf(check: JournalCheck): string | undefined {
+  return check.provenance;
+}
+
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
@@ -494,14 +506,15 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    const detailLines = check.detail.split(/\r?\n/);
+    const detailLines = detailLinesOf(check);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
       lines.push(`     ${clipDetailLine(raw)}`);
     }
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
-    if (check.provenance) lines.push(`     来源：${check.provenance}`);
+    const provenance = provenanceOf(check);
+    if (provenance) lines.push(`     来源：${provenance}`);
   }
   if (limitation) lines.push(`     注意：${limitation}`);
   return lines;
@@ -1011,18 +1024,41 @@ function verificationFromLive(
   return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation);
 }
 
+function verificationFromHistory(
+  host: HostDef,
+  projectRoot: string,
+  home: string,
+): HostStatusVerificationBlock {
+  const checks = lastChecksEntryForHost(host, projectRoot, home);
+  const latest = lastEntryForHost(host, projectRoot, home);
+  if (checks && latest?.op === "remove" && latest.ts >= checks.ts) {
+    return uncheckedVerification("上次实测发生在移除之前，当前没有接线可验");
+  }
+  return verificationFromEntry(checks);
+}
+
 function aggregateVerification(
   blocks: HostStatusVerificationBlock[],
   live: boolean,
 ): HostStatusVerificationBlock {
   const checked = blocks.filter((block) => block.checks && block.checks.length > 0);
   if (checked.length === 0) return uncheckedVerification();
+  const uncheckedCount = blocks.length - checked.length;
   const failed = checked.some((block) => block.state === "failed");
   const checkedAt = checked.map((block) => block.checkedAt).filter((ts): ts is string => Boolean(ts)).sort().at(-1);
   const limitations = [...new Set(checked.map((block) => block.limitation).filter((text): text is string => Boolean(text)))];
+  let state: HostStatusVerificationBlock["state"] = "ok";
+  let detail = live ? "本次实测全部通过" : "上次实测全部通过";
+  if (failed) {
+    state = "failed";
+    detail = `有宿主实测没全过${uncheckedCount > 0 ? `；${uncheckedCount} 个宿主未验证` : ""}`;
+  } else if (uncheckedCount > 0) {
+    state = "unchecked";
+    detail = `${uncheckedCount} 个宿主未验证`;
+  }
   return {
-    state: failed ? "failed" : "ok",
-    detail: failed ? "有宿主实测没全过" : live ? "本次实测全部通过" : "上次实测全部通过",
+    state,
+    detail,
     ...(checkedAt ? { checkedAt } : {}),
     ...(limitations.length > 0 ? { limitation: limitations.join("；") } : {}),
   };
@@ -1037,10 +1073,10 @@ function statusVerificationLine(
     return `[宿主验证] ${hostId}：未验证——${block.detail}`;
   }
   const checks = block.checks.map((check) => {
-    const firstDetail = check.detail.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
-    const detail = clipDetailLine(firstDetail);
-    const provenance = check.provenance ? `；来源：${check.provenance}` : "";
-    return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenance}`;
+    const detail = clipDetailLine(firstDetailLineOf(check));
+    const provenance = provenanceOf(check);
+    const provenanceText = provenance ? `；来源：${provenance}` : "";
+    return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenanceText}`;
   }).join("；");
   const limitation = block.limitation ? `；注意：${block.limitation}` : "";
   return `[宿主验证] ${hostId}：${live ? "本次实测" : "上次实测"} ${block.checkedAt ?? ""}；${checks}${limitation}`;
@@ -1109,11 +1145,14 @@ function renderHostStatus(
       attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
     }
-    const verification = live
-      ? registryProblems.size > 0 && !registryProblems.has(host.id)
+    let verification: HostStatusVerificationBlock;
+    if (live) {
+      verification = registryProblems.size > 0
         ? uncheckedVerification("这次没跑：同一批里有注册表坏行")
-        : verificationFromLive(liveResults.get(host.id), liveCheckedAt)
-      : verificationFromEntry(lastChecksEntryForHost(host, projectRoot, home));
+        : verificationFromLive(liveResults.get(host.id), liveCheckedAt);
+    } else {
+      verification = verificationFromHistory(host, projectRoot, home);
+    }
     if (live && verification.state === "failed") attention = true;
     rendered.push({
       host,
@@ -1232,7 +1271,7 @@ export function runHostStatus(
   return context ? renderHostStatus(context, opts, "offline", new Map()) : { code: 2 };
 }
 
-/** --live：坏行跳过，健康宿主现跑会话层和进程层，再走同一个渲染器。 */
+/** --live：坏行整批跳过，健康宿主并行现跑会话层和进程层，再走同一个渲染器。 */
 export async function runHostStatusLive(
   hostIds: string[],
   opts: HostRunOptions = {},
@@ -1241,9 +1280,12 @@ export async function runHostStatusLive(
   if (!context) return { code: 2 };
   const liveResults = new Map<string, VerifyHostResult>();
   if (context.registryProblems.size === 0) {
-    for (const host of context.hosts) {
-      liveResults.set(host.id, await runVerifyChecks(host, ["session", "process"], opts.verifyIo));
-    }
+    // 每个宿主各有自己的临时目录和隔离子进程，不写共享状态；并行避免 4×65s 串行等待。
+    const results = await Promise.all(context.hosts.map(async (host) => [
+      host.id,
+      await runVerifyChecks(host, ["session", "process"], opts.verifyIo),
+    ] as const));
+    for (const [hostId, result] of results) liveResults.set(hostId, result);
   }
   return renderHostStatus(context, opts, "live", liveResults);
 }

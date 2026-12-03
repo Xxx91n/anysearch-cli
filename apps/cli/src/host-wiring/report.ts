@@ -102,12 +102,7 @@ export interface HostStatusHostEntry {
 }
 
 /** JSON 只带安全结论；checks.detail 可能含 stderr 原文，不进文档。 */
-export interface HostJsonVerificationBlock {
-  state: "ok" | "failed" | "unchecked";
-  detail: string;
-  checkedAt?: string;
-  limitation?: string;
-}
+export type HostJsonVerificationBlock = Omit<HostStatusVerificationBlock, "checks">;
 
 export interface HostJsonStatusHostEntry extends Omit<HostStatusHostEntry, "verification"> {
   verification?: HostJsonVerificationBlock;
@@ -250,12 +245,8 @@ export function operationJson(input: {
 }
 
 function verificationJson(block: HostStatusVerificationBlock): HostJsonVerificationBlock {
-  return {
-    state: block.state,
-    detail: block.detail,
-    ...(block.checkedAt ? { checkedAt: block.checkedAt } : {}),
-    ...(block.limitation ? { limitation: block.limitation } : {}),
-  };
+  const { checks, ...safe } = block;
+  return safe;
 }
 
 export function statusJson(input: {
@@ -270,12 +261,11 @@ export function statusJson(input: {
   includeVerification?: boolean;
 }): HostJson {
   const hosts: HostJsonStatusHostEntry[] = input.report.hosts.map((entry) => {
-    const copy: HostJsonStatusHostEntry = {
-      host: entry.host,
-      files: entry.files,
-      ...(input.includeVerification && entry.verification ? { verification: verificationJson(entry.verification) } : {}),
+    const { verification, ...rest } = entry;
+    return {
+      ...rest,
+      ...(input.includeVerification && verification ? { verification: verificationJson(verification) } : {}),
     };
-    return copy;
   });
   return {
     ...envelope({
