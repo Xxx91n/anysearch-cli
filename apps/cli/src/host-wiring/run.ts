@@ -25,7 +25,7 @@ import {
   appendEntry, backupFile, probeInterruptedForHost, shortHash, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
-import { verifyHostDetailed, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
+import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
 import { atomicRename, type RenameSeam } from "../fs-atomic.js";
 
 export interface HostRunOptions {
@@ -439,7 +439,7 @@ async function runVerifyChecks(
 ): Promise<VerifyHostResult> {
   const scope = host.files[0]?.scope;
   if (!scope || layers.length === 0 || io === false) return { checks: [] };
-  return verifyHostDetailed(host.id, scope, layers, io ?? {});
+  return verifyHost(host.id, scope, layers, io ?? {});
 }
 
 const DETAIL_PREVIEW_LINES = 3;

@@ -9,11 +9,16 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { hookCommandFor, listHostIds } from "../../src/host-wiring/hosts.js";
-import { makeProbeCwd, verifyHost, verifyHostDetailed } from "../../src/host-wiring/verify/index.js";
+import { makeProbeCwd, verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
 import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
 import { productBin } from "../../src/host-wiring/verify/commands.js";
+
+/** 大部分用例只关心结论；需要限制时直接用 verifyHost 解构。 */
+async function verifyChecks(...args: Parameters<typeof verifyHost>) {
+  return (await verifyHost(...args)).checks;
+}
 
 class FakeChild {
   readonly stdout = new PassThrough();
@@ -152,7 +157,7 @@ test("进程层：用当前产品的绝对路径起，5 个工具名对得上才
     return base.spawn(command, args, options);
   };
 
-  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn });
   assert.equal(checks.length, 1);
   assert.equal(checks[0].layer, "process");
   assert.equal(checks[0].state, "ok", checks[0].detail);
@@ -172,7 +177,7 @@ test("隔离环境：ANS_* 全摘，HOME/USERPROFILE 落在探针目录", async 
   };
   process.env.ANS_VERIFY_TEST = "should-be-dropped";
   try {
-    const checks = await verifyHost("claude", "project", ["process"], { spawn });
+    const checks = await verifyChecks("claude", "project", ["process"], { spawn });
     assert.equal(checks[0].state, "ok", checks[0].detail);
   } finally {
     delete process.env.ANS_VERIFY_TEST;
@@ -185,7 +190,7 @@ test("隔离环境：ANS_* 全摘，HOME/USERPROFILE 落在探针目录", async 
 
 test("协议回显不是请求值：failed，不把没协商当 ok", async () => {
   const { spawn } = spawnStub(mcpResponder(["search_web"], "", "2024-11-05"));
-  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /协议版本对不上/);
   assert.match(checks[0].detail, /2024-11-05/);
@@ -193,7 +198,7 @@ test("协议回显不是请求值：failed，不把没协商当 ok", async () =>
 
 test("假 bin 只挂 3 个工具：failed，detail 带缺的工具名和 stderr 原文", async () => {
   const { spawn } = spawnStub(mcpResponder(["search_web", "ans_chat", "recall_memory"], "server exploded\n"));
-  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /research_web/);
   assert.match(checks[0].detail, /query_knowledge/);
@@ -204,7 +209,7 @@ test("spawn 抛错：failed 带原因，不把异常抛给调用方", async () =
   const spawn: VerifySpawn = () => {
     throw new Error("spawn nope");
   };
-  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /起 ans-mcp 失败/);
   assert.match(checks[0].detail, /spawn nope/);
@@ -215,7 +220,7 @@ test("bin 不存在：failed 指向真正缺的路径", async (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, "package.json"), JSON.stringify({ bin: { "ans-mcp": "bin/nope.cjs" } }));
   const { spawn, children } = spawnStub(mcpResponder(["search_web"]));
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, productRoot: root });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn, productRoot: root });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /找不到当前产品的 MCP 入口/);
   assert.equal(children.length, 0, "bin 不存在就不该 spawn");
@@ -229,7 +234,7 @@ test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：
       child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { message: "init boom" } }) + "\n");
     };
   });
-  const a = await verifyHost("claude", "project", ["process"], { spawn: initError.spawn });
+  const a = await verifyChecks("claude", "project", ["process"], { spawn: initError.spawn });
   assert.equal(a[0].state, "failed");
   assert.match(a[0].detail, /initialize 返回错误/);
   assert.match(a[0].detail, /init boom/);
@@ -245,7 +250,7 @@ test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：
       }
     };
   });
-  const b = await verifyHost("claude", "project", ["process"], { spawn: toolsError.spawn });
+  const b = await verifyChecks("claude", "project", ["process"], { spawn: toolsError.spawn });
   assert.equal(b[0].state, "failed");
   assert.match(b[0].detail, /tools\/list 返回错误/);
   assert.match(b[0].detail, /tools boom/);
@@ -261,7 +266,7 @@ test("initialize 返回 error、tools/list 返回 error、没有 tools 数组：
       }) + "\n");
     };
   });
-  const c = await verifyHost("claude", "project", ["process"], { spawn: noArray.spawn });
+  const c = await verifyChecks("claude", "project", ["process"], { spawn: noArray.spawn });
   assert.equal(c[0].state, "failed");
   assert.match(c[0].detail, /没回 tools 数组/);
 });
@@ -276,7 +281,7 @@ test("stdout 混了非 JSON 行：跳过它，后面的协议回包照常认", a
       inner?.(chunk);
     };
   });
-  const checks = await verifyHost("claude", "project", ["process"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn });
   assert.equal(checks[0].state, "ok", checks[0].detail);
 });
 
@@ -284,7 +289,7 @@ test("子进程异步 error：failed，不把异常抛给调用方", async () =>
   const { spawn, children } = spawnStub((child) => {
     child.onKill = () => closeSoon(child, 0);
   });
-  const pending = verifyHost("claude", "project", ["process"], { spawn });
+  const pending = verifyChecks("claude", "project", ["process"], { spawn });
   children[0].emitError(new Error("ENOENT"));
   const checks = await pending;
   assert.equal(checks[0].state, "failed");
@@ -299,7 +304,7 @@ test("永不退出的 bin：5 秒超时后 SIGTERM → SIGKILL，结论是超时
     };
   });
   const started = Date.now();
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /20ms 内没走完/);
   assert.deepEqual(children[0].kills, ["SIGTERM", "SIGKILL"]);
@@ -311,7 +316,7 @@ test("SIGKILL 后还不 close：硬上限仍给 failed，不把 CLI 挂住", asy
     // 信号全忽略、永远不 close。
   });
   const started = Date.now();
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn, timeoutMs: 20, killGraceMs: 5 });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /20ms 内没走完/);
   assert.deepEqual(children[0].kills, ["SIGTERM", "SIGKILL"]);
@@ -325,7 +330,7 @@ test("stdin 异步 EPIPE：记 failed，不让未捕获异常把 CLI 崩掉", as
       queueMicrotask(() => child.emitStdinError(new Error("write EPIPE")));
     };
   });
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /写 stdin 失败/);
   assert.match(checks[0].detail, /EPIPE/);
@@ -338,7 +343,7 @@ test("stdout 一直没有换行：超过上限就 failed，不无限涨内存", 
       queueMicrotask(() => child.stdout.write("x".repeat(33 * 1024)));
     };
   });
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
+  const checks = await verifyChecks("claude", "project", ["process"], { spawn, timeoutMs: 200, killGraceMs: 5 });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /stdout 里有一行超过/);
 });
@@ -350,7 +355,7 @@ test("会话层：用当前产品的绝对 hook bin，适配器认得出、信�
     calls.push(args[0]);
     return base.spawn(command, args, options);
   };
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "ok", checks[0].detail);
   assert.equal(checks[0].layer, "session");
   assert.ok(isAbsolute(calls[0]), "hook bin 必须是绝对路径");
@@ -360,13 +365,13 @@ test("会话层：用当前产品的绝对 hook bin，适配器认得出、信�
 
 test("codex / codebuddy 的 provenance 各说各的", async () => {
   const codex = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
-  const codexChecks = await verifyHost("codex", "user", ["session"], { spawn: codex.spawn });
+  const codexChecks = await verifyChecks("codex", "user", ["session"], { spawn: codex.spawn });
   assert.equal(codexChecks[0].state, "ok", codexChecks[0].detail);
   assert.match(codexChecks[0].provenance ?? "", /Verified: codex-cli 0\.142\.5, 2026-09-17/);
 
   const codebuddyEnvelope = JSON.stringify({ hookSpecificOutput: { additionalContext: "context" } });
   const codebuddy = spawnStub(sessionResponder(codebuddyEnvelope));
-  const codebuddyChecks = await verifyHost("codebuddy", "project", ["session"], { spawn: codebuddy.spawn });
+  const codebuddyChecks = await verifyChecks("codebuddy", "project", ["session"], { spawn: codebuddy.spawn });
   assert.equal(codebuddyChecks[0].state, "ok", codebuddyChecks[0].detail);
   assert.match(codebuddyChecks[0].provenance ?? "", /Verified: CodeBuddy Code 2\.151\.0, 2026-09-16/);
   assert.match(codebuddyChecks[0].provenance ?? "", /ans-hook-codebuddy bin form has not been re-run/);
@@ -379,7 +384,7 @@ test("antigravity：喂 PreInvocation，拿到 injectSteps 才算认得出", asy
     calls.push(args[1]);
     return base.spawn(command, args, options);
   };
-  const checks = await verifyHost("antigravity", "user", ["session"], { spawn });
+  const checks = await verifyChecks("antigravity", "user", ["session"], { spawn });
   assert.equal(checks[0].state, "ok", checks[0].detail);
   assert.equal(calls[0], "PreInvocation");
   assert.match(checks[0].provenance ?? "", /Antigravity CLI \(agy\) 1\.2\.5/);
@@ -387,18 +392,18 @@ test("antigravity：喂 PreInvocation，拿到 injectSteps 才算认得出", asy
 
 test("会话层失败分支：退出码非 0、stdout 不是 JSON、stdout 不是对象", async () => {
   const exit = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "", 1));
-  const a = await verifyHost("claude", "project", ["session"], { spawn: exit.spawn });
+  const a = await verifyChecks("claude", "project", ["session"], { spawn: exit.spawn });
   assert.equal(a[0].state, "failed");
   assert.match(a[0].detail, /退出码 1/);
 
   const notJson = spawnStub(sessionResponder("not json"));
-  const b = await verifyHost("claude", "project", ["session"], { spawn: notJson.spawn });
+  const b = await verifyChecks("claude", "project", ["session"], { spawn: notJson.spawn });
   assert.equal(b[0].state, "failed");
   assert.match(b[0].detail, /stdout 不是 JSON/);
 
   for (const wrongShape of ["[]", JSON.stringify("string")]) {
     const shape = spawnStub(sessionResponder(wrongShape));
-    const c = await verifyHost("claude", "project", ["session"], { spawn: shape.spawn });
+    const c = await verifyChecks("claude", "project", ["session"], { spawn: shape.spawn });
     assert.equal(c[0].state, "failed", wrongShape);
     assert.match(c[0].detail, /不是对象/, wrongShape);
   }
@@ -407,7 +412,7 @@ test("会话层失败分支：退出码非 0、stdout 不是 JSON、stdout 不�
 test("stderr 超 32KB 且信封正常：不能确认没有报错行，仍然 failed", async () => {
   const big = "e".repeat(40 * 1024);
   const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, big));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /没法确认后面没有适配器报错行/);
 });
@@ -419,7 +424,7 @@ test("脏目录里的 ok 也带限制说明，不只失败才说", async (t) => 
   mkdirSync(join(a, ".git"));
   mkdirSync(join(b, ".git"));
   const { spawn } = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
-  const { checks, limitation } = await verifyHostDetailed("claude", "project", ["process"], { spawn, probeBases: [a, b] });
+  const { checks, limitation } = await verifyHost("claude", "project", ["process"], { spawn, probeBases: [a, b] });
   assert.equal(checks[0].state, "ok", checks[0].detail);
   assert.match(limitation ?? "", /判定可能受项目身份影响/);
   assert.ok(!checks[0].detail.includes("判定可能受项目身份影响"), "限制不混进 detail");
@@ -428,7 +433,7 @@ test("脏目录里的 ok 也带限制说明，不只失败才说", async (t) => 
 test("stderr 超 32KB：失败 detail 明说已截断，不装完整", async () => {
   const big = "e".repeat(40 * 1024);
   const { spawn } = spawnStub(sessionResponder("{}", big));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /超过上限，已截断/);
 });
@@ -436,46 +441,46 @@ test("stderr 超 32KB：失败 detail 明说已截断，不装完整", async () 
 test("stdout 超 32KB：先说被截断，不误报 JSON 格式", async () => {
   const big = "x".repeat(40 * 1024);
   const { spawn } = spawnStub(sessionResponder(big));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /被截断/);
 });
 
 test("stderr 里正常的 decode 字样不算解码失败", async () => {
   const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "decoded 12 hits\n"));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "ok", checks[0].detail);
 });
 
 test("哑适配器只回 {}：会话层 failed", async () => {
   const { spawn } = spawnStub(sessionResponder("{}"));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /信封不对/);
 });
 
 test("hook 空 stdout 但退 0：必须 failed", async () => {
   const { spawn } = spawnStub(sessionResponder(""));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /stdout 是空的/);
 });
 
 test("stderr 有适配器报错行：即使退出码 0、信封也对，仍然 failed", async () => {
   const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE, "[anysearch] hook error: Unexpected token in JSON\n"));
-  const checks = await verifyHost("claude", "project", ["session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["session"], { spawn });
   assert.equal(checks[0].state, "failed");
   assert.match(checks[0].detail, /适配器报错行/);
 });
 
 test("只跑请求的层：process 不喂 hook，session 不起 MCP", async () => {
   const processOnly = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
-  const processChecks = await verifyHost("claude", "project", ["process"], { spawn: processOnly.spawn });
+  const processChecks = await verifyChecks("claude", "project", ["process"], { spawn: processOnly.spawn });
   assert.deepEqual(processChecks.map((check) => check.layer), ["process"]);
   assert.equal(processOnly.children.length, 1);
 
   const sessionOnly = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
-  const sessionChecks = await verifyHost("claude", "project", ["session"], { spawn: sessionOnly.spawn });
+  const sessionChecks = await verifyChecks("claude", "project", ["session"], { spawn: sessionOnly.spawn });
   assert.deepEqual(sessionChecks.map((check) => check.layer), ["session"]);
   assert.equal(sessionOnly.children.length, 1);
   assert.ok(sessionOnly.children[0].written.includes("PreToolUse"), "喂的是录制的宿主载荷");
@@ -490,7 +495,7 @@ test("两层一起跑：顺序固定，共用一个临时目录，跑完删掉",
     cwds.push(options.cwd);
     return args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : hook.spawn(command, args, options);
   };
-  const checks = await verifyHost("claude", "project", ["process", "session"], { spawn });
+  const checks = await verifyChecks("claude", "project", ["process", "session"], { spawn });
   assert.deepEqual(checks.map((check) => check.layer), ["process", "session"]);
   assert.equal(cwds.length, 2);
   assert.equal(cwds[0], cwds[1]);
@@ -516,8 +521,8 @@ test("productBin：package.json 是 null、没有 bin、没有这条命令都带
 
 test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数组", async () => {
   const { spawn, children } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
-  assert.deepEqual(await verifyHost("codex", "project", ["process", "session"], { spawn }), []);
-  assert.deepEqual(await verifyHost("dsh", "user", ["process"], { spawn }), []);
+  assert.deepEqual(await verifyChecks("codex", "project", ["process", "session"], { spawn }), []);
+  assert.deepEqual(await verifyChecks("dsh", "user", ["process"], { spawn }), []);
   assert.equal(children.length, 0);
 });
 

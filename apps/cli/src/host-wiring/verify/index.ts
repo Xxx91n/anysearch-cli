@@ -129,10 +129,11 @@ export function makeProbeCwd(
 }
 
 /**
- * 验一个宿主在本 scope 的接线。没写过任何文件的 scope / 不在册的宿主直接返回
- * 空数组：没有可验的东西，就不该编一条 ok。
+ * 验一个宿主在本 scope 的接线，返回各层结论和整次探测的环境限制（限制只一份，
+ * 不归某一层）。没写过任何文件的 scope / 不在册的宿主返回空结论：没有可验的
+ * 东西，就不该编一条 ok。
  */
-export async function verifyHostDetailed(
+export async function verifyHost(
   host: string,
   scope: HostFileDef["scope"],
   layers: readonly CheckLayer[],
@@ -201,12 +202,3 @@ export async function verifyHostDetailed(
   }
 }
 
-/** 只要各层结论的旧签名；需要探针现场限制时用 verifyHostDetailed。 */
-export async function verifyHost(
-  host: string,
-  scope: HostFileDef["scope"],
-  layers: readonly CheckLayer[],
-  io: VerifyIo = {},
-): Promise<JournalCheck[]> {
-  return (await verifyHostDetailed(host, scope, layers, io)).checks;
-}
