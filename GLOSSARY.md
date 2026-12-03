@@ -48,7 +48,7 @@
 - **一次检索的结果包**:一次检索返回的全部东西，包括结果、来源、状态和够不够用的判断（代码里叫 FusedEnvelope）。
   _Avoid_: Envelope、检索信封
 
-- **检索报告**:一次检索的收据。薄层写这次问了谁、怎么结束的、哪条臂失败、池子短没短、跑了多久、用的哪一代凭据；明细里放一页结果、答案和引用。工具返回的文本和 `structuredContent` 都由这一份值序列化出来，两者只在 serializer 的 null 占位表上不同（代码里叫 `SearchReport` / `serializeSearchReport`）。
+- **检索报告**:一次检索的收据。薄层写这次问了谁、怎么结束的、哪条臂失败、池子短没短、跑了多久、用的哪一代凭据；明细里放一页结果、答案和引用。工具返回的文本和 `structuredContent`、CLI 的 `ans search --json` 都由这一份值序列化出来：前两者只在 serializer 的 null 占位表上不同，CLI 视图则按老文档的键序和恒在键单独排一遍（代码里叫 `SearchReport` / `serializeSearchReport` / `serializeCliSearchReport`）。
   _Avoid_: 报告对象、响应模型、输出 DTO
 
 - **轮次报告**:检索报告里的一轮干了什么：轮次、臂名单、这一轮的失败、耗时、结局、够不够用的判断、拒答、归因。`search_web` 只有一份，`research_web` 每读懂一轮一份，整次调用的汇总留在检索报告顶层（代码里叫 `RoundReport`，线上字段是 `rounds`）。
@@ -344,6 +344,9 @@
 
 - **冲突基线**:操作日志里记下的「上次我们写入的单元内容」；用户后来改过就跟基线对不上——保留现场报冲突，绝不拿旧备份硬盖（代码里叫 journal entry 的 units 字段）。
   _Avoid_: Conflict Baseline、基线快照、写入基线
+
+- **装完验证**:写完配置以后按档位跑探针，回答「宿主到底用不用得上」：配置层看写后字节，会话层把宿主录制的载荷喂给当前产品的钩子看信封，进程层起当前产品的 MCP 比对工具名。结论写进接线操作日志的 checks；任一层失败或超时都退 1，但它不参与恢复判定——entry 状态和 repair 方向仍只看配置层。档位是 config / session / deep，默认 session（配置 + 会话）。
+  _Avoid_: Smoke Test、安装验证、verify 结果
 
 ## 评测与发布
 

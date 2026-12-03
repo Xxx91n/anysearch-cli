@@ -61,6 +61,8 @@ export interface JournalEntry {
   units?: Record<string, string>;
   /** 进程层 / 会话层的验证结论；没跑的层没有这一项。 */
   checks?: JournalCheck[];
+  /** 整次探测的环境限制；不是某一层的结论，所以挂在 entry 上只存一份。 */
+  limitation?: string;
 }
 
 /** journal 与备份的存放根目录。 */

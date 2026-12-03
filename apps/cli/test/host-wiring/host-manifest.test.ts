@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HOSTS, listHostIds } from "../../src/host-wiring/hosts.js";
 import { runHost } from "../../src/commands/host.js";
-import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
 
 const appsCli = fileURLToPath(new URL("../..", import.meta.url));

@@ -1,6 +1,6 @@
 // 装完验证的两层探针：进程层真起 MCP 比工具名，会话层按宿主喂录制载荷。
-// 这里只产出 JournalCheck[]：不排版、不定退出码、不写 journal——失败算不算红
-// 由调用方决定。
+// 这里产出各层结论 + 整次探测的环境限制：不排版、不定退出码、不写 journal——
+// 失败算不算红由调用方决定。
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,12 @@ import { SESSION_PAYLOADS, type SessionHost } from "./payloads.js";
 import { probeSession } from "./session.js";
 
 export type { JournalCheck };
+
+/** 一次探测的结论 + 整次探测的环境限制（限制不归某一层）。 */
+export interface VerifyHostResult {
+  checks: JournalCheck[];
+  limitation?: string;
+}
 
 export interface VerifyIo {
   /** 测试注入；不传就是真的 spawn。 */
@@ -123,18 +129,19 @@ export function makeProbeCwd(
 }
 
 /**
- * 验一个宿主在本 scope 的接线。没写过任何文件的 scope / 不在册的宿主直接返回
- * 空数组：没有可验的东西，就不该编一条 ok。
+ * 验一个宿主在本 scope 的接线，返回各层结论和整次探测的环境限制（限制只一份，
+ * 不归某一层）。没写过任何文件的 scope / 不在册的宿主返回空结论：没有可验的
+ * 东西，就不该编一条 ok。
  */
 export async function verifyHost(
   host: string,
   scope: HostFileDef["scope"],
   layers: readonly CheckLayer[],
   io: VerifyIo = {},
-): Promise<JournalCheck[]> {
-  if (layers.length === 0) return [];
+): Promise<VerifyHostResult> {
+  if (layers.length === 0) return { checks: [] };
   const def = listHostIds().includes(host) ? getHost(host) : undefined;
-  if (!def || !def.files.some((file) => file.scope === scope)) return [];
+  if (!def || !def.files.some((file) => file.scope === scope)) return { checks: [] };
 
   const productRoot = io.productRoot ?? installedProduct().packageRoot;
   const spawn = io.spawn ?? defaultVerifySpawn;
@@ -189,11 +196,9 @@ export async function verifyHost(
         killGraceMs,
       })));
     }
-    if (probeCwd.limitation) {
-      for (const check of checks) check.detail += `；${probeCwd.limitation}`;
-    }
-    return checks;
+    return { checks, limitation: probeCwd.limitation };
   } finally {
     probeCwd.cleanup();
   }
 }
+

@@ -6,7 +6,7 @@
 // and the construction-time build errors. Filling them here keeps the report
 // a pure value and keeps the serializer free of engine knowledge.
 import type { FusedEnvelope, SearchReport, SearchReportDetail, FailureEntry, RoundReport } from "@anysearch-cli/retriever";
-import { isPartialPool } from "@anysearch-cli/retriever";
+import { isPartialPool, SEARCH_RESULT_PAGE } from "@anysearch-cli/retriever";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { providerErrorHints } from "./provider-error-hints";
@@ -30,12 +30,11 @@ export interface AssembleSearchReportInput {
   where?: string;
   /** 1-based round number; search_web is round 1. */
   round?: number;
+  /** Extra `detail` windows only this surface publishes, e.g. the CLI's
+   * env-gated arm snapshot. Merged after the report's own windows so the
+   * report stays the only input to every serializer. */
+  extraDetail?: Required<Pick<SearchReportDetail, "fusion">>;
 }
-
-/** The result page a surface publishes. Declared here, not in the serializer:
- * the window is a report fact, and a later multi-round call picks a different
- * window without touching the wire mapping. */
-const SHOWN_RESULTS = 10;
 
 function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry[] {
   const classes = envelope.metadata.providerErrorClasses;
@@ -55,7 +54,7 @@ function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry
 
 function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
   return {
-    results: envelope.results.slice(0, SHOWN_RESULTS),
+    results: envelope.results.slice(0, SEARCH_RESULT_PAGE),
     answers: envelope.answers ?? [],
     answersAvailable: envelope.metadata.answersAvailable ?? false,
     providerAnswers: envelope.metadata.providerAnswers ?? [],
@@ -99,9 +98,10 @@ export function buildRoundReport(args: {
 }
 
 export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
-  const { envelope, engine, input, interrupted, where, round = 1 } = args;
+  const { envelope, engine, input, interrupted, where, round = 1, extraDetail } = args;
   const arms = envelopeArmLists(envelope.metadata, where);
   const generation = envelopeGeneration(envelope, engine);
+  const detail = reportDetail(envelope);
   const credentials = generation.credentialSources;
   const fileFault = credentials?.status === "resolved" ? credentials.credentialFileFault : undefined;
   const roundReport = buildRoundReport({ envelope, arms, providerBuildErrors: generation.providerBuildErrors, round });
@@ -117,7 +117,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     coverage: {
       partial: isPartialPool(arms.cancelled),
       total: envelope.results.length,
-      shown: Math.min(SHOWN_RESULTS, envelope.results.length),
+      shown: detail.results.length,
     },
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
@@ -127,6 +127,6 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       generation: credentials,
       ...(fileFault !== undefined ? { fileFault } : {}),
     },
-    detail: reportDetail(envelope),
+    detail: { ...detail, ...(extraDetail ?? {}) },
   };
 }
