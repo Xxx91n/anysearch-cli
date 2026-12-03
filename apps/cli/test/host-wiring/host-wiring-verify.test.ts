@@ -330,6 +330,7 @@ test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
   });
   assert.equal(result.code, 1);
   assert.match(f.lines.join("\n"), /注意：探针目录的祖先里有 \.git/, "限制说明单独印，不被截掉");
+  assert.match(lastEntry(f).checks?.[0].limitation ?? "", /项目身份/, "限制作为独立字段进 journal");
 });
 
 test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {

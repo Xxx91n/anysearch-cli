@@ -421,7 +421,8 @@ test("脏目录里的 ok 也带限制说明，不只失败才说", async (t) => 
   const { spawn } = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
   const checks = await verifyHost("claude", "project", ["process"], { spawn, probeBases: [a, b] });
   assert.equal(checks[0].state, "ok", checks[0].detail);
-  assert.match(checks[0].detail, /判定可能受项目身份影响/);
+  assert.match(checks[0].limitation ?? "", /判定可能受项目身份影响/);
+  assert.ok(!checks[0].detail.includes("判定可能受项目身份影响"), "限制不混进 detail");
 });
 
 test("stderr 超 32KB：失败 detail 明说已截断，不装完整", async () => {

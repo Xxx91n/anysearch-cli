@@ -444,8 +444,6 @@ async function runVerifyChecks(
 
 const DETAIL_PREVIEW_LINES = 3;
 const DETAIL_PREVIEW_CHARS = 300;
-/** verifyHost 追加在 detail 末尾的探针目录限制；截断前先摘出来单独印。 */
-const LIMITATION_RE = /；(探针目录的祖先里有[^；]*|临时探针目录建不出来[^；]*)$/;
 
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
@@ -457,16 +455,14 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    const limitation = LIMITATION_RE.exec(check.detail)?.[1];
-    const detail = limitation ? check.detail.slice(0, check.detail.length - limitation.length - 1) : check.detail;
-    const detailLines = detail.split(/\r?\n/);
+    const detailLines = check.detail.split(/\r?\n/);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
       lines.push(`     ${raw.length > DETAIL_PREVIEW_CHARS ? `${raw.slice(0, DETAIL_PREVIEW_CHARS)}…` : raw}`);
     }
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
-    if (limitation) lines.push(`     注意：${limitation}`);
+    if (check.limitation) lines.push(`     注意：${check.limitation}`);
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   return lines;

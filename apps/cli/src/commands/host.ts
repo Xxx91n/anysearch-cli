@@ -11,10 +11,6 @@ export interface HostCommandOptions {
   projectRoot?: string;
 }
 
-const HOST_COMMANDS: Record<string, true> = {
-  list: true, status: true, preview: true, connect: true, repair: true, remove: true,
-};
-
 function renderHelp(): string {
   const hosts = Object.entries(HOSTS)
     .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）`)
@@ -101,8 +97,34 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  // 先把子命令认掉：未知子命令不该被 --verify / --dry-run 的组合错误抢答。
-  if (!Object.hasOwn(HOST_COMMANDS, command)) {
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };
+  const writeCommand = (op: "preview" | "connect" | "repair" | "remove"): number | Promise<number> => {
+    if (positional.length !== 1) {
+      err(`ans host: ${op} 需要且只需要一个宿主名\n${renderHelp()}`);
+      return 2;
+    }
+    return runHostOperation(op, positional[0], merged).then((result) => result.code);
+  };
+  // 校验和分发共用这一份键：加命令只改这里，不会出现名单漏同步。
+  const handlers: Record<string, () => number | Promise<number>> = {
+    list: () => {
+      out(`支持的宿主：${listHostIds().join("、")}\n`);
+      out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
+      return 0;
+    },
+    status: () => {
+      if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
+      const hosts = positional.length === 1 ? positional : listHostIds();
+      return runHostStatus(hosts, merged).code;
+    },
+    preview: () => writeCommand("preview"),
+    connect: () => writeCommand("connect"),
+    repair: () => writeCommand("repair"),
+    remove: () => writeCommand("remove"),
+  };
+  const handler = handlers[command];
+  // 未知子命令不该被 --verify / --dry-run 的组合错误抢答。
+  if (!handler) {
     err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
     return 2;
   }
@@ -117,27 +139,5 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   if (verify !== undefined && command !== "connect" && command !== "repair") {
     return rejectVerify(command, err);
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };
-
-  if (command === "list") {
-    out(`支持的宿主：${listHostIds().join("、")}\n`);
-    out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
-    return 0;
-  }
-  if (command === "status") {
-    if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
-    const hosts = positional.length === 1 ? positional : listHostIds();
-    const result = runHostStatus(hosts, merged);
-    return result.code;
-  }
-  if (command === "preview" || command === "connect" || command === "repair" || command === "remove") {
-    if (positional.length !== 1) {
-      err(`ans host: ${command} 需要且只需要一个宿主名\n${renderHelp()}`);
-      return 2;
-    }
-    const result = await runHostOperation(command, positional[0], merged);
-    return result.code;
-  }
-  err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
-  return 2;
+  return handler();
 }

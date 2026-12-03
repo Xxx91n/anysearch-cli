@@ -190,7 +190,7 @@ export async function verifyHost(
       })));
     }
     if (probeCwd.limitation) {
-      for (const check of checks) check.detail += `；${probeCwd.limitation}`;
+      for (const check of checks) check.limitation = probeCwd.limitation;
     }
     return checks;
   } finally {
