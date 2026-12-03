@@ -4,7 +4,7 @@
 
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
@@ -304,6 +304,16 @@ export function hostFileBase(
       if (root.value.startsWith("~/") || root.value.startsWith("~\\")) return resolve(home, root.value.slice(2));
       return resolve(root.value);
   }
+}
+
+/** 目标文件的绝对路径：计划、journal 和中断查询共用同一份拼法。 */
+export function hostFilePath(
+  file: HostFileDef,
+  projectRoot: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  return join(hostFileBase(file, projectRoot, home, env), file.relPath);
 }
 
 /** 一个文件的位置说法：项目级写相对路径，用户级根按环境变量或 fallback 显示。 */

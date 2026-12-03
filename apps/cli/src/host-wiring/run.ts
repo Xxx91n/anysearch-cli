@@ -971,7 +971,7 @@ export function runHostStatus(
   if (hosts.some((h) => h === null)) return { code: 2 };
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
-  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH) }));
+  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH ?? "") }));
   const install: HostStatusInstallBlock = {
     commands,
     missing: commands.filter((c) => !c.found).map((c) => c.bin),

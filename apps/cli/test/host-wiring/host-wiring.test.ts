@@ -296,7 +296,7 @@ test("runHostStatus：注入 env 同时决定 home 和 PATH", () => {
   const status = runHostStatus(["codex"], {
     stdout: () => {},
     projectRoot: f.projectRoot,
-    env: { USERPROFILE: envHome, HOME: envHome, PATH: "" },
+    env: { USERPROFILE: envHome, HOME: envHome },
   });
   assert.equal(status.report?.hosts[0]?.files[0]?.path, join(envHome, ".codex/config.toml"));
   assert.ok(status.report?.install.commands.every((command) => !command.found), "PATH 也来自注入的 env");

@@ -11,8 +11,7 @@
 // replace，不决定 remove 敢不敢删。
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { hostFileBase, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
+import { hostFilePath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
@@ -275,8 +274,7 @@ export function computePlan(
   const { projectRoot, home, env } = opts;
   const plan: HostPlan = { host, projectRoot, home, files: [] };
   for (const file of host.files) {
-    const base = hostFileBase(file, projectRoot, home, env);
-    const absPath = join(base, file.relPath);
+    const absPath = hostFilePath(file, projectRoot, home, env);
     const exists = existsSync(absPath);
     let currentText: string | null = null;
     let readFailed: string | undefined;

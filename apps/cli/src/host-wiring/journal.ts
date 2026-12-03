@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
-import { hostFileBase, type HostDef } from "./hosts.js";
+import { hostFilePath, type HostDef } from "./hosts.js";
 
 export type HostOp = "connect" | "repair" | "remove";
 export type EntryStatus = "planned" | "partial" | "done";
@@ -161,7 +161,7 @@ export function probeInterruptedForHost(
 ): JournalEntry | null {
   for (const file of host.files) {
     const root = wiringRoot(file.scope, projectRoot, home);
-    const targetPath = join(hostFileBase(file, projectRoot, home, env), file.relPath);
+    const targetPath = hostFilePath(file, projectRoot, home, env);
     const hit = findInterrupted(root, host.id, targetPath);
     if (hit) return hit;
   }
