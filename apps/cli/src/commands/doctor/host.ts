@@ -31,7 +31,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome" | "env
         });
       } else {
         const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome, env });
-        const interrupted = probeInterruptedForHost(host, cwd, configHome);
+        const interrupted = probeInterruptedForHost(host, cwd, configHome, env);
         const conflicts = planConflictUnits(plan);
         const pending = planHasWrites(plan, "connect");
         const wired = !interrupted && conflicts.length === 0 && !pending;

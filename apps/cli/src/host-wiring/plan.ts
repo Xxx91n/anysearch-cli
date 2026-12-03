@@ -292,7 +292,7 @@ export function computePlan(
     // journal 基线（同 scope 的 wiring root）：取最近一条带单元记录的——
     // remove 的 done 行不带 units，基线要回溯到最近一次 connect/repair。
     const root = wiringRoot(file.scope, opts.projectRoot, home);
-    const last = baselineEntryFor(root, host.id);
+    const last = baselineEntryFor(root, host.id, absPath);
     const baselines = last?.units ?? {};
     const filePlan: FilePlan = { file, absPath, exists, currentText, units: [] };
     // 读失败：按不安全处理（绝不当成新建，避免覆盖原配置）。

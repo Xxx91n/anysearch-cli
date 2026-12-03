@@ -541,8 +541,8 @@ export async function runHostOperation(
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
-  const home = opts.home ?? resolveConfigHome();
   const env = opts.env ?? process.env;
+  const home = opts.home ?? resolveConfigHome(undefined, env);
   const host = getHost(hostId);
   if (!host) {
     err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
@@ -563,7 +563,7 @@ export async function runHostOperation(
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
   // 方向无关，所以这里不用先算一份计划。
-  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home) : null;
+  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home, env) : null;
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
   // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
@@ -945,8 +945,8 @@ export function runHostStatus(
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
-  const home = opts.home ?? resolveConfigHome();
   const env = opts.env ?? process.env;
+  const home = opts.home ?? resolveConfigHome(undefined, env);
   // --json：stdout 只留一份文档，人话全走 stderr。
   const human = opts.json ? err : out;
   // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
@@ -971,7 +971,7 @@ export function runHostStatus(
   if (hosts.some((h) => h === null)) return { code: 2 };
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
-  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin) }));
+  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH) }));
   const install: HostStatusInstallBlock = {
     commands,
     missing: commands.filter((c) => !c.found).map((c) => c.bin),
@@ -989,7 +989,7 @@ export function runHostStatus(
     const plan = computePlan(host, "connect", { projectRoot, home, env });
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
-    const interrupted = probeInterruptedForHost(host, projectRoot, home);
+    const interrupted = probeInterruptedForHost(host, projectRoot, home, env);
     const wiring: HostStatusWiringHost = interrupted
       ? {
         host: host.id,

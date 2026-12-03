@@ -287,7 +287,7 @@ function hostRootChoice(file: HostFileDef, env: NodeJS.ProcessEnv): HostRootChoi
     : { kind: "env", name: file.userRoot.env, value };
 }
 
-/** 目标文件的绝对根：项目根、ans 用户根，或宿主自己的用户级配置根。 */
+/** 目标文件的绝对根：项目根、系统用户主目录，或宿主自己的用户级配置根。 */
 export function hostFileBase(
   file: HostFileDef,
   projectRoot: string,

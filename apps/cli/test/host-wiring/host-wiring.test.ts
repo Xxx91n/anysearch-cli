@@ -11,8 +11,9 @@ import { isAbsolute, join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { HOSTS } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
+import { appendEntry, wiringRoot } from "../../src/host-wiring/journal.js";
 import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
-import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
+import { canonicalJson, parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 import { shapeOf } from "../helpers/toml-shape.js";
 
@@ -230,6 +231,75 @@ test("computePlan：CODEX_HOME 的 ~ 和相对路径都按绝对路径计算", (
     projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "relative-codex" },
   });
   assert.ok(isAbsolute(relative.files[0].absPath), "journal 里不能记相对路径");
+});
+
+test("computePlan：换 CODEX_HOME 后不借用旧根的写入基线", () => {
+  const f = fixture();
+  const oldRoot = join(f.home, "old-codex");
+  const newRoot = join(f.home, "new-codex");
+  mkdirSync(newRoot, { recursive: true });
+  const stale = { command: "ans-mcp", startup_timeout_sec: 30 };
+  writeFileSync(
+    join(newRoot, "config.toml"),
+    '[mcp_servers.anysearch]\ncommand = "ans-mcp"\nstartup_timeout_sec = 30\n',
+    "utf8",
+  );
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "op-old-codex-root",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "codex",
+    status: "done",
+    files: [{ path: join(oldRoot, "config.toml"), scope: "user", written: true, verified: true }],
+    units: { "mcp:anysearch": canonicalJson(stale) },
+  });
+
+  const plan = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: newRoot },
+  });
+  const unit = plan.files[0].units.find((entry) => entry.unit.id === "mcp:anysearch");
+  assert.equal(unit?.action, "conflict", "旧根基线不能授权覆盖新根里的同名内容");
+  assert.equal(unit?.reason, "modified");
+});
+
+test("status：换 CODEX_HOME 后不被旧根的中断记录挡住", () => {
+  const f = fixture();
+  const oldRoot = join(f.home, "old-codex");
+  const newRoot = join(f.home, "new-codex");
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "op-old-codex-interrupt",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "codex",
+    status: "partial",
+    files: [{ path: join(oldRoot, "config.toml"), scope: "user", written: false, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => lines.push(line),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: newRoot },
+  });
+  assert.equal(status.code, 0, lines.join("\n"));
+  assert.ok(!lines.join("\n").includes("中断"), "旧根的中断不算当前根的中断");
+});
+
+test("runHostStatus：注入 env 同时决定 home 和 PATH", () => {
+  const f = fixture();
+  const envHome = join(f.home, "env-home");
+  mkdirSync(envHome, { recursive: true });
+  const status = runHostStatus(["codex"], {
+    stdout: () => {},
+    projectRoot: f.projectRoot,
+    env: { USERPROFILE: envHome, HOME: envHome, PATH: "" },
+  });
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, join(envHome, ".codex/config.toml"));
+  assert.ok(status.report?.install.commands.every((command) => !command.found), "PATH 也来自注入的 env");
 });
 
 test("语法坏的 TOML → 接入明确失败，文件一个字节不动", async () => {
