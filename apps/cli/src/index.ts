@@ -14,7 +14,7 @@ import { runChat } from "./commands/chat";
 import { runRecommend } from "./commands/recommend";
 import { runMcp } from "./commands/mcp";
 import { runMemoryPreference } from "./commands/memory-preference";
-import { runMemory } from "./commands/memory";
+import { BACKFILL_VECTORS_SUBCOMMAND, runMemory } from "./commands/memory";
 import { runEntity } from "./commands/entity";
 import { runRelation } from "./commands/relation";
 import { runConsolidate } from "./commands/consolidate";
@@ -62,7 +62,7 @@ const help = [
   "  mcp       Start the anysearch MCP server (stdio or HTTP transport)",
   "  host      接入/修复/移除宿主接线（" + listHostIds().join("·") + "；只动自家条目）",
   " pref Manage T0 durable preferences (remember, pref review - /0025)",
-  " memory Memory embeddings maintenance (backfill-vectors)",
+  " memory Memory embeddings maintenance (" + BACKFILL_VECTORS_SUBCOMMAND + ")",
   " access-chain Access-events tamper-evidence chain bootstrap",
   " switch-state Read switch governance state (S0-S4)",
   " entity Entity merge / unmerge / review list",
