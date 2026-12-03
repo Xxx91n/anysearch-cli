@@ -373,13 +373,9 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
+const FOREIGN_KEPT_PHRASE = "没有我们的条目（上面点名的是别人的，保留）";
 const UNTOUCHED_PHRASE = { "dry-run": "本次一个字节都没写", real: "文件一个都没动" } as const;
-
-/** 移除撞上别人同名条目时的收尾句：预览与真跑共用同一份留存说明，中断补充由内部统一接逗号。 */
-function foreignKeptConclusion(prefix: string, kind: keyof typeof UNTOUCHED_PHRASE, interruptionNote?: string): string {
-  const extra = interruptionNote ? `，${interruptionNote}` : "";
-  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${extra}；${UNTOUCHED_PHRASE[kind]}。`;
-}
+const INTERRUPTION_PHRASE = { "dry-run": "中断也没续上（上面那条）", real: "中断没续上，所以不退 0" } as const;
 
 /** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
 function closeoutFailedLine(prefix: string): string {
@@ -496,15 +492,14 @@ export function runHostOperation(
     }
     if (!writes && pendingInterruption) {
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
-      out(foreignKept.length > 0
-        ? foreignKeptConclusion("结论：", "dry-run", "中断也没续上（上面那条）") + "\n"
-        : `结论：没有要改的条目，中断也没续上（上面那条）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+      const lead = foreignKept.length > 0 ? FOREIGN_KEPT_PHRASE : "没有要改的条目";
+      out(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
     if (writes) {
       out(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
     } else if (foreignKept.length > 0) {
-      out(foreignKeptConclusion("结论：", "dry-run") + "\n");
+      out(`结论：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
     } else {
       out(effectiveMode === "remove"
         ? `结论：没有我们的条目，无需移除（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`
@@ -541,15 +536,15 @@ export function runHostOperation(
       for (const line of foreignKept) out(line + "\n");
       out(interruptionNotice(pendingInterruption, host.id, false));
       out(foreignKept.length > 0
-        ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real", "中断没续上，所以不退 0") + "\n"
-        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；中断没续上，所以不退 0。\n`);
+        ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}，${INTERRUPTION_PHRASE.real}；${UNTOUCHED_PHRASE.real}。\n`
+        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；${INTERRUPTION_PHRASE.real}。\n`);
       return { code: 1, plan };
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
     // 不能只说「幂等」让人以为清干净了。
     for (const line of foreignKept) out(line + "\n");
     out(foreignKept.length > 0
-      ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real") + "\n"
+      ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE.real}。\n`
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
     return { code: 0, plan };
   }

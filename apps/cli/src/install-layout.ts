@@ -16,7 +16,7 @@
 //     不动。
 //   - 旧包里没有产品包：只报"这里没有装过"，不替人装。
 //
-// 只用 node 内置模块和本仓库同样零第三方依赖的小模块（fs-atomic / regex-escape / error-text / type-guards）：这个模块会
+// 只用 node 内置模块和本仓库同样零第三方依赖的小模块（fs-atomic / error-text / type-guards）：这个模块会
 // 被编译成可以单独 `node dist/migrate-install.js` 跑的入口，那条路必须在全局命令
 // 坏掉的时候也能走通（新包的 bin 还没链接上、旧包的 `ans` 还占着名字），所以它
 // 不能依赖任何第三方包。
@@ -25,7 +25,6 @@ import { errorText } from "./error-text.js";
 import { isRecord } from "./type-guards.js";
 import { spawnSync } from "node:child_process";
 import { atomicRename } from "./fs-atomic";
-import { escapeRegex } from "./regex-escape";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -55,6 +54,14 @@ export const PRODUCT_PACKAGE = `${PRODUCT_SCOPE}/cli`;
  * 混入 `&`、`|`、`^`、空白或引号造成命令注入。这里只能收紧，绝不能为了放宽匹配而加宽字符集。
  */
 export const MANAGED_PACKAGE_SEGMENT_PATTERN = "[a-z0-9][a-z0-9._-]*";
+
+/**
+ * 转义正则元字符，供 `new RegExp(...)` 动态拼串共用（本文件与 ownership.ts 共用）。
+ * 不用于 `/.../` 字面量或 `[...]` 字符类内部，因此不转义 `/` 和 `-`。
+ */
+export function escapeRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 /** 一条命令现在归谁。 */
 export type CommandOwnerState =

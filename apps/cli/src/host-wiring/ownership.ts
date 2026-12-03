@@ -8,8 +8,12 @@
 // args: ["-y", "@anysearch-cli/mcp"]）故意不认；按 args 认会把别人提到 anysearch
 // 的手写条目当成自己的删掉。
 
-import { PRODUCT_COMMANDS, PRODUCT_SCOPE, MANAGED_PACKAGE_SEGMENT_PATTERN } from "../install-layout.js";
-import { escapeRegex } from "../regex-escape.js";
+import {
+  PRODUCT_COMMANDS,
+  PRODUCT_SCOPE,
+  MANAGED_PACKAGE_SEGMENT_PATTERN,
+  escapeRegex,
+} from "../install-layout.js";
 
 const WIN_EXT = "(?:\\.(?:cmd|exe|bat|ps1))?";
 
@@ -19,9 +23,7 @@ function leadingCommand(nameExpr: string): string {
 }
 
 // 接线 bin、包 scope 与包名段正则都从 install-layout 派生，跟产品清单共用同一份真源。
-// 按长度降序排，防止将来出现公共前缀命令名时短分支抢先匹配。
-const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans")
-  .sort((a, b) => b.length - a.length);
+const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans");
 const PACKAGE_SCOPE = escapeRegex(PRODUCT_SCOPE);
 
 const OUR_BIN_NAME = `(?:${WIRING_BINS.map(escapeRegex).join("|")})${WIN_EXT}`;

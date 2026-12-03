@@ -285,7 +285,7 @@ export function computePlan(
       }
       // 命名槽位撞上别人的条目（foreign）或混着别人的条目（mixed）先拦：接入一律冲突，移除保留或冲突。
       // json-hook-array / toml-array-table 不设 ownership——数组里别人的独立项是正常共存，
-      // 只有单条本工具钩子内部夹着别人命令时才在下面走 presence.extra 报冲突。
+      // 至于单条混杂（mixed）或找到多条本工具条目，都在下面走 presence.extra 报冲突。
       if (presence.ownership === "mixed" || presence.ownership === "none") {
         filePlan.units.push(ownershipVerdict(unit, presence.ownership, mode));
         continue;
