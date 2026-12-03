@@ -458,10 +458,10 @@ function stepStaticAssertions() {
     const cli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
     // Tripwires only: the subprocess test owns the actual stdout bytes.
     const stdoutWrites = cli.match(/process\.stdout\.write\(/g) ?? [];
-    if (stdoutWrites.length !== 1) fail("1j: CLI must write stdout exactly once");
+    if (stdoutWrites.length !== 1) fail("1j: only one direct process.stdout.write allowed in CLI search");
     if (!cli.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
     if (/[✓✗~═─]/.test(cli)) fail("decorative glyphs in CLI search (belong to kernel renderAttributionText only)");
-    report("pass", "CLI --json writes one serializer document; glyphs confined to kernel renderer");
+    report("pass", "CLI --json calls the serializer; one direct stdout write (bytes proven by the CLI test)");
   }
 
   // 1k. ghost-reference guard: renderer must dedupe sources before numbering.

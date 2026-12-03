@@ -138,7 +138,9 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** Result-page cap: `ans search` requests this many; more would be cut with no `--json` field to show it. `search_web` marks its whole pool with totalResults/showing. */
+/** Result-page cap: `ans search` requests this many; a larger request would be
+ * cut with no `--json` field to show it. `search_web` publishes its whole pool
+ * and marks the difference with totalResults/showing. */
 export const SEARCH_RESULT_PAGE = 10;
 
 /** `ans search --json`'s document. Its bytes predate the report, so the keys
