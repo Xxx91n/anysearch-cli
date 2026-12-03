@@ -23,9 +23,10 @@ import {
 } from "./plan.js";
 import {
   appendEntry, backupFile, probeInterruptedForHost, shortHash, wiringRoot,
-  type JournalEntry, type HostOp, type JournalFileRecord,
+  type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
-import { atomicRename } from "../fs-atomic.js";
+import { verifyHost, type VerifyIo } from "./verify/index.js";
+import { atomicRename, type RenameSeam } from "../fs-atomic.js";
 
 export interface HostRunOptions {
   stdout?: (text: string) => void;
@@ -39,20 +40,30 @@ export interface HostRunOptions {
   dryRun?: boolean;
   /** 写盘的可注入点（测试用；不传时行为不变）。 */
   write?: HostWriteSeam;
+  /** 装完验证层级；默认 session（配置层 + 会话层），deep 再加进程层。 */
+  verify?: HostVerifyLevel;
+  /** 探针注入（测试用）；false 关掉探针，只做配置层验证。 */
+  verifyIo?: VerifyIo | false;
 }
 
-/** 写盘的可注入点：写临时文件、rename 本身。 */
+/** 写盘的可注入点：写临时文件、写前竞态、rename 本身。 */
 export interface HostWriteSeam {
   /** 替换写临时文件那一步（默认 writeFileSync）。注入的函数必须真的写到给定路径：
    *  后面的 chmod 和 rename 照旧作用在它上面，不写就会在 rename 处失败。 */
   writeFile?: (path: string, content: string) => void;
-  /** 替换最后的 rename（默认走 atomicRename 的有界重试）。 */
-  rename?: (from: string, to: string) => void;
+  /** 写前重读之前调用；测试在这里改盘，模拟计划算完后别人保存过文件。 */
+  beforeWrite?: (absPath: string) => void;
+  /** 透传 atomicRename 的重试接缝（默认走 atomicRename 的有界重试和 setRenameSeam）。 */
+  rename?: Partial<RenameSeam>;
 }
+
+export type HostVerifyLevel = "config" | "session" | "deep";
 
 export interface HostRunResult {
   code: number;
   plan?: HostPlan;
+  /** 本次实际跑的装完验证结论；没跑（--verify=config / remove / dry-run）时没有。 */
+  checks?: JournalCheck[];
 }
 
 function newEntryId(): string {
@@ -203,7 +214,7 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
     // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
   }
   // 注入的 rename 也走 atomicRename：有界重试和 setRenameSeam 都还在。
-  atomicRename(tmp, absPath, seam.rename ? { rename: seam.rename } : {});
+  atomicRename(tmp, absPath, seam.rename ?? {});
 }
 
 /**
@@ -411,11 +422,66 @@ function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
   ];
 }
 
-export function runHostOperation(
+const LAYER_LABEL: Record<CheckLayer, string> = { session: "会话层", process: "进程层" };
+
+/** --verify 的档位 → 要跑的探测层。配置层由写入验证本身承担，不算探测层。 */
+function verifyLayersOf(level: HostVerifyLevel): CheckLayer[] {
+  return level === "config" ? [] : level === "deep" ? ["session", "process"] : ["session"];
+}
+
+/**
+ * 探针跑当前这份产品。宿主每个 scope 各验一次（今天每个宿主只落一个 scope，
+ * 这里仍按 scope 分组，免得以后加文件时漏验）。
+ */
+async function runVerifyChecks(
+  host: HostDef,
+  layers: readonly CheckLayer[],
+  io: VerifyIo | false | undefined,
+): Promise<JournalCheck[]> {
+  if (layers.length === 0 || io === false) return [];
+  const checks: JournalCheck[] = [];
+  for (const scope of new Set(host.files.map((file) => file.scope))) {
+    checks.push(...await verifyHost(host.id, scope, layers, io ?? {}));
+  }
+  return checks;
+}
+
+/** 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。 */
+function renderVerifyChecks(checks: JournalCheck[]): string[] {
+  if (checks.length === 0) return [];
+  const lines = ["装完验证（探针跑的是当前这份产品）："];
+  for (const check of checks) {
+    lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}：${check.detail}（${check.ms}ms）`);
+    if (check.provenance) lines.push(`     来源：${check.provenance}`);
+  }
+  return lines;
+}
+
+/** 没有写入的幂等路径：checks 另起一条 done 记录，不改基线（units 空）。 */
+function recordVerifyEntry(
+  op: HostOp,
+  hostId: string,
+  roots: ReadonlySet<string>,
+  checks: JournalCheck[],
+): void {
+  if (checks.length === 0) return;
+  const entry: JournalEntry = {
+    id: newEntryId(), ts: new Date().toISOString(), op, host: hostId,
+    status: "done", files: [], checks,
+  };
+  for (const root of roots) appendEntry(root, entry);
+}
+
+/** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */
+function checksAllOk(checks: JournalCheck[]): boolean {
+  return checks.every((check) => check.state === "ok");
+}
+
+export async function runHostOperation(
   op: HostOp | "preview",
   hostId: string,
   opts: HostRunOptions = {},
-): HostRunResult {
+): Promise<HostRunResult> {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
@@ -450,6 +516,10 @@ export function runHostOperation(
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
   const foreignKept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
+  const verifyLevel = opts.verify ?? "session";
+  const verifyLayers = verifyLayersOf(verifyLevel);
+  // 计划里每个 scope 各有一条 journal/备份根；验证条目也写到同一批根里。
+  const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
@@ -501,6 +571,14 @@ export function runHostOperation(
 
   // ---- 幂等：没有要写的东西 ----
   if (!writes) {
+    // 配置层没活干不等于宿主能用：connect / repair 仍然重跑选定的探测层。
+    // remove 方向（含 repair 续收 remove）不验——线都拔了，探针没有意义。
+    const probeIdempotent = async (): Promise<JournalCheck[]> => {
+      if (effectiveMode === "remove") return [];
+      const checks = await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+      recordVerifyEntry(op, host.id, roots, checks);
+      return checks;
+    };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
     if (interruptedBefore) {
@@ -509,7 +587,9 @@ export function runHostOperation(
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
         for (const line of foreignKept) out(line + "\n");
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
-        return { code: 0, plan };
+        const checks = await probeIdempotent();
+        for (const line of renderVerifyChecks(checks)) out(line + "\n");
+        return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
       out(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
@@ -531,7 +611,9 @@ export function runHostOperation(
     out(foreignKept.length > 0
       ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE.real}。\n`
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
-    return { code: 0, plan };
+    const checks = await probeIdempotent();
+    for (const line of renderVerifyChecks(checks)) out(line + "\n");
+    return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
   }
 
   // ---- 写阶段 ----
@@ -546,7 +628,6 @@ export function runHostOperation(
   }));
   const unitsAfter: Record<string, string> = {};
   const opLabel = opLabelOf(op);
-  const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
 
   // journal 先落 planned（中断可诊断的第一步）。
   const plannedEntry: JournalEntry = {
@@ -572,6 +653,8 @@ export function runHostOperation(
     );
     if (actingUnits.length === 0) continue;
     let currentText = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+    // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
+    opts.write?.beforeWrite?.(file.absPath);
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
     // 掉新内容。比对不一致 → 保留现场报冲突，绝不覆盖。
     if (file.exists) {
@@ -661,6 +744,11 @@ export function runHostOperation(
     }
   }
 
+  // ---- 装完验证：配置层之外再跑探针 ----
+  // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
+  const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+  for (const line of renderVerifyChecks(checks)) out(line + "\n");
+
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) out(line + "\n");
 
@@ -677,11 +765,12 @@ export function runHostOperation(
     appendEntry(root, {
       ...plannedEntry, status: verified ? "done" : "partial",
       files: [...fileRecords], units: effectiveMode === "remove" ? {} : { ...unitsAfter },
+      ...(checks.length > 0 ? { checks } : {}),
     });
   }
 
   // ---- 收尾 ----
-  if (verified) {
+  if (verified && checksAllOk(checks)) {
     out(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
     if (op !== "remove") {
       out("待办（配置写入不代表宿主已生效）：\n");
@@ -689,10 +778,12 @@ export function runHostOperation(
     } else {
       out("移除只摘了本工具在宿主配置里的条目；资料、对话、账目和凭据都没动。\n");
     }
-  } else {
+  } else if (!verified) {
     out(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
+  } else {
+    out(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑一次 --verify。\n`);
   }
-  return { code: verified ? 0 : 1, plan };
+  return { code: verified && checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
 }
 
 // ---------------------------------------------------------------------------

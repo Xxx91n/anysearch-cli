@@ -1,0 +1,319 @@
+// T13：connect / repair 接装完验证（配置层 + 会话层，deep 再加进程层）。
+// 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { runHostOperation } from "../../src/host-wiring/run.js";
+import { readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
+import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
+import { runHost } from "../../src/commands/host.js";
+import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK, type Fixture } from "./materials.js";
+
+class FakeChild {
+  readonly stdout = new PassThrough();
+  readonly stderr = new PassThrough();
+  readonly kills: NodeJS.Signals[] = [];
+  written = "";
+  onWrite: ((chunk: string) => void) | undefined;
+  onEnd: (() => void) | undefined;
+  onKill: ((signal: NodeJS.Signals) => void) | undefined;
+  private readonly closeListeners: Array<(code: number | null, signal: NodeJS.Signals | null) => void> = [];
+  private readonly errorListeners: Array<(error: Error) => void> = [];
+
+  readonly stdin: VerifyChild["stdin"] = {
+    write: (chunk: string) => {
+      this.written += chunk;
+      this.onWrite?.(chunk);
+      return true;
+    },
+    end: (chunk?: string) => {
+      if (chunk) this.written += chunk;
+      this.onEnd?.();
+    },
+    on: () => this.stdin,
+  };
+
+  kill(signal?: NodeJS.Signals): boolean {
+    this.kills.push(signal ?? "SIGTERM");
+    this.onKill?.(signal ?? "SIGTERM");
+    return true;
+  }
+
+  on(event: "close", listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown;
+  on(event: "error", listener: (error: Error) => void): unknown;
+  on(event: "close" | "error", listener: ((code: number | null, signal: NodeJS.Signals | null) => void) | ((error: Error) => void)): unknown {
+    if (event === "close") this.closeListeners.push(listener as (code: number | null, signal: NodeJS.Signals | null) => void);
+    else this.errorListeners.push(listener as (error: Error) => void);
+    return this;
+  }
+
+  emitClose(code: number | null): void {
+    for (const listener of [...this.closeListeners]) listener(code, null);
+  }
+
+  asChild(): VerifyChild {
+    return this as unknown as VerifyChild;
+  }
+}
+
+function spawnStub(script: (child: FakeChild) => void): { spawn: VerifySpawn; children: FakeChild[] } {
+  const children: FakeChild[] = [];
+  return {
+    spawn: () => {
+      const child = new FakeChild();
+      children.push(child);
+      script(child);
+      return child.asChild();
+    },
+    children,
+  };
+}
+
+function closeSoon(child: FakeChild, code: number | null): void {
+  setImmediate(() => child.emitClose(code));
+}
+
+/** 宿主 hook 的录制回包：stdin 收完就吐信封、退出。 */
+function sessionResponder(stdout: string, stderr = "", code: number | null = 0) {
+  return (child: FakeChild) => {
+    child.onEnd = () => {
+      if (stdout) child.stdout.write(stdout);
+      if (stderr) child.stderr.write(stderr);
+      child.stdout.end();
+      child.stderr.end();
+      closeSoon(child, code);
+    };
+  };
+}
+
+/** MCP：initialize 回包后 tools/list 回给定名单。 */
+function mcpResponder(names: string[]) {
+  return (child: FakeChild) => {
+    child.onWrite = (chunk) => {
+      for (const line of chunk.split("\n")) {
+        if (!line.trim()) continue;
+        const message = JSON.parse(line) as { id?: number; method?: string };
+        if (message.method === "initialize") {
+          queueMicrotask(() => child.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "anysearch", version: "0" },
+            },
+          }) + "\n"));
+        } else if (message.method === "tools/list") {
+          queueMicrotask(() => child.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { tools: names.map((name) => ({ name, description: "", inputSchema: { type: "object" } })) },
+          }) + "\n"));
+        }
+      }
+    };
+    child.onKill = () => closeSoon(child, 0);
+  };
+}
+
+const CLAUDE_ENVELOPE = JSON.stringify({
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    additionalContext: "[anysearch] project index unavailable",
+  },
+});
+
+const ALL_TOOLS = ["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"];
+
+function prepared(): Fixture {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  return f;
+}
+
+function lastEntry(f: Fixture) {
+  const { entries } = readJournal(wiringRoot("project", f.projectRoot, f.home));
+  return entries[entries.length - 1];
+}
+
+test("connect 默认跑会话层：结论和 provenance 进 journal，也印在成功文案里", async () => {
+  const f = prepared();
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn },
+  });
+  const text = f.lines.join("\n");
+  assert.equal(result.code, 0, text);
+  assert.equal(result.checks?.length, 1);
+  assert.equal(result.checks?.[0].layer, "session");
+  assert.equal(result.checks?.[0].state, "ok", result.checks?.[0].detail);
+  assert.match(result.checks?.[0].provenance ?? "", /per-platform-verification/);
+  assert.match(text, /会话层：/, "成功文案印验证结论");
+  assert.match(text, /来源：.*per-platform-verification/, "成功文案印 provenance");
+
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "done");
+  assert.equal(entry.checks?.[0].layer, "session");
+  assert.equal(entry.checks?.[0].state, "ok");
+});
+
+test("--verify=config：不跑探针，journal 里没有 checks", async () => {
+  const f = prepared();
+  const spawn: VerifySpawn = () => {
+    throw new Error("--verify=config 不该起探针");
+  };
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config", verifyIo: { spawn },
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.equal(result.checks, undefined);
+  assert.ok(!f.lines.join("\n").includes("装完验证"), "不打印没跑的层");
+  assert.ok(!("checks" in lastEntry(f)), "账本里不写 checks");
+});
+
+test("会话层 failed：退 1，但 entry.status 仍是 done（不参与恢复判定）", async () => {
+  const f = prepared();
+  const { spawn } = spawnStub(sessionResponder(""));
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(result.checks?.[0].state, "failed");
+  assert.match(f.lines.join("\n"), /!\s+会话层：stdout 是空的/);
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "done", "配置层写成了，会话层失败不改 status");
+  assert.equal(entry.checks?.[0].state, "failed");
+});
+
+test("--verify=deep：会话层再加进程层，顺序固定", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: { spawn },
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.deepEqual(result.checks?.map((check) => check.layer), ["session", "process"]);
+  assert.ok(result.checks?.every((check) => check.state === "ok"));
+  assert.deepEqual(lastEntry(f).checks?.map((check) => check.layer), ["session", "process"]);
+});
+
+test("幂等 repair 只重跑探测：文件一个字节不动，checks 另记一条 done", async () => {
+  const f = prepared();
+  const failing = spawnStub(sessionResponder(""));
+  const first = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn: failing.spawn },
+  });
+  assert.equal(first.code, 1, "会话层失败要退 1");
+
+  const beforeMcp = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  const beforeSettings = readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8");
+  f.lines.length = 0;
+
+  const healthy = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const repaired = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn: healthy.spawn },
+  });
+  assert.equal(repaired.code, 0, f.lines.join("\n"));
+  assert.equal(healthy.children.length, 1, "repair 重跑了探针");
+  assert.match(f.lines.join("\n"), /没有需要改动的条目（幂等）/);
+  assert.match(f.lines.join("\n"), /会话层：/);
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), beforeMcp);
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), beforeSettings);
+
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "done");
+  assert.equal(entry.files.length, 0, "只记验证，不重写文件记录");
+  assert.equal(entry.checks?.[0].state, "ok");
+});
+
+test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", async () => {
+  const errs: string[] = [];
+  const opts = { stdout: () => {}, stderr: (text: string) => errs.push(text) };
+  assert.equal(await runHost(["connect", "claude", "--verify=bogus"], opts), 2);
+  assert.match(errs.join(""), /config、session、deep/);
+  assert.equal(await runHost(["remove", "claude", "--verify=deep"], opts), 2);
+  assert.match(errs.join(""), /只有 connect \/ repair 能带/);
+  assert.equal(await runHost(["connect", "claude", "--verify=deep", "--dry-run"], opts), 2);
+  assert.match(errs.join(""), /不能和 --dry-run 一起用/);
+});
+
+test("写盘失败（ENOSPC）：目标字节不变，journal 停在 planned，repair 能续", async () => {
+  const f = prepared();
+  const before = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  let writes = 0;
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      writeFile: (path, text) => {
+        writes++;
+        writeFileSync(path, text.slice(0, 5), "utf8");
+        const error = new Error("ENOSPC: no space left on device") as NodeJS.ErrnoException;
+        error.code = "ENOSPC";
+        throw error;
+      },
+    },
+  });
+  assert.equal(writes, 1);
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /写盘失败——ENOSPC/);
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), before);
+
+  const planned = lastEntry(f);
+  assert.equal(planned.status, "planned");
+  assert.equal(planned.files.find((file) => file.path.endsWith("mcp.json"))?.written, false);
+
+  const repaired = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+  });
+  assert.equal(repaired.code, 0, f.lines.join("\n"));
+});
+
+test("写前竞态：beforeWrite 改盘 → 退 1、文件保留、无备份、不记已写", async () => {
+  const f = prepared();
+  const changed = "{}\n";
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("mcp.json")) writeFileSync(absPath, changed, "utf8");
+      },
+    },
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /写前发现内容变了/);
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), changed, "改盘后的文件原样保留");
+  assert.equal(existsSync(join(wiringRoot("project", f.projectRoot, f.home), "backups")), false, "还没备份就停了");
+
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "planned");
+  assert.equal(entry.files.find((file) => file.path.endsWith("mcp.json"))?.written, false);
+  assert.equal(entry.files.find((file) => file.path.endsWith("mcp.json"))?.backup, undefined);
+});
+
+test("写后验证失败：退 1、partial 写 verified:false、不回滚，repair 能修", async () => {
+  const f = prepared();
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: { writeFile: (path) => writeFileSync(path, "{}", "utf8") },
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /验证没全过|写后内容跟预期对不上/);
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), "{}", "不回滚");
+
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "partial");
+  const record = entry.files.find((file) => file.path.endsWith("mcp.json"));
+  assert.equal(record?.written, true);
+  assert.equal(record?.verified, false);
+
+  const repaired = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+  });
+  assert.equal(repaired.code, 0, f.lines.join("\n"));
+});

@@ -2,7 +2,7 @@
 // 选择哪些宿主、在哪个项目里接线，都由用户明确指定；工具只动选定目标。
 // 密钥全程不看——接线不依赖任何 API key 配置。
 
-import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
+import { runHostOperation, runHostStatus, type HostVerifyLevel } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
 
 export interface HostCommandOptions {
@@ -31,6 +31,7 @@ ${hosts}
 Options:
   --project <dir>          项目目录（默认当前目录）
   --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
+  --verify <level>         connect / repair 装完验证：config（只配置层）/ session（默认，加会话层）/ deep（再加进程层）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
@@ -41,6 +42,15 @@ Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 证明不了
 /** --dry-run 只对写操作成立：status / list / preview 带它是用法错。 */
 function rejectDryRun(command: string, err: (text: string) => void): number {
   err(`ans host: ${command} 不支持 --dry-run（只有 connect / repair / remove 能带；preview 本身就是 connect 的 dry-run）\n`);
+  return 2;
+}
+
+function isVerifyLevel(value: string): value is HostVerifyLevel {
+  return value === "config" || value === "session" || value === "deep";
+}
+
+function rejectVerify(command: string, err: (text: string) => void): number {
+  err(`ans host: ${command} 不支持 --verify（只有 connect / repair 能带；--dry-run 不跑探针）\n`);
   return 2;
 }
 
@@ -55,6 +65,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const [command, ...rest] = args;
   let projectRoot: string | undefined;
   let dryRun = false;
+  let verify: HostVerifyLevel = "session";
+  let verifyGiven = false;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -71,6 +83,23 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       projectRoot = arg.slice("--project=".length);
     } else if (arg === "--dry-run") {
       dryRun = true;
+    } else if (arg === "--verify") {
+      const next = rest[i + 1];
+      if (next === undefined || !isVerifyLevel(next)) {
+        err("ans host: --verify 需要 config / session / deep 之一\n");
+        return 2;
+      }
+      verify = next;
+      verifyGiven = true;
+      i++;
+    } else if (arg.startsWith("--verify=")) {
+      const value = arg.slice("--verify=".length);
+      if (!isVerifyLevel(value)) {
+        err(`ans host: --verify 不认识 ${value}（可用：config、session、deep）\n`);
+        return 2;
+      }
+      verify = value;
+      verifyGiven = true;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
@@ -82,7 +111,14 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun };
+  if (verifyGiven && dryRun) {
+    err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect --verify 验）\n");
+    return 2;
+  }
+  if (verifyGiven && command !== "connect" && command !== "repair") {
+    return rejectVerify(command, err);
+  }
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun, verify };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);
