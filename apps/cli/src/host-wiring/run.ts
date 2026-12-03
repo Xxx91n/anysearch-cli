@@ -863,9 +863,6 @@ export async function runHostOperation(
     }
   }
 
-  // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
-  for (const line of foreignKept) human(line + "\n");
-
   // journal 收尾先落 done：探针最长 60 秒，不能让它把「配置已经写完」拖成
   // 一条中断记录，让下次 status 误报「有文件写了但没验证」。
   // 基线记全单元（不只本次动过的）：unchanged 的单元也记下来，下次用户改动时
