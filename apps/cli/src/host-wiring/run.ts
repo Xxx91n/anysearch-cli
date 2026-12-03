@@ -11,6 +11,12 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
 import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import {
+  fileToJson, operationJson, statusJson,
+  type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
+  type HostStatusInstallBlock, type HostStatusVerificationBlock, type HostStatusWiringBlock,
+  type HostStatusWiringHost,
+} from "./report.js";
 import { PRODUCT_COMMANDS } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
@@ -37,6 +43,8 @@ export interface HostRunOptions {
   env?: NodeJS.ProcessEnv;
   /** 只算会改什么：不写文件、不落日志（preview 恒为 true）。 */
   dryRun?: boolean;
+  /** stdout 只出一份 JSON 文档；人话全走 stderr。 */
+  json?: boolean;
   /** 写盘的可注入点（测试用；不传时行为不变）。 */
   write?: HostWriteSeam;
 }
@@ -177,6 +185,32 @@ function applyUnit(
   } catch (e) {
     return { ok: false, message: (e as Error).message };
   }
+}
+
+/** 本次方向真正会动文件的单元（add/replace 或 remove）。 */
+function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPlan[] {
+  return file.units.filter((u) =>
+    mode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace",
+  );
+}
+
+/**
+ * 按计划把本次要动的单元依次应用到原文上，得到「计划后文本」（dry-run 的
+ * afterHash 用）。文件本来不存在且没有写入 → null。
+ */
+function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): string | null {
+  const acting = actingUnitsOf(file, mode);
+  if (file.currentText === null && acting.length === 0) return null;
+  let text = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+  for (const unit of acting) {
+    const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
+    const applied = applyUnit(text, unit, action, file.file.format);
+    // 计划本身写不出来时，afterHash 退回原文：报告如实说「算不出计划后文本」，
+    // 不编一个假哈希。
+    if (!applied.ok) return file.currentText;
+    text = applied.text;
+  }
+  return text;
 }
 
 /**
@@ -466,52 +500,79 @@ export function runHostOperation(
   const writes = planHasWrites(plan, effectiveMode);
   const foreignKept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
 
+  // --json：stdout 只留一份文档，人话一律改走 stderr。真跑时写过的文件把实际
+  // 写后文本记下来（afterHash 用实际值），没写到的按计划后文本算。
+  const human = opts.json ? err : out;
+  const afterTexts = new Map<string, string | null>();
+  const backups = new Map<string, string>();
+  const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
+    if (opts.json) {
+      const files: HostJsonFile[] = plan.files.map((file) => fileToJson(file, {
+        beforeText: file.currentText,
+        afterText: afterTexts.has(file.absPath) ? afterTexts.get(file.absPath)! : plannedAfterText(file, effectiveMode),
+        ...(backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
+      }));
+      out(JSON.stringify(operationJson({
+        command: `ans host ${op}`,
+        action: op === "preview" ? "connect" : op,
+        host: host.id,
+        projectRoot,
+        dryRun,
+        exitCode: code,
+        files,
+        nextSteps,
+      }), null, 2) + "\n");
+    }
+    return { code, plan };
+  };
+  const repairStep = `ans host repair ${host.id}`;
+
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
-    out(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
-      out(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
+      human(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
     } else if (pendingInterruption) {
-      out(interruptionNotice(pendingInterruption, host.id, writes));
+      human(interruptionNotice(pendingInterruption, host.id, writes));
     }
-    for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
+    for (const line of renderPlan(plan, effectiveMode)) human(line + "\n");
     if (blocked) {
       // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
-      out(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return { code: 1, plan };
+      human(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+      return finish(1, [repairStep]);
     }
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
-      if (!verifyInterruptedRecord(plan, interruptedBefore, out)) {
-        out(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-        return { code: 1, plan };
+      if (!verifyInterruptedRecord(plan, interruptedBefore, human)) {
+        human(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+        return finish(1, [repairStep]);
       }
-      out("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
-      return { code: 0, plan };
+      human("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
+      return finish(0);
     }
     if (!writes && pendingInterruption) {
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       const lead = foreignKept.length > 0 ? FOREIGN_KEPT_PHRASE : "没有要改的条目";
-      out(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return { code: 1, plan };
+      human(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+      return finish(1, [repairStep]);
     }
     if (writes) {
-      out(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+      human(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
     } else if (foreignKept.length > 0) {
-      out(`结论：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+      human(`结论：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
     } else {
-      out(effectiveMode === "remove"
+      human(effectiveMode === "remove"
         ? `结论：没有我们的条目，无需移除（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`
         : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
     }
-    return { code: 0, plan };
+    return finish(0);
   }
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
-    for (const line of renderBlocked(plan, op)) out(line + "\n");
-    return { code: 1, plan };
+    for (const line of renderBlocked(plan, op)) human(line + "\n");
+    return finish(1, ["先处理冲突/阻塞（看 files[].units[].reason），再重跑这次命令"]);
   }
 
   // ---- 幂等：没有要写的东西 ----
@@ -519,34 +580,34 @@ export function runHostOperation(
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
     if (interruptedBefore) {
-      const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
+      const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, human);
       if (closed) {
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
-        for (const line of foreignKept) out(line + "\n");
-        out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
-        return { code: 0, plan };
+        for (const line of foreignKept) human(line + "\n");
+        human(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
+        return finish(0);
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
-      out(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
-      return { code: 1, plan };
+      human(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
+      return finish(1, [repairStep]);
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
     // 移除撞上别人的同名条目时照样点名保留，不让用户只看到「文件没动」以为清干净了。
     if (pendingInterruption) {
-      for (const line of foreignKept) out(line + "\n");
-      out(interruptionNotice(pendingInterruption, host.id, false));
-      out(foreignKept.length > 0
+      for (const line of foreignKept) human(line + "\n");
+      human(interruptionNotice(pendingInterruption, host.id, false));
+      human(foreignKept.length > 0
         ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}，${INTERRUPTION_PHRASE.real}；${UNTOUCHED_PHRASE.real}。\n`
         : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；${INTERRUPTION_PHRASE.real}。\n`);
-      return { code: 1, plan };
+      return finish(1, [repairStep]);
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
     // 不能只说「幂等」让人以为清干净了。
-    for (const line of foreignKept) out(line + "\n");
-    out(foreignKept.length > 0
+    for (const line of foreignKept) human(line + "\n");
+    human(foreignKept.length > 0
       ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE.real}。\n`
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
-    return { code: 0, plan };
+    return finish(0);
   }
 
   // ---- 写阶段 ----
@@ -576,15 +637,13 @@ export function runHostOperation(
   for (const root of roots) appendEntry(root, plannedEntry);
 
   if (pendingInterruption) {
-    out(interruptionNotice(pendingInterruption, host.id, true));
+    human(interruptionNotice(pendingInterruption, host.id, true));
   }
 
-  out(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
+  human(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
   let failed = false;
   for (const file of plan.files) {
-    const actingUnits = file.units.filter((u) =>
-      effectiveMode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace",
-    );
+    const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     let currentText = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
@@ -592,12 +651,12 @@ export function runHostOperation(
     if (file.exists) {
       const now = readFileSyncSafe(file.absPath);
       if (now === null) {
-        out(`  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了，这个文件不动\n`);
+        human(`  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了，这个文件不动\n`);
         failed = true;
         break;
       }
       if (file.currentText !== null && now !== file.currentText) {
-        out(`  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
+        human(`  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
         failed = true;
         break;
       }
@@ -607,6 +666,7 @@ export function runHostOperation(
     if (file.exists && file.currentText !== null) {
       const root = wiringRoot(file.file.scope, projectRoot, home);
       backupPath = backupFile(root, entryId, file.absPath, file.currentText);
+      if (backupPath) backups.set(file.absPath, backupPath);
       const record = fileRecords.find((r) => r.path === file.absPath);
       if (record) record.backup = backupPath;
     }
@@ -615,13 +675,13 @@ export function runHostOperation(
       const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
       const applied = applyUnit(currentText, unit, action as "add" | "replace" | "remove", file.file.format);
       if (!applied.ok) {
-        out(`  ! ${file.absPath} → ${unit.unit.id}：编辑失败，这一步停了——${applied.message}\n`);
+        human(`  ! ${file.absPath} → ${unit.unit.id}：编辑失败，这一步停了——${applied.message}\n`);
         failed = true;
         break;
       }
       currentText = applied.text;
       const mark = actionMark(action);
-      out(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
+      human(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
       // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
       // 归因（你改过 vs 没有写入记录）才准。
       if (effectiveMode !== "remove") unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
@@ -631,10 +691,11 @@ export function runHostOperation(
     try {
       writeAtomic(file.absPath, currentText, entryId, opts.write);
     } catch (e) {
-      out(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
+      human(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
       failed = true;
       break;
     }
+    afterTexts.set(file.absPath, currentText);
     // journal：该文件写完（partial 行）——按路径更新既有记录，未写文件仍在列表里。
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (record) {
@@ -650,16 +711,14 @@ export function runHostOperation(
   }
 
   if (failed) {
-    out(`${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`);
-    return { code: 1, plan };
+    human(`${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`);
+    return finish(1, [repairStep]);
   }
 
   // ---- 写后验证 ----
   let verified = true;
   for (const file of plan.files) {
-    const actingUnits = file.units.filter((u) =>
-      effectiveMode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace",
-    );
+    const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     const expectedById = new Map<string, string | undefined>();
     for (const u of actingUnits) {
@@ -669,15 +728,15 @@ export function runHostOperation(
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (check.ok) {
       if (record) record.verified = true;
-      out(`  ✓ ${file.absPath}：写后验证通过\n`);
+      human(`  ✓ ${file.absPath}：写后验证通过\n`);
     } else {
       verified = false;
-      for (const problem of check.problems) out(`  ! ${file.absPath}：${problem}\n`);
+      for (const problem of check.problems) human(`  ! ${file.absPath}：${problem}\n`);
     }
   }
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
-  for (const line of foreignKept) out(line + "\n");
+  for (const line of foreignKept) human(line + "\n");
 
   // journal 收尾：done 行。基线记全单元（不只本次动过的）：unchanged 的单元也
   // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有写入记录」）。
@@ -697,32 +756,48 @@ export function runHostOperation(
 
   // ---- 收尾 ----
   if (verified) {
-    out(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
+    human(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
     if (op !== "remove") {
-      out("待办（配置写入不代表宿主已生效）：\n");
-      for (const todo of host.todoAfterConnect) out(`  - ${todo}\n`);
+      human("待办（配置写入不代表宿主已生效）：\n");
+      for (const todo of host.todoAfterConnect) human(`  - ${todo}\n`);
     } else {
-      out("移除只摘了本工具在宿主配置里的条目；资料、对话、账目和凭据都没动。\n");
+      human("移除只摘了本工具在宿主配置里的条目；资料、对话、账目和凭据都没动。\n");
     }
-  } else {
-    out(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
+    return finish(0, op !== "remove" ? [...host.todoAfterConnect] : []);
   }
-  return { code: verified ? 0 : 1, plan };
+  human(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
+  return finish(1, [repairStep]);
 }
 
 // ---------------------------------------------------------------------------
-// status：分层报告（安装 / 接线 / 宿主验证 / 能力）
+// status：先算结构（安装 / 接线 / 能力 / 宿主验证），再渲染人话
 // ---------------------------------------------------------------------------
+
+export interface HostStatusReport {
+  install: HostStatusInstallBlock;
+  wiring: HostStatusWiringBlock;
+  capability: HostStatusCapabilityBlock;
+  verification: HostStatusVerificationBlock;
+  /** 按宿主分组（不带宿主名查全部时有多项）。每项离线时省略 verification。 */
+  hosts: HostStatusHostEntry[];
+}
+
+export interface HostStatusResult {
+  code: number;
+  /** 用法错（退 2）时没有报告：stdout 不产出文档。 */
+  report?: HostStatusReport;
+}
 
 export function runHostStatus(
   hostIds: string[],
   opts: HostRunOptions = {},
-): HostRunResult {
+): HostStatusResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
-  const lines: string[] = [];
+  // --json：stdout 只留一份文档，人话全走 stderr。
+  const human = opts.json ? err : out;
   // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
   // 了 ! 就该让 `ans host status && ...` 停下来）。安装层缺 bin 是环境信息——
   // 报告里说清，但不改退出码，也不用 ! 占同一个记号。
@@ -730,15 +805,6 @@ export function runHostStatus(
   if (!existsSync(projectRoot)) {
     err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
-  }
-
-  // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
-  lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
-  const missing = PRODUCT_COMMANDS.filter((b) => !binOnPath(b));
-  if (missing.length === 0) {
-    lines.push(`  ✓ 全部就位（${PRODUCT_COMMANDS.length} 个 bin 都能找到）`);
-  } else {
-    lines.push(`  未找到：${missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
   // 用法错在打报告之前整体退：先把宿主 id 全校验一遍，免得循环里退 2 时把前面
@@ -753,43 +819,133 @@ export function runHostStatus(
   });
   if (hosts.some((h) => h === null)) return { code: 2 };
 
-  // 接线层 + 宿主验证层。
+  // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
+  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin) }));
+  const install: HostStatusInstallBlock = {
+    commands,
+    missing: commands.filter((c) => !c.found).map((c) => c.bin),
+  };
+
+  // 接线层 + 宿主分组。
+  const wiringHosts: HostStatusWiringHost[] = [];
+  const hostEntries: HostStatusHostEntry[] = [];
+  const nextSteps: string[] = [];
   for (const host of hosts as HostDef[]) {
     const plan = computePlan(host, "connect", { projectRoot, home });
-    if (planHasConflicts(plan)) {
+    const conflict = planHasConflicts(plan);
+    if (conflict) {
       attention = true;
+      nextSteps.push(`先处理 ${host.id} 的冲突（看 files[].units[].reason），再重跑 ans host status`);
     }
-    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
     const interrupted = probeInterruptedForHost(host, projectRoot, home);
     if (interrupted) {
       attention = true;
-      const unwritten = interrupted.files.filter((f) => !f.written).map((f) => f.path);
-      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
-        unwritten.length > 0 ? unwritten.join("、") + " 没写" : "有文件写了但没验证"
-      }——先跑 ans host repair ${host.id} 续上`);
+      wiringHosts.push({
+        host: host.id,
+        conflict,
+        interrupted: {
+          op: interrupted.op,
+          ts: interrupted.ts,
+          files: interrupted.files.filter((f) => !f.written).map((f) => f.path),
+        },
+      });
+      nextSteps.push(`ans host repair ${host.id}`);
+    } else {
+      wiringHosts.push({ host: host.id, conflict });
     }
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        lines.push(`  ${statusMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${
-          unit.action === "unchanged" ? "在位（内容就是想要的）" : unit.note}`);
-      }
-    }
-    lines.push("  [宿主验证] 未验证——本工具只证明配置写入；宿主真实执行见各专文记录，不冒充跑过");
+    hostEntries.push({
+      host: host.id,
+      files: plan.files.map((file) => fileToJson(file, {
+        beforeText: file.currentText,
+        afterText: file.currentText,
+      })),
+    });
   }
 
   // 能力层：模型能力独立标未配置——只看「设了没」，不读值本身；
   // 缺配置不阻断接入，两层各说各的。
   const env = opts.env ?? process.env;
-  lines.push("[能力] 模型能力（独立于接线，缺配置不阻断接入；只看设没设，不显示值）：");
   const envKeys = ["ANS_LLM_API_KEY", "ANYSEARCH_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY"];
-  for (const key of envKeys) {
-    lines.push(`  · ${key}：${env[key] && String(env[key]).length > 0 ? "已设置" : "未设置"}`);
-  }
   const llm = resolveLlmConfig({ cwd: projectRoot, home, env, warn: () => {} });
-  lines.push(`  · 模型 provider：${llm.provider ? `已配置（${llm.sources.provider ?? "?"} 层）` : "未配置"}`);
-  lines.push(`  · 模型 model：${llm.model ? `已配置（${llm.sources.model ?? "?"} 层）` : "未配置"}`);
-  lines.push("  · 密钥本身一个都不看：接线命令全程不读密钥值；这里只报设没设");
+  const capability: HostStatusCapabilityBlock = {
+    env: envKeys.map((key) => ({ key, set: Boolean(env[key] && String(env[key]).length > 0) })),
+    provider: llm.provider
+      ? { configured: true, ...(llm.sources.provider ? { source: llm.sources.provider } : {}) }
+      : { configured: false },
+    model: llm.model
+      ? { configured: true, ...(llm.sources.model ? { source: llm.sources.model } : {}) }
+      : { configured: false },
+  };
 
-  out(lines.join("\n") + "\n");
-  return { code: attention ? 1 : 0 };
+  // 宿主层机器做不到：永远 unchecked，说清还差什么，不冒充跑过。
+  const verification: HostStatusVerificationBlock = {
+    state: "unchecked",
+    detail: "本工具只证明配置写入；宿主真实执行见各专文记录，不冒充跑过",
+  };
+
+  const code = attention ? 1 : 0;
+  const report: HostStatusReport = {
+    install,
+    wiring: { hosts: wiringHosts },
+    capability,
+    verification,
+    hosts: hostEntries,
+  };
+
+  // ---- 渲染人话 ----
+  const lines: string[] = [];
+  lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
+  if (install.missing.length === 0) {
+    lines.push(`  ✓ 全部就位（${install.commands.length} 个 bin 都能找到）`);
+  } else {
+    lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
+  }
+
+  for (const wiringHost of wiringHosts) {
+    const host = getHost(wiringHost.host);
+    const entry = hostEntries.find((h) => h.host === wiringHost.host);
+    if (!host || !entry) continue;
+    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
+    const interrupted = wiringHost.interrupted;
+    if (interrupted) {
+      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
+        interrupted.files.length > 0 ? interrupted.files.join("、") + " 没写" : "有文件写了但没验证"
+      }——先跑 ans host repair ${host.id} 续上`);
+    }
+    for (const file of entry.files) {
+      for (const unit of file.units) {
+        lines.push(`  ${statusMark(unit.action)} ${file.path} → ${unit.id}：${
+          unit.action === "unchanged" ? "在位（内容就是想要的）" : unit.note}`);
+      }
+    }
+  }
+
+  lines.push("[能力] 模型能力（独立于接线，缺配置不阻断接入；只看设没设，不显示值）：");
+  for (const item of capability.env) {
+    lines.push(`  · ${item.key}：${item.set ? "已设置" : "未设置"}`);
+  }
+  lines.push(`  · 模型 provider：${capability.provider.configured ? `已配置（${capability.provider.source ?? "?"} 层）` : "未配置"}`);
+  lines.push(`  · 模型 model：${capability.model.configured ? `已配置（${capability.model.source ?? "?"} 层）` : "未配置"}`);
+  lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
+
+  for (const entry of hostEntries) {
+    lines.push(`[宿主验证] ${entry.host}：未验证——${verification.detail}`);
+  }
+
+  human(lines.join("\n") + "\n");
+  if (opts.json) {
+    out(JSON.stringify(statusJson({
+      host: hostIds.length === 1 ? hostIds[0] : null,
+      projectRoot,
+      exitCode: code,
+      files: hostEntries.flatMap((entry) => entry.files),
+      nextSteps: [...new Set(nextSteps)],
+      install,
+      wiring: { hosts: wiringHosts },
+      capability,
+      // 离线不传 verification（字段省略，不是 null）；四块结构仍在返回值里。
+      hosts: hostEntries,
+    }), null, 2) + "\n");
+  }
+  return { code, report };
 }
