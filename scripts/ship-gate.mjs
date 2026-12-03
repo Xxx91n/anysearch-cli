@@ -461,6 +461,9 @@ function stepStaticAssertions() {
     const jsonStart = cli.indexOf("if (isJson) {");
     const jsonEnd = cli.indexOf("return searchExitCode", jsonStart);
     if (jsonStart < 0 || jsonEnd <= jsonStart) fail("1j: --json branch not found");
+    const writeAt = cli.indexOf("process.stdout.write(");
+    if (writeAt < jsonStart || writeAt > jsonEnd) fail("1j: the stdout write must live in the --json branch");
+    if (/console\.log/.test(cli.slice(0, jsonStart))) fail("1j: text output before the --json branch");
     const jsonBranch = cli.slice(jsonStart, jsonEnd);
     if (!jsonBranch.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
     if (/console\.log/.test(jsonBranch)) fail("1j: CLI --json branch writes console.log");

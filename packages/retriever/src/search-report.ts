@@ -138,8 +138,9 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** The page size `ans search` asks providers for; the engine caps at the
- * request. A report publishes this same number as its default page. */
+/** Hard result-page bound: a report slices to this many. `ans search` also
+ * asks providers for this number, so its document is not cut; `search_web`
+ * leaves the pool whole and shows the difference as totalResults/showing. */
 export const SEARCH_RESULT_PAGE = 10;
 
 /** `ans search --json`'s document. Its bytes predate the report, so the keys
