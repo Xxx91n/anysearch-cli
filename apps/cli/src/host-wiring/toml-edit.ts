@@ -5,7 +5,7 @@
 // 段内容解析（判定归属、做规范化比较）。
 
 import { parse as tomlParse } from "smol-toml";
-import { ANS_COMMAND_RE } from "./ownership.js";
+import { classifyHookList } from "./ownership.js";
 import { isRecord } from "../type-guards.js";
 
 export interface TomlEditError {
@@ -294,33 +294,15 @@ export function readTomlNamedTable(text: string, name: string): Record<string, u
 
 /** Codex [[hooks.X]] 段的 hooks 数组里认得出我们的 bin → 归属本工具。 */
 export function codexHookSegmentIsOurs(values: Record<string, unknown>): boolean {
-  const hooks = values["hooks"];
-  if (!Array.isArray(hooks)) return false;
-  for (const h of hooks) {
-    if (h === null || typeof h !== "object") continue;
-    const command = (h as Record<string, unknown>).command;
-    if (typeof command === "string" && ANS_COMMAND_RE.test(command)) return true;
-  }
-  return false;
+  return classifyHookList(values["hooks"]) !== "none";
 }
 
 /**
  * 判定一段 [[hooks.X]] 是否「混合组」：hooks[] 里既有我们的命令、也有别人的。
- * 这种段删整段会连别人的命令删掉——上层保留现场报冲突。我们从不往别人的段里
- * 加命令，混合段只可能由用户手工编辑产生。
+ * 这种段删整段会连别人的条目一起删掉——上层保留现场报冲突。
  */
 export function codexHookSegmentIsMixed(values: Record<string, unknown>): boolean {
-  const hooks = values["hooks"];
-  if (!Array.isArray(hooks) || hooks.length === 0) return false;
-  let ours = 0;
-  let theirs = 0;
-  for (const h of hooks) {
-    if (h === null || typeof h !== "object") continue;
-    const command = (h as Record<string, unknown>).command;
-    if (typeof command === "string" && ANS_COMMAND_RE.test(command)) ours++;
-    else theirs++;
-  }
-  return ours > 0 && theirs > 0;
+  return classifyHookList(values["hooks"]) === "mixed";
 }
 
 // ---------------------------------------------------------------------------

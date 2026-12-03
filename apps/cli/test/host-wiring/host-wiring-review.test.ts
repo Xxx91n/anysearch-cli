@@ -220,7 +220,7 @@ test("幂等路径收尾中断记录：文件都写完了但没记 done → repa
   void doneUnits;
 });
 
-test("移除后再接入：基线不被移除记录清零，不误报「没有我们写过的记录」", async () => {
+test("移除后再接入：基线不被移除记录清零，不误报别人的条目或没有写入记录", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
@@ -234,9 +234,10 @@ test("移除后再接入：基线不被移除记录清零，不误报「没有�
   const rc = await runHostOperation("connect", "claude", { stdout: (t) => reconnectLines.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(rc.code, 0, reconnectLines.join("\n"));
   const text = reconnectLines.join("\n");
-  // 走 add（还没有我们的条目，准备新增），不是 conflict（没有我们写过的记录）。
+  // 走 add（还没有我们的条目，准备新增），不是 conflict（别人的同名条目或没有写入记录）。
   assert.ok(text.includes("准备新增"), "re-add, not conflict");
-  assert.ok(!text.includes("没有我们写过的记录"), "not misattributed as foreign");
+  assert.ok(!text.includes("同名但不是本工具的条目"), "not misattributed as foreign");
+  assert.ok(!text.includes("没有写入记录"), "not misattributed as no-record");
   // 写完的文件里我们的条目在，别人家的还在。
   const mcp = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(mcp.ok);

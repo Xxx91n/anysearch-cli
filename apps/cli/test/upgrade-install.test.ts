@@ -21,6 +21,7 @@ import {
   applyInstallPlan,
   globalBinDir,
   inspectInstall,
+  installedProductPackages,
   PRODUCT_COMMANDS,
   resolveNpmPrefix,
 } from "../src/install-layout";
@@ -568,6 +569,50 @@ async function main(): Promise<void> {
       check("14: PRODUCT_COMMANDS 和 package.json 的 bin 一致",
         JSON.stringify(fromCode) === JSON.stringify(fromManifest),
         "代码里：" + fromCode.join(",") + " / package.json：" + fromManifest.join(","));
+    }
+
+    // ---- 15. MANAGED_PACKAGE_NAME 防注入边界与 PACKAGE_IN_PATH 识别 --------
+    //
+    // 包名来自全局 node_modules 里的 package.json，会被拼进 npm rm -g；
+    // 含 cmd.exe 元字符（&、|、^）、空白或缺少包名段的非法名字必须拦掉，
+    // 合法包名与正反斜杠路径里的包名必须照常认出。
+    {
+      const prefix = join(root, "pkg-name-boundary");
+      const scopeDir = join(prefix, "node_modules", "@anysearch-cli");
+      const writeManifest = (folder: string, pkgName: string): void => {
+        const dir = join(scopeDir, folder);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(
+          join(dir, "package.json"),
+          JSON.stringify({ name: pkgName, version: "0.2.0", bin: {} }) + "\n",
+          "utf8",
+        );
+      };
+      writeManifest("cli", "@anysearch-cli/cli");
+      writeManifest("foo.bar_baz-1", "@anysearch-cli/foo.bar_baz-1");
+      // 目录名用安全 ASCII（兼容 Windows NTFS），只在 package.json.name 里放恶意/非法包名。
+      writeManifest("bad-amp", "@anysearch-cli/a&b");
+      writeManifest("bad-pipe", "@anysearch-cli/a|b");
+      writeManifest("bad-caret", "@anysearch-cli/a^b");
+      writeManifest("bad-space", "@anysearch-cli/a b");
+      writeManifest("bad-bare", "@anysearch-cli");
+      writeManifest("bad-scope", "@other/cli");
+
+      const foundNames = installedProductPackages(prefix).map((p) => p.name);
+      check("15: 只接受本作用域合法包名，拦掉元字符/空白/缺段/异域包名",
+        JSON.stringify(foundNames) === JSON.stringify(["@anysearch-cli/cli", "@anysearch-cli/foo.bar_baz-1"]),
+        JSON.stringify(foundNames));
+
+      writeShim(prefix, "ans-mcp", "node_modules/@anysearch-cli/x/index.cjs");
+      writeShim(prefix, "ans-plugin-server", "node_modules\\@anysearch-cli\\win-pkg\\index.cjs");
+      const insp = inspectInstall(prefix, "测试");
+      const byName = (name: string) => insp.commands.find((c) => c.name === name);
+      check("15: PACKAGE_IN_PATH 认得出 POSIX 路径里的包名",
+        byName("ans-mcp")?.packageName === "@anysearch-cli/x",
+        JSON.stringify(byName("ans-mcp")));
+      check("15: PACKAGE_IN_PATH 认得出 Windows 反斜杠路径里的包名",
+        byName("ans-plugin-server")?.packageName === "@anysearch-cli/win-pkg",
+        JSON.stringify(byName("ans-plugin-server")));
     }
   } finally {
     try { rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }

@@ -18,7 +18,7 @@ import {
   findOurArrayTables, codexHookSegmentIsOurs, canonicalJson, readTomlNamedTable,
 } from "./toml-edit.js";
 import {
-  computePlan, planHasConflicts, planHasWrites,
+  computePlan, planHasConflicts, planHasWrites, isEmptySlotValue,
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
@@ -239,7 +239,8 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
     if (unit.type === "json-key") {
       const probe = readJsoncPath(text, unit.path);
       if (!probe.ok) return { message: probe.error.message };
-      return { canonical: probe.value === undefined ? undefined : canonicalJson(probe.value) };
+      // 跟计划用同一份「槽位里有没有内容」：空壳按没值算，收尾判定才不会两边不一致。
+      return { canonical: isEmptySlotValue(probe.value) ? undefined : canonicalJson(probe.value) };
     }
     if (unit.type === "json-hook-array") {
       const ours = findOurItems(text, unit.path);
@@ -255,7 +256,7 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
       const seg = readTomlNamedTable(text, unit.name);
       if (seg === undefined) return { canonical: undefined };
       if ("reason" in seg) return { message: String(seg.message) };
-      return { canonical: canonicalJson(seg) };
+      return { canonical: isEmptySlotValue(seg) ? undefined : canonicalJson(seg) };
     }
     if (unit.type === "toml-array-table") {
       const ours = findOurArrayTables(text, unit.name, codexHookSegmentIsOurs);
@@ -305,9 +306,10 @@ function verifyInterruptedRecord(
       }
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
-    // 方向就是我们的条目不在）。verifyFile 重读磁盘比对。
+    // 方向就是我们的条目不在）。foreign 本来就不是我们的，留着不动不算没做完。
     const expectedById = new Map<string, string | undefined>();
     for (const unit of file.units) {
+      if (mode === "remove" && unit.ownership === "none") continue;
       expectedById.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
     }
     const check = verifyFile(file, expectedById);
@@ -371,12 +373,9 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
-/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，repair 不说「接入」。 */
-function idleConclusion(mode: PlanMode, op: HostOp | "preview"): string {
-  return mode === "remove"
-    ? "结论：没有我们的条目，无需移除（幂等）。"
-    : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
-}
+const FOREIGN_KEPT_PHRASE = "没有我们的条目（上面点名的是别人的，保留）";
+const UNTOUCHED_PHRASE = { "dry-run": "本次一个字节都没写", real: "文件一个都没动" } as const;
+const INTERRUPTION_PHRASE = { "dry-run": "中断也没续上（上面那条）", real: "中断没续上，所以不退 0" } as const;
 
 /** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
 function closeoutFailedLine(prefix: string): string {
@@ -394,6 +393,13 @@ function conflictLines(plan: HostPlan): string[] {
     }
   }
   return lines;
+}
+
+/** 移除时点名「同名但不是本工具的」条目：退 0 不等于什么都没发生，不能只说幂等。 */
+function foreignKeptLines(plan: HostPlan): string[] {
+  return plan.files.flatMap((file) => file.units
+    .filter((unit) => unit.action === "n/a" && unit.ownership === "none")
+    .map((unit) => `  · ${file.absPath} → ${unit.unit.id}：${unit.note}`));
 }
 
 /**
@@ -455,9 +461,10 @@ export function runHostOperation(
   const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   const plan = computePlan(host, effectiveMode, { projectRoot, home });
-  // 先算结论，再定退出码：拦住的东西和要做的改动都从同一份计划来。
+  // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
+  const foreignKept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
@@ -470,24 +477,34 @@ export function runHostOperation(
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
       // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
-      out("结论：上面 ! 的冲突/阻塞要先处理；本次一个字节都没写。\n");
+      out(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
       if (!verifyInterruptedRecord(plan, interruptedBefore, out)) {
-        out(closeoutFailedLine("结论：") + "本次一个字节都没写。\n");
+        out(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
         return { code: 1, plan };
       }
       out("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
       return { code: 0, plan };
     }
     if (!writes && pendingInterruption) {
-      out("结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
+      // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
+      const lead = foreignKept.length > 0 ? FOREIGN_KEPT_PHRASE : "没有要改的条目";
+      out(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
-    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op) + "\n");
+    if (writes) {
+      out(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+    } else if (foreignKept.length > 0) {
+      out(`结论：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+    } else {
+      out(effectiveMode === "remove"
+        ? `结论：没有我们的条目，无需移除（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`
+        : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+    }
     return { code: 0, plan };
   }
 
@@ -504,20 +521,31 @@ export function runHostOperation(
     if (interruptedBefore) {
       const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, out);
       if (closed) {
-        out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
+        // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
+        for (const line of foreignKept) out(line + "\n");
+        out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
         return { code: 0, plan };
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
-      out(closeoutFailedLine(`修复 ${host.id}：`) + "这次没写文件。\n");
+      out(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
       return { code: 1, plan };
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
+    // 移除撞上别人的同名条目时照样点名保留，不让用户只看到「文件没动」以为清干净了。
     if (pendingInterruption) {
+      for (const line of foreignKept) out(line + "\n");
       out(interruptionNotice(pendingInterruption, host.id, false));
-      out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
+      out(foreignKept.length > 0
+        ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}，${INTERRUPTION_PHRASE.real}；${UNTOUCHED_PHRASE.real}。\n`
+        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；${INTERRUPTION_PHRASE.real}。\n`);
       return { code: 1, plan };
     }
-    out(`${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
+    // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
+    // 不能只说「幂等」让人以为清干净了。
+    for (const line of foreignKept) out(line + "\n");
+    out(foreignKept.length > 0
+      ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE.real}。\n`
+      : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
     return { code: 0, plan };
   }
 
@@ -595,7 +623,7 @@ export function runHostOperation(
       const mark = actionMark(action);
       out(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
       // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
-      // 归因（你改过 vs 没有我们写过的记录）才准。
+      // 归因（你改过 vs 没有写入记录）才准。
       if (effectiveMode !== "remove") unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
     }
     if (failed) break;
@@ -648,8 +676,11 @@ export function runHostOperation(
     }
   }
 
+  // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
+  for (const line of foreignKept) out(line + "\n");
+
   // journal 收尾：done 行。基线记全单元（不只本次动过的）：unchanged 的单元也
-  // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有我们写过的记录」）。
+  // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有写入记录」）。
   if (effectiveMode !== "remove") {
     for (const file of plan.files) {
       for (const unit of file.units) {

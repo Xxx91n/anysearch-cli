@@ -5,7 +5,7 @@
 // 做文本级最小改动——定位目标键/数组元素的准确字符范围，只插入/替换/删除
 // 这一段，每步编辑后再校验一次，写坏文件在落盘前就会被拦下。
 
-import { ANS_COMMAND_RE } from "./ownership.js";
+import { classifyHookEntry } from "./ownership.js";
 
 export interface JsoncEditError {
   /** parse=语法解析失败；shape=结构不符合预期。两者都拒绝动手。 */
@@ -584,25 +584,11 @@ function isBlank(text: string): boolean {
 // 归属信号见 ownership.ts（两个编辑器共用一份，改规则只动那里）。
 
 /**
- * 一个 hooks 条目是否归属本工具。判据（与本仓宿主模板一致）：条目（或其
- * hooks[] 子项）的 command 里认得出我们的 bin。只看 command 是有意的：另一
- * 种形态（command 是 node、脚本路径在 args 里）我们没有宿主在写，按 args 的
- * 内容认条目会把手写条目里提到 anysearch 的别人的钩子也当成自己的删掉。
- * 键名（mcpServers.anysearch / 顶层 anysearch）归属由宿主定义直接给出，不走这里。
+ * 一个 hooks 条目是否归属本工具（只要条目自己或 hooks[] 里认得出我们的命令即算命中，
+ * 混合组再由 hookEntryIsMixed 拦下保留现场）。与命名槽位共用 ownership.ts 的判定。
  */
 export function hookEntryIsOurs(entry: unknown): boolean {
-  if (entry === null || typeof entry !== "object") return false;
-  const record = entry as Record<string, unknown>;
-  if (typeof record.command === "string" && ANS_COMMAND_RE.test(record.command)) return true;
-  const inner = record.hooks;
-  if (Array.isArray(inner)) {
-    for (const h of inner) {
-      if (h === null || typeof h !== "object") continue;
-      const c = (h as Record<string, unknown>).command;
-      if (typeof c === "string" && ANS_COMMAND_RE.test(c)) return true;
-    }
-  }
-  return false;
+  return classifyHookEntry(entry) !== "none";
 }
 
 /**
@@ -625,24 +611,11 @@ export function findOurItems(text: string, path: JsoncPath): number[] | JsoncEdi
 }
 
 /**
- * 判定一个钩子条目是否「混合组」：组内 hooks[] 既有我们的命令、也有别人的
- * 命令。这种组删整条会连别人的命令一起删——上层应保留现场报冲突，或只删
- * 匹配的子项（本工具从不往别人组里加，混合组只可能由用户手工编辑产生）。
+ * 判定一个钩子条目是否「混合组」：既有我们的命令、也有别人的条目。
+ * 这种组删整条会连别人的条目一起删——上层保留现场报冲突。
  */
 export function hookEntryIsMixed(entry: unknown): boolean {
-  if (entry === null || typeof entry !== "object") return false;
-  const record = entry as Record<string, unknown>;
-  const inner = record.hooks;
-  if (!Array.isArray(inner) || inner.length === 0) return false;
-  let ours = 0;
-  let theirs = 0;
-  for (const h of inner) {
-    if (h === null || typeof h !== "object") continue;
-    const c = (h as Record<string, unknown>).command;
-    if (typeof c === "string" && ANS_COMMAND_RE.test(c)) ours++;
-    else theirs++;
-  }
-  return ours > 0 && theirs > 0;
+  return classifyHookEntry(entry) === "mixed";
 }
 
 // ---------------------------------------------------------------------------

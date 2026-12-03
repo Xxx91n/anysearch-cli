@@ -8,7 +8,7 @@ import { accessSync } from "node:fs";
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
   | {
-    /** JSON 对象键：键名即归属（如 mcpServers.anysearch、顶层 anysearch）。 */
+    /** JSON 对象键：键名只是槽位（如 mcpServers.anysearch、顶层 anysearch），归属按内容判。 */
     type: "json-key";
     id: string;
     path: JsoncPath;
@@ -22,7 +22,7 @@ export type UnitDef =
     candidate: unknown;
   }
   | {
-    /** TOML 命名表：[mcp_servers.anysearch] 表名即归属。 */
+    /** TOML 命名表：[mcp_servers.anysearch] 表名只是槽位，归属按内容判。 */
     type: "toml-named-table";
     id: string;
     name: string;
@@ -116,7 +116,7 @@ const CODEX_FILES_UNITS: UnitDef[] = [
   },
 ];
 
-/** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键即归属。 */
+/** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
 const ANTIGRAVITY_MATCHER = "call_mcp_tool|.*ans_.*|.*search_web|.*research_web|.*recall_memory|.*query_knowledge";
 const ANTIGRAVITY_CANDIDATE = {
   PreToolUse: [{ matcher: ANTIGRAVITY_MATCHER, hooks: [{ type: "command", command: "ans-hook-antigravity PreToolUse", timeout: 5 }] }],
@@ -190,7 +190,7 @@ export const HOSTS: Record<string, HostDef> = {
     title: "Antigravity CLI",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
-      "规则兑底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
+      "规则兜底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
     ],
     files: [
       {

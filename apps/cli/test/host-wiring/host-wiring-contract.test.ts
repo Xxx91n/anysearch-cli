@@ -12,7 +12,7 @@ import { appendEntry, wiringRoot } from "../../src/host-wiring/journal.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 
-// 手写的同名条目：没有我们写过的基线 → connect/preview 判冲突。
+// 别人的同名条目：内容里认不出本工具 → connect/preview 判冲突。
 const HANDWRITTEN_ANYSEARCH = [
   "{",
   '  "mcpServers": {',
