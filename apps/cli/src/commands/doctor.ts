@@ -135,10 +135,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // 一份家目录走到底：凭据、配置、宿主接线都从同一个根算，别一半读到临时家目录。
   const configHome = resolveConfigHome();
   const identity = installedProduct();
-  // Design: 四层共用的上下文只在命令层建一次；cwd、configHome 和凭据都在这里
-  // 算好/读好，每层拿到的是同一个项目根、用户根和同一份凭据。凭据文件只读这一次，
-  // 搜索解析器、模型解析器和「user credential file」那一行吃的是同一份结果；
-  // --live 的端点注入跟着上下文透传，测试能把它指到本地假端点。
+  // Design: 凭据、cwd、configHome 只算一次，四层共用。
   const credentialFile = readUserCredentials({ home: configHome });
   const credentials = resolveSearchCredentials(process.env, {
     home: configHome,
