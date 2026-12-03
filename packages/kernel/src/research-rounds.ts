@@ -23,6 +23,7 @@ import { attachAttribution } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
+import { SHOWN_RESULTS } from "./search-report";
 import type { Query, RetrievalObservationSink } from "./ports";
 
 /** The slices of the assembly the loop reads. A test fakes these four. */
@@ -31,13 +32,9 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
-/** How many merged results the response carries. Attribution is derived over
- * exactly this batch, so every claim's sourceKey names a row the caller can
- * open; the merged pool may be longer, and `totalResults` reports that. */
-const RESEARCH_RESULTS_SHOWN = 10;
-
-/** The citation window: the pool's first five. A pre-existing choice that
- * deliberately differs from the results page; not unified here. */
+/** The citation window: the pool's first five.
+ * Design: kept separate from the results page on purpose — it predates this
+ * module, and the spec freezes the two windows as they are. */
 const RESEARCH_CITATIONS_SHOWN = 5;
 
 export interface ResearchRoundsInput {
@@ -221,10 +218,10 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   if (allResults.length > 0) outcome = "answer";
   else if (lastRoundOutcome === "failed") outcome = "empty";
 
-  // The response carries a page of the merged pool, not the pool itself. The
-  // page and attribution read this one array, so an evidence sourceKey always
-  // indexes a row the caller received. `totalResults` keeps the pool count.
-  const displayed = allResults.slice(-RESEARCH_RESULTS_SHOWN);
+  // Design: the response carries a page of the merged pool, not the pool
+  // itself, and attribution reads this one array — an evidence sourceKey must
+  // index a row the caller received. `totalResults` keeps the pool count.
+  const displayed = allResults.slice(-SHOWN_RESULTS);
 
   // Re-derive attribution over the displayed batch so claim evidence sourceKeys
   // point into the same results array the tool returns.

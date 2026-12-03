@@ -34,8 +34,12 @@ export interface AssembleSearchReportInput {
 
 /** The result page a surface publishes. Declared here, not in the serializer:
  * the window is a report fact, and a later multi-round call picks a different
- * window without touching the wire mapping. */
-const SHOWN_RESULTS = 10;
+ * window without touching the wire mapping.
+ *
+ * Design: one page size for every surface — `search_web` publishes the pool's
+ * head, `research_web` its tail; only the edge differs, so the count has one
+ * home instead of one constant per tool. */
+export const SHOWN_RESULTS = 10;
 
 function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry[] {
   const classes = envelope.metadata.providerErrorClasses;

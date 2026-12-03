@@ -98,7 +98,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               // provider answers pass through unmodified.
               // Round-47 fix: stable output shape.
               ...(merged.lastRoundSufficiency ? { sufficiency: merged.lastRoundSufficiency } : {}),
-              // attribution from the merged set (claim-level evidence linkage).
+              // attribution re-derived over the returned page (claim-level
+              // evidence linkage into `results`).
               ...(mergedAttribution ? { attribution: mergedAttribution } : { attribution: null }),
               // abstain marker when the domain gate emptied the pool.
               abstain: lastAbstain,
