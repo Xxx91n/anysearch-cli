@@ -206,12 +206,16 @@ function armStateFields(
  * does not reorder output.
  */
 export function serializeSearchReport(report: SearchReport, surface: SearchReportSurface = "text"): SerializedSearchReport {
-  // Design: every round travels in `rounds[]`; the top-level arm, timing and
-  // sufficiency fields keep describing the last readable round, exactly as
-  // research_web's two halves did before this wire. The failure fields stay the
-  // call-level union.
-  if (report.rounds.length === 0) throw new Error("search report has no rounds");
-  const round = report.rounds[report.rounds.length - 1];
+  // Design: this serializer projects exactly one round because `search_web`
+  // is its only caller; `research_web` builds its own two halves. A
+  // multi-round report fails loudly instead of silently publishing only the
+  // last round. The failure fields stay the call-level union.
+  if (report.rounds.length !== 1) {
+    throw new Error(report.rounds.length === 0
+      ? "search report has no rounds"
+      : "search report has more than one round; this serializer projects one");
+  }
+  const round = report.rounds[0];
   const detail = report.detail;
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
   const attribution = round.attribution ?? null;

@@ -313,7 +313,7 @@ async function main() {
     assert(research?.isError !== true, "4: a cancelled research call is not an error");
     assert(research?.structuredContent?.interrupted === true, "4: the research call says it was interrupted");
     const researchDoc = JSON.parse(String(research?.content?.[0]?.text));
-    assert(researchDoc.rounds.length === 0, "4: the cut-short round had no readable books, so it gets no round report");
+    assert(researchDoc.rounds.length === 0, "4: the cut-short round's arm lists were never read, so it gets no round report");
     assert(research?.structuredContent?.rounds?.length === 0, "4: structuredContent agrees");
     assert(
       JSON.stringify(research?.structuredContent?.providersQueried) === JSON.stringify([]),

@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **报告类型和序列化**（`packages/retriever/src/search-report.ts`）：`SerializedSearchReport` 增加 `rounds: RoundReport[]`；serializer 不再拒绝多轮，顶层臂名单、耗时和 `sufficiency` 仍取最后一轮，失败字段仍是整次调用的并集。`rounds` 在文本和结构化两半里是同一个值，null 占位规则只管顶层。
+- **报告类型和序列化**（`packages/retriever/src/search-report.ts`）：`SerializedSearchReport` 增加 `rounds: RoundReport[]`，serializer 里是这一轮的那一项；顶层臂名单、耗时和 `sufficiency` 仍取这一轮，失败字段仍是整次调用的并集。`rounds` 在文本和结构化两半里是同一个值，null 占位规则只管顶层。
 - **单轮报告的装配只有一处**（`packages/kernel/src/search-report.ts`）：从 `assembleSearchReport` 抽出 `buildRoundReport`，`search_web` 的装配和深研循环共用它，失败提示、`answered` 名单和引擎错误类别不会两处各算一遍。
 - **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名。
 - **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）是本票唯一的改名改型。
@@ -13,9 +13,9 @@
 
 ### Tests
 
-- `packages/retriever/test/search-report.test.ts`：单轮进数组且两半同值；多轮序列化全部轮次，顶层字段取最后一轮。
+- `packages/retriever/test/search-report.test.ts`：单轮进数组且两半同值；多轮仍被 serializer 拒绝（它有单轮调用方，深研自己拼两半）。
 - `packages/kernel/test/research-rounds.test.ts`：每个深度每轮一项并按 1 起编号；取消的轮和读不出来的轮不冒充报告；每项带自己的臂名单、失败（含提示）、耗时、结局、`sufficiency` 和归因。
-- `apps/mcp/test/research-rounds-report.test.ts`（新文件）：把改之前的两半投影冻在测试里，逐键断言除 `rounds` 外一个没变；`armStateUnknown` 时 `partial` 仍缺席；两半的 `rounds` 相同。
+- `apps/mcp/test/research-rounds-report.test.ts`（新文件）：把改之前的两半冻结成字面量，去掉 `rounds` 后按 `JSON.stringify` 逐字节相等；`armStateUnknown` 时 `partial` 仍缺席；两半的 `rounds` 相同。
 - `apps/mcp/test/search-report-source.test.ts`：`search_web` 两半带同一份单轮报告。
 - `apps/mcp/test/research-depth.test.ts`、`provider-elapsed.test.ts`、`cancellation.test.ts`：轮数改读 `rounds.length`；每轮保留自己的耗时表；取消的第一轮不产出假报告。
 

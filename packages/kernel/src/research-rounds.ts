@@ -76,7 +76,7 @@ export interface ResearchRoundsResult {
   attribution: AttributionReport | null;
   /** Rounds actually started, including an aborted or unreadable one. */
   roundsStarted: number;
-  /** One report per round whose books could be read; a round cut off by the
+  /** One report per round whose arm lists could be read; a round cut off by the
    * caller or unreadable for its arm lists is not described here. */
   roundReports: RoundReport[];
   /** The call's verdict, from the merged pool plus the last readable round. */
@@ -196,9 +196,9 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundCancelled = cancelledProviders;
     partial = partial || isPartialPool(cancelledProviders);
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
-    // A readable round tells its own story. The call-level fields below keep
-    // the windows they always had (last round for arms/timing, union for
-    // failures), so a reader can compare one round against the whole call.
+    // Design: only a round whose arm lists could be read gets a report — an
+    // aborted or unreadable round has no trustworthy arm state, so the call
+    // level's `interrupted` / `armStateUnknown` names it instead.
     roundReports.push(buildRoundReport({
       envelope,
       arms,

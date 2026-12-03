@@ -172,7 +172,7 @@ test("one round travels in rounds[], in both halves", () => {
   assert.equal(text.rounds[0].sufficiency, undefined);
 });
 
-test("a multi-round report serializes every round; top-level fields stay last-round", () => {
+test("a multi-round report is refused; search_web has one round", () => {
   const one = report();
   const two = report({
     rounds: [
@@ -183,19 +183,8 @@ test("a multi-round report serializes every round; top-level fields stay last-ro
         failures: [],
         timing: { elapsedMs: 7, providerElapsedMs: { exa: 6 } },
         outcome: "answer",
-        sufficiency: {
-          verdict: "correct",
-          agreement: { jaccardAtK: 1, rboAtK: 1 },
-          volume: { uniqueResults: 1, uniqueDomains: 1, successfulProviders: 1 },
-          spread: { rrfVariance: 0 },
-        },
       },
     ],
   });
-  const wire = serializeSearchReport(two, "structured");
-  assert.equal(wire.rounds.length, 2);
-  assert.deepEqual(wire.rounds.map((round) => round.round), [1, 2]);
-  assert.deepEqual(wire.providersQueried, ["exa"], "the call-level arm list is the last readable round");
-  assert.deepEqual(wire.providerElapsedMs, { exa: 6 });
-  assert.equal(wire.sufficiency?.verdict, "correct");
+  assert.throws(() => serializeSearchReport(two, "structured"), /more than one round/);
 });

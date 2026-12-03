@@ -155,9 +155,9 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             ...(merged.armStateUnknown ? { armStateUnknown: merged.armStateUnknown } : {}),
             // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
             credentialSources: merged.credentialSources,
-            // Same per-round reports as the text half. New field: the text
-            // half's numeric `rounds` became this array (the ticket's one
-            // approved shape change).
+            // Design: the two halves share one `roundReports` value — a shape
+            // change lands in one place, not once per half (#835). The text
+            // half's numeric `rounds` became this array.
             rounds: merged.roundReports,
           };
           return {

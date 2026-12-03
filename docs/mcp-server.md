@@ -155,7 +155,8 @@ pretty-printed JSON document in that text block. Always present: `query`,
 `providerAnswers`, `providersQueried`, `providersCancelled`, `partial`,
 `deadlineMs`, `providerElapsedMs`, `credentialSources`, `attribution` (null when
 the search carried none), `abstain` (null when the run did not abstain),
-`outcome`, and `vertical` (null when no vertical was routed). When the data
+`outcome`, `vertical` (null when no vertical was routed), and `rounds` (one
+report for `search_web`; see below). When the data
 exists it also carries `sufficiency` and the provider-failure fields
 (`providersFailed`, `providerErrorClasses`, `providerErrorHints`,
 `providerBuildErrors`). It carries `outcome`
@@ -173,11 +174,11 @@ placeholder table — the text half writes `abstain`, `attribution` and
 `vertical` as `null` when absent, the structured half leaves them out. A new
 report field appears in both halves because only the serializer writes it.
 
-Both web tools also carry `rounds`: one small report per round whose books were
-readable. `search_web` has exactly one item; `research_web` has one per readable
-round. A round cut off by the caller before its arm lists are read, or one whose
-arm lists are unreadable, gets no item — the call-level `interrupted` or
-`armStateUnknown` names it instead. Each item carries `round` (1-based), `arms`
+Both web tools also carry `rounds`: one small report per round whose arm lists
+could be read. `search_web` has exactly one item; `research_web` has one per
+readable round. A round cut off by the caller before its arm lists are read, or
+one whose arm lists are unreadable, gets no item — the call-level `interrupted`
+or `armStateUnknown` names it instead. Each item carries `round` (1-based), `arms`
 (`queried`, `answered`, `failed`, `cancelled`, `buildErrors`), that round's own
 `failures` (provider, error class, retry-after, hint), `errorClasses` when the
 engine wrote them, `timing` (`elapsedMs`, `providerElapsedMs`), `outcome`, and
@@ -362,11 +363,11 @@ The server follows the MCP rule that an execution failure is an
 | `ans_chat operation=consolidate` did not finish: this run's budget refused a call, a correction was withheld (merge, re-judge, or final check), a concurrent conflict stayed unresolved, or the model was unavailable or gave no conclusion while nothing was written | `true` | the full report (`operation`, `scope`, `counts`, `materialReport`, `usage`) — the work that did happen is still reported |
 | Invalid tool arguments: empty `query`/`message`, unknown property, wrong type (schema validation) | `true` | absent — `Input validation error` text |
 | Zero results, and the failure rule below holds (`failed`) | `true` | absent — text names `providersFailed`, their error classes, and the plain-language remedy |
-| Successful search / research with results (`answer`; on `research_web` this is the call's verdict — when merged results are in hand it is `answer` whatever the last round said; with none, the last round's verdict, except that `failed` reads `empty` when an arm answered earlier) | absent (success) | `outcome`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, plus sufficiency / attribution when present; `interrupted: true` when the caller aborted |
-| Search returned zero hits, at least one provider answered, no arm was cancelled, and the abstain rule below does not hold (`empty`) | absent (success) | `outcome`, `credentialSources`, `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`; no `abstain` marker |
-| Some arms were cut off, nothing came back, and not every queried arm failed (`cancelled`) | absent (success) | `outcome` (null on `research_web` when the caller aborted before any round finished), `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `interrupted: true` — nothing came back, whether the caller aborted or the engine's deadline cut the arms; plus `providersFailed` and the error-class fields when another arm also failed |
-| Abstain (`abstain`): the domain policy is active, zero results survive, at least one provider answered, no arm was cancelled, and either the gate dropped arrivals or every queried arm answered with nothing and none failed | absent (success) | `outcome`, `abstain: {abstain: true, reason: "domain_filter_empty"\|"domain_filter_denied"\|"domain_filter_blocked", domain?, preFiltered, postFiltered, gate: "pre"\|"post"}`, plus `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `credentialSources`. `domain_filter_denied` means the denylist dropped every arrival (a deny-only policy, or a mixed policy where every drop was a deny match); `domain_filter_blocked` means the gate cannot attribute every drop to one list (both lists contributed, or a URL did not parse); `domain_filter_empty` covers the allow-list case (and a deny-only policy where nothing arrived) |
-| Partial provider failure with ≥ 1 provider answering | absent (success) | `outcome`, `providersFailed`, `providerErrorClasses`, `providerErrorHints`, `providerBuildErrors`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources` |
+| Successful search / research with results (`answer`; on `research_web` this is the call's verdict — when merged results are in hand it is `answer` whatever the last round said; with none, the last round's verdict, except that `failed` reads `empty` when an arm answered earlier) | absent (success) | `outcome`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`, plus sufficiency / attribution when present; `interrupted: true` when the caller aborted |
+| Search returned zero hits, at least one provider answered, no arm was cancelled, and the abstain rule below does not hold (`empty`) | absent (success) | `outcome`, `credentialSources`, `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `rounds`; no `abstain` marker |
+| Some arms were cut off, nothing came back, and not every queried arm failed (`cancelled`) | absent (success) | `outcome` (null on `research_web` when the caller aborted before any round finished), `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`, `interrupted: true` — nothing came back, whether the caller aborted or the engine's deadline cut the arms; plus `providersFailed` and the error-class fields when another arm also failed |
+| Abstain (`abstain`): the domain policy is active, zero results survive, at least one provider answered, no arm was cancelled, and either the gate dropped arrivals or every queried arm answered with nothing and none failed | absent (success) | `outcome`, `abstain: {abstain: true, reason: "domain_filter_empty"\|"domain_filter_denied"\|"domain_filter_blocked", domain?, preFiltered, postFiltered, gate: "pre"\|"post"}`, plus `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`. `domain_filter_denied` means the denylist dropped every arrival (a deny-only policy, or a mixed policy where every drop was a deny match); `domain_filter_blocked` means the gate cannot attribute eve… |
+| Partial provider failure with ≥ 1 provider answering | absent (success) | `outcome`, `providersFailed`, `providerErrorClasses`, `providerErrorHints`, `providerBuildErrors`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds` |
 
 | `recall_memory` finds nothing; `query_knowledge` has `adapter = "none"`/`"note"` | absent (success) | absent — explicit empty result |
 | `recall_memory`'s `expand` fails (`no_content`, `offset_out_of_range`, `knowledge_row`, `section_not_found`, `not_found`) | `true` | absent — text is a bare JSON object (`rowid`, `error`, optional `totalChars`/`sectionIds`, `message`), with no `<tool> error: ` prefix |
@@ -379,10 +380,9 @@ the credential rules below describe it.
 Every successful `search_web` row also carries the same page of results in
 `structuredContent` as in the text half — `query`, `totalResults`, `showing`,
 `results` (at most 10), `answers`, `answersAvailable`, `providerAnswers`, and
-`vertical` when one was routed. The rows below name the verdict and failure
+`vertical` when one was routed. Both web tools carry the same `rounds` array in
+both halves. The rows below name the verdict and failure
 fields; the page is described under [Result shape](#result-shape).
-`research_web` keeps its current two-halves shape until its own report
-migration.
 
 Rules behind the table:
 

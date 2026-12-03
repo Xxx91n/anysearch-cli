@@ -1,21 +1,13 @@
 // #835 characterization: research_web's `rounds` used to be a number. The
-// `preChangeHalves` function below is the projection this ticket replaced; it
-// is a fixture, not a second implementation. Every test asserts the new output
-// keeps each old key and value and changes only `rounds` (now one report per
-// readable round, also added to `structuredContent`).
+// `frozenHalves` literals below were captured from the handler at 0f91bb4ec
+// with the scenarios in this file; they are fixtures, not a second
+// implementation. Each test removes `rounds` from the new output and compares
+// the remaining bytes with the frozen half, then asserts the new `rounds`.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import { isInterrupted, providerFailureMetadata } from "../src/tools/failure.js";
-import {
-  reportedDeadlineMs,
-  runResearchRounds,
-  type CompositionResult,
-  type Query,
-  type ResearchDepth,
-  type ResearchRoundsResult,
-} from "@anysearch-cli/kernel";
+import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, RoundReport } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -35,8 +27,7 @@ const fakeSpan = {
   finish: () => {},
 };
 
-/** A fresh engine per run, so the direct loop and the tool consume the same
- * scripted envelopes without sharing a call counter. */
+/** A fresh engine per run, so the two tests do not share a call counter. */
 function makeEngine(rounds: FusedEnvelope[]): CompositionResult {
   let call = 0;
   return {
@@ -101,95 +92,103 @@ function envelope(spec: {
   };
 }
 
-type LegacyMerged = Omit<ResearchRoundsResult, "roundsStarted" | "roundReports"> & { rounds: number };
+const RESULT_A = { url: "https://a.example/1", title: "A1", snippet: "s1", source: "tavily" };
+const RESULT_B = { url: "https://b.example/2", title: "B2", snippet: "s2", source: "tavily" };
+const RESULT_C = { url: "https://c.example/3", title: "C3", snippet: "s3", source: "exa" };
+const RESULT_D = { url: "https://d.example/4", title: "D4", snippet: "s4", source: "exa" };
 
-interface LegacyHalves {
-  text: Record<string, unknown>;
-  structured: Record<string, unknown>;
-}
+const FAILURE_HINT = "the upstream had a temporary problem — retry in a moment";
 
-/** The pre-#835 projection, copied from the handler at the change's base. */
-function preChangeHalves(
-  merged: LegacyMerged,
-  eng: CompositionResult,
-  question: string,
-  depth: ResearchDepth,
-): LegacyHalves {
-  const providerFailures = providerFailureMetadata(
-    merged.failedProviders,
-    merged.providerBuildErrors,
-    merged.providerErrorClasses,
-    merged.providerErrorRetryAfterSeconds,
-  );
-  const deadlineMs = reportedDeadlineMs(eng);
-  const text = {
-    question,
-    depth,
-    rounds: merged.rounds,
-    totalResults: merged.totalResults,
-    results: merged.results,
-    citations: merged.citations,
-    ...(merged.lastRoundSufficiency ? { sufficiency: merged.lastRoundSufficiency } : {}),
-    ...(merged.attribution ? { attribution: merged.attribution } : { attribution: null }),
-    abstain: merged.lastRoundAbstain,
-    outcome: merged.outcome,
-    providersQueried: merged.providersQueried,
-    providersCancelled: merged.providersCancelled,
-    ...(merged.armStateUnknown ? {} : { partial: merged.partial }),
-    deadlineMs,
-    providerElapsedMs: merged.providerElapsedMs,
-    ...(merged.armStateUnknown ? { armStateUnknown: merged.armStateUnknown } : {}),
-    credentialSources: merged.credentialSources,
-    vertical: null,
-    ...(providerFailures ?? {}),
-  };
-  const structured = {
-    ...(isInterrupted(merged.outcome, undefined) ? { interrupted: true } : {}),
-    ...(merged.lastRoundSufficiency ? { sufficiency: merged.lastRoundSufficiency } : {}),
-    ...(merged.attribution ? { attribution: merged.attribution } : {}),
-    ...(merged.lastRoundAbstain ? { abstain: merged.lastRoundAbstain } : {}),
-    outcome: merged.outcome,
-    ...(providerFailures ?? {}),
-    providersQueried: merged.providersQueried,
-    providersCancelled: merged.providersCancelled,
-    ...(merged.armStateUnknown ? {} : { partial: merged.partial }),
-    deadlineMs,
-    providerElapsedMs: merged.providerElapsedMs,
-    ...(merged.armStateUnknown ? { armStateUnknown: merged.armStateUnknown } : {}),
-    credentialSources: merged.credentialSources,
-  };
-  return { text, structured };
-}
-
-/** Every old key must survive with the same value; `rounds` is the one key the
- * ticket replaces, so only its type is allowed to change. */
-function assertOnlyOldKeys(oldValue: unknown, nextValue: unknown, path: string): void {
-  if (Array.isArray(oldValue) || Array.isArray(nextValue)) {
-    assert.deepEqual(nextValue, oldValue, path + " changed");
-    return;
+/** Captured from the handler at 0f91bb4ec for the two scenarios below. */
+function frozenHalves(kind: "multi-round" | "unreadable"): { text: Record<string, unknown>; structured: Record<string, unknown> } {
+  if (kind === "multi-round") {
+    return {
+      text: {
+        question: "q",
+        depth: "standard",
+        rounds: 2,
+        totalResults: 2,
+        results: [RESULT_A, RESULT_B],
+        citations: [
+          { title: "A1", url: RESULT_A.url, source: "tavily" },
+          { title: "B2", url: RESULT_B.url, source: "tavily" },
+        ],
+        attribution: null,
+        abstain: null,
+        outcome: "answer",
+        providersQueried: ["tavily"],
+        providersCancelled: ["exa"],
+        partial: true,
+        deadlineMs: 9000,
+        providerElapsedMs: { tavily: 12 },
+        credentialSources: null,
+        vertical: null,
+        providersFailed: ["exa"],
+        providerErrorClasses: { exa: "transient" },
+        providerErrorHints: { exa: FAILURE_HINT },
+        providerBuildErrors: {},
+      },
+      structured: {
+        outcome: "answer",
+        providersFailed: ["exa"],
+        providerErrorClasses: { exa: "transient" },
+        providerErrorHints: { exa: FAILURE_HINT },
+        providerBuildErrors: {},
+        providersQueried: ["tavily"],
+        providersCancelled: ["exa"],
+        partial: true,
+        deadlineMs: 9000,
+        providerElapsedMs: { tavily: 12 },
+        credentialSources: null,
+      },
+    };
   }
-  if (oldValue !== null && typeof oldValue === "object") {
-    assert.ok(nextValue !== null && typeof nextValue === "object", path + " is no longer an object");
-    const next = nextValue as Record<string, unknown>;
-    for (const [key, value] of Object.entries(oldValue)) {
-      if (path === "" && key === "rounds") continue;
-      assert.ok(key in next, path + key + " disappeared");
-      assertOnlyOldKeys(value, next[key], path + key + ".");
-    }
-    return;
-  }
-  assert.deepEqual(nextValue, oldValue, path + " changed");
+  return {
+    text: {
+      question: "q",
+      depth: "standard",
+      rounds: 2,
+      totalResults: 2,
+      results: [RESULT_C, RESULT_D],
+      citations: [
+        { title: "C3", url: RESULT_C.url, source: "exa" },
+        { title: "D4", url: RESULT_D.url, source: "exa" },
+      ],
+      attribution: null,
+      abstain: null,
+      outcome: "answer",
+      providersQueried: ["exa"],
+      providersCancelled: [],
+      deadlineMs: 9000,
+      providerElapsedMs: {},
+      armStateUnknown: {
+        round: 2,
+        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 2)",
+      },
+      credentialSources: null,
+      vertical: null,
+    },
+    structured: {
+      outcome: "answer",
+      providersQueried: ["exa"],
+      providersCancelled: [],
+      deadlineMs: 9000,
+      providerElapsedMs: {},
+      armStateUnknown: {
+        round: 2,
+        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 2)",
+      },
+      credentialSources: null,
+    },
+  };
 }
 
-async function legacyFor(rounds: FusedEnvelope[]): Promise<{ legacy: LegacyHalves; eng: CompositionResult }> {
-  const eng = makeEngine(rounds);
-  const merged = await runResearchRounds({
-    question: "q",
-    depth: "standard",
-    engine: eng,
-    progress: { rounds: 0 },
-  });
-  return { legacy: preChangeHalves({ ...merged, rounds: merged.roundsStarted }, eng, "q", "standard"), eng };
+/** The old halves without their numeric `rounds`; key order is part of the
+ * bytes this ticket promises not to disturb. */
+function withoutRounds(wire: Record<string, unknown>): string {
+  const copy = { ...wire };
+  delete copy.rounds;
+  return JSON.stringify(copy, null, 2);
 }
 
 function parseRounds(wire: Record<string, unknown>): RoundReport[] {
@@ -198,27 +197,27 @@ function parseRounds(wire: Record<string, unknown>): RoundReport[] {
   return rounds as RoundReport[];
 }
 
-test("a multi-round call keeps both halves' old keys and replaces only rounds", async () => {
-  const script = () => [
+test("a multi-round call keeps both halves byte-identical except rounds", async () => {
+  const rounds = [
     envelope({
       queried: ["exa", "tavily"],
       failed: ["exa"],
       elapsed: { tavily: 5 },
-      results: [{ url: "https://a.example/1", title: "A1", snippet: "s1", source: "tavily" }],
+      results: [RESULT_A],
     }),
     envelope({
       queried: ["tavily"],
       cancelled: ["exa"],
       elapsed: { tavily: 12 },
-      results: [{ url: "https://b.example/2", title: "B2", snippet: "s2", source: "tavily" }],
+      results: [RESULT_B],
     }),
   ];
-  const { legacy } = await legacyFor(script());
-  const result = await capture(makeEngine(script()))({ question: "q", depth: "standard" });
+  const result = await capture(makeEngine(rounds))({ question: "q", depth: "standard" });
+  const frozen = frozenHalves("multi-round");
 
   const text = JSON.parse(String(result.content?.[0]?.text)) as Record<string, unknown>;
-  assertOnlyOldKeys(legacy.text, text, "");
-  assertOnlyOldKeys(legacy.structured, result.structuredContent, "");
+  assert.equal(withoutRounds(text), withoutRounds(frozen.text));
+  assert.equal(withoutRounds(result.structuredContent ?? {}), withoutRounds(frozen.structured));
 
   const textRounds = parseRounds(text);
   const structuredRounds = parseRounds(result.structuredContent ?? {});
@@ -230,41 +229,29 @@ test("a multi-round call keeps both halves' old keys and replaces only rounds", 
   assert.deepEqual(textRounds[0].arms.answered, ["tavily"]);
   assert.deepEqual(textRounds[0].arms.failed, ["exa"]);
   assert.equal(textRounds[0].failures[0]?.provider, "exa");
-  assert.deepEqual(textRounds[0].timing.providerElapsedMs, { tavily: 5 });
+  assert.equal(textRounds[0].failures[0]?.hint, FAILURE_HINT);
+  assert.deepEqual(textRounds[0].timing, { elapsedMs: 7, providerElapsedMs: { tavily: 5 } });
   assert.equal(textRounds[0].outcome, "answer");
   assert.deepEqual(textRounds[1].arms.cancelled, ["exa"]);
-  assert.deepEqual(textRounds[1].timing.providerElapsedMs, { tavily: 12 });
-
-  // The call-level fields keep their old windows: last round for arm lists,
-  // union for failures.
-  assert.deepEqual(text.providersQueried, ["tavily"]);
-  assert.deepEqual(text.providersFailed, ["exa"]);
-  assert.equal(text.partial, true);
+  assert.deepEqual(textRounds[1].timing, { elapsedMs: 7, providerElapsedMs: { tavily: 12 } });
 });
 
-test("an unreadable round keeps its old absence rules and adds no fake report", async () => {
-  const script = () => [
-    envelope({
-      queried: ["exa"],
-      results: [{ url: "https://a.example/1", title: "A1", snippet: "s1", source: "exa" }],
-    }),
-    envelope({
-      omitArms: true,
-      results: [{ url: "https://b.example/2", title: "B2", snippet: "s2", source: "exa" }],
-    }),
+test("an unreadable round keeps the old absence rules and adds no fake report", async () => {
+  const rounds = [
+    envelope({ queried: ["exa"], results: [RESULT_C] }),
+    envelope({ omitArms: true, results: [RESULT_D] }),
   ];
-  const { legacy } = await legacyFor(script());
-  const result = await capture(makeEngine(script()))({ question: "q", depth: "standard" });
+  const result = await capture(makeEngine(rounds))({ question: "q", depth: "standard" });
+  const frozen = frozenHalves("unreadable");
 
   const text = JSON.parse(String(result.content?.[0]?.text)) as Record<string, unknown>;
-  assertOnlyOldKeys(legacy.text, text, "");
-  assertOnlyOldKeys(legacy.structured, result.structuredContent, "");
+  assert.equal(withoutRounds(text), withoutRounds(frozen.text));
+  assert.equal(withoutRounds(result.structuredContent ?? {}), withoutRounds(frozen.structured));
 
   // The pre-change rule still holds: partial is absent, armStateUnknown names
   // the unreadable round.
   assert.equal("partial" in text, false);
   assert.equal("partial" in (result.structuredContent ?? {}), false);
-  assert.deepEqual(text.armStateUnknown, { round: 2, message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 2)" });
 
   const textRounds = parseRounds(text);
   assert.deepEqual(textRounds.map((round) => round.round), [1], "only the readable round gets a report");
