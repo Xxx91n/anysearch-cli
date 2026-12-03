@@ -67,7 +67,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           // guess whether the pool was an outage. With results in hand the call
           // answers and names the round it could not read.
           if (merged.armStateUnknown && merged.totalResults === 0) {
-            return toolError("research_web", merged.armStateUnknown.message + " — " + merged.rounds + " round(s) completed with no results merged; failing closed instead of guessing the arm state");
+            return toolError("research_web", merged.armStateUnknown.message + " — " + merged.roundsStarted + " round(s) completed with no results merged; failing closed instead of guessing the arm state");
           }
           if (merged.totalResults === 0 && !merged.anyProviderAnswered && merged.lastRoundOutcome === "failed") {
             return toolFailure(allProvidersFailedText("research_web", merged.failedProviders, merged.providerErrorClasses, merged.providerErrorRetryAfterSeconds));
@@ -90,7 +90,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             {
               question,
               depth: d,
-              rounds: merged.rounds,
+              // Rounds that actually ran, including a cancelled or unreadable
+              // one; `rounds` describes only the rounds whose arm lists were read.
+              roundsStarted: merged.roundsStarted,
+              rounds: merged.roundReports,
               totalResults: merged.totalResults,
               results: merged.results,
               citations: merged.citations,
@@ -155,6 +158,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             ...(merged.armStateUnknown ? { armStateUnknown: merged.armStateUnknown } : {}),
             // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
             credentialSources: merged.credentialSources,
+            // Both halves share the same array, so the field cannot say one
+            // thing in text and another in structured content.
+            rounds: merged.roundReports,
+            roundsStarted: merged.roundsStarted,
           };
           return {
             content: [{ type: "text" as const, text: summary }],

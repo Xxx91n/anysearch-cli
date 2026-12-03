@@ -5,6 +5,10 @@
 import type { SqliteSessionStore } from "@anysearch-cli/store";
 import { createEngineForActiveDomain } from "../db";
 
+/** 这条子命令的名字和完整命令只有这一处；doctor 的修复建议也从这里拼。 */
+export const BACKFILL_VECTORS_SUBCOMMAND = "backfill-vectors";
+export const BACKFILL_COMMAND = "ans memory " + BACKFILL_VECTORS_SUBCOMMAND;
+
 // The store surface these maintenance commands drive, taken from the concrete
 // store: method names live here, signatures stay in one place.
 type MemoryStore = Pick<
@@ -23,7 +27,7 @@ function printHelp(): void {
       "ans memory — memory_embeddings maintenance",
       "",
       "Commands:",
-      "  backfill-vectors [--dry-run] [--limit N]  Embed rows missing a vector and repair page-body blocks (idempotent)",
+      "  " + BACKFILL_VECTORS_SUBCOMMAND + " [--dry-run] [--limit N]  Embed rows missing a vector and repair page-body blocks (idempotent)",
       "    --dry-run scans the whole store without writing and ignores --limit; --limit caps a real run's pages/blocks.",
       "    Exit 0 on full completion, 1 when a row or block failed to embed, or a page could not be rebuilt.",
       "  forget [--dry-run|--apply] [--limit N] Archive stale, never-accessed episodes",
@@ -38,12 +42,12 @@ export async function runMemory(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") { printHelp(); return 0; }
 
-  if (sub === "backfill-vectors") {
+  if (sub === BACKFILL_VECTORS_SUBCOMMAND) {
     const dryRun = args.includes("--dry-run");
     const li = args.indexOf("--limit");
     const limit = li >= 0 ? Number(args[li + 1]) : undefined;
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) {
-      process.stderr.write("ans memory backfill-vectors: --limit must be a positive integer\n");
+      process.stderr.write(BACKFILL_COMMAND + ": --limit must be a positive integer\n");
       return 2;
     }
     const eng = createEngineForActiveDomain();
@@ -71,7 +75,7 @@ export async function runMemory(args: string[]): Promise<number> {
       const telemetry = await store.vectorTelemetry();
       process.stderr.write(
         telemetry.absent
-          ? "hint: @anysearch-cli/embedding is not installed; install it (npm i -g @anysearch-cli/embedding) and rerun ans memory backfill-vectors.\n"
+          ? "hint: @anysearch-cli/embedding is not installed; install it (npm i -g @anysearch-cli/embedding) and rerun " + BACKFILL_COMMAND + ".\n"
           : "hint: embedding failed — the model downloads on first use; check huggingface.co reachability " +
             "and any proxy/firewall, or pre-seed the cache dir (ANYSEARCH_MODEL_CACHE, default ~/.ans/models) " +
             "from a connected host; run ans doctor to confirm the vector arm is present.\n"

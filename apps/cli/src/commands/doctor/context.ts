@@ -4,6 +4,11 @@
 // 测试才能先改 HOME / PATH 再调命令，或者直接喂一个临时目录测某一层。
 // 每搬一层只加它真正要用的字段，不加「以后可能用得上」的。
 
+import type {
+  CredentialFileContents,
+  ResolvedSearchCredentials,
+  SearchProviderId,
+} from "@anysearch-cli/store";
 import type { ProductIdentity } from "../../build-identity";
 
 export interface DoctorContext {
@@ -12,4 +17,14 @@ export interface DoctorContext {
   cwd: string;
   /** 用户根（放 `.ans` 的那个目录）：用户级配置、凭据和换版记录从这里算。 */
   configHome: string;
+  /** 命令层读好的那一份凭据；搜索、模型和凭据行共用，层里不再读文件。 */
+  credentials: ResolvedSearchCredentials;
+  /** 同一份凭据文件的原始结果：文件在不在、坏没坏，都从这里说。 */
+  credentialFile: CredentialFileContents;
+  /** 只有 --live 才联网。这个开关随上下文进层，层里不读 argv。 */
+  live: boolean;
+  /** 测试缝：把某家的探针指到本地假端点；原样透传到凭据段。 */
+  endpoints?: Partial<Record<SearchProviderId, string>>;
+  /** 环境变量来源：生产传 process.env，测试传一份干净的；层里不自己读。 */
+  env: NodeJS.ProcessEnv;
 }

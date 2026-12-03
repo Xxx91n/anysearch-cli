@@ -11,7 +11,7 @@ import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
-export function produceHost(ctx: DoctorContext): DiagEntry[] {
+export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): DiagEntry[] {
   const { cwd, configHome } = ctx;
   const entries: DiagEntry[] = [];
 
