@@ -11,9 +11,8 @@
 // replace，不决定 remove 敢不敢删。
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolveConfigHome } from "@anysearch-cli/store";
 import { join } from "node:path";
-import type { HostDef, HostFileDef, UnitDef } from "./hosts.js";
+import { userRootFromEnv, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
@@ -271,12 +270,15 @@ function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: Plan
 export function computePlan(
   host: HostDef,
   mode: PlanMode,
-  opts: { projectRoot: string; home?: string },
+  opts: { projectRoot: string; home: string; env: NodeJS.ProcessEnv },
 ): HostPlan {
-  const home = opts.home ?? resolveConfigHome();
-  const plan: HostPlan = { host, projectRoot: opts.projectRoot, home, files: [] };
+  const { projectRoot, home, env } = opts;
+  const plan: HostPlan = { host, projectRoot, home, files: [] };
   for (const file of host.files) {
-    const base = file.scope === "project" ? opts.projectRoot : home;
+    const envRoot = file.scope === "user" ? userRootFromEnv(file, env) : undefined;
+    const base = file.scope === "project"
+      ? projectRoot
+      : envRoot ?? (file.userRoot ? join(home, file.userRoot.fallback) : home);
     const absPath = join(base, file.relPath);
     const exists = existsSync(absPath);
     let currentText: string | null = null;

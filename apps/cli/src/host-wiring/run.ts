@@ -542,6 +542,7 @@ export async function runHostOperation(
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
+  const env = opts.env ?? process.env;
   const host = getHost(hostId);
   if (!host) {
     err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
@@ -557,7 +558,7 @@ export async function runHostOperation(
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
   // 先查注册表：坏行不读中断记录、不算计划，后面直接退 1。
-  const registryProblem = hostRegistryProblem(host);
+  const registryProblem = hostRegistryProblem(host, env);
   // 正常操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
@@ -571,7 +572,7 @@ export async function runHostOperation(
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
   const plan: HostPlan = registryProblem === null
-    ? computePlan(host, effectiveMode, { projectRoot, home })
+    ? computePlan(host, effectiveMode, { projectRoot, home, env })
     : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
@@ -644,7 +645,7 @@ export async function runHostOperation(
       }
       return finish(1, [repairStep]);
     }
-    human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host, env)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
       human(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
     } else if (pendingInterruption) {
@@ -945,6 +946,7 @@ export function runHostStatus(
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
+  const env = opts.env ?? process.env;
   // --json：stdout 只留一份文档，人话全走 stderr。
   const human = opts.json ? err : out;
   // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
@@ -984,7 +986,7 @@ export function runHostStatus(
   }> = [];
   const nextSteps: string[] = [];
   for (const host of hosts as HostDef[]) {
-    const plan = computePlan(host, "connect", { projectRoot, home });
+    const plan = computePlan(host, "connect", { projectRoot, home, env });
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home);
@@ -1020,7 +1022,6 @@ export function runHostStatus(
 
   // 能力层：模型能力独立标未配置——只看「设了没」，不读值本身；
   // 缺配置不阻断接入，两层各说各的。
-  const env = opts.env ?? process.env;
   const envKeys = ["ANS_LLM_API_KEY", "ANYSEARCH_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY"];
   const llm = resolveLlmConfig({ cwd: projectRoot, home, env, warn: () => {} });
   const capability: HostStatusCapabilityBlock = {
@@ -1058,7 +1059,7 @@ export function runHostStatus(
   }
 
   for (const { host, wiring, entry } of rendered) {
-    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
+    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host, env)}）：`);
     const interrupted = wiring.interrupted;
     if (interrupted) {
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${

@@ -10,11 +10,12 @@ export interface HostCommandOptions {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
   projectRoot?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
-function renderHelp(): string {
+function renderHelp(env: NodeJS.ProcessEnv): string {
   const hosts = Object.entries(HOSTS)
-    .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）`)
+    .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host, env)}）`)
     .join("\n");
   return `Usage: ans host <command> [host] [options]
 
@@ -61,9 +62,10 @@ function rejectVerify(command: string, err: (text: string) => void): number {
 export async function runHost(args: string[], opts: HostCommandOptions = {}): Promise<number> {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
+  const env = opts.env ?? process.env;
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
     // --json 下 stdout 只留给结果文档；帮助是例外，改走 stderr。
-    (args.includes("--json") ? err : out)(renderHelp());
+    (args.includes("--json") ? err : out)(renderHelp(env));
     return 0;
   }
   const [command, ...rest] = args;
@@ -98,7 +100,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       verify = value;
       if (arg === "--verify") i++;
     } else if (arg.startsWith("-")) {
-      err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
+      err(`ans host: 不认识的参数 ${arg}\n${renderHelp(env)}`);
       return 2;
     } else {
       positional.push(arg);
@@ -108,13 +110,13 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
   const unsafeForReplay = argv.some(unsafeArgForShell);
   const merged = {
-    stdout: out, stderr: err, projectRoot, dryRun, json,
+    stdout: out, stderr: err, projectRoot, dryRun, json, env,
     ...(verify ? { verify } : {}),
     command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
   };
   const writeCommand = (op: "preview" | "connect" | "repair" | "remove"): number | Promise<number> => {
     if (positional.length !== 1) {
-      err(`ans host: ${op} 需要且只需要一个宿主名\n${renderHelp()}`);
+      err(`ans host: ${op} 需要且只需要一个宿主名\n${renderHelp(env)}`);
       return 2;
     }
     return runHostOperation(op, positional[0], merged).then((result) => result.code);
@@ -140,7 +142,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const handler = Object.hasOwn(handlers, command) ? handlers[command] : undefined;
   // 未知子命令不该被 --verify / --dry-run 的组合错误抢答。
   if (!handler) {
-    err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
+    err(`ans host: 不认识的子命令 ${command}\n${renderHelp(env)}`);
     return 2;
   }
   // --dry-run 只对写操作成立：这三个只读命令带它是用法错。

@@ -23,8 +23,8 @@ function makeRoots(): { root: string; project: string; home: string } {
   return { root, project, home };
 }
 
-function produce(project: string, home: string) {
-  return produceHost({ cwd: project, configHome: home });
+function produce(project: string, home: string, env: NodeJS.ProcessEnv = {}) {
+  return produceHost({ cwd: project, configHome: home, env });
 }
 
 test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还没接入」", () => {
@@ -67,6 +67,33 @@ test("produceHost: 接好一个宿主后配置行可用并多一条待信任，�
     assert.equal(trust?.state, "unchecked");
     assert.equal(trust?.mode, "live");
     assert.equal(entries.find((entry) => entry.name === "宿主 codex 配置")?.state, "unconfigured");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: CODEX_HOME 与 connect 看同一个目标路径", async () => {
+  const { root, project, home } = makeRoots();
+  try {
+    const codexHome = join(home, "custom-codex");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5"\n', "utf8");
+    const env = { CODEX_HOME: codexHome };
+    const connected = await runHostOperation("connect", "codex", {
+      projectRoot: project,
+      home,
+      env,
+      stdout: () => {},
+      verifyIo: false,
+    });
+    assert.equal(connected.code, 0, "测试夹具自己要先接到 CODEX_HOME");
+
+    const entries = produce(project, home, env);
+    const config = entries.find((entry) => entry.name === "宿主 codex 配置");
+    assert.equal(config?.state, "ready", config?.detail);
+    const fallback = produce(project, home, {});
+    const fallbackConfig = fallback.find((entry) => entry.name === "宿主 codex 配置");
+    assert.equal(fallbackConfig?.state, "unconfigured", fallbackConfig?.detail);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

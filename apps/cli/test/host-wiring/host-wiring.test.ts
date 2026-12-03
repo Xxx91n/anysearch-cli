@@ -145,6 +145,62 @@ test("codex 接入（用户级 TOML）：别的 mcp_servers、别的 hooks 段�
   assert.ok(text.includes("[features].hooks"));
 });
 
+test("codex 接入：设 CODEX_HOME 时写目标根，journal 和备份仍留用户根", async () => {
+  const f = fixture();
+  const codexHome = join(f.home, "custom-codex");
+  const config = 'model = "gpt-5"\n';
+  mkdirSync(codexHome, { recursive: true });
+  writeFileSync(join(codexHome, "config.toml"), config, "utf8");
+  const env = { CODEX_HOME: codexHome };
+  const result = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const target = join(codexHome, "config.toml");
+  assert.ok(existsSync(target), "写进 CODEX_HOME 根");
+  assert.ok(!existsSync(join(codexHome, ".codex/config.toml")), "不能再套一层 .codex");
+  assert.ok(!existsSync(join(f.home, ".codex/config.toml")), "没设时才用的旧路径不创建");
+
+  const journalPath = join(f.home, ".ans/host-wiring/journal.jsonl");
+  assert.ok(existsSync(journalPath), "journal 仍留在 ans 用户根");
+  const entry = JSON.parse(readFileSync(journalPath, "utf8").trimEnd().split("\n").pop()!);
+  const record = entry.files.find((file: { path: string }) => file.path === target);
+  assert.ok(record, "journal 记的是 CODEX_HOME 下的目标文件");
+  assert.ok(record.backup.startsWith(join(f.home, ".ans/host-wiring/backups")), "备份仍留在 ans 用户根");
+  assert.ok(existsSync(record.backup), "备份文件真的写下来了");
+
+  const statusLines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => statusLines.push(line), projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(status.code, 0, statusLines.join("\n"));
+  assert.ok(statusLines.join("\n").includes("$CODEX_HOME/config.toml"), "status 的位置说明跟着根走");
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, target, "status 读同一个目标路径");
+});
+
+test("codex 接入：不设 CODEX_HOME 时仍写 ~/.codex/config.toml，journal 仍在原根", async () => {
+  const f = fixture();
+  const codexDir = join(f.home, ".codex");
+  mkdirSync(codexDir, { recursive: true });
+  writeFileSync(join(codexDir, "config.toml"), 'model = "gpt-5"\n', "utf8");
+  const result = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const target = join(codexDir, "config.toml");
+  assert.ok(existsSync(target), "fallback 路径行为不变");
+  assert.ok(!existsSync(join(f.home, "config.toml")), "relPath 不再被拼到 home 根");
+  assert.ok(existsSync(join(f.home, ".ans/host-wiring/journal.jsonl")), "journal 仍在 ans 用户根");
+
+  const lines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(status.code, 0, lines.join("\n"));
+  assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "status 显示 fallback 位置");
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, target);
+});
+
 test("语法坏的 TOML → 接入明确失败，文件一个字节不动", async () => {
   const f = fixture();
   const broken = "[mcp_servers.context7\ncommand = oops\n";
