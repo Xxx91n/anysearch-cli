@@ -1,9 +1,9 @@
 // 宿主层：每个宿主的计划 vs 现状，以及换版后还没重连的入口。
 //
-// Design: cwd 和 configHome 由命令层传进来；这一层不读 process.cwd()、不在
-// 顶层读环境，测试直接喂临时目录就能断言行名、顺序和状态。
-// 换版记录也落在同一个家目录：按 configHome 组一个最小 env 去读，别在
-// 这里再读一遍 process.env——否则直接调这一层时查到的是真实家目录。
+// Design: cwd 和 configHome 由命令层传进来，这一层不读 process.cwd()、不在
+// 顶层读环境，测试直接喂临时目录就能断言行名、顺序和状态 — 换版记录也落在
+// 同一个家目录，所以按 configHome 组一个最小 env 去读，不再读 process.env；
+// 否则直接调这一层时查到的是真实家目录，和传进来的 ctx 对不上。
 
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";

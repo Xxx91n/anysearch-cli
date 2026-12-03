@@ -357,8 +357,8 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // 一份家目录走到底：凭据、配置、宿主接线都从同一个根算，别一半读到临时家目录。
   const configHome = resolveConfigHome();
   const identity = installedProduct();
-  // Design: 四层共用的上下文只在命令层建一次；路径和环境都在这里算好，
-  // 每层拿到的是同一个 cwd / configHome。
+  // Design: 四层共用的上下文只在命令层建一次；cwd 和 configHome 都在这里
+  // 算好，每层拿到的是同一个项目根和用户根。
   const ctx: DoctorContext = { identity, cwd, configHome };
 
   // ── 安装层 ────────────────────────────────────────────────────────────
