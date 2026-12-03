@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -556,18 +556,23 @@ export async function runHostOperation(
   // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
-  // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
+  // 先查注册表：坏行不读中断记录、不算计划，后面直接退 1。
+  const registryProblem = hostRegistryProblem(host);
+  // 正常操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
   // 方向无关，所以这里不用先算一份计划。
-  const pendingInterruption = probeInterruptedForHost(host, projectRoot, home);
+  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home) : null;
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
   // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
   // pendingInterruption 那条分支天然互斥。
   const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
-  const plan = computePlan(host, effectiveMode, { projectRoot, home });
+  // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
+  const plan: HostPlan = registryProblem === null
+    ? computePlan(host, effectiveMode, { projectRoot, home })
+    : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
@@ -620,6 +625,13 @@ export async function runHostOperation(
   };
   // nextSteps 只放能直接跑的命令；散文待办留在人话（stderr）。
   const repairStep = `ans host repair ${host.id}`;
+
+  // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
+  // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态。
+  if (registryProblem) {
+    human(`${registryProblem}这次什么都没改。\n`);
+    return finish(1);
+  }
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {

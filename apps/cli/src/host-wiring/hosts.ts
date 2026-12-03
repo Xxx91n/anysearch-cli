@@ -206,6 +206,38 @@ export function listHostIds(): string[] {
 }
 
 /**
+ * 注册表一行的硬约束：一行要么有写入单元、要么不进表；unit.id 行内（跨文件）唯一。
+ * 坏在哪用一句人话回，null = 这一行能接线。
+ * 调用方：runHostOperation、produceHost；runHostStatus 还没接，status 对坏行仍退 0。
+ *
+ * Design: runHostOperation 和 produceHost 进门前退 1，不只靠数据集测试拦 — 没有
+ * 写入单元的行会让 connect 落进幂等分支，把「根本没写」说成「无需改动」；重名
+ * unit.id 会让接线操作日志的扁平 units 表互相覆盖冲突基线。
+ * shortcut: 单元键现在只有 unit.id，所以要求行内唯一；要让同一个宿主在项目级和
+ * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
+ */
+export function hostRegistryProblem(host: HostDef): string | null {
+  const seen = new Map<string, HostFileDef>();
+  for (const file of host.files) {
+    for (const unit of file.units) {
+      const first = seen.get(unit.id);
+      if (first !== undefined) {
+        const sameFile = first.scope === file.scope && first.relPath === file.relPath;
+        const where = sameFile
+          ? `${fileLocation(file)} 里出现了两次`
+          : `${fileLocation(first)} 和 ${fileLocation(file)} 各有一份`;
+        return `宿主 ${host.id} 这一行坏了：unit.id「${unit.id}」在 ${where}，写进接线操作日志会互相盖掉冲突基线。这是本工具的数据错，不是你的配置问题。`;
+      }
+      seen.set(unit.id, file);
+    }
+  }
+  if (seen.size === 0) {
+    return `宿主 ${host.id} 这一行没有可写单元（注册表坏了）：没法证明要写成什么样。这是本工具的数据错，不是你的配置问题。`;
+  }
+  return null;
+}
+
+/**
  * 这个宿主注册的 hook bin 名（不带参数）。从 candidate 里已经写好的命令回读，
  * 不再单开一张 host → bin 的表；`ans-hook-session-start` 是会话启动钩子，
  * 不是会话层要喂的那条，跳过。
@@ -229,6 +261,11 @@ export function hookCommandFor(host: string): string | undefined {
   return [...found].find((command) => !command.endsWith("session-start"));
 }
 
+/** 一个文件的位置说法：项目级写相对路径，用户级补 `~/`——只此一处规则。 */
+function fileLocation(file: HostFileDef): string {
+  return file.scope === "user" ? `~/${file.relPath}` : file.relPath;
+}
+
 /**
  * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
  * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
@@ -237,9 +274,7 @@ export function hookCommandFor(host: string): string | undefined {
 export function hostLocation(host: HostDef): string {
   const parts: string[] = [];
   for (const scope of ["project", "user"] as const) {
-    const paths = host.files
-      .filter((file) => file.scope === scope)
-      .map((file) => scope === "user" ? `~/${file.relPath}` : file.relPath);
+    const paths = host.files.filter((file) => file.scope === scope).map(fileLocation);
     if (paths.length > 0) {
       parts.push(`${scope === "project" ? "项目级" : "用户级"}：${paths.join(" + ")}`);
     }
