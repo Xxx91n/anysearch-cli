@@ -1,5 +1,5 @@
-// The serializer is the one seam every surface calls. These tests pin what it
-// emits and the single difference the wire contract allows between the text
+// The serializers are the one seam every surface calls. These tests pin what
+// they emit and the single difference the wire contract allows between the text
 // half and structuredContent: the null placeholders declared in the serializer.
 import assert from "node:assert/strict";
 import test from "node:test";

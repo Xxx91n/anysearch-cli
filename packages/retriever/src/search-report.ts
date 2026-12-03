@@ -9,6 +9,7 @@ import type {
   AbstainMarker,
   EnvelopeCredentialFileFault,
   EnvelopeCredentialSources,
+  FusionProvenance,
   NormalizedResult,
   ProviderAnswer,
   ProviderErrorClass,
@@ -72,7 +73,7 @@ export interface SearchReportDetail {
   citations?: SearchReportCitation[];
   /** Env-gated eval provenance (`ANS_ARM_SNAPSHOT=1`). Only the CLI view
    * publishes it; the MCP halves never did. */
-  fusion?: unknown;
+  fusion?: FusionProvenance & { nativeScores: Record<string, Record<string, number>> };
 }
 
 export interface SearchReport {
@@ -137,6 +138,11 @@ export type SerializedSearchReport = {
 };
 
 export type SearchReportSurface = "text" | "structured";
+
+/** One page of results every surface publishes. The CLI asks providers for
+ * exactly this many, so its frozen `results` array is the whole page rather
+ * than a truncated view of a larger pool. */
+export const SEARCH_RESULT_PAGE = 10;
 
 /** `ans search --json`'s document. Its bytes were frozen before the report
  * existed (#831), so the keys are all-or-nothing and keep the historical

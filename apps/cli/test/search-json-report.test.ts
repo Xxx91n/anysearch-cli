@@ -16,10 +16,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runSearch } from "../src/commands/search.js";
+import { fileURLToPath } from "node:url";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-831-json-"));
@@ -97,22 +98,24 @@ const LEGACY_KEYS = [
   "vertical",
 ];
 
-async function runJson(argv: string[]): Promise<{ code: number; out: string; err: string }> {
-  const stdout = process.stdout as unknown as { write(chunk: unknown): boolean };
-  const stderr = process.stderr as unknown as { write(chunk: unknown): boolean };
-  const realOut = stdout.write.bind(process.stdout);
-  const realErr = stderr.write.bind(process.stderr);
+// Spawn the built entrypoint, not `runSearch`: an in-process stdout patch also
+// catches the test reporter's writes (`search-deadline.test.ts` hit the same
+// trap), and --json's whole contract is about stdout purity.
+function spawnCli(args: string[]): Promise<{ code: number | null; out: string; err: string }> {
+  const cli = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+  const { promise, resolve } = Promise.withResolvers<{ code: number | null; out: string; err: string }>();
+  const child = spawn(process.execPath, [cli, ...args], {
+    env: { ...process.env, HOME: dir, USERPROFILE: dir },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   let out = "";
   let err = "";
-  stdout.write = (chunk: unknown) => { out += String(chunk); return true; };
-  stderr.write = (chunk: unknown) => { err += String(chunk); return true; };
-  try {
-    const code = await runSearch(argv);
-    return { code, out, err };
-  } finally {
-    stdout.write = realOut;
-    stderr.write = realErr;
-  }
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => { out += chunk; });
+  child.stderr.on("data", (chunk: string) => { err += chunk; });
+  child.on("close", (code) => resolve({ code, out, err }));
+  return promise;
 }
 
 test.after(() => {
@@ -128,7 +131,7 @@ test("--json is the frozen CLI document and nothing from the MCP halves", async 
   const stub = await startFakeAnySearch(MARKDOWN);
   process.env.ANYSEARCH_ENDPOINT = stub.endpoint;
   try {
-    const r = await runJson(["q", "--json"]);
+    const r = await spawnCli(["search", "q", "--json"]);
     assert.equal(r.code, 0, r.err + r.out);
     const doc = JSON.parse(r.out);
 
@@ -171,7 +174,7 @@ test("the fusion snapshot stays env-gated and stays last", async () => {
   process.env.ANYSEARCH_ENDPOINT = stub.endpoint;
   process.env.ANS_ARM_SNAPSHOT = "1";
   try {
-    const r = await runJson(["q", "--json"]);
+    const r = await spawnCli(["search", "q", "--json"]);
     assert.equal(r.code, 0, r.err + r.out);
     const doc = JSON.parse(r.out);
     assert.deepEqual(Object.keys(doc), [...LEGACY_KEYS, "fusion"]);

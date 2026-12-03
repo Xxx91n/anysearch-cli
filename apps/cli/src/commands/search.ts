@@ -2,7 +2,7 @@
 // decision 3A: uses createEngine factory, not inline wiring.
 
 import type { Mode, EnvelopeCredentialSources, ProviderErrorClass } from "@anysearch-cli/retriever";
-import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
+import { buildVerticalSpec, isPartialPool, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, assembleSearchReport, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
@@ -268,29 +268,16 @@ export async function runSearch(args: string[]): Promise<number> {
       },
       // span passed through so the kernel can emit the dual
       // retrieval.domain_filter.* audit events + the anysearch.outcome dimension.
-      (span) => retriever.search({ query: queryClean, mode, maxResults: 10, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
+      (span) => retriever.search({ query: queryClean, mode, maxResults: SEARCH_RESULT_PAGE, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
     );
-
-    // Same guard the MCP tools use: a missing arm list fails the call here
-    // instead of leaving the key out of the human lines (--json runs the same
-    // guard inside the report assembly).
-    const arms = envelopeArmLists(envelope.metadata, "ans search");
-    // The human lines below read the cut arms from here.
-    const cancelledProviders = arms.cancelled;
-    // A cut arm means the pool is shorter than the fanout that was asked.
-    const partial = isPartialPool(cancelledProviders);
-    // One helper shared with the MCP tools; real engines write both metadata
-    // fields, while the fallback serves hand-built test envelopes.
-    const generation = envelopeGeneration(envelope, engine);
-    const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
 
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
       // Design: one report, one serializer (#831). The CLI no longer picks
       // envelope fields itself; the serializer owns the frozen document (both
       // deadline names included), and the arm-list guard and credential
-      // fallback now run inside the assembly, so this surface cannot disagree
-      // with the MCP tools about who was asked or what failed.
+      // fallback run inside the assembly, so this surface cannot disagree with
+      // the MCP tools about who was asked or what failed.
       const report = assembleSearchReport({
         envelope,
         engine,
@@ -305,6 +292,18 @@ export async function runSearch(args: string[]): Promise<number> {
       process.stdout.write(JSON.stringify(serializeCliSearchReport(report), null, 2) + "\n");
       return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
     }
+
+    // Same guard the MCP tools use: a missing arm list fails the call here
+    // instead of leaving the key out of the human lines.
+    const arms = envelopeArmLists(envelope.metadata, "ans search");
+    // The human lines below read the cut arms from here.
+    const cancelledProviders = arms.cancelled;
+    // A cut arm means the pool is shorter than the fanout that was asked.
+    const partial = isPartialPool(cancelledProviders);
+    // One helper shared with the MCP tools; real engines write both metadata
+    // fields, while the fallback serves hand-built test envelopes.
+    const generation = envelopeGeneration(envelope, engine);
+    const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
 
     console.log("ans search: " + JSON.stringify({ query: queryClean, mode }));
     console.log("---");

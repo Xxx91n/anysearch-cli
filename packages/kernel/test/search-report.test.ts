@@ -4,11 +4,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
-import { isPartialPool, serializeCliSearchReport, serializeSearchReport } from "@anysearch-cli/retriever";
+import { serializeCliSearchReport, serializeSearchReport } from "@anysearch-cli/retriever";
 import { assembleSearchReport, type SearchReportEngine } from "../src/search-report";
-import { envelopeArmLists } from "../src/envelope-arms";
-import { envelopeGeneration } from "../src/envelope-generation";
-import { reportedDeadlineMs } from "../src/composition";
 
 const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
 
@@ -177,32 +174,83 @@ test("the CLI view is the pre-report document for the same envelope, byte for by
     extraDetail: { fusion: env.metadata?.fusion ?? null },
   });
 
-  const arms = envelopeArmLists(env.metadata, "ans search");
-  const generation = envelopeGeneration(env, eng);
-  const before = {
-    query: "q",
-    mode: "fast",
-    requestTimeoutMs: reportedDeadlineMs(eng),
-    deadlineMs: reportedDeadlineMs(eng),
-    results: env.results,
-    providersFailed: arms.failed,
-    providersQueried: arms.queried,
-    providersCancelled: arms.cancelled,
-    partial: isPartialPool(arms.cancelled),
-    providerElapsedMs: env.metadata?.providerElapsedMs ?? {},
-    providerErrorClasses: env.metadata?.providerErrorClasses ?? {},
-    providerBuildErrors: generation.providerBuildErrors,
-    credentialSources: generation.credentialSources,
-    answers: env.answers,
-    sufficiency: env.metadata?.sufficiency ?? null,
-    attribution: env.attribution ?? null,
-    abstain: env.metadata.abstain ?? null,
-    outcome: env.metadata.outcome,
-    vertical: null,
-    fusion: env.metadata?.fusion ?? null,
-  };
-  assert.equal(
-    JSON.stringify(serializeCliSearchReport(report), null, 2),
-    JSON.stringify(before, null, 2),
-  );
+  // The literal below is the document the old `if (isJson)` block produced for
+  // this fixture, transcribed from f55ef9b34. It is deliberately not built
+  // from today's helpers: the point is to catch a moved value, not to compare
+  // two callers of the same function.
+  assert.equal(JSON.stringify(serializeCliSearchReport(report), null, 2), `{
+  "query": "q",
+  "mode": "fast",
+  "requestTimeoutMs": 500,
+  "deadlineMs": 500,
+  "results": [
+    {
+      "url": "https://e.example/0",
+      "title": "T0",
+      "snippet": "s0",
+      "source": "tavily"
+    },
+    {
+      "url": "https://e.example/1",
+      "title": "T1",
+      "snippet": "s1",
+      "source": "tavily"
+    }
+  ],
+  "providersFailed": [
+    "exa"
+  ],
+  "providersQueried": [
+    "tavily",
+    "exa"
+  ],
+  "providersCancelled": [],
+  "partial": false,
+  "providerElapsedMs": {
+    "tavily": 7
+  },
+  "providerErrorClasses": {
+    "exa": "transient"
+  },
+  "providerBuildErrors": {
+    "exa": "credential fault"
+  },
+  "credentialSources": {
+    "status": "resolved",
+    "tavily": "env",
+    "exa": "none",
+    "anysearch": "none"
+  },
+  "answers": [
+    "one answer"
+  ],
+  "sufficiency": null,
+  "attribution": null,
+  "abstain": null,
+  "outcome": "answer",
+  "vertical": null,
+  "fusion": {
+    "instance": "web",
+    "labels": [
+      "tavily"
+    ],
+    "lists": [
+      [
+        "https://e.example/0"
+      ]
+    ],
+    "weights": [
+      1
+    ],
+    "fusedIds": [
+      "https://e.example/0"
+    ],
+    "scoreKind": "rank_fusion",
+    "nativeScores": {
+      "tavily": {
+        "https://e.example/0": 0.9
+      }
+    }
+  }
+}`);
 });

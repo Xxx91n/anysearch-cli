@@ -6,7 +6,7 @@
 // and the construction-time build errors. Filling them here keeps the report
 // a pure value and keeps the serializer free of engine knowledge.
 import type { FusedEnvelope, SearchReport, SearchReportDetail, FailureEntry, RoundReport } from "@anysearch-cli/retriever";
-import { isPartialPool } from "@anysearch-cli/retriever";
+import { isPartialPool, SEARCH_RESULT_PAGE } from "@anysearch-cli/retriever";
 import { envelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { providerErrorHints } from "./provider-error-hints";
@@ -36,11 +36,6 @@ export interface AssembleSearchReportInput {
   extraDetail?: Pick<SearchReportDetail, "fusion">;
 }
 
-/** The result page a surface publishes. Declared here, not in the serializer:
- * the window is a report fact, and a later multi-round call picks a different
- * window without touching the wire mapping. */
-const SHOWN_RESULTS = 10;
-
 function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry[] {
   const classes = envelope.metadata.providerErrorClasses;
   const retryAfter = envelope.metadata.providerErrorRetryAfterSeconds;
@@ -59,7 +54,7 @@ function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry
 
 function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
   return {
-    results: envelope.results.slice(0, SHOWN_RESULTS),
+    results: envelope.results.slice(0, SEARCH_RESULT_PAGE),
     answers: envelope.answers ?? [],
     answersAvailable: envelope.metadata.answersAvailable ?? false,
     providerAnswers: envelope.metadata.providerAnswers ?? [],
@@ -108,7 +103,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     coverage: {
       partial: isPartialPool(arms.cancelled),
       total: envelope.results.length,
-      shown: Math.min(SHOWN_RESULTS, envelope.results.length),
+      shown: Math.min(SEARCH_RESULT_PAGE, envelope.results.length),
     },
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
