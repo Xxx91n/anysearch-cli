@@ -456,21 +456,12 @@ function stepStaticAssertions() {
   // 1j.: CLI --json purity — single JSON document on stdout, no decorative chars in this file.
   {
     const cli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
+    // Tripwires only: the subprocess test owns the actual stdout bytes.
     const stdoutWrites = cli.match(/process\.stdout\.write\(/g) ?? [];
     if (stdoutWrites.length !== 1) fail("1j: CLI must write stdout exactly once");
-    const runStart = cli.indexOf("export async function runSearch");
-    if (runStart < 0) fail("1j: runSearch not found");
-    const jsonStart = cli.indexOf("if (isJson) {");
-    const jsonEnd = cli.indexOf("return searchExitCode", jsonStart);
-    if (jsonStart < 0 || jsonEnd <= jsonStart) fail("1j: --json branch not found");
-    const writeAt = cli.indexOf("process.stdout.write(", runStart);
-    if (writeAt < jsonStart || writeAt > jsonEnd) fail("1j: the stdout write must live in the --json branch");
-    if (/console\.log/.test(cli.slice(runStart, jsonStart))) fail("1j: text output before the --json branch");
-    const jsonBranch = cli.slice(jsonStart, jsonEnd);
-    if (!jsonBranch.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
-    if (/console\.log/.test(jsonBranch)) fail("1j: CLI --json branch writes console.log");
+    if (!cli.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
     if (/[✓✗~═─]/.test(cli)) fail("decorative glyphs in CLI search (belong to kernel renderAttributionText only)");
-    report("pass", "CLI --json pure structural output, glyphs confined to kernel renderer");
+    report("pass", "CLI --json writes one serializer document; glyphs confined to kernel renderer");
   }
 
   // 1k. ghost-reference guard: renderer must dedupe sources before numbering.
