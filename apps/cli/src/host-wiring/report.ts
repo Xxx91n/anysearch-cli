@@ -202,7 +202,7 @@ function envelope(input: {
     product: "ans",
     version: PKG_VERSION,
     generatedAt: new Date().toISOString(),
-    ...(input.command !== undefined ? { command: input.command } : {}),
+    command: input.command,
     action: input.action,
     host: input.host,
     projectRoot: input.projectRoot,

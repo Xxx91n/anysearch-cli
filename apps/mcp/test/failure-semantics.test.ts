@@ -957,6 +957,59 @@ async function main() {
       assert(Array.isArray(rw?.structuredContent?.attribution?.claims), "research_web structuredContent carries attribution");
     }
 
+    // ---- 12b. research_web attribution sourceKeys resolve in the returned results ----
+    // The module hands back a 10-row display window; attribution must be
+    // re-derived over that same array, not the longer merged pool (#832).
+    {
+      const pool = Array.from({ length: 12 }, (_, i) => ({
+        url: "https://example.com/" + i,
+        title: "row " + i,
+        snippet: i === 8 ? "alpha beta gamma" : "unrelated wording",
+        source: "exa",
+      }));
+      const envelope = {
+        results: pool,
+        answers: ["alpha beta gamma claim"],
+        attribution: {
+          schema: "anysearch/attribution-report@1",
+          generatedAt: "2026-01-01T00:00:00.000Z",
+          claims: [],
+          gaps: [],
+          supportedCount: 0,
+          uncertainCount: 0,
+          unsupportedCount: 0,
+          judgeEnhanced: false,
+        },
+        metadata: {
+          providersQueried: ["exa"],
+          providersFailed: [],
+          providersCancelled: [],
+          elapsedMs: 1,
+          outcome: "answer",
+        },
+      } as FusedEnvelope;
+      const rw = await captureHandlers(makeEngine(async () => envelope)).research_web({ question: "x", depth: "brief" });
+      const rwDoc = JSON.parse(String(rw?.content?.[0]?.text));
+      assert(rwDoc.results?.length === 10, "research_web returns the 10-row display window");
+      assert(
+        JSON.stringify(rwDoc.results.map((r: { url: string }) => r.url)) ===
+          JSON.stringify(pool.slice(-10).map((r) => r.url)),
+        "research_web returns the merged pool's tail, not any other 10 rows",
+      );
+      assert(rwDoc.totalResults === 12, "totalResults still counts the merged pool");
+      const claims = rwDoc.attribution?.claims ?? [];
+      assert(claims.length > 0, "research_web attribution classified the claim");
+      for (const claim of claims) {
+        for (const e of claim.evidence ?? []) {
+          const key = /^retrieval_results\[(\d+)\]$/.exec(e.sourceKey);
+          assert(!!key, "research_web sourceKey keeps its wire form: " + e.sourceKey);
+          const row = rwDoc.results?.[Number(key?.[1])];
+          assert(!!row, "research_web sourceKey resolves inside results: " + e.sourceKey);
+          assert(row?.url === e.url, "research_web sourceKey names the row its evidence quotes");
+        }
+      }
+    }
+
     // ---- 13. An error class travels with its remedy (#294) ----
     // "tavily=quota-exhausted" is a machine tag; the reader cannot tell what
     // the account owner has to do about it. The plain sentence rides beside it.

@@ -22,20 +22,22 @@ interface JsonRun {
   stderr: string;
 }
 
-function runJson(
+async function runJson(
   f: { projectRoot: string; home: string },
   op: "preview" | "connect" | "repair" | "remove",
   host = "claude",
   extra: { dryRun?: boolean } = {},
-): JsonRun {
+): Promise<JsonRun> {
   const out: string[] = [];
   const err: string[] = [];
-  const result = runHostOperation(op, host, {
+  // 这些用例只验信封；装完验证另有用例，跑 config 层避免依赖本地 build。
+  const result = await runHostOperation(op, host, {
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     projectRoot: f.projectRoot,
     home: f.home,
     json: true,
+    verify: "config",
     ...extra,
   });
   const stdout = out.join("");
@@ -75,12 +77,12 @@ function unitsOf(doc: HostJson, suffix: string) {
   return file.units;
 }
 
-test("--json：stdout 恰好一份文档，人话全走 stderr；不带 --json 时反过来", () => {
+test("--json：stdout 恰好一份文档，人话全走 stderr；不带 --json 时反过来", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
 
-  const json = runJson(f, "connect");
+  const json = await runJson(f, "connect");
   assert.equal(json.code, 0, json.stderr);
   assert.ok(json.doc, "stdout 是一份文档");
   assert.equal(json.stdout.trim().split("\n")[0], "{", "stdout 没有别的文字");
@@ -88,9 +90,10 @@ test("--json：stdout 恰好一份文档，人话全走 stderr；不带 --json �
 
   const plainOut: string[] = [];
   const plainErr: string[] = [];
-  const plain = runHostOperation("connect", "claude", {
+  const plain = await runHostOperation("connect", "claude", {
     stdout: (t) => plainOut.push(t), stderr: (t) => plainErr.push(t),
     projectRoot: f.projectRoot, home: f.home,
+    verify: "config",
   });
   assert.equal(plain.code, 0);
   assert.ok(plainOut.join("").includes("接入 claude"), "不带 --json 时 stdout 有人话");
@@ -98,11 +101,11 @@ test("--json：stdout 恰好一份文档，人话全走 stderr；不带 --json �
   assert.equal(plainErr.join(""), "", "不带 --json 时 stderr 不混人话");
 });
 
-test("信封字段齐；files/units 结构固定；原文三样不进文档", () => {
+test("信封字段齐；files/units 结构固定；原文三样不进文档", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const { code, doc } = runJson(f, "connect");
+  const { code, doc } = await runJson(f, "connect");
   assert.ok(doc);
   assert.equal(code, doc.exitCode);
 
@@ -140,12 +143,12 @@ test("信封字段齐；files/units 结构固定；原文三样不进文档", ()
   }
 });
 
-test("preview：不新增 action 枚举，报 connect + dryRun；dry-run 不给 backup，afterHash 按计划后文本算", () => {
+test("preview：不新增 action 枚举，报 connect + dryRun；dry-run 不给 backup，afterHash 按计划后文本算", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
 
-  const preview = runJson(f, "preview");
+  const preview = await runJson(f, "preview");
   assert.equal(preview.code, 0, preview.stderr);
   assert.ok(preview.doc);
   assert.equal(preview.doc.action, "connect", "preview 不新增枚举值");
@@ -155,7 +158,7 @@ test("preview：不新增 action 枚举，报 connect + dryRun；dry-run 不给 
     assert.equal(typeof file.afterHash, "string", "计划后的文本也算哈希");
   }
 
-  const real = runJson(f, "connect");
+  const real = await runJson(f, "connect");
   assert.ok(real.doc);
   for (const file of preview.doc.files) {
     const written = real.doc.files.find((entry) => entry.path === file.path);
@@ -164,7 +167,7 @@ test("preview：不新增 action 枚举，报 connect + dryRun；dry-run 不给 
   }
 });
 
-test("reason 七值可达：foreign / modified / mixed-group / duplicate / unreadable / syntax-error / parent-not-table", () => {
+test("reason 七值可达：foreign / modified / mixed-group / duplicate / unreadable / syntax-error / parent-not-table", async () => {
   const reasons = new Set<string>();
 
   // foreign：同名但不是本工具。
@@ -172,7 +175,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
     writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-    const { doc } = runJson(f, "remove");
+    const { doc } = await runJson(f, "remove");
     assert.ok(doc);
     const unit = unitsOf(doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
     assert.equal(unit?.action, "n/a");
@@ -185,11 +188,11 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
     writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-    assert.equal(runJson(f, "connect").code, 0);
+    assert.equal((await runJson(f, "connect")).code, 0);
     writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
       mcpServers: { anysearch: { command: "ans-mcp", args: ["--custom-edited"], env: {} } },
     }, null, 2));
-    const { doc } = runJson(f, "repair");
+    const { doc } = await runJson(f, "repair");
     assert.ok(doc);
     const unit = unitsOf(doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
     assert.equal(unit?.action, "conflict");
@@ -208,7 +211,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     }, null, 2);
     mkdirSync(join(f.home, ".gemini/antigravity-cli"), { recursive: true });
     writeFileSync(join(f.home, ".gemini/antigravity-cli/hooks.json"), hooks, "utf8");
-    const { doc } = runJson(f, "connect", "antigravity");
+    const { doc } = await runJson(f, "connect", "antigravity");
     assert.ok(doc);
     const unit = unitsOf(doc, "hooks.json").find((u) => u.id === "named:anysearch");
     assert.equal(unit?.action, "conflict");
@@ -224,7 +227,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     writeProjectFile(f.projectRoot, ".claude/settings.json", JSON.stringify({
       hooks: { PreToolUse: [ours, ours] },
     }, null, 2));
-    const { doc } = runJson(f, "connect");
+    const { doc } = await runJson(f, "connect");
     assert.ok(doc);
     const unit = unitsOf(doc, "settings.json").find((u) => u.id === "hook:PreToolUse");
     assert.equal(unit?.action, "conflict");
@@ -237,7 +240,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     mkdirSync(join(f.projectRoot, "mcp.json"));
     writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-    const { doc } = runJson(f, "connect");
+    const { doc } = await runJson(f, "connect");
     assert.ok(doc);
     const file = doc.files.find((entry) => entry.path.endsWith("mcp.json"));
     assert.equal(file?.reason, "unreadable");
@@ -251,7 +254,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     writeProjectFile(f.projectRoot, "mcp.json", '{ "mcpServers": ');
     writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-    const { doc } = runJson(f, "connect");
+    const { doc } = await runJson(f, "connect");
     assert.ok(doc);
     const file = doc.files.find((entry) => entry.path.endsWith("mcp.json"));
     assert.equal(file?.reason, "syntax-error");
@@ -266,7 +269,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     mkdirSync(join(f.home, ".codex"), { recursive: true });
     writeFileSync(join(f.home, ".codex/config.toml"), 'mcp_servers = "oops"\n', "utf8");
-    const { doc } = runJson(f, "connect", "codex");
+    const { doc } = await runJson(f, "connect", "codex");
     assert.ok(doc);
     const unit = unitsOf(doc, "config.toml").find((u) => u.id === "mcp:anysearch");
     assert.equal(unit?.action, "conflict");
@@ -277,13 +280,13 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
   assert.deepEqual([...reasons].sort(), [...HOST_REASONS].sort(), "七个原因值都可达");
 });
 
-test("remove 的原因：基线一致不给，改过才给 modified", () => {
+test("remove 的原因：基线一致不给，改过才给 modified", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  assert.equal(runJson(f, "connect").code, 0);
+  assert.equal((await runJson(f, "connect")).code, 0);
 
-  const clean = runJson(f, "remove", "claude", { dryRun: true });
+  const clean = await runJson(f, "remove", "claude", { dryRun: true });
   assert.ok(clean.doc);
   const cleanUnit = unitsOf(clean.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
   assert.equal(cleanUnit?.action, "remove");
@@ -292,7 +295,7 @@ test("remove 的原因：基线一致不给，改过才给 modified", () => {
   writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
     mcpServers: { anysearch: { command: "ans-mcp", args: ["--custom-edited"], env: {} } },
   }, null, 2));
-  const modified = runJson(f, "remove", "claude", { dryRun: true });
+  const modified = await runJson(f, "remove", "claude", { dryRun: true });
   assert.ok(modified.doc);
   const modifiedUnit = unitsOf(modified.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
   assert.equal(modifiedUnit?.action, "remove");
@@ -328,21 +331,21 @@ test("--json 下 --help 走 stderr，stdout 不混帮助", async () => {
   assert.ok(err.join("").includes("Usage: ans host"), "帮助改走 stderr");
 });
 
-test("dry-run 撞冲突：nextSteps 跟真跑同一结论，不劝 repair", () => {
+test("dry-run 撞冲突：nextSteps 跟真跑同一结论，不劝 repair", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const { code, doc } = runJson(f, "preview");
+  const { code, doc } = await runJson(f, "preview");
   assert.equal(code, 1);
   assert.ok(doc);
   assert.deepEqual(doc.nextSteps, [], "冲突没有能直接跑的命令；说明留在 stderr");
 });
 
-test("真跑撞冲突：没写的文件不给 afterHash / backup", () => {
+test("真跑撞冲突：没写的文件不给 afterHash / backup", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const { code, doc } = runJson(f, "connect");
+  const { code, doc } = await runJson(f, "connect");
   assert.equal(code, 1);
   assert.ok(doc);
   for (const file of doc.files) {
@@ -352,17 +355,18 @@ test("真跑撞冲突：没写的文件不给 afterHash / backup", () => {
   }
 });
 
-test("写盘失败：备份发生了也不在文档里报 backup", () => {
+test("写盘失败：备份发生了也不在文档里报 backup", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const out: string[] = [];
-  const result = runHostOperation("connect", "claude", {
+  const result = await runHostOperation("connect", "claude", {
     stdout: (t) => out.push(t),
     projectRoot: f.projectRoot,
     home: f.home,
     json: true,
-    write: { rename: () => { throw new Error("injected rename failure"); } },
+    verify: "config",
+    write: { rename: { rename: () => { throw new Error("injected rename failure"); } } },
   });
   assert.equal(result.code, 1);
   const doc = JSON.parse(out.join("")) as HostJson;
@@ -373,9 +377,9 @@ test("写盘失败：备份发生了也不在文档里报 backup", () => {
   }
 });
 
-test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", () => {
+test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", async () => {
   const f = fixture();
-  const { code, doc } = runJson(f, "connect");
+  const { code, doc } = await runJson(f, "connect");
   assert.equal(code, 0);
   assert.ok(doc);
   for (const file of doc.files) {
@@ -386,7 +390,7 @@ test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", ()
   }
 });
 
-test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host 同时给出", () => {
+test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host 同时给出", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
@@ -420,7 +424,7 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   assert.equal(unit?.reason, "foreign");
 });
 
-test("status 查全部：hosts 按宿主分组，顶层 host 为 null", () => {
+test("status 查全部：hosts 按宿主分组，顶层 host 为 null", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);

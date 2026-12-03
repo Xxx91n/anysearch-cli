@@ -2,9 +2,9 @@
 // 选择哪些宿主、在哪个项目里接线，都由用户明确指定；工具只动选定目标。
 // 密钥全程不看——接线不依赖任何 API key 配置。
 
-import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
+import { runHostOperation, runHostStatus, type HostVerifyLevel } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
-import { quoteForTargetShell, unsafePrefixForShell } from "../install-layout.js";
+import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -33,6 +33,7 @@ Options:
   --project <dir>          项目目录（默认当前目录）
   --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
   --json                   输出一份 JSON 文档（connect / repair / remove / status / preview；list 不提供）
+  --verify <level>         connect / repair 装完验证：config（只配置层）/ session（默认，加会话层）/ deep（再加进程层）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
@@ -44,6 +45,15 @@ Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 证明不了
 /** --dry-run 只对写操作成立：status / list / preview 带它是用法错。 */
 function rejectDryRun(command: string, err: (text: string) => void): number {
   err(`ans host: ${command} 不支持 --dry-run（只有 connect / repair / remove 能带；preview 本身就是 connect 的 dry-run）\n`);
+  return 2;
+}
+
+function isVerifyLevel(value: string): value is HostVerifyLevel {
+  return value === "config" || value === "session" || value === "deep";
+}
+
+function rejectVerify(command: string, err: (text: string) => void): number {
+  err(`ans host: ${command} 不支持 --verify（只有 connect / repair 能带）\n`);
   return 2;
 }
 
@@ -60,6 +70,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   let projectRoot: string | undefined;
   let dryRun = false;
   let json = false;
+  let verify: HostVerifyLevel | undefined;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -78,6 +89,14 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       dryRun = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--verify" || arg.startsWith("--verify=")) {
+      const value = arg === "--verify" ? rest[i + 1] : arg.slice("--verify=".length);
+      if (value === undefined || value.startsWith("-") || !isVerifyLevel(value)) {
+        err("ans host: --verify 需要 config / session / deep 之一\n");
+        return 2;
+      }
+      verify = value;
+      if (arg === "--verify") i++;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
@@ -85,7 +104,46 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  // --dry-run 只对写操作成立：这三个只读命令带它是用法错（未知子命令走下面那条）。
+  const argv = ["ans", "host", ...args];
+  // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
+  const unsafeForReplay = argv.some(unsafeArgForShell);
+  const merged = {
+    stdout: out, stderr: err, projectRoot, dryRun, json,
+    ...(verify ? { verify } : {}),
+    command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
+  };
+  const writeCommand = (op: "preview" | "connect" | "repair" | "remove"): number | Promise<number> => {
+    if (positional.length !== 1) {
+      err(`ans host: ${op} 需要且只需要一个宿主名\n${renderHelp()}`);
+      return 2;
+    }
+    return runHostOperation(op, positional[0], merged).then((result) => result.code);
+  };
+  // 校验和分发共用这一份键：加命令只改这里，不会出现名单漏同步。
+  const handlers: Record<string, () => number | Promise<number>> = {
+    list: () => {
+      out(`支持的宿主：${listHostIds().join("、")}\n`);
+      out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
+      return 0;
+    },
+    status: () => {
+      if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
+      const hosts = positional.length === 1 ? positional : listHostIds();
+      return runHostStatus(hosts, merged).code;
+    },
+    preview: () => writeCommand("preview"),
+    connect: () => writeCommand("connect"),
+    repair: () => writeCommand("repair"),
+    remove: () => writeCommand("remove"),
+  };
+  // 不能直接 handlers[command]：constructor / toString 会顺着原型链命中。
+  const handler = Object.hasOwn(handlers, command) ? handlers[command] : undefined;
+  // 未知子命令不该被 --verify / --dry-run 的组合错误抢答。
+  if (!handler) {
+    err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
+    return 2;
+  }
+  // --dry-run 只对写操作成立：这三个只读命令带它是用法错。
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
   }
@@ -94,33 +152,12 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
     return 2;
   }
-  const argv = ["ans", "host", ...args];
-  // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
-  const unsafeForReplay = argv.some(unsafePrefixForShell);
-  const merged = {
-    stdout: out, stderr: err, projectRoot, dryRun, json,
-    command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
-  };
-
-  if (command === "list") {
-    out(`支持的宿主：${listHostIds().join("、")}\n`);
-    out("说明：每个宿主的目标文件、格式和归属判定见 ans host preview 的输出。\n");
-    return 0;
+  if (verify !== undefined && dryRun) {
+    err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect / repair --verify 验）\n");
+    return 2;
   }
-  if (command === "status") {
-    if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
-    const hosts = positional.length === 1 ? positional : listHostIds();
-    const result = runHostStatus(hosts, merged);
-    return result.code;
+  if (verify !== undefined && command !== "connect" && command !== "repair") {
+    return rejectVerify(command, err);
   }
-  if (command === "preview" || command === "connect" || command === "repair" || command === "remove") {
-    if (positional.length !== 1) {
-      err(`ans host: ${command} 需要且只需要一个宿主名\n${renderHelp()}`);
-      return 2;
-    }
-    const result = await runHostOperation(command, positional[0], merged);
-    return result.code;
-  }
-  err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
-  return 2;
+  return handler();
 }

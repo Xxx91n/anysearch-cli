@@ -397,7 +397,17 @@ export function planHasWrites(plan: HostPlan, mode: PlanMode): boolean {
   ));
 }
 
+/** 冲突/不安全 = 槽位被别人占了、我们的条目没有记录或被人改过、文件读不了或解析不了；一律保留现场，不覆盖。 */
+function isConflictUnit(unit: UnitPlan): boolean {
+  return unit.action === "conflict" || unit.action === "blocked";
+}
+
+/** 计划里所有冲突/不安全的单元，带上它属于哪个文件（报错行要用路径）。 */
+export function planConflictUnits(plan: HostPlan): { file: FilePlan; unit: UnitPlan }[] {
+  return plan.files.flatMap((file) => file.units.filter(isConflictUnit).map((unit) => ({ file, unit })));
+}
+
 /** 计划里有没有冲突/不安全（要先报告、不能直接写）。 */
 export function planHasConflicts(plan: HostPlan): boolean {
-  return plan.files.some((f) => f.units.some((u) => u.action === "conflict" || u.action === "blocked"));
+  return plan.files.some((file) => file.units.some(isConflictUnit));
 }

@@ -68,11 +68,9 @@ import {
 } from "../config-llm";
 import { DiagReport, type DiagEntry, type DiagState } from "../diagnostics";
 import { installedProduct } from "../build-identity";
-import { getHost, listHostIds } from "../host-wiring/hosts";
+import type { DoctorContext } from "./doctor/context";
+import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
-import { computePlan } from "../host-wiring/plan";
-import { findInterrupted, wiringRoot } from "../host-wiring/journal";
-import { readSwitchHistory } from "../upgrade-record";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../skill-store";
 import { probeDetail, probeState } from "../probe-report";
 import { accessSync, constants, existsSync } from "node:fs";
@@ -356,9 +354,12 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // 一份家目录走到底：凭据、配置、宿主接线都从同一个根算，别一半读到临时家目录。
   const configHome = resolveConfigHome();
   const identity = installedProduct();
+  // Design: 四层共用的上下文只在命令层建一次；cwd 和 configHome 都在这里
+  // 算好，每层拿到的是同一个项目根和用户根。
+  const ctx: DoctorContext = { identity, cwd, configHome };
 
   // ── 安装层 ────────────────────────────────────────────────────────────
-  for (const entry of produceInstall({ identity })) report.add(entry);
+  for (const entry of produceInstall(ctx)) report.add(entry);
 
   // ── 能力层 ────────────────────────────────────────────────────────────
   // Design: 一次诊断只读一次凭据文件，读坏了只报一条 — 搜索解析器、模型解析器和
@@ -889,101 +890,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   }
 
   // ── 宿主层 ────────────────────────────────────────────────────────────
-  for (const hostId of listHostIds()) {
-    const host = getHost(hostId);
-    if (!host) continue;
-    try {
-      const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
-      const roots = new Set(plan.files.map((file) => wiringRoot(file.file.scope, cwd, configHome)));
-      const interrupted = [...roots].map((root) => findInterrupted(root, host.id)).find(Boolean);
-      const units = plan.files.flatMap((file) => file.units);
-      const conflicts = units.filter((unit) => unit.action === "conflict" || unit.action === "blocked");
-      const pending = units.filter((unit) => unit.action === "add" || unit.action === "replace");
-      const wired = !interrupted && conflicts.length === 0 && pending.length === 0;
-      if (interrupted) {
-        report.add({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "failed",
-          mode: "offline",
-          detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
-        });
-      } else if (conflicts.length > 0) {
-        report.add({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "failed",
-          mode: "offline",
-          detail: `${conflicts.length} 处冲突/读不了，不能覆盖；先看 ans host preview ${host.id}`,
-        });
-      } else if (pending.length > 0) {
-        report.add({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "unconfigured",
-          mode: "offline",
-          detail: `还没接入；要接就跑 ans host connect ${host.id}`,
-        });
-      } else {
-        report.add({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "ready",
-          mode: "offline",
-          detail: "配置在位，和候选一致",
-        });
-      }
-      if (wired) {
-        report.add({
-          layer: "host",
-          name: `宿主 ${host.id} 待信任`,
-          state: "unchecked",
-          mode: "live",
-          detail: `宿主那边还要人做的：${host.todoAfterConnect.join("；")}——doctor 核不了，只能由人在宿主里确认`,
-        });
-      }
-      report.add({
-        layer: "host",
-        name: `宿主 ${host.id} 实际连接`,
-        state: "unchecked",
-        mode: "live",
-        detail: "doctor 不启动宿主；真正跑一轮要在宿主里确认",
-      });
-    } catch (error) {
-      report.add({
-        layer: "host",
-        name: `宿主 ${host.id} 配置`,
-        state: "failed",
-        mode: "offline",
-        detail: errorText(error).slice(0, 160),
-      });
-    }
-  }
-  {
-    const history = readSwitchHistory();
-    const latest = history[0];
-    if (!latest) {
-      report.add({
-        layer: "host",
-        name: "换版后待重连",
-        state: "unconfigured",
-        mode: "offline",
-        detail: "还没有换版记录",
-      });
-    } else {
-      const pending = latest.pendingReconnect.length + latest.unknownReconnect.length;
-      report.add({
-        layer: "host",
-        name: "换版后待重连",
-        state: pending === 0 ? "ready" : "unconfigured",
-        mode: "offline",
-        detail:
-          pending === 0
-            ? "上一轮换版没有留下待重连的入口"
-            : `${pending} 个入口还活着，重启/重连后才用上新版；ans upgrade 里看明细`,
-      });
-    }
-  }
+  for (const entry of produceHost(ctx)) report.add(entry);
 
   // ── 数据层 ────────────────────────────────────────────────────────────
   {

@@ -45,11 +45,39 @@ export interface TomlSegment {
 }
 
 /**
- * TOML 表名：点分的 bare key 或 quoted key。跨行数组里的 `[1, 2]` 因此不会被
- * 当成表头（`1, 2` 含逗号/空格，不是合法表名）。
+ * TOML 表名：点分的 bare key 或 quoted key，点号两侧允许空白。
+ * 表头候选有两道关：行首的 `[` 必须落在跨行数组深度 0 的行首（挡住 `[1, 2]`
+ * 这类续行），再按这条规则过滤表名。
  */
 const TABLE_NAME_RE =
   /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)(?:\s*\.\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))*$/;
+
+/**
+ * 表名归一化：去掉点号两侧空白，quoted key 里的内容原样保留。
+ * `[[ hooks . PreToolUse ]]` 与 `[[hooks.PreToolUse]]` 是同一张表，下游按同一
+ * 个名字比较，才不会出现「认不出旧段、再追加一份」。
+ */
+function normalizeTableName(raw: string): string {
+  let out = "";
+  let part = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (quote !== null) {
+      part += ch;
+      if (quote === '"' && ch === "\\" && i + 1 < raw.length) {
+        part += raw[++i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; part += ch; continue; }
+    if (ch === ".") { out += part.trim() + "."; part = ""; continue; }
+    part += ch;
+  }
+  return out + part.trim();
+}
 
 /** 逐字符扫出所有表头段。正确跳过字符串、多行字符串、跨行数组与注释。 */
 export function scanTomlSegments(text: string): TomlSegment[] {
@@ -105,8 +133,9 @@ export function scanTomlSegments(text: string): TomlSegment[] {
         : line.startsWith("[") && line.endsWith("]")
           ? line.slice(1, -1)
           : null;
-      if (name !== null && TABLE_NAME_RE.test(name.trim())) {
-        segments.push({ start: j, end: len, header: line, name: name.trim(), isArray, body: "" });
+      const normalized = name === null ? null : normalizeTableName(name);
+      if (normalized !== null && TABLE_NAME_RE.test(normalized)) {
+        segments.push({ start: j, end: len, header: line, name: normalized, isArray, body: "" });
         i = lineEnd;
         continue;
       }

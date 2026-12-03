@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { parseJsonc, writeJsoncPath, appendJsoncItem } from "../../src/host-wiring/jsonc-edit.js";
 import { scanTomlSegments, appendTomlArrayTable } from "../../src/host-wiring/toml-edit.js";
 import { wiringRoot, appendEntry } from "../../src/host-wiring/journal.js";
@@ -175,7 +175,7 @@ test("ans host connect claude --project <目录>：目录参数不占宿主名�
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const code = await runHost(["connect", "claude", "--project", f.projectRoot], {
+  const code = await runHost(["connect", "claude", "--verify=config", "--project", f.projectRoot], {
     stdout: (t) => f.lines.push(t),
     stderr: () => {},
     projectRoot: "C:\\nonexistent-default-should-not-be-used",

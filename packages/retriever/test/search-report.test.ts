@@ -1,10 +1,10 @@
-// The serializer is the one seam every surface calls. These tests pin what it
-// emits and the single difference the wire contract allows between the text
+// The serializers are the one seam every surface calls. These tests pin what
+// they emit and the single difference the wire contract allows between the text
 // half and structuredContent: the null placeholders declared in the serializer.
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SearchReport } from "../src/search-report";
-import { serializeSearchReport } from "../src/search-report";
+import { serializeCliSearchReport, serializeSearchReport } from "../src/search-report";
 
 const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
 
@@ -169,4 +169,135 @@ test("a multi-round report is refused until rounds[] is serialized", () => {
     ],
   });
   assert.throws(() => serializeSearchReport(two), /more than one round/);
+});
+
+// #831: the CLI document was frozen before the report existed. These pin its
+// bytes, key order and all-or-nothing keys, so moving the command onto the
+// report cannot quietly "improve" the output.
+function cliReport(over: Partial<SearchReport> = {}): SearchReport {
+  return {
+    input: { query: "q", mode: "fast", vertical: null },
+    verdict: { outcome: "answer" },
+    rounds: [{
+      round: 1,
+      arms: { queried: ["tavily"], answered: ["tavily"], failed: [], cancelled: [], buildErrors: {} },
+      failures: [],
+      timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
+      outcome: "answer",
+    }],
+    failures: [],
+    coverage: { partial: false, total: 1, shown: 1 },
+    timing: { elapsedMs: 5, deadlineMs: 8000 },
+    credentials: { generation },
+    detail: {
+      results: [{ url: "https://a.example/1", title: "A1", snippet: "s1", source: "tavily" }],
+      answers: ["answer one"],
+    },
+    ...over,
+  };
+}
+
+test("the CLI view is the frozen document, byte for byte", () => {
+  const json = JSON.stringify(serializeCliSearchReport(cliReport()), null, 2);
+  assert.equal(json, `{
+  "query": "q",
+  "mode": "fast",
+  "requestTimeoutMs": 8000,
+  "deadlineMs": 8000,
+  "results": [
+    {
+      "url": "https://a.example/1",
+      "title": "A1",
+      "snippet": "s1",
+      "source": "tavily"
+    }
+  ],
+  "providersFailed": [],
+  "providersQueried": [
+    "tavily"
+  ],
+  "providersCancelled": [],
+  "partial": false,
+  "providerElapsedMs": {
+    "tavily": 4
+  },
+  "providerErrorClasses": {},
+  "providerBuildErrors": {},
+  "credentialSources": {
+    "status": "resolved",
+    "tavily": "env",
+    "exa": "none",
+    "anysearch": "none"
+  },
+  "answers": [
+    "answer one"
+  ],
+  "sufficiency": null,
+  "attribution": null,
+  "abstain": null,
+  "outcome": "answer",
+  "vertical": null
+}`);
+});
+
+test("the CLI view keeps empty failure maps instead of dropping them", () => {
+  const wire = serializeCliSearchReport(cliReport());
+  assert.deepEqual(wire.providersFailed, []);
+  assert.deepEqual(wire.providerErrorClasses, {});
+  assert.deepEqual(wire.providerBuildErrors, {});
+  assert.equal("providerErrorHints" in wire, false, "the CLI never published hints");
+});
+
+test("the CLI view carries the engine's whole class map and the build errors", () => {
+  const failures = [{ provider: "exa", errorClass: "transient" as const, retryAfterSeconds: 12, hint: "retry" }];
+  const wire = serializeCliSearchReport(cliReport({
+    failures,
+    rounds: [{
+      round: 1,
+      arms: { queried: ["tavily", "exa"], answered: ["tavily"], failed: ["exa"], cancelled: [], buildErrors: { anysearch: "credential fault" } },
+      errorClasses: { exa: "transient", tavily: "quota-exhausted" },
+      failures,
+      timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
+      outcome: "answer",
+    }],
+  }));
+  assert.deepEqual(wire.providersFailed, ["exa"]);
+  assert.deepEqual(wire.providerErrorClasses, { exa: "transient", tavily: "quota-exhausted" });
+  assert.deepEqual(wire.providerBuildErrors, { anysearch: "credential fault" });
+});
+
+test("fusion is the CLI view's last key and only when the report carries it", () => {
+  const plain = serializeCliSearchReport(cliReport());
+  assert.equal("fusion" in plain, false);
+
+  const fusion: NonNullable<SearchReport["detail"]>["fusion"] = {
+    instance: "web",
+    labels: ["anysearch"],
+    lists: [["https://a.example/1"]],
+    weights: [1],
+    fusedIds: ["https://a.example/1"],
+    scoreKind: "rank_fusion",
+    nativeScores: { anysearch: { "https://a.example/1": 0.9 } },
+  };
+  const wire = serializeCliSearchReport(cliReport({
+    detail: { results: [], fusion },
+  }));
+  assert.equal(Object.keys(wire).at(-1), "fusion");
+  assert.deepEqual(wire.fusion, fusion);
+});
+
+test("the CLI view refuses an arm state it cannot publish", () => {
+  assert.throws(
+    () => serializeCliSearchReport(cliReport({
+      coverage: { partial: "unknown", armStateUnknown: { round: 1, message: "missing providersQueried" }, total: 0, shown: 0 },
+    })),
+    /unknown arm state/,
+  );
+});
+
+test("the CLI view refuses a report without the query and mode its document always had", () => {
+  assert.throws(
+    () => serializeCliSearchReport(cliReport({ input: { vertical: null } })),
+    /requires a query and a mode/,
+  );
 });

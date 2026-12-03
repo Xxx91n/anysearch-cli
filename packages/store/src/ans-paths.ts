@@ -241,9 +241,14 @@ export function ansUpgradePausePath(env: NodeJS.ProcessEnv = process.env): strin
   return join(ansHomeDir(env), ".upgrade-pause.json");
 }
 
+/** The same file for a caller that already resolved the home directory. */
+export function ansUpgradeHistoryPathFor(home: string): string {
+  return join(ansHomeDirFor(home), ".upgrade-history.json");
+}
+
 /** Where past `ans upgrade finish` outcomes are kept, newest first. */
 export function ansUpgradeHistoryPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(ansHomeDir(env), ".upgrade-history.json");
+  return ansUpgradeHistoryPathFor(homeOf(env));
 }
 
 /** Recovery records written before an old global package is removed. */

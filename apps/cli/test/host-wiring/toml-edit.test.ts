@@ -172,9 +172,26 @@ test("scanTomlSegments：点号两侧有空白的表名也是合法表头", () =
     'value = 1',
   ].join("\n") + "\n";
   const segments = scanTomlSegments(text);
-  assert.deepEqual(segments.map((seg) => seg.name), ["mcp_servers.anysearch", "a . b"]);
+  assert.deepEqual(segments.map((seg) => seg.name), ["mcp_servers.anysearch", "a.b"]);
   // 第一段只到第二个表头为止，不能吞掉别人的 [ a . b ]。
   assert.equal(segments[0].end, text.indexOf("[ a . b ]"));
+});
+
+test("表名归一化：点号两侧空白也能认出我们的命名表和数组表", () => {
+  const named = '[ mcp_servers . anysearch ]\ncommand = "old"\n\n[other]\nx = 1\n';
+  const replaced = setTomlNamedTable(named, "mcp_servers.anysearch", { command: "ans-mcp" });
+  assert.equal(replaced.ok, true);
+  assert.match(replaced.text, /command = "ans-mcp"/);
+  assert.doesNotMatch(replaced.text, /command = "old"/);
+
+  const arr = [
+    "[[ hooks . PreToolUse ]]",
+    'matcher = ".*"',
+    'hooks = [{ type = "command", command = "ans-hook-codex", timeout = 5 }]',
+  ].join("\n") + "\n";
+  const found = findOurArrayTables(arr, "hooks.PreToolUse", codexHookSegmentIsOurs);
+  assert.ok(Array.isArray(found));
+  assert.equal(found.length, 1, "空白不影响归属判断");
 });
 
 test("删 [[hooks.X]] 里我们的段：只删我们的，别人的段原样", () => {

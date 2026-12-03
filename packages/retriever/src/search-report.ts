@@ -1,4 +1,4 @@
-// One search's report and the one pure serializer every surface calls.
+// One search's report and the pure serializers every surface calls.
 //
 // Types live here because both hosts read them; the facts only the engine
 // knows — deadline, credential-generation fallback, build errors — are filled
@@ -14,6 +14,7 @@ import type {
   ProviderErrorClass,
   SufficiencySignal,
   VerticalSpec,
+  WebFusionSnapshot,
 } from "./contract";
 import type { SearchOutcome } from "./outcome";
 
@@ -70,6 +71,8 @@ export interface SearchReportDetail {
   answersAvailable?: boolean;
   providerAnswers?: ProviderAnswer[];
   citations?: SearchReportCitation[];
+  /** Env-gated eval provenance. Only the CLI view publishes it. */
+  fusion?: WebFusionSnapshot | null;
 }
 
 export interface SearchReport {
@@ -135,6 +138,37 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
+/** Result-page cap: `ans search` requests this many; a larger request would be
+ * cut with no `--json` field to show it. `search_web` publishes its whole pool
+ * and marks the difference with totalResults/showing. */
+export const SEARCH_RESULT_PAGE = 10;
+
+/** `ans search --json`'s document. Its bytes predate the report, so the keys
+ * are all-or-nothing and keep the historical order; this is the only place
+ * that shape is written down. */
+export type SerializedCliSearchReport = {
+  query: string;
+  mode: string;
+  requestTimeoutMs: number;
+  deadlineMs: number;
+  results: NormalizedResult[];
+  providersFailed: string[];
+  providersQueried: string[];
+  providersCancelled: string[];
+  partial: boolean;
+  providerElapsedMs: Record<string, number>;
+  providerErrorClasses: Record<string, ProviderErrorClass>;
+  providerBuildErrors: Record<string, string>;
+  credentialSources: EnvelopeCredentialSources | null;
+  answers: string[];
+  sufficiency: SufficiencySignal | null;
+  attribution: AttributionReport | null;
+  abstain: AbstainMarker | null;
+  outcome: SearchOutcome;
+  vertical: VerticalSpec | null;
+  fusion?: WebFusionSnapshot | null;
+};
+
 /** The four failure keys a successful result carries. They only appear when an
  * arm failed or a build failed; a clean result has none of them. */
 export type FailureWireFields = Required<
@@ -194,7 +228,43 @@ function armStateFields(
 }
 
 /**
- * The one serializer. Same report in, one wire object out. The text half keeps
+ * Both serializers read exactly one round today. Failing loudly beats
+ * silently publishing the last round; `research_web` gets its own multi-round
+ * mapping when it migrates.
+ */
+function soleRound(report: SearchReport): RoundReport {
+  if (report.rounds.length !== 1) {
+    throw new Error(report.rounds.length === 0
+      ? "search report has no rounds"
+      : "search report has more than one round; rounds[] is not serialized yet");
+  }
+  return report.rounds[0];
+}
+
+/**
+ * The values both wire views publish, derived once here so a field's source
+ * cannot drift between them. Each view still owns its key order and its
+ * placeholder rules (the CLI's bytes are a frozen contract).
+ */
+function sharedWireValues(report: SearchReport, round: RoundReport) {
+  const detail = report.detail;
+  return {
+    results: detail?.results ?? [],
+    answers: detail?.answers ?? [],
+    providersQueried: round.arms.queried,
+    providersCancelled: round.arms.cancelled,
+    providerElapsedMs: round.timing.providerElapsedMs,
+    credentialSources: report.credentials.generation,
+    sufficiency: round.sufficiency,
+    attribution: round.attribution,
+    abstain: report.verdict.abstain,
+    outcome: report.verdict.outcome,
+    vertical: report.input.vertical,
+  };
+}
+
+/**
+ * The MCP serializer. Same report in, one wire object out. The text half keeps
  * the three null placeholders (attribution, abstain, vertical) so a model
  * reading only the text never has to tell "absent" from "this build forgot";
  * the structured half omits them when absent. That is the only difference.
@@ -207,42 +277,86 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   // migration. Until then a multi-round report fails loudly instead of
   // silently serializing only the last round. The failure fields stay the
   // call-level union.
-  if (report.rounds.length !== 1) {
-    throw new Error(report.rounds.length === 0
-      ? "search report has no rounds"
-      : "search report has more than one round; rounds[] is not serialized yet");
-  }
-  const round = report.rounds[0];
+  const round = soleRound(report);
   const detail = report.detail;
+  const shared = sharedWireValues(report, round);
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
-  const attribution = round.attribution ?? null;
-  const abstain = report.verdict.abstain ?? null;
-  const vertical = report.input.vertical ?? null;
+  const attribution = shared.attribution ?? null;
+  const abstain = shared.abstain ?? null;
+  const vertical = shared.vertical ?? null;
   return {
     ...(report.input.query !== undefined ? { query: report.input.query } : {}),
     ...(report.input.question !== undefined ? { question: report.input.question } : {}),
     ...(report.input.depth !== undefined ? { depth: report.input.depth } : {}),
     totalResults: report.coverage.total,
     showing: report.coverage.shown,
-    results: detail?.results ?? [],
+    results: shared.results,
     ...(detail?.citations ? { citations: detail.citations } : {}),
-    answers: detail?.answers ?? [],
+    answers: shared.answers,
     answersAvailable: detail?.answersAvailable ?? false,
     providerAnswers: detail?.providerAnswers ?? [],
-    providersQueried: round.arms.queried,
-    providersCancelled: round.arms.cancelled,
+    providersQueried: shared.providersQueried,
+    providersCancelled: shared.providersCancelled,
     // "unknown" means the arm state could not be read; false would claim a
     // complete pool, so the key is left out and armStateUnknown names the round.
     ...armStateFields(report.coverage),
     deadlineMs: report.timing.deadlineMs,
-    providerElapsedMs: round.timing.providerElapsedMs,
-    credentialSources: report.credentials.generation,
+    providerElapsedMs: shared.providerElapsedMs,
+    credentialSources: shared.credentialSources,
     ...(surface === "text" || attribution !== null ? { attribution } : {}),
     ...(surface === "text" || abstain !== null ? { abstain } : {}),
-    outcome: report.verdict.outcome,
+    outcome: shared.outcome,
     ...(surface === "text" || vertical !== null ? { vertical } : {}),
-    ...(round.sufficiency !== undefined ? { sufficiency: round.sufficiency } : {}),
+    ...(shared.sufficiency !== undefined ? { sufficiency: shared.sufficiency } : {}),
     ...(report.verdict.interrupted ? { interrupted: true as const } : {}),
     ...(failures ?? {}),
+  };
+}
+
+/**
+ * The CLI `--json` view: the same report, serialized into the document
+ * `ans search --json` has always published. Its all-or-nothing keys and `null`
+ * placeholders are part of that contract.
+ */
+export function serializeCliSearchReport(report: SearchReport): SerializedCliSearchReport {
+  const round = soleRound(report);
+  const detail = report.detail;
+  const shared = sharedWireValues(report, round);
+  const query = report.input.query;
+  const mode = report.input.mode;
+  if (query === undefined || mode === undefined) {
+    throw new Error("cli search report requires a query and a mode");
+  }
+  // The CLI document has no way to say "unknown"; refuse the report rather
+  // than claim a complete pool.
+  const partial = report.coverage.partial;
+  if (partial === "unknown") {
+    throw new Error("cli search report cannot publish an unknown arm state");
+  }
+  return {
+    query,
+    mode,
+    // The eval harness reads requestTimeoutMs; deadlineMs is the report's own
+    // name for the same per-round budget.
+    requestTimeoutMs: report.timing.deadlineMs,
+    deadlineMs: report.timing.deadlineMs,
+    results: shared.results,
+    providersFailed: round.arms.failed,
+    providersQueried: shared.providersQueried,
+    providersCancelled: shared.providersCancelled,
+    partial,
+    providerElapsedMs: shared.providerElapsedMs,
+    // The engine's whole class map; {} rather than absent when nothing failed.
+    providerErrorClasses: round.errorClasses ?? {},
+    providerBuildErrors: round.arms.buildErrors,
+    credentialSources: shared.credentialSources,
+    answers: shared.answers,
+    sufficiency: shared.sufficiency ?? null,
+    attribution: shared.attribution ?? null,
+    abstain: shared.abstain ?? null,
+    outcome: shared.outcome,
+    vertical: shared.vertical ?? null,
+    // Env-gated provenance; last keeps the historical byte order.
+    ...(detail !== undefined && "fusion" in detail ? { fusion: detail.fusion } : {}),
   };
 }

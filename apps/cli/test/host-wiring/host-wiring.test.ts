@@ -8,7 +8,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";

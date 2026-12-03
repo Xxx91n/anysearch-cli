@@ -42,7 +42,7 @@ function meetsFloor(running: string, floor: string): boolean | null {
   return true;
 }
 
-export function produceInstall(ctx: DoctorContext): DiagEntry[] {
+export function produceInstall(ctx: Pick<DoctorContext, "identity">): DiagEntry[] {
   const { identity } = ctx;
   const entries: DiagEntry[] = [];
 

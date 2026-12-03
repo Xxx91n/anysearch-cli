@@ -220,6 +220,12 @@ export interface FusionProvenance {
   scoreKind: "rank_fusion";
 }
 
+/** The web envelope's fusion provenance: the shared shape plus the raw
+ * provider scores the eval channel snapshots. */
+export type WebFusionSnapshot = FusionProvenance & {
+  nativeScores: Record<string, Record<string, number>>;
+};
+
 // provider-failure error classes — carried by
 // FusedEnvelope.metadata.providerErrorClasses so eval artifacts record a
 // category next to the flag, never the flag alone.
@@ -487,7 +493,7 @@ export interface FusedEnvelope {
     answersAvailable?: boolean;
     // (r118 impl): pre-truncation WebFusion provenance snapshot. nativeScores are
     // raw provider scores per normalized url (web-only extension); they never enter fusion ranking.
-    fusion?: FusionProvenance & { nativeScores: Record<string, Record<string, number>> };
+    fusion?: WebFusionSnapshot;
     // observational-only zone. webProviderLedger is the engine-side
     // counterpart to the eval report's Observational zone; no threshold, no gate, no table.
     observational?: {

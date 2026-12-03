@@ -1,3 +1,20 @@
+## Unreleased — #831: `ans search --json` 从同一份检索报告出
+
+一句话说清：**`--json` 不再从结果包自己挑一遍字段，改成和 MCP 工具一样先装配 `SearchReport`，再由 serializer 出文档。`requestTimeoutMs` 和 `deadlineMs` 仍是同一个数，键名、键序、恒在的空表和 `null` 占位都没动，输出逐字节不变；`ANS_ARM_SNAPSHOT=1` 的 `fusion` 仍是最后一个键。**
+
+### Changed
+
+- **CLI 视图**（`packages/retriever/src/search-report.ts`）：新增 `serializeCliSearchReport`，把老 `--json` 文档的键序和恒在键收进 serializer；两半共用的值由 `sharedWireValues` 只推导一次。`serializeSearchReport` 仍是 MCP 文本/结构化视图。
+- **命令侧**（`apps/cli/src/commands/search.ts`）：`if (isJson)` 只剩装配报告、序列化、写 stdout、算退码；不再自己读信封、拼字段。
+- **装配**（`packages/kernel/src/search-report.ts`）：`assembleSearchReport` 新增 `extraDetail`，让 CLI 把门控的 `fusion` 放进报告的明细窗口，序列化仍只读报告值。
+- **文档**（`GLOSSARY.md`、`docs/mcp-server.md`）：词表补 CLI 视图；MCP 契约点名 `serializeSearchReport`，不再说「唯一 serializer」。
+
+### Tests
+
+- `packages/retriever/test/search-report.test.ts`：CLI 文档的整段 JSON 逐字节钉死，空失败表、`null` 占位、两个预算键、`fusion` 末位、多轮/未知臂状态拒绝各压一条。
+- `packages/kernel/test/search-report.test.ts`：把改前 `--json` 的投影原样抄进测试，和报告序列化的结果比字节，同一信封、同一引擎事实。
+- `apps/cli/test/search-json-report.test.ts`（新文件）：真实命令跑一遍，断言键名与键序、没有 MCP 专有键、stdout 只有一份漂亮 JSON、`fusion` 的门控和末位。
+
 ## Unreleased — #774: `ans hitl review --allow-url` 先校验再落盘，尾点不再写坏领域 TOML
 
 一句话说清：**`--allow-url` 现在先用加载器那一套规则校验，再把新 TOML 写成临时文件、让加载器读通、最后才替换真文件。`example.com.` 这种带尾点的名字归一成 `example.com`；`example..com`、`a-.com` 这种永远匹配不上的死条目当场退出 1，并说清是哪条、哪里不对。以前是先写盘再回读，回读一报错，坏条目已经躺在磁盘上：内核读到坏 TOML 拦下所有工具调用，带钩子的宿主却拿旧缓存照常放行，一边说停手一边说能用。**

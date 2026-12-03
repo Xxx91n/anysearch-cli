@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
-import { serializeSearchReport } from "@anysearch-cli/retriever";
+import { serializeCliSearchReport, serializeSearchReport } from "@anysearch-cli/retriever";
 import { assembleSearchReport, type SearchReportEngine } from "../src/search-report";
 
 const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
@@ -131,4 +131,134 @@ test("the assembled report serializes to the historical wire keys", () => {
   assert.equal(wire.providerElapsedMs.tavily, 7);
   assert.deepEqual(wire.providerBuildErrors, { exa: "credential fault" });
   assert.equal(wire.answersAvailable, true);
+});
+
+test("a surface's extra detail rides the report without changing the other windows", () => {
+  const fusion = {
+    instance: "web" as const,
+    labels: ["tavily"],
+    lists: [["https://e.example/0"]],
+    weights: [1],
+    fusedIds: ["https://e.example/0"],
+    scoreKind: "rank_fusion" as const,
+    nativeScores: { tavily: { "https://e.example/0": 0.9 } },
+  };
+  const report = assembleSearchReport({
+    envelope: envelope(),
+    engine: engine(),
+    input: { query: "q" },
+    extraDetail: { fusion },
+  });
+  assert.deepEqual(report.detail?.fusion, fusion);
+  assert.equal(report.detail?.results.length, 2, "the result window is untouched");
+  assert.equal("fusion" in (serializeSearchReport(report, "text") as unknown as Record<string, unknown>), false);
+});
+
+test("the CLI view is the pre-report document for the same envelope, byte for byte", () => {
+  // The "before" side is the old `if (isJson)` projection transcribed from
+  // f55ef9b34; the "after" side is the report plus its serializer. Same facts,
+  // same bytes, key order included.
+  const fusion = {
+    instance: "web" as const,
+    labels: ["tavily"],
+    lists: [["https://e.example/0"]],
+    weights: [1],
+    fusedIds: ["https://e.example/0"],
+    scoreKind: "rank_fusion" as const,
+    nativeScores: { tavily: { "https://e.example/0": 0.9 } },
+  };
+  const env = envelope({
+    providersFailed: ["exa"],
+    providerErrorClasses: { exa: "transient" },
+    providerErrorRetryAfterSeconds: { exa: 3 },
+    fusion,
+  });
+  const eng = engine();
+  const report = assembleSearchReport({
+    envelope: env,
+    engine: eng,
+    input: { query: "q", mode: "fast", vertical: null },
+    where: "ans search",
+    extraDetail: { fusion: env.metadata?.fusion ?? null },
+  });
+
+  // The literal below is the document the old `if (isJson)` block produced for
+  // this fixture, transcribed from f55ef9b34. It is deliberately not built
+  // from today's helpers: the point is to catch a moved value, not to compare
+  // two callers of the same function.
+  assert.equal(JSON.stringify(serializeCliSearchReport(report), null, 2), `{
+  "query": "q",
+  "mode": "fast",
+  "requestTimeoutMs": 500,
+  "deadlineMs": 500,
+  "results": [
+    {
+      "url": "https://e.example/0",
+      "title": "T0",
+      "snippet": "s0",
+      "source": "tavily"
+    },
+    {
+      "url": "https://e.example/1",
+      "title": "T1",
+      "snippet": "s1",
+      "source": "tavily"
+    }
+  ],
+  "providersFailed": [
+    "exa"
+  ],
+  "providersQueried": [
+    "tavily",
+    "exa"
+  ],
+  "providersCancelled": [],
+  "partial": false,
+  "providerElapsedMs": {
+    "tavily": 7
+  },
+  "providerErrorClasses": {
+    "exa": "transient"
+  },
+  "providerBuildErrors": {
+    "exa": "credential fault"
+  },
+  "credentialSources": {
+    "status": "resolved",
+    "tavily": "env",
+    "exa": "none",
+    "anysearch": "none"
+  },
+  "answers": [
+    "one answer"
+  ],
+  "sufficiency": null,
+  "attribution": null,
+  "abstain": null,
+  "outcome": "answer",
+  "vertical": null,
+  "fusion": {
+    "instance": "web",
+    "labels": [
+      "tavily"
+    ],
+    "lists": [
+      [
+        "https://e.example/0"
+      ]
+    ],
+    "weights": [
+      1
+    ],
+    "fusedIds": [
+      "https://e.example/0"
+    ],
+    "scoreKind": "rank_fusion",
+    "nativeScores": {
+      "tavily": {
+        "https://e.example/0": 0.9
+      }
+    }
+  }
+}`);
 });
