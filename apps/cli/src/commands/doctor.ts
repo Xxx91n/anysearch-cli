@@ -18,6 +18,7 @@ import { produceCapability } from "./doctor/capability";
 import { produceData } from "./doctor/data";
 import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
+import { collectLayers, type DoctorLayer } from "./doctor/layers";
 import { runPermissionFix } from "./doctor/repair";
 import { PKG_VERSION } from "../version";
 
@@ -85,11 +86,14 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     repair,
   };
 
-  // Design: 顺序就是输出顺序：安装 → 能力 → 宿主 → 数据。
-  for (const entry of produceInstall(ctx)) report.add(entry);
-  for (const entry of await produceCapability(ctx)) report.add(entry);
-  for (const entry of produceHost(ctx)) report.add(entry);
-  for (const entry of await produceData(ctx)) report.add(entry);
+  // Design: 顺序就是输出顺序：安装 → 能力 → 宿主 → 数据；每层各包 try，一层崩了只丢这一层。
+  const layers: DoctorLayer<DoctorContext>[] = [
+    { layer: "install", crashName: "安装层检查", produce: produceInstall },
+    { layer: "capability", crashName: "能力层检查", produce: produceCapability },
+    { layer: "host", crashName: "宿主层检查", produce: produceHost },
+    { layer: "data", crashName: "数据层检查", produce: produceData },
+  ];
+  for (const entry of await collectLayers(layers, ctx)) report.add(entry);
 
   const exitCode = report.exitCode(strict);
   if (json) {
