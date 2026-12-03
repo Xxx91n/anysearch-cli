@@ -267,8 +267,8 @@ export function hookCommandFor(host: string): string | undefined {
 /** 宿主用户级配置根的环境变量值；空字符串按没设置处理。 */
 function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
   if (!file.userRoot) return undefined;
-  const value = env[file.userRoot.env];
-  return value && value.length > 0 ? value : undefined;
+  const value = env[file.userRoot.env]?.trim();
+  return value ? value : undefined;
 }
 
 type HostRootChoice =
@@ -288,7 +288,7 @@ function hostRootChoice(file: HostFileDef, env: NodeJS.ProcessEnv): HostRootChoi
 }
 
 /** 目标文件的绝对根：项目根、系统用户主目录，或宿主自己的用户级配置根。 */
-export function hostFileBase(
+function hostFileBase(
   file: HostFileDef,
   projectRoot: string,
   home: string,
@@ -299,10 +299,12 @@ export function hostFileBase(
     case "project": return projectRoot;
     case "home": return home;
     case "fallback": return resolve(home, root.fallback);
-    case "env":
-      if (root.value === "~") return home;
-      if (root.value.startsWith("~/") || root.value.startsWith("~\\")) return resolve(home, root.value.slice(2));
-      return resolve(root.value);
+    case "env": {
+      const value = root.value.trim();
+      if (value === "~") return home;
+      if (value.startsWith("~/") || value.startsWith("~\\")) return resolve(home, value.slice(2));
+      return resolve(home, value);
+    }
   }
 }
 

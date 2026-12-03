@@ -181,6 +181,41 @@ test("codex 接入：设 CODEX_HOME 时写目标根，journal 和备份仍留用
   assert.equal(status.report?.hosts[0]?.files[0]?.path, target, "status 读同一个目标路径");
 });
 
+test("codex 移除：CODEX_HOME 根里的条目删干净，别的表不动，journal 记新根", async () => {
+  const f = fixture();
+  const codexHome = join(f.home, "custom-codex");
+  mkdirSync(codexHome, { recursive: true });
+  writeFileSync(join(codexHome, "config.toml"), [
+    "# user config",
+    "[mcp_servers.context7]",
+    'command = "npx"',
+    "",
+    "[[hooks.SessionStart]]",
+    'matcher = "startup"',
+    'hooks = [{ type = "command", command = "other-tool", timeout = 5 }]',
+    "",
+  ].join("\n"), "utf8");
+  const env = { CODEX_HOME: codexHome };
+  const connected = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(connected.code, 0, f.lines.join("\n"));
+
+  const lines: string[] = [];
+  const removed = await runHostOperation("remove", "codex", {
+    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(removed.code, 0, lines.join("\n"));
+  const target = join(codexHome, "config.toml");
+  const after = readFileSync(target, "utf8");
+  assert.ok(after.includes("[mcp_servers.context7]"), "别人的表保留");
+  assert.ok(after.includes("other-tool"), "别人的 hook 保留");
+  assert.ok(!after.includes("mcp_servers.anysearch"), "我们的 MCP 表删掉");
+  assert.ok(!after.includes("ans-hook-codex"), "我们的 hook 删掉");
+  const journal = readFileSync(join(f.home, ".ans/host-wiring/journal.jsonl"), "utf8").trimEnd().split("\n").pop()!;
+  assert.equal(JSON.parse(journal).files[0].path, target, "journal 记的是当前 CODEX_HOME 根");
+});
+
 test("codex 接入：不设 CODEX_HOME 时仍写 ~/.codex/config.toml，journal 仍在原根", async () => {
   const f = fixture();
   const codexDir = join(f.home, ".codex");
@@ -230,7 +265,12 @@ test("computePlan：CODEX_HOME 的 ~ 和相对路径都按绝对路径计算", (
   const relative = computePlan(HOSTS.codex, "connect", {
     projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "relative-codex" },
   });
-  assert.ok(isAbsolute(relative.files[0].absPath), "journal 里不能记相对路径");
+  assert.equal(relative.files[0].absPath, join(f.home, "relative-codex/config.toml"), "相对根按 home 解析，不随 cwd 漂");
+  const spaced = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: " ~/custom-codex " },
+  });
+  assert.equal(spaced.files[0].absPath, join(f.home, "custom-codex/config.toml"), "根两端空白和 ~ 都展开");
+  assert.ok(isAbsolute(spaced.files[0].absPath), "journal 里不能记相对路径");
 });
 
 test("computePlan：换 CODEX_HOME 后不借用旧根的写入基线", () => {

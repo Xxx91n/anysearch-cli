@@ -142,7 +142,7 @@ test("produceHost: 上次接线没收尾时报失败，并给修复入口", () =
         op: "connect",
         host: "codex",
         status: "planned",
-        files: [],
+        files: [{ path: join(home, ".codex/config.toml"), scope: "user", written: false, verified: false }],
       }) + "\n",
     );
 

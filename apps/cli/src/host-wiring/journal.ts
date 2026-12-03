@@ -125,7 +125,7 @@ export function lastEntryFor(root: string, host: string): JournalEntry | null {
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），
  * 但基线不能跟着清零——不然再接入时全部单元都会被当成「没有我们写过的
  * 记录」报冲突，正常的再次接入被卡死。所以基线从最近一次 connect/repair
- * 的记录里回溯；targetPath 防止 CODEX_HOME 换根后借用旧根的基线。
+ * 的记录里回溯；targetPath 防止宿主换根后借用旧根的基线。
  */
 export function baselineEntryFor(root: string, host: string, targetPath: string): JournalEntry | null {
   const { entries } = readJournal(root);
@@ -138,9 +138,12 @@ export function baselineEntryFor(root: string, host: string, targetPath: string)
   return ours[ours.length - 1];
 }
 
-/** 最后一条没做完的操作（status != done）——中断诊断的依据。 */
-export function findInterrupted(root: string, host: string, targetPath?: string): JournalEntry | null {
-  const { entries } = readJournal(root);
+/** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */
+function interruptedFromEntries(
+  entries: JournalEntry[],
+  host: string,
+  targetPath?: string,
+): JournalEntry | null {
   const ours = entries.filter((e) =>
     e.host === host
     && (targetPath === undefined || e.files.some((file) => file.path === targetPath)));
@@ -149,9 +152,14 @@ export function findInterrupted(root: string, host: string, targetPath?: string)
   return last.status !== "done" ? last : null;
 }
 
+/** 最后一条没做完的操作（status != done）——中断诊断的依据。 */
+export function findInterrupted(root: string, host: string, targetPath?: string): JournalEntry | null {
+  return interruptedFromEntries(readJournal(root).entries, host, targetPath);
+}
+
 /**
  * 该宿主在当前目标路径里最近一次没做完的操作。只看宿主注册的目录，跟计划方向
- * 无关，所以算计划之前就能探；env 决定用户级宿主的实际根。
+ * 无关，所以算计划之前就能探；env 决定用户级宿主的实际根。同一个 journal 根只读一次。
  */
 export function probeInterruptedForHost(
   host: HostDef,
@@ -159,11 +167,19 @@ export function probeInterruptedForHost(
   home: string,
   env: NodeJS.ProcessEnv,
 ): JournalEntry | null {
+  const targetsByRoot = new Map<string, string[]>();
   for (const file of host.files) {
     const root = wiringRoot(file.scope, projectRoot, home);
-    const targetPath = hostFilePath(file, projectRoot, home, env);
-    const hit = findInterrupted(root, host.id, targetPath);
-    if (hit) return hit;
+    const targets = targetsByRoot.get(root) ?? [];
+    targets.push(hostFilePath(file, projectRoot, home, env));
+    targetsByRoot.set(root, targets);
+  }
+  for (const [root, targets] of targetsByRoot) {
+    const { entries } = readJournal(root);
+    for (const targetPath of targets) {
+      const hit = interruptedFromEntries(entries, host.id, targetPath);
+      if (hit) return hit;
+    }
   }
   return null;
 }
