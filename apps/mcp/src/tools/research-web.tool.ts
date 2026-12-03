@@ -63,14 +63,14 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             engine: eng,
             progress,
           });
-          const allResults = merged.results;
+          const shownResults = merged.results;
           // Nothing merged and the arm state is unknown: fail closed rather than
           // guess whether the pool was an outage. With results in hand the call
           // answers and names the round it could not read.
-          if (merged.armStateUnknown && allResults.length === 0) {
+          if (merged.armStateUnknown && merged.totalResults === 0) {
             return toolError("research_web", merged.armStateUnknown.message + " — " + merged.rounds + " round(s) completed with no results merged; failing closed instead of guessing the arm state");
           }
-          if (allResults.length === 0 && !merged.anyProviderAnswered && merged.lastRoundOutcome === "failed") {
+          if (merged.totalResults === 0 && !merged.anyProviderAnswered && merged.lastRoundOutcome === "failed") {
             return toolFailure(allProvidersFailedText("research_web", merged.failedProviders, merged.providerErrorClasses, merged.providerErrorRetryAfterSeconds));
           }
           // Partial success: at least one arm answered in some round.
@@ -80,9 +80,8 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
           const providerFailures = providerFailureMetadata(merged.failedProviders, merged.providerBuildErrors, merged.providerErrorClasses, merged.providerErrorRetryAfterSeconds);
 
           const mergedAttribution = merged.attribution;
-          const lastRound = allResults.slice(-10);
-          // These all come from the merged call; the loop owns the windows and
-          // the verdict, this file only renders them.
+          // These all come from the merged call; the loop owns the display
+          // windows, the verdict and attribution, this file only renders them.
           const lastAbstain = merged.lastRoundAbstain;
           const callOutcome = merged.outcome;
           // Same one read as search_web: the text JSON and structuredContent carry
@@ -93,9 +92,9 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               question,
               depth: d,
               rounds: merged.rounds,
-              totalResults: allResults.length,
-              results: lastRound.slice(0, 10),
-              citations: allResults.slice(0, 5).map((r: any) => ({ title: r.title, url: r.url, source: r.source })),
+              totalResults: merged.totalResults,
+              results: shownResults,
+              citations: merged.citations,
               // provider answers pass through unmodified.
               // Round-47 fix: stable output shape.
               ...(merged.lastRoundSufficiency ? { sufficiency: merged.lastRoundSufficiency } : {}),
