@@ -59,8 +59,8 @@ export interface ArmStateUnknown {
 }
 
 export interface ResearchRoundsResult {
-  /** The batch the caller receives: the merged pool's last
-   * RESEARCH_RESULTS_SHOWN. `attribution` is derived over this same array. */
+  /** The batch the caller receives: the merged pool's last SHOWN_RESULTS.
+   * `attribution` is derived over this same array. */
   results: NormalizedResult[];
   /** Size of the merged pool, which can exceed `results.length`. */
   totalResults: number;
