@@ -204,10 +204,6 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundCancelled = cancelledProviders;
     partial = partial || isPartialPool(cancelledProviders);
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
-    // Design: only a round whose arm lists could be read is kept — an aborted
-    // or unreadable round has no trustworthy arm state, so the call level's
-    // `interrupted` / `armStateUnknown` names it instead. Built after the
-    // display window is known, so attribution keys ride the returned batch.
     readableRounds.push({
       round: roundNo,
       envelope,
@@ -259,16 +255,20 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     });
   }
 
-  // Design: each round's attribution is re-derived over the same returned
-  // batch — a round's raw engine report indexed that round's own pool, whose
-  // rows the caller never receives (#832/#835).
+  // Design: only a round whose arm lists could be read gets a report, and it is
+  // built after the display window is known. A round's raw engine attribution
+  // indexes that round's own pool, whose rows the caller never receives, so it
+  // is re-derived over the returned batch; the last round reuses the call-level
+  // report already computed from the same input.
   const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }) => {
     const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
     if (envelope.attribution) {
-      report.attribution = buildAttributionReport(
-        { ...envelope, results: displayed },
-        { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
-      );
+      report.attribution = envelope === lastEnvelope && attribution
+        ? attribution
+        : buildAttributionReport(
+          { ...envelope, results: displayed },
+          { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
+        );
     }
     return report;
   });

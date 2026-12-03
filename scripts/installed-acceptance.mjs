@@ -1761,7 +1761,9 @@ async function main() {
       try {
         const summaryText = textOf(researchCall);
         const parsed = JSON.parse(summaryText.slice(summaryText.indexOf("{"), summaryText.lastIndexOf("}") + 1));
-        researchRounds = Array.isArray(parsed?.rounds) ? parsed.rounds.length : 0;
+        researchRounds = typeof parsed?.roundsStarted === "number"
+          ? parsed.roundsStarted
+          : (Array.isArray(parsed?.rounds) ? parsed.rounds.length : 0);
       } catch { researchRounds = 0; }
       check(researchRounds >= 1, "研究报了自己跑了几轮", String(researchRounds));
       await searcher.kill();

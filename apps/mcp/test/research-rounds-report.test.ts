@@ -183,11 +183,13 @@ function frozenHalves(kind: "multi-round" | "unreadable"): { text: Record<string
   };
 }
 
-/** The old halves without their numeric `rounds`; key order is part of the
- * bytes this ticket promises not to disturb. */
-function withoutRounds(wire: Record<string, unknown>): string {
+/** The old halves without the fields this ticket adds; key order is part of the
+ * bytes this ticket promises not to disturb. `roundsStarted` is derived from
+ * `rounds`, so the acceptance exempts it with `rounds`. */
+function withoutRoundFields(wire: Record<string, unknown>): string {
   const copy = { ...wire };
   delete copy.rounds;
+  delete copy.roundsStarted;
   return JSON.stringify(copy, null, 2);
 }
 
@@ -216,11 +218,13 @@ test("a multi-round call keeps both halves byte-identical except rounds", async 
   const frozen = frozenHalves("multi-round");
 
   const text = JSON.parse(String(result.content?.[0]?.text)) as Record<string, unknown>;
-  assert.equal(withoutRounds(text), withoutRounds(frozen.text));
-  assert.equal(withoutRounds(result.structuredContent ?? {}), withoutRounds(frozen.structured));
+  assert.equal(withoutRoundFields(text), withoutRoundFields(frozen.text));
+  assert.equal(withoutRoundFields(result.structuredContent ?? {}), withoutRoundFields(frozen.structured));
 
   const textRounds = parseRounds(text);
   const structuredRounds = parseRounds(result.structuredContent ?? {});
+  assert.equal(text.roundsStarted, 2, "two rounds actually ran");
+  assert.equal(result.structuredContent?.roundsStarted, 2);
   assert.equal(textRounds.length, 2, "one report per readable round");
   assert.deepEqual(textRounds, structuredRounds, "both halves carry the same reports");
   assert.deepEqual(textRounds.map((round) => round.round), [1, 2]);
@@ -245,8 +249,8 @@ test("an unreadable round keeps the old absence rules and adds no fake report", 
   const frozen = frozenHalves("unreadable");
 
   const text = JSON.parse(String(result.content?.[0]?.text)) as Record<string, unknown>;
-  assert.equal(withoutRounds(text), withoutRounds(frozen.text));
-  assert.equal(withoutRounds(result.structuredContent ?? {}), withoutRounds(frozen.structured));
+  assert.equal(withoutRoundFields(text), withoutRoundFields(frozen.text));
+  assert.equal(withoutRoundFields(result.structuredContent ?? {}), withoutRoundFields(frozen.structured));
 
   // The pre-change rule still holds: partial is absent, armStateUnknown names
   // the unreadable round.
@@ -254,6 +258,7 @@ test("an unreadable round keeps the old absence rules and adds no fake report", 
   assert.equal("partial" in (result.structuredContent ?? {}), false);
 
   const textRounds = parseRounds(text);
+  assert.equal(text.roundsStarted, 2, "the unreadable round still ran");
   assert.deepEqual(textRounds.map((round) => round.round), [1], "only the readable round gets a report");
   assert.deepEqual(textRounds, parseRounds(result.structuredContent ?? {}));
 });

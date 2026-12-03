@@ -6,10 +6,10 @@
 
 - **报告类型和序列化**（`packages/retriever/src/search-report.ts`）：`SerializedSearchReport` 增加 `rounds: RoundReport[]`，serializer 里是这一轮的那一项；顶层臂名单、耗时和 `sufficiency` 仍取这一轮，失败字段仍是整次调用的并集。`rounds` 在文本和结构化两半里是同一个值，null 占位规则只管顶层。
 - **单轮报告的装配只有一处**（`packages/kernel/src/search-report.ts`）：从 `assembleSearchReport` 抽出 `buildRoundReport`，`search_web` 的装配和深研循环共用它，失败提示、`answered` 名单和引擎错误类别不会两处各算一遍。
-- **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。每轮的归因按返回的那一批结果重算，`sourceKey` 只指调用方真正收到的行；被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名。
-- **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）是本票唯一的改名改型。
+- **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。每轮的归因按返回的那一批结果重算，`sourceKey` 只指调用方真正收到的行，最后一轮直接复用顶层已算好的那份；被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名，`roundsStarted` 仍把这一轮算进去。
+- **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组和一个 `roundsStarted` 数字；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）换成了数组，轮数信息由 `roundsStarted` 接住，这是本票唯一的改名改型。
 - **文档和词表**（`docs/mcp-server.md`、`GLOSSARY.md`）：写清 `rounds` 的形状、哪些轮会缺席、顶层的窗口分别是什么；词表补「轮次报告」。
-- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条按 `rounds.length` 读轮数，不再把数组转成数字。
+- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条改读 `roundsStarted`，读不到再退回 `rounds.length`，不再把数组转成数字。
 
 ### Tests
 

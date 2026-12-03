@@ -178,8 +178,11 @@ Both web tools also carry `rounds`: one small report per round whose arm lists
 could be read. `search_web` has exactly one item; `research_web` has one per
 readable round. A round cut off by the caller before its arm lists are read, or
 one whose arm lists are unreadable, gets no item — the call-level `interrupted`
-or `armStateUnknown` names it instead. Each item carries `round` (1-based), `arms`
-(`queried`, `answered`, `failed`, `cancelled`, `buildErrors`), that round's own
+or `armStateUnknown` names it instead. `research_web` also carries
+`roundsStarted`, the number of rounds that actually ran (an aborted or
+unreadable round counts there but has no item in `rounds`). Each item
+carries `round` (1-based), `arms` (`queried`, `answered`, `failed`, `cancelled`,
+`buildErrors`), that round's own
 `failures` (provider, error class, retry-after, hint), `errorClasses` when the
 engine wrote them, `timing` (`elapsedMs`, `providerElapsedMs`), `outcome`, and
 `sufficiency` / `abstain` / `attribution` when that round set them. On
@@ -369,7 +372,7 @@ The server follows the MCP rule that an execution failure is an
 | Successful search / research with results (`answer`; on `research_web` this is the call's verdict — when merged results are in hand it is `answer` whatever the last round said; with none, the last round's verdict, except that `failed` reads `empty` when an arm answered earlier) | absent (success) | `outcome`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`, plus sufficiency / attribution when present; `interrupted: true` when the caller aborted |
 | Search returned zero hits, at least one provider answered, no arm was cancelled, and the abstain rule below does not hold (`empty`) | absent (success) | `outcome`, `credentialSources`, `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `rounds`; no `abstain` marker |
 | Some arms were cut off, nothing came back, and not every queried arm failed (`cancelled`) | absent (success) | `outcome` (null on `research_web` when the caller aborted before any round finished), `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`, `interrupted: true` — nothing came back, whether the caller aborted or the engine's deadline cut the arms; plus `providersFailed` and the error-class fields when another arm also failed |
-| Abstain (`abstain`): the domain policy is active, zero results survive, at least one provider answered, no arm was cancelled, and either the gate dropped arrivals or every queried arm answered with nothing and none failed | absent (success) | `outcome`, `abstain: {abstain: true, reason: "domain_filter_empty"\|"domain_filter_denied"\|"domain_filter_blocked", domain?, preFiltered, postFiltered, gate: "pre"\|"post"}`, plus `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`. `domain_filter_denied` means the denylist dropped every arrival (a deny-only policy, or a mixed policy where every drop was a deny match); `domain_filter_blocked` means the gate cannot attribute eve… |
+| Abstain (`abstain`): the domain policy is active, zero results survive, at least one provider answered, no arm was cancelled, and either the gate dropped arrivals or every queried arm answered with nothing and none failed | absent (success) | `outcome`, `abstain: {abstain: true, reason: "domain_filter_empty"\|"domain_filter_denied"\|"domain_filter_blocked", domain?, preFiltered, postFiltered, gate: "pre"\|"post"}`, plus `providersQueried`, `providersCancelled`, `partial` (false only when no round was cut), `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds`. `domain_filter_denied` means the denylist dropped every arrival (a deny-only policy, or a mixed policy where every drop was a deny match); `domain_filter_blocked` means the gate cannot attribute every drop to one list (both lists contributed, or a URL did not parse); `domain_filter_empty` covers the allow-list case (and a deny-only policy where nothing arrived) |
 | Partial provider failure with ≥ 1 provider answering | absent (success) | `outcome`, `providersFailed`, `providerErrorClasses`, `providerErrorHints`, `providerBuildErrors`, `providersQueried`, `providersCancelled`, `partial`, `deadlineMs`, `providerElapsedMs`, `credentialSources`, `rounds` |
 
 | `recall_memory` finds nothing; `query_knowledge` has `adapter = "none"`/`"note"` | absent (success) | absent — explicit empty result |
@@ -384,7 +387,8 @@ Every successful `search_web` row also carries the same page of results in
 `structuredContent` as in the text half — `query`, `totalResults`, `showing`,
 `results` (at most 10), `answers`, `answersAvailable`, `providerAnswers`, and
 `vertical` when one was routed. Both web tools carry the same `rounds` array in
-both halves. The rows below name the verdict and failure
+both halves; `research_web` also carries `roundsStarted` in both. The rows below
+name the verdict and failure
 fields; the page is described under [Result shape](#result-shape).
 
 Rules behind the table:

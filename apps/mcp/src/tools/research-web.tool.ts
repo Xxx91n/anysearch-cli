@@ -90,6 +90,9 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             {
               question,
               depth: d,
+              // Rounds that actually ran, including a cancelled or unreadable
+              // one; `rounds` describes only the rounds whose arm lists were read.
+              roundsStarted: merged.roundsStarted,
               rounds: merged.roundReports,
               totalResults: merged.totalResults,
               results: merged.results,
@@ -155,10 +158,10 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             ...(merged.armStateUnknown ? { armStateUnknown: merged.armStateUnknown } : {}),
             // 最后一轮用的那一代凭据记录，原样透出；没接凭据时是 null。
             credentialSources: merged.credentialSources,
-            // Design: the two halves share one `roundReports` value — a shape
-            // change lands in one place, not once per half (#835). The text
-            // half's numeric `rounds` became this array.
+            // Both halves share the same array, so the field cannot say one
+            // thing in text and another in structured content.
             rounds: merged.roundReports,
+            roundsStarted: merged.roundsStarted,
           };
           return {
             content: [{ type: "text" as const, text: summary }],
