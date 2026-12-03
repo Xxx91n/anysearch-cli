@@ -4,7 +4,7 @@
 
 import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
-import { quoteForTargetShell } from "../install-layout.js";
+import { quoteForTargetShell, unsafePrefixForShell } from "../install-layout.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -96,7 +96,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   }
   const argv = ["ans", "host", ...args];
   // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
-  const unsafeForReplay = process.platform === "win32" && argv.some((arg) => arg.includes("%"));
+  const unsafeForReplay = argv.some(unsafePrefixForShell);
   const merged = {
     stdout: out, stderr: err, projectRoot, dryRun, json,
     command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
