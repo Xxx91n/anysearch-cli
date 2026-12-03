@@ -25,7 +25,7 @@ interface JsonRun {
 }
 
 function runJson(
-  f: ReturnType<typeof fixture>,
+  f: { projectRoot: string; home: string },
   op: "preview" | "connect" | "repair" | "remove",
   host = "claude",
   extra: { dryRun?: boolean } = {},
@@ -49,7 +49,10 @@ function runJson(
   };
 }
 
-function statusJson(f: ReturnType<typeof fixture>, hosts: string[]): { code: number; doc?: HostJson; report?: HostStatusReport; stderr: string } {
+function statusJson(
+  f: { projectRoot: string; home: string },
+  hosts: string[],
+): { code: number; doc?: HostJson; report?: HostStatusReport; stderr: string } {
   const out: string[] = [];
   const err: string[] = [];
   const result = runHostStatus(hosts, {
@@ -271,6 +274,20 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
   }
 
   assert.deepEqual([...reasons].sort(), [...HOST_REASONS].sort(), "七个原因值都可达");
+});
+
+test("dry-run 撞冲突：nextSteps 跟真跑同一结论，不劝 repair", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const { code, doc } = runJson(f, "preview");
+  assert.equal(code, 1);
+  assert.ok(doc);
+  assert.ok(
+    doc.nextSteps.every((step) => !step.startsWith("ans host repair")),
+    "preview 的冲突不是 repair 能修的",
+  );
+  assert.ok(doc.nextSteps.join("\n").includes("冲突"), "仍然告诉人要处理冲突");
 });
 
 test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host 同时给出", () => {

@@ -41,7 +41,7 @@ export interface HostJsonUnit {
 export interface HostJsonFile {
   path: string;
   scope: "project" | "user";
-  format: "jsonc" | "toml" | "markdown";
+  format: "jsonc" | "toml";
   exists: boolean;
   /** 原文消息，不压成布尔（压了就丢了「为什么」）。 */
   readFailed?: string;

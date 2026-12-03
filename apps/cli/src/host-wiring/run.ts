@@ -526,6 +526,7 @@ export function runHostOperation(
     return { code, plan };
   };
   const repairStep = `ans host repair ${host.id}`;
+  const conflictStep = "先处理冲突/阻塞（看 files[].units[].reason），再重跑这次命令";
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
@@ -539,7 +540,7 @@ export function runHostOperation(
     if (blocked) {
       // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
       human(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, [conflictStep]);
     }
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
@@ -572,7 +573,7 @@ export function runHostOperation(
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
     for (const line of renderBlocked(plan, op)) human(line + "\n");
-    return finish(1, ["先处理冲突/阻塞（看 files[].units[].reason），再重跑这次命令"]);
+    return finish(1, [conflictStep]);
   }
 
   // ---- 幂等：没有要写的东西 ----
