@@ -36,9 +36,9 @@ export type ResearchRoundsEngine = Pick<
  * must name a row the caller received; the pool count stays in `totalResults`. */
 const RESEARCH_RESULTS_SHOWN = 10;
 
-/** Design: citations are the pool's first five and results its last ten — the
- * head holds the earliest rounds' rows, the tail the latest; the two windows
- * are deliberately not aligned, and this batch keeps them as they were. */
+/** Design: citations are the pool's first five and results its last ten —
+ * the head holds the earliest rounds' rows, the tail the latest; the two
+ * windows are deliberately not aligned. */
 const RESEARCH_CITATIONS_SHOWN = 5;
 
 export interface ResearchRoundsInput {
