@@ -244,12 +244,14 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // the caller received. `totalResults` keeps the pool count.
   const displayed = allResults.slice(-RESEARCH_RESULTS_SHOWN);
 
+  const deriveAttribution = (envelope: FusedEnvelope) => buildAttributionReport(
+    { ...envelope, results: displayed },
+    { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
+  );
+
   let attribution: AttributionReport | null = null;
   if (lastEnvelope?.attribution) {
-    attribution = buildAttributionReport(
-      { ...lastEnvelope, results: displayed },
-      { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
-    );
+    attribution = deriveAttribution(lastEnvelope);
   }
 
   // Design: only a round whose arm lists could be read gets a report, and it is
@@ -262,10 +264,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     if (envelope.attribution) {
       report.attribution = index === readableRounds.length - 1 && attribution
         ? attribution
-        : buildAttributionReport(
-          { ...envelope, results: displayed },
-          { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
-        );
+        : deriveAttribution(envelope);
     }
     return report;
   });

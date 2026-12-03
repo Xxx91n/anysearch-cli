@@ -9,7 +9,7 @@
 - **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。每轮的归因按返回的那一批结果重算，`sourceKey` 只指调用方真正收到的行，最后一轮直接复用顶层已算好的那份；被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名，`roundsStarted` 仍把这一轮算进去。
 - **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组和一个 `roundsStarted` 数字；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）换成了数组，轮数信息由 `roundsStarted` 接住，这是本票唯一的改名改型。
 - **文档和词表**（`docs/mcp-server.md`、`GLOSSARY.md`）：写清 `rounds` 的形状、哪些轮会缺席、顶层的窗口分别是什么；词表补「轮次报告」。
-- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条改读 `roundsStarted`，读不到再退回 `rounds.length`，不再把数组转成数字。
+- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条只读 `roundsStarted`，读不到就当这条验收失败，不再退回 `rounds.length`。
 
 ### Tests
 
