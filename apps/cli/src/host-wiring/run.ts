@@ -626,7 +626,7 @@ export async function runHostOperation(
   // 接线操作日志里的冲突基线互相盖掉。退 1（证明不了目标状态），不是用法错。
   const registryProblem = hostRegistryProblem(host);
   if (registryProblem) {
-    human(`${registryProblem}\n`);
+    human(`${registryProblem}这次什么都没改。\n`);
     return finish(1);
   }
 
@@ -978,11 +978,15 @@ export function runHostStatus(
     host: HostDef;
     wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry;
+    /** 注册表坏数据的说明；null = 这一行有可读的计划。 */
+    problem: string | null;
   }> = [];
   const nextSteps: string[] = [];
   for (const host of hosts as HostDef[]) {
-    const plan = computePlan(host, "connect", { projectRoot, home });
-    const conflict = planHasConflicts(plan);
+    // 注册表坏数据没有计划可读：不能只印一个空标题就退 0，跟 connect 一个口径退 1。
+    const problem = hostRegistryProblem(host);
+    const plan = problem === null ? computePlan(host, "connect", { projectRoot, home }) : null;
+    const conflict = problem !== null || (plan !== null && planHasConflicts(plan));
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home);
     const wiring: HostStatusWiringHost = interrupted
@@ -1003,10 +1007,11 @@ export function runHostStatus(
     rendered.push({
       host,
       wiring,
+      problem,
       entry: {
         host: host.id,
         // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
-        files: plan.files.map((file) => fileToJson(file, {
+        files: (plan?.files ?? []).map((file) => fileToJson(file, {
           beforeText: file.currentText,
           afterText: null,
           host: host.id,
@@ -1054,8 +1059,9 @@ export function runHostStatus(
     lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  for (const { host, wiring, entry } of rendered) {
+  for (const { host, wiring, entry, problem } of rendered) {
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
+    if (problem) lines.push(`  ! ${problem}`);
     const interrupted = wiring.interrupted;
     if (interrupted) {
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${

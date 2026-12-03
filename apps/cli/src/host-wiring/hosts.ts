@@ -206,30 +206,31 @@ export function listHostIds(): string[] {
 }
 
 /**
- * 注册表一行的硬约束，run / doctor 共用这一处，坏在哪用一句人话回；null = 这一行能接线：
- *   - 一行要么有单元、要么不进表 —— 没有可写单元时 connect 会落进幂等分支，
+ * 注册表一行的硬约束，run / status / doctor 共用这一处，坏在哪用一句人话回；null = 这一行能接线：
+ *   - 一行要么有写入单元、要么不进表 —— 没有写入单元时 connect 会落进幂等分支，
  *     把「根本没写」说成「无需改动」（假绿）；
  *   - unit.id 行内（跨文件）唯一 —— 接线操作日志里 units 是一张扁平表，重名会让
  *     两个单元互相覆盖冲突基线，下次就分不清哪份是我们写的。
  * 两条都只可能是本工具自己的数据错，不是用户的配置问题。
  */
 export function hostRegistryProblem(host: HostDef): string | null {
-  const nothingChanged = "这次什么都没改；这是本工具的数据错，不是你的配置问题。";
-  const seen = new Map<string, string>();
+  const whereOf = (file: HostFileDef): string => file.scope === "user" ? `~/${file.relPath}` : file.relPath;
+  const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     for (const unit of file.units) {
       const first = seen.get(unit.id);
       if (first !== undefined) {
-        const where = first === file.relPath
-          ? `${file.relPath} 里出现了两次`
-          : `${first} 和 ${file.relPath} 各有一份`;
-        return `宿主 ${host.id} 这一行坏了：unit.id「${unit.id}」在 ${where}，写进接线操作日志会互相盖掉冲突基线。${nothingChanged}`;
+        const sameFile = first.scope === file.scope && first.relPath === file.relPath;
+        const where = sameFile
+          ? `${whereOf(file)} 里出现了两次`
+          : `${whereOf(first)} 和 ${whereOf(file)} 各有一份`;
+        return `宿主 ${host.id} 这一行坏了：unit.id「${unit.id}」在 ${where}，写进接线操作日志会互相盖掉冲突基线。这是本工具的数据错，不是你的配置问题。`;
       }
-      seen.set(unit.id, file.relPath);
+      seen.set(unit.id, file);
     }
   }
   if (seen.size === 0) {
-    return `宿主 ${host.id} 这一行没有可写单元（注册表坏了）：没法证明要写成什么样。${nothingChanged}`;
+    return `宿主 ${host.id} 这一行没有可写单元（注册表坏了）：没法证明要写成什么样。这是本工具的数据错，不是你的配置问题。`;
   }
   return null;
 }

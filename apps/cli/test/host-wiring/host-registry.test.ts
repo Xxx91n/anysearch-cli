@@ -1,5 +1,5 @@
-// 注册表体检：一行要么有可写单元、要么不进表；unit.id 行内（跨文件）唯一。
-// 两种坏数据今天都不会响：没有可写单元的行在 connect 里落进幂等分支被读成绿；
+// 注册表体检：一行要么有写入单元、要么不进表；unit.id 行内（跨文件）唯一。
+// 两种坏数据今天都不会响：没有写入单元的行在 connect 里落进幂等分支被读成绿；
 // unit.id 重名在接线操作日志的扁平 units 表里互相覆盖冲突基线。这里钉的是数据集
 // 本身，以及坏数据在 connect / doctor 上都不能报成「做完了」。
 // 断言主要看退出码和磁盘字节；「这一行没有可写单元」「不打印幂等」两句是票面
@@ -12,12 +12,12 @@ import { join } from "node:path";
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import { wiringRoot } from "../../src/host-wiring/journal.js";
 import { produceHost } from "../../src/commands/doctor/host.js";
-import { runHostOperation } from "./run-without-probes.js";
+import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
 
 const MCP_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 
-/** 无单元行：注册表里有这一行，但没有一个可写单元。 */
+/** 无单元行：注册表里有这一行，但没有一个写入单元。 */
 const NO_UNIT_ROW: HostDef = { id: "no-unit-row", title: "无单元行", todoAfterConnect: [], files: [] };
 
 /** 重名行：两个文件各写一个同 id 的单元。 */
@@ -53,10 +53,10 @@ const DUPLICATE_SAME_FILE_ROW: HostDef = {
   ],
 };
 
-test("每个宿主行都有可写单元（空 files 的行不进表）", () => {
+test("每个宿主行都有写入单元（空 files 的行不进表）", () => {
   for (const host of Object.values(HOSTS)) {
     const units = host.files.flatMap((file) => file.units);
-    assert.ok(units.length > 0, `宿主 ${host.id} 这一行没有可写单元，进表就会假绿`);
+    assert.ok(units.length > 0, `宿主 ${host.id} 这一行没有写入单元，进表就会假绿`);
   }
 });
 
@@ -73,7 +73,7 @@ test("每个宿主行内 unit.id 跨文件不重复", () => {
   }
 });
 
-test("没有可写单元的宿主：connect 退 1，说清原因，不写文件", async (t) => {
+test("没有写入单元的宿主：connect 退 1，说清原因，不写文件", async (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
@@ -89,7 +89,7 @@ test("没有可写单元的宿主：connect 退 1，说清原因，不写文件"
   assert.ok(!existsSync(wiringRoot("project", f.projectRoot, f.home)), "日志也不落");
 });
 
-test("没有可写单元的宿主 --json：仍给一份文档，exitCode 1，人话走 stderr", async (t) => {
+test("没有写入单元的宿主 --json：仍给一份文档，exitCode 1，人话走 stderr", async (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
@@ -109,7 +109,7 @@ test("没有可写单元的宿主 --json：仍给一份文档，exitCode 1，人
   assert.ok(errs.join("").includes("这一行没有可写单元"), "原因在人话里说清");
 });
 
-test("没有可写单元的宿主：doctor 不报「配置在位，和候选一致」", (t) => {
+test("没有写入单元的宿主：doctor 不报「配置在位，和候选一致」", (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
@@ -120,6 +120,19 @@ test("没有可写单元的宿主：doctor 不报「配置在位，和候选一�
   assert.ok(!(config?.detail ?? "").includes("配置在位"), "不再报配置在位");
   assert.ok(!entries.some((entry) => entry.name === `宿主 ${NO_UNIT_ROW.id} 待信任`), "没接上线就没有待信任");
   assert.equal(entries.find((entry) => entry.name === "宿主 claude 配置")?.state, "unconfigured", "别的宿主照旧");
+});
+
+test("没有写入单元的宿主：status 退 1，接线层给出原因", (t) => {
+  const f = fixture();
+  HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
+  t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
+  const result = runHostStatus([NO_UNIT_ROW.id], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(result.code, 1);
+  const text = f.lines.join("\n");
+  assert.ok(text.includes("这一行没有可写单元"), text);
+  assert.equal(result.report?.wiring.hosts[0].conflict, true);
 });
 
 test("unit.id 重名的宿主：connect 退 1，点名重复的 id，不写文件", async (t) => {

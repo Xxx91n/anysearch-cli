@@ -19,7 +19,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      // 注册表坏数据（没有可写单元 / unit.id 重名）没有「配置在位」可言：计划里
+      // 注册表坏数据（没有写入单元 / unit.id 重名）没有「配置在位」可言：计划里
       // 一个单元都没有，算出来的 pending=false 会把它读成已接好——正是本票要拦的假绿。
       const problem = hostRegistryProblem(host);
       if (problem) {
