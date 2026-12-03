@@ -294,3 +294,10 @@ test("the CLI view refuses an arm state it cannot publish", () => {
     /unknown arm state/,
   );
 });
+
+test("the CLI view refuses a report without the query and mode its document always had", () => {
+  assert.throws(
+    () => serializeCliSearchReport(cliReport({ input: { vertical: null } })),
+    /requires a query and a mode/,
+  );
+});

@@ -138,8 +138,8 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** One page of results this report publishes. `ans search` asks providers for
- * the same number, so its frozen `results` array is the whole page. */
+/** Default page of results a report publishes. `ans search` asks providers for
+ * this many and keeps every result it got, so its document never drops rows. */
 export const SEARCH_RESULT_PAGE = 10;
 
 /** `ans search --json`'s document. Its bytes predate the report, so the keys

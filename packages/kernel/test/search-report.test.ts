@@ -154,6 +154,22 @@ test("a surface's extra detail rides the report without changing the other windo
   assert.equal("fusion" in (serializeSearchReport(report, "text") as unknown as Record<string, unknown>), false);
 });
 
+test("the CLI's result window is the envelope's whole result list", () => {
+  const env = envelope({}, 12);
+  const cli = assembleSearchReport({
+    envelope: env,
+    engine: engine(),
+    input: { query: "q", mode: "fast" },
+    shown: env.results.length,
+  });
+  assert.equal(cli.detail?.results.length, 12, "no result is dropped from the old document");
+  assert.equal(cli.coverage.shown, 12);
+  assert.equal(serializeCliSearchReport(cli).results.length, 12);
+
+  const page = assembleSearchReport({ envelope: env, engine: engine(), input: { query: "q", mode: "fast" } });
+  assert.equal(page.detail?.results.length, 10, "the default page stays 10");
+});
+
 test("the CLI view is the pre-report document for the same envelope, byte for byte", () => {
   // The "before" side is the old `if (isJson)` projection transcribed from
   // f55ef9b34; the "after" side is the report plus its serializer. Same facts,
