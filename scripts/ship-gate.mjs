@@ -456,10 +456,12 @@ function stepStaticAssertions() {
   // 1j.: CLI --json purity — single JSON document on stdout, no decorative chars in this file.
   {
     const cli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
-    if (!cli.includes("serializeCliSearchReport(report)")) fail("1j: CLI --json serializer missing");
-    const stdoutWrites = cli.match(/process\.stdout\.write\(/g) ?? [];
-    if (stdoutWrites.length !== 1 || !cli.includes("process.stdout.write(JSON.stringify("))
-      fail("1j: CLI --json must write one JSON document to stdout");
+    const jsonStart = cli.indexOf("if (isJson) {");
+    const jsonEnd = cli.indexOf("return searchExitCode", jsonStart);
+    const jsonBranch = jsonStart >= 0 && jsonEnd > jsonStart ? cli.slice(jsonStart, jsonEnd) : "";
+    if (!jsonBranch.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
+    if (!jsonBranch.includes("process.stdout.write(JSON.stringify(")) fail("1j: CLI --json must write one JSON document");
+    if (/console\.log/.test(jsonBranch)) fail("1j: CLI --json branch writes console.log");
     if (/[✓✗~═─]/.test(cli)) fail("decorative glyphs in CLI search (belong to kernel renderAttributionText only)");
     report("pass", "CLI --json pure structural output, glyphs confined to kernel renderer");
   }

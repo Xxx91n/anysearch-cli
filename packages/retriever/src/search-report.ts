@@ -138,8 +138,8 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** Default page of results a report publishes. `ans search` asks providers for
- * this many and keeps every result it got, so its document never drops rows. */
+/** The page size `ans search` asks providers for, and the default page a
+ * report publishes. The engine caps results at the requested count. */
 export const SEARCH_RESULT_PAGE = 10;
 
 /** `ans search --json`'s document. Its bytes predate the report, so the keys

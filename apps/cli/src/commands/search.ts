@@ -279,9 +279,6 @@ export async function runSearch(args: string[]): Promise<number> {
         envelope,
         engine,
         input: { query: queryClean, mode, vertical: vertical ?? null },
-        // The old document printed every result the engine returned; keep that
-        // window instead of the report's default page.
-        shown: envelope.results.length,
         where: "ans search",
         // Eval-channel provenance stays env-gated; only this surface publishes
         // it, and only when the eval runner asked for it.
@@ -289,8 +286,6 @@ export async function runSearch(args: string[]): Promise<number> {
           ? { extraDetail: { fusion: envelope.metadata?.fusion ?? null } }
           : {}),
       });
-      // Keep the single-document shape explicit: the release gate looks for
-      // one JSON write on stdout, and nothing else here writes to it.
       process.stdout.write(JSON.stringify(serializeCliSearchReport(report), null, 2) + "\n");
       return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
     }

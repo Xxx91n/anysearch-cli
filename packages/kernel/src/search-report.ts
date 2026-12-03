@@ -30,10 +30,6 @@ export interface AssembleSearchReportInput {
   where?: string;
   /** 1-based round number; search_web is round 1. */
   round?: number;
-  /** How many results this surface publishes. Defaults to the shared page
-   * size; the CLI passes its envelope length so its document keeps every
-   * result the old `--json` printed. */
-  shown?: number;
   /** Extra `detail` windows only this surface publishes, e.g. the CLI's
    * env-gated arm snapshot. Merged after the report's own windows so the
    * report stays the only input to every serializer. */
@@ -56,9 +52,9 @@ function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry
   });
 }
 
-function reportDetail(envelope: FusedEnvelope, shown: number): SearchReportDetail {
+function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
   return {
-    results: envelope.results.slice(0, shown),
+    results: envelope.results.slice(0, SEARCH_RESULT_PAGE),
     answers: envelope.answers ?? [],
     answersAvailable: envelope.metadata.answersAvailable ?? false,
     providerAnswers: envelope.metadata.providerAnswers ?? [],
@@ -66,7 +62,7 @@ function reportDetail(envelope: FusedEnvelope, shown: number): SearchReportDetai
 }
 
 export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
-  const { envelope, engine, input, interrupted, where, round = 1, shown = SEARCH_RESULT_PAGE, extraDetail } = args;
+  const { envelope, engine, input, interrupted, where, round = 1, extraDetail } = args;
   const arms = envelopeArmLists(envelope.metadata, where);
   const generation = envelopeGeneration(envelope, engine);
   const failures = reportFailures(envelope, arms.failed);
@@ -107,7 +103,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     coverage: {
       partial: isPartialPool(arms.cancelled),
       total: envelope.results.length,
-      shown: Math.min(shown, envelope.results.length),
+      shown: Math.min(SEARCH_RESULT_PAGE, envelope.results.length),
     },
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
@@ -117,6 +113,6 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       generation: credentials,
       ...(fileFault !== undefined ? { fileFault } : {}),
     },
-    detail: { ...reportDetail(envelope, shown), ...(extraDetail ?? {}) },
+    detail: { ...reportDetail(envelope), ...(extraDetail ?? {}) },
   };
 }
