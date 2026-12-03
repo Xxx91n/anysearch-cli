@@ -1,8 +1,9 @@
 // 能力层：六段各自产出一个行数组，produceCapability 按固定顺序拼起来。
 //
 // Design: 凭据文件由命令层读一次，经 ctx 传进来；这一层不再读凭据文件，也不再
-// 自己算家目录。`--live` 的端点注入也原样透传，测试能把它指到本地假端点，
-// 五条 --live 用例不用碰真上游。六段的顺序就是报告里行的顺序，改顺序等于改输出。
+// 自己算家目录、不直接读 process.env。`--live` 的端点注入也原样透传，测试能把它
+// 指到本地假端点（见 doctor-live.test.ts 的 --live 用例）。六段的顺序就是报告里
+// 行的顺序，改顺序等于改输出。
 
 import { errorText } from "../../error-text";
 import {
@@ -22,7 +23,6 @@ import {
   loadDomainByNameIn,
   loadDomainFromString,
   userCredentialsPath,
-  type CredentialFileContents,
   type DomainSchema,
   type ResolvedSearchCredentials,
   type SearchProviderId,
@@ -61,7 +61,7 @@ import type { DoctorContext } from "./context";
 
 type CapabilityContext = Pick<
   DoctorContext,
-  "cwd" | "configHome" | "credentials" | "credentialFile" | "live" | "endpoints"
+  "cwd" | "configHome" | "credentials" | "credentialFile" | "live" | "endpoints" | "env"
 >;
 
 // ── LLM 配置的固定两行 + 值级说明 ────────────────────────────────────
@@ -396,7 +396,9 @@ function produceTomlParse(): DiagEntry[] {
 }
 
 /** 第四段：凭据文件本身 + 三家信息源；--live 时才跑免费面探针。 */
-async function produceCredentialRows(ctx: CapabilityContext): Promise<DiagEntry[]> {
+async function produceCredentialRows(
+  ctx: Pick<CapabilityContext, "configHome" | "credentials" | "credentialFile" | "live" | "endpoints">,
+): Promise<DiagEntry[]> {
   const { credentialFile, credentials, configHome, live, endpoints } = ctx;
   const entries: DiagEntry[] = [];
   const credentialsPath = userCredentialsPath(configHome);
@@ -500,15 +502,17 @@ async function produceCredentialRows(ctx: CapabilityContext): Promise<DiagEntry[
 }
 
 /** 第五段：模型配置、密钥，以及两条「没去验」的真调用行。 */
-function produceModelRows(ctx: CapabilityContext): DiagEntry[] {
-  const { cwd, configHome, credentialFile, live } = ctx;
+function produceModelRows(
+  ctx: Pick<CapabilityContext, "cwd" | "configHome" | "credentialFile" | "live" | "env">,
+): DiagEntry[] {
+  const { cwd, configHome, credentialFile, live, env } = ctx;
   const entries: DiagEntry[] = [];
   // 模型解析器拿同一份已解析结果：它不再读盘，也不再就这份文件报第二条。
   // 原始 warning 不再进 doctor：每一类都由下面的行和 fact 说明，避免英文句子漏出来。
   const llm = resolveLlmConfig({
     cwd,
     home: configHome,
-    env: process.env,
+    env,
     credentialsFile: credentialFile,
     warn: () => {},
   });
@@ -630,10 +634,12 @@ function produceModelRows(ctx: CapabilityContext): DiagEntry[] {
 }
 
 /** 第六段：当前领域、领域文件、sources.enabled、urlAllowlist、技能清单和领域约束。 */
-function produceDomainRows(ctx: Pick<CapabilityContext, "cwd" | "configHome">): DiagEntry[] {
-  const { cwd, configHome } = ctx;
+function produceDomainRows(
+  ctx: Pick<CapabilityContext, "cwd" | "configHome" | "env">,
+): DiagEntry[] {
+  const { cwd, configHome, env } = ctx;
   const entries: DiagEntry[] = [];
-  const dirs = domainSearchDirs(process.env, cwd);
+  const dirs = domainSearchDirs(env, cwd);
   const found = listDomainTomls(dirs);
   const parsedDomains = new Map<string, { dir: string; schema?: DomainSchema; error?: unknown }>();
   for (const [file, dir] of found) {
@@ -645,7 +651,7 @@ function produceDomainRows(ctx: Pick<CapabilityContext, "cwd" | "configHome">): 
     }
   }
 
-  const active = resolveActiveDomain();
+  const active = resolveActiveDomain(env);
   const constraint = resolveDomainConstraint({
     name: active.name,
     declared: active.declared,
@@ -658,7 +664,7 @@ function produceDomainRows(ctx: Pick<CapabilityContext, "cwd" | "configHome">): 
       name: `当前领域 ${active.name}`,
       state: "ready",
       mode: "offline",
-      detail: `当前生效：${schema.name}（${domainTomlPath(cwd, active.name, dirs, process.env)}）${active.declared ? "" : "（没指定，用默认）"}`,
+      detail: `当前生效：${schema.name}（${domainTomlPath(cwd, active.name, dirs, env)}）${active.declared ? "" : "（没指定，用默认）"}`,
     });
     entries.push({
       layer: "capability",

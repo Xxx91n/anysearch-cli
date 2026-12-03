@@ -109,7 +109,6 @@ function chunkBacklogReport(backlog: ChunkVectorBacklog, chunkModel: string): { 
   return { state, detail: facts.join("；") + "。" + repair };
 }
 
-
 export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): Promise<number> {
   const write = opts.stdout ?? ((line: string) => process.stdout.write(line + "\n"));
   const json = args.includes("--json");
@@ -155,6 +154,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     credentials,
     live,
     endpoints: opts.endpoints,
+    env: process.env,
   };
 
   // ── 安装层 ────────────────────────────────────────────────────────────

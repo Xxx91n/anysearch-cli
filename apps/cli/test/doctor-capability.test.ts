@@ -16,17 +16,6 @@ import { produceCapability } from "../src/commands/doctor/capability.js";
 import type { DoctorContext } from "../src/commands/doctor/context.js";
 import type { ProductIdentity } from "../src/build-identity.js";
 
-const ENV_KEYS = [
-  "HOME",
-  "USERPROFILE",
-  "ANS_DOMAIN",
-  "ANS_LLM_API_KEY",
-  "ANS_LLM_BASE_URL",
-  "ANS_LLM_API",
-  "ANS_LLM_PROVIDER",
-  "ANS_LLM_MODEL",
-];
-
 const PROVIDER_ROWS = [
   "provider tavily",
   "provider exa",
@@ -50,17 +39,13 @@ function identityAt(packageRoot: string): ProductIdentity {
   return { packageRoot, packageName: "@anysearch-cli/cli", info: null, buildId: null, source: "checkout" };
 }
 
-/** 一个临时家目录 + 干净的环境；用例只管怎么拼 ctx。 */
+/**
+ * 一个临时家目录 + 一份干净的环境；用例只管怎么拼 ctx。
+ * 环境是传进去的，不是改 process.env —— 层里读不到外面，测试也就不必动外来状态。
+ */
 async function withSandbox(run: (make: (over: Partial<DoctorContext>) => DoctorContext) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-capability-"));
-  const saved: Record<string, string | undefined> = {};
-  for (const key of ENV_KEYS) saved[key] = process.env[key];
   try {
-    process.env.HOME = root;
-    process.env.USERPROFILE = root;
-    for (const key of ENV_KEYS) {
-      if (key !== "HOME" && key !== "USERPROFILE") delete process.env[key];
-    }
     await run((over = {}) => ({
       identity: identityAt(root),
       cwd: root,
@@ -68,13 +53,10 @@ async function withSandbox(run: (make: (over: Partial<DoctorContext>) => DoctorC
       credentials: { warnings: [] },
       credentialFile: { bindings: [] },
       live: false,
+      env: { HOME: root, USERPROFILE: root },
       ...over,
     }));
   } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     rmSync(root, { recursive: true, force: true });
   }
 }
