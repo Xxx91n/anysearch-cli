@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -620,6 +620,15 @@ export async function runHostOperation(
   };
   // nextSteps 只放能直接跑的命令；散文待办留在人话（stderr）。
   const repairStep = `ans host repair ${host.id}`;
+
+  // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
+  // 空 files / unit.id 重名都不该有结论可报：前者会走幂等分支说绿，后者会让
+  // journal 的基线互相盖掉。退 1（证明不了目标状态），不是用法错。
+  const registryProblem = hostRegistryProblem(host);
+  if (registryProblem) {
+    human(`${registryProblem.detail}\n`);
+    return finish(1);
+  }
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {

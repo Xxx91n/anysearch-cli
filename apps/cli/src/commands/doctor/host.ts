@@ -5,7 +5,7 @@
 
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
-import { getHost, listHostIds } from "../../host-wiring/hosts";
+import { getHost, hostRegistryProblem, listHostIds } from "../../host-wiring/hosts";
 import { computePlan, planConflictUnits, planHasWrites } from "../../host-wiring/plan";
 import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
@@ -19,52 +19,65 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
-      const interrupted = probeInterruptedForHost(host, cwd, configHome);
-      const conflicts = planConflictUnits(plan);
-      const pending = planHasWrites(plan, "connect");
-      const wired = !interrupted && conflicts.length === 0 && !pending;
-      if (interrupted) {
+      // 注册表坏数据（空行 / unit.id 重名）没有「配置在位」可言：计划里一个单元
+      // 都没有，算出来的 pending=false 会把它读成已接好——正好是本票要拦的假绿。
+      const problem = hostRegistryProblem(host);
+      if (problem) {
         entries.push({
           layer: "host",
           name: `宿主 ${host.id} 配置`,
           state: "failed",
           mode: "offline",
-          detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
-        });
-      } else if (conflicts.length > 0) {
-        entries.push({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "failed",
-          mode: "offline",
-          detail: `${conflicts.length} 处冲突/读不了，不能覆盖；先看 ans host preview ${host.id}`,
-        });
-      } else if (pending) {
-        entries.push({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "unconfigured",
-          mode: "offline",
-          detail: `还没接入；要接就跑 ans host connect ${host.id}`,
+          detail: problem.detail,
         });
       } else {
-        entries.push({
-          layer: "host",
-          name: `宿主 ${host.id} 配置`,
-          state: "ready",
-          mode: "offline",
-          detail: "配置在位，和候选一致",
-        });
-      }
-      if (wired) {
-        entries.push({
-          layer: "host",
-          name: `宿主 ${host.id} 待信任`,
-          state: "unchecked",
-          mode: "live",
-          detail: `宿主那边还要人做的：${host.todoAfterConnect.join("；")}——doctor 核不了，只能由人在宿主里确认`,
-        });
+        const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
+        const interrupted = probeInterruptedForHost(host, cwd, configHome);
+        const conflicts = planConflictUnits(plan);
+        const pending = planHasWrites(plan, "connect");
+        const wired = !interrupted && conflicts.length === 0 && !pending;
+        if (interrupted) {
+          entries.push({
+            layer: "host",
+            name: `宿主 ${host.id} 配置`,
+            state: "failed",
+            mode: "offline",
+            detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
+          });
+        } else if (conflicts.length > 0) {
+          entries.push({
+            layer: "host",
+            name: `宿主 ${host.id} 配置`,
+            state: "failed",
+            mode: "offline",
+            detail: `${conflicts.length} 处冲突/读不了，不能覆盖；先看 ans host preview ${host.id}`,
+          });
+        } else if (pending) {
+          entries.push({
+            layer: "host",
+            name: `宿主 ${host.id} 配置`,
+            state: "unconfigured",
+            mode: "offline",
+            detail: `还没接入；要接就跑 ans host connect ${host.id}`,
+          });
+        } else {
+          entries.push({
+            layer: "host",
+            name: `宿主 ${host.id} 配置`,
+            state: "ready",
+            mode: "offline",
+            detail: "配置在位，和候选一致",
+          });
+        }
+        if (wired) {
+          entries.push({
+            layer: "host",
+            name: `宿主 ${host.id} 待信任`,
+            state: "unchecked",
+            mode: "live",
+            detail: `宿主那边还要人做的：${host.todoAfterConnect.join("；")}——doctor 核不了，只能由人在宿主里确认`,
+          });
+        }
       }
       entries.push({
         layer: "host",
