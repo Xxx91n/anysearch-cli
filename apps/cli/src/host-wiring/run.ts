@@ -427,27 +427,57 @@ function verifyLayersOf(level: HostVerifyLevel): CheckLayer[] {
   return level === "config" ? [] : level === "deep" ? ["session", "process"] : ["session"];
 }
 
-/** 探针跑当前这份产品。今天每个宿主只落一个 scope；出现多 scope 的宿主时再拆。 */
+/**
+ * 探针跑当前这份产品。checks 会记到每个 scope 的 journal 根里，所以这里必须
+ * 每个 scope 都验——不能只验第一个、却给所有根记「验过」。
+ */
 async function runVerifyChecks(
   host: HostDef,
   layers: readonly CheckLayer[],
   io: VerifyIo | false | undefined,
 ): Promise<JournalCheck[]> {
-  const scope = host.files[0]?.scope;
-  if (!scope || layers.length === 0 || io === false) return [];
-  return verifyHost(host.id, scope, layers, io ?? {});
+  if (layers.length === 0 || io === false) return [];
+  const checks: JournalCheck[] = [];
+  for (const scope of new Set(host.files.map((file) => file.scope))) {
+    checks.push(...await verifyHost(host.id, scope, layers, io ?? {}));
+  }
+  return checks;
 }
 
-/** 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。 */
+const DETAIL_PREVIEW_LINES = 3;
+const DETAIL_PREVIEW_CHARS = 300;
+
+/**
+ * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
+ * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
+ * 和前几百字；完整内容留在 0600 的 journal 里。
+ */
 function renderVerifyChecks(checks: JournalCheck[]): string[] {
   if (checks.length === 0) return [];
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    for (const line of check.detail.split(/\r?\n/)) lines.push(`     ${line}`);
+    const detailLines = check.detail.split(/\r?\n/);
+    for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
+      lines.push(`     ${raw.length > DETAIL_PREVIEW_CHARS ? `${raw.slice(0, DETAIL_PREVIEW_CHARS)}…` : raw}`);
+    }
+    if (detailLines.length > DETAIL_PREVIEW_LINES) {
+      lines.push("     （完整内容见 journal 的 checks.detail）");
+    }
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   return lines;
+}
+
+/** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
+function appendChecksEntry(
+  roots: ReadonlySet<string>,
+  base: JournalEntry,
+  checks: JournalCheck[],
+): void {
+  if (checks.length === 0) return;
+  const entry: JournalEntry = { ...base, ts: new Date().toISOString(), checks };
+  for (const root of roots) appendEntry(root, entry);
 }
 
 /** 没有写入的幂等路径：checks 另起一条 done 记录，不改基线（units 空）。 */
@@ -457,12 +487,10 @@ function recordVerifyEntry(
   roots: ReadonlySet<string>,
   checks: JournalCheck[],
 ): void {
-  if (checks.length === 0) return;
-  const entry: JournalEntry = {
+  appendChecksEntry(roots, {
     id: newEntryId(), ts: new Date().toISOString(), op, host: hostId,
-    status: "done", files: [], checks,
-  };
-  for (const root of roots) appendEntry(root, entry);
+    status: "done", files: [],
+  }, checks);
 }
 
 /** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */
@@ -762,11 +790,8 @@ export async function runHostOperation(
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
   for (const line of renderVerifyChecks(checks)) out(line + "\n");
-  if (checks.length > 0) {
-    // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-    const checkEntry: JournalEntry = { ...finalEntry, ts: new Date().toISOString(), checks };
-    for (const root of roots) appendEntry(root, checkEntry);
-  }
+  // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
+  appendChecksEntry(roots, finalEntry, checks);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) out(line + "\n");

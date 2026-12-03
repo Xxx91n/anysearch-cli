@@ -102,10 +102,12 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     return rejectDryRun(command, err);
   }
   if (verify !== undefined && dryRun) {
-    err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect --verify 验）\n");
+    err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect / repair --verify 验）\n");
     return 2;
   }
-  if (verify !== undefined && command !== "connect" && command !== "repair") {
+  // 未知子命令留给下面那条错误，别让 --verify 抢先把问题说成「子命令不支持」。
+  const knownCommand = ["list", "status", "preview", "connect", "repair", "remove"].includes(command);
+  if (verify !== undefined && knownCommand && command !== "connect" && command !== "repair") {
     return rejectVerify(command, err);
   }
   const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };

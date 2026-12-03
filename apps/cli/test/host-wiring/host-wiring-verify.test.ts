@@ -311,6 +311,22 @@ test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", asyn
   assert.match(errs.join(""), /只有 connect \/ repair 能带/);
   assert.equal(await runHost(["connect", "claude", "--verify=deep", "--dry-run"], opts), 2);
   assert.match(errs.join(""), /不能和 --dry-run 一起用/);
+  assert.equal(await runHost(["connct", "claude", "--verify=deep"], opts), 2);
+  assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于 --verify 报");
+});
+
+test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {
+  const f = prepared();
+  const stderr = ["line1", "line2", "line3", "line4 SECRET", "line5 SECRET"].join("\n");
+  const { spawn } = spawnStub(sessionResponder("", stderr));
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 1);
+  const text = f.lines.join("\n");
+  assert.match(text, /完整内容见 journal 的 checks\.detail/);
+  assert.ok(!text.includes("line5 SECRET"), "终端不铺完整 stderr");
+  assert.match(lastEntry(f).checks?.[0].detail ?? "", /line5 SECRET/, "journal 里留完整原文");
 });
 
 test("写盘失败（ENOSPC）：目标字节不变，journal 停在 planned，repair 能续", async () => {
