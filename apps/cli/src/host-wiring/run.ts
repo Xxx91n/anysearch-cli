@@ -629,6 +629,8 @@ export async function runHostOperation(
   const repairStep = `ans host repair ${host.id}`;
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
+  // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态；给一份空计划，
+  // --json 才不会把注定不写的单元当成要做的改动吐出去。
   if (registryProblem) {
     human(`${registryProblem}这次什么都没改。\n`);
     return finish(1);

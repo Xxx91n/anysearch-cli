@@ -206,15 +206,17 @@ export function listHostIds(): string[] {
 }
 
 /**
- * 注册表一行的硬约束，run / status / doctor 共用这一处，坏在哪用一句人话回；null = 这一行能接线：
- *   - 一行要么有写入单元、要么不进表 —— 没有写入单元时 connect 会落进幂等分支，
- *     把「根本没写」说成「无需改动」（假绿）；
- *   - unit.id 行内（跨文件）唯一 —— 接线操作日志里 units 是一张扁平表，重名会让
- *     两个单元互相覆盖冲突基线，下次就分不清哪份是我们写的。
- * 两条都只可能是本工具自己的数据错，不是用户的配置问题。
+ * 注册表一行的硬约束，run（connect / repair / remove / preview）和 doctor 共用这一处。
+ * 坏在哪就用一句人话回；null = 这一行能接线。
+ *
+ * Design: 行级坏数据在运行时就退 1，不只靠数据集测试拦 — 空行会让 connect 落进
+ * 幂等分支，把「根本没写」说成「无需改动」；重名 unit.id 会让接线操作日志的扁平
+ * units 表互相覆盖冲突基线。两种都只可能是本工具的数据错，不是用户的配置问题；
+ * status 不在 #809 的范围，没有接这个检查。
+ *   - 一行要么有写入单元、要么不进表；
+ *   - unit.id 行内（跨文件）唯一。
  */
 export function hostRegistryProblem(host: HostDef): string | null {
-  const whereOf = (file: HostFileDef): string => file.scope === "user" ? `~/${file.relPath}` : file.relPath;
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     for (const unit of file.units) {
@@ -222,8 +224,8 @@ export function hostRegistryProblem(host: HostDef): string | null {
       if (first !== undefined) {
         const sameFile = first.scope === file.scope && first.relPath === file.relPath;
         const where = sameFile
-          ? `${whereOf(file)} 里出现了两次`
-          : `${whereOf(first)} 和 ${whereOf(file)} 各有一份`;
+          ? `${fileLocation(file)} 里出现了两次`
+          : `${fileLocation(first)} 和 ${fileLocation(file)} 各有一份`;
         return `宿主 ${host.id} 这一行坏了：unit.id「${unit.id}」在 ${where}，写进接线操作日志会互相盖掉冲突基线。这是本工具的数据错，不是你的配置问题。`;
       }
       seen.set(unit.id, file);
@@ -259,6 +261,11 @@ export function hookCommandFor(host: string): string | undefined {
   return [...found].find((command) => !command.endsWith("session-start"));
 }
 
+/** 一个文件的位置说法：项目级写相对路径，用户级补 `~/`——只此一处规则。 */
+function fileLocation(file: HostFileDef): string {
+  return file.scope === "user" ? `~/${file.relPath}` : file.relPath;
+}
+
 /**
  * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
  * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
@@ -267,9 +274,7 @@ export function hookCommandFor(host: string): string | undefined {
 export function hostLocation(host: HostDef): string {
   const parts: string[] = [];
   for (const scope of ["project", "user"] as const) {
-    const paths = host.files
-      .filter((file) => file.scope === scope)
-      .map((file) => scope === "user" ? `~/${file.relPath}` : file.relPath);
+    const paths = host.files.filter((file) => file.scope === scope).map(fileLocation);
     if (paths.length > 0) {
       parts.push(`${scope === "project" ? "项目级" : "用户级"}：${paths.join(" + ")}`);
     }
