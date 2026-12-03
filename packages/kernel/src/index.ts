@@ -75,5 +75,10 @@ export * from "./t0-projection";
 export * from "./attribution";
 export * from "./attribution-schema";
 
+// Deep research: depth → rounds + what each round asks (one copy, shared with
+// the model-facing schema), then the multi-round loop itself.
+export * from "./research-depth";
+export * from "./research-rounds";
+
 // beta calibration + held-out dual thresholds (pure core).
 export * from "./calibrate";

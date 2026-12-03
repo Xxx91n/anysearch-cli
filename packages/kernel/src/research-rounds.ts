@@ -1,0 +1,243 @@
+// The research_web round loop: how many rounds run, what each one asks, how
+// their results merge, and the arm state of the last readable round. Lifted out
+// of the MCP tool so the loop can be tested without a server; the tool keeps
+// the argument check, the budget gate, the task/observation wrapper, the
+// rendering and the error channels.
+//
+// Two windows point in opposite directions and must stay that way: the failure
+// metadata is a union across rounds, while the arm lists describe only the last
+// readable round. See docs/mcp-server.md for the host contract.
+import type {
+  AttributionReport,
+  EnvelopeCredentialSources,
+  FusedEnvelope,
+  NormalizedResult,
+  ProviderErrorClass,
+  SearchOutcome,
+  VerticalSpec,
+} from "@anysearch-cli/retriever";
+import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
+import type { CompositionResult } from "./composition";
+import { attachAttribution } from "./attribution";
+import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
+import { envelopeGeneration } from "./envelope-generation";
+import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
+import type { Query, RetrievalObservationSink } from "./ports";
+
+/** The slices of the assembly the loop reads. A test fakes these four. */
+export type ResearchRoundsEngine = Pick<
+  CompositionResult,
+  "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
+>;
+
+export interface ResearchRoundsInput {
+  question: string;
+  depth: ResearchDepth;
+  vertical?: VerticalSpec;
+  taskBudget?: Query["taskBudget"];
+  span?: RetrievalObservationSink;
+  signal?: AbortSignal;
+  engine: ResearchRoundsEngine;
+  /**
+   * Written with the rounds started so far after each round's search returns
+   * (an aborted round counts). A throw leaves it readable by the caller.
+   */
+  progress: { rounds: number };
+}
+
+/** A round whose arm lists could not be read. Its results still merged. */
+export interface ArmStateUnknown {
+  round: number;
+  message: string;
+}
+
+export interface ResearchRoundsResult {
+  /** Merged, deduped results across every round that contributed. */
+  results: NormalizedResult[];
+  /** Attribution re-derived over `results`, so its keys point into this array. */
+  attribution: AttributionReport | null;
+  /** Rounds actually started. */
+  rounds: number;
+  /** The call's verdict, from the merged pool plus the last readable round. */
+  outcome: SearchOutcome | null;
+  /** The last readable round's own verdict, null when none was readable. */
+  lastRoundOutcome: SearchOutcome | null;
+  lastRoundSufficiency?: Record<string, unknown>;
+  lastRoundAbstain: NonNullable<FusedEnvelope["metadata"]["abstain"]> | null;
+  /** Last readable round only, never a union. */
+  providersQueried: string[];
+  providersCancelled: string[];
+  providerElapsedMs: Record<string, number>;
+  /** Any readable round was cut short. Call-level, unlike the arm lists. */
+  partial: boolean;
+  armStateUnknown: ArmStateUnknown | null;
+  /** Union across rounds. */
+  failedProviders: string[];
+  providerErrorClasses: Record<string, ProviderErrorClass>;
+  providerErrorRetryAfterSeconds: Record<string, number>;
+  /** At least one queried arm answered in some round. */
+  anyProviderAnswered: boolean;
+  /** The generation of the last round that ran, read before the abort check. */
+  credentialSources: EnvelopeCredentialSources | null;
+  providerBuildErrors: Record<string, string>;
+}
+
+export async function runResearchRounds(input: ResearchRoundsInput): Promise<ResearchRoundsResult> {
+  const { question, depth, vertical, taskBudget, span, signal, engine } = input;
+  const maxRounds = researchRoundCount(depth);
+  // A reused object must not carry the previous call's count into this one.
+  input.progress.rounds = 0;
+
+  let allResults: NormalizedResult[] = [];
+  let lastRoundSufficiency: Record<string, unknown> | undefined;
+  // Arms asked and arms cut off, for the last readable round only: unioning
+  // rounds would call an arm cancelled that answered later, and a round cut
+  // short by the caller is `interrupted`'s story.
+  let lastRoundQueried: string[] = [];
+  let lastRoundCancelled: string[] = [];
+  // The last READABLE round's table, same window as the arm lists above. A
+  // round the caller aborted is dropped whole (the break runs before this
+  // assignment), so the table can still be an earlier round's.
+  let lastRoundProviderElapsedMs: Record<string, number> = {};
+  let lastEnvelope: FusedEnvelope | null = null;
+  // The credential generation follows the last round that actually ran, not an
+  // earlier envelope whose arm lists happened to be readable.
+  let lastCredentialSources: EnvelopeCredentialSources | null = null;
+  let lastProviderBuildErrors: Record<string, string> = engine.providerBuildErrors;
+  // Any readable round that was cut short means the merged pool is missing
+  // results, even when the last round came back whole. The arm list stays
+  // last-round only; this flag is the call-level fact.
+  let partial = false;
+  let rounds = 0;
+  const progress = input.progress;
+  // Failure metadata is aggregated across rounds and exposed once on the merged
+  // result — an arm that failed in any round counts, so this set is a union
+  // while the arm lists above are last-round only. The two answer different
+  // questions, and an arm can therefore appear in both: it failed early and was
+  // cut off later. anyProviderAnswered pins "zero results with at least one
+  // successful arm" as success, not outage.
+  const failedProviders = new Set<string>();
+  const providerErrorClasses: ResearchRoundsResult["providerErrorClasses"] = {};
+  const providerErrorRetryAfterSeconds: Record<string, number> = {};
+  let anyProviderAnswered = false;
+  const seenUrls = new Set<string>();
+  // Set when a round's envelope cannot be read for its arm lists: the round's
+  // results are still merged, but its arm state is unknown.
+  let armStateUnknown: ArmStateUnknown | null = null;
+  const mergeRound = (envelope: FusedEnvelope) => {
+    allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+  };
+
+  for (let roundIndex = 0; roundIndex < maxRounds; roundIndex++) {
+    const roundNo = roundIndex + 1;
+    const envelope = await engine.retriever.search({
+      query: nextQuery(roundIndex, question),
+      mode: "deep" as const,
+      maxResults: 10,
+      ...(vertical ? { vertical } : {}),
+      ...(taskBudget ? { taskBudget } : {}),
+      span,
+      signal,
+    });
+    rounds++;
+    progress.rounds = rounds;
+    // A custom RetrieverPort may omit these; the shared helper falls back to
+    // the engine's own record and keeps the key present.
+    const generation = envelopeGeneration(envelope, engine);
+    lastCredentialSources = generation.credentialSources;
+    lastProviderBuildErrors = generation.providerBuildErrors;
+    // #209: a cancelled research call stops after the aborted round — no
+    // further provider quota, no post-cancellation work. The generation above
+    // is read first on purpose (#715): a round that ran still reports the
+    // credentials it used.
+    if (signal?.aborted) break;
+    let arms: EnvelopeArmLists;
+    try {
+      arms = envelopeArmLists(envelope.metadata, "research_web round " + roundNo);
+    } catch (e) {
+      // One round's arm lists are unreadable. Merge what that round did
+      // return, stop spending, and let the response name the round: an earlier
+      // round's paid results are not this round's to throw away.
+      armStateUnknown = { round: roundNo, message: e instanceof Error ? e.message : String(e) };
+      mergeRound(envelope);
+      break;
+    }
+    // Only a readable round may hand over its sufficiency, abstain and
+    // attribution: read after the arm lists, a broken round would pair its
+    // verdict with the round before it.
+    lastRoundSufficiency = envelope.metadata?.sufficiency as unknown as Record<string, unknown> | undefined;
+    lastEnvelope = envelope;
+    const { queried: queriedProviders, cancelled: cancelledProviders, failed: roundFailed } = arms;
+    // Overwritten every round: the last readable round wins, the same round
+    // abstain and sufficiency describe.
+    lastRoundQueried = queriedProviders;
+    lastRoundCancelled = cancelledProviders;
+    partial = partial || isPartialPool(cancelledProviders);
+    lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
+    for (const id of roundFailed) failedProviders.add(id);
+    Object.assign(providerErrorClasses, envelope.metadata?.providerErrorClasses ?? {});
+    // Follows each arm's latest failure: overwrite when it gave a number, drop
+    // when it failed again without one, keep the last otherwise
+    // (providerErrorClasses above accumulates the same way).
+    for (const id of roundFailed) {
+      const wait = envelope.metadata?.providerErrorRetryAfterSeconds?.[id];
+      if (wait !== undefined) providerErrorRetryAfterSeconds[id] = wait;
+      else delete providerErrorRetryAfterSeconds[id];
+    }
+    if (queriedProviders.some((id) => !roundFailed.includes(id) && !cancelledProviders.includes(id))) {
+      anyProviderAnswered = true;
+    }
+
+    // Rounds dedupe on the URL identity using the same rule as the engine.
+    mergeRound(envelope);
+
+    // Stop early when sufficiency verdict is "correct" (engine D5).
+    if (envelope.metadata?.sufficiency?.verdict === "correct") break;
+  }
+
+  const lastRoundOutcome: SearchOutcome | null = lastEnvelope ? lastEnvelope.metadata.outcome : null;
+  // This call's verdict. `failed` and `cancelled` both describe a round that
+  // came back empty, and the docs table ties them to "nothing came back" — a
+  // call holding merged results ended with an answer, whatever the last round
+  // said. With nothing in hand, a dead last round is the call's `empty` when an
+  // arm answered earlier. The dead and cut-off arms still ride
+  // providersFailed / providersCancelled.
+  let outcome: SearchOutcome | null = lastRoundOutcome;
+  if (allResults.length > 0) outcome = "answer";
+  else if (lastRoundOutcome === "failed") outcome = "empty";
+
+  // Re-derive attribution over the MERGED result set so claim evidence
+  // sourceKeys point into the same results array the tool returns.
+  // (Last-round-only attribution indexes a per-round list the tool never returns.)
+  let attribution: AttributionReport | null = null;
+  if (lastEnvelope?.attribution) {
+    const merged = { ...lastEnvelope, results: allResults };
+    attribution = attachAttribution(merged, {
+      ...(engine.calibration ? { calibration: engine.calibration } : {}),
+    });
+  }
+
+  return {
+    results: allResults,
+    attribution,
+    rounds,
+    outcome,
+    lastRoundOutcome,
+    lastRoundSufficiency,
+    // The last readable round's marker — the same round sufficiency describes,
+    // never a union. An interrupted round's envelope is not trusted, so a
+    // caller that aborts during the first round leaves the verdict null.
+    lastRoundAbstain: lastEnvelope?.metadata?.abstain ?? null,
+    providersQueried: lastRoundQueried,
+    providersCancelled: lastRoundCancelled,
+    providerElapsedMs: lastRoundProviderElapsedMs,
+    partial,
+    armStateUnknown,
+    failedProviders: [...failedProviders],
+    providerErrorClasses,
+    providerErrorRetryAfterSeconds,
+    anyProviderAnswered,
+    credentialSources: lastCredentialSources,
+    providerBuildErrors: lastProviderBuildErrors,
+  };
+}
