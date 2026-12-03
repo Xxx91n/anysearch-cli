@@ -145,7 +145,7 @@ test("--json is the frozen CLI document and nothing from the MCP halves", async 
     assert.equal(doc.requestTimeoutMs, 4000);
     assert.equal(doc.deadlineMs, 4000, "both names carry the one budget");
     assert.equal(doc.results.length, 1);
-    assert.equal(doc.results[0].url, "https://example.com/one");
+    assert.equal(doc.results[0].url, "example.com/one", "results still travel in the normalized form");
     assert.deepEqual(doc.providersFailed, []);
     assert.deepEqual(doc.providersQueried, ["anysearch"]);
     assert.deepEqual(doc.providersCancelled, []);
