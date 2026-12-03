@@ -6,11 +6,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { runHostOperation } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
+import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK, type Fixture } from "./materials.js";
+import { observeCredentialReads } from "./credential-read-spy.js";
 
 class FakeChild {
   readonly stdout = new PassThrough();
@@ -312,6 +314,8 @@ test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", asyn
   assert.match(errs.join(""), /只有 connect \/ repair 能带/);
   assert.equal(await runHost(["connect", "claude", "--verify=deep", "--dry-run"], opts), 2);
   assert.match(errs.join(""), /不能和 --dry-run 一起用/);
+  assert.equal(await runHost(["connect", "claude", "--live"], opts), 2);
+  assert.match(errs.join(""), /--live 只支持 status/);
   assert.equal(await runHost(["connct", "claude", "--verify=deep"], opts), 2);
   assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于 --verify 报");
   assert.equal(await runHost(["connct", "claude", "--verify=deep", "--dry-run"], opts), 2);
@@ -484,4 +488,183 @@ test("写后验证失败：退 1、partial 写 verified:false、不回滚，repa
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
   });
   assert.equal(repaired.code, 0, f.lines.join("\n"));
+});
+
+test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification", () => {
+  const f = prepared();
+  const ts = "2026-12-03T10:00:00.000Z";
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "status-last-checks", ts, op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "failed", detail: "上次会话层没通过", ms: 3 }],
+  });
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = runHostStatus(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+  });
+  assert.equal(result.code, 0, "上次失败只展示，不改默认离线的退码");
+  const doc = JSON.parse(out.join("")) as { verification?: unknown };
+  assert.ok(!("verification" in doc), "默认离线的 JSON 不吐 verification");
+  assert.equal(result.report?.verification.state, "failed");
+  assert.equal(result.report?.verification.checkedAt, ts);
+  assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
+});
+
+test("status 更晚的无 checks 接线记录让旧结论失效", () => {
+  const f = prepared();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "checks-before-config", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
+  });
+  appendEntry(root, {
+    id: "config-after-checks", ts: "2026-12-03T11:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+  });
+  const result = runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.hosts[0].verification?.state, "unchecked");
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
+});
+
+test("status 跨 project/user journal 取最新的 checks", (t) => {
+  const f = prepared();
+  const host: HostDef = {
+    id: "multi-scope-status", title: "多 scope 测试宿主", todoAfterConnect: [],
+    files: [
+      {
+        scope: "project", relPath: "multi.json", format: "jsonc",
+        units: [{ type: "json-key", id: "mcp:project", path: ["mcpServers", "anysearch"], candidate: { command: "ans-mcp" } }],
+      },
+      {
+        scope: "user", relPath: "multi-user.json", format: "jsonc",
+        units: [{ type: "json-key", id: "mcp:user", path: ["mcpServers", "anysearch"], candidate: { command: "ans-mcp" } }],
+      },
+    ],
+  };
+  HOSTS[host.id] = host;
+  t.after(() => { delete HOSTS[host.id]; });
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "project-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: host.id, status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "项目级旧结论", ms: 1 }],
+  });
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "user-checks", ts: "2026-12-03T12:00:00.000Z", op: "connect", host: host.id, status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "用户级新结论", ms: 1 }],
+  });
+  const result = runHostStatus([host.id], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.verification.checkedAt, "2026-12-03T12:00:00.000Z");
+});
+
+test("status 移除后的旧 checks 不再冒充当前已验证", () => {
+  const f = prepared();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "before-remove-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
+  });
+  appendEntry(root, {
+    id: "after-remove", ts: "2026-12-03T11:00:00.000Z", op: "remove", host: "claude", status: "done", files: [],
+  });
+  const result = runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.verification.state, "unchecked");
+  assert.match(result.report?.verification.detail ?? "", /1 个宿主未验证/);
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
+});
+
+test("status repair 续收 remove 后不再沿用旧 checks", () => {
+  const f = prepared();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "before-repair-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
+  });
+  appendEntry(root, {
+    id: "repair-remove-done", ts: "2026-12-03T11:00:00.000Z", op: "repair", host: "claude", status: "done", files: [],
+  });
+  const result = runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.hosts[0].verification?.state, "unchecked");
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
+});
+
+test("status 多宿主部分未验证时，聚合结论不说全部通过", () => {
+  const f = prepared();
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "only-claude-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
+  });
+  const result = runHostStatus(["claude", "codebuddy"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.verification.state, "unchecked");
+  assert.match(result.report?.verification.detail ?? "", /1 个宿主未验证/);
+  assert.equal(result.report?.hosts.find((entry) => entry.host === "claude")?.verification?.state, "ok");
+  assert.equal(result.report?.hosts.find((entry) => entry.host === "codebuddy")?.verification?.state, "unchecked");
+});
+
+test("status 离线不读凭据文件，--live 才读", async (t) => {
+  const f = prepared();
+  mkdirSync(join(f.home, ".ans"), { recursive: true });
+  writeFileSync(join(f.home, ".ans/credentials.json"), "{}\n", "utf8");
+  const reads = observeCredentialReads(t);
+
+  runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.ok(!reads.some((path) => path.endsWith("credentials.json")), "离线不碰凭据文件");
+
+  await runHostStatusLive(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {}, verifyIo: false,
+  });
+  assert.ok(reads.some((path) => path.endsWith("credentials.json")), "--live 会读凭据文件");
+});
+
+test("status --live 现跑会话层和进程层，JSON 带 verification 和时间", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = await runHostStatusLive(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {}, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 0, err.join(""));
+  const doc = JSON.parse(out.join("")) as {
+    verification: { state: string; checkedAt?: string };
+    hosts: Array<{ verification: { state: string; checkedAt?: string } }>;
+  };
+  assert.equal(doc.verification.state, "ok");
+  assert.ok(doc.verification.checkedAt, "本次实测带时间");
+  assert.equal(doc.hosts[0].verification.state, "ok");
+  assert.deepEqual(result.report?.hosts[0].verification?.checks?.map((check) => check.layer), ["session", "process"]);
+  assert.ok(!("checks" in doc.verification), "JSON 不铺探针原始 detail");
+  assert.match(err.join(""), /--live 会读取用户凭据文件/);
+  assert.ok(!err.join("").includes("默认离线只看设没设，不读密钥值"), "live 不再说离线那句");
+});
+
+test("status --live 任一层失败退 1，结论仍带时间", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(""));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const out: string[] = [];
+  const result = await runHostStatusLive(["claude"], {
+    stdout: (text) => out.push(text), stderr: () => {},
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {}, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as { verification: { state: string; checkedAt?: string } };
+  assert.equal(doc.verification.state, "failed");
+  assert.ok(doc.verification.checkedAt);
 });

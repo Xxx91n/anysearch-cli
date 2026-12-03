@@ -1,8 +1,8 @@
 // ans host：宿主接入/修复/移除命令。
 // 选择哪些宿主、在哪个项目里接线，都由用户明确指定；工具只动选定目标。
-// 密钥全程不看——接线不依赖任何 API key 配置。
+// 接线写入和默认 status 不读密钥；status --live 按需读取用户凭据文件。
 
-import { runHostOperation, runHostStatus, type HostVerifyLevel } from "../host-wiring/run.js";
+import { runHostOperation, runHostStatus, runHostStatusLive, type HostVerifyLevel } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
 import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 
@@ -10,7 +10,10 @@ export interface HostCommandOptions {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
   projectRoot?: string;
+  /** 宿主目标路径和 help 位置说明用的环境；测试注入，不传用真实 env。 */
   env?: NodeJS.ProcessEnv;
+  /** 测试注入；不传用真实用户根。 */
+  home?: string;
 }
 
 function renderHelp(env: NodeJS.ProcessEnv): string {
@@ -21,7 +24,7 @@ function renderHelp(env: NodeJS.ProcessEnv): string {
 
 Commands:
   list                     列出支持的宿主
-  status [host]            看接线状态（安装/接线/宿主验证分层；密钥不看）
+  status [host]            看接线状态（安装/接线/宿主验证分层；默认不读密钥）
   preview <host>           等于 connect <host> --dry-run：只看会改什么，不动任何文件
   connect <host>           接入选定宿主（幂等；写前备份；写后验证）
   repair <host>            修复：续上中断的操作 / 补缺失 / 更新老条目
@@ -34,6 +37,7 @@ Options:
   --project <dir>          项目目录（默认当前目录）
   --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
   --json                   输出一份 JSON 文档（connect / repair / remove / status / preview；list 不提供）
+  --live                   只配 status：现跑进程层和会话层，会读取用户凭据文件
   --verify <level>         connect / repair 装完验证：config（只配置层）/ session（默认，加会话层）/ deep（再加进程层）
   --help, -h               Show this help
 
@@ -69,9 +73,10 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     return 0;
   }
   const [command, ...rest] = args;
-  let projectRoot: string | undefined;
+  let projectRoot = opts.projectRoot;
   let dryRun = false;
   let json = false;
+  let live = false;
   let verify: HostVerifyLevel | undefined;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
@@ -91,6 +96,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       dryRun = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--live") {
+      live = true;
     } else if (arg === "--verify" || arg.startsWith("--verify=")) {
       const value = arg === "--verify" ? rest[i + 1] : arg.slice("--verify=".length);
       if (value === undefined || value.startsWith("-") || !isVerifyLevel(value)) {
@@ -110,7 +117,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
   const unsafeForReplay = argv.some(unsafeArgForShell);
   const merged = {
-    stdout: out, stderr: err, projectRoot, dryRun, json, env,
+    stdout: out, stderr: err, projectRoot, home: opts.home, dryRun, json, env,
     ...(verify ? { verify } : {}),
     command: unsafeForReplay ? undefined : argv.map(quoteForTargetShell).join(" "),
   };
@@ -131,7 +138,9 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     status: () => {
       if (positional.length > 1) { err("ans host: status 只接一个宿主名（或不传看全部）\n"); return 2; }
       const hosts = positional.length === 1 ? positional : listHostIds();
-      return runHostStatus(hosts, merged).code;
+      return live
+        ? runHostStatusLive(hosts, merged).then((result) => result.code)
+        : runHostStatus(hosts, merged).code;
     },
     preview: () => writeCommand("preview"),
     connect: () => writeCommand("connect"),
@@ -148,6 +157,11 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   // --dry-run 只对写操作成立：这三个只读命令带它是用法错。
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
+  }
+  if (live && command !== "status") {
+    const hint = command === "connect" || command === "repair" ? "（connect / repair 请用 --verify）" : "";
+    err(`ans host: --live 只支持 status${hint}\n`);
+    return 2;
   }
   // list 的动作枚举里没有 list，也不提供 --json（用法错，退 2，不产文档）。
   if (json && command === "list") {

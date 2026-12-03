@@ -580,6 +580,39 @@ test("status：分层报告（安装/接线/宿主验证），宿主验证如实
   assert.equal(result.report.verification.state, "unchecked");
 });
 
+test("status 健康数据集：完整输出和退码保持原样", () => {
+  const f = fixture();
+  const savedPath = process.env.PATH;
+  process.env.PATH = "";
+  try {
+    const result = runHostStatus(["claude"], {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+    });
+    assert.equal(result.code, 0);
+    assert.equal(f.lines.join(""), [
+      "[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：",
+      "  未找到：ans、ans-mcp、ans-plugin-server、ans-hook-claude、ans-hook-session-start、ans-hook-codex、ans-hook-antigravity、ans-hook-codebuddy（安装层不完整——不影响下面各层，如实分开说，也不改退出码）",
+      `[接线] claude（Claude Code，项目级：mcp.json + .claude/settings.json）：`,
+      `  · ${join(f.projectRoot, "mcp.json")} → mcp:anysearch：还没有我们的条目，准备新增`,
+      `  · ${join(f.projectRoot, ".claude/settings.json")} → hook:PreToolUse：还没有我们的条目，准备新增`,
+      `  · ${join(f.projectRoot, ".claude/settings.json")} → hook:PostToolUse：还没有我们的条目，准备新增`,
+      `  · ${join(f.projectRoot, ".claude/settings.json")} → hook:SessionStart：还没有我们的条目，准备新增`,
+      "[能力] 模型能力（独立于接线，缺配置不阻断接入；只看设没设，不显示值）：",
+      "  · ANS_LLM_API_KEY：未设置",
+      "  · ANYSEARCH_API_KEY：未设置",
+      "  · EXA_API_KEY：未设置",
+      "  · TAVILY_API_KEY：未设置",
+      "  · 模型 provider：未配置",
+      "  · 模型 model：未配置",
+      "  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值",
+      "[宿主验证] claude：未验证——本工具只证明配置写入；宿主真实执行见各专文记录，不冒充跑过",
+    ].join("\n") + "\n");
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+  }
+});
+
 test("antigravity 接入（用户级 named-hook map）→ 顶层 anysearch 键就位", async () => {
   const f = fixture();
   const existing = [
