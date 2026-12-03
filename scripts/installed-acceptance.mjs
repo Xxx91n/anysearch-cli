@@ -1774,11 +1774,11 @@ async function main() {
           check(JSON.stringify(kinds) === JSON.stringify(["mcp.research_web", "mcp.search_web"]),
             "MCP 搜索和研究各登记一条任务", JSON.stringify(kinds));
           const budgets = db.prepare("SELECT billable_calls as calls FROM task_budgets ORDER BY rowid").all();
-          // 研究那行的次数就是它报的轮数：多轮共用同一份任务预算，不是每轮新开账。
-          // 不写死 2，免得正常早停（那一轮就够）被当成红灯。
+          // 研究那行的调用次数不少于它报的轮数：每轮至少一次 provider 调用。
+          // 不写死等号，既不假设域里只开一个臂，也不把正常早停当成红灯。
           check(budgets.length === 2 && Number(budgets[0]?.calls) >= 1
-            && Number(budgets[1]?.calls) === researchRounds,
-            "两次 MCP 调用的花费各记在自己的任务预算上（研究那行等于轮数）", JSON.stringify(budgets) + " rounds=" + researchRounds);
+            && Number(budgets[1]?.calls) >= researchRounds,
+            "两次 MCP 调用的花费各记在自己的任务预算上（研究那行不少于轮数）", JSON.stringify(budgets) + " rounds=" + researchRounds);
         } finally { db.close(); }
       }
 

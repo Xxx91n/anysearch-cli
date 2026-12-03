@@ -20,7 +20,7 @@ import type {
 } from "@anysearch-cli/retriever";
 import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
-import { attachAttribution, buildAttributionReport } from "./attribution";
+import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
@@ -121,6 +121,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // assignment), so the table can still be an earlier round's.
   let lastRoundProviderElapsedMs: Record<string, number> = {};
   let lastEnvelope: FusedEnvelope | null = null;
+  let lastReadableRound = 0;
   // The credential generation follows the last round that actually ran, not an
   // earlier envelope whose arm lists happened to be readable.
   let lastCredentialSources: EnvelopeCredentialSources | null = null;
@@ -130,9 +131,6 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // last-round only; this flag is the call-level fact.
   let partial = false;
   let rounds = 0;
-  // Readable rounds are kept until the display window is known: their
-  // attribution is re-derived over that same batch (#832), so the report
-  // cannot ship a sourceKey the caller never received.
   const readableRounds: Array<{
     round: number;
     envelope: FusedEnvelope;
@@ -197,6 +195,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     // verdict with the round before it.
     lastRoundSufficiency = envelope.metadata?.sufficiency as unknown as Record<string, unknown> | undefined;
     lastEnvelope = envelope;
+    lastReadableRound = roundNo;
     const { queried: queriedProviders, cancelled: cancelledProviders, failed: roundFailed } = arms;
     // Overwritten every round: the last readable round wins, the same round
     // abstain and sufficiency describe.
@@ -249,10 +248,10 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
 
   let attribution: AttributionReport | null = null;
   if (lastEnvelope?.attribution) {
-    const merged = { ...lastEnvelope, results: displayed };
-    attribution = attachAttribution(merged, {
-      ...(engine.calibration ? { calibration: engine.calibration } : {}),
-    });
+    attribution = buildAttributionReport(
+      { ...lastEnvelope, results: displayed },
+      { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
+    );
   }
 
   // Design: only a round whose arm lists could be read gets a report, and it is
@@ -263,7 +262,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }) => {
     const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
     if (envelope.attribution) {
-      report.attribution = envelope === lastEnvelope && attribution
+      report.attribution = round === lastReadableRound && attribution
         ? attribution
         : buildAttributionReport(
           { ...envelope, results: displayed },
