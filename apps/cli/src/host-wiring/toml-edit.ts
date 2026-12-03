@@ -44,6 +44,13 @@ export interface TomlSegment {
   body: string;
 }
 
+/**
+ * TOML 表名：点分的 bare key 或 quoted key。跨行数组里的 `[1, 2]` 因此不会被
+ * 当成表头（`1, 2` 含逗号/空格，不是合法表名）。
+ */
+const TABLE_NAME_RE =
+  /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)(?:\.(?:"(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+))*$/;
+
 /** 逐字符扫出所有表头段。正确跳过字符串、多行字符串、跨行数组与注释。 */
 export function scanTomlSegments(text: string): TomlSegment[] {
   const segments: TomlSegment[] = [];
@@ -96,7 +103,7 @@ export function scanTomlSegments(text: string): TomlSegment[] {
         : line.startsWith("[") && line.endsWith("]")
           ? line.slice(1, -1)
           : null;
-      if (name !== null && name.trim() !== "") {
+      if (name !== null && TABLE_NAME_RE.test(name.trim())) {
         segments.push({ start: j, end: len, header: line, name: name.trim(), isArray, body: "" });
         i = lineEnd;
         continue;

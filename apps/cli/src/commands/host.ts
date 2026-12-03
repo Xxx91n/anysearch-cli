@@ -94,9 +94,12 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
     return 2;
   }
+  const argv = ["ans", "host", ...args];
+  // cmd 会把 %VAR% 展开，加引号也拦不住；这种参数不给可复现的 command。
+  const unsafeForReplay = process.platform === "win32" && argv.some((arg) => arg.includes("%"));
   const merged = {
     stdout: out, stderr: err, projectRoot, dryRun, json,
-    command: ["ans", "host", ...args].map(quoteForTargetShell).join(" "),
+    command: unsafeForReplay ? "ans host" : argv.map(quoteForTargetShell).join(" "),
   };
 
   if (command === "list") {

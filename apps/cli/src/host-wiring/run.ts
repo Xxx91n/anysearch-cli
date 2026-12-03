@@ -17,7 +17,7 @@ import {
   type HostStatusInstallBlock, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
-import { PRODUCT_COMMANDS, quoteForTargetShell } from "../install-layout.js";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -507,18 +507,19 @@ export function runHostOperation(
   const afterTexts = new Map<string, string>();
   const backups = new Map<string, string>();
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
-  const plannedTexts = dryRun
-    ? new Map(plan.files.map((file) => [file.absPath, plannedAfterText(file, effectiveMode)]))
-    : undefined;
+  const plannedTexts = new Map<string, string | null>();
+  if (dryRun) {
+    for (const file of plan.files) plannedTexts.set(file.absPath, plannedAfterText(file, effectiveMode));
+  }
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
       const files: HostJsonFile[] = plan.files.map((file) => {
         const wrote = afterTexts.has(file.absPath);
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
-        const afterText = wrote
-          ? afterTexts.get(file.absPath) ?? null
-          : dryRun ? plannedTexts?.get(file.absPath) ?? null : null;
+        let afterText: string | null = null;
+        if (wrote) afterText = afterTexts.get(file.absPath) ?? null;
+        else if (dryRun) afterText = plannedTexts.get(file.absPath) ?? null;
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
@@ -528,7 +529,8 @@ export function runHostOperation(
         });
       });
       out(JSON.stringify(operationJson({
-        command: opts.command ?? ["ans", "host", op, host.id].map(quoteForTargetShell).join(" "),
+        // 直接调库的测试没给 argv：只给一个明显的占位，不假装是实际命令。
+        command: opts.command ?? "ans host",
         action: op === "preview" ? "connect" : op,
         host: host.id,
         projectRoot,
@@ -547,7 +549,7 @@ export function runHostOperation(
   if (dryRun) {
     // 计划后的内容算不出来 = 我们自己的编辑逻辑出问题：不能假装预览成功。
     const broken = plan.files.filter((file) =>
-      actingUnitsOf(file, effectiveMode).length > 0 && plannedTexts?.get(file.absPath) === null);
+      actingUnitsOf(file, effectiveMode).length > 0 && plannedTexts.get(file.absPath) === null);
     if (broken.length > 0) {
       for (const file of broken) {
         human(`  ! ${file.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
@@ -962,7 +964,7 @@ export function runHostStatus(
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
-      command: opts.command ?? ["ans", "host", "status", ...hostIds].map(quoteForTargetShell).join(" "),
+      command: opts.command ?? "ans host status",
       host: hostIds.length === 1 ? hostIds[0] : null,
       projectRoot,
       exitCode: code,

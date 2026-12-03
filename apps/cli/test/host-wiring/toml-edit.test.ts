@@ -120,9 +120,8 @@ test("findOurArrayTables 认得出我们的段；别人的段不动", () => {
   });
 });
 
-test("findOurArrayTables：段被嵌套数组切坏时报 parse，不静默当成没有", () => {
-  // 整份 TOML 合法，但扫描器会把 hooks 里的 [1, 2] 当成段头，切坏我们的段。
-  // 这种时候必须报错；跳过会让 remove 以为「没有我们的条目」假绿退 0。
+test("findOurArrayTables：嵌套数组不会被当成表头，段体完整", () => {
+  // 跨行数组里的 [1, 2] 不是合法表名；扫描器不能把它当表头切坏我们的段。
   const text = [
     "[[hooks.PreToolUse]]",
     'matcher = ".*"',
@@ -130,9 +129,22 @@ test("findOurArrayTables：段被嵌套数组切坏时报 parse，不静默当�
     "  [1, 2]",
     "]",
   ].join("\n") + "\n";
-  const found = findOurArrayTables(text, "hooks.PreToolUse", codexHookSegmentIsOurs);
-  assert.ok(found !== null && !Array.isArray(found), JSON.stringify(found));
-  assert.equal(found.reason, "parse");
+  const nestedOnly = findOurArrayTables(text, "hooks.PreToolUse", codexHookSegmentIsOurs);
+  assert.ok(Array.isArray(nestedOnly), JSON.stringify(nestedOnly));
+  assert.equal(nestedOnly.length, 0, "段不归属本工具 → 没有我们的段，不是解析错误");
+
+  const withOurs = text + [
+    "[[hooks.PreToolUse]]",
+    'matcher = ".*(search_web)$"',
+    'hooks = [{ type = "command", command = "ans-hook-codex", timeout = 5 }]',
+  ].join("\n") + "\n";
+  const found = findOurArrayTables(withOurs, "hooks.PreToolUse", codexHookSegmentIsOurs);
+  assert.ok(Array.isArray(found));
+  assert.equal(found.length, 1);
+  assert.deepEqual(shapeOf(found[0].values), {
+    matcher: ".*(search_web)$",
+    hooks: [{ type: "command", command: "ans-hook-codex", timeout: 5 }],
+  });
 });
 
 test("删 [[hooks.X]] 里我们的段：只删我们的，别人的段原样", () => {

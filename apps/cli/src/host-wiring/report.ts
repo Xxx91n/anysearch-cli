@@ -110,7 +110,7 @@ export interface HostJsonBase {
   generatedAt: string;
   /**
    * 实际调用的命令（参数按当前平台 shell 规则加引号）。Windows 上带 `%` 的参数
-   * 无法安全复现，粘贴前要先确认。
+   * 无法安全复现，此时只给 `ans host` 占位；直接调库没传 argv 时也是占位。
    */
   command: string;
   action: HostAction;

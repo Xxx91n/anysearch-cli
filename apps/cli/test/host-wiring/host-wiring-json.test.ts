@@ -298,6 +298,23 @@ test("remove 的原因：基线一致不给，改过才给 modified", () => {
   assert.equal(modifiedUnit?.reason, "modified");
 });
 
+test("Windows 含 % 的参数不写可复现 command（cmd 会展开）", async (t) => {
+  if (process.platform !== "win32") {
+    t.skip("只有 Windows 的 cmd 会展开 %");
+    return;
+  }
+  const f = fixture();
+  const percent = join(f.projectRoot, "100%cfg");
+  mkdirSync(percent);
+  const out: string[] = [];
+  const code = await runHost(["connect", "claude", "--json", "--dry-run", "--project", percent], {
+    stdout: (x) => out.push(x), stderr: () => {}, projectRoot: f.projectRoot,
+  });
+  assert.equal(code, 0);
+  const doc = JSON.parse(out.join("")) as HostJson;
+  assert.equal(doc.command, "ans host", "不给一条可能落到别的目录的命令");
+});
+
 test("--json 下 --help 走 stderr，stdout 不混帮助", async () => {
   const f = fixture();
   const out: string[] = [];
