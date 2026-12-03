@@ -268,9 +268,9 @@ export function findOurArrayTables(
   const out: Array<{ start: number; end: number; values: Record<string, unknown> }> = [];
   for (const seg of arr) {
     const parsed = parseSegment(seg);
-    // 段体不合法就跳过这一段：整份文件已由 parseTomlSafe 拦过，这里只可能是
-    // 扫描器切段或别的工具的段；为它让整次 remove 退 1 不划算。
-    if (parsed === null) continue;
+    // 段体解析不出来就报错，不能跳过：扫描器遇到嵌套数组会切坏段，跳过会把
+    // 我们自己的条目当成「没有」，remove 假绿退 0。
+    if (parsed === null) return { reason: "parse", message: `segment [[${name}]] does not parse` };
     if (isOurs(parsed)) out.push({ start: seg.start, end: seg.end, values: parsed });
   }
   return out;
