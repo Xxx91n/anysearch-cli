@@ -8,7 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +43,9 @@ function identityAt(packageRoot: string): ProductIdentity {
  * 一个临时家目录 + 一份干净的环境；用例只管怎么拼 ctx。
  * 环境是传进去的，不是改 process.env —— 层里读不到外面，测试也就不必动外来状态。
  */
-async function withSandbox(run: (make: (over: Partial<DoctorContext>) => DoctorContext) => Promise<void>): Promise<void> {
+async function withSandbox(
+  run: (make: (over: Partial<DoctorContext>) => DoctorContext, root: string) => Promise<void>,
+): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-capability-"));
   try {
     await run((over = {}) => ({
@@ -55,7 +57,7 @@ async function withSandbox(run: (make: (over: Partial<DoctorContext>) => DoctorC
       live: false,
       env: { HOME: root, USERPROFILE: root },
       ...over,
-    }));
+    }), root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -149,4 +151,64 @@ test("produceCapability: --live 与端点注入跟着 ctx 走，不碰真上游"
     server.close(() => closed.resolve());
     await closed.promise;
   }
+});
+
+test("produceCapability: 领域段把生效域、各启用项和坏文件都报出来", async () => {
+  await withSandbox(async (make, root) => {
+    const domains = join(root, "domains");
+    mkdirSync(domains);
+    writeFileSync(join(domains, "cap-good.toml"), [
+      'name = "cap-good"',
+      'description = "doctor capability layer test"',
+      "",
+      "[settings]",
+      'language = "TypeScript"',
+      "",
+      "[skills]",
+      'active = ["cap-skill"]',
+      "",
+      "[sources]",
+      'enabled = ["tavily"]',
+      'urlAllowlist = ["example.com"]',
+      "",
+      "[rag]",
+      'adapter = "none"',
+      "",
+      "[hooks]",
+      'toolWhitelist = ["ctx_execute"]',
+      "",
+      "[[prompts]]",
+      'name = "cap"',
+      'content = "hello"',
+    ].join("\n"));
+    writeFileSync(join(domains, "cap-bad.toml"), 'name = "cap-bad"\n[rag\nadapter = "none"\n');
+    const env = { HOME: root, USERPROFILE: root, ANS_DOMAINS_DIR: domains, ANS_DOMAIN: "cap-good" };
+
+    const entries = await produceCapability(make({ env }));
+    const row = (name: string) => entries.find((entry) => entry.name === name);
+    assert.equal(row("当前领域 cap-good")?.state, "ready", row("当前领域 cap-good")?.detail);
+    assert.equal(row("领域 sources.enabled")?.state, "ready", row("领域 sources.enabled")?.detail);
+    assert.equal(row("领域 skills.active")?.state, "ready", row("领域 skills.active")?.detail);
+    assert.equal(row("领域 hooks.toolWhitelist")?.state, "ready", row("领域 hooks.toolWhitelist")?.detail);
+    assert.equal(row("领域 prompts")?.state, "ready", row("领域 prompts")?.detail);
+    assert.equal(row("领域 rag.adapter")?.state, "ready", row("领域 rag.adapter")?.detail);
+    assert.equal(row("领域 urlAllowlist")?.state, "ready", row("领域 urlAllowlist")?.detail);
+    assert.equal(row("领域文件 cap-good")?.state, "ready", row("领域文件 cap-good")?.detail);
+    // 解析失败的行用带后缀的文件名，成功的那行用去掉后缀的领域名。
+    assert.equal(row("领域文件 cap-bad.toml")?.state, "failed", row("领域文件 cap-bad.toml")?.detail);
+  });
+});
+
+test("produceCapability: 声明了找不到的领域报失败，不冒充可用", async () => {
+  await withSandbox(async (make, root) => {
+    const domains = join(root, "domains");
+    mkdirSync(domains);
+    const env = { HOME: root, USERPROFILE: root, ANS_DOMAINS_DIR: domains, ANS_DOMAIN: "cap-missing" };
+
+    const entries = await produceCapability(make({ env }));
+    const active = entries.find((entry) => entry.name === "当前领域 cap-missing");
+    assert.equal(active?.state, "failed", active?.detail);
+    assert.equal(active?.mode, "offline");
+    assert.match(active?.detail ?? "", /声明了但建不起来/);
+  });
 });

@@ -11,7 +11,6 @@
 import { errorText } from "../error-text.js";
 import {
   MANUAL_RECOVERY_NOTE,
-  type SearchProviderId,
   ansHomeDir,
   ensureUserRootProtected,
   existingUserRoots,
@@ -34,6 +33,7 @@ import { readUserCredentials, resolveConfigHome } from "../config-llm";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
 import type { DoctorContext } from "./doctor/context";
+import { BACKFILL_COMMAND } from "./doctor/backfill-command";
 import { produceCapability } from "./doctor/capability";
 import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
@@ -67,10 +67,8 @@ export interface DoctorOptions {
    * 测试缝：把某家的探针指到本地假端点，测 --live 时不碰真上游。生产不传，
    * 探针走各家的公开端点（anysearch 例外：它本来就有 ANYSEARCH_ENDPOINT）。
    */
-  endpoints?: Partial<Record<SearchProviderId, string>>;
+  endpoints?: DoctorContext["endpoints"];
 }
-
-const BACKFILL_COMMAND = "ans memory backfill-vectors";
 
 /** 正文块向量这一行的状态和说明。积压判定只在这里算一次，state 和 detail 不会走散。 */
 function chunkBacklogReport(backlog: ChunkVectorBacklog, chunkModel: string): { state: "ready" | "unconfigured"; detail: string } {

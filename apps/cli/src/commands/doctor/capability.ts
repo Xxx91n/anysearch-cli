@@ -1,9 +1,7 @@
 // 能力层：六段各自产出一个行数组，produceCapability 按固定顺序拼起来。
 //
-// Design: 凭据文件由命令层读一次，经 ctx 传进来；这一层不再读凭据文件，也不再
-// 自己算家目录、不直接读 process.env。`--live` 的端点注入也原样透传，测试能把它
-// 指到本地假端点（见 doctor-live.test.ts 的 --live 用例）。六段的顺序就是报告里
-// 行的顺序，改顺序等于改输出。
+// Design: 六段的顺序就是报告里行的顺序，改顺序等于改输出。凭据、家目录、env 和
+// --live 的端点都由命令层经 ctx 传进来，层里不自己读。
 
 import { errorText } from "../../error-text";
 import {
@@ -57,12 +55,8 @@ import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";
 import { probeDetail, probeState } from "../../probe-report";
 import { BROKEN_FILE_LABEL, describeCredentialSource, describeUnconfiguredSource } from "../search-abstain";
+import { BACKFILL_COMMAND } from "./backfill-command";
 import type { DoctorContext } from "./context";
-
-type CapabilityContext = Pick<
-  DoctorContext,
-  "cwd" | "configHome" | "credentials" | "credentialFile" | "live" | "endpoints" | "env"
->;
 
 // ── LLM 配置的固定两行 + 值级说明 ────────────────────────────────────
 //
@@ -314,7 +308,7 @@ async function produceMemorySmoke(): Promise<DiagEntry[]> {
           name: "vector arm",
           state: "unconfigured",
           mode: "offline",
-          detail: "@anysearch-cli/embedding absent — FTS-only; enable: npm i -g @anysearch-cli/embedding (pnpm add -g @anysearch-cli/embedding) && ans memory backfill-vectors",
+          detail: "@anysearch-cli/embedding absent — FTS-only; enable: npm i -g @anysearch-cli/embedding (pnpm add -g @anysearch-cli/embedding) && " + BACKFILL_COMMAND,
         });
       } else {
         entries.push({
@@ -393,7 +387,7 @@ function produceTomlParse(): DiagEntry[] {
 
 /** 第四段：凭据文件本身 + 三家信息源；--live 时才跑免费面探针。 */
 async function produceCredentialRows(
-  ctx: Pick<CapabilityContext, "configHome" | "credentials" | "credentialFile" | "live" | "endpoints">,
+  ctx: Pick<DoctorContext, "configHome" | "credentials" | "credentialFile" | "live" | "endpoints">,
 ): Promise<DiagEntry[]> {
   const { credentialFile, credentials, configHome, live, endpoints } = ctx;
   const entries: DiagEntry[] = [];
@@ -499,7 +493,7 @@ async function produceCredentialRows(
 
 /** 第五段：模型配置、密钥，以及两条「没去验」的真调用行。 */
 function produceModelRows(
-  ctx: Pick<CapabilityContext, "cwd" | "configHome" | "credentialFile" | "live" | "env">,
+  ctx: Pick<DoctorContext, "cwd" | "configHome" | "credentialFile" | "live" | "env">,
 ): DiagEntry[] {
   const { cwd, configHome, credentialFile, live, env } = ctx;
   const entries: DiagEntry[] = [];
@@ -631,7 +625,7 @@ function produceModelRows(
 
 /** 第六段：当前领域、领域文件、sources.enabled、urlAllowlist、技能清单和领域约束。 */
 function produceDomainRows(
-  ctx: Pick<CapabilityContext, "cwd" | "configHome" | "env">,
+  ctx: Pick<DoctorContext, "cwd" | "configHome" | "env">,
 ): DiagEntry[] {
   const { cwd, configHome, env } = ctx;
   const entries: DiagEntry[] = [];
@@ -796,7 +790,7 @@ function produceDomainRows(
 }
 
 /** 能力层入口：六段按固定顺序产出一串行；顺序就是输出契约，别重排。 */
-export async function produceCapability(ctx: CapabilityContext): Promise<DiagEntry[]> {
+export async function produceCapability(ctx: DoctorContext): Promise<DiagEntry[]> {
   return [
     ...produceProviders(ctx.credentials),
     ...(await produceMemorySmoke()),

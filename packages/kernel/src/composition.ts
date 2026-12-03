@@ -24,6 +24,7 @@ import {
   resolvePolicyFromSchema,
   resolveSearchCredentials,
   type ResolvedSearchCredentials,
+  type SearchProviderId,
 } from "@anysearch-cli/store";
 import * as path from "node:path";
 import type { AttributionCalibration } from "./calibrate";
@@ -63,7 +64,7 @@ export type CredentialSource = ResolvedSearchCredentials | undefined;
  * Design: 这是唯一一份。doctor 的「provider <id>」那几行也要建同样的实例，
  * 从同一张表走，免得加第四家或改某家参数时两边各改一处、漏一处就报得不一样。
  */
-export const PROVIDER_CONSTRUCTORS: Record<string, (creds: CredentialSource) => SearchProvider> = {
+export const PROVIDER_CONSTRUCTORS: Record<SearchProviderId, (creds: CredentialSource) => SearchProvider> = {
   tavily: (creds) => new TavilyProvider(creds?.tavily?.apiKey),
   exa: (creds) => createExaProvider(creds?.exa?.apiKey),
   anysearch: (creds) => new AnySearchProvider(creds?.anysearch?.apiKey, creds?.anysearch?.endpoint),

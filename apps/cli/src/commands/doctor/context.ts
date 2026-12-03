@@ -25,6 +25,6 @@ export interface DoctorContext {
   live: boolean;
   /** 测试缝：把某家的探针指到本地假端点；原样透传到凭据段。 */
   endpoints?: Partial<Record<SearchProviderId, string>>;
-  /** 环境变量快照：模型解析器和领域目录链都吃这一份，层里不直接读 process.env。 */
+  /** 环境变量来源：生产传 process.env，测试传一份干净的；层里不自己读。 */
   env: NodeJS.ProcessEnv;
 }
