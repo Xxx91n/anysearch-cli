@@ -1,6 +1,6 @@
 // ans host：宿主接入/修复/移除命令。
 // 选择哪些宿主、在哪个项目里接线，都由用户明确指定；工具只动选定目标。
-// 密钥全程不看——接线不依赖任何 API key 配置。
+// 接线写入和默认 status 不读密钥；status --live 按需读取用户凭据文件。
 
 import { runHostOperation, runHostStatus, runHostStatusLive, type HostVerifyLevel } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";

@@ -4,7 +4,7 @@
 //   - 遇到冲突或解析不安全的文件：整体退出，一个字节不写（先报告再动手）。
 //   - 每个文件写前备份原文；journal 先落 planned 再写，写一个记一个——中断
 //     之后 status 能查到、repair 能续上。
-//   - 密钥全程不看：接线不依赖任何 API key 配置。
+//   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -937,6 +937,8 @@ export interface HostStatusResult {
   report?: HostStatusReport;
 }
 
+type HostStatusMode = "offline" | "live";
+
 interface StatusContext {
   projectRoot: string;
   home: string;
@@ -977,31 +979,32 @@ function uncheckedVerification(detail?: string): HostStatusVerificationBlock {
   };
 }
 
-function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
-  if (!entry?.checks || entry.checks.length === 0) return uncheckedVerification();
-  const ok = checksAllOk(entry.checks);
+function verificationFromChecks(
+  checks: JournalCheck[],
+  checkedAt: string,
+  live: boolean,
+  limitation?: string,
+): HostStatusVerificationBlock {
+  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
+  const ok = checksAllOk(checks);
   return {
     state: ok ? "ok" : "failed",
-    detail: ok ? "上次实测通过" : "上次实测没全过",
-    checkedAt: entry.ts,
-    checks: entry.checks,
-    ...(entry.limitation ? { limitation: entry.limitation } : {}),
+    detail: live ? (ok ? "本次实测通过" : "本次实测没全过") : (ok ? "上次实测通过" : "上次实测没全过"),
+    checkedAt,
+    checks,
+    ...(limitation ? { limitation } : {}),
   };
+}
+
+function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
+  return verificationFromChecks(entry?.checks ?? [], entry?.ts ?? "", false, entry?.limitation);
 }
 
 function verificationFromLive(
   result: VerifyHostResult | undefined,
   checkedAt: string,
 ): HostStatusVerificationBlock {
-  if (!result || result.checks.length === 0) return uncheckedVerification("本次没有可验证的接线层");
-  const ok = checksAllOk(result.checks);
-  return {
-    state: ok ? "ok" : "failed",
-    detail: ok ? "本次实测通过" : "本次实测没全过",
-    checkedAt,
-    checks: result.checks,
-    ...(result.limitation ? { limitation: result.limitation } : {}),
-  };
+  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation);
 }
 
 function aggregateVerification(
@@ -1042,12 +1045,13 @@ function statusVerificationLine(
 function renderHostStatus(
   context: StatusContext,
   opts: HostRunOptions,
-  live: boolean,
+  mode: HostStatusMode,
   liveResults: ReadonlyMap<string, VerifyHostResult>,
 ): HostStatusResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const { projectRoot, home, hosts, registryProblems } = context;
+  const live = mode === "live";
   // --json：stdout 只留一份文档，人话全走 stderr。
   const human = opts.json ? err : out;
   // 冲突、中断、验证失败都让脚本停下来；安装层缺 bin 仍只是环境信息。
@@ -1104,7 +1108,7 @@ function renderHostStatus(
     const verification = live
       ? verificationFromLive(liveResults.get(host.id), liveCheckedAt)
       : verificationFromEntry(lastChecksEntryForHost(host, projectRoot, home));
-    if (verification.state === "failed") attention = true;
+    if (live && verification.state === "failed") attention = true;
     rendered.push({
       host,
       wiring,
@@ -1219,10 +1223,10 @@ export function runHostStatus(
   opts: HostRunOptions = {},
 ): HostStatusResult {
   const context = statusContext(hostIds, opts);
-  return context ? renderHostStatus(context, opts, false, new Map()) : { code: 2 };
+  return context ? renderHostStatus(context, opts, "offline", new Map()) : { code: 2 };
 }
 
-/** --live：注册表没问题才现跑会话层和进程层，再走同一个渲染器。 */
+/** --live：坏行跳过，健康宿主现跑会话层和进程层，再走同一个渲染器。 */
 export async function runHostStatusLive(
   hostIds: string[],
   opts: HostRunOptions = {},
@@ -1230,10 +1234,9 @@ export async function runHostStatusLive(
   const context = statusContext(hostIds, opts);
   if (!context) return { code: 2 };
   const liveResults = new Map<string, VerifyHostResult>();
-  if (context.registryProblems.size === 0) {
-    for (const host of context.hosts) {
-      liveResults.set(host.id, await runVerifyChecks(host, ["session", "process"], opts.verifyIo));
-    }
+  for (const host of context.hosts) {
+    if (context.registryProblems.has(host.id)) continue;
+    liveResults.set(host.id, await runVerifyChecks(host, ["session", "process"], opts.verifyIo));
   }
-  return renderHostStatus(context, opts, true, liveResults);
+  return renderHostStatus(context, opts, "live", liveResults);
 }

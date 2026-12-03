@@ -2,8 +2,7 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -12,6 +11,7 @@ import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/jour
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK, type Fixture } from "./materials.js";
+import { observeCredentialReads } from "./credential-read-spy.js";
 
 class FakeChild {
   readonly stdout = new PassThrough();
@@ -502,9 +502,10 @@ test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification"
     stdout: (text) => out.push(text), stderr: (text) => err.push(text),
     projectRoot: f.projectRoot, home: f.home, json: true, env: {},
   });
-  assert.equal(result.code, 1, "上次验证失败也要让脚本停下来");
+  assert.equal(result.code, 0, "上次失败只展示，不改默认离线的退码");
   const doc = JSON.parse(out.join("")) as { verification?: unknown };
   assert.ok(!("verification" in doc), "默认离线的 JSON 不吐 verification");
+  assert.equal(result.report?.verification.state, "failed");
   assert.equal(result.report?.verification.checkedAt, ts);
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
 });
@@ -513,17 +514,7 @@ test("status 离线不读凭据文件，--live 才读", async (t) => {
   const f = prepared();
   mkdirSync(join(f.home, ".ans"), { recursive: true });
   writeFileSync(join(f.home, ".ans/credentials.json"), "{}\n", "utf8");
-  const original = fs.readFileSync;
-  const reads: string[] = [];
-  t.mock.method(fs, "readFileSync", ((path: fs.PathOrFileDescriptor, options?: unknown) => {
-    reads.push(String(path));
-    return Reflect.apply(original, fs, [path, options]);
-  }) as typeof fs.readFileSync);
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const reads = observeCredentialReads(t);
 
   runHostStatus(["claude"], {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},

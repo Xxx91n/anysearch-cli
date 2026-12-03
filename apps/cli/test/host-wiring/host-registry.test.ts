@@ -7,8 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs, { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import { wiringRoot } from "../../src/host-wiring/journal.js";
@@ -17,6 +16,7 @@ import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { runHost } from "../../src/commands/host.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
+import { observeCredentialReads } from "./credential-read-spy.js";
 
 const MCP_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 
@@ -179,23 +179,28 @@ test("status 默认和 --live 都拦注册表坏行，JSON 单独报 registryPro
   }
 });
 
+test("status --live 只拦坏行，同批健康宿主仍实测", async (t) => {
+  const f = fixture();
+  HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
+  t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
+  let probes = 0;
+  const result = await runHostStatusLive(["claude", NO_UNIT_ROW.id], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+    verifyIo: { spawn: () => { probes++; throw new Error("假探针失败"); } },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(probes, 2, "健康宿主仍跑会话层和进程层");
+  assert.equal(result.report?.hosts.find((entry) => entry.host === "claude")?.verification?.checks?.length, 2);
+  assert.equal(result.report?.hosts.find((entry) => entry.host === NO_UNIT_ROW.id)?.verification?.state, "unchecked");
+});
+
 test("status --live 遇坏行不读凭据，命令层也认 --live", async (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
   mkdirSync(join(f.home, ".ans"), { recursive: true });
   writeFileSync(join(f.home, ".ans/credentials.json"), "{}\n", "utf8");
-  const original = fs.readFileSync;
-  let credentialReads = 0;
-  t.mock.method(fs, "readFileSync", ((path: fs.PathOrFileDescriptor, options?: unknown) => {
-    if (String(path).endsWith("credentials.json")) credentialReads++;
-    return Reflect.apply(original, fs, [path, options]);
-  }) as typeof fs.readFileSync);
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.restoreAll();
-    syncBuiltinESMExports();
-  });
+  const reads = observeCredentialReads(t);
 
   const out: string[] = [];
   const err: string[] = [];
@@ -203,7 +208,7 @@ test("status --live 遇坏行不读凭据，命令层也认 --live", async (t) =
     stdout: (text) => out.push(text), stderr: (text) => err.push(text), projectRoot: f.projectRoot, home: f.home,
   });
   assert.equal(code, 1, err.join(""));
-  assert.equal(credentialReads, 0, "注册表坏行在读凭据前停下");
+  assert.equal(reads.filter((path) => path.endsWith("credentials.json")).length, 0, "注册表坏行在读凭据前停下");
   assert.match(JSON.parse(out.join("")).registryProblem, new RegExp(NO_UNIT_ROW.id));
   assert.ok(!err.join("").includes("不认识的参数 --live"), "命令层接受 --live");
 });
