@@ -556,11 +556,9 @@ export async function runHostOperation(
   // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
-  // 注册表坏数据（没有写入单元 / unit.id 重名）连计划都不该算：前者会走幂等分支
-  // 说绿，后者会让接线操作日志里的冲突基线互相盖掉。这里只拿一句人话，后面直接
-  // 退 1（证明不了目标状态），不是用法错；也不去读中断记录。
+  // 先查注册表：坏行不读中断记录、不算计划，后面直接退 1。
   const registryProblem = hostRegistryProblem(host);
-  // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
+  // 正常操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
   // 方向无关，所以这里不用先算一份计划。
@@ -629,8 +627,7 @@ export async function runHostOperation(
   const repairStep = `ans host repair ${host.id}`;
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
-  // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态；给一份空计划，
-  // --json 才不会把注定不写的单元当成要做的改动吐出去。
+  // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态。
   if (registryProblem) {
     human(`${registryProblem}这次什么都没改。\n`);
     return finish(1);
