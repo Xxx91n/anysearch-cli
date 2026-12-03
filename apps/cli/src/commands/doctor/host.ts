@@ -6,8 +6,8 @@
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
 import { getHost, listHostIds } from "../../host-wiring/hosts";
-import { computePlan, planConflictUnits } from "../../host-wiring/plan";
-import { probeInterruptedForHost } from "../../host-wiring/run";
+import { computePlan, planConflictUnits, planHasWrites } from "../../host-wiring/plan";
+import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
@@ -21,10 +21,9 @@ export function produceHost(ctx: DoctorContext): DiagEntry[] {
     try {
       const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
       const interrupted = probeInterruptedForHost(host, cwd, configHome);
-      const units = plan.files.flatMap((file) => file.units);
       const conflicts = planConflictUnits(plan);
-      const pending = units.filter((unit) => unit.action === "add" || unit.action === "replace");
-      const wired = !interrupted && conflicts.length === 0 && pending.length === 0;
+      const pending = planHasWrites(plan, "connect");
+      const wired = !interrupted && conflicts.length === 0 && !pending;
       if (interrupted) {
         entries.push({
           layer: "host",
@@ -41,7 +40,7 @@ export function produceHost(ctx: DoctorContext): DiagEntry[] {
           mode: "offline",
           detail: `${conflicts.length} 处冲突/读不了，不能覆盖；先看 ans host preview ${host.id}`,
         });
-      } else if (pending.length > 0) {
+      } else if (pending) {
         entries.push({
           layer: "host",
           name: `宿主 ${host.id} 配置`,

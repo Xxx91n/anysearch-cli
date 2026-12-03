@@ -14,6 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
+import type { HostDef } from "./hosts.js";
 
 export type HostOp = "connect" | "repair" | "remove";
 export type EntryStatus = "planned" | "partial" | "done";
@@ -138,6 +139,15 @@ export function findInterrupted(root: string, host: string): JournalEntry | null
   if (ours.length === 0) return null;
   const last = ours[ours.length - 1];
   return last.status !== "done" ? last : null;
+}
+
+/**
+ * 该宿主在各 scope 里最近一次没做完的操作。只看宿主注册的目录，跟计划方向
+ * 无关，所以算计划之前就能探；doctor 和 run 共用这一处判定。
+ */
+export function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
+  const roots = new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)));
+  return [...roots].map((r) => findInterrupted(r, host.id)).find((e) => e !== null) ?? null;
 }
 
 // ---------------------------------------------------------------------------

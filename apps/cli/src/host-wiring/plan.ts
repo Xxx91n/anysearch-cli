@@ -335,12 +335,17 @@ export function planHasWrites(plan: HostPlan, mode: PlanMode): boolean {
   ));
 }
 
-/** 计划里所有冲突/不安全的单元（要保留现场，不能覆盖）。 */
-export function planConflictUnits(plan: HostPlan): UnitPlan[] {
-  return plan.files.flatMap((f) => f.units.filter((u) => u.action === "conflict" || u.action === "blocked"));
+/** 冲突/不安全单元的唯一判据：接入方向一律保留现场，不能覆盖。 */
+function isConflictUnit(unit: UnitPlan): boolean {
+  return unit.action === "conflict" || unit.action === "blocked";
+}
+
+/** 计划里所有冲突/不安全的单元，带上它属于哪个文件（报错行要用路径）。 */
+export function planConflictUnits(plan: HostPlan): { file: FilePlan; unit: UnitPlan }[] {
+  return plan.files.flatMap((file) => file.units.filter(isConflictUnit).map((unit) => ({ file, unit })));
 }
 
 /** 计划里有没有冲突/不安全（要先报告、不能直接写）。 */
 export function planHasConflicts(plan: HostPlan): boolean {
-  return planConflictUnits(plan).length > 0;
+  return plan.files.some((file) => file.units.some(isConflictUnit));
 }
