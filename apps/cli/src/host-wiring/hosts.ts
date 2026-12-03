@@ -206,15 +206,14 @@ export function listHostIds(): string[] {
 }
 
 /**
- * 注册表一行的硬约束，run（connect / repair / remove / preview）和 doctor 共用这一处。
- * 坏在哪就用一句人话回；null = 这一行能接线。
+ * 注册表一行的硬约束：一行要么有写入单元、要么不进表；unit.id 行内（跨文件）唯一。
+ * 坏在哪用一句人话回，null = 这一行能接线。调用方：runHostOperation、produceHost。
  *
- * Design: 行级坏数据在运行时就退 1，不只靠数据集测试拦 — 空行会让 connect 落进
- * 幂等分支，把「根本没写」说成「无需改动」；重名 unit.id 会让接线操作日志的扁平
- * units 表互相覆盖冲突基线。两种都只可能是本工具的数据错，不是用户的配置问题；
- * status 不在 #809 的范围，没有接这个检查。
- *   - 一行要么有写入单元、要么不进表；
- *   - unit.id 行内（跨文件）唯一。
+ * Design: 两条都在运行时退 1，不只靠数据集测试拦 — 没有写入单元的行会让 connect
+ * 落进幂等分支，把「根本没写」说成「无需改动」；重名 unit.id 会让接线操作日志的
+ * 扁平 units 表互相覆盖冲突基线。
+ * shortcut: 单元键现在只有 unit.id，所以要求行内唯一；要让同一个宿主在项目级和
+ * 用户级复用同一个 id，得把键改成「文件 + unit.id」，那是带迁移的另一张票。
  */
 export function hostRegistryProblem(host: HostDef): string | null {
   const seen = new Map<string, HostFileDef>();

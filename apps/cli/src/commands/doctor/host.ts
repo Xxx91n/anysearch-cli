@@ -19,8 +19,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      // Design: 注册表坏数据先短接，不生成计划 — 没有写入单元的行会让
-      // pending=false，被读成「已接好」，正是本票要拦的假绿。
+      // Design: 行级坏数据直接判 failed，不能落进「配置在位」。
       const problem = hostRegistryProblem(host);
       if (problem) {
         entries.push({
