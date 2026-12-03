@@ -5,18 +5,18 @@
 // `formatVersion: 2`）。`currentText` / `currentCanonical` / `baselineCanonical`
 // 永远不进文档——可能带着别的工具的键和用户手写的值；要前后差异只给
 // `beforeHash` / `afterHash` / `backup`。dry-run 不给 `backup`，`afterHash`
-// 按计划后的文本算。
+// 按计划后的文本算；status 是只读快照，只给 `beforeHash`。
 
 import type { HostOp } from "./journal.js";
 import { shortHash } from "./journal.js";
-import type { FilePlan, HostReason, UnitActionKind } from "./plan.js";
+import type { FilePlan, UnitActionKind } from "./plan.js";
 
 declare const __PACKAGE_VERSION__: string | undefined;
 const PRODUCT_VERSION: string =
   typeof __PACKAGE_VERSION__ === "string" && __PACKAGE_VERSION__ ? __PACKAGE_VERSION__ : "0.0.0";
 
 /** 七个原因值冻结；机器按它分支，加值就是契约变更。 */
-export const HOST_REASONS: readonly HostReason[] = [
+export const HOST_REASONS = [
   "foreign",
   "modified",
   "mixed-group",
@@ -24,7 +24,9 @@ export const HOST_REASONS: readonly HostReason[] = [
   "unreadable",
   "syntax-error",
   "parent-not-table",
-];
+] as const;
+
+export type HostReason = (typeof HOST_REASONS)[number];
 
 export type HostAction = "connect" | "repair" | "remove" | "status";
 

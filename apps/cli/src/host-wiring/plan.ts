@@ -18,22 +18,10 @@ import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
 import { baselineEntryFor, wiringRoot } from "./journal.js";
+import type { HostReason } from "./report.js";
 import { classifyOwnership, type OwnershipState } from "./ownership.js";
 
 export type UnitActionKind = "add" | "replace" | "remove" | "unchanged" | "n/a" | "conflict" | "blocked";
-
-/**
- * 「为什么是这个动作」的机器枚举，七个值冻结（--json 契约，见 report.ts）。
- * `note` 只给人看，不进契约；脚本按这里的值分支。
- */
-export type HostReason =
-  | "foreign"
-  | "modified"
-  | "mixed-group"
-  | "duplicate"
-  | "unreadable"
-  | "syntax-error"
-  | "parent-not-table";
 
 export interface UnitPlan {
   unit: UnitDef;

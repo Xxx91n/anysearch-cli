@@ -296,6 +296,10 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   assert.ok(Array.isArray(doc.hosts?.[0].files));
   assert.ok(!("verification" in (doc.hosts?.[0] ?? {})), "离线时省略 per-host verification，不是 null");
   assert.ok(!("verification" in doc), "离线时 status --json 省略 verification，不是 null");
+  for (const file of doc.files) {
+    assert.ok(!("afterHash" in file), "status 是只读快照，不给 afterHash");
+    assert.ok(!("backup" in file), "status 没写过盘，不给 backup");
+  }
   assert.equal(doc.files.length, doc.hosts![0].files.length, "顶层 files 是所有宿主的合集");
   const unit = unitsOf(doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
   assert.equal(unit?.reason, "foreign");

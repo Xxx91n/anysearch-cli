@@ -855,9 +855,10 @@ export function runHostStatus(
     }
     hostEntries.push({
       host: host.id,
+      // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
       files: plan.files.map((file) => fileToJson(file, {
         beforeText: file.currentText,
-        afterText: file.currentText,
+        afterText: null,
       })),
     });
   }
