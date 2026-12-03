@@ -56,6 +56,7 @@ async function withSandbox(
       credentialFile: { bindings: [] },
       live: false,
       env: { HOME: root, USERPROFILE: root },
+      repair: {},
       ...over,
     }), root);
   } finally {

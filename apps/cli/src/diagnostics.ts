@@ -58,6 +58,14 @@ const MODE_LABELS: Record<DiagMode, string> = {
   live: "实测",
 };
 
+/**
+ * 检查自己崩了：记「未检查」并写明原因。失败是「查过，确实坏了」，崩了是我们什么都不知道。
+ * Design: 崩掉那行一律标离线——它没跑完，不能声称做过真实调用。
+ */
+export function crashedEntry(layer: DiagLayer, name: string, reason: string): DiagEntry {
+  return { layer, name, state: "unchecked", mode: "offline", detail: reason };
+}
+
 export class DiagReport {
   readonly entries: DiagEntry[] = [];
 
