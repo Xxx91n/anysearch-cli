@@ -499,8 +499,8 @@ export function runHostOperation(
   const writes = planHasWrites(plan, effectiveMode);
   const foreignKept = effectiveMode === "remove" ? foreignKeptLines(plan) : [];
 
-  // --json：stdout 只留一份文档，人话一律改走 stderr。真跑时写过的文件把实际
-  // 写后文本记下来（afterHash 用实际值），没写到的按计划后文本算。
+  // --json：stdout 只留一份文档，人话一律改走 stderr。真跑只认实际写过的文件；
+  // 只有 dry-run 才给没落盘的文件按计划后文本算 afterHash。
   const human = opts.json ? err : out;
   const afterTexts = new Map<string, string | null>();
   const backups = new Map<string, string>();
@@ -517,7 +517,7 @@ export function runHostOperation(
           beforeText: file.currentText,
           afterText,
           exists: wrote ? true : file.exists,
-          ...(backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
+          ...(wrote && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
         });
       });
       out(JSON.stringify(operationJson({

@@ -1,5 +1,6 @@
-// --json 契约：只加字段、不改名；action / reason 冻结；note 只给人看，不算
-// 契约；不加 schemaVersion。currentText / currentCanonical / baselineCanonical
+// Design: --json 契约只加字段、不改名 — action / reason 冻结，note 只给人看、
+// 不算契约，不加 schemaVersion；加值等于契约变更。
+// currentText / currentCanonical / baselineCanonical
 // 永不进文档——可能带着别的工具的键和用户手写的值；要前后差异只给
 // beforeHash / afterHash / backup。dry-run 不给 backup，afterHash 按计划后的
 // 文本算；status 是只读快照，只给 beforeHash。

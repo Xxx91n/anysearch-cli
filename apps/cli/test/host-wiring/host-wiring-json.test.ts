@@ -6,10 +6,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
-import type { HostStatusReport } from "../../src/host-wiring/run.js";
 import { listHostIds } from "../../src/host-wiring/hosts.js";
-import { HOST_REASONS } from "../../src/host-wiring/report.js";
-import type { HostJson } from "../../src/host-wiring/report.js";
+import { HOST_REASONS, type HostJson, type HostStatusReport } from "../../src/host-wiring/report.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 
@@ -332,6 +330,26 @@ test("真跑撞冲突：没写的文件不给 afterHash / backup", () => {
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "一个字节没写就不能有 afterHash");
     assert.ok(!("backup" in file), "没进写阶段就没有备份");
+  }
+});
+
+test("写盘失败：备份发生了也不在文档里报 backup", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const out: string[] = [];
+  const result = runHostOperation("connect", "claude", {
+    stdout: (t) => out.push(t),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    json: true,
+    write: { rename: () => { throw new Error("injected rename failure"); } },
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as HostJson;
+  for (const file of doc.files) {
+    assert.ok(!("afterHash" in file), "没写成功就没有 afterHash");
+    assert.ok(!("backup" in file), "backup 只证明写成功，不证明备份发生过");
   }
 });
 
