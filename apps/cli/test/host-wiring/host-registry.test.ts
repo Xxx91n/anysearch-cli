@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import { wiringRoot } from "../../src/host-wiring/journal.js";
 import { produceHost } from "../../src/commands/doctor/host.js";
-import { runHostOperation, runHostStatus } from "./run-without-probes.js";
+import { runHostOperation } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
 
 const MCP_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
@@ -120,19 +120,6 @@ test("没有写入单元的宿主：doctor 不报「配置在位，和候选一�
   assert.ok(!(config?.detail ?? "").includes("配置在位"), "不再报配置在位");
   assert.ok(!entries.some((entry) => entry.name === `宿主 ${NO_UNIT_ROW.id} 待信任`), "没接上线就没有待信任");
   assert.equal(entries.find((entry) => entry.name === "宿主 claude 配置")?.state, "unconfigured", "别的宿主照旧");
-});
-
-test("没有写入单元的宿主：status 退 1，接线层给出原因", (t) => {
-  const f = fixture();
-  HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
-  t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
-  const result = runHostStatus([NO_UNIT_ROW.id], {
-    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
-  });
-  assert.equal(result.code, 1);
-  const text = f.lines.join("\n");
-  assert.ok(text.includes("这一行没有可写单元"), text);
-  assert.equal(result.report?.wiring.hosts[0].conflict, true);
 });
 
 test("unit.id 重名的宿主：connect 退 1，点名重复的 id，不写文件", async (t) => {

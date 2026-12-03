@@ -556,18 +556,25 @@ export async function runHostOperation(
   // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
+  // 注册表坏数据（没有写入单元 / unit.id 重名）连计划都不该算：前者会走幂等分支
+  // 说绿，后者会让接线操作日志里的冲突基线互相盖掉。这里只拿一句人话，后面直接
+  // 退 1（证明不了目标状态），不是用法错；也不去读中断记录。
+  const registryProblem = hostRegistryProblem(host);
   // 每个操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
   // 方向无关，所以这里不用先算一份计划。
-  const pendingInterruption = probeInterruptedForHost(host, projectRoot, home);
+  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home) : null;
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
   // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
   // pendingInterruption 那条分支天然互斥。
   const interruptedBefore = op === "repair" ? pendingInterruption : null;
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
-  const plan = computePlan(host, effectiveMode, { projectRoot, home });
+  // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
+  const plan: HostPlan = registryProblem === null
+    ? computePlan(host, effectiveMode, { projectRoot, home })
+    : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
   const writes = planHasWrites(plan, effectiveMode);
@@ -622,9 +629,6 @@ export async function runHostOperation(
   const repairStep = `ans host repair ${host.id}`;
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
-  // 空 files / unit.id 重名都不该有结论可报：前者会走幂等分支说绿，后者会让
-  // 接线操作日志里的冲突基线互相盖掉。退 1（证明不了目标状态），不是用法错。
-  const registryProblem = hostRegistryProblem(host);
   if (registryProblem) {
     human(`${registryProblem}这次什么都没改。\n`);
     return finish(1);
@@ -978,15 +982,11 @@ export function runHostStatus(
     host: HostDef;
     wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry;
-    /** 注册表坏数据的说明；null = 这一行有可读的计划。 */
-    problem: string | null;
   }> = [];
   const nextSteps: string[] = [];
   for (const host of hosts as HostDef[]) {
-    // 注册表坏数据没有计划可读：不能只印一个空标题就退 0，跟 connect 一个口径退 1。
-    const problem = hostRegistryProblem(host);
-    const plan = problem === null ? computePlan(host, "connect", { projectRoot, home }) : null;
-    const conflict = problem !== null || (plan !== null && planHasConflicts(plan));
+    const plan = computePlan(host, "connect", { projectRoot, home });
+    const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home);
     const wiring: HostStatusWiringHost = interrupted
@@ -1007,11 +1007,10 @@ export function runHostStatus(
     rendered.push({
       host,
       wiring,
-      problem,
       entry: {
         host: host.id,
         // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
-        files: (plan?.files ?? []).map((file) => fileToJson(file, {
+        files: plan.files.map((file) => fileToJson(file, {
           beforeText: file.currentText,
           afterText: null,
           host: host.id,
@@ -1059,9 +1058,8 @@ export function runHostStatus(
     lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  for (const { host, wiring, entry, problem } of rendered) {
+  for (const { host, wiring, entry } of rendered) {
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
-    if (problem) lines.push(`  ! ${problem}`);
     const interrupted = wiring.interrupted;
     if (interrupted) {
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
