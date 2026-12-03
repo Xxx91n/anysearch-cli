@@ -18,16 +18,10 @@ export function runPermissionFix(
   fix: typeof ensureUserRootProtected = ensureUserRootProtected,
   stderr: { write(message: string): unknown } = process.stderr,
 ): PermissionFixResult {
-  // store may already have warned about this root in the same process (and its
-  // once-per-root dedupe would swallow a second warning), so only add our line
-  // when this call did not write one. Failure still reaches stderr either way.
-  let warned = false;
-  const result = fix(ctx.env, (message) => {
-    warned = true;
-    stderr.write(message);
-  }, { force: true });
+  const result = fix(ctx.env, (message) => stderr.write(message), { force: true });
   if (result.ok || result.missingRoot) return {};
   const failure = result.reason ?? "未知原因";
-  if (!warned) stderr.write("权限收紧没有成功：" + failure + "\n");
+  // 只在 store 没写「没能收紧权限」那句时补行；别的警告（比如记录写不进去）不算。
+  if (result.warned !== true) stderr.write("权限收紧没有成功：" + failure + "\n");
   return { failure };
 }

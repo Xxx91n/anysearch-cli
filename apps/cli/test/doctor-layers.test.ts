@@ -16,11 +16,14 @@ function boom(): never {
 }
 
 test("collectLayers：一层抛了只丢这一层，其余层照常出结果", async () => {
-  const entries = await collectLayers([
-    { layer: "install", produce: () => [ready("install", "版本")] },
-    { layer: "data", produce: boom },
-    { layer: "host", produce: async () => [ready("host", "宿主 claude 实际连接")] },
-  ], undefined);
+  const entries = await collectLayers(
+    [
+      { layer: "install", produce: () => [ready("install", "版本")] },
+      { layer: "data", produce: boom },
+      { layer: "host", produce: async () => [ready("host", "宿主 claude 实际连接")] },
+    ],
+    undefined,
+  );
 
   assert.deepEqual(entries.map((entry) => entry.name), ["版本", "数据层检查", "宿主 claude 实际连接"]);
   const crashed = entries[1]!;
@@ -41,12 +44,15 @@ test("collectLayers：崩掉那条按「未检查」算退码，不按「失败�
 });
 
 test("collectLayers：每层都崩也各报一条，不串层也不吞行", async () => {
-  const entries = await collectLayers([
-    { layer: "install", produce: boom },
-    { layer: "capability", produce: boom },
-    { layer: "host", produce: boom },
-    { layer: "data", produce: boom },
-  ], undefined);
+  const entries = await collectLayers(
+    [
+      { layer: "install", produce: boom },
+      { layer: "capability", produce: boom },
+      { layer: "host", produce: boom },
+      { layer: "data", produce: boom },
+    ],
+    undefined,
+  );
 
   assert.deepEqual(entries.map((entry) => entry.layer), ["install", "capability", "host", "data"]);
   assert.ok(entries.every((entry) => entry.state === "unchecked"));

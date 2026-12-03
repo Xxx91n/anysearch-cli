@@ -43,6 +43,8 @@ export interface UserRootProtectionResult {
   reason?: string;
   /** True when there was no user root to protect yet (fresh install). */
   missingRoot?: boolean;
+  /** True when this call actually wrote the permission-failure warning. */
+  warned?: boolean;
 }
 
 function permissionsRecordPath(home: string): string {
@@ -120,10 +122,11 @@ export function existingUserRoots(env: NodeJS.ProcessEnv = process.env): string[
 
 const rootWarnings = new Set<string>();
 
-function warnRootOnce(warn: (message: string) => void, key: string, message: string): void {
-  if (rootWarnings.has(key)) return;
+function warnRootOnce(warn: (message: string) => void, key: string, message: string): boolean {
+  if (rootWarnings.has(key)) return false;
   rootWarnings.add(key);
   warn(message.endsWith("\n") ? message : message + "\n");
+  return true;
 }
 
 function applyWindowsRoots(roots: string[]): OwnerOnlyResult {
@@ -184,10 +187,10 @@ export function ensureUserRootProtected(
     const age = Date.now() - Date.parse(previous.at);
     // A fresh failure is not retried on every command; it is retried after a day.
     if (!previous.ok && age >= 0 && age < FAILURE_RETRY_MS) {
-      warnRootOnce(warn, "root:" + home,
+      const warned = warnRootOnce(warn, "root:" + home,
         "[anysearch] 用户根 " + home + " 之前没能收紧权限（" + (previous.reason ?? "未知原因") + "），" +
         FAILURE_RETRY_MS / (60 * 60 * 1000) + " 小时内不重试。同机其他账户可能读到或改写里面的数据库和令牌。");
-      return { ok: false, ...(previous.reason ? { reason: previous.reason } : {}) };
+      return { ok: false, ...(warned ? { warned: true } : {}), ...(previous.reason ? { reason: previous.reason } : {}) };
     }
     const coversAll = permissionsRecordCovers(previous, coveredRoots);
     if (previous.ok && coversAll) {
@@ -212,12 +215,13 @@ export function ensureUserRootProtected(
     warnRootOnce(warn, "record:" + home,
       "[anysearch] 用户根权限记录写不进去（" + errorText(error) + "）；不影响使用，下次运行会再查一遍。");
   }
+  let warned = false;
   if (!outcome.ok) {
-    warnRootOnce(warn, "root:" + home,
+    warned = warnRootOnce(warn, "root:" + home,
       "[anysearch] 用户根 " + home + " 没能收紧权限（" + outcome.reason + "）。" +
       "同机其他账户可能读到或改写里面的数据库和令牌。");
   }
-  return { ok: outcome.ok, ...(outcome.ok ? {} : { reason: outcome.reason }) };
+  return { ok: outcome.ok, ...(warned ? { warned: true } : {}), ...(outcome.ok ? {} : { reason: outcome.reason }) };
 }
 
 /** Tests only: forget warning dedupe between cases. */
