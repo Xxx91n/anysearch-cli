@@ -1,3 +1,17 @@
+## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
+
+一句话说清：**人读的那些行不再自己从结果包里挑字段，改成和 `--json` 用同一份 `SearchReport`：装配一次，`--json` 拿去序列化，终端拿去逐行渲染。用户看到的文字一个字没变——结果页、答案、归因、失败与凭据措辞、被掐的臂、拒答、空池、`Elapsed` 都还是原来的样子。**
+
+### Changed
+
+- **命令侧**（`apps/cli/src/commands/search.ts`）：`assembleSearchReport` 提到 `--json` 分支之前，一次检索只装配一次；两个视图都从报告取值，不再各读一遍信封。命令里手写的 `printFailedArms` 删掉，失败行和提示从报告的 `failures` 取。
+- **人读 renderer**（`apps/cli/src/commands/search-render.ts`，新文件）：`renderSearchHuman(report, options)` 返回逐行 `console.log` 的参数，只读报告；拒答分支、结果页、答案截断、归因、失败/缺臂/被掐行、结果计数都收在这一个文件里。
+- **词表**（`GLOSSARY.md`）：检索报告那条补一句终端人读也由它渲染。
+
+### Tests
+
+- `apps/cli/test/search-render.test.ts`（新文件）：用构造的报告逐字节钉住老输出——结果页（含 200 字 snippet 截断）、答案（含 `ANSWER_CLI_TRUNCATE`）、归因、失败行与对应提示、被掐的臂与 `(partial)`、拒答（不出现 cancelled 和 Results）、空池的两个分隔线；多轮报告被拒绝。
+
 ## Unreleased — #835: 深研的 `rounds` 从数字变成每轮一份小报告
 
 一句话说清：**两个联网工具的 `rounds` 现在都是数组。`search_web` 固定一项；`research_web` 每读懂一轮一项，每项写清轮次、这一轮的臂名单和失败、耗时、结局、够不够用的判断、拒答和归因。整次调用的汇总（结果总量、结局、跨轮失败并集、`partial`、`armStateUnknown`、凭据代次）仍在顶层，原来那些顶层字段的值和窗口一个没改。`structuredContent` 也带同一份 `rounds`，这是本图唯一批准的输出形状变化。**
