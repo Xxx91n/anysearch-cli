@@ -19,6 +19,7 @@
 // 进程记录只报不挡。常驻 MCP 服务一直在，拿它的 PID 当"活没干完"会让等待永远等
 // 不完；反过来，一个死掉的 PID 也不证明那次任务干完了。
 
+import { errorText } from "../error-text.js";
 import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveDbPath } from "@anysearch-cli/kernel";
@@ -234,7 +235,7 @@ async function runWait(
   try {
     gate = registry.openGate({ note: "ans upgrade wait" });
   } catch (e) {
-    opts.err("ans upgrade wait: 关不上新任务准入（" + errText(e) + "）——一个关不住的封门不能当升级开始\n");
+    opts.err("ans upgrade wait: 关不上新任务准入（" + errorText(e) + "）——一个关不住的封门不能当升级开始\n");
     return 1;
   }
   if (!opts.json) {
@@ -246,7 +247,7 @@ async function runWait(
     try {
       snap = snapshotOf(registry, process.pid);
     } catch (e) {
-      opts.err("ans upgrade wait: 读不了任务登记（" + errText(e) + "）\n");
+      opts.err("ans upgrade wait: 读不了任务登记（" + errorText(e) + "）\n");
       return 1;
     }
     if (snap.blockers.length === 0) {
@@ -261,7 +262,7 @@ async function runWait(
           from: stampOf(opts.identity),
         }, opts.env);
       } catch (e) {
-        opts.err("ans upgrade wait: 手上的活干完了，但暂停记录写不进去（" + errText(e) + "）。" +
+        opts.err("ans upgrade wait: 手上的活干完了，但暂停记录写不进去（" + errorText(e) + "）。" +
           "没有这份基准，ans upgrade finish 核对不了换没换版本；准入还关着，可以 ans upgrade cancel 打开\n");
         return 1;
       }
@@ -656,7 +657,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       snap = readSnapshot(resolvedDb, process.pid, json);
     } catch (e) {
-      err("ans upgrade status: 读不了库 " + resolvedDb + "（" + errText(e) + "）\n");
+      err("ans upgrade status: 读不了库 " + resolvedDb + "（" + errorText(e) + "）\n");
       return 1;
     }
     const identity = identityOf(opts);
@@ -750,7 +751,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       registry = openTaskRegistry(resolvedDb);
     } catch (e) {
-      err("ans upgrade wait: 打不开库 " + resolvedDb + "（" + errText(e) + "）\n");
+      err("ans upgrade wait: 打不开库 " + resolvedDb + "（" + errorText(e) + "）\n");
       return 1;
     }
     try {
@@ -789,7 +790,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       snap = readSnapshot(resolvedDb, process.pid);
     } catch (e) {
-      err("ans upgrade finish: 读不了库 " + resolvedDb + "（" + errText(e) + "）\n");
+      err("ans upgrade finish: 读不了库 " + resolvedDb + "（" + errorText(e) + "）\n");
       return 1;
     }
     const reconnect = reconnectOf(snap.processes, identity.buildId);
@@ -806,7 +807,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       appendSwitchRecord(record, env);
     } catch (e) {
-      err("ans upgrade finish: 换版记录写不进去（" + errText(e) + "）；准入还关着，先解决写盘问题\n");
+      err("ans upgrade finish: 换版记录写不进去（" + errorText(e) + "）；准入还关着，先解决写盘问题\n");
       return 1;
     }
     let wasOpen: boolean;
@@ -818,7 +819,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
         registry.close();
       }
     } catch (e) {
-      err("ans upgrade finish: 打不开准入（" + errText(e) + "）——换版记录已经写了，准入还关着\n");
+      err("ans upgrade finish: 打不开准入（" + errorText(e) + "）——换版记录已经写了，准入还关着\n");
       return 1;
     }
     clearPauseRecord(env);
@@ -889,7 +890,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
       // 两种都算"准入现在是开的"，都退 0：空前提出 1 会被脚本读成"升级被挡"。
       return 0;
     } catch (e) {
-      err("ans upgrade cancel: 打不开准入（" + errText(e) + "）\n");
+      err("ans upgrade cancel: 打不开准入（" + errorText(e) + "）\n");
       return 1;
     }
   }
@@ -906,7 +907,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       registry = openTaskRegistry(resolvedDb);
     } catch (e) {
-      err("ans upgrade dismiss: 打不开库 " + resolvedDb + "（" + errText(e) + "）\n");
+      err("ans upgrade dismiss: 打不开库 " + resolvedDb + "（" + errorText(e) + "）\n");
       return 1;
     }
     try {
@@ -927,7 +928,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
       }
       return 0;
     } catch (e) {
-      err("ans upgrade dismiss: 记不下来（" + errText(e) + "）\n");
+      err("ans upgrade dismiss: 记不下来（" + errorText(e) + "）\n");
       return 1;
     } finally {
       registry.close();
@@ -940,7 +941,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
     try {
       registry = openTaskRegistry(resolvedDb);
     } catch (e) {
-      err("ans upgrade prune: 打不开库 " + resolvedDb + "（" + errText(e) + "）\n");
+      err("ans upgrade prune: 打不开库 " + resolvedDb + "（" + errorText(e) + "）\n");
       return 1;
     }
     try {
@@ -1019,7 +1020,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
       try {
         backup = snapshotBeforeDestructiveOp(resolvedDb, "prune");
       } catch (e) {
-        err("ans upgrade prune: 什么都没删（" + errText(e) + "）\n");
+        err("ans upgrade prune: 什么都没删（" + errorText(e) + "）\n");
         return 1;
       }
       const pruned = registry.pruneFinishedTasks(retentionDays);
@@ -1054,7 +1055,7 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
       }
       return 0;
     } catch (e) {
-      err("ans upgrade prune: 删不了（" + errText(e) + "）\n");
+      err("ans upgrade prune: 删不了（" + errorText(e) + "）\n");
       return 1;
     } finally {
       registry.close();
@@ -1063,10 +1064,6 @@ export async function runUpgrade(args: string[], opts: UpgradeCommandOptions = {
 
   err("ans upgrade: 不认识 " + command + "。可用的有 status / wait / install / finish / cancel / dismiss / prune\n");
   return 2;
-}
-
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }
 
 /**

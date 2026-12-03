@@ -48,6 +48,13 @@ const TOOL_NAMES: KernelToolName[] = [
 ];
 
 async function main() {
+  // kernel schema 名字和真正注册的 TOOL_REGISTRY 必须双向相等：kernel 多一个、
+  // MCP 没接，装完验证会在用户机器上报「缺工具」，而不是在 CI 红。
+  assert(
+    JSON.stringify(Object.keys(KernelToolSchemas).sort()) === JSON.stringify(TOOL_REGISTRY.map((tool) => tool.name).sort()),
+    "KernelToolSchemas keys equal TOOL_REGISTRY names"
+  );
+
   // ---- Part A: tools/list on the wire (real server + InMemoryTransport) ----
   const server = buildServer(createMockEngine());
   const { rpc, notify } = await inMemoryRpc(server);

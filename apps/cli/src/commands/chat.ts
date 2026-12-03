@@ -8,6 +8,7 @@
 // finished, so the paths named here are the defaults, not the only answer.
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
+import { errorText } from "../error-text.js";
 import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
@@ -91,7 +92,7 @@ export function createChatEngine(
 export async function runChat(argv: string[]): Promise<number> {
   let flags, options;
   try { ({ flags, options } = parseChatArgv(argv)); }
-  catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 2; }
+  catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 2; }
   const query = options.retryInterrupted ? undefined : options.query;
   if (!options.retryInterrupted && !options.list && !(options.print ? query?.trim() : query)) {
     writeStderrDiagnostic('用法：ans chat [-p] [--continue | --session ID] "问题"\n接着问被打断的那轮：ans chat -c [--session ID]\n查看会话：ans chat --list [--unassigned]\n');
@@ -147,7 +148,7 @@ export async function runChat(argv: string[]): Promise<number> {
       credentialsFile: credentialFile,
     });
     domain = engine.config || loadDomainByNameIn(domainName, engine.domainsDirs) as DomainConfigPort;
-  } catch (e: any) {
+  } catch (e) {
     // A configured-but-broken domain is a configuration error, not an
     // availability problem: fail closed instead of silently dropping the
     // operator's domain (allowlist / weights / compaction) to the default.
@@ -156,10 +157,10 @@ export async function runChat(argv: string[]): Promise<number> {
     // the fallback below.
     if (isDomainSchemaError(e) || isDomainConstraintError(e)) throw e;
     if (printOnly) {
-      writeStderrDiagnostic("读取领域或打开持久库失败。 " + (e?.message || String(e)) + "\n");
+      writeStderrDiagnostic("读取领域或打开持久库失败。 " + errorText(e) + "\n");
       return 1;
     }
-    writeStderrDiagnostic("[warn] Domain load failed: " + (e?.message || String(e)) + ", using fallback.\n");
+    writeStderrDiagnostic("[warn] Domain load failed: " + errorText(e) + ", using fallback.\n");
     // Fallback: tools are still filtered (search, plus the fetch placeholder);
     // the engine is built without a domain, so every search source stays
     // available and no budget cap applies. Still on the durable DB so memory
@@ -175,9 +176,9 @@ export async function runChat(argv: string[]): Promise<number> {
         host,
         credentialsFile: credentialFile,
       });
-    } catch (e2: any) {
+    } catch (e2) {
       persistentOk = false;
-      writeStderrDiagnostic("[warn] Durable database unavailable (" + (e2?.message || String(e2)) +
+      writeStderrDiagnostic("[warn] Durable database unavailable (" + errorText(e2) +
         "); continuing with an in-memory store — memory will NOT persist across runs.\n");
       // Design: 这条兜底也把解析好的 key 递给引擎 — exa 的工厂只按传进来的值分岔
       // （#500），不带 seam 的引擎会让有 key 的机器拿到免费额度臂。凭据文件还是上面
@@ -217,7 +218,7 @@ export async function runChat(argv: string[]): Promise<number> {
     requestedSessionId = selectChatSession(store, options, project.root,
       printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
-  } catch (error: any) { writeStderrDiagnostic(error.message + "\n"); return 1; }
+  } catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 1; }
 
   // Resolve LLM config: CLI flag > env > project > user > default.
   const cfg = resolveLlmConfig({ home: host.home, env: host.env, cwd: host.cwd, flags, credentialsFile: credentialFile });
@@ -250,8 +251,8 @@ export async function runChat(argv: string[]): Promise<number> {
       // reads the env here (kernel stays env-free). Unknown window -> 128000.
       contextWindow: parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW),
     });
-  } catch (e: any) {
-    writeStderrDiagnostic("Failed to initialize LLM: " + (e?.message || String(e)) + "\n");
+  } catch (e) {
+    writeStderrDiagnostic("Failed to initialize LLM: " + errorText(e) + "\n");
     return 3;
   }
 

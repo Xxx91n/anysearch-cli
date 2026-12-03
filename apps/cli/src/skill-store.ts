@@ -17,6 +17,7 @@ import { parseDocument } from "yaml";
 import { ansProjectSkillsDir, ansUserSkillsDirFor } from "@anysearch-cli/store/paths";
 import { probePid } from "@anysearch-cli/store/process-liveness";
 import { atomicRename as renameWithRetry, renameSeam, setRenameSeam, sleepSync } from "./fs-atomic";
+import { isRecord } from "./type-guards.js";
 
 export interface SkillOptions {
   home?: string;
@@ -178,11 +179,6 @@ function requireName(value: unknown, file?: string): asserts value is string {
 function printablePath(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && isAbsolute(value)
     && !/[\u0000-\u001f\u007f]/.test(value);
-}
-
-/** Check for a non-null, non-array object record. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Fail closed on a corrupt manifest without changing installed files. */
