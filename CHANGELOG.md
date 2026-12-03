@@ -1,3 +1,24 @@
+## Unreleased — #835: 深研的 `rounds` 从数字变成每轮一份小报告
+
+一句话说清：**两个联网工具的 `rounds` 现在都是数组。`search_web` 固定一项；`research_web` 每读懂一轮一项，每项写清轮次、这一轮的臂名单和失败、耗时、结局、够不够用的判断、拒答和归因。整次调用的汇总（结果总量、结局、跨轮失败并集、`partial`、`armStateUnknown`、凭据代次）仍在顶层，原来那些顶层字段的值和窗口一个没改。`structuredContent` 也带同一份 `rounds`，这是本图唯一批准的输出形状变化。**
+
+### Changed
+
+- **报告类型和序列化**（`packages/retriever/src/search-report.ts`）：`SerializedSearchReport` 增加 `rounds: RoundReport[]`，serializer 里是这一轮的那一项；顶层臂名单、耗时和 `sufficiency` 仍取这一轮，失败字段仍是整次调用的并集。`rounds` 在文本和结构化两半里是同一个值，null 占位规则只管顶层。
+- **单轮报告的装配只有一处**（`packages/kernel/src/search-report.ts`）：从 `assembleSearchReport` 抽出 `buildRoundReport`，`search_web` 的装配和深研循环共用它，失败提示、`answered` 名单和引擎错误类别不会两处各算一遍。
+- **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。每轮的归因按返回的那一批结果重算，`sourceKey` 只指调用方真正收到的行，最后一轮直接复用顶层已算好的那份；被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名，`roundsStarted` 仍把这一轮算进去。
+- **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组和一个 `roundsStarted` 数字；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）换成了数组，轮数信息由 `roundsStarted` 接住，这是本票唯一的改名改型。
+- **文档和词表**（`docs/mcp-server.md`、`GLOSSARY.md`）：写清 `rounds` 的形状、哪些轮会缺席、顶层的窗口分别是什么；词表补「轮次报告」。
+- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条只读 `roundsStarted`，读不到就当这条验收失败，不再退回 `rounds.length`。
+
+### Tests
+
+- `packages/retriever/test/search-report.test.ts`：单轮进数组且两半同值；多轮仍被 serializer 拒绝（它有单轮调用方，深研自己拼两半）。
+- `packages/kernel/test/research-rounds.test.ts`：每个深度每轮一项并按 1 起编号；取消的轮和读不出来的轮不冒充报告；每项带自己的臂名单、失败（含提示）、耗时、结局、`sufficiency` 和归因；每轮归因的 `sourceKey` 都能解到返回的结果行。
+- `apps/mcp/test/research-rounds-report.test.ts`（新文件）：把改之前的两半冻结成字面量，去掉 `rounds` 后按 `JSON.stringify` 逐字节相等；`armStateUnknown` 时 `partial` 仍缺席；两半的 `rounds` 相同。
+- `apps/mcp/test/search-report-source.test.ts`：`search_web` 两半带同一份单轮报告。
+- `apps/mcp/test/research-depth.test.ts`、`provider-elapsed.test.ts`、`cancellation.test.ts`：轮数改读 `rounds.length`；每轮保留自己的耗时表；取消的第一轮不产出假报告。
+
 ## Unreleased — #831: `ans search --json` 从同一份检索报告出
 
 一句话说清：**`--json` 不再从结果包自己挑一遍字段，改成和 MCP 工具一样先装配 `SearchReport`，再由 serializer 出文档。`requestTimeoutMs` 和 `deadlineMs` 仍是同一个数，键名、键序、恒在的空表和 `null` 占位都没动，输出逐字节不变；`ANS_ARM_SNAPSHOT=1` 的 `fusion` 仍是最后一个键。**

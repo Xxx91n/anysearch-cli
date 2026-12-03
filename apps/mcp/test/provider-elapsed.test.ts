@@ -93,7 +93,11 @@ async function main() {
     const res = (await handler({ question: "q", depth: "standard" })) as any;
     assert(res.isError !== true, "research_web: merged results are a success");
     const doc = JSON.parse(res.content[0].text);
-    assert(doc.rounds === 2, "research_web: both rounds ran; got " + doc.rounds);
+    assert(doc.rounds.length === 2, "research_web: both rounds ran; got " + doc.rounds);
+    assert(JSON.stringify(doc.rounds[0]?.timing?.providerElapsedMs) === JSON.stringify({ exa: 5 }),
+      "research_web: the first round keeps its own timing");
+    assert(JSON.stringify(doc.rounds[1]?.timing?.providerElapsedMs) === JSON.stringify({ tavily: 12 }),
+      "research_web: the second round keeps its own timing");
     assert(JSON.stringify(res.structuredContent?.providerElapsedMs) === JSON.stringify({ tavily: 12 }),
       "research_web: structuredContent is the last round's table; got " + JSON.stringify(res.structuredContent?.providerElapsedMs));
     assert(!Object.hasOwn(res.structuredContent?.providerElapsedMs ?? {}, "exa"),

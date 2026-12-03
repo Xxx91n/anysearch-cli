@@ -160,15 +160,33 @@ test("a report with no rounds is refused, not serialized empty", () => {
   assert.throws(() => serializeSearchReport(report({ rounds: [] })), /search report has no rounds/);
 });
 
-test("a multi-round report is refused until rounds[] is serialized", () => {
+test("one round travels in rounds[], in both halves", () => {
+  const text = serializeSearchReport(report(), "text");
+  const structured = serializeSearchReport(report(), "structured");
+  assert.equal(text.rounds.length, 1);
+  assert.equal(text.rounds[0].round, 1);
+  assert.deepEqual(text.rounds, structured.rounds);
+  assert.deepEqual(text.rounds[0].arms.queried, ["tavily"]);
+  assert.deepEqual(text.rounds[0].timing, { elapsedMs: 5, providerElapsedMs: { tavily: 4 } });
+  assert.equal(text.rounds[0].outcome, "answer");
+  assert.equal(text.rounds[0].sufficiency, undefined);
+});
+
+test("a multi-round report is refused; search_web has one round", () => {
   const one = report();
   const two = report({
     rounds: [
-      ...one.rounds,
-      { ...one.rounds[0], round: 2 },
+      one.rounds[0],
+      {
+        round: 2,
+        arms: { queried: ["exa"], answered: ["exa"], failed: [], cancelled: [], buildErrors: {} },
+        failures: [],
+        timing: { elapsedMs: 7, providerElapsedMs: { exa: 6 } },
+        outcome: "answer",
+      },
     ],
   });
-  assert.throws(() => serializeSearchReport(two), /more than one round/);
+  assert.throws(() => serializeSearchReport(two, "structured"), /more than one round/);
 });
 
 // #831: the CLI document was frozen before the report existed. These pin its

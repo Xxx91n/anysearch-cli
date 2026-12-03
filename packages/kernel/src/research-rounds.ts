@@ -13,16 +13,18 @@ import type {
   FusedEnvelope,
   NormalizedResult,
   ProviderErrorClass,
+  RoundReport,
   SearchOutcome,
   SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
 import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
-import { attachAttribution } from "./attribution";
+import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
+import { buildRoundReport } from "./search-report";
 import type { Query, RetrievalObservationSink } from "./ports";
 
 /** The slices of the assembly the loop reads. A test fakes these four. */
@@ -72,8 +74,11 @@ export interface ResearchRoundsResult {
   citations: SearchReportCitation[];
   /** Attribution re-derived over `results`, so its keys point into this array. */
   attribution: AttributionReport | null;
-  /** Rounds actually started. */
-  rounds: number;
+  /** Rounds actually started, including an aborted or unreadable one. */
+  roundsStarted: number;
+  /** One report per round whose arm lists could be read; a round cut off by the
+   * caller or unreadable for its arm lists is not described here. */
+  roundReports: RoundReport[];
   /** The call's verdict, from the merged pool plus the last readable round. */
   outcome: SearchOutcome | null;
   /** The last readable round's own verdict, null when none was readable. */
@@ -125,6 +130,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // last-round only; this flag is the call-level fact.
   let partial = false;
   let rounds = 0;
+  const readableRounds: Array<{
+    round: number;
+    envelope: FusedEnvelope;
+    arms: EnvelopeArmLists;
+    providerBuildErrors: Record<string, string>;
+  }> = [];
   const progress = input.progress;
   // Failure metadata is aggregated across rounds and exposed once on the merged
   // result — an arm that failed in any round counts, so this set is a union
@@ -190,6 +201,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundCancelled = cancelledProviders;
     partial = partial || isPartialPool(cancelledProviders);
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
+    readableRounds.push({
+      round: roundNo,
+      envelope,
+      arms,
+      providerBuildErrors: generation.providerBuildErrors,
+    });
     for (const id of roundFailed) failedProviders.add(id);
     Object.assign(providerErrorClasses, envelope.metadata?.providerErrorClasses ?? {});
     // Follows each arm's latest failure: overwrite when it gave a number, drop
@@ -227,13 +244,30 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // the caller received. `totalResults` keeps the pool count.
   const displayed = allResults.slice(-RESEARCH_RESULTS_SHOWN);
 
+  const deriveAttribution = (envelope: FusedEnvelope) => buildAttributionReport(
+    { ...envelope, results: displayed },
+    { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
+  );
+
   let attribution: AttributionReport | null = null;
   if (lastEnvelope?.attribution) {
-    const merged = { ...lastEnvelope, results: displayed };
-    attribution = attachAttribution(merged, {
-      ...(engine.calibration ? { calibration: engine.calibration } : {}),
-    });
+    attribution = deriveAttribution(lastEnvelope);
   }
+
+  // Design: only a round whose arm lists could be read gets a report, and it is
+  // built after the display window is known. A round's raw engine attribution
+  // indexes that round's own pool, whose rows the caller never receives, so it
+  // is re-derived over the returned batch; the last round reuses the call-level
+  // report already computed from the same input.
+  const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }, index) => {
+    const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
+    if (envelope.attribution) {
+      report.attribution = index === readableRounds.length - 1 && attribution
+        ? attribution
+        : deriveAttribution(envelope);
+    }
+    return report;
+  });
 
   return {
     results: displayed,
@@ -242,7 +276,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       .slice(0, RESEARCH_CITATIONS_SHOWN)
       .map((r) => ({ title: r.title, url: r.url, source: r.source })),
     attribution,
-    rounds,
+    roundsStarted: rounds,
+    roundReports,
     outcome,
     lastRoundOutcome,
     lastRoundSufficiency,

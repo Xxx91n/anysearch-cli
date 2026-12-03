@@ -15,7 +15,7 @@ import {
   type CompositionResult,
   type Query,
 } from "@anysearch-cli/kernel";
-import type { FusedEnvelope, VerticalSpec } from "@anysearch-cli/retriever";
+import type { FusedEnvelope, RoundReport, VerticalSpec } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
 interface ToolResult {
@@ -276,4 +276,24 @@ test("a cancelled search says interrupted in both halves; the text key is the on
   assert.equal(result.structuredContent?.interrupted, true);
   assert.equal(text.partial, true);
   assert.equal(result.structuredContent?.partial, true);
+});
+
+test("both halves carry the same one-round report", async () => {
+  const { result } = await run(normalEnvelope(), { query: "q" });
+  const text = JSON.parse(String(result.content?.[0]?.text)) as { rounds: RoundReport[] };
+  assert.equal(Array.isArray(text.rounds), true);
+  assert.equal(text.rounds.length, 1);
+  assert.deepEqual(result.structuredContent?.rounds, text.rounds);
+
+  const round = text.rounds[0];
+  assert.equal(round.round, 1);
+  assert.deepEqual(round.arms.queried, ["tavily", "exa"]);
+  assert.deepEqual(round.arms.answered, ["tavily"]);
+  assert.deepEqual(round.arms.failed, ["exa"]);
+  assert.deepEqual(round.arms.cancelled, []);
+  assert.equal(round.failures[0]?.provider, "exa");
+  assert.deepEqual(round.timing, { elapsedMs: 42, providerElapsedMs: { tavily: 12 } });
+  assert.equal(round.outcome, "answer");
+  assert.equal(round.sufficiency?.verdict, "correct");
+  assert.equal(round.attribution?.schema, "anysearch/attribution-report@1");
 });

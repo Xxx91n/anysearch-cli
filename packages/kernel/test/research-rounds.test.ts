@@ -34,6 +34,20 @@ function sufficiency(verdict: SufficiencySignal["verdict"]): SufficiencySignal {
   };
 }
 
+/** The raw engine report a round arrives with; the loop must replace it. */
+function emptyAttribution(): AttributionReport {
+  return {
+    schema: "anysearch/attribution-report@1",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    claims: [],
+    gaps: [],
+    supportedCount: 0,
+    uncertainCount: 0,
+    unsupportedCount: 0,
+    judgeEnhanced: false,
+  };
+}
+
 interface RoundSpec {
   results?: NormalizedResult[];
   outcome?: FusedEnvelope["metadata"]["outcome"];
@@ -43,6 +57,9 @@ interface RoundSpec {
   sufficiency?: SufficiencySignal;
   credentialSources?: EnvelopeCredentialSources;
   errorRetryAfterSeconds?: Record<string, number>;
+  /** What each answered arm said it took, for that round's own report. */
+  elapsed?: Record<string, number>;
+  errorClasses?: FusedEnvelope["metadata"]["providerErrorClasses"];
   /** Answer text the loop re-derives attribution from. */
   answers?: string[];
   /** Presence alone turns on the module's merged attribution pass. */
@@ -58,6 +75,8 @@ function envelope(spec: RoundSpec = {}): FusedEnvelope {
     ...(spec.sufficiency ? { sufficiency: spec.sufficiency } : {}),
     ...(spec.credentialSources ? { credentialSources: spec.credentialSources } : {}),
     ...(spec.errorRetryAfterSeconds ? { providerErrorRetryAfterSeconds: spec.errorRetryAfterSeconds } : {}),
+    ...(spec.elapsed ? { providerElapsedMs: spec.elapsed } : {}),
+    ...(spec.errorClasses ? { providerErrorClasses: spec.errorClasses } : {}),
   };
   if (!spec.omitArms) {
     metadata.providersQueried = spec.queried ?? ["exa"];
@@ -118,7 +137,13 @@ test("each depth runs the round count it promises", async () => {
     const { script, done } = run(depth, [{ results: [hit("https://a.test")] }]);
     const merged = await done;
     assert.equal(script.searches, RESEARCH_DEPTH_ROUNDS[depth], depth + " runs its promised rounds");
-    assert.equal(merged.rounds, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports the rounds it ran");
+    assert.equal(merged.roundsStarted, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports the rounds it ran");
+    assert.equal(merged.roundReports.length, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports every readable round");
+    assert.deepEqual(
+      merged.roundReports.map((report) => report.round),
+      Array.from({ length: RESEARCH_DEPTH_ROUNDS[depth] }, (_, i) => i + 1),
+      depth + " numbers its rounds 1-based",
+    );
   }
 });
 
@@ -129,7 +154,7 @@ test("a correct verdict stops the loop before the configured count", async () =>
   }));
   const merged = await done;
   assert.equal(script.searches, 2, "the second round's correct verdict ends a deep call");
-  assert.equal(merged.rounds, 2);
+  assert.equal(merged.roundsStarted, 2);
   assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/0", "https://a.test/1"]);
 });
 
@@ -141,7 +166,8 @@ test("an abort stops after the round that was already running", async () => {
   });
   const merged = await done;
   assert.equal(script.searches, 2, "no round starts after the abort");
-  assert.equal(merged.rounds, 2, "the aborted round still counts as started");
+  assert.equal(merged.roundsStarted, 2, "the aborted round still counts as started");
+  assert.equal(merged.roundReports.length, 1, "only the round whose books were read gets a report");
   // The aborted round's envelope is not trusted: its results do not merge.
   assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/0"]);
   assert.equal(merged.outcome, "answer");
@@ -160,14 +186,16 @@ test("a broken envelope with results merges them and stops spending", async () =
   assert.match(merged.armStateUnknown?.message ?? "", /research_web round 2/);
   // Only a readable round may hand over its arm state.
   assert.deepEqual(merged.providersQueried, ["exa"]);
+  assert.deepEqual(merged.roundReports.map((report) => report.round), [1], "the unreadable round gets no report");
 });
 
 test("a broken envelope with nothing merged leaves the caller to fail closed", async () => {
   const { done } = run("deep", [{ omitArms: true }]);
   const merged = await done;
-  assert.equal(merged.rounds, 1);
+  assert.equal(merged.roundsStarted, 1);
   assert.deepEqual(merged.results, []);
   assert.equal(merged.armStateUnknown?.round, 1);
+  assert.deepEqual(merged.roundReports, [], "an unreadable only round leaves no report");
   assert.equal(merged.lastRoundOutcome, null, "an unreadable round supplies no verdict");
   assert.equal(merged.outcome, null);
 });
@@ -252,6 +280,112 @@ test("failures union across rounds while the arm lists stay last-round", async (
   assert.equal(merged.partial, true, "a cancelled arm in any readable round marks the call partial");
 });
 
+test("each readable round records its own arms, failures, timing, verdict and attribution", async () => {
+  const roundAttribution = emptyAttribution();
+  const { done } = run("standard", [
+    {
+      queried: ["exa", "tavily"],
+      failed: ["exa"],
+      errorClasses: { exa: "transient" },
+      errorRetryAfterSeconds: { exa: 30 },
+      elapsed: { tavily: 5 },
+      sufficiency: sufficiency("ambiguous"),
+      results: [hit("https://a.test/1")],
+    },
+    {
+      queried: ["tavily"],
+      cancelled: ["exa"],
+      errorClasses: { tavily: "quota-exhausted" },
+      elapsed: { tavily: 12 },
+      outcome: "cancelled",
+      sufficiency: sufficiency("correct"),
+      answers: ["alpha beta gamma claim"],
+      attribution: roundAttribution,
+      results: [{ ...hit("https://a.test/2"), snippet: "alpha beta gamma" }],
+    },
+  ]);
+  const merged = await done;
+  assert.equal(merged.roundReports.length, 2);
+
+  const first = merged.roundReports[0];
+  assert.equal(first.round, 1);
+  assert.deepEqual(first.arms.queried, ["exa", "tavily"]);
+  assert.deepEqual(first.arms.answered, ["tavily"]);
+  assert.deepEqual(first.arms.failed, ["exa"]);
+  assert.deepEqual(first.arms.cancelled, []);
+  assert.equal(first.failures.length, 1, "the round names only its own failed arm");
+  assert.equal(first.failures[0].provider, "exa");
+  assert.equal(first.failures[0].errorClass, "transient");
+  assert.equal(typeof first.failures[0].hint, "string", "the round keeps the remedy hint");
+  assert.deepEqual(first.timing, { elapsedMs: 1, providerElapsedMs: { tavily: 5 } });
+  assert.equal(first.outcome, "answer");
+  assert.equal(first.sufficiency?.verdict, "ambiguous");
+  assert.equal(first.attribution, undefined, "a round with no attribution says so by omitting it");
+
+  const second = merged.roundReports[1];
+  assert.equal(second.round, 2);
+  assert.deepEqual(second.arms.queried, ["tavily"]);
+  assert.deepEqual(second.arms.failed, []);
+  assert.deepEqual(second.arms.cancelled, ["exa"]);
+  assert.deepEqual(second.errorClasses, { tavily: "quota-exhausted" }, "the engine's whole map stays on that round");
+  assert.deepEqual(second.timing, { elapsedMs: 1, providerElapsedMs: { tavily: 12 } });
+  assert.equal(second.outcome, "cancelled");
+  assert.equal(second.sufficiency?.verdict, "correct");
+  assert.equal(second.attribution?.schema, "anysearch/attribution-report@1");
+  assert.ok((second.attribution?.claims.length ?? 0) > 0, "the round's own answer produced claims");
+  for (const claim of second.attribution?.claims ?? []) {
+    for (const evidence of claim.evidence) {
+      const key = /^retrieval_results\[(\d+)\]$/.exec(evidence.sourceKey);
+      assert.ok(key, "sourceKey keeps its wire form: " + evidence.sourceKey);
+      const row = merged.results[Number(key[1])];
+      assert.ok(row, "the round's sourceKey indexes the returned batch: " + evidence.sourceKey);
+      assert.equal(row.url, evidence.url, "the round's sourceKey names the row the evidence quotes");
+    }
+  }
+
+  // The call-level union still spans rounds; the per-round reports do not.
+  assert.deepEqual(merged.failedProviders, ["exa"]);
+  assert.deepEqual(merged.providersQueried, ["tavily"], "the call-level arm list stays last-round");
+});
+
+test("an earlier round's attribution is re-derived over the returned batch, not copied", async () => {
+  const { done } = run("standard", [
+    {
+      answers: ["alpha beta gamma claim"],
+      attribution: emptyAttribution(),
+      results: [{ ...hit("https://a.test/1"), snippet: "alpha beta gamma" }],
+    },
+    {
+      answers: ["delta epsilon zeta claim"],
+      attribution: emptyAttribution(),
+      results: [{ ...hit("https://a.test/2"), snippet: "delta epsilon zeta" }],
+    },
+  ]);
+  const merged = await done;
+  assert.equal(merged.roundReports.length, 2);
+  assert.ok(merged.attribution, "the last round supplies the call-level report");
+
+  const early = merged.roundReports[0].attribution;
+  assert.ok(early, "the earlier round keeps its own report");
+  assert.notEqual(early, merged.attribution, "the earlier round builds its own, not the call-level one");
+  assert.ok(early.claims.length > 0, "the raw empty report was replaced");
+  for (const claim of early.claims) {
+    for (const evidence of claim.evidence) {
+      const key = /^retrieval_results\[(\d+)\]$/.exec(evidence.sourceKey);
+      assert.ok(key, "sourceKey keeps its wire form: " + evidence.sourceKey);
+      const row = merged.results[Number(key[1])];
+      assert.ok(row, "the earlier round's sourceKey indexes the returned batch: " + evidence.sourceKey);
+      assert.equal(row.url, evidence.url, "the earlier round's sourceKey names the row the evidence quotes");
+    }
+  }
+
+  assert.equal(
+    merged.roundReports[1].attribution,
+    merged.attribution,
+    "the last round reuses the call-level report",
+  );
+});
+
 test("a zero-result call with an answering arm is not an outage", async () => {
   const { done } = run("brief", [{ queried: ["exa"], outcome: "empty" }]);
   const merged = await done;
@@ -276,7 +410,7 @@ test("the credential generation is read before the abort check (#715)", async ()
   });
   const merged = await done;
   assert.deepEqual(merged.credentialSources, generation, "a round that ran still reports the generation it used");
-  assert.equal(merged.rounds, 1);
+  assert.equal(merged.roundsStarted, 1);
 });
 
 test("a throw later still reports how many rounds settled", async () => {
@@ -303,7 +437,7 @@ test("a caller's progress object cannot change the returned round count", async 
   const progress = { rounds: 99 };
   const { engine } = scripted([{ results: [hit("https://a.test/1")] }]);
   const merged = await runResearchRounds({ question: "q", depth: "standard", engine, progress });
-  assert.equal(merged.rounds, 2, "the call counts its own rounds");
+  assert.equal(merged.roundsStarted, 2, "the call counts its own rounds");
   assert.equal(progress.rounds, 2, "the mirror is overwritten with the real count");
 });
 
