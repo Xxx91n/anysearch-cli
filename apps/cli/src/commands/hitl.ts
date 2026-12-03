@@ -122,7 +122,7 @@ export async function runHitl(args: string[]): Promise<number> {
         "Commands:",
         "  review                    List queued URLs awaiting human review",
         "  review --allow-url <host> Allow a host persistently (writes [sources] urlAllowlist) and clear its queue entries",
-        "                            <host> is the site on its own: example.com, not https://example.com/ or *.example.com",
+        "                            <host> is a bare hostname; allowing example.com covers its subdomains",
         "",
       ].join("\n"));
       return 0;

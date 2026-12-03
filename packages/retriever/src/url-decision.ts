@@ -128,7 +128,6 @@ export function hostnameProblem(value: unknown): string | undefined {
 /**
  * Is this a legal hostname? Spelling is not part of the answer: `Example.COM.`
  * passes and still needs `normalizeHostname` before it is compared or stored.
- * True also narrows the value to a string.
  */
 export function isValidHostname(value: unknown): value is string {
   return hostnameProblem(value) === undefined;
