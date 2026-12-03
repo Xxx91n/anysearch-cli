@@ -1,5 +1,5 @@
 // 修复步骤单独测：收紧动作和 stderr 都从参数注进来，不碰真的用户根、不写真的 stderr。
-// 钉三件事：没收紧成功就带原因回来；store 自己那句警告不重复打；成功和「用户根还不存在」都算没失败。
+// 钉三件事：没收紧成功就带原因回来；失败一定在 stderr 留一行但不重复；成功和缺根都算没失败。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,7 +12,7 @@ function capture(): { sink: { write(message: string): unknown }; lines: string[]
   return { sink: { write(message: string) { lines.push(message); } }, lines };
 }
 
-test("runPermissionFix：没收紧成功就带原因回来，store 的警告只写一遍", () => {
+test("runPermissionFix：store 已经警告过就不再写第二行", () => {
   const { sink, lines } = capture();
   const fix: Fix = (_env, warn, opts) => {
     assert.equal(opts?.force, true, "修复必须强制重跑，不吃缓存");
@@ -26,13 +26,24 @@ test("runPermissionFix：没收紧成功就带原因回来，store 的警告只�
   assert.equal(lines.join(""), "[anysearch] 用户根没能收紧权限（拒绝访问）\n", "不要在同一件事上再写一行");
 });
 
+test("runPermissionFix：store 的警告被去重吞掉时，失败原因补一行 stderr", () => {
+  const { sink, lines } = capture();
+
+  // This is the shape after trackCliCommand already warned about the same root:
+  // ensureUserRootProtected's once-per-root dedupe stays silent.
+  const result = runPermissionFix({ env: {} }, () => ({ ok: false, reason: "拒绝访问" }), sink);
+
+  assert.deepEqual(result, { failure: "拒绝访问" });
+  assert.equal(lines.join(""), "权限收紧没有成功：拒绝访问\n");
+});
+
 test("runPermissionFix：没有原因时说「未知原因」，不只报一句空话", () => {
   const { sink, lines } = capture();
 
   const result = runPermissionFix({ env: {} }, () => ({ ok: false }), sink);
 
   assert.deepEqual(result, { failure: "未知原因" });
-  assert.deepEqual(lines, []);
+  assert.equal(lines.join(""), "权限收紧没有成功：未知原因\n");
 });
 
 test("runPermissionFix：成功什么都不报，数据层只看空结果", () => {

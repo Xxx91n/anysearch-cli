@@ -4,7 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectLayers, type DoctorLayer } from "../src/commands/doctor/layers.js";
+import { collectLayers } from "../src/commands/doctor/layers.js";
 import { DiagReport, type DiagEntry, type DiagLayer } from "../src/diagnostics.js";
 
 function ready(layer: DiagLayer, name: string): DiagEntry {
@@ -15,19 +15,12 @@ function boom(): never {
   throw new Error("库路径炸了");
 }
 
-function layersOf(...items: Array<{ layer: DiagLayer; produce: DoctorLayer<undefined>["produce"] }>): DoctorLayer<undefined>[] {
-  return items.map((item) => ({ layer: item.layer, produce: item.produce }));
-}
-
 test("collectLayers：一层抛了只丢这一层，其余层照常出结果", async () => {
-  const entries = await collectLayers(
-    layersOf(
-      { layer: "install", produce: () => [ready("install", "版本")] },
-      { layer: "data", produce: boom },
-      { layer: "host", produce: async () => [ready("host", "宿主 claude 实际连接")] },
-    ),
-    undefined,
-  );
+  const entries = await collectLayers([
+    { layer: "install", produce: () => [ready("install", "版本")] },
+    { layer: "data", produce: boom },
+    { layer: "host", produce: async () => [ready("host", "宿主 claude 实际连接")] },
+  ], undefined);
 
   assert.deepEqual(entries.map((entry) => entry.name), ["版本", "数据层检查", "宿主 claude 实际连接"]);
   const crashed = entries[1]!;
@@ -39,7 +32,7 @@ test("collectLayers：一层抛了只丢这一层，其余层照常出结果", a
 });
 
 test("collectLayers：崩掉那条按「未检查」算退码，不按「失败」算", async () => {
-  const entries = await collectLayers(layersOf({ layer: "capability", produce: boom }), undefined);
+  const entries = await collectLayers([{ layer: "capability", produce: boom }], undefined);
   const report = new DiagReport("ans", "9.9.9");
   for (const entry of entries) report.add(entry);
 
@@ -48,15 +41,12 @@ test("collectLayers：崩掉那条按「未检查」算退码，不按「失败�
 });
 
 test("collectLayers：每层都崩也各报一条，不串层也不吞行", async () => {
-  const entries = await collectLayers(
-    layersOf(
-      { layer: "install", produce: boom },
-      { layer: "capability", produce: boom },
-      { layer: "host", produce: boom },
-      { layer: "data", produce: boom },
-    ),
-    undefined,
-  );
+  const entries = await collectLayers([
+    { layer: "install", produce: boom },
+    { layer: "capability", produce: boom },
+    { layer: "host", produce: boom },
+    { layer: "data", produce: boom },
+  ], undefined);
 
   assert.deepEqual(entries.map((entry) => entry.layer), ["install", "capability", "host", "data"]);
   assert.ok(entries.every((entry) => entry.state === "unchecked"));
