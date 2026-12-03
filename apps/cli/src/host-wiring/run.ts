@@ -18,11 +18,11 @@ import {
   findOurArrayTables, codexHookSegmentIsOurs, canonicalJson, readTomlNamedTable,
 } from "./toml-edit.js";
 import {
-  computePlan, planHasConflicts, planHasWrites, isEmptySlotValue,
+  computePlan, planConflictUnits, planHasConflicts, planHasWrites, isEmptySlotValue,
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, findInterrupted, shortHash, wiringRoot,
+  appendEntry, backupFile, probeInterruptedForHost, shortHash, wiringRoot,
   type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { atomicRename } from "../fs-atomic.js";
@@ -348,13 +348,6 @@ function closeInterruptedRecord(
   return verified;
 }
 
-/** 该宿主在各 scope 里最近一次没做完的操作（中断诊断用）。只看宿主注册的目录，
- *  跟计划方向无关——所以算计划之前就能探，不用为它多算一份计划。 */
-function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
-  const roots = new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)));
-  return [...roots].map((r) => findInterrupted(r, host.id)).find((e) => e !== null) ?? null;
-}
-
 /** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
  *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
 function interruptionNotice(pending: JournalEntry, hostId: string, writes: boolean): string {
@@ -384,15 +377,7 @@ function closeoutFailedLine(prefix: string): string {
 
 /** 拦路的冲突/阻塞，一行一条。 */
 function conflictLines(plan: HostPlan): string[] {
-  const lines: string[] = [];
-  for (const file of plan.files) {
-    for (const unit of file.units) {
-      if (unit.action === "conflict" || unit.action === "blocked") {
-        lines.push(`  ! ${file.absPath} → ${unit.unit.id}：${unit.note}`);
-      }
-    }
-  }
-  return lines;
+  return planConflictUnits(plan).map(({ file, unit }) => `  ! ${file.absPath} → ${unit.unit.id}：${unit.note}`);
 }
 
 /** 移除时点名「同名但不是本工具的」条目：退 0 不等于什么都没发生，不能只说幂等。 */
