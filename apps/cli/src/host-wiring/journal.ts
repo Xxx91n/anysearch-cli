@@ -120,6 +120,25 @@ export function lastEntryFor(root: string, host: string): JournalEntry | null {
   return ours[ours.length - 1];
 }
 
+/** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
+export function lastChecksEntryForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string = resolveConfigHome(),
+): JournalEntry | null {
+  let latest: JournalEntry | null = null;
+  for (const root of new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)))) {
+    const { entries } = readJournal(root);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if (entry.host !== host.id || !entry.checks || entry.checks.length === 0) continue;
+      if (latest === null || entry.ts > latest.ts) latest = entry;
+      break;
+    }
+  }
+  return latest;
+}
+
 /**
  * 冲突基线用：该宿主最近一条「带单元记录」的 entry。
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），

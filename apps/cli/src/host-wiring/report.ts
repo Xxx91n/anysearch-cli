@@ -5,7 +5,7 @@
 // beforeHash / afterHash / backup。dry-run 不给 backup，afterHash 按计划后的
 // 文本算；status 是只读快照，只给 beforeHash。
 
-import type { HostOp } from "./journal.js";
+import type { HostOp, JournalCheck } from "./journal.js";
 import { shortHash } from "./journal.js";
 import type { FilePlan, UnitActionKind } from "./plan.js";
 import { HOST_REASONS, type HostReason } from "./reasons.js";
@@ -71,6 +71,8 @@ export interface HostStatusInterruption {
 export interface HostStatusWiringHost {
   host: string;
   conflict: boolean;
+  /** 注册表本身坏了；跟用户配置冲突分开报。 */
+  registryProblem?: string;
   interrupted?: HostStatusInterruption;
 }
 
@@ -84,15 +86,31 @@ export interface HostStatusCapabilityBlock {
   model: { configured: boolean; source?: string };
 }
 
-/** 宿主层永远 unchecked；detail 说清还差什么，不冒充跑过。 */
+/** 宿主验证结论：本次实测或上次结论；没跑过就如实说未验证。 */
 export interface HostStatusVerificationBlock {
-  state: "unchecked";
+  state: "ok" | "failed" | "unchecked";
   detail: string;
+  checkedAt?: string;
+  checks?: JournalCheck[];
+  limitation?: string;
 }
 
 export interface HostStatusHostEntry {
   host: string;
   files: HostJsonFile[];
+  verification?: HostStatusVerificationBlock;
+}
+
+/** JSON 只带安全结论；checks.detail 可能含 stderr 原文，不进文档。 */
+export interface HostJsonVerificationBlock {
+  state: "ok" | "failed" | "unchecked";
+  detail: string;
+  checkedAt?: string;
+  limitation?: string;
+}
+
+export interface HostJsonStatusHostEntry extends Omit<HostStatusHostEntry, "verification"> {
+  verification?: HostJsonVerificationBlock;
 }
 
 /** status 先算出来的结构（四块 + 按宿主分组）。 */
@@ -102,6 +120,8 @@ export interface HostStatusReport {
   capability: HostStatusCapabilityBlock;
   verification: HostStatusVerificationBlock;
   hosts: HostStatusHostEntry[];
+  /** 有注册表坏行时给脚本单独判断；健康时省略。 */
+  registryProblem?: string;
 }
 
 export interface HostJsonBase {
@@ -129,7 +149,9 @@ export interface HostJson extends HostJsonBase {
   install?: HostStatusInstallBlock;
   wiring?: HostStatusWiringBlock;
   capability?: HostStatusCapabilityBlock;
-  hosts?: HostStatusHostEntry[];
+  hosts?: HostJsonStatusHostEntry[];
+  verification?: HostJsonVerificationBlock;
+  registryProblem?: string;
 }
 
 /** 拼一个文件条目；原文只换算成哈希，不进文档。 */
@@ -227,6 +249,15 @@ export function operationJson(input: {
   return envelope(input);
 }
 
+function verificationJson(block: HostStatusVerificationBlock): HostJsonVerificationBlock {
+  return {
+    state: block.state,
+    detail: block.detail,
+    ...(block.checkedAt ? { checkedAt: block.checkedAt } : {}),
+    ...(block.limitation ? { limitation: block.limitation } : {}),
+  };
+}
+
 export function statusJson(input: {
   command?: string;
   host: string | null;
@@ -235,7 +266,17 @@ export function statusJson(input: {
   files: HostJsonFile[];
   nextSteps: string[];
   report: HostStatusReport;
+  /** 只有 --live 把本次实测结论写进 JSON；默认离线仍省略。 */
+  includeVerification?: boolean;
 }): HostJson {
+  const hosts: HostJsonStatusHostEntry[] = input.report.hosts.map((entry) => {
+    const copy: HostJsonStatusHostEntry = {
+      host: entry.host,
+      files: entry.files,
+      ...(input.includeVerification && entry.verification ? { verification: verificationJson(entry.verification) } : {}),
+    };
+    return copy;
+  });
   return {
     ...envelope({
       command: input.command,
@@ -250,7 +291,8 @@ export function statusJson(input: {
     install: input.report.install,
     wiring: input.report.wiring,
     capability: input.report.capability,
-    // 离线没有 verification 证据：字段省略，等 --live 落地再加。
-    hosts: input.report.hosts,
+    ...(input.includeVerification ? { verification: verificationJson(input.report.verification) } : {}),
+    ...(input.report.registryProblem ? { registryProblem: input.report.registryProblem } : {}),
+    hosts,
   };
 }

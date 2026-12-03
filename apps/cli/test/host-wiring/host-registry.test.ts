@@ -7,11 +7,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import fs, { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import { wiringRoot } from "../../src/host-wiring/journal.js";
 import { produceHost } from "../../src/commands/doctor/host.js";
+import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
+import { runHost } from "../../src/commands/host.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
 
@@ -138,4 +141,69 @@ test("unit.id 重名的宿主：connect 退 1，点名重复的 id，不写文�
       assert.ok(!existsSync(join(f.projectRoot, file.relPath)), `${row.id}：${file.relPath} 一个字节都没写`);
     }
   }
+});
+
+test("status 默认和 --live 都拦注册表坏行，JSON 单独报 registryProblem", async (t) => {
+  for (const row of [NO_UNIT_ROW, DUPLICATE_ROW, DUPLICATE_SAME_FILE_ROW]) {
+    const f = fixture();
+    HOSTS[row.id] = row;
+    t.after(() => { delete HOSTS[row.id]; });
+    const out: string[] = [];
+    const err: string[] = [];
+    const offline = runHostStatus([row.id], {
+      stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+      projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+    });
+    assert.equal(offline.code, 1, row.id);
+    const doc = JSON.parse(out.join("")) as {
+      registryProblem?: string;
+      wiring: { hosts: Array<{ registryProblem?: string; conflict: boolean }> };
+      files: unknown[];
+    };
+    assert.match(doc.registryProblem ?? "", new RegExp(row.id), "顶层字段点名坏行");
+    assert.match(doc.wiring.hosts[0].registryProblem ?? "", new RegExp(row.id), "按宿主也能分开");
+    assert.equal(doc.wiring.hosts[0].conflict, false, "注册表坏数据不混进配置冲突");
+    assert.deepEqual(doc.files, [], "坏行不算计划");
+    assert.ok(!err.join("").includes("在位（内容就是想要的）"), "不打印干净结论");
+
+    let probes = 0;
+    const liveOut: string[] = [];
+    const live = await runHostStatusLive([row.id], {
+      stdout: (text) => liveOut.push(text), stderr: () => {},
+      projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+      verifyIo: { spawn: () => { probes++; throw new Error("坏行不该跑探针"); } },
+    });
+    assert.equal(live.code, 1, row.id);
+    assert.equal(probes, 0, "坏行在实测前拦住");
+    assert.match(JSON.parse(liveOut.join("")).registryProblem, new RegExp(row.id));
+  }
+});
+
+test("status --live 遇坏行不读凭据，命令层也认 --live", async (t) => {
+  const f = fixture();
+  HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
+  t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
+  mkdirSync(join(f.home, ".ans"), { recursive: true });
+  writeFileSync(join(f.home, ".ans/credentials.json"), "{}\n", "utf8");
+  const original = fs.readFileSync;
+  let credentialReads = 0;
+  t.mock.method(fs, "readFileSync", ((path: fs.PathOrFileDescriptor, options?: unknown) => {
+    if (String(path).endsWith("credentials.json")) credentialReads++;
+    return Reflect.apply(original, fs, [path, options]);
+  }) as typeof fs.readFileSync);
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runHost(["status", NO_UNIT_ROW.id, "--live", "--json", "--project", f.projectRoot], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(code, 1, err.join(""));
+  assert.equal(credentialReads, 0, "注册表坏行在读凭据前停下");
+  assert.match(JSON.parse(out.join("")).registryProblem, new RegExp(NO_UNIT_ROW.id));
+  assert.ok(!err.join("").includes("不认识的参数 --live"), "命令层接受 --live");
 });

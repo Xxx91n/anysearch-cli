@@ -2,11 +2,12 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { runHostOperation } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { runHost } from "../../src/commands/host.js";
@@ -312,6 +313,8 @@ test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", asyn
   assert.match(errs.join(""), /只有 connect \/ repair 能带/);
   assert.equal(await runHost(["connect", "claude", "--verify=deep", "--dry-run"], opts), 2);
   assert.match(errs.join(""), /不能和 --dry-run 一起用/);
+  assert.equal(await runHost(["connect", "claude", "--live"], opts), 2);
+  assert.match(errs.join(""), /--live 只支持 status/);
   assert.equal(await runHost(["connct", "claude", "--verify=deep"], opts), 2);
   assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于 --verify 报");
   assert.equal(await runHost(["connct", "claude", "--verify=deep", "--dry-run"], opts), 2);
@@ -484,4 +487,94 @@ test("写后验证失败：退 1、partial 写 verified:false、不回滚，repa
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
   });
   assert.equal(repaired.code, 0, f.lines.join("\n"));
+});
+
+test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification", () => {
+  const f = prepared();
+  const ts = "2026-12-03T10:00:00.000Z";
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "status-last-checks", ts, op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "failed", detail: "上次会话层没通过", ms: 3 }],
+  });
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = runHostStatus(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+  });
+  assert.equal(result.code, 1, "上次验证失败也要让脚本停下来");
+  const doc = JSON.parse(out.join("")) as { verification?: unknown };
+  assert.ok(!("verification" in doc), "默认离线的 JSON 不吐 verification");
+  assert.equal(result.report?.verification.checkedAt, ts);
+  assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
+});
+
+test("status 离线不读凭据文件，--live 才读", async (t) => {
+  const f = prepared();
+  mkdirSync(join(f.home, ".ans"), { recursive: true });
+  writeFileSync(join(f.home, ".ans/credentials.json"), "{}\n", "utf8");
+  const original = fs.readFileSync;
+  const reads: string[] = [];
+  t.mock.method(fs, "readFileSync", ((path: fs.PathOrFileDescriptor, options?: unknown) => {
+    reads.push(String(path));
+    return Reflect.apply(original, fs, [path, options]);
+  }) as typeof fs.readFileSync);
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+
+  runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.ok(!reads.some((path) => path.endsWith("credentials.json")), "离线不碰凭据文件");
+
+  await runHostStatusLive(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {}, verifyIo: false,
+  });
+  assert.ok(reads.some((path) => path.endsWith("credentials.json")), "--live 会读凭据文件");
+});
+
+test("status --live 现跑会话层和进程层，JSON 带 verification 和时间", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = await runHostStatusLive(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {}, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 0, err.join(""));
+  const doc = JSON.parse(out.join("")) as {
+    verification: { state: string; checkedAt?: string };
+    hosts: Array<{ verification: { state: string; checkedAt?: string } }>;
+  };
+  assert.equal(doc.verification.state, "ok");
+  assert.ok(doc.verification.checkedAt, "本次实测带时间");
+  assert.equal(doc.hosts[0].verification.state, "ok");
+  assert.deepEqual(result.report?.hosts[0].verification?.checks?.map((check) => check.layer), ["session", "process"]);
+  assert.ok(!("checks" in doc.verification), "JSON 不铺探针原始 detail");
+  assert.match(err.join(""), /--live 会读取用户凭据文件/);
+  assert.ok(!err.join("").includes("默认离线只看设没设，不读密钥值"), "live 不再说离线那句");
+});
+
+test("status --live 任一层失败退 1，结论仍带时间", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(""));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const out: string[] = [];
+  const result = await runHostStatusLive(["claude"], {
+    stdout: (text) => out.push(text), stderr: () => {},
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {}, verifyIo: { spawn },
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as { verification: { state: string; checkedAt?: string } };
+  assert.equal(doc.verification.state, "failed");
+  assert.ok(doc.verification.checkedAt);
 });
