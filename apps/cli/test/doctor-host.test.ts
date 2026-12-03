@@ -99,6 +99,19 @@ test("produceHost: CODEX_HOME 与 connect 看同一个目标路径", async () =>
   }
 });
 
+test("produceHost: CODEX_HOME 不是绝对路径时报失败", () => {
+  const { root, project, home } = makeRoots();
+  try {
+    const entries = produce(project, home, { CODEX_HOME: "codex" });
+    const config = entries.find((entry) => entry.name === "宿主 codex 配置");
+    assert.equal(config?.state, "failed", config?.detail);
+    assert.match(config?.detail ?? "", /CODEX_HOME 得是绝对路径/);
+    assert.match(config?.detail ?? "", /「codex」/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("produceHost: 槽位被别人占了报失败，没有被同名候选盖过去", () => {
   const { root, project, home } = makeRoots();
   try {

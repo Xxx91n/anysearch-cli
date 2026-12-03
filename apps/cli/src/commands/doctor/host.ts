@@ -19,7 +19,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome" | "env
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      // Design: 行级坏数据直接判 failed，不能落进「配置在位」。
+      // Design: 注册表或环境根不对都判 failed，不能落进「配置在位」。
       const problem = hostRegistryProblem(host, env) ?? hostRootProblem(host, env);
       if (problem) {
         entries.push({
