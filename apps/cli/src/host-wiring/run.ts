@@ -14,7 +14,7 @@ import { getHost, hostLocation, listHostIds, binOnPath, type HostDef, type UnitD
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
-  type HostStatusInstallBlock, type HostStatusVerificationBlock, type HostStatusWiringBlock,
+  type HostStatusInstallBlock, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
 import { PRODUCT_COMMANDS } from "../install-layout.js";
@@ -205,9 +205,8 @@ function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): stri
   for (const unit of acting) {
     const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
     const applied = applyUnit(text, unit, action, file.file.format);
-    // 计划本身写不出来时，afterHash 退回原文：报告如实说「算不出计划后文本」，
-    // 不编一个假哈希。
-    if (!applied.ok) return file.currentText;
+    // 算不出计划后文本就不给 afterHash（字段省略），不编一个等于 beforeHash 的假哈希。
+    if (!applied.ok) return null;
     text = applied.text;
   }
   return text;
@@ -507,11 +506,20 @@ export function runHostOperation(
   const backups = new Map<string, string>();
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
-      const files: HostJsonFile[] = plan.files.map((file) => fileToJson(file, {
-        beforeText: file.currentText,
-        afterText: afterTexts.has(file.absPath) ? afterTexts.get(file.absPath)! : plannedAfterText(file, effectiveMode),
-        ...(backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
-      }));
+      const files: HostJsonFile[] = plan.files.map((file) => {
+        const wrote = afterTexts.has(file.absPath);
+        // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
+        // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
+        const afterText = wrote
+          ? afterTexts.get(file.absPath)!
+          : dryRun ? plannedAfterText(file, effectiveMode) : null;
+        return fileToJson(file, {
+          beforeText: file.currentText,
+          afterText,
+          exists: wrote ? true : file.exists,
+          ...(backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
+        });
+      });
       out(JSON.stringify(operationJson({
         command: `ans host ${op}`,
         action: op === "preview" ? "connect" : op,
@@ -525,8 +533,8 @@ export function runHostOperation(
     }
     return { code, plan };
   };
+  // nextSteps 只放能直接跑的命令；散文待办留在人话（stderr）。
   const repairStep = `ans host repair ${host.id}`;
-  const conflictStep = "先处理冲突/阻塞（看 files[].units[].reason），再重跑这次命令";
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
@@ -540,7 +548,7 @@ export function runHostOperation(
     if (blocked) {
       // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
       human(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return finish(1, [conflictStep]);
+      return finish(1);
     }
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
@@ -573,7 +581,7 @@ export function runHostOperation(
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
     for (const line of renderBlocked(plan, op)) human(line + "\n");
-    return finish(1, [conflictStep]);
+    return finish(1);
   }
 
   // ---- 幂等：没有要写的东西 ----
@@ -764,7 +772,7 @@ export function runHostOperation(
     } else {
       human("移除只摘了本工具在宿主配置里的条目；资料、对话、账目和凭据都没动。\n");
     }
-    return finish(0, op !== "remove" ? [...host.todoAfterConnect] : []);
+    return finish(0);
   }
   human(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
   return finish(1, [repairStep]);
@@ -773,15 +781,6 @@ export function runHostOperation(
 // ---------------------------------------------------------------------------
 // status：先算结构（安装 / 接线 / 能力 / 宿主验证），再渲染人话
 // ---------------------------------------------------------------------------
-
-export interface HostStatusReport {
-  install: HostStatusInstallBlock;
-  wiring: HostStatusWiringBlock;
-  capability: HostStatusCapabilityBlock;
-  verification: HostStatusVerificationBlock;
-  /** 按宿主分组（不带宿主名查全部时有多项）。每项离线时省略 verification。 */
-  hosts: HostStatusHostEntry[];
-}
 
 export interface HostStatusResult {
   code: number;
@@ -827,21 +826,21 @@ export function runHostStatus(
     missing: commands.filter((c) => !c.found).map((c) => c.bin),
   };
 
-  // 接线层 + 宿主分组。
-  const wiringHosts: HostStatusWiringHost[] = [];
-  const hostEntries: HostStatusHostEntry[] = [];
+  // 接线层 + 宿主分组：一次循环把宿主、接线结论、文件条目配成对，渲染时不再
+  // 拿 id 回查（查不到就会静默丢一整段输出）。
+  const rendered: Array<{
+    host: HostDef;
+    wiring: HostStatusWiringHost;
+    entry: HostStatusHostEntry;
+  }> = [];
   const nextSteps: string[] = [];
   for (const host of hosts as HostDef[]) {
     const plan = computePlan(host, "connect", { projectRoot, home });
     const conflict = planHasConflicts(plan);
-    if (conflict) {
-      attention = true;
-      nextSteps.push(`先处理 ${host.id} 的冲突（看 files[].units[].reason），再重跑 ans host status`);
-    }
+    if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home);
-    if (interrupted) {
-      attention = true;
-      wiringHosts.push({
+    const wiring: HostStatusWiringHost = interrupted
+      ? {
         host: host.id,
         conflict,
         interrupted: {
@@ -849,18 +848,24 @@ export function runHostStatus(
           ts: interrupted.ts,
           files: interrupted.files.filter((f) => !f.written).map((f) => f.path),
         },
-      });
+      }
+      : { host: host.id, conflict };
+    if (interrupted) {
+      attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
-    } else {
-      wiringHosts.push({ host: host.id, conflict });
     }
-    hostEntries.push({
-      host: host.id,
-      // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
-      files: plan.files.map((file) => fileToJson(file, {
-        beforeText: file.currentText,
-        afterText: null,
-      })),
+    rendered.push({
+      host,
+      wiring,
+      entry: {
+        host: host.id,
+        // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
+        files: plan.files.map((file) => fileToJson(file, {
+          beforeText: file.currentText,
+          afterText: null,
+          host: host.id,
+        })),
+      },
     });
   }
 
@@ -888,10 +893,10 @@ export function runHostStatus(
   const code = attention ? 1 : 0;
   const report: HostStatusReport = {
     install,
-    wiring: { hosts: wiringHosts },
+    wiring: { hosts: rendered.map((item) => item.wiring) },
     capability,
     verification,
-    hosts: hostEntries,
+    hosts: rendered.map((item) => item.entry),
   };
 
   // ---- 渲染人话 ----
@@ -903,12 +908,9 @@ export function runHostStatus(
     lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  for (const wiringHost of wiringHosts) {
-    const host = getHost(wiringHost.host);
-    const entry = hostEntries.find((h) => h.host === wiringHost.host);
-    if (!host || !entry) continue;
+  for (const { host, wiring, entry } of rendered) {
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
-    const interrupted = wiringHost.interrupted;
+    const interrupted = wiring.interrupted;
     if (interrupted) {
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
         interrupted.files.length > 0 ? interrupted.files.join("、") + " 没写" : "有文件写了但没验证"
@@ -930,23 +932,20 @@ export function runHostStatus(
   lines.push(`  · 模型 model：${capability.model.configured ? `已配置（${capability.model.source ?? "?"} 层）` : "未配置"}`);
   lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
 
-  for (const entry of hostEntries) {
-    lines.push(`[宿主验证] ${entry.host}：未验证——${verification.detail}`);
+  for (const { host } of rendered) {
+    lines.push(`[宿主验证] ${host.id}：未验证——${verification.detail}`);
   }
 
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
+      command: hostIds.length === 0 ? "ans host status" : `ans host status ${hostIds.join(" ")}`,
       host: hostIds.length === 1 ? hostIds[0] : null,
       projectRoot,
       exitCode: code,
-      files: hostEntries.flatMap((entry) => entry.files),
+      files: report.hosts.flatMap((entry) => entry.files),
       nextSteps: [...new Set(nextSteps)],
-      install,
-      wiring: { hosts: wiringHosts },
-      capability,
-      // 离线不传 verification（字段省略，不是 null）；四块结构仍在返回值里。
-      hosts: hostEntries,
+      report,
     }), null, 2) + "\n");
   }
   return { code, report };

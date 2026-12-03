@@ -257,6 +257,8 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const file = doc.files.find((entry) => entry.path.endsWith("mcp.json"));
     assert.equal(file?.reason, "syntax-error");
     assert.equal(file?.units[0].reason, "syntax-error");
+    assert.equal(typeof file?.unsafe, "string", "unsafe 存解析器原文");
+    assert.notEqual(file?.unsafe, "JSON 语法解析失败", "不是一句固定中文");
     reasons.add(file!.reason!);
   }
 
@@ -276,6 +278,40 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
   assert.deepEqual([...reasons].sort(), [...HOST_REASONS].sort(), "七个原因值都可达");
 });
 
+test("remove 的原因：基线一致不给，改过才给 modified", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  assert.equal(runJson(f, "connect").code, 0);
+
+  const clean = runJson(f, "remove", "claude", { dryRun: true });
+  assert.ok(clean.doc);
+  const cleanUnit = unitsOf(clean.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
+  assert.equal(cleanUnit?.action, "remove");
+  assert.ok(!("reason" in (cleanUnit ?? {})), "基线一致时不需要解释原因");
+
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--custom-edited"], env: {} } },
+  }, null, 2));
+  const modified = runJson(f, "remove", "claude", { dryRun: true });
+  assert.ok(modified.doc);
+  const modifiedUnit = unitsOf(modified.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
+  assert.equal(modifiedUnit?.action, "remove");
+  assert.equal(modifiedUnit?.reason, "modified");
+});
+
+test("--json 下 --help 走 stderr，stdout 不混帮助", async () => {
+  const f = fixture();
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await runHost(["connect", "claude", "--json", "--help"], {
+    stdout: (t) => out.push(t), stderr: (t) => err.push(t), projectRoot: f.projectRoot,
+  });
+  assert.equal(code, 0);
+  assert.equal(out.join(""), "", "帮助不冒充结果文档");
+  assert.ok(err.join("").includes("Usage: ans host"), "帮助改走 stderr");
+});
+
 test("dry-run 撞冲突：nextSteps 跟真跑同一结论，不劝 repair", () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
@@ -283,11 +319,32 @@ test("dry-run 撞冲突：nextSteps 跟真跑同一结论，不劝 repair", () =
   const { code, doc } = runJson(f, "preview");
   assert.equal(code, 1);
   assert.ok(doc);
-  assert.ok(
-    doc.nextSteps.every((step) => !step.startsWith("ans host repair")),
-    "preview 的冲突不是 repair 能修的",
-  );
-  assert.ok(doc.nextSteps.join("\n").includes("冲突"), "仍然告诉人要处理冲突");
+  assert.deepEqual(doc.nextSteps, [], "冲突没有能直接跑的命令；说明留在 stderr");
+});
+
+test("真跑撞冲突：没写的文件不给 afterHash / backup", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", HANDWRITTEN_ANYSEARCH);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const { code, doc } = runJson(f, "connect");
+  assert.equal(code, 1);
+  assert.ok(doc);
+  for (const file of doc.files) {
+    assert.ok(!("afterHash" in file), "一个字节没写就不能有 afterHash");
+    assert.ok(!("backup" in file), "没进写阶段就没有备份");
+  }
+});
+
+test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", () => {
+  const f = fixture();
+  const { code, doc } = runJson(f, "connect");
+  assert.equal(code, 0);
+  assert.ok(doc);
+  for (const file of doc.files) {
+    assert.equal(file.exists, true, "写成功后 exists 要按盘上事实翻");
+    assert.equal(typeof file.afterHash, "string");
+    assert.ok(!("backup" in file), "新建文件没有原文可备份");
+  }
 });
 
 test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host 同时给出", () => {
@@ -316,6 +373,7 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "status 是只读快照，不给 afterHash");
     assert.ok(!("backup" in file), "status 没写过盘，不给 backup");
+    assert.equal(file.host, "claude", "按宿主分组时每条文件标出宿主");
   }
   assert.equal(doc.files.length, doc.hosts![0].files.length, "顶层 files 是所有宿主的合集");
   const unit = unitsOf(doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
@@ -331,6 +389,13 @@ test("status 查全部：hosts 按宿主分组，顶层 host 为 null", () => {
   assert.equal(doc.host, null);
   assert.equal(doc.hosts?.length, listHostIds().length);
   assert.deepEqual(doc.hosts?.map((entry) => entry.host), listHostIds());
+  // claude 和 codebuddy 共用项目 mcp.json：拍平后靠 host 字段区分，不是两条无名重复。
+  const shared = doc.files.filter((file) => file.path.endsWith("mcp.json"));
+  assert.ok(shared.length >= 2);
+  assert.deepEqual(
+    [...new Set(shared.map((file) => file.host))].sort(),
+    ["claude", "codebuddy"],
+  );
 });
 
 test("--json 下用法错退 2、不产出文档；list 不提供 --json", async () => {

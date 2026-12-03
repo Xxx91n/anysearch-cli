@@ -31,7 +31,7 @@ ${hosts}
 Options:
   --project <dir>          项目目录（默认当前目录）
   --dry-run                只算会改什么、不写文件（connect / repair / remove 能带）
-  --json                   输出一份 JSON 文档（connect / repair / remove / status；list 不提供）
+  --json                   输出一份 JSON 文档（connect / repair / remove / status / preview；list 不提供）
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
@@ -51,7 +51,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   if (args.length === 0 || args.includes("--help") || args.includes("-h")) {
-    out(renderHelp());
+    // --json 下 stdout 只留给结果文档；帮助是例外，改走 stderr。
+    (args.includes("--json") ? err : out)(renderHelp());
     return 0;
   }
   const [command, ...rest] = args;
@@ -89,7 +90,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   }
   // list 的动作枚举里没有 list，也不提供 --json（用法错，退 2，不产文档）。
   if (json && command === "list") {
-    err("ans host: list 不提供 --json（只有 connect / repair / remove / status 能带）\n");
+    err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
     return 2;
   }
   const merged = { stdout: out, stderr: err, projectRoot, dryRun, json };

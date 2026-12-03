@@ -282,7 +282,8 @@ export function readTomlNamedTable(text: string, name: string): Record<string, u
   const seg = findNamedSegment(segments, name);
   if (!seg) return undefined;
   const parsed = parseSegment(seg);
-  if (parsed === null) return { reason: "shape", message: `segment [${name}] does not parse` };
+  // 段体自己没解析出来 = 语法坏，不是父容器类型不对。
+  if (parsed === null) return { reason: "parse", message: `segment [${name}] does not parse` };
   return parsed;
 }
 

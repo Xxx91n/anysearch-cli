@@ -29,14 +29,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS } from "@anysearch-cli/kernel";
 import { ensureAnsLayoutOrExit, REPAIR_COMMAND, STORE_KEY_COMMAND } from "@anysearch-cli/store";
 import { runTeardown, unrefPendingHandles } from "./teardown";
 import { trackCliCommand } from "./cli-task-tracking";
-
-// ponytail: single source of truth for CLI version, same pattern as apps/mcp
-//. tsup injects __PACKAGE_VERSION__ at build time.
-declare const __PACKAGE_VERSION__: string | undefined;
-const VERSION: string =
-  typeof __PACKAGE_VERSION__ !== "undefined" && __PACKAGE_VERSION__
-    ? __PACKAGE_VERSION__
-    : "0.0.0";
+import { PKG_VERSION as VERSION } from "./version";
 
 const argv = process.argv.slice(2);
 
