@@ -461,7 +461,7 @@ function stepStaticAssertions() {
     if (stdoutWrites.length !== 1) fail("1j: only one direct process.stdout.write allowed in CLI search");
     if (!cli.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
     if (/[✓✗~═─]/.test(cli)) fail("decorative glyphs in CLI search (belong to kernel renderAttributionText only)");
-    report("pass", "CLI --json calls the serializer; one direct stdout write (bytes proven by the CLI test)");
+    report("pass", "CLI search calls the serializer and has one direct stdout write (bytes proven by the CLI test)");
   }
 
   // 1k. ghost-reference guard: renderer must dedupe sources before numbering.
