@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runHostOperation } from "../../src/host-wiring/run.js";
-import { readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
+import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { runHost } from "../../src/commands/host.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK, type Fixture } from "./materials.js";
@@ -232,11 +232,62 @@ test("幂等 repair 只重跑探测：文件一个字节不动，checks 另记�
   assert.equal(entry.checks?.[0].state, "ok");
 });
 
+test("--verify 重复出现时后者覆盖：deep 在前、config 在后，不跑探针", async () => {
+  const f = prepared();
+  const code = await runHost([
+    "connect", "claude", "--project", f.projectRoot, "--verify=deep", "--verify=config",
+  ], { stdout: (text) => f.lines.push(text), stderr: () => {}, projectRoot: f.projectRoot });
+  assert.equal(code, 0, f.lines.join("\n"));
+  assert.ok(!("checks" in lastEntry(f)), "最后一个档位是 config，账本里没有 checks");
+});
+
+test("探测超时：退 1，结论记 failed，entry 仍是 done", async () => {
+  const f = prepared();
+  const { spawn } = spawnStub(() => { /* 永不退出，也不回包 */ });
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    verifyIo: { spawn, timeoutMs: 20, killGraceMs: 5 },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(result.checks?.[0].state, "failed");
+  assert.match(result.checks?.[0].detail ?? "", /20ms 内没有退出/);
+  assert.equal(lastEntry(f).status, "done");
+});
+
+test("--verify=deep 的进程层失败：退 1，配置层的 done 不变", async () => {
+  const f = prepared();
+  const session = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const mcp = spawnStub(mcpResponder(["search_web", "ans_chat", "recall_memory"]));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: { spawn },
+  });
+  assert.equal(result.code, 1);
+  assert.equal(result.checks?.find((check) => check.layer === "process")?.state, "failed");
+  assert.equal(lastEntry(f).status, "done");
+});
+
+test("repair 续收 remove 时显式带 --verify：说清跳过，不冒充验过", async () => {
+  const f = prepared();
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-remove-interrupted", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+  const result = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: false,
+  });
+  assert.match(f.lines.join("\n"), /跳过探测/);
+  assert.equal(result.checks, undefined);
+});
+
 test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", async () => {
   const errs: string[] = [];
   const opts = { stdout: () => {}, stderr: (text: string) => errs.push(text) };
   assert.equal(await runHost(["connect", "claude", "--verify=bogus"], opts), 2);
-  assert.match(errs.join(""), /config、session、deep/);
+  assert.match(errs.join(""), /config \/ session \/ deep/);
   assert.equal(await runHost(["remove", "claude", "--verify=deep"], opts), 2);
   assert.match(errs.join(""), /只有 connect \/ repair 能带/);
   assert.equal(await runHost(["connect", "claude", "--verify=deep", "--dry-run"], opts), 2);

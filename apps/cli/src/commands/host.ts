@@ -83,23 +83,15 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       projectRoot = arg.slice("--project=".length);
     } else if (arg === "--dry-run") {
       dryRun = true;
-    } else if (arg === "--verify") {
-      const next = rest[i + 1];
-      if (next === undefined || !isVerifyLevel(next)) {
+    } else if (arg === "--verify" || arg.startsWith("--verify=")) {
+      const value = arg === "--verify" ? rest[i + 1] : arg.slice("--verify=".length);
+      if (value === undefined || value.startsWith("-") || !isVerifyLevel(value)) {
         err("ans host: --verify 需要 config / session / deep 之一\n");
-        return 2;
-      }
-      verify = next;
-      verifyGiven = true;
-      i++;
-    } else if (arg.startsWith("--verify=")) {
-      const value = arg.slice("--verify=".length);
-      if (!isVerifyLevel(value)) {
-        err(`ans host: --verify 不认识 ${value}（可用：config、session、deep）\n`);
         return 2;
       }
       verify = value;
       verifyGiven = true;
+      if (arg === "--verify") i++;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
       return 2;
@@ -118,7 +110,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   if (verifyGiven && command !== "connect" && command !== "repair") {
     return rejectVerify(command, err);
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, verify };
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verifyGiven ? { verify } : {}) };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);

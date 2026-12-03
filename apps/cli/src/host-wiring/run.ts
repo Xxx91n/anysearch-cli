@@ -569,15 +569,28 @@ export async function runHostOperation(
     return { code: 1, plan };
   }
 
+  // repair 续收的是一次 remove 时，没有接线可验；显式带了 --verify 就说清为
+  // 什么跳过，不能悄悄把请求丢掉。
+  if (opts.verify !== undefined && effectiveMode === "remove") {
+    out("装完验证：这次续收的是移除，没有接线可验，跳过探测。\n");
+  }
+
   // ---- 幂等：没有要写的东西 ----
   if (!writes) {
-    // 配置层没活干不等于宿主能用：connect / repair 仍然重跑选定的探测层。
-    // remove 方向（含 repair 续收 remove）不验——线都拔了，探针没有意义。
+    // Design: 配置层没活干不等于宿主能用 — connect / repair 仍然重跑选定的探测层；
+    // remove 方向（含 repair 续收 remove）不验，线都拔了，探针没有意义。
     const probeIdempotent = async (): Promise<JournalCheck[]> => {
       if (effectiveMode === "remove") return [];
       const checks = await runVerifyChecks(host, verifyLayers, opts.verifyIo);
       recordVerifyEntry(op, host.id, roots, checks);
       return checks;
+    };
+    // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
+    // 也不把「重跑探测」伪装成一次新的文件操作。
+    const finishIdempotent = async (): Promise<HostRunResult> => {
+      const checks = await probeIdempotent();
+      for (const line of renderVerifyChecks(checks)) out(line + "\n");
+      return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
@@ -587,9 +600,7 @@ export async function runHostOperation(
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
         for (const line of foreignKept) out(line + "\n");
         out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
-        const checks = await probeIdempotent();
-        for (const line of renderVerifyChecks(checks)) out(line + "\n");
-        return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
+        return finishIdempotent();
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
       out(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
@@ -611,9 +622,7 @@ export async function runHostOperation(
     out(foreignKept.length > 0
       ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}；${UNTOUCHED_PHRASE.real}。\n`
       : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
-    const checks = await probeIdempotent();
-    for (const line of renderVerifyChecks(checks)) out(line + "\n");
-    return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
+    return finishIdempotent();
   }
 
   // ---- 写阶段 ----
