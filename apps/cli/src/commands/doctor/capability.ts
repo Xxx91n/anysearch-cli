@@ -7,14 +7,10 @@
 
 import { errorText } from "../../error-text";
 import {
-  AnySearchProvider,
-  createExaProvider,
   isProbeProviderId,
   probeProviderAuth,
-  TavilyProvider,
   type ProbeOutcome,
 } from "@anysearch-cli/retriever/providers";
-import type { SearchProvider } from "@anysearch-cli/retriever";
 import {
   SEARCH_PROVIDER_IDS,
   SqliteSessionStore,
@@ -27,7 +23,11 @@ import {
   type ResolvedSearchCredentials,
   type SearchProviderId,
 } from "@anysearch-cli/store";
-import { classifyProviderBuildError, resolveDomainConstraint } from "@anysearch-cli/kernel";
+import {
+  classifyProviderBuildError,
+  PROVIDER_CONSTRUCTORS,
+  resolveDomainConstraint,
+} from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { existsSync } from "node:fs";
 import { domainSearchDirs } from "../../db";
@@ -252,15 +252,11 @@ function produceProviders(credentials: ResolvedSearchCredentials): DiagEntry[] {
   const entries: DiagEntry[] = [];
   // 凭据要显式传进去：key 存在 ~/.ans/credentials.json 里是产品推荐的做法，
   // 只回落到环境变量的构造器会把这类机器误判成失败。规则和运行时一致。
-  // exa 交给它自己的工厂建；下面那个 catch 只按「配没配 key」给构造失败分个类。
-  const make: Record<SearchProviderId, () => SearchProvider> = {
-    tavily: () => new TavilyProvider(credentials.tavily?.apiKey),
-    exa: () => createExaProvider(credentials.exa?.apiKey),
-    anysearch: () => new AnySearchProvider(credentials.anysearch?.apiKey, credentials.anysearch?.endpoint),
-  };
+  // 构造表只有 kernel 那一份，别在这儿再抄一遍；下面那个 catch 只按「配没配 key」
+  // 给构造失败分个类。
   for (const id of SEARCH_PROVIDER_IDS) {
     try {
-      const instance = make[id]();
+      const instance = PROVIDER_CONSTRUCTORS[id](credentials);
       // 这一行只证明构造器能建；联网和 key 是否有效不在这里验。
       entries.push({
         layer: "capability",

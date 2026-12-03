@@ -55,9 +55,15 @@ import {
 // authenticates. Tavily and anysearch keep their own env fallback as a last
 // resort; exa's factory takes the argument as the whole answer — a
 // missing one is the free-quota arm, never a second env read.
-type CredentialSource = ResolvedSearchCredentials | undefined;
+export type CredentialSource = ResolvedSearchCredentials | undefined;
 
-const PROVIDER_CONSTRUCTORS: Record<string, (creds: CredentialSource) => SearchProvider> = {
+/**
+ * 搜索臂的构造表：id → 构造函数。
+ *
+ * Design: 这是唯一一份。doctor 的「provider <id>」那几行也要建同样的实例，
+ * 从同一张表走，免得加第四家或改某家参数时两边各改一处、漏一处就报得不一样。
+ */
+export const PROVIDER_CONSTRUCTORS: Record<string, (creds: CredentialSource) => SearchProvider> = {
   tavily: (creds) => new TavilyProvider(creds?.tavily?.apiKey),
   exa: (creds) => createExaProvider(creds?.exa?.apiKey),
   anysearch: (creds) => new AnySearchProvider(creds?.anysearch?.apiKey, creds?.anysearch?.endpoint),
