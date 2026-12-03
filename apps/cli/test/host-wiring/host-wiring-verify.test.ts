@@ -2,7 +2,8 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runHostOperation } from "../../src/host-wiring/run.js";
@@ -313,6 +314,22 @@ test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", asyn
   assert.match(errs.join(""), /不能和 --dry-run 一起用/);
   assert.equal(await runHost(["connct", "claude", "--verify=deep"], opts), 2);
   assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于 --verify 报");
+  assert.equal(await runHost(["connct", "claude", "--verify=deep", "--dry-run"], opts), 2);
+  assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于组合错误");
+});
+
+test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
+  const f = prepared();
+  const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));
+  t.after(() => rmSync(dirty, { recursive: true, force: true }));
+  mkdirSync(join(dirty, ".git"));
+  const { spawn } = spawnStub(sessionResponder("", ["1", "2", "3", "4", "5"].join("\n")));
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    verifyIo: { spawn, probeBases: [dirty] },
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /注意：探针目录的祖先里有 \.git/, "限制说明单独印，不被截掉");
 });
 
 test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {

@@ -11,6 +11,10 @@ export interface HostCommandOptions {
   projectRoot?: string;
 }
 
+const HOST_COMMANDS: Record<string, true> = {
+  list: true, status: true, preview: true, connect: true, repair: true, remove: true,
+};
+
 function renderHelp(): string {
   const hosts = Object.entries(HOSTS)
     .map(([id, host]) => `  ${id.padEnd(25)}${host.title}（${hostLocation(host)}）`)
@@ -97,7 +101,12 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
       positional.push(arg);
     }
   }
-  // --dry-run 只对写操作成立：这三个只读命令带它是用法错（未知子命令走下面那条）。
+  // 先把子命令认掉：未知子命令不该被 --verify / --dry-run 的组合错误抢答。
+  if (!Object.hasOwn(HOST_COMMANDS, command)) {
+    err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);
+    return 2;
+  }
+  // --dry-run 只对写操作成立：这三个只读命令带它是用法错。
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
   }
@@ -105,9 +114,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect / repair --verify 验）\n");
     return 2;
   }
-  // 未知子命令留给下面那条错误，别让 --verify 抢先把问题说成「子命令不支持」。
-  const knownCommand = ["list", "status", "preview", "connect", "repair", "remove"].includes(command);
-  if (verify !== undefined && knownCommand && command !== "connect" && command !== "repair") {
+  if (verify !== undefined && command !== "connect" && command !== "repair") {
     return rejectVerify(command, err);
   }
   const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };

@@ -428,24 +428,24 @@ function verifyLayersOf(level: HostVerifyLevel): CheckLayer[] {
 }
 
 /**
- * 探针跑当前这份产品。checks 会记到每个 scope 的 journal 根里，所以这里必须
- * 每个 scope 都验——不能只验第一个、却给所有根记「验过」。
+ * 探针跑当前这份产品。探针本身跟 scope 无关（hook bin、ans-mcp 都是宿主级），
+ * scope 只回答「这家宿主有没有落文件」；所以只验一次，checks 是宿主级结论，
+ * 原样记到每个 scope 的 journal 根里。
  */
 async function runVerifyChecks(
   host: HostDef,
   layers: readonly CheckLayer[],
   io: VerifyIo | false | undefined,
 ): Promise<JournalCheck[]> {
-  if (layers.length === 0 || io === false) return [];
-  const checks: JournalCheck[] = [];
-  for (const scope of new Set(host.files.map((file) => file.scope))) {
-    checks.push(...await verifyHost(host.id, scope, layers, io ?? {}));
-  }
-  return checks;
+  const scope = host.files[0]?.scope;
+  if (!scope || layers.length === 0 || io === false) return [];
+  return verifyHost(host.id, scope, layers, io ?? {});
 }
 
 const DETAIL_PREVIEW_LINES = 3;
 const DETAIL_PREVIEW_CHARS = 300;
+/** verifyHost 追加在 detail 末尾的探针目录限制；截断前先摘出来单独印。 */
+const LIMITATION_RE = /；(探针目录的祖先里有[^；]*|临时探针目录建不出来[^；]*)$/;
 
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
@@ -457,13 +457,16 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    const detailLines = check.detail.split(/\r?\n/);
+    const limitation = LIMITATION_RE.exec(check.detail)?.[1];
+    const detail = limitation ? check.detail.slice(0, check.detail.length - limitation.length - 1) : check.detail;
+    const detailLines = detail.split(/\r?\n/);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
       lines.push(`     ${raw.length > DETAIL_PREVIEW_CHARS ? `${raw.slice(0, DETAIL_PREVIEW_CHARS)}…` : raw}`);
     }
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
+    if (limitation) lines.push(`     注意：${limitation}`);
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   return lines;
@@ -472,7 +475,7 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
   roots: ReadonlySet<string>,
-  base: JournalEntry,
+  base: Omit<JournalEntry, "ts" | "checks">,
   checks: JournalCheck[],
 ): void {
   if (checks.length === 0) return;
@@ -488,8 +491,7 @@ function recordVerifyEntry(
   checks: JournalCheck[],
 ): void {
   appendChecksEntry(roots, {
-    id: newEntryId(), ts: new Date().toISOString(), op, host: hostId,
-    status: "done", files: [],
+    id: newEntryId(), op, host: hostId, status: "done", files: [],
   }, checks);
 }
 
