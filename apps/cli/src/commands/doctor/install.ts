@@ -1,6 +1,6 @@
 // 安装层：版本、安装位置、运行时 Node、完整产品的 bin。
 //
-// Design: 只吃 identity，不碰 HOME、不读配置、不联网；测试直接喂上下文就能断言四行。
+// Design: 吃 identity 和 env.PATH，不碰 HOME、不读配置、不联网；层里不自己读 process.env。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -88,7 +88,7 @@ export function produceInstall(ctx: Pick<DoctorContext, "identity" | "env">): Di
     detail: nodeDetail,
   });
 
-  const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin, env.PATH ?? ""));
+  const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin, env.PATH));
   if (missing.length === 0) {
     entries.push({
       layer: "install",

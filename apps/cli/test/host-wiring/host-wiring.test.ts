@@ -256,21 +256,45 @@ test("codex 接入：CODEX_HOME 空字符串按没设置处理", async () => {
   assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "空值的位置说明也回退");
 });
 
-test("computePlan：CODEX_HOME 的 ~ 和相对路径都按绝对路径计算", () => {
+test("computePlan：CODEX_HOME 的 ~ 和两端空白都展开", () => {
   const f = fixture();
   const tilde = computePlan(HOSTS.codex, "connect", {
     projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "~/custom-codex" },
   });
   assert.equal(tilde.files[0].absPath, join(f.home, "custom-codex/config.toml"));
-  const relative = computePlan(HOSTS.codex, "connect", {
-    projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "relative-codex" },
-  });
-  assert.equal(relative.files[0].absPath, join(f.home, "relative-codex/config.toml"), "相对根按 home 解析，不随 cwd 漂");
   const spaced = computePlan(HOSTS.codex, "connect", {
     projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: " ~/custom-codex " },
   });
   assert.equal(spaced.files[0].absPath, join(f.home, "custom-codex/config.toml"), "根两端空白和 ~ 都展开");
   assert.ok(isAbsolute(spaced.files[0].absPath), "journal 里不能记相对路径");
+});
+
+test("CODEX_HOME 不是绝对路径：connect / status 都退 2，不写盘", async () => {
+  const f = fixture();
+  for (const value of ["./codex", "codex", "~foo/x"]) {
+    const errs: string[] = [];
+    const result = await runHostOperation("connect", "codex", {
+      stdout: f.out,
+      stderr: (text) => errs.push(text),
+      projectRoot: f.projectRoot,
+      home: f.home,
+      env: { CODEX_HOME: value },
+    });
+    assert.equal(result.code, 2, value);
+    assert.match(errs.join(""), /CODEX_HOME 要绝对路径/);
+    assert.ok(!existsSync(join(f.home, "codex/config.toml")), value);
+    assert.ok(!existsSync(join(f.projectRoot, "codex/config.toml")), value);
+  }
+  const errs: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: () => {},
+    stderr: (text) => errs.push(text),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: "codex" },
+  });
+  assert.equal(status.code, 2);
+  assert.match(errs.join(""), /CODEX_HOME 要绝对路径/);
 });
 
 test("computePlan：换 CODEX_HOME 后不借用旧根的写入基线", () => {

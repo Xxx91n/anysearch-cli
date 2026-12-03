@@ -111,3 +111,31 @@ test("produceInstall: 完整产品的 bin 全在 PATH 上才算可用，缺哪�
     rmSync(bins, { recursive: true, force: true });
   }
 });
+
+test("produceInstall: bin 检测只认注入的 env.PATH", () => {
+  const root = mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
+  const bins = mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
+  try {
+    withEngines(root, ">=1.0.0");
+    const binDir = join(bins, "bin");
+    const otherDir = join(bins, "other");
+    mkdirSync(binDir);
+    mkdirSync(otherDir);
+    for (const bin of PRODUCT_COMMANDS) writeFileSync(join(binDir, bin), "");
+
+    const injected = withPath(otherDir, () => produceInstall({
+      identity: identityAt(root),
+      env: { PATH: binDir },
+    })[3]);
+    assert.equal(injected?.state, "ready", "process.env.PATH 指向别处也只看注入的 PATH");
+
+    const absent = withPath(binDir, () => produceInstall({
+      identity: identityAt(root),
+      env: {},
+    })[3]);
+    assert.equal(absent?.state, "unconfigured", "注入 env 没有 PATH 时不借用 process.env.PATH");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(bins, { recursive: true, force: true });
+  }
+});

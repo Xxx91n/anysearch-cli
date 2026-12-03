@@ -4,7 +4,7 @@
 
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
@@ -264,11 +264,22 @@ export function hookCommandFor(host: string): string | undefined {
   return [...found].find((command) => !command.endsWith("session-start"));
 }
 
-/** 宿主用户级配置根的环境变量值；空字符串按没设置处理。 */
+/** 宿主用户级配置根的环境变量值；空串和纯空白都按没设置处理。 */
 function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
   if (!file.userRoot) return undefined;
   const value = env[file.userRoot.env]?.trim();
   return value ? value : undefined;
+}
+
+/** 宿主用户级根必须是绝对路径；相对路径不猜基准，直接当用法错。 */
+export function hostRootProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
+  for (const file of host.files) {
+    if (!file.userRoot) continue;
+    const value = hostRootFromEnv(file, env);
+    if (value === undefined || value === "~" || value.startsWith("~/") || value.startsWith("~\\") || isAbsolute(value)) continue;
+    return `宿主 ${host.id} 的 ${file.userRoot.env} 要绝对路径；当前值不是绝对路径。请设置成绝对路径后再试。`;
+  }
+  return null;
 }
 
 type HostRootChoice =
@@ -299,12 +310,10 @@ function hostFileBase(
     case "project": return projectRoot;
     case "home": return home;
     case "fallback": return resolve(home, root.fallback);
-    case "env": {
-      const value = root.value.trim();
-      if (value === "~") return home;
-      if (value.startsWith("~/") || value.startsWith("~\\")) return resolve(home, value.slice(2));
-      return resolve(home, value);
-    }
+    case "env":
+      if (root.value === "~") return home;
+      if (root.value.startsWith("~/") || root.value.startsWith("~\\")) return resolve(home, root.value.slice(2));
+      return resolve(home, root.value);
   }
 }
 
@@ -363,7 +372,7 @@ const PATH_SEP = process.platform === "win32" ? ";" : ":";
  * 用来回答「安装层：接线命令是不是当前完整安装提供的」，答不出就如实说未找到。
  * 路径分隔两种都试（Windows 接受正斜杠，POSIX 上反斜杠文件名不存在而已）。
  */
-export function binOnPath(bin: string, pathEnv: string | undefined = process.env.PATH): boolean {
+export function binOnPath(bin: string, pathEnv: string | undefined): boolean {
   if (!pathEnv) return false;
   for (const dir of pathEnv.split(PATH_SEP)) {
     if (!dir) continue;

@@ -142,19 +142,14 @@ export function baselineEntryFor(root: string, host: string, targetPath: string)
 function interruptedFromEntries(
   entries: JournalEntry[],
   host: string,
-  targetPath?: string,
+  targetPath: string,
 ): JournalEntry | null {
   const ours = entries.filter((e) =>
     e.host === host
-    && (targetPath === undefined || e.files.some((file) => file.path === targetPath)));
+    && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
   const last = ours[ours.length - 1];
   return last.status !== "done" ? last : null;
-}
-
-/** 最后一条没做完的操作（status != done）——中断诊断的依据。 */
-export function findInterrupted(root: string, host: string, targetPath?: string): JournalEntry | null {
-  return interruptedFromEntries(readJournal(root).entries, host, targetPath);
 }
 
 /**

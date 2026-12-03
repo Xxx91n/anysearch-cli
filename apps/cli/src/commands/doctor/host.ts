@@ -5,7 +5,7 @@
 
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
-import { getHost, hostRegistryProblem, listHostIds } from "../../host-wiring/hosts";
+import { getHost, hostRegistryProblem, hostRootProblem, listHostIds } from "../../host-wiring/hosts";
 import { computePlan, planConflictUnits, planHasWrites } from "../../host-wiring/plan";
 import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
@@ -20,7 +20,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome" | "env
     if (!host) continue;
     try {
       // Design: 行级坏数据直接判 failed，不能落进「配置在位」。
-      const problem = hostRegistryProblem(host, env);
+      const problem = hostRegistryProblem(host, env) ?? hostRootProblem(host, env);
       if (problem) {
         entries.push({
           layer: "host",

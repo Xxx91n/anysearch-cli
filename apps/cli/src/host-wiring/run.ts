@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, hostRegistryProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -552,6 +552,11 @@ export async function runHostOperation(
     err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
   }
+  const rootProblem = hostRootProblem(host, env);
+  if (rootProblem) {
+    err(`${rootProblem}\n`);
+    return { code: 2 };
+  }
   // Design: `preview` 不是第四个方向，就是 `connect --dry-run`。`PlanMode` 只认
   // connect/repair/remove，所以这里把 preview 折成 connect，再由 dryRun 关掉写；
   // 以后加方向改这一处，别在别处再判一次 "preview"。
@@ -969,9 +974,16 @@ export function runHostStatus(
     return host;
   });
   if (hosts.some((h) => h === null)) return { code: 2 };
+  for (const host of hosts as HostDef[]) {
+    const problem = hostRootProblem(host, env);
+    if (problem) {
+      err(`${problem}\n`);
+      return { code: 2 };
+    }
+  }
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
-  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH ?? "") }));
+  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH) }));
   const install: HostStatusInstallBlock = {
     commands,
     missing: commands.filter((c) => !c.found).map((c) => c.bin),
