@@ -48,7 +48,7 @@
 - **一次检索的结果包**:一次检索返回的全部东西，包括结果、来源、状态和够不够用的判断（代码里叫 FusedEnvelope）。
   _Avoid_: Envelope、检索信封
 
-- **检索报告**:一次检索的收据。薄层写这次问了谁、怎么结束的、哪条臂失败、池子短没短、跑了多久、用的哪一代凭据；明细里放一页结果、答案和引用。工具返回的文本和 `structuredContent` 都由这一份值序列化出来，两者只在 serializer 的 null 占位表上不同（代码里叫 `SearchReport` / `serializeSearchReport`）。
+- **检索报告**:一次检索的收据。薄层写这次问了谁、怎么结束的、哪条臂失败、池子短没短、跑了多久、用的哪一代凭据；明细里放一页结果、答案和引用。工具返回的文本和 `structuredContent`、CLI 的 `ans search --json` 都由这一份值序列化出来：前两者只在 serializer 的 null 占位表上不同，CLI 视图则按老文档的键序和恒在键单独排一遍（代码里叫 `SearchReport` / `serializeSearchReport` / `serializeCliSearchReport`）。
   _Avoid_: 报告对象、响应模型、输出 DTO
 
 - **读页**:内部 agent 拿一个本会话的句柄换一页正文；正文整页进资料库，模型当轮只看截到 4000 字以内的副本，没抓到或不让抓都回一句普通工具错误，不中断这一轮（代码里叫 `fetch` 工具 / FetchProvider）。

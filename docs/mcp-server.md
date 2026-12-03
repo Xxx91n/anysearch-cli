@@ -171,7 +171,7 @@ provider-failure fields). Both halves come from one report value through
 `serializeSearchReport`; the only allowed difference is the serializer's null
 placeholder table — the text half writes `abstain`, `attribution` and
 `vertical` as `null` when absent, the structured half leaves them out. A new
-report field appears in both halves because only the serializer writes it.
+report field appears in both halves because `serializeSearchReport` writes it.
 `research_web` still builds its two halves separately and its
 `structuredContent` carries the metadata only; its `citations` stay in the
 text half until its own report migration.

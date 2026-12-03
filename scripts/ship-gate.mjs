@@ -456,9 +456,12 @@ function stepStaticAssertions() {
   // 1j.: CLI --json purity — single JSON document on stdout, no decorative chars in this file.
   {
     const cli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
-    if (!cli.includes("process.stdout.write(JSON.stringify(out")) fail("1j: CLI --json pure-JSON exit path missing");
+    // Tripwires only: the subprocess test owns the actual stdout bytes.
+    const stdoutWrites = cli.match(/process\.stdout\.write\(/g) ?? [];
+    if (stdoutWrites.length !== 1) fail("1j: only one direct process.stdout.write allowed in CLI search");
+    if (!cli.includes("serializeCliSearchReport(")) fail("1j: CLI --json serializer missing");
     if (/[✓✗~═─]/.test(cli)) fail("decorative glyphs in CLI search (belong to kernel renderAttributionText only)");
-    report("pass", "CLI --json pure structural output, glyphs confined to kernel renderer");
+    report("pass", "CLI search calls the serializer and has one direct stdout write (bytes proven by the CLI test)");
   }
 
   // 1k. ghost-reference guard: renderer must dedupe sources before numbering.

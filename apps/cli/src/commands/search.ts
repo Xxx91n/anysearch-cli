@@ -2,9 +2,9 @@
 // decision 3A: uses createEngine factory, not inline wiring.
 
 import type { Mode, EnvelopeCredentialSources, ProviderErrorClass } from "@anysearch-cli/retriever";
-import { buildVerticalSpec, isPartialPool, verticalSpecReject } from "@anysearch-cli/retriever";
+import { buildVerticalSpec, isPartialPool, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, assembleSearchReport, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine } from "../db";
 import { currentCliTask } from "../cli-task-context";
@@ -268,13 +268,32 @@ export async function runSearch(args: string[]): Promise<number> {
       },
       // span passed through so the kernel can emit the dual
       // retrieval.domain_filter.* audit events + the anysearch.outcome dimension.
-      (span) => retriever.search({ query: queryClean, mode, maxResults: 10, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
+      (span) => retriever.search({ query: queryClean, mode, maxResults: SEARCH_RESULT_PAGE, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
     );
 
+    // --json pure — single JSON document on stdout, nothing else.
+    if (isJson) {
+      // One report, one serializer: the assembly runs the shared arm and
+      // credential guards too, so this surface cannot disagree with MCP.
+      const report = assembleSearchReport({
+        envelope,
+        engine,
+        input: { query: queryClean, mode, vertical: vertical ?? null },
+        where: "ans search",
+        // Eval-channel provenance stays env-gated; only this surface publishes
+        // it, and only when the eval runner asked for it.
+        ...(host.env.ANS_ARM_SNAPSHOT === "1"
+          ? { extraDetail: { fusion: envelope.metadata?.fusion ?? null } }
+          : {}),
+      });
+      process.stdout.write(JSON.stringify(serializeCliSearchReport(report), null, 2) + "\n");
+      return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
+    }
+
     // Same guard the MCP tools use: a missing arm list fails the call here
-    // instead of leaving the key out of --json.
+    // instead of leaving the key out of the human lines.
     const arms = envelopeArmLists(envelope.metadata, "ans search");
-    // Read once: the --json document and the human lines below all use it.
+    // The human lines below read the cut arms from here.
     const cancelledProviders = arms.cancelled;
     // A cut arm means the pool is shorter than the fanout that was asked.
     const partial = isPartialPool(cancelledProviders);
@@ -282,64 +301,6 @@ export async function runSearch(args: string[]): Promise<number> {
     // fields, while the fallback serves hand-built test envelopes.
     const generation = envelopeGeneration(envelope, engine);
     const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
-
-    // --json pure — single JSON document on stdout, nothing else.
-    if (isJson) {
-      const out = {
-        query: queryClean,
-        mode,
-        // 这次跑用的预算。评测另起一个进程跑 --json，看不到内存里的 CompositionResult，
-        // 钟只能跟着这份输出走。两个键同一个数：评测报告认准 requestTimeoutMs，
-        // deadlineMs 是给脚本新加的键。
-        requestTimeoutMs: armedDeadlineMs,
-        deadlineMs: armedDeadlineMs,
-        results: envelope.results,
-        // providersFailed exposed so install-smoke's fault leg names the failed
-        // arm from a structured field, not a string match on human output.
-        providersFailed: arms.failed,
-        // Who was asked, and who we cut off — with providersFailed above, these
-        // three answer "what happened to each arm". A source the domain config
-        // never enabled, or ANS_PROVIDERS filtered out, is in none of them: it
-        // never joins the fanout.
-        providersQueried: arms.queried,
-        providersCancelled: cancelledProviders,
-        // True when at least one arm was cut, so a script does not have to read
-        // three fields to notice the pool was shortened. Always present.
-        partial,
-        // 每条答完的臂自己报的耗时（毫秒），键是服务商 id。被掐、失败的臂
-        // 没有键——它们没有真实耗时，那是 cancelled / failed 两张表的事。
-        providerElapsedMs: envelope.metadata?.providerElapsedMs ?? {},
-        // error-class channel next to the flag (additive).
-        providerErrorClasses: envelope.metadata?.providerErrorClasses ?? {},
-        // construction-time provider absences (id -> safe category), paired
-        // with the runtime providersFailed chain above — the audit surface for
-        // "which arm never entered the fanout, and why" (#180). Additive; {}
-        // when every enabled arm built.
-        providerBuildErrors: generation.providerBuildErrors,
-        // 这一跑实际用的代次；没接凭据时是 null。
-        credentialSources: generation.credentialSources,
-        answers: envelope.answers,
-        sufficiency: envelope.metadata?.sufficiency ?? null,
-        attribution: envelope.attribution ?? null,
-        // first-class abstain marker is part of the --json contract.
-        abstain: envelope.metadata.abstain ?? null,
-        // How this run ended: answer / failed / cancelled / abstain / empty.
-        // Written once by the engine and required by the contract, so this field
-        // and the exit code below can never disagree.
-        outcome: envelope.metadata.outcome,
-        // resolved query-level vertical spec (repo defaults ride on the
-        // retrieval.vertical.pre audit event).
-        vertical: vertical ?? null,
-        // draft: arm-level provenance snapshot — env-gated
-        // (ANS_ARM_SNAPSHOT=1) because it is eval-channel data, not the
-        // default --json contract. The paired delta runner reads
-        // fusion.labels/lists for per-arm result sets (pre-truncation,
-        // post-gate) instead of reverse-engineering arms out of fused rows.
-        ...(host.env.ANS_ARM_SNAPSHOT === "1" ? { fusion: envelope.metadata?.fusion ?? null } : {}),
-      };
-      process.stdout.write(JSON.stringify(out, null, 2) + "\n");
-      return searchExitCode({ outcome: envelope.metadata.outcome, failOnAbstain });
-    }
 
     console.log("ans search: " + JSON.stringify({ query: queryClean, mode }));
     console.log("---");
