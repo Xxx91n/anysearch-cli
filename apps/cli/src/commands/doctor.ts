@@ -13,13 +13,12 @@ import { readUserCredentials, resolveConfigHome } from "../config-llm";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
 import type { DoctorContext } from "./doctor/context";
-import type { PermissionFixResult } from "./doctor/repair";
+import { runPermissionFix, type PermissionFixResult } from "./doctor/repair";
 import { produceCapability } from "./doctor/capability";
 import { produceData } from "./doctor/data";
 import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
 import { collectLayers, type DoctorLayer } from "./doctor/layers";
-import { runPermissionFix } from "./doctor/repair";
 import { PKG_VERSION } from "../version";
 
 const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
@@ -86,12 +85,12 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     repair,
   };
 
-  // Design: 顺序就是输出顺序：安装 → 能力 → 宿主 → 数据；每层各包 try，一层崩了只丢这一层。
+  // Design: 按这个顺序执行（安装 → 能力 → 宿主 → 数据）；输出顺序由 diagnostics 的层顺序决定。
   const layers: DoctorLayer<DoctorContext>[] = [
-    { layer: "install", crashName: "安装层检查", produce: produceInstall },
-    { layer: "capability", crashName: "能力层检查", produce: produceCapability },
-    { layer: "host", crashName: "宿主层检查", produce: produceHost },
-    { layer: "data", crashName: "数据层检查", produce: produceData },
+    { layer: "install", produce: produceInstall },
+    { layer: "capability", produce: produceCapability },
+    { layer: "host", produce: produceHost },
+    { layer: "data", produce: produceData },
   ];
   for (const entry of await collectLayers(layers, ctx)) report.add(entry);
 

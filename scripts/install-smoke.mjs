@@ -193,11 +193,13 @@ try {
 
   const d1 = ans("doctor");
   check("installed doctor exit 0", d1.code === 0, d1.out);
-  // A crashed layer is `unchecked`, which the default exit code ignores. Without
-  // this check a whole layer can throw (the data layer included) and the smoke
-  // lane still passes: the layer header survives, the rows underneath do not.
-  const crashed = d1.out.split("\n").filter((line) => line.includes("检查自己出错"));
-  check("doctor has no crashed layer", crashed.length === 0, crashed.join("\n"));
+  // A crashed layer is `unchecked`, so exit 0 alone can't tell; JSON marks the row.
+  const d1json = ans("doctor --json");
+  let doctorJson;
+  try { doctorJson = JSON.parse(d1json.stdout); } catch { doctorJson = undefined; }
+  const crashedRows = doctorJson?.layers.flatMap((layer) => layer.entries).filter((entry) => entry.crashed === true) ?? [];
+  check("doctor JSON reports no crashed check", d1json.code === 0 && doctorJson !== undefined && crashedRows.length === 0,
+    crashedRows.length > 0 ? JSON.stringify(crashedRows) : d1json.out.slice(-300));
   // Every doctor check below shows the row it is about: the output's tail is all summary.
   const rowOf = (needle) => d1.out.split("\n").find((line) => line.includes(needle)) ?? d1.out;
   // Assert the state (未配置), not just the row name.

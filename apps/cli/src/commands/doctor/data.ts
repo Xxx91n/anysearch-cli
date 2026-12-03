@@ -34,8 +34,8 @@ import type { DoctorContext } from "./context";
 type DataContext = Pick<DoctorContext, "env" | "repair">;
 
 /**
- * 读库的两个口子。默认直接调 store / kernel；测试换成会抛的，验「抛了只丢那一行」。
- * Design: 「整轮崩 → 那一层记未检查」是本票唯一的行为变化，两个抛点各自要有一张收据。
+ * 读库的两个口子。默认直接调 store / kernel 的读库函数；测试可以传一份会抛的实现进来，
+ * 验抛了只丢对应那一行。
  */
 export interface DataReads {
   resolveDbPath: (env: NodeJS.ProcessEnv) => string;
@@ -227,8 +227,8 @@ async function vectorRows(dbPath: string): Promise<DiagEntry[]> {
       detail: errorText(error).slice(0, 160),
     });
   }
-  // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
-  // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
+  // 正文块和记忆向量都从这个真库统计，只是两条语句分开读、失败各报各的名字，
+  // 读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
   try {
     const staleMemories = readMemoryVectorBacklogFile(dbPath, model);
     if (staleMemories !== null && staleMemories > 0) {
@@ -343,11 +343,7 @@ export async function produceData(ctx: DataContext, reads: DataReads = READ_DB):
       entries.push(crashedEntry("data", "库布局", "迁移状态没读出来，这一步没查成：" + errorText(error).slice(0, 160)));
     }
     if (status !== null && (status.layout === "current" || status.layout === "legacy")) {
-      try {
-        entries.push(backupRow(dbPath, status));
-      } catch (error) {
-        entries.push(crashedEntry("data", "迁移前备份", "备份状态没读出来，这一步没查成：" + errorText(error).slice(0, 160)));
-      }
+      entries.push(backupRow(dbPath, status));
     }
     entries.push(...(await vectorRows(dbPath)));
   }

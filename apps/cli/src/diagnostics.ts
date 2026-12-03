@@ -3,9 +3,6 @@
 // unchecked 是没能查或没去查，不冒充通过；failed 是查过、确实坏了。
 // mode 只说这条是离线检查（offline）还是真实调用（live），离线通过不等于真实通过。
 // 退出码：有 failed 是 1；--strict 下还有 unchecked 是 5；否则 0。unconfigured 不抬退出码。
-//
-// 状态由看见情况的那条检查当场定，层和报告只统计、不改写。检查自己崩了记 unchecked，
-// 不算 failed：失败的意思是「查过，确实坏了」，崩了是我们什么都不知道。
 
 import type { UndetectableClass } from "@anysearch-cli/retriever/providers";
 
@@ -19,6 +16,8 @@ export interface DiagEntry {
   state: DiagState;
   mode: DiagMode;
   detail?: string;
+  /** 这条是检查自己崩了留下的，不是真实检查结果；JSON 消费方靠它认崩溃，别去匹配文案。 */
+  crashed?: true;
   /** 这一项验不到什么（免费面天生验不全），只写在 --live 的「信息源」行上。 */
   undetectable?: UndetectableClass[];
 }
@@ -66,7 +65,12 @@ const MODE_LABELS: Record<DiagMode, string> = {
  * Design: 崩掉那行一律标离线——它没跑完，不能声称做过真实调用。
  */
 export function crashedEntry(layer: DiagLayer, name: string, reason: string): DiagEntry {
-  return { layer, name, state: "unchecked", mode: "offline", detail: reason };
+  return { layer, name, state: "unchecked", mode: "offline", detail: reason, crashed: true };
+}
+
+/** 整层崩掉时的那条：名字由层自己拼，调用方不再手写一遍层名。 */
+export function crashedLayerEntry(layer: DiagLayer, reason: string): DiagEntry {
+  return crashedEntry(layer, `${LAYER_LABELS[layer]}层检查`, reason);
 }
 
 export class DiagReport {

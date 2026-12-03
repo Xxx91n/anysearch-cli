@@ -186,7 +186,7 @@ export function ensureUserRootProtected(
     if (!previous.ok && age >= 0 && age < FAILURE_RETRY_MS) {
       warnRootOnce(warn, "root:" + home,
         "[anysearch] 用户根 " + home + " 之前没能收紧权限（" + (previous.reason ?? "未知原因") + "），" +
-        "一天内不重试。同机其他账户可能读到或改写里面的数据库和令牌。");
+        FAILURE_RETRY_MS / (60 * 60 * 1000) + " 小时内不重试。同机其他账户可能读到或改写里面的数据库和令牌。");
       return { ok: false, ...(previous.reason ? { reason: previous.reason } : {}) };
     }
     const coversAll = permissionsRecordCovers(previous, coveredRoots);

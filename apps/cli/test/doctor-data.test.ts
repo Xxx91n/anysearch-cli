@@ -99,6 +99,7 @@ test("produceData：库路径算不出来只记一条未检查，别的行照常
     const row = entries[0]!;
     assert.equal(row.state, "unchecked", "没算出来是没查成，不是坏了");
     assert.equal(row.layer, "data");
+    assert.equal(row.crashed, true, "按行崩掉也要能被 JSON 消费方认出来");
     assert.match(row.detail ?? "", /库路径没算出来，这一步没查成：家目录认不出/);
   });
 });
@@ -117,6 +118,7 @@ test("produceData：迁移状态读不出来，只把库布局换成未检查", 
     assert.equal(entries[0]?.state, "ready", "路径这一步是好的（目录在、可写）");
     const layout = entries[1]!;
     assert.equal(layout.state, "unchecked");
+    assert.equal(layout.crashed, true, "按行崩掉也要能被 JSON 消费方认出来");
     assert.match(layout.detail ?? "", /迁移状态没读出来，这一步没查成：读表炸了/);
     assert.equal(entries[2]?.name, "数据访问保护", "后面的检查照常出结果");
   });

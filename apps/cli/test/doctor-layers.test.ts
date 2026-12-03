@@ -16,7 +16,7 @@ function boom(): never {
 }
 
 function layersOf(...items: Array<{ layer: DiagLayer; produce: DoctorLayer<undefined>["produce"] }>): DoctorLayer<undefined>[] {
-  return items.map((item) => ({ layer: item.layer, crashName: `${item.layer} 检查`, produce: item.produce }));
+  return items.map((item) => ({ layer: item.layer, produce: item.produce }));
 }
 
 test("collectLayers：一层抛了只丢这一层，其余层照常出结果", async () => {
@@ -29,11 +29,12 @@ test("collectLayers：一层抛了只丢这一层，其余层照常出结果", a
     undefined,
   );
 
-  assert.deepEqual(entries.map((entry) => entry.name), ["版本", "data 检查", "宿主 claude 实际连接"]);
+  assert.deepEqual(entries.map((entry) => entry.name), ["版本", "数据层检查", "宿主 claude 实际连接"]);
   const crashed = entries[1]!;
   assert.equal(crashed.layer, "data");
   assert.equal(crashed.state, "unchecked", "崩了是没查成，不是查过坏了");
   assert.equal(crashed.mode, "offline");
+  assert.equal(crashed.crashed, true, "JSON 消费方靠这个字段认崩溃，不靠文案");
   assert.match(crashed.detail ?? "", /检查自己出错，没得出结论：库路径炸了/);
 });
 
