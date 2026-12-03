@@ -88,7 +88,7 @@ test("preview 只有语法阻塞：退 1，不打印绿句，文件一个字节�
   const broken = "[mcp_servers.context7\ncommand = oops\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), broken, "utf8");
-  const result = await runHostOperation("preview", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("preview", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 1);
   assert.ok(!f.lines.join("\n").includes("已经是想要的形态"), "阻塞时不打印绿句");
   assert.equal(readFileSync(join(f.home, ".codex/config.toml"), "utf8"), broken);
@@ -273,7 +273,7 @@ test("repair 收尾：中断记录指向的用户级文件已经不在，同样�
     files: [{ path: join(f.home, ".codex/config.toml"), scope: "user", written: true, verified: false }],
     units: {},
   });
-  const result = await runHostOperation("repair", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("repair", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 0, f.lines.join("\n"));
   const last = JSON.parse(readFileSync(join(wiringRoot("user", f.projectRoot, f.home), "journal.jsonl"), "utf8").trimEnd().split("\n").pop()!);
   assert.equal(last.status, "done", "用户级的中断记录也收掉了");

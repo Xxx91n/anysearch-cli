@@ -122,7 +122,7 @@ test("codex 接入（用户级 TOML）：别的 mcp_servers、别的 hooks 段�
   ].join("\n") + "\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), config, "utf8");
-  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 0, f.lines.join("\n"));
   const after = readFileSync(join(f.home, ".codex/config.toml"), "utf8");
   assert.ok(after.includes("# user config"), "comment survives");
@@ -237,7 +237,7 @@ test("语法坏的 TOML → 接入明确失败，文件一个字节不动", asyn
   const broken = "[mcp_servers.context7\ncommand = oops\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), broken, "utf8");
-  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 1);
   const text = f.lines.join("\n");
   assert.ok(text.includes("语法解析失败"), "explicit unsafe failure");

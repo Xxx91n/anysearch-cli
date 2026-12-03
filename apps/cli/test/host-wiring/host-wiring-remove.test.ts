@@ -148,7 +148,7 @@ test("codex 移除（用户级 TOML）：我们的表和段没了，别的表原
   ].join("\n") + "\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), config, "utf8");
-  const result = await runHostOperation("remove", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("remove", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 0, f.lines.join("\n"));
   const after = readFileSync(join(f.home, ".codex/config.toml"), "utf8");
   assert.ok(after.includes("# user config"));
@@ -338,7 +338,7 @@ test("codex 移除撞上别人的同名表：不删、退 0、单独点名", asy
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), config, "utf8");
   const lines2: string[] = [];
-  const result = await runHostOperation("remove", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("remove", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 0, lines2.join("\n"));
   const text = lines2.join("\n");
   assert.ok(text.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "foreign table called out");
@@ -370,7 +370,7 @@ test("codex 移除撞上空表壳 [mcp_servers.anysearch]：走幂等，中断�
   writeFileSync(join(f.home, ".codex/config.toml"), shell, "utf8");
   // 直接 remove：空表壳不算别人的条目，走幂等且原文不动。
   const lines1: string[] = [];
-  const r1 = await runHostOperation("remove", "codex", { stdout: (t) => lines1.push(t), projectRoot: f.projectRoot, home: f.home });
+  const r1 = await runHostOperation("remove", "codex", { stdout: (t) => lines1.push(t), projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(r1.code, 0, lines1.join("\n"));
   assert.ok(!lines1.join("\n").includes("同名但不是本工具的条目"), "空表不当成别人的条目");
   assert.ok(lines1.join("\n").includes("幂等"), "走幂等口径");
@@ -383,7 +383,7 @@ test("codex 移除撞上空表壳 [mcp_servers.anysearch]：走幂等，中断�
     units: {},
   });
   const lines2: string[] = [];
-  const r2 = await runHostOperation("repair", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
+  const r2 = await runHostOperation("repair", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(r2.code, 0, lines2.join("\n"));
   assert.ok(lines2.join("\n").includes("已验证到位"), "TOML 空表收尾成功");
   assert.equal(readFileSync(join(f.home, ".codex/config.toml"), "utf8"), shell, "空表仍不动");

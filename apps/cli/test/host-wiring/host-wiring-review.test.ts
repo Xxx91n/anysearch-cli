@@ -71,13 +71,13 @@ test("TOML 表头带行尾注释（[[hooks.X]] # 备注）照样识别，不重�
   ].join("\n") + "\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), config, "utf8");
-  const r1 = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const r1 = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(r1.code, 0, f.lines.join("\n"));
   const after = readFileSync(join(f.home, ".codex/config.toml"), "utf8");
   assert.ok(after.includes("[mcp_servers.context7] # comment server"), "header comment preserved");
   // 幂等：注释表头都识别得到 → 第二次接入无事可做。
   const lines2: string[] = [];
-  const r2 = await runHostOperation("connect", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
+  const r2 = await runHostOperation("connect", "codex", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(r2.code, 0);
   assert.ok(lines2.join("\n").includes("幂等"));
 });
