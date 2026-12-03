@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ansUpgradeHistoryPath, ansUserWiringDirFor } from "@anysearch-cli/store";
+import { ansUpgradeHistoryPathFor, ansUserWiringDirFor } from "@anysearch-cli/store";
 import type { ProductIdentity } from "../src/build-identity.js";
 import { produceHost } from "../src/commands/doctor/host.js";
 import { listHostIds } from "../src/host-wiring/hosts.js";
@@ -136,7 +136,7 @@ test("produceHost: 上次接线没收尾时报失败，并给修复入口", () =
 test("produceHost: 换版记录从传进来的家目录读，待重连数量决定结论", () => {
   const { root, project, home } = makeRoots();
   try {
-    const historyPath = ansUpgradeHistoryPath({ HOME: home, USERPROFILE: home });
+    const historyPath = ansUpgradeHistoryPathFor(home);
     mkdirSync(join(home, ".ans"), { recursive: true });
     const record = {
       version: 1,

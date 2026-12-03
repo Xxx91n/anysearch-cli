@@ -9,17 +9,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProductIdentity } from "../src/build-identity.js";
-import type { DoctorContext } from "../src/commands/doctor/context.js";
 import { produceInstall } from "../src/commands/doctor/install.js";
 import { PRODUCT_COMMANDS } from "../src/install-layout.js";
 
 function identityAt(packageRoot: string, buildId: string | null = null): ProductIdentity {
   return { packageRoot, packageName: "@anysearch-cli/cli", info: null, buildId, source: "checkout" };
-}
-
-/** 装一份完整上下文：安装层只读 identity，另外两个字段按契约必填。 */
-function ctxAt(packageRoot: string, buildId: string | null = null): DoctorContext {
-  return { identity: identityAt(packageRoot, buildId), cwd: packageRoot, configHome: packageRoot };
 }
 
 function withEngines(packageRoot: string, floor: string | null): void {
@@ -42,7 +36,7 @@ test("produceInstall: 四行顺序固定，全部属于安装层、都是离线�
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
   try {
     withEngines(root, ">=1.0.0");
-    const entries = withPath("", () => produceInstall(ctxAt(root)));
+    const entries = withPath("", () => produceInstall({ identity: identityAt(root) }));
 
     assert.deepEqual(entries.map((entry) => entry.name), ["版本", "安装位置", "运行时 Node", "完整产品的 bin"]);
     assert.deepEqual(entries.map((entry) => entry.layer), ["install", "install", "install", "install"]);
@@ -57,8 +51,8 @@ test("produceInstall: 版本看 buildId，没打标就报未检查", () => {
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
   try {
     withEngines(root, ">=1.0.0");
-    const unstamped = produceInstall(ctxAt(root))[0];
-    const stamped = produceInstall(ctxAt(root, "1.2.3+abc12345"))[0];
+    const unstamped = produceInstall({ identity: identityAt(root) })[0];
+    const stamped = produceInstall({ identity: identityAt(root, "1.2.3+abc12345") })[0];
 
     assert.equal(unstamped?.state, "unchecked");
     assert.equal(stamped?.state, "ready");
@@ -71,22 +65,22 @@ test("produceInstall: 运行时 Node 分满足、低于、认不出三种说法"
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-install-"));
   try {
     withEngines(root, ">=1.0.0");
-    const meets = produceInstall(ctxAt(root))[2];
+    const meets = produceInstall({ identity: identityAt(root) })[2];
     assert.equal(meets?.state, "ready");
     assert.equal(meets?.detail, `${process.versions.node}，满足 >=1.0.0`);
 
     withEngines(root, ">=999.0.0");
-    const below = produceInstall(ctxAt(root))[2];
+    const below = produceInstall({ identity: identityAt(root) })[2];
     assert.equal(below?.state, "failed");
     assert.equal(below?.detail, `${process.versions.node}，低于包要求的 >=999.0.0`);
 
     withEngines(root, "^20.0.0");
-    const unreadable = produceInstall(ctxAt(root))[2];
+    const unreadable = produceInstall({ identity: identityAt(root) })[2];
     assert.equal(unreadable?.state, "unchecked");
     assert.equal(unreadable?.detail, `当前 ${process.versions.node}，包里的 engines.node 写法认不出来：^20.0.0`);
 
     rmSync(join(root, "package.json"));
-    const absent = produceInstall(ctxAt(root))[2];
+    const absent = produceInstall({ identity: identityAt(root) })[2];
     assert.equal(absent?.state, "unchecked");
     assert.equal(absent?.detail, `当前 ${process.versions.node}，包里没有 engines.node，核对不了下限`);
   } finally {
@@ -103,13 +97,13 @@ test("produceInstall: 完整产品的 bin 全在 PATH 上才算可用，缺哪�
     mkdirSync(binDir);
 
     for (const bin of PRODUCT_COMMANDS) writeFileSync(join(binDir, bin), "");
-    const complete = withPath(binDir, () => produceInstall(ctxAt(root))[3]);
+    const complete = withPath(binDir, () => produceInstall({ identity: identityAt(root) })[3]);
     assert.equal(complete?.state, "ready");
     assert.equal(complete?.detail, `${PRODUCT_COMMANDS.length} 个都在 PATH 上`);
 
     const missing = PRODUCT_COMMANDS.slice(0, 2);
     for (const bin of missing) rmSync(join(binDir, bin));
-    const partial = withPath(binDir, () => produceInstall(ctxAt(root))[3]);
+    const partial = withPath(binDir, () => produceInstall({ identity: identityAt(root) })[3]);
     assert.equal(partial?.state, "unconfigured");
     assert.match(partial?.detail ?? "", new RegExp(`PATH 上缺 ${missing.join(", ")}`));
   } finally {

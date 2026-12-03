@@ -1,16 +1,14 @@
 // 宿主层：每个宿主的计划 vs 现状，以及换版后还没重连的入口。
 //
-// Design: cwd 和 configHome 由命令层传进来，这一层不读 process.cwd()、不在
-// 顶层读环境，测试直接喂临时目录就能断言行名、顺序和状态 — 换版记录也落在
-// 同一个家目录，所以按 configHome 组一个最小 env 去读，不再读 process.env；
-// 否则直接调这一层时查到的是真实家目录，和传进来的 ctx 对不上。
+// Design: cwd 和 configHome 由命令层传进来，这一层不读 process.cwd() 和环境；
+// 换版记录也从 configHome 算，跟 ctx 用同一个用户根。
 
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
 import { getHost, listHostIds } from "../../host-wiring/hosts";
-import { findInterrupted, wiringRoot } from "../../host-wiring/journal";
-import { computePlan } from "../../host-wiring/plan";
-import { readSwitchHistory } from "../../upgrade-record";
+import { computePlan, planConflictUnits } from "../../host-wiring/plan";
+import { probeInterruptedForHost } from "../../host-wiring/run";
+import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
 export function produceHost(ctx: DoctorContext): DiagEntry[] {
@@ -22,10 +20,9 @@ export function produceHost(ctx: DoctorContext): DiagEntry[] {
     if (!host) continue;
     try {
       const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
-      const roots = new Set(plan.files.map((file) => wiringRoot(file.file.scope, cwd, configHome)));
-      const interrupted = [...roots].map((root) => findInterrupted(root, host.id)).find(Boolean);
+      const interrupted = probeInterruptedForHost(host, cwd, configHome);
       const units = plan.files.flatMap((file) => file.units);
-      const conflicts = units.filter((unit) => unit.action === "conflict" || unit.action === "blocked");
+      const conflicts = planConflictUnits(plan);
       const pending = units.filter((unit) => unit.action === "add" || unit.action === "replace");
       const wired = !interrupted && conflicts.length === 0 && pending.length === 0;
       if (interrupted) {
@@ -89,7 +86,7 @@ export function produceHost(ctx: DoctorContext): DiagEntry[] {
   }
 
   {
-    const history = readSwitchHistory({ HOME: configHome, USERPROFILE: configHome });
+    const history = readSwitchHistoryFor(configHome);
     const latest = history[0];
     if (!latest) {
       entries.push({

@@ -350,7 +350,7 @@ function closeInterruptedRecord(
 
 /** 该宿主在各 scope 里最近一次没做完的操作（中断诊断用）。只看宿主注册的目录，
  *  跟计划方向无关——所以算计划之前就能探，不用为它多算一份计划。 */
-function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
+export function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
   const roots = new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)));
   return [...roots].map((r) => findInterrupted(r, host.id)).find((e) => e !== null) ?? null;
 }

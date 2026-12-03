@@ -10,7 +10,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ansUpgradeHistoryPath, ansUpgradePausePath } from "@anysearch-cli/store/paths";
+import { ansUpgradeHistoryPath, ansUpgradeHistoryPathFor, ansUpgradePausePath } from "@anysearch-cli/store/paths";
 import { atomicRename } from "./fs-atomic";
 import type { BuildStamp } from "./build-identity";
 
@@ -135,7 +135,16 @@ export function clearPauseRecord(env: NodeJS.ProcessEnv = process.env): void {
  * `SwitchRecord` 一致，否则 `status` 会照着半条记录报。
  */
 export function readSwitchHistory(env: NodeJS.ProcessEnv = process.env): SwitchRecord[] {
-  const parsed = readJson(ansUpgradeHistoryPath(env));
+  return readSwitchHistoryAt(ansUpgradeHistoryPath(env));
+}
+
+/** 换版历史，从已经解析好的家目录读（doctor 的 ctx 就带着这个根）。 */
+export function readSwitchHistoryFor(home: string): SwitchRecord[] {
+  return readSwitchHistoryAt(ansUpgradeHistoryPathFor(home));
+}
+
+function readSwitchHistoryAt(path: string): SwitchRecord[] {
+  const parsed = readJson(path);
   if (!Array.isArray(parsed)) return [];
   const records: SwitchRecord[] = [];
   for (const item of parsed) {

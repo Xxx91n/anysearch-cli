@@ -246,6 +246,11 @@ export function ansUpgradeHistoryPath(env: NodeJS.ProcessEnv = process.env): str
   return join(ansHomeDir(env), ".upgrade-history.json");
 }
 
+/** The same file for a caller that already resolved the home directory. */
+export function ansUpgradeHistoryPathFor(home: string): string {
+  return join(ansHomeDirFor(home), ".upgrade-history.json");
+}
+
 /** Recovery records written before an old global package is removed. */
 export function ansInstallMigrationsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(ansHomeDir(env), ".install-migrations");

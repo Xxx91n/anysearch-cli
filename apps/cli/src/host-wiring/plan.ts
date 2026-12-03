@@ -335,7 +335,12 @@ export function planHasWrites(plan: HostPlan, mode: PlanMode): boolean {
   ));
 }
 
+/** 计划里所有冲突/不安全的单元（要保留现场，不能覆盖）。 */
+export function planConflictUnits(plan: HostPlan): UnitPlan[] {
+  return plan.files.flatMap((f) => f.units.filter((u) => u.action === "conflict" || u.action === "blocked"));
+}
+
 /** 计划里有没有冲突/不安全（要先报告、不能直接写）。 */
 export function planHasConflicts(plan: HostPlan): boolean {
-  return plan.files.some((f) => f.units.some((u) => u.action === "conflict" || u.action === "blocked"));
+  return planConflictUnits(plan).length > 0;
 }
