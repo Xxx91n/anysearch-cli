@@ -38,11 +38,11 @@ export type UnitDef =
   };
 
 export interface HostFileDef {
-  /** project=项目根；user=宿主自己选定的用户级配置根。 */
+  /** 账本根：project=项目级 .ans；user=系统用户主目录下的 .ans。 */
   scope: "project" | "user";
   /** 宿主用户级配置根的覆盖；不是 GLOSSARY 的用户根（~/.ans）。没设时用 home 下的 fallback。 */
   userRoot?: { env: string; fallback: string };
-  /** 相对 scope 根的路径。 */
+  /** 相对目标文件根（scope 根或 userRoot）的路径。 */
   relPath: string;
   format: "jsonc" | "toml";
   units: UnitDef[];

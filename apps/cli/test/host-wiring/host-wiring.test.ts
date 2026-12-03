@@ -239,21 +239,23 @@ test("codex 接入：不设 CODEX_HOME 时仍写 ~/.codex/config.toml，journal 
   assert.equal(status.report?.hosts[0]?.files[0]?.path, target);
 });
 
-test("codex 接入：CODEX_HOME 空字符串按没设置处理", async () => {
-  const f = fixture();
-  const result = await runHostOperation("connect", "codex", {
-    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "" },
-  });
-  assert.equal(result.code, 0, f.lines.join("\n"));
-  assert.ok(existsSync(join(f.home, ".codex/config.toml")), "空值回退到 ~/.codex");
-  assert.ok(!existsSync(join(f.home, "config.toml")), "不会拿空串当根");
+test("codex 接入：CODEX_HOME 空串和纯空白都按没设置处理", async () => {
+  for (const value of ["", "   "]) {
+    const f = fixture();
+    const result = await runHostOperation("connect", "codex", {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: value },
+    });
+    assert.equal(result.code, 0, f.lines.join("\n"));
+    assert.ok(existsSync(join(f.home, ".codex/config.toml")), "空值回退到 ~/.codex");
+    assert.ok(!existsSync(join(f.home, "config.toml")), "不会拿空串当根");
 
-  const lines: string[] = [];
-  const status = runHostStatus(["codex"], {
-    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: "" },
-  });
-  assert.equal(status.code, 0, lines.join("\n"));
-  assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "空值的位置说明也回退");
+    const lines: string[] = [];
+    const status = runHostStatus(["codex"], {
+      stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: value },
+    });
+    assert.equal(status.code, 0, lines.join("\n"));
+    assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "空值的位置说明也回退");
+  }
 });
 
 test("computePlan：CODEX_HOME 的 ~ 和两端空白都展开", () => {
