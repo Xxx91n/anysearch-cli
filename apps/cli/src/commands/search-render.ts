@@ -88,9 +88,9 @@ export function renderSearchHuman(
     const entries = providerAnswers.length > 0
       ? providerAnswers
       : answers.map((text) => ({ provider: "unknown", text }));
-    const cap = answerTruncateCap;
+    const cap = answerTruncateCap ?? 0;
     for (const answer of entries) {
-      const truncated = cap !== undefined && cap > 0 && answer.text.length > cap;
+      const truncated = cap > 0 && answer.text.length > cap;
       const text = truncated ? answer.text.slice(0, cap) + "..." : answer.text;
       lines.push(
         "  [" + answer.provider + "] " + text +
