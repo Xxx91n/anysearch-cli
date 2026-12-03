@@ -37,9 +37,9 @@ export type UnitDef =
   };
 
 export interface HostFileDef {
-  /** project=项目根下；user=用户主目录下。 */
+  /** project=项目根；user=宿主自己选定的用户级配置根。 */
   scope: "project" | "user";
-  /** 用户级根可由环境变量覆盖；没设时用 home 下的 fallback。 */
+  /** 宿主用户级配置根的覆盖；不是 GLOSSARY 的用户根（~/.ans）。没设时用 home 下的 fallback。 */
   userRoot?: { env: string; fallback: string };
   /** 相对 scope 根的路径。 */
   relPath: string;
@@ -263,8 +263,8 @@ export function hookCommandFor(host: string): string | undefined {
   return [...found].find((command) => !command.endsWith("session-start"));
 }
 
-/** 用户级根的环境变量值；空字符串按没设置处理。 */
-export function userRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
+/** 宿主用户级配置根的环境变量值；空字符串按没设置处理。 */
+export function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
   if (!file.userRoot) return undefined;
   const value = env[file.userRoot.env];
   return value && value.length > 0 ? value : undefined;
@@ -274,7 +274,7 @@ export function userRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): stri
 function fileLocation(file: HostFileDef, env: NodeJS.ProcessEnv): string {
   if (file.scope === "project") return file.relPath;
   if (!file.userRoot) return `~/${file.relPath}`;
-  return userRootFromEnv(file, env) === undefined
+  return hostRootFromEnv(file, env) === undefined
     ? `~/${file.userRoot.fallback}/${file.relPath}`
     : `$${file.userRoot.env}/${file.relPath}`;
 }

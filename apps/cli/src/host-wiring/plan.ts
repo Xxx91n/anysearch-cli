@@ -12,7 +12,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { userRootFromEnv, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
+import { hostRootFromEnv, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
@@ -275,7 +275,7 @@ export function computePlan(
   const { projectRoot, home, env } = opts;
   const plan: HostPlan = { host, projectRoot, home, files: [] };
   for (const file of host.files) {
-    const envRoot = file.scope === "user" ? userRootFromEnv(file, env) : undefined;
+    const envRoot = file.scope === "user" ? hostRootFromEnv(file, env) : undefined;
     const base = file.scope === "project"
       ? projectRoot
       : envRoot ?? (file.userRoot ? join(home, file.userRoot.fallback) : home);
