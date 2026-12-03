@@ -95,12 +95,15 @@ function reportOf(args: {
   };
 }
 
-const result = (title: string, url: string, snippet: string): NormalizedResult => ({
-  title,
-  url,
-  snippet,
-  source: "anysearch",
-});
+const ABSTAIN_MARKER = {
+  abstain: true as const,
+  reason: "domain_filter_empty" as const,
+  domain: "docs",
+  preFiltered: 10,
+  postFiltered: 0,
+  gate: "post" as const,
+};
+const ABSTAIN_LINE = "abstain: no results within allowed docs domain(s) (pre-filtered 10, post-filtered 0, gate post)";
 
 test("answer page: results, answers, attribution, failed arm, cancelled arm", () => {
   const longSnippet = "x".repeat(201);
@@ -166,17 +169,9 @@ test("answer page: results, answers, attribution, failed arm, cancelled arm", ()
 });
 
 test("abstain: one structured line, no result page, no cancelled line", () => {
-  const abstain = {
-    abstain: true as const,
-    reason: "domain_filter_empty" as const,
-    domain: "docs",
-    preFiltered: 10,
-    postFiltered: 0,
-    gate: "post" as const,
-  };
   const report = reportOf({
     outcome: "abstain",
-    abstain,
+    abstain: ABSTAIN_MARKER,
     arms: {
       queried: ["anysearch"],
       answered: ["anysearch"],
@@ -193,7 +188,7 @@ test("abstain: one structured line, no result page, no cancelled line", () => {
     [
       'ans search: {"query":"q","mode":"fast"}',
       "---",
-      "abstain: no results within allowed docs domain(s) (pre-filtered 10, post-filtered 0, gate post)",
+      ABSTAIN_LINE,
       "---",
       "Providers queried: anysearch",
       "Providers absent (build failure): exa — permanent: missing/invalid credential — set the provider's API key env",
@@ -204,23 +199,14 @@ test("abstain: one structured line, no result page, no cancelled line", () => {
   assert.equal(text.includes("Results:"), false, "a refusal has no result count");
 });
 
-test("abstain beside a failed arm: the remedy still prints; a cut arm is not named", () => {
-  const abstain = {
-    abstain: true as const,
-    reason: "domain_filter_empty" as const,
-    domain: "docs",
-    preFiltered: 10,
-    postFiltered: 0,
-    gate: "post" as const,
-  };
+test("abstain beside a failed arm keeps the failed line and its remedy", () => {
   const report = reportOf({
     outcome: "abstain",
-    abstain,
+    abstain: ABSTAIN_MARKER,
     arms: {
-      queried: ["anysearch", "tavily", "exa"],
+      queried: ["anysearch", "tavily"],
       answered: ["anysearch"],
       failed: ["tavily"],
-      cancelled: ["exa"],
     },
     failures: [
       {
@@ -233,21 +219,19 @@ test("abstain beside a failed arm: the remedy still prints; a cut arm is not nam
     credentialSources: { status: "resolved", tavily: "user", exa: "none", anysearch: "none" },
   });
 
-  const text = stdoutOf(renderSearchHuman(report));
   assert.equal(
-    text,
+    stdoutOf(renderSearchHuman(report)),
     [
       'ans search: {"query":"q","mode":"fast"}',
       "---",
-      "abstain: no results within allowed docs domain(s) (pre-filtered 10, post-filtered 0, gate post)",
+      ABSTAIN_LINE,
       "---",
-      "Providers queried: anysearch, tavily, exa",
+      "Providers queried: anysearch, tavily",
       "Providers failed: tavily（key 来自用户凭据文件）",
       "  tavily: the upstream had a temporary problem — retry in a moment",
       "Elapsed: 9ms",
     ].join("\n") + "\n",
   );
-  assert.equal(text.includes("Providers cancelled"), false, "a refusal never names a cut arm, even when one was cut");
 });
 
 test("failed arms carry the report's credential wording, including a broken file", () => {
