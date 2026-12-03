@@ -50,7 +50,7 @@ function isVerifyLevel(value: string): value is HostVerifyLevel {
 }
 
 function rejectVerify(command: string, err: (text: string) => void): number {
-  err(`ans host: ${command} 不支持 --verify（只有 connect / repair 能带；--dry-run 不跑探针）\n`);
+  err(`ans host: ${command} 不支持 --verify（只有 connect / repair 能带）\n`);
   return 2;
 }
 
@@ -65,8 +65,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   const [command, ...rest] = args;
   let projectRoot: string | undefined;
   let dryRun = false;
-  let verify: HostVerifyLevel = "session";
-  let verifyGiven = false;
+  let verify: HostVerifyLevel | undefined;
   const positional: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
@@ -90,7 +89,6 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
         return 2;
       }
       verify = value;
-      verifyGiven = true;
       if (arg === "--verify") i++;
     } else if (arg.startsWith("-")) {
       err(`ans host: 不认识的参数 ${arg}\n${renderHelp()}`);
@@ -103,14 +101,14 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
   if (dryRun && (command === "list" || command === "status" || command === "preview")) {
     return rejectDryRun(command, err);
   }
-  if (verifyGiven && dryRun) {
+  if (verify !== undefined && dryRun) {
     err("ans host: --verify 不能和 --dry-run 一起用（预览不跑探针；接线以后再用 connect --verify 验）\n");
     return 2;
   }
-  if (verifyGiven && command !== "connect" && command !== "repair") {
+  if (verify !== undefined && command !== "connect" && command !== "repair") {
     return rejectVerify(command, err);
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verifyGiven ? { verify } : {}) };
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun, ...(verify ? { verify } : {}) };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);

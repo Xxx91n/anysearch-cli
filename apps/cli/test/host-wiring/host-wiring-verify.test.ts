@@ -147,17 +147,15 @@ test("connect 默认跑会话层：结论和 provenance 进 journal，也印在�
   });
   const text = f.lines.join("\n");
   assert.equal(result.code, 0, text);
-  assert.equal(result.checks?.length, 1);
-  assert.equal(result.checks?.[0].layer, "session");
-  assert.equal(result.checks?.[0].state, "ok", result.checks?.[0].detail);
-  assert.match(result.checks?.[0].provenance ?? "", /per-platform-verification/);
-  assert.match(text, /会话层：/, "成功文案印验证结论");
+  assert.match(text, /会话层（\d+ms）/, "成功文案印验证结论");
   assert.match(text, /来源：.*per-platform-verification/, "成功文案印 provenance");
 
   const entry = lastEntry(f);
   assert.equal(entry.status, "done");
+  assert.equal(entry.checks?.length, 1);
   assert.equal(entry.checks?.[0].layer, "session");
-  assert.equal(entry.checks?.[0].state, "ok");
+  assert.equal(entry.checks?.[0].state, "ok", entry.checks?.[0].detail);
+  assert.match(entry.checks?.[0].provenance ?? "", /per-platform-verification/);
 });
 
 test("--verify=config：不跑探针，journal 里没有 checks", async () => {
@@ -169,7 +167,6 @@ test("--verify=config：不跑探针，journal 里没有 checks", async () => {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config", verifyIo: { spawn },
   });
   assert.equal(result.code, 0, f.lines.join("\n"));
-  assert.equal(result.checks, undefined);
   assert.ok(!f.lines.join("\n").includes("装完验证"), "不打印没跑的层");
   assert.ok(!("checks" in lastEntry(f)), "账本里不写 checks");
 });
@@ -181,8 +178,7 @@ test("会话层 failed：退 1，但 entry.status 仍是 done（不参与恢复�
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: { spawn },
   });
   assert.equal(result.code, 1);
-  assert.equal(result.checks?.[0].state, "failed");
-  assert.match(f.lines.join("\n"), /!\s+会话层：stdout 是空的/);
+  assert.match(f.lines.join("\n"), /!\s+会话层（\d+ms）\n\s+stdout 是空的/);
   const entry = lastEntry(f);
   assert.equal(entry.status, "done", "配置层写成了，会话层失败不改 status");
   assert.equal(entry.checks?.[0].state, "failed");
@@ -198,9 +194,9 @@ test("--verify=deep：会话层再加进程层，顺序固定", async () => {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: { spawn },
   });
   assert.equal(result.code, 0, f.lines.join("\n"));
-  assert.deepEqual(result.checks?.map((check) => check.layer), ["session", "process"]);
-  assert.ok(result.checks?.every((check) => check.state === "ok"));
-  assert.deepEqual(lastEntry(f).checks?.map((check) => check.layer), ["session", "process"]);
+  const checks = lastEntry(f).checks ?? [];
+  assert.deepEqual(checks.map((check) => check.layer), ["session", "process"]);
+  assert.ok(checks.every((check) => check.state === "ok"));
 });
 
 test("幂等 repair 只重跑探测：文件一个字节不动，checks 另记一条 done", async () => {
@@ -222,7 +218,7 @@ test("幂等 repair 只重跑探测：文件一个字节不动，checks 另记�
   assert.equal(repaired.code, 0, f.lines.join("\n"));
   assert.equal(healthy.children.length, 1, "repair 重跑了探针");
   assert.match(f.lines.join("\n"), /没有需要改动的条目（幂等）/);
-  assert.match(f.lines.join("\n"), /会话层：/);
+  assert.match(f.lines.join("\n"), /会话层（\d+ms）/);
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), beforeMcp);
   assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), beforeSettings);
 
@@ -241,6 +237,27 @@ test("--verify 重复出现时后者覆盖：deep 在前、config 在后，不�
   assert.ok(!("checks" in lastEntry(f)), "最后一个档位是 config，账本里没有 checks");
 });
 
+test("探针还没跑完，done 记录已经落盘：不会把写完的配置误报成中断", async () => {
+  const f = prepared();
+  const spawned = Promise.withResolvers<void>();
+  const pending = runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    verifyIo: {
+      spawn: () => {
+        spawned.resolve();
+        return new FakeChild().asChild(); // 永不退出、永不回包
+      },
+      timeoutMs: 50,
+      killGraceMs: 5,
+    },
+  });
+  await spawned.promise;
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "done", "配置写完了就先记 done");
+  assert.ok(!("checks" in entry), "探针结论还没出来");
+  assert.equal((await pending).code, 1);
+});
+
 test("探测超时：退 1，结论记 failed，entry 仍是 done", async () => {
   const f = prepared();
   const { spawn } = spawnStub(() => { /* 永不退出，也不回包 */ });
@@ -249,9 +266,10 @@ test("探测超时：退 1，结论记 failed，entry 仍是 done", async () => 
     verifyIo: { spawn, timeoutMs: 20, killGraceMs: 5 },
   });
   assert.equal(result.code, 1);
-  assert.equal(result.checks?.[0].state, "failed");
-  assert.match(result.checks?.[0].detail ?? "", /20ms 内没有退出/);
-  assert.equal(lastEntry(f).status, "done");
+  const entry = lastEntry(f);
+  assert.equal(entry.checks?.[0].state, "failed");
+  assert.match(entry.checks?.[0].detail ?? "", /20ms 内没有退出/);
+  assert.equal(entry.status, "done");
 });
 
 test("--verify=deep 的进程层失败：退 1，配置层的 done 不变", async () => {
@@ -264,8 +282,9 @@ test("--verify=deep 的进程层失败：退 1，配置层的 done 不变", asyn
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: { spawn },
   });
   assert.equal(result.code, 1);
-  assert.equal(result.checks?.find((check) => check.layer === "process")?.state, "failed");
-  assert.equal(lastEntry(f).status, "done");
+  const entry = lastEntry(f);
+  assert.equal(entry.checks?.find((check) => check.layer === "process")?.state, "failed");
+  assert.equal(entry.status, "done");
 });
 
 test("repair 续收 remove 时显式带 --verify：说清跳过，不冒充验过", async () => {
@@ -280,7 +299,7 @@ test("repair 续收 remove 时显式带 --verify：说清跳过，不冒充验�
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep", verifyIo: false,
   });
   assert.match(f.lines.join("\n"), /跳过探测/);
-  assert.equal(result.checks, undefined);
+  assert.ok(!("checks" in lastEntry(f)));
 });
 
 test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", async () => {

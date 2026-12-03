@@ -62,8 +62,6 @@ export type HostVerifyLevel = "config" | "session" | "deep";
 export interface HostRunResult {
   code: number;
   plan?: HostPlan;
-  /** 本次实际跑的装完验证结论；没跑（--verify=config / remove / dry-run）时没有。 */
-  checks?: JournalCheck[];
 }
 
 function newEntryId(): string {
@@ -429,21 +427,15 @@ function verifyLayersOf(level: HostVerifyLevel): CheckLayer[] {
   return level === "config" ? [] : level === "deep" ? ["session", "process"] : ["session"];
 }
 
-/**
- * 探针跑当前这份产品。宿主每个 scope 各验一次（今天每个宿主只落一个 scope，
- * 这里仍按 scope 分组，免得以后加文件时漏验）。
- */
+/** 探针跑当前这份产品。今天每个宿主只落一个 scope；出现多 scope 的宿主时再拆。 */
 async function runVerifyChecks(
   host: HostDef,
   layers: readonly CheckLayer[],
   io: VerifyIo | false | undefined,
 ): Promise<JournalCheck[]> {
-  if (layers.length === 0 || io === false) return [];
-  const checks: JournalCheck[] = [];
-  for (const scope of new Set(host.files.map((file) => file.scope))) {
-    checks.push(...await verifyHost(host.id, scope, layers, io ?? {}));
-  }
-  return checks;
+  const scope = host.files[0]?.scope;
+  if (!scope || layers.length === 0 || io === false) return [];
+  return verifyHost(host.id, scope, layers, io ?? {});
 }
 
 /** 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。 */
@@ -451,7 +443,8 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
   if (checks.length === 0) return [];
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
-    lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}：${check.detail}（${check.ms}ms）`);
+    lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
+    for (const line of check.detail.split(/\r?\n/)) lines.push(`     ${line}`);
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   return lines;
@@ -579,18 +572,13 @@ export async function runHostOperation(
   if (!writes) {
     // Design: 配置层没活干不等于宿主能用 — connect / repair 仍然重跑选定的探测层；
     // remove 方向（含 repair 续收 remove）不验，线都拔了，探针没有意义。
-    const probeIdempotent = async (): Promise<JournalCheck[]> => {
-      if (effectiveMode === "remove") return [];
-      const checks = await runVerifyChecks(host, verifyLayers, opts.verifyIo);
-      recordVerifyEntry(op, host.id, roots, checks);
-      return checks;
-    };
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const checks = await probeIdempotent();
+      const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+      recordVerifyEntry(op, host.id, roots, checks);
       for (const line of renderVerifyChecks(checks)) out(line + "\n");
-      return { code: checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
+      return { code: checksAllOk(checks) ? 0 : 1, plan };
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
@@ -753,16 +741,10 @@ export async function runHostOperation(
     }
   }
 
-  // ---- 装完验证：配置层之外再跑探针 ----
-  // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
-  const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
-  for (const line of renderVerifyChecks(checks)) out(line + "\n");
-
-  // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
-  for (const line of foreignKept) out(line + "\n");
-
-  // journal 收尾：done 行。基线记全单元（不只本次动过的）：unchanged 的单元也
-  // 记下来，下次用户改动时归因才准（是「你改过」而不是「没有写入记录」）。
+  // journal 收尾先落 done：探针最长 60 秒，不能让它把「配置已经写完」拖成
+  // 一条中断记录，让下次 status 误报「有文件写了但没验证」。
+  // 基线记全单元（不只本次动过的）：unchanged 的单元也记下来，下次用户改动时
+  // 归因才准（是「你改过」而不是「没有写入记录」）。
   if (effectiveMode !== "remove") {
     for (const file of plan.files) {
       for (const unit of file.units) {
@@ -770,13 +752,24 @@ export async function runHostOperation(
       }
     }
   }
-  for (const root of roots) {
-    appendEntry(root, {
-      ...plannedEntry, status: verified ? "done" : "partial",
-      files: [...fileRecords], units: effectiveMode === "remove" ? {} : { ...unitsAfter },
-      ...(checks.length > 0 ? { checks } : {}),
-    });
+  const finalEntry: JournalEntry = {
+    ...plannedEntry, status: verified ? "done" : "partial",
+    files: [...fileRecords], units: effectiveMode === "remove" ? {} : { ...unitsAfter },
+  };
+  for (const root of roots) appendEntry(root, finalEntry);
+
+  // ---- 装完验证：配置层之外再跑探针 ----
+  // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
+  const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+  for (const line of renderVerifyChecks(checks)) out(line + "\n");
+  if (checks.length > 0) {
+    // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
+    const checkEntry: JournalEntry = { ...finalEntry, ts: new Date().toISOString(), checks };
+    for (const root of roots) appendEntry(root, checkEntry);
   }
+
+  // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
+  for (const line of foreignKept) out(line + "\n");
 
   // ---- 收尾 ----
   if (verified && checksAllOk(checks)) {
@@ -790,9 +783,9 @@ export async function runHostOperation(
   } else if (!verified) {
     out(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
   } else {
-    out(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑一次 --verify。\n`);
+    out(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ans host ${op} ${host.id} --verify=${verifyLevel}。\n`);
   }
-  return { code: verified && checksAllOk(checks) ? 0 : 1, plan, checks: checks.length > 0 ? checks : undefined };
+  return { code: verified && checksAllOk(checks) ? 0 : 1, plan };
 }
 
 // ---------------------------------------------------------------------------
