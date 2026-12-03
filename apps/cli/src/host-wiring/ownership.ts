@@ -9,10 +9,7 @@
 // 的手写条目当成自己的删掉。
 
 import { PRODUCT_COMMANDS, PRODUCT_SCOPE, MANAGED_PACKAGE_SEGMENT } from "../install-layout.js";
-
-function escapeRegex(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+import { escapeRegex } from "../regex-escape.js";
 
 const WIN_EXT = "(?:\\.(?:cmd|exe|bat|ps1))?";
 

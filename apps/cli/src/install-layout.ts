@@ -16,13 +16,14 @@
 //     不动。
 //   - 旧包里没有产品包：只报"这里没有装过"，不替人装。
 //
-// 只用 node 内置模块（加本仓库那个同样只依赖 node:fs 的 fs-atomic）：这个模块会
+// 只用 node 内置模块（加本仓库同样零第三方依赖的 fs-atomic / regex-escape）：这个模块会
 // 被编译成可以单独 `node dist/migrate-install.js` 跑的入口，那条路必须在全局命令
 // 坏掉的时候也能走通（新包的 bin 还没链接上、旧包的 `ans` 还占着名字），所以它
 // 不能依赖任何第三方包。
 
 import { spawnSync } from "node:child_process";
 import { atomicRename } from "./fs-atomic";
+import { escapeRegex } from "./regex-escape";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -44,7 +45,13 @@ export const PRODUCT_SCOPE = "@anysearch-cli";
 /** 完整产品的包名：只有一个包，全部命令都该来自它。 */
 export const PRODUCT_PACKAGE = `${PRODUCT_SCOPE}/cli`;
 
-/** 本作用域下合法包名段的字符集（与 MANAGED_PACKAGE_NAME / ownership.ts 共用）。 */
+/**
+ * 本作用域下合法包名段的字符集（与 MANAGED_PACKAGE_NAME / ownership.ts 共用）。
+ *
+ * 安全边界：`MANAGED_PACKAGE_NAME` 用它把来自外部 `package.json` 的包名钉死在
+ * 字母/数字/点/下划线/短横线内，防止 Windows 上经由 `cmd.exe` 跑 `npm rm -g` 时
+ * 混入 `&`、`|`、`^`、空白或引号造成命令注入。这里只能收紧，绝不能为了放宽匹配而加宽字符集。
+ */
 export const MANAGED_PACKAGE_SEGMENT = "[a-z0-9][a-z0-9._-]*";
 
 /** 一条命令现在归谁。 */
@@ -214,6 +221,8 @@ export function unsafePrefixForShell(prefix: string): boolean {
 /** 撞上那种前缀时统一的一句话，预览和报错都用它。 */
 export const PERCENT_PREFIX_NOTE = "这个前缀里有 %，Windows 会把它当环境变量展开，命令别照抄，先换个不含 % 的路径";
 
+const PRODUCT_SCOPE_PATTERN = escapeRegex(PRODUCT_SCOPE);
+
 /**
  * 能被本命令管理的包名形状。
  *
@@ -222,7 +231,7 @@ export const PERCENT_PREFIX_NOTE = "这个前缀里有 %，Windows 会把它当�
  * node_modules 里的 package.json，不是代码里的常量，所以在入口就把形状钉死。
  */
 const MANAGED_PACKAGE_NAME = new RegExp(
-  `^${PRODUCT_SCOPE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\/${MANAGED_PACKAGE_SEGMENT}$`,
+  `^${PRODUCT_SCOPE_PATTERN}\\/${MANAGED_PACKAGE_SEGMENT}$`,
 );
 
 /** 读一个包的 name/version/bin，读不出来（或名字不是本 scope 的形状）就是 null。 */
@@ -249,7 +258,7 @@ function readPackageManifest(dir: string): InstalledProductPackage | null {
  * 报告里混进无关的东西。
  */
 export function installedProductPackages(prefix: string): InstalledProductPackage[] {
-  const scopeDir = join(globalNodeModules(prefix), "@anysearch-cli");
+  const scopeDir = join(globalNodeModules(prefix), PRODUCT_SCOPE);
   let names: string[];
   try {
     names = readdirSync(scopeDir);
@@ -270,11 +279,11 @@ export function installedProductPackages(prefix: string): InstalledProductPackag
  * 一个正则两处用：符号链接的目标是一段路径，Windows 的 .cmd 是一段脚本，包名
  * 在两处的写法一样。两份正则会慢慢长得不一样，最后一份认得出、另一份认不出。
  */
-const PACKAGE_IN_PATH = /node_modules[\\/]@anysearch-cli[\\/]([^\\/"'\s]+)/;
+const PACKAGE_IN_PATH = new RegExp(`node_modules[\\\\/]${PRODUCT_SCOPE_PATTERN}[\\\\/]([^\\\\/"'\\s]+)`);
 
 function packageNameIn(text: string): string | null {
   const match = text.match(PACKAGE_IN_PATH);
-  return match ? "@anysearch-cli/" + match[1] : null;
+  return match ? `${PRODUCT_SCOPE}/${match[1]}` : null;
 }
 
 interface ShimReading {
@@ -703,7 +712,7 @@ export function describeInspection(inspection: InstallInspection): string {
   const lines: string[] = [];
   lines.push("[安装] npm 全局前缀：" + inspection.prefix + "（来源：" + inspection.prefixSource + "）");
   if (inspection.packages.length === 0) {
-    lines.push("[安装] 这个前缀里没有任何 @anysearch-cli 包");
+    lines.push(`[安装] 这个前缀里没有任何 ${PRODUCT_SCOPE} 包`);
   } else {
     lines.push("[安装] 装着的产品包：");
     for (const pkg of inspection.packages) {

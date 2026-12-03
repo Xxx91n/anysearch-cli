@@ -373,20 +373,11 @@ function opLabelOf(op: HostOp | "preview"): string {
   return op === "repair" ? "修复" : "移除";
 }
 
-/** 移除撞上别人同名条目时的收尾句：预览（dry-run）保留「本次一个字节都没写」，真跑保留「文件一个都没动」。 */
-function foreignKeptConclusion(prefix: string, mode: "dry-run" | "real", tail = ""): string {
-  const untouched = mode === "dry-run" ? "本次一个字节都没写" : "文件一个都没动";
-  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${tail}；${untouched}。`;
-}
+const UNTOUCHED_PHRASE = { "dry-run": "本次一个字节都没写", real: "文件一个都没动" } as const;
 
-/** 无事可做时的结论句：跟操作走，remove 不说「接入无需改动」，撞上别人的条目不拿「幂等」糊过去。 */
-function idleConclusion(mode: PlanMode, op: HostOp | "preview", hasForeignKept = false): string {
-  if (mode === "remove") {
-    return hasForeignKept
-      ? foreignKeptConclusion("结论：", "dry-run")
-      : "结论：没有我们的条目，无需移除（幂等）。";
-  }
-  return `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）。`;
+/** 移除撞上别人同名条目时的收尾句：预览与真跑共用同一份留存说明。 */
+function foreignKeptConclusion(prefix: string, kind: keyof typeof UNTOUCHED_PHRASE, tail = ""): string {
+  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${tail}；${UNTOUCHED_PHRASE[kind]}。`;
 }
 
 /** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
@@ -489,14 +480,14 @@ export function runHostOperation(
     for (const line of renderPlan(plan, effectiveMode)) out(line + "\n");
     if (blocked) {
       // 计划里已经把每个单元（含 + / -）列全了；dry-run 本来就不写，「一起放弃」没意义。
-      out("结论：上面 ! 的冲突/阻塞要先处理；本次一个字节都没写。\n");
+      out(`结论：上面 ! 的冲突/阻塞要先处理；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
       if (!verifyInterruptedRecord(plan, interruptedBefore, out)) {
-        out(closeoutFailedLine("结论：") + "本次一个字节都没写。\n");
+        out(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
         return { code: 1, plan };
       }
       out("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
@@ -506,10 +497,18 @@ export function runHostOperation(
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       out(foreignKept.length > 0
         ? foreignKeptConclusion("结论：", "dry-run", "，中断也没续上（上面那条）") + "\n"
-        : "结论：没有要改的条目，中断也没续上（上面那条）；本次一个字节都没写。\n");
+        : `结论：没有要改的条目，中断也没续上（上面那条）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
-    out(writes ? "结论：会改上面这些；本次一个字节都没写。\n" : idleConclusion(effectiveMode, op, foreignKept.length > 0) + "\n");
+    if (writes) {
+      out(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+    } else if (foreignKept.length > 0) {
+      out(foreignKeptConclusion("结论：", "dry-run") + "\n");
+    } else {
+      out(effectiveMode === "remove"
+        ? `结论：没有我们的条目，无需移除（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`
+        : `结论：已经是想要的形态，${opLabelOf(op)}无需改动（幂等）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
+    }
     return { code: 0, plan };
   }
 
@@ -528,11 +527,11 @@ export function runHostOperation(
       if (closed) {
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
         for (const line of foreignKept) out(line + "\n");
-        out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，文件一个没动）。\n`);
+        out(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
         return { code: 0, plan };
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
-      out(closeoutFailedLine(`修复 ${host.id}：`) + "这次没写文件。\n");
+      out(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
       return { code: 1, plan };
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
@@ -542,7 +541,7 @@ export function runHostOperation(
       out(interruptionNotice(pendingInterruption, host.id, false));
       out(foreignKept.length > 0
         ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real", "，中断没续上，所以不退 0") + "\n"
-        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，文件一个都没动；中断没续上，所以不退 0。\n`);
+        : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；中断没续上，所以不退 0。\n`);
       return { code: 1, plan };
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
@@ -550,7 +549,7 @@ export function runHostOperation(
     for (const line of foreignKept) out(line + "\n");
     out(foreignKept.length > 0
       ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real") + "\n"
-      : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），文件一个都没动。\n`);
+      : `${opLabelOf(op)} ${host.id}：没有需要改动的条目（幂等），${UNTOUCHED_PHRASE.real}。\n`);
     return { code: 0, plan };
   }
 
