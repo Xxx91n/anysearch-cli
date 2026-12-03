@@ -272,33 +272,34 @@ function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | un
 }
 
 type HostUserRoot =
-  | { ok: true; base: string; label: string }
-  | { ok: false; label: string; value: string };
+  | { ok: true; kind: "fallback"; name: string; fallback: string; label: string }
+  | { ok: true; kind: "absolute"; name: string; value: string; label: string }
+  | { ok: false; kind: "invalid"; name: string; value: string; label: string };
 
-/** 用户级宿主的根只在这里解析一次：校验和写盘都用它。 */
-function resolveHostUserRoot(
-  file: HostFileDef,
-  home: string,
-  env: NodeJS.ProcessEnv,
-): HostUserRoot | null {
+/** 用户级宿主的根只在这里解析一次：校验、写盘和显示都用它。 */
+function parseHostUserRoot(file: HostFileDef, env: NodeJS.ProcessEnv): HostUserRoot | null {
   if (file.scope !== "user" || !file.userRoot) return null;
+  const name = file.userRoot.env;
   const value = hostRootFromEnv(file, env);
   if (value === undefined) {
-    return { ok: true, base: resolve(home, file.userRoot.fallback), label: `~/${file.userRoot.fallback}` };
+    return { ok: true, kind: "fallback", name, fallback: file.userRoot.fallback, label: `~/${file.userRoot.fallback}` };
   }
-  const label = `$${file.userRoot.env}`;
+  const label = `$${name}`;
   return isAbsolute(value)
-    ? { ok: true, base: resolve(value), label }
-    : { ok: false, label, value };
+    ? { ok: true, kind: "absolute", name, value, label }
+    : { ok: false, kind: "invalid", name, value, label };
+}
+
+function hostRootErrorMessage(name: string, value: string): string {
+  return `${name} 得是绝对路径，现在是「${value}」；改一下再试`;
 }
 
 /** 宿主用户级根必须是绝对路径；相对路径不猜基准，直接当用法错。 */
 export function hostRootProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
   for (const file of host.files) {
-    const root = resolveHostUserRoot(file, "", env);
+    const root = parseHostUserRoot(file, env);
     if (root && !root.ok) {
-      const name = file.userRoot?.env ?? "用户级根";
-      return `宿主 ${host.id} 的 ${name} 得是绝对路径，现在是「${root.value}」；改一下再试`;
+      return `宿主 ${host.id} 的 ${hostRootErrorMessage(root.name, root.value)}`;
     }
   }
   return null;
@@ -312,10 +313,13 @@ function hostFileBase(
   env: NodeJS.ProcessEnv,
 ): string {
   if (file.scope === "project") return projectRoot;
-  const root = resolveHostUserRoot(file, home, env);
+  const root = parseHostUserRoot(file, env);
   if (!root) return home;
-  if (!root.ok) throw new Error(`宿主用户级配置根必须是绝对路径：${root.value}`);
-  return root.base;
+  switch (root.kind) {
+    case "fallback": return resolve(home, root.fallback);
+    case "absolute": return resolve(root.value);
+    case "invalid": throw new Error(hostRootErrorMessage(root.name, root.value));
+  }
 }
 
 /** 目标文件的绝对路径：计划、journal 和中断查询共用同一份拼法。 */
@@ -331,7 +335,7 @@ export function hostFilePath(
 /** 一个文件的位置说法：项目级写相对路径，用户级根按环境变量或 fallback 显示。 */
 function fileLocation(file: HostFileDef, env: NodeJS.ProcessEnv): string {
   if (file.scope === "project") return file.relPath;
-  const root = resolveHostUserRoot(file, "", env);
+  const root = parseHostUserRoot(file, env);
   return `${root?.label ?? "~"}/${file.relPath}`;
 }
 
