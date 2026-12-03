@@ -276,7 +276,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
             name: "正文块向量",
             state: "unconfigured",
             mode: "offline",
-            detail: "库里还没有可读的块表或正文列（新库还没被会话库补全，或是旧库）；下次 ans 打开时建表，老正文跑 ans memory backfill-vectors 补块",
+            detail: "库里还没有可读的块表或正文列（新库还没被会话库补全，或是旧库）；下次 ans 打开时建表，老正文跑 " + BACKFILL_COMMAND + " 补块",
           });
         } else {
           const chunk = chunkBacklogReport(backlog, model);

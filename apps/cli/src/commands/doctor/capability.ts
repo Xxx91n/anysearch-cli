@@ -308,7 +308,7 @@ async function produceMemorySmoke(): Promise<DiagEntry[]> {
           name: "vector arm",
           state: "unconfigured",
           mode: "offline",
-          detail: "@anysearch-cli/embedding absent — FTS-only; enable: npm i -g @anysearch-cli/embedding (pnpm add -g @anysearch-cli/embedding) && " + BACKFILL_COMMAND,
+          detail: `@anysearch-cli/embedding absent — FTS-only; enable: npm i -g @anysearch-cli/embedding (pnpm add -g @anysearch-cli/embedding) && ${BACKFILL_COMMAND}`,
         });
       } else {
         entries.push({
