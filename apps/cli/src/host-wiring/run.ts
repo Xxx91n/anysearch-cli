@@ -45,6 +45,8 @@ export interface HostRunOptions {
   dryRun?: boolean;
   /** stdout 只出一份 JSON 文档；人话全走 stderr。 */
   json?: boolean;
+  /** 实际调用的命令（含参数），只写进 JSON 的 command 字段。 */
+  command?: string;
   /** 写盘的可注入点（测试用；不传时行为不变）。 */
   write?: HostWriteSeam;
 }
@@ -502,7 +504,7 @@ export function runHostOperation(
   // --json：stdout 只留一份文档，人话一律改走 stderr。真跑只认实际写过的文件；
   // 只有 dry-run 才给没落盘的文件按计划后文本算 afterHash。
   const human = opts.json ? err : out;
-  const afterTexts = new Map<string, string | null>();
+  const afterTexts = new Map<string, string>();
   const backups = new Map<string, string>();
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
@@ -511,17 +513,21 @@ export function runHostOperation(
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         const afterText = wrote
-          ? afterTexts.get(file.absPath)!
+          ? afterTexts.get(file.absPath) ?? null
           : dryRun ? plannedAfterText(file, effectiveMode) : null;
+        const willWrite = actingUnitsOf(file, effectiveMode).length > 0;
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
+          // dry-run 算不出计划后文本时留一个可辨信号，别让字段凭空消失。
+          ...(dryRun && afterText === null && willWrite ? { afterHashUnavailable: "计划后文本算不出来" } : {}),
           exists: wrote ? true : file.exists,
+          ...(dryRun ? {} : { written: wrote }),
           ...(wrote && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
         });
       });
       out(JSON.stringify(operationJson({
-        command: `ans host ${op}`,
+        command: opts.command ?? `ans host ${op}`,
         action: op === "preview" ? "connect" : op,
         host: host.id,
         projectRoot,
@@ -928,8 +934,14 @@ export function runHostStatus(
   for (const item of capability.env) {
     lines.push(`  · ${item.key}：${item.set ? "已设置" : "未设置"}`);
   }
-  lines.push(`  · 模型 provider：${capability.provider.configured ? `已配置（${capability.provider.source ?? "?"} 层）` : "未配置"}`);
-  lines.push(`  · 模型 model：${capability.model.configured ? `已配置（${capability.model.source ?? "?"} 层）` : "未配置"}`);
+  const providerLabel = capability.provider.configured
+    ? (capability.provider.source ? `已配置（${capability.provider.source} 层）` : "已配置（来源未知）")
+    : "未配置";
+  const modelLabel = capability.model.configured
+    ? (capability.model.source ? `已配置（${capability.model.source} 层）` : "已配置（来源未知）")
+    : "未配置";
+  lines.push(`  · 模型 provider：${providerLabel}`);
+  lines.push(`  · 模型 model：${modelLabel}`);
   lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
 
   for (const { host } of rendered) {
@@ -939,7 +951,7 @@ export function runHostStatus(
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
-      command: hostIds.length === 0 ? "ans host status" : `ans host status ${hostIds.join(" ")}`,
+      command: opts.command ?? (hostIds.length === 0 ? "ans host status" : `ans host status ${hostIds.join(" ")}`),
       host: hostIds.length === 1 ? hostIds[0] : null,
       projectRoot,
       exitCode: code,

@@ -330,6 +330,7 @@ test("真跑撞冲突：没写的文件不给 afterHash / backup", () => {
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "一个字节没写就不能有 afterHash");
     assert.ok(!("backup" in file), "没进写阶段就没有备份");
+    assert.equal(file.written, false, "真跑要给「这次写没写」的标记");
   }
 });
 
@@ -350,6 +351,7 @@ test("写盘失败：备份发生了也不在文档里报 backup", () => {
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "没写成功就没有 afterHash");
     assert.ok(!("backup" in file), "backup 只证明写成功，不证明备份发生过");
+    assert.equal(file.written, false, "中途失败也要能看出这个文件没写");
   }
 });
 
@@ -361,6 +363,7 @@ test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", ()
   for (const file of doc.files) {
     assert.equal(file.exists, true, "写成功后 exists 要按盘上事实翻");
     assert.equal(typeof file.afterHash, "string");
+    assert.equal(file.written, true, "写成功要给 written: true");
     assert.ok(!("backup" in file), "新建文件没有原文可备份");
   }
 });
@@ -391,6 +394,7 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "status 是只读快照，不给 afterHash");
     assert.ok(!("backup" in file), "status 没写过盘，不给 backup");
+    assert.ok(!("written" in file), "status 不是执行记录，不给 written");
     assert.equal(file.host, "claude", "按宿主分组时每条文件标出宿主");
   }
   assert.equal(doc.files.length, doc.hosts![0].files.length, "顶层 files 是所有宿主的合集");
@@ -448,4 +452,5 @@ test("--json + --dry-run 合法：CLI 层说清 dryRun 且不写文件", async (
   assert.equal(doc.action, "connect");
   assert.equal(doc.dryRun, true);
   assert.ok(doc.summary.add > 0);
+  assert.equal(doc.command, "ans host connect claude --json --dry-run", "command 记录实际 argv");
 });

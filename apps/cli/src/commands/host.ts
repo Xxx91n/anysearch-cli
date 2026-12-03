@@ -35,7 +35,7 @@ Options:
   --help, -h               Show this help
 
 说明：配置写入不代表宿主已生效——信任、重启等待办见每条命令的输出。
---json 下 stdout 只有那一份文档，人话全走 stderr；用法错（退 2）不产出文档。
+--json 下 stdout 只有那一份文档，人话全走 stderr；用法错（退 2）和 --help 不产文档。
 Exit codes: 0 做到了 / 本来就到位 / 预览没有阻塞 · 1 证明不了（冲突、读不出、写或验证失败、中断没收尾） · 2 用法错误
 `;
 }
@@ -93,7 +93,7 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
     return 2;
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, json };
+  const merged = { stdout: out, stderr: err, projectRoot, dryRun, json, command: `ans host ${args.join(" ")}` };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);

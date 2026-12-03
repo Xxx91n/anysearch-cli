@@ -78,7 +78,7 @@ import { probeDetail, probeState } from "../probe-report";
 import { accessSync, constants, existsSync } from "node:fs";
 import path from "node:path";
 import { BROKEN_FILE_LABEL, describeCredentialSource, describeUnconfiguredSource } from "./search-abstain";
-import { PKG_VERSION } from "../version";
+import { PKG_VERSION } from "../version.js";
 
 const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
 
