@@ -8,37 +8,17 @@
 // --live 是唯一联网的开关：只打有 key 的那几家信息源的免费面，没配 key 的源跳过不探；
 // 不跑真搜索、不花额度；模型不验。
 
-import { errorText } from "../error-text.js";
-import {
-  MANUAL_RECOVERY_NOTE,
-  ansHomeDir,
-  ensureUserRootProtected,
-  existingUserRoots,
-  preMigrationBackupPath,
-  preMigrationRecordPath,
-  readChunkVectorBacklogFile,
-  readPermissionsRecord,
-  permissionsRecordUsable,
-  permissionsRecordCovers,
-  embeddingModelId,
-  EMBEDDING_MODEL_UNAVAILABLE,
-  readMemoryVectorBacklogFile,
-  readMigrationStatus,
-  type ChunkVectorBacklog,
-  type MigrationLayoutStatus,
-  resolveSearchCredentials,
-} from "@anysearch-cli/store";
-import { resolveDbPath } from "@anysearch-cli/kernel";
+import { resolveSearchCredentials } from "@anysearch-cli/store";
 import { readUserCredentials, resolveConfigHome } from "../config-llm";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
 import type { DoctorContext } from "./doctor/context";
-import { BACKFILL_COMMAND } from "./memory";
+import { runPermissionFix, type PermissionFixResult } from "./doctor/repair";
 import { produceCapability } from "./doctor/capability";
+import { produceData } from "./doctor/data";
 import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
-import { accessSync, constants, existsSync } from "node:fs";
-import path from "node:path";
+import { collectLayers, type DoctorLayer } from "./doctor/layers";
 import { PKG_VERSION } from "../version";
 
 const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
@@ -67,43 +47,6 @@ export interface DoctorOptions {
   endpoints?: DoctorContext["endpoints"];
 }
 
-/** 正文块向量这一行的状态和说明。积压判定只在这里算一次，state 和 detail 不会走散。 */
-function chunkBacklogReport(backlog: ChunkVectorBacklog, chunkModel: string): { state: "ready" | "unconfigured"; detail: string } {
-  const facts = [`已补 ${backlog.embedded} 块 / 待补 ${backlog.pending} 块`];
-  if (chunkModel === EMBEDDING_MODEL_UNAVAILABLE) {
-    facts.push("按任意模型统计（embedding 包用不了：没装或加载失败）");
-  }
-  if (backlog.pagesWithoutChunks > 0) {
-    facts.push(`${backlog.pagesWithoutChunks} 页有正文但节或块缺失，关键词也搜不到`);
-  }
-  // 只按当前模型的向量数判断截断，别的模型留下的旧行不算。
-  if (chunkModel !== EMBEDDING_MODEL_UNAVAILABLE && backlog.embedded > backlog.vectorScanLimit) {
-    facts.push(`当前模型的块向量 ${backlog.embedded} 条，检索只扫最近 ${backlog.vectorScanLimit} 条（更老的正文只剩关键词那条）`);
-  }
-  const needsBlocks = backlog.pagesWithoutChunks > 0;
-  const needsVectors = backlog.pending > 0;
-  let repair: string;
-  if (chunkModel === EMBEDDING_MODEL_UNAVAILABLE) {
-    if (needsBlocks || needsVectors) {
-      repair = needsBlocks
-        ? "跑 " + BACKFILL_COMMAND + " 可重建缺块；块向量要等 embedding 包可用后才能补"
-        : "块向量现在补不了（embedding 包用不了）";
-    } else {
-      repair = "现在没东西要补；包没装只影响块向量这条路，关键词照常";
-    }
-  } else if (needsBlocks || needsVectors) {
-    const actions: string[] = [];
-    if (needsBlocks) actions.push("重建缺块");
-    if (needsVectors) actions.push("补块向量");
-    repair = "跑 " + BACKFILL_COMMAND + " " + actions.join("、");
-  } else {
-    repair = "没有积压";
-  }
-  // 缺块、待补块或缺 embedding 包都是待补能力，不是坏掉。
-  const state = needsBlocks || needsVectors || chunkModel === EMBEDDING_MODEL_UNAVAILABLE ? "unconfigured" : "ready";
-  return { state, detail: facts.join("；") + "。" + repair };
-}
-
 export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): Promise<number> {
   const write = opts.stdout ?? ((line: string) => process.stdout.write(line + "\n"));
   const json = args.includes("--json");
@@ -115,17 +58,9 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     write(HELP);
     return 0;
   }
-  let fixFailure: string | undefined;
-  if (fixPermissions) {
-    // 显式修复：忽略缓存的那条记录，现在就重跑一遍用户根权限 pass。
-    const result = ensureUserRootProtected(process.env, (message) => process.stderr.write(message), { force: true });
-    if (!result.ok && !result.missingRoot) {
-      // 根还不存在不是失败：第一次建库/写令牌时才会创建并收紧。
-      fixFailure = result.reason ?? "未知原因";
-      // 走 stderr：--json 的第一行必须是 JSON。
-      process.stderr.write("权限收紧没有成功：" + fixFailure + "\n");
-    }
-  }
+
+  // 修复先跑：它写权限记录，数据层随后读这份记录。失败照旧走 stderr：--json 的第一行必须是 JSON。
+  const repair: PermissionFixResult = fixPermissions ? runPermissionFix({ env: process.env }) : {};
 
   const report = new DiagReport("ans", PKG_VERSION);
   const cwd = process.cwd();
@@ -147,244 +82,17 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     live,
     endpoints: opts.endpoints,
     env: process.env,
+    repair,
   };
 
-  // ── 安装层 ────────────────────────────────────────────────────────────
-  for (const entry of produceInstall(ctx)) report.add(entry);
-
-  // ── 能力层 ────────────────────────────────────────────────────────────
-  for (const entry of await produceCapability(ctx)) report.add(entry);
-
-  // ── 宿主层 ────────────────────────────────────────────────────────────
-  for (const entry of produceHost(ctx)) report.add(entry);
-
-  // ── 数据层 ────────────────────────────────────────────────────────────
-  {
-    const dbPath = resolveDbPath();
-    const dbDir = path.dirname(dbPath);
-    if (dbPath === ":memory:") {
-      // 内存库没有文件也没有目录：dirname(":memory:") 是 "."，一定存在又可写，
-      // 走下面那段探测会说「目录在」，和「库布局」那行的「内存库，不落盘」打架。
-      report.add({
-        layer: "data",
-        name: "durable DB path",
-        state: "unconfigured",
-        mode: "offline",
-        detail: "内存库，不落盘（ANS_DB_PATH=:memory:）",
-      });
-    } else if (existsSync(dbPath)) {
-      report.add({
-        layer: "data",
-        name: "durable DB path",
-        state: "ready",
-        mode: "offline",
-        detail: `${dbPath}（库文件在）`,
-      });
-    } else if (existsSync(dbDir)) {
-      let writable = true;
-      try {
-        accessSync(dbDir, constants.W_OK);
-      } catch {
-        writable = false;
-      }
-      report.add({
-        layer: "data",
-        name: "durable DB path",
-        state: writable ? "ready" : "failed",
-        mode: "offline",
-        detail: writable ? `${dbPath}（目录在，还没有库文件）` : `${dbDir} 写不进去，库建不起来`,
-      });
-    } else {
-      report.add({
-        layer: "data",
-        name: "durable DB path",
-        state: "unconfigured",
-        mode: "offline",
-        detail: `${dbPath}（还没建；第一次用时创建）`,
-      });
-    }
-    const status = readMigrationStatus(dbPath);
-    const layoutText: Record<Exclude<MigrationLayoutStatus, "unknown">, string> = {
-      memory: "内存库，不落盘",
-      absent: "还没有库，第一次用时按当前布局建",
-      fresh: "库文件在，还没有表",
-      legacy: "旧布局；下次用时先做迁移前备份，再迁移",
-      sessionless: "只有观测数据，没有会话表；不需要迁移",
-      current: "当前布局",
-    };
-    if (status.layout === "unknown") {
-      report.add({
-        layer: "data",
-        name: "库布局",
-        state: "failed",
-        mode: "offline",
-        detail: status.error ?? "打不开库，也说不出原因",
-      });
-    } else {
-      report.add({
-        layer: "data",
-        name: "库布局",
-        state: "ready",
-        mode: "offline",
-        detail: layoutText[status.layout],
-      });
-      if (status.layout === "current" || status.layout === "legacy") {
-        const backup = preMigrationBackupPath(dbPath);
-        const record = preMigrationRecordPath(dbPath);
-        if (status.backupExists) {
-          report.add({
-            layer: "data",
-            name: "迁移前备份",
-            state: "ready",
-            mode: "offline",
-            detail: `${backup}${status.record ? `（${status.record.createdAt}，${status.record.bytes} 字节，记录 ${record}）` : ""}。${MANUAL_RECOVERY_NOTE}`,
-          });
-        } else {
-          report.add({
-            layer: "data",
-            name: "迁移前备份",
-            state: "unconfigured",
-            mode: "offline",
-            detail: status.layout === "legacy"
-              ? "还没备份，下次用时才会做"
-              : "当前布局本来就不需要迁移前备份",
-          });
-        }
-      }
-    }
-    // 块向量补到哪了。有积压不是坏，关键词那条照常能搜；读真库时只读打开，
-    // 不用构造器，免得 doctor 顺手迁移或做备份。两个积压各报各的名字，
-    // 同一个模型身份只算一次。
-    if (dbPath !== ":memory:" && existsSync(dbPath)) {
-      // 按当前模型统计；没装包（或身份取不出来）时按任意模型统计，保留真实已补数。
-      // 取身份失败不是故障，不能让它把后面的数据层检查全带走。
-      let model = EMBEDDING_MODEL_UNAVAILABLE;
-      try {
-        model = await embeddingModelId();
-      } catch { /* fall through as unavailable */ }
-      try {
-        const backlog = readChunkVectorBacklogFile(
-          dbPath,
-          model === EMBEDDING_MODEL_UNAVAILABLE ? undefined : model,
-        );
-        if (!backlog) {
-          report.add({
-            layer: "data",
-            name: "正文块向量",
-            state: "unconfigured",
-            mode: "offline",
-            detail: "库里还没有可读的块表或正文列（新库还没被会话库补全，或是旧库）；下次 ans 打开时建表，老正文跑 " + BACKFILL_COMMAND + " 补块",
-          });
-        } else {
-          const chunk = chunkBacklogReport(backlog, model);
-          report.add({
-            layer: "data",
-            name: "正文块向量",
-            state: chunk.state,
-            mode: "offline",
-            detail: chunk.detail,
-          });
-        }
-      } catch (error) {
-        report.add({
-          layer: "data",
-          name: "正文块向量",
-          state: "failed",
-          mode: "offline",
-          detail: errorText(error).slice(0, 160),
-        });
-      }
-      // 记忆向量只读真库统计：上面 vector arm 那行用的是内存库，计数恒为 0。
-      // 单独的 try：读失败要报在「记忆向量」名下，不能冒充「正文块向量」坏了。
-      try {
-        const staleMemories = readMemoryVectorBacklogFile(dbPath, model);
-        if (staleMemories !== null && staleMemories > 0) {
-          report.add({
-            layer: "data",
-            name: "记忆向量",
-            state: "unconfigured",
-            mode: "offline",
-            detail: `${staleMemories} 条记忆向量属于旧模型或还没写，跑 ${BACKFILL_COMMAND} 重算`,
-          });
-        }
-      } catch (error) {
-        report.add({
-          layer: "data",
-          name: "记忆向量",
-          state: "failed",
-          mode: "offline",
-          detail: errorText(error).slice(0, 160),
-        });
-      }
-    }
-    // 用户根的访问边界：读的是权限 pass 写下的记录，不跑子进程。
-    // 非 owner-only 或还没跑过都算“未检查”：默认不挡命令，--strict 才失败。
-    const home = ansHomeDir();
-    const permissions = readPermissionsRecord(home);
-    if (fixFailure !== undefined) {
-      report.add({
-        layer: "data",
-        name: "数据访问保护",
-        state: "failed",
-        mode: "offline",
-        detail: "权限收紧失败：" + fixFailure,
-      });
-    } else if (!permissions) {
-      if (!existsSync(home)) {
-        report.add({
-          layer: "data",
-          name: "数据访问保护",
-          state: "unconfigured",
-          mode: "offline",
-          detail: "还没有用户根（~/.ans）；第一次建库或写令牌时会收紧",
-        });
-      } else {
-        report.add({
-          layer: "data",
-          name: "数据访问保护",
-          state: "unchecked",
-          mode: "offline",
-          detail: "还没核对过用户根的权限（Windows 上是 ACL，POSIX 上是 0700）；运行 ans doctor --fix-permissions 收紧",
-        });
-      }
-    } else {
-      // POSIX 的记录只写当前根；Windows 上还要核对记录确实属于这台机器/这个账户，
-      // 并且不能太旧（宽限期后自动重验）。
-      const currentRoots = process.platform === "win32" ? existingUserRoots() : [home];
-      const covered = permissions.ok && permissionsRecordUsable(permissions) &&
-        permissionsRecordCovers(permissions, currentRoots);
-      if (covered) {
-        report.add({
-          layer: "data",
-          name: "数据访问保护",
-          state: "ready",
-          mode: "offline",
-          detail: `${permissions.platform} 上已收紧；根：${permissions.roots.join("、")}`,
-        });
-      } else if (permissions.ok) {
-        report.add({
-          layer: "data",
-          name: "数据访问保护",
-          state: "unchecked",
-          mode: "offline",
-          detail: "权限记录过期、不是当前账户写的，或没覆盖当前所有的根；运行 ans doctor --fix-permissions 重跑",
-        });
-      } else {
-        const ageMs = Date.now() - Date.parse(permissions.at);
-        const retrySoon = permissionsRecordUsable(permissions) &&
-          Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 24 * 60 * 60 * 1000;
-        report.add({
-          layer: "data",
-          name: "数据访问保护",
-          state: "unchecked",
-          mode: "offline",
-          detail: retrySoon
-            ? `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；这条记录 24 小时后会自动重试；想现在重试就跑 ans doctor --fix-permissions`
-            : `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；下次跑命令会重跑一遍并重新核对；想现在重试就跑 ans doctor --fix-permissions`,
-        });
-      }
-    }
-  }
+  // Design: 按这个顺序执行（安装 → 能力 → 宿主 → 数据）；输出顺序由 diagnostics 的层顺序决定。
+  const layers: DoctorLayer<DoctorContext>[] = [
+    { layer: "install", produce: produceInstall },
+    { layer: "capability", produce: produceCapability },
+    { layer: "host", produce: produceHost },
+    { layer: "data", produce: produceData },
+  ];
+  for (const entry of await collectLayers(layers, ctx)) report.add(entry);
 
   const exitCode = report.exitCode(strict);
   if (json) {

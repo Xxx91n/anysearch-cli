@@ -16,6 +16,8 @@ export interface DiagEntry {
   state: DiagState;
   mode: DiagMode;
   detail?: string;
+  /** 这条是检查自己崩了留下的，不是真实检查结果；JSON 消费方靠它认崩溃，别去匹配文案。 */
+  crashed?: true;
   /** 这一项验不到什么（免费面天生验不全），只写在 --live 的「信息源」行上。 */
   undetectable?: UndetectableClass[];
 }
@@ -57,6 +59,19 @@ const MODE_LABELS: Record<DiagMode, string> = {
   offline: "离线",
   live: "实测",
 };
+
+/**
+ * 检查自己崩了：记「未检查」并写明原因。失败是「查过，确实坏了」，崩了是我们什么都不知道。
+ * Design: 崩掉那行一律标离线——它没跑完，不能声称做过真实调用。
+ */
+export function crashedEntry(layer: DiagLayer, name: string, reason: string): DiagEntry {
+  return { layer, name, state: "unchecked", mode: "offline", detail: reason, crashed: true };
+}
+
+/** 整层崩掉时的那条：名字由层自己拼，调用方不再手写一遍层名。 */
+export function crashedLayerEntry(layer: DiagLayer, reason: string): DiagEntry {
+  return crashedEntry(layer, `${LAYER_LABELS[layer]}层检查`, reason);
+}
 
 export class DiagReport {
   readonly entries: DiagEntry[] = [];

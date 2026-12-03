@@ -10,6 +10,7 @@ import type {
   SearchProviderId,
 } from "@anysearch-cli/store";
 import type { ProductIdentity } from "../../build-identity";
+import type { PermissionFixResult } from "./repair";
 
 export interface DoctorContext {
   identity: ProductIdentity;
@@ -27,4 +28,6 @@ export interface DoctorContext {
   endpoints?: Partial<Record<SearchProviderId, string>>;
   /** 环境变量来源：生产传 process.env，测试传一份干净的；层里不自己读。 */
   env: NodeJS.ProcessEnv;
+  /** 命令层跑修复步骤的结果；没跑 --fix-permissions 就是空对象。 */
+  repair: PermissionFixResult;
 }
