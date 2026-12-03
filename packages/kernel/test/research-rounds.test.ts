@@ -34,6 +34,20 @@ function sufficiency(verdict: SufficiencySignal["verdict"]): SufficiencySignal {
   };
 }
 
+/** The raw engine report a round arrives with; the loop must replace it. */
+function emptyAttribution(): AttributionReport {
+  return {
+    schema: "anysearch/attribution-report@1",
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    claims: [],
+    gaps: [],
+    supportedCount: 0,
+    uncertainCount: 0,
+    unsupportedCount: 0,
+    judgeEnhanced: false,
+  };
+}
+
 interface RoundSpec {
   results?: NormalizedResult[];
   outcome?: FusedEnvelope["metadata"]["outcome"];
@@ -267,16 +281,7 @@ test("failures union across rounds while the arm lists stay last-round", async (
 });
 
 test("each readable round records its own arms, failures, timing, verdict and attribution", async () => {
-  const roundAttribution: AttributionReport = {
-    schema: "anysearch/attribution-report@1",
-    generatedAt: "2026-01-01T00:00:00.000Z",
-    claims: [],
-    gaps: [],
-    supportedCount: 0,
-    uncertainCount: 0,
-    unsupportedCount: 0,
-    judgeEnhanced: false,
-  };
+  const roundAttribution = emptyAttribution();
   const { done } = run("standard", [
     {
       queried: ["exa", "tavily"],
@@ -341,6 +346,44 @@ test("each readable round records its own arms, failures, timing, verdict and at
   // The call-level union still spans rounds; the per-round reports do not.
   assert.deepEqual(merged.failedProviders, ["exa"]);
   assert.deepEqual(merged.providersQueried, ["tavily"], "the call-level arm list stays last-round");
+});
+
+test("an earlier round's attribution is re-derived over the returned batch, not copied", async () => {
+  const { done } = run("standard", [
+    {
+      answers: ["alpha beta gamma claim"],
+      attribution: emptyAttribution(),
+      results: [{ ...hit("https://a.test/1"), snippet: "alpha beta gamma" }],
+    },
+    {
+      answers: ["delta epsilon zeta claim"],
+      attribution: emptyAttribution(),
+      results: [{ ...hit("https://a.test/2"), snippet: "delta epsilon zeta" }],
+    },
+  ]);
+  const merged = await done;
+  assert.equal(merged.roundReports.length, 2);
+  assert.ok(merged.attribution, "the last round supplies the call-level report");
+
+  const early = merged.roundReports[0].attribution;
+  assert.ok(early, "the earlier round keeps its own report");
+  assert.notEqual(early, merged.attribution, "the earlier round builds its own, not the call-level one");
+  assert.ok(early.claims.length > 0, "the raw empty report was replaced");
+  for (const claim of early.claims) {
+    for (const evidence of claim.evidence) {
+      const key = /^retrieval_results\[(\d+)\]$/.exec(evidence.sourceKey);
+      assert.ok(key, "sourceKey keeps its wire form: " + evidence.sourceKey);
+      const row = merged.results[Number(key[1])];
+      assert.ok(row, "the earlier round's sourceKey indexes the returned batch: " + evidence.sourceKey);
+      assert.equal(row.url, evidence.url, "the earlier round's sourceKey names the row the evidence quotes");
+    }
+  }
+
+  assert.equal(
+    merged.roundReports[1].attribution,
+    merged.attribution,
+    "the last round reuses the call-level report",
+  );
 });
 
 test("a zero-result call with an answering arm is not an outage", async () => {

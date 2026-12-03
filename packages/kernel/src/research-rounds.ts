@@ -121,7 +121,6 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // assignment), so the table can still be an earlier round's.
   let lastRoundProviderElapsedMs: Record<string, number> = {};
   let lastEnvelope: FusedEnvelope | null = null;
-  let lastReadableRound = 0;
   // The credential generation follows the last round that actually ran, not an
   // earlier envelope whose arm lists happened to be readable.
   let lastCredentialSources: EnvelopeCredentialSources | null = null;
@@ -195,7 +194,6 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     // verdict with the round before it.
     lastRoundSufficiency = envelope.metadata?.sufficiency as unknown as Record<string, unknown> | undefined;
     lastEnvelope = envelope;
-    lastReadableRound = roundNo;
     const { queried: queriedProviders, cancelled: cancelledProviders, failed: roundFailed } = arms;
     // Overwritten every round: the last readable round wins, the same round
     // abstain and sufficiency describe.
@@ -259,10 +257,10 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // indexes that round's own pool, whose rows the caller never receives, so it
   // is re-derived over the returned batch; the last round reuses the call-level
   // report already computed from the same input.
-  const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }) => {
+  const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }, index) => {
     const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
     if (envelope.attribution) {
-      report.attribution = round === lastReadableRound && attribution
+      report.attribution = index === readableRounds.length - 1 && attribution
         ? attribution
         : buildAttributionReport(
           { ...envelope, results: displayed },
