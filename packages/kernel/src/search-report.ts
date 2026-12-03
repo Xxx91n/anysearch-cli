@@ -66,6 +66,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
   const arms = envelopeArmLists(envelope.metadata, where);
   const generation = envelopeGeneration(envelope, engine);
   const failures = reportFailures(envelope, arms.failed);
+  const detail = reportDetail(envelope);
   const answered = arms.queried.filter(
     (id) => !arms.failed.includes(id) && !arms.cancelled.includes(id),
   );
@@ -103,7 +104,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     coverage: {
       partial: isPartialPool(arms.cancelled),
       total: envelope.results.length,
-      shown: Math.min(SEARCH_RESULT_PAGE, envelope.results.length),
+      shown: detail.results.length,
     },
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
@@ -113,6 +114,6 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       generation: credentials,
       ...(fileFault !== undefined ? { fileFault } : {}),
     },
-    detail: { ...reportDetail(envelope), ...(extraDetail ?? {}) },
+    detail: { ...detail, ...(extraDetail ?? {}) },
   };
 }
