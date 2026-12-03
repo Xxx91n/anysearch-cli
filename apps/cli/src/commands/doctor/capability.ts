@@ -55,7 +55,7 @@ import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";
 import { probeDetail, probeState } from "../../probe-report";
 import { BROKEN_FILE_LABEL, describeCredentialSource, describeUnconfiguredSource } from "../search-abstain";
-import { BACKFILL_COMMAND } from "./backfill-command";
+import { BACKFILL_COMMAND } from "../memory";
 import type { DoctorContext } from "./context";
 
 // ── LLM 配置的固定两行 + 值级说明 ────────────────────────────────────

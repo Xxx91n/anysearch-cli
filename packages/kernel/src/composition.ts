@@ -64,11 +64,11 @@ export type CredentialSource = ResolvedSearchCredentials | undefined;
  * Design: 这是唯一一份。doctor 的「provider <id>」那几行也要建同样的实例，
  * 从同一张表走，免得加第四家或改某家参数时两边各改一处、漏一处就报得不一样。
  */
-export const PROVIDER_CONSTRUCTORS: Readonly<Record<SearchProviderId, (creds: CredentialSource) => SearchProvider>> = Object.freeze({
-  tavily: (creds) => new TavilyProvider(creds?.tavily?.apiKey),
-  exa: (creds) => createExaProvider(creds?.exa?.apiKey),
-  anysearch: (creds) => new AnySearchProvider(creds?.anysearch?.apiKey, creds?.anysearch?.endpoint),
-});
+export const PROVIDER_CONSTRUCTORS = Object.freeze({
+  tavily: (creds): SearchProvider => new TavilyProvider(creds?.tavily?.apiKey),
+  exa: (creds): SearchProvider => createExaProvider(creds?.exa?.apiKey),
+  anysearch: (creds): SearchProvider => new AnySearchProvider(creds?.anysearch?.apiKey, creds?.anysearch?.endpoint),
+} satisfies Record<SearchProviderId, (creds: CredentialSource) => SearchProvider>);
 
 /** 编不过的断言：条件为 false 时类型检查直接红。 */
 type AssertTrue<T extends true> = T;

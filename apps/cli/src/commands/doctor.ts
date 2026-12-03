@@ -33,7 +33,7 @@ import { readUserCredentials, resolveConfigHome } from "../config-llm";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
 import type { DoctorContext } from "./doctor/context";
-import { BACKFILL_COMMAND } from "./doctor/backfill-command";
+import { BACKFILL_COMMAND } from "./memory";
 import { produceCapability } from "./doctor/capability";
 import { produceHost } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
