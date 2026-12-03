@@ -1,3 +1,20 @@
+## Unreleased — #828: search_web 的文本和结构化出自同一份检索报告
+
+一句话说清：**`search_web` 的 `structuredContent` 现在和文本半边是同一份检索报告的两个视图：结构化也带 `query`、`totalResults`、`showing`、一页最多 10 条结果、`answers`、`answersAvailable`、`providerAnswers` 和 `vertical`。文本半边原本就有的键一个没少、值没改；唯一新增是调用方取消时也带 `interrupted: true`（结构化原本就有）。两半只在 serializer 的 null 占位表上不同（`abstain`、`attribution`、`vertical` 缺席时文本写 `null`、结构化省略）。**
+
+### Changed
+
+- **报告类型和序列化**（`packages/retriever/src/search-report.ts`，新文件；`packages/retriever/src/contract.ts`）：`SearchReport` / `RoundReport` / `FailureEntry` 落地，拒答标记抽成具名 `AbstainMarker`；`serializeSearchReport(report, "text" | "structured")` 是唯一序列化处，null 占位表只在这里表达。
+- **装配**（`packages/kernel/src/search-report.ts`，新文件）：`assembleSearchReport` 把只有引擎知道的截止时间、凭据代次回退和构建错误填进报告，复用现有的臂名单、凭据代次和截止时间 helper。
+- **search_web**（`apps/mcp/src/tools/search-web.tool.ts`）：两半都走同一个报告值和 serializer，删掉各自拼一遍的字段清单。
+- **文档**（`docs/mcp-server.md`、`GLOSSARY.md`）：契约改成「结构化也带一页结果」，写明两半只差 null 占位；词表补「检索报告」。
+
+### Tests
+
+- `packages/retriever/test/search-report.test.ts`：serializer 的字段表、两半只差 null 占位、失败键映射、`armStateUnknown` 时 `partial` 缺席。
+- `packages/kernel/test/search-report.test.ts`：截止时间取单轮预算、凭据代次回退与信封优先、构建错误、臂名单/失败/结果窗口。
+- `apps/mcp/test/search-report-source.test.ts`：把改之前的投影冻在测试里，逐键断言只增不改；文本解析后去掉 null 占位等于 `structuredContent`。
+
 ## Unreleased — #731: recall_memory 跨项目只读用户列过的项目
 
 一句话说清：**`[recall].projects` 只认用户级 `config.toml`（当前 `~/.ans/config.toml`，老布局 `~/.anysearch-cli/config.toml`）；模型传的 `projectPaths` 只能落在这份清单或当前工作区里，否则整次项目索引召回以 `project_not_allowlisted` 拒绝、不给部分结果。清单每次跨界调用现读，文件坏了按空清单处理并写进 `projectIndexNote`，坏条目跳过并点名。schema 先告诉模型上限和规则；每次跨界尝试在现有观测行里留一行审计。插件服务端的 token 语义不动。**

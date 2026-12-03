@@ -47,5 +47,5 @@ export function createMockEngine(): CompositionResult {
   // config intentionally omitted: query_knowledge falls back to adapter "none",
   // ans_chat reads env (unset in the smoke) and returns the not-configured
   // error result.
-  return { retriever, store, observation } as unknown as CompositionResult;
+  return { retriever, store, observation, providerBuildErrors: {} } as unknown as CompositionResult;
 }

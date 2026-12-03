@@ -14,6 +14,8 @@ export * from "./host-env";
 export * from "./credential-sources";
 // Pick the per-search generation out of an envelope, falling back to the engine.
 export * from "./envelope-generation";
+// One search's report value, assembled from its envelope plus engine facts.
+export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
