@@ -511,12 +511,11 @@ test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification"
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
 });
 
-test("status 的上次 checks 不被更晚的无 checks 记录盖掉", () => {
+test("status 更晚的无 checks 接线记录让旧结论失效", () => {
   const f = prepared();
   const root = wiringRoot("project", f.projectRoot, f.home);
-  const checkedAt = "2026-12-03T10:00:00.000Z";
   appendEntry(root, {
-    id: "checks-before-config", ts: checkedAt, op: "connect", host: "claude", status: "done", files: [],
+    id: "checks-before-config", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
     checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
   });
   appendEntry(root, {
@@ -525,7 +524,8 @@ test("status 的上次 checks 不被更晚的无 checks 记录盖掉", () => {
   const result = runHostStatus(["claude"], {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
   });
-  assert.equal(result.report?.verification.checkedAt, checkedAt);
+  assert.equal(result.report?.hosts[0].verification?.state, "unchecked");
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
 });
 
 test("status 跨 project/user journal 取最新的 checks", (t) => {
