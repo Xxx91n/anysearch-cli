@@ -1,4 +1,4 @@
-// One search's report and the one pure serializer every surface calls.
+// One search's report and the pure serializers every surface calls.
 //
 // Types live here because both hosts read them; the facts only the engine
 // knows — deadline, credential-generation fallback, build errors — are filled
@@ -238,7 +238,29 @@ function soleRound(report: SearchReport): RoundReport {
 }
 
 /**
- * The one serializer. Same report in, one wire object out. The text half keeps
+ * The values both wire views publish, derived once here so a field's source
+ * cannot drift between them. Each view still owns its key order and its
+ * placeholder rules (the CLI's bytes are a frozen contract).
+ */
+function sharedWireValues(report: SearchReport, round: RoundReport) {
+  const detail = report.detail;
+  return {
+    results: detail?.results ?? [],
+    answers: detail?.answers ?? [],
+    providersQueried: round.arms.queried,
+    providersCancelled: round.arms.cancelled,
+    providerElapsedMs: round.timing.providerElapsedMs,
+    credentialSources: report.credentials.generation,
+    sufficiency: round.sufficiency,
+    attribution: round.attribution,
+    abstain: report.verdict.abstain,
+    outcome: report.verdict.outcome,
+    vertical: report.input.vertical,
+  };
+}
+
+/**
+ * The MCP serializer. Same report in, one wire object out. The text half keeps
  * the three null placeholders (attribution, abstain, vertical) so a model
  * reading only the text never has to tell "absent" from "this build forgot";
  * the structured half omits them when absent. That is the only difference.
@@ -253,34 +275,35 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   // call-level union.
   const round = soleRound(report);
   const detail = report.detail;
+  const shared = sharedWireValues(report, round);
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
-  const attribution = round.attribution ?? null;
-  const abstain = report.verdict.abstain ?? null;
-  const vertical = report.input.vertical ?? null;
+  const attribution = shared.attribution ?? null;
+  const abstain = shared.abstain ?? null;
+  const vertical = shared.vertical ?? null;
   return {
     ...(report.input.query !== undefined ? { query: report.input.query } : {}),
     ...(report.input.question !== undefined ? { question: report.input.question } : {}),
     ...(report.input.depth !== undefined ? { depth: report.input.depth } : {}),
     totalResults: report.coverage.total,
     showing: report.coverage.shown,
-    results: detail?.results ?? [],
+    results: shared.results,
     ...(detail?.citations ? { citations: detail.citations } : {}),
-    answers: detail?.answers ?? [],
+    answers: shared.answers,
     answersAvailable: detail?.answersAvailable ?? false,
     providerAnswers: detail?.providerAnswers ?? [],
-    providersQueried: round.arms.queried,
-    providersCancelled: round.arms.cancelled,
+    providersQueried: shared.providersQueried,
+    providersCancelled: shared.providersCancelled,
     // "unknown" means the arm state could not be read; false would claim a
     // complete pool, so the key is left out and armStateUnknown names the round.
     ...armStateFields(report.coverage),
     deadlineMs: report.timing.deadlineMs,
-    providerElapsedMs: round.timing.providerElapsedMs,
-    credentialSources: report.credentials.generation,
+    providerElapsedMs: shared.providerElapsedMs,
+    credentialSources: shared.credentialSources,
     ...(surface === "text" || attribution !== null ? { attribution } : {}),
     ...(surface === "text" || abstain !== null ? { abstain } : {}),
-    outcome: report.verdict.outcome,
+    outcome: shared.outcome,
     ...(surface === "text" || vertical !== null ? { vertical } : {}),
-    ...(round.sufficiency !== undefined ? { sufficiency: round.sufficiency } : {}),
+    ...(shared.sufficiency !== undefined ? { sufficiency: shared.sufficiency } : {}),
     ...(report.verdict.interrupted ? { interrupted: true as const } : {}),
     ...(failures ?? {}),
   };
@@ -297,6 +320,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
 export function serializeCliSearchReport(report: SearchReport): SerializedCliSearchReport {
   const round = soleRound(report);
   const detail = report.detail;
+  const shared = sharedWireValues(report, round);
   // The CLI always had a crude boolean here. "unknown" cannot be published
   // honestly, and the command's arm-list guard already refuses that envelope;
   // throwing keeps a hand-built report from claiming a complete pool.
@@ -313,23 +337,23 @@ export function serializeCliSearchReport(report: SearchReport): SerializedCliSea
     // name for the same per-round budget.
     requestTimeoutMs: report.timing.deadlineMs,
     deadlineMs: report.timing.deadlineMs,
-    results: detail?.results ?? [],
+    results: shared.results,
     providersFailed: round.arms.failed,
-    providersQueried: round.arms.queried,
-    providersCancelled: round.arms.cancelled,
+    providersQueried: shared.providersQueried,
+    providersCancelled: shared.providersCancelled,
     partial,
-    providerElapsedMs: round.timing.providerElapsedMs,
+    providerElapsedMs: shared.providerElapsedMs,
     // The engine's whole class map, exactly as the command spread it before:
     // {} rather than absent when nothing failed.
     providerErrorClasses: round.errorClasses ?? {},
     providerBuildErrors: round.arms.buildErrors,
-    credentialSources: report.credentials.generation,
-    answers: detail?.answers ?? [],
-    sufficiency: round.sufficiency ?? null,
-    attribution: round.attribution ?? null,
-    abstain: report.verdict.abstain ?? null,
-    outcome: report.verdict.outcome,
-    vertical: report.input.vertical ?? null,
+    credentialSources: shared.credentialSources,
+    answers: shared.answers,
+    sufficiency: shared.sufficiency ?? null,
+    attribution: shared.attribution ?? null,
+    abstain: shared.abstain ?? null,
+    outcome: shared.outcome,
+    vertical: shared.vertical ?? null,
     // Env-gated eval provenance: absent unless the command asked the report
     // for it, and last so the historical byte order holds.
     ...(detail !== undefined && "fusion" in detail ? { fusion: detail.fusion } : {}),

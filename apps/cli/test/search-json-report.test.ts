@@ -153,7 +153,7 @@ test("--json is the frozen CLI document and nothing from the MCP halves", async 
     assert.equal(doc.credentialSources.status, "resolved");
     assert.equal(doc.credentialSources.anysearch, "none");
     assert.deepEqual(doc.answers, []);
-    assert.equal(typeof doc.sufficiency, "object");
+    assert.ok(doc.sufficiency !== null && typeof doc.sufficiency === "object", "the sufficiency signal still rides --json");
     assert.equal(doc.attribution, null);
     assert.equal(doc.abstain, null);
     assert.equal(doc.outcome, "answer");
@@ -175,7 +175,7 @@ test("the fusion snapshot stays env-gated and stays last", async () => {
     assert.equal(r.code, 0, r.err + r.out);
     const doc = JSON.parse(r.out);
     assert.deepEqual(Object.keys(doc), [...LEGACY_KEYS, "fusion"]);
-    assert.equal(doc.fusion, null, "the stub wrote no fusion metadata, so the key is null as before");
+    assert.equal(doc.fusion.instance, "web", "the eval snapshot is the engine's real provenance");
   } finally {
     delete process.env.ANS_ARM_SNAPSHOT;
     await stub.close();

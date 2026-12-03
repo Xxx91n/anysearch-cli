@@ -4,8 +4,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
-import { serializeSearchReport } from "@anysearch-cli/retriever";
+import { isPartialPool, serializeCliSearchReport, serializeSearchReport } from "@anysearch-cli/retriever";
 import { assembleSearchReport, type SearchReportEngine } from "../src/search-report";
+import { envelopeArmLists } from "../src/envelope-arms";
+import { envelopeGeneration } from "../src/envelope-generation";
+import { reportedDeadlineMs } from "../src/composition";
 
 const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
 
@@ -144,4 +147,62 @@ test("a surface's extra detail rides the report without changing the other windo
   assert.deepEqual(report.detail?.fusion, fusion);
   assert.equal(report.detail?.results.length, 2, "the result window is untouched");
   assert.equal("fusion" in (serializeSearchReport(report, "text") as unknown as Record<string, unknown>), false);
+});
+
+test("the CLI view is the pre-report document for the same envelope, byte for byte", () => {
+  // The "before" side is the old `if (isJson)` projection transcribed from
+  // f55ef9b34; the "after" side is the report plus its serializer. Same facts,
+  // same bytes, key order included.
+  const fusion = {
+    instance: "web" as const,
+    labels: ["tavily"],
+    lists: [["https://e.example/0"]],
+    weights: [1],
+    fusedIds: ["https://e.example/0"],
+    scoreKind: "rank_fusion" as const,
+    nativeScores: { tavily: { "https://e.example/0": 0.9 } },
+  };
+  const env = envelope({
+    providersFailed: ["exa"],
+    providerErrorClasses: { exa: "transient" },
+    providerErrorRetryAfterSeconds: { exa: 3 },
+    fusion,
+  });
+  const eng = engine();
+  const report = assembleSearchReport({
+    envelope: env,
+    engine: eng,
+    input: { query: "q", mode: "fast", vertical: null },
+    where: "ans search",
+    extraDetail: { fusion: env.metadata?.fusion ?? null },
+  });
+
+  const arms = envelopeArmLists(env.metadata, "ans search");
+  const generation = envelopeGeneration(env, eng);
+  const before = {
+    query: "q",
+    mode: "fast",
+    requestTimeoutMs: reportedDeadlineMs(eng),
+    deadlineMs: reportedDeadlineMs(eng),
+    results: env.results,
+    providersFailed: arms.failed,
+    providersQueried: arms.queried,
+    providersCancelled: arms.cancelled,
+    partial: isPartialPool(arms.cancelled),
+    providerElapsedMs: env.metadata?.providerElapsedMs ?? {},
+    providerErrorClasses: env.metadata?.providerErrorClasses ?? {},
+    providerBuildErrors: generation.providerBuildErrors,
+    credentialSources: generation.credentialSources,
+    answers: env.answers,
+    sufficiency: env.metadata?.sufficiency ?? null,
+    attribution: env.attribution ?? null,
+    abstain: env.metadata.abstain ?? null,
+    outcome: env.metadata.outcome,
+    vertical: null,
+    fusion: env.metadata?.fusion ?? null,
+  };
+  assert.equal(
+    JSON.stringify(serializeCliSearchReport(report), null, 2),
+    JSON.stringify(before, null, 2),
+  );
 });
