@@ -189,9 +189,8 @@ export async function verifyHost(
         killGraceMs,
       })));
     }
-    if (probeCwd.limitation) {
-      for (const check of checks) check.limitation = probeCwd.limitation;
-    }
+    // 限制是整次探测的环境事实，不是某一层的结论；只挂第一条，别在账本里存多份。
+    if (probeCwd.limitation && checks[0]) checks[0].limitation = probeCwd.limitation;
     return checks;
   } finally {
     probeCwd.cleanup();

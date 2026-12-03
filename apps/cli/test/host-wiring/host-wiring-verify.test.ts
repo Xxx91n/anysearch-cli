@@ -376,6 +376,7 @@ test("两层都带同一条限制时，终端只印一次", async (t) => {
   assert.equal(result.code, 0, f.lines.join("\n"));
   const text = f.lines.join("\n");
   assert.equal((text.match(/注意：探针目录/g) ?? []).length, 1, "同一条限制不因两层各印一遍");
+  assert.equal((lastEntry(f).checks ?? []).filter((check) => check.limitation).length, 1, "账本里也只存一份");
 });
 
 test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {

@@ -453,7 +453,6 @@ const DETAIL_PREVIEW_CHARS = 300;
 function renderVerifyChecks(checks: JournalCheck[]): string[] {
   if (checks.length === 0) return [];
   const lines = ["装完验证（探针跑的是当前这份产品）："];
-  const shownLimitations = new Set<string>();
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
     const detailLines = check.detail.split(/\r?\n/);
@@ -463,10 +462,7 @@ function renderVerifyChecks(checks: JournalCheck[]): string[] {
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
-    if (check.limitation && !shownLimitations.has(check.limitation)) {
-      lines.push(`     注意：${check.limitation}`);
-      shownLimitations.add(check.limitation);
-    }
+    if (check.limitation) lines.push(`     注意：${check.limitation}`);
     if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   return lines;
@@ -598,10 +594,11 @@ export async function runHostOperation(
     out("装完验证：这次续收的是移除，没有接线可验，跳过探测。\n");
   }
 
-  // 探针、结论、记账的顺序固定在这里；两条路径只决定记到哪条 entry。
-  const probeAndReport = async (): Promise<JournalCheck[]> => {
+  // 探针 → 结论 → 记账的顺序固定在这里；两条路径只决定 checks 记到哪条 entry。
+  const probeAndReport = async (record: (checks: JournalCheck[]) => void): Promise<JournalCheck[]> => {
     const checks = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
     for (const line of renderVerifyChecks(checks)) out(line + "\n");
+    record(checks);
     return checks;
   };
 
@@ -612,8 +609,7 @@ export async function runHostOperation(
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const checks = await probeAndReport();
-      recordVerifyEntry(op, host.id, roots, checks);
+      const checks = await probeAndReport((found) => recordVerifyEntry(op, host.id, roots, found));
       return { code: checksAllOk(checks) ? 0 : 1, plan };
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
@@ -796,9 +792,8 @@ export async function runHostOperation(
 
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
-  const checks = await probeAndReport();
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  appendChecksEntry(roots, finalEntry, checks);
+  const checks = await probeAndReport((found) => appendChecksEntry(roots, finalEntry, found));
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) out(line + "\n");
