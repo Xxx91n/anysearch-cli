@@ -1,6 +1,6 @@
 // 装完验证的两层探针：进程层真起 MCP 比工具名，会话层按宿主喂录制载荷。
-// 这里只产出 JournalCheck[]：不排版、不定退出码、不写 journal——失败算不算红
-// 由调用方决定。
+// 这里产出各层结论 + 整次探测的环境限制：不排版、不定退出码、不写 journal——
+// 失败算不算红由调用方决定。
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";

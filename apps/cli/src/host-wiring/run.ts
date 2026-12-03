@@ -438,8 +438,8 @@ async function runVerifyChecks(
   io: VerifyIo | false | undefined,
 ): Promise<VerifyHostResult> {
   const scope = host.files[0]?.scope;
-  if (!scope || layers.length === 0 || io === false) return { checks: [] };
-  return verifyHost(host.id, scope, layers, io ?? {});
+  if (!scope || io === false) return { checks: [] };
+  return verifyHost(host.id, scope, layers, io);
 }
 
 const DETAIL_PREVIEW_LINES = 3;
