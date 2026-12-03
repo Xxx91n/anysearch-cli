@@ -11,6 +11,7 @@ test("MCP 条目：command 是本工具的 bin（含路径、Windows 后缀、�
   assert.equal(classifyOwnership({ command: "ans-mcp", args: [], env: {} }), "ours");
   assert.equal(classifyOwnership({ command: "ans-hook-claude", timeout: 5 }), "ours");
   assert.equal(classifyOwnership({ command: "/usr/local/bin/ans-mcp --stdio" }), "ours");
+  assert.equal(classifyOwnership({ command: "./node_modules/.bin/ans-mcp --stdio" }), "ours");
   assert.equal(classifyOwnership({ command: '"/Program Files/anysearch/ans-mcp.cmd" --stdio' }), "ours");
   assert.equal(classifyOwnership({ command: '"C:\\Program Files\\nodejs\\ans-mcp.cmd"' }), "ours");
   assert.equal(classifyOwnership({ command: "C:\\Users\\me\\AppData\\Roaming\\npm\\ans-mcp.cmd" }), "ours");
@@ -34,7 +35,8 @@ test("别人的实现、没有 command、包名只写在 args 里、子串或路
   assert.equal(classifyOwnership({ url: "https://example.com/mcp" }), "none");
   // 明确定死：command 是 npx、包名在 args 里，认不出——按 args 认会误删别人提到 anysearch 的条目。
   assert.equal(classifyOwnership({ command: "npx", args: ["-y", "@anysearch-cli/mcp"] }), "none");
-  // 词/路径边界：子串撞车、伪造后缀、多词命令参数里带 /ans-mcp 都不算本工具。
+  // 词/路径边界：子串撞车、伪造后缀、多词命令参数里带 ans-mcp 或 /ans-mcp 都不算本工具。
+  assert.equal(classifyOwnership({ command: "npx ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "bash run-ans-mcp.sh" }), "none");
   assert.equal(classifyOwnership({ command: "docker run my-ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "docker run ans-mcp" }), "none");
@@ -43,8 +45,15 @@ test("别人的实现、没有 command、包名只写在 args 里、子串或路
   assert.equal(classifyOwnership({ command: "/bin/sh -c /opt/evil/ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "./wrapper.sh /path/to/ans-mcp" }), "none");
   assert.equal(classifyOwnership({ command: "/opt/ans-mcp/xxx" }), "none");
+  assert.equal(classifyOwnership({ command: "ans-mcp2" }), "none");
   assert.equal(classifyOwnership({ command: "ans-mcp-custom-edited" }), "none");
   assert.equal(classifyOwnership({ command: "ans-hook-claude-custom-edited" }), "none");
+  // 包名段字符集安全边界（与 install-layout.ts 的 MANAGED_PACKAGE_SEGMENT_PATTERN 一致）：
+  // 带 shell 元字符、空白或缺少包名段都不算本作用域合法包。
+  assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/a&b" }), "none");
+  assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/a|b" }), "none");
+  assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli/a^b" }), "none");
+  assert.equal(classifyOwnership({ command: "npx -y @anysearch-cli" }), "none");
   // 非运行本工具入口、只是提到 @anysearch-cli/ 的命令不认。
   assert.equal(classifyOwnership({ command: "npm i -g @anysearch-cli/cli" }), "none");
   assert.equal(classifyOwnership({ command: "pnpm dlx.cmd @anysearch-cli/mcp" }), "none");

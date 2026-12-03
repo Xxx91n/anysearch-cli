@@ -8,7 +8,7 @@
 // args: ["-y", "@anysearch-cli/mcp"]）故意不认；按 args 认会把别人提到 anysearch
 // 的手写条目当成自己的删掉。
 
-import { PRODUCT_COMMANDS, PRODUCT_SCOPE, MANAGED_PACKAGE_SEGMENT } from "../install-layout.js";
+import { PRODUCT_COMMANDS, PRODUCT_SCOPE, MANAGED_PACKAGE_SEGMENT_PATTERN } from "../install-layout.js";
 import { escapeRegex } from "../regex-escape.js";
 
 const WIN_EXT = "(?:\\.(?:cmd|exe|bat|ps1))?";
@@ -18,16 +18,18 @@ function leadingCommand(nameExpr: string): string {
   return `(?:(?:[^\\s"'/\\\\]*[/\\\\])*${nameExpr}|"(?:[^"/\\\\]*[/\\\\])*${nameExpr}"|'(?:[^'/\\\\]*[/\\\\])*${nameExpr}')`;
 }
 
-// 接线 bin、包 scope 与包名段字符集都从 install-layout 派生，跟产品清单共用同一份真源。
+// 接线 bin、包 scope 与包名段正则都从 install-layout 派生，跟产品清单共用同一份真源。
+// 按长度降序排，防止将来出现公共前缀命令名时短分支抢先匹配。
 const WIRING_BINS = PRODUCT_COMMANDS.filter((name) => name !== "ans")
   .sort((a, b) => b.length - a.length);
 const PACKAGE_SCOPE = escapeRegex(PRODUCT_SCOPE);
 
 const OUR_BIN_NAME = `(?:${WIRING_BINS.map(escapeRegex).join("|")})${WIN_EXT}`;
 const PKG_RUNNER = `(?:${leadingCommand(`(?:npx|bunx)${WIN_EXT}`)}|${leadingCommand(`pnpm${WIN_EXT}`)}\\s+dlx)`;
-const PKG_SPEC = `${PACKAGE_SCOPE}\\/${MANAGED_PACKAGE_SEGMENT}(?:@[^\\s"']+)?`;
+// MANAGED_PACKAGE_SEGMENT_PATTERN 本身是正则字符类源码（见 install-layout.ts），故意不套 escapeRegex。
+const PKG_SPEC = `${PACKAGE_SCOPE}\\/${MANAGED_PACKAGE_SEGMENT_PATTERN}(?:@[^\\s"']+)?`;
 const NODE_RUNTIME = leadingCommand(`node${WIN_EXT}`);
-const PKG_ENTRY_CORE = `[/\\\\]${PACKAGE_SCOPE}[/\\\\]${MANAGED_PACKAGE_SEGMENT}[/\\\\]`;
+const PKG_ENTRY_CORE = `[/\\\\]${PACKAGE_SCOPE}[/\\\\]${MANAGED_PACKAGE_SEGMENT_PATTERN}[/\\\\]`;
 const ENTRY_EXT = `\\.[cm]?js`;
 
 /**

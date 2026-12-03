@@ -54,7 +54,7 @@ export const PRODUCT_PACKAGE = `${PRODUCT_SCOPE}/cli`;
  * 字母/数字/点/下划线/短横线内，防止 Windows 上经由 `cmd.exe` 跑 `npm rm -g` 时
  * 混入 `&`、`|`、`^`、空白或引号造成命令注入。这里只能收紧，绝不能为了放宽匹配而加宽字符集。
  */
-export const MANAGED_PACKAGE_SEGMENT = "[a-z0-9][a-z0-9._-]*";
+export const MANAGED_PACKAGE_SEGMENT_PATTERN = "[a-z0-9][a-z0-9._-]*";
 
 /** 一条命令现在归谁。 */
 export type CommandOwnerState =
@@ -229,7 +229,7 @@ const PRODUCT_SCOPE_PATTERN = escapeRegex(PRODUCT_SCOPE);
  * node_modules 里的 package.json，不是代码里的常量，所以在入口就把形状钉死。
  */
 const MANAGED_PACKAGE_NAME = new RegExp(
-  `^${PRODUCT_SCOPE_PATTERN}\\/${MANAGED_PACKAGE_SEGMENT}$`,
+  `^${PRODUCT_SCOPE_PATTERN}\\/${MANAGED_PACKAGE_SEGMENT_PATTERN}$`,
 );
 
 /** 读一个包的 name/version/bin，读不出来（或名字不是本 scope 的形状）就是 null。 */

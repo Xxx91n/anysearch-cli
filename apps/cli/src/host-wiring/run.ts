@@ -375,9 +375,10 @@ function opLabelOf(op: HostOp | "preview"): string {
 
 const UNTOUCHED_PHRASE = { "dry-run": "本次一个字节都没写", real: "文件一个都没动" } as const;
 
-/** 移除撞上别人同名条目时的收尾句：预览与真跑共用同一份留存说明。 */
-function foreignKeptConclusion(prefix: string, kind: keyof typeof UNTOUCHED_PHRASE, tail = ""): string {
-  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${tail}；${UNTOUCHED_PHRASE[kind]}。`;
+/** 移除撞上别人同名条目时的收尾句：预览与真跑共用同一份留存说明，中断补充由内部统一接逗号。 */
+function foreignKeptConclusion(prefix: string, kind: keyof typeof UNTOUCHED_PHRASE, interruptionNote?: string): string {
+  const extra = interruptionNote ? `，${interruptionNote}` : "";
+  return `${prefix}没有我们的条目（上面点名的是别人的，保留）${extra}；${UNTOUCHED_PHRASE[kind]}。`;
 }
 
 /** 收尾验证不过的结论句：dry-run 和真跑共用一句，省得一边改一处忘一处。 */
@@ -496,7 +497,7 @@ export function runHostOperation(
     if (!writes && pendingInterruption) {
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       out(foreignKept.length > 0
-        ? foreignKeptConclusion("结论：", "dry-run", "，中断也没续上（上面那条）") + "\n"
+        ? foreignKeptConclusion("结论：", "dry-run", "中断也没续上（上面那条）") + "\n"
         : `结论：没有要改的条目，中断也没续上（上面那条）；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
       return { code: 1, plan };
     }
@@ -540,7 +541,7 @@ export function runHostOperation(
       for (const line of foreignKept) out(line + "\n");
       out(interruptionNotice(pendingInterruption, host.id, false));
       out(foreignKept.length > 0
-        ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real", "，中断没续上，所以不退 0") + "\n"
+        ? foreignKeptConclusion(`${opLabelOf(op)} ${host.id}：`, "real", "中断没续上，所以不退 0") + "\n"
         : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；中断没续上，所以不退 0。\n`);
       return { code: 1, plan };
     }
