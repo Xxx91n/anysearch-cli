@@ -226,7 +226,7 @@ export type WebFusionSnapshot = FusionProvenance & {
   nativeScores: Record<string, Record<string, number>>;
 };
 
-/** provider-failure error classes — carried by
+// provider-failure error classes — carried by
 // FusedEnvelope.metadata.providerErrorClasses so eval artifacts record a
 // category next to the flag, never the flag alone.
 // 5xx/429/rate limits/network errors → transient; 401/403/bad key and the
