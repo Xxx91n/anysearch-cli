@@ -204,6 +204,92 @@ test("abstain: one structured line, no result page, no cancelled line", () => {
   assert.equal(text.includes("Results:"), false, "a refusal has no result count");
 });
 
+test("abstain beside a failed arm: the remedy still prints; a cut arm is not named", () => {
+  const abstain = {
+    abstain: true as const,
+    reason: "domain_filter_empty" as const,
+    domain: "docs",
+    preFiltered: 10,
+    postFiltered: 0,
+    gate: "post" as const,
+  };
+  const report = reportOf({
+    outcome: "abstain",
+    abstain,
+    arms: {
+      queried: ["anysearch", "tavily", "exa"],
+      answered: ["anysearch"],
+      failed: ["tavily"],
+      cancelled: ["exa"],
+    },
+    failures: [
+      {
+        provider: "tavily",
+        errorClass: "transient",
+        hint: "the upstream had a temporary problem — retry in a moment",
+      },
+    ],
+    elapsedMs: 9,
+    credentialSources: { status: "resolved", tavily: "user", exa: "none", anysearch: "none" },
+  });
+
+  const text = stdoutOf(renderSearchHuman(report));
+  assert.equal(
+    text,
+    [
+      'ans search: {"query":"q","mode":"fast"}',
+      "---",
+      "abstain: no results within allowed docs domain(s) (pre-filtered 10, post-filtered 0, gate post)",
+      "---",
+      "Providers queried: anysearch, tavily, exa",
+      "Providers failed: tavily（key 来自用户凭据文件）",
+      "  tavily: the upstream had a temporary problem — retry in a moment",
+      "Elapsed: 9ms",
+    ].join("\n") + "\n",
+  );
+  assert.equal(text.includes("Providers cancelled"), false, "a refusal never names a cut arm, even when one was cut");
+});
+
+test("failed arms carry the report's credential wording, including a broken file", () => {
+  const failedArms = reportOf({
+    outcome: "failed",
+    arms: { queried: ["anysearch", "tavily", "exa"], answered: [], failed: ["tavily", "exa", "anysearch"] },
+    credentialSources: { status: "resolved", tavily: "none", exa: "user", anysearch: "env" },
+  });
+  assert.ok(
+    renderSearchHuman(failedArms).includes(
+      "Providers failed: tavily（没配 key，用免费额度跑）, exa（key 来自用户凭据文件）, anysearch（key 来自环境变量）",
+    ),
+  );
+
+  const brokenFile = reportOf({
+    outcome: "failed",
+    arms: { queried: ["tavily", "anysearch"], answered: [], failed: ["tavily", "anysearch"] },
+    credentialSources: {
+      status: "resolved",
+      tavily: "none",
+      exa: "none",
+      anysearch: "none",
+      credentialFileFault: { kind: "unreadable", notice: "credential file could not be read" },
+    },
+  });
+  const brokenLines = renderSearchHuman(brokenFile);
+  assert.ok(
+    brokenLines.includes("Providers failed: tavily（凭据文件坏了，用免费额度跑）, anysearch（凭据文件坏了）"),
+    "a broken credential file is named instead of 'no key'",
+  );
+
+  const unresolved = reportOf({
+    outcome: "failed",
+    arms: { queried: ["tavily"], answered: [], failed: ["tavily"] },
+    credentialSources: { status: "failed", error: "credential resolution failed" },
+  });
+  assert.ok(
+    renderSearchHuman(unresolved).includes("Providers failed: tavily"),
+    "an unresolved generation names no source at all",
+  );
+});
+
 test("empty pool: two separators and a plain zero count", () => {
   const report = reportOf({ outcome: "empty", elapsedMs: 3 });
   assert.equal(

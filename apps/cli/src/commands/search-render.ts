@@ -2,11 +2,12 @@
 // feeds `--json`.
 //
 // Design: this module takes the assembled SearchReport and nothing else, so a
-// field can never come from a second reading of the envelope. It returns the
-// arguments for console.log in order; the command prints them, which keeps the
-// byte contract (one console.log per array entry) testable without a build.
-// Attribution text is the kernel's renderer, the same one the command used
-// before the report moved here.
+// field can never come from a second reading of the envelope. It returns one
+// console.log argument per array entry, in print order; the command writes
+// them, which keeps the byte contract testable without a build. The
+// attribution entry is the one entry that carries its own newlines (the
+// kernel's renderer, the same one the command used before the report moved
+// here).
 
 import type { SearchReport, RoundReport } from "@anysearch-cli/retriever";
 import { renderAttributionText } from "@anysearch-cli/kernel";
