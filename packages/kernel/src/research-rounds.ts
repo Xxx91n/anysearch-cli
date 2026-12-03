@@ -13,6 +13,7 @@ import type {
   FusedEnvelope,
   NormalizedResult,
   ProviderErrorClass,
+  RoundReport,
   SearchOutcome,
   SearchReportCitation,
   VerticalSpec,
@@ -23,6 +24,7 @@ import { attachAttribution } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
+import { buildRoundReport } from "./search-report";
 import type { Query, RetrievalObservationSink } from "./ports";
 
 /** The slices of the assembly the loop reads. A test fakes these four. */
@@ -72,8 +74,11 @@ export interface ResearchRoundsResult {
   citations: SearchReportCitation[];
   /** Attribution re-derived over `results`, so its keys point into this array. */
   attribution: AttributionReport | null;
-  /** Rounds actually started. */
-  rounds: number;
+  /** Rounds actually started, including an aborted or unreadable one. */
+  roundsStarted: number;
+  /** One report per round whose books could be read; a round cut off by the
+   * caller or unreadable for its arm lists is not described here. */
+  roundReports: RoundReport[];
   /** The call's verdict, from the merged pool plus the last readable round. */
   outcome: SearchOutcome | null;
   /** The last readable round's own verdict, null when none was readable. */
@@ -125,6 +130,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // last-round only; this flag is the call-level fact.
   let partial = false;
   let rounds = 0;
+  const roundReports: RoundReport[] = [];
   const progress = input.progress;
   // Failure metadata is aggregated across rounds and exposed once on the merged
   // result — an arm that failed in any round counts, so this set is a union
@@ -190,6 +196,15 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundCancelled = cancelledProviders;
     partial = partial || isPartialPool(cancelledProviders);
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
+    // A readable round tells its own story. The call-level fields below keep
+    // the windows they always had (last round for arms/timing, union for
+    // failures), so a reader can compare one round against the whole call.
+    roundReports.push(buildRoundReport({
+      envelope,
+      arms,
+      providerBuildErrors: generation.providerBuildErrors,
+      round: roundNo,
+    }));
     for (const id of roundFailed) failedProviders.add(id);
     Object.assign(providerErrorClasses, envelope.metadata?.providerErrorClasses ?? {});
     // Follows each arm's latest failure: overwrite when it gave a number, drop
@@ -242,7 +257,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       .slice(0, RESEARCH_CITATIONS_SHOWN)
       .map((r) => ({ title: r.title, url: r.url, source: r.source })),
     attribution,
-    rounds,
+    roundsStarted: rounds,
+    roundReports,
     outcome,
     lastRoundOutcome,
     lastRoundSufficiency,

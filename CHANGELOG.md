@@ -1,3 +1,24 @@
+## Unreleased — #835: 深研的 `rounds` 从数字变成每轮一份小报告
+
+一句话说清：**两个联网工具的 `rounds` 现在都是数组。`search_web` 固定一项；`research_web` 每读懂一轮一项，每项写清轮次、这一轮的臂名单和失败、耗时、结局、够不够用的判断、拒答和归因。整次调用的汇总（结果总量、结局、跨轮失败并集、`partial`、`armStateUnknown`、凭据代次）仍在顶层，原来那些顶层字段的值和窗口一个没改。`structuredContent` 也带同一份 `rounds`，这是本图唯一批准的输出形状变化。**
+
+### Changed
+
+- **报告类型和序列化**（`packages/retriever/src/search-report.ts`）：`SerializedSearchReport` 增加 `rounds: RoundReport[]`；serializer 不再拒绝多轮，顶层臂名单、耗时和 `sufficiency` 仍取最后一轮，失败字段仍是整次调用的并集。`rounds` 在文本和结构化两半里是同一个值，null 占位规则只管顶层。
+- **单轮报告的装配只有一处**（`packages/kernel/src/search-report.ts`）：从 `assembleSearchReport` 抽出 `buildRoundReport`，`search_web` 的装配和深研循环共用它，失败提示、`answered` 名单和引擎错误类别不会两处各算一遍。
+- **深研循环保留每轮报告**（`packages/kernel/src/research-rounds.ts`）：循环结果新增 `roundReports`（每读懂一轮一项）和 `roundsStarted`（实际开跑的轮数，含被取消或臂名单读不出来的那一轮）。被调用方取消的轮、臂名单读不出来的轮不进 `roundReports`，由顶层 `interrupted` / `armStateUnknown` 点名。
+- **research_web 两半同源**（`apps/mcp/src/tools/research-web.tool.ts`）：文本和 `structuredContent` 共用同一个 `roundReports` 数组；其他字段照旧各拼各的，`citations` 仍只走文本半边。原先数字形式的 `rounds`（`research_web` 的 `rounds: 2`）是本票唯一的改名改型。
+- **文档和词表**（`docs/mcp-server.md`、`GLOSSARY.md`）：写清 `rounds` 的形状、哪些轮会缺席、顶层的窗口分别是什么；词表补「轮次报告」。
+- **装完验收**（`scripts/installed-acceptance.mjs`）：研究任务预算那条按 `rounds.length` 读轮数，不再把数组转成数字。
+
+### Tests
+
+- `packages/retriever/test/search-report.test.ts`：单轮进数组且两半同值；多轮序列化全部轮次，顶层字段取最后一轮。
+- `packages/kernel/test/research-rounds.test.ts`：每个深度每轮一项并按 1 起编号；取消的轮和读不出来的轮不冒充报告；每项带自己的臂名单、失败（含提示）、耗时、结局、`sufficiency` 和归因。
+- `apps/mcp/test/research-rounds-report.test.ts`（新文件）：把改之前的两半投影冻在测试里，逐键断言除 `rounds` 外一个没变；`armStateUnknown` 时 `partial` 仍缺席；两半的 `rounds` 相同。
+- `apps/mcp/test/search-report-source.test.ts`：`search_web` 两半带同一份单轮报告。
+- `apps/mcp/test/research-depth.test.ts`、`provider-elapsed.test.ts`、`cancellation.test.ts`：轮数改读 `rounds.length`；每轮保留自己的耗时表；取消的第一轮不产出假报告。
+
 ## Unreleased — #774: `ans hitl review --allow-url` 先校验再落盘，尾点不再写坏领域 TOML
 
 一句话说清：**`--allow-url` 现在先用加载器那一套规则校验，再把新 TOML 写成临时文件、让加载器读通、最后才替换真文件。`example.com.` 这种带尾点的名字归一成 `example.com`；`example..com`、`a-.com` 这种永远匹配不上的死条目当场退出 1，并说清是哪条、哪里不对。以前是先写盘再回读，回读一报错，坏条目已经躺在磁盘上：内核读到坏 TOML 拦下所有工具调用，带钩子的宿主却拿旧缓存照常放行，一边说停手一边说能用。**

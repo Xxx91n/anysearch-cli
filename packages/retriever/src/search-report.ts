@@ -131,6 +131,10 @@ export type SerializedSearchReport = {
   providerErrorHints?: Record<string, string>;
   providerBuildErrors?: Record<string, string>;
   armStateUnknown?: { round: number; message: string };
+  /** One entry per round the call could read: `search_web` always has one,
+   * `research_web` one per readable round. The fields above describe the whole
+   * call (and, where they always did, its last readable round). */
+  rounds: RoundReport[];
 };
 
 export type SearchReportSurface = "text" | "structured";
@@ -202,17 +206,12 @@ function armStateFields(
  * does not reorder output.
  */
 export function serializeSearchReport(report: SearchReport, surface: SearchReportSurface = "text"): SerializedSearchReport {
-  // Design: this serializer projects exactly one round. search_web is the only
-  // caller; research_web's per-round `rounds[]` output lands in its own
-  // migration. Until then a multi-round report fails loudly instead of
-  // silently serializing only the last round. The failure fields stay the
+  // Design: every round travels in `rounds[]`; the top-level arm, timing and
+  // sufficiency fields keep describing the last readable round, exactly as
+  // research_web's two halves did before this wire. The failure fields stay the
   // call-level union.
-  if (report.rounds.length !== 1) {
-    throw new Error(report.rounds.length === 0
-      ? "search report has no rounds"
-      : "search report has more than one round; rounds[] is not serialized yet");
-  }
-  const round = report.rounds[0];
+  if (report.rounds.length === 0) throw new Error("search report has no rounds");
+  const round = report.rounds[report.rounds.length - 1];
   const detail = report.detail;
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
   const attribution = round.attribution ?? null;
@@ -244,5 +243,8 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
     ...(round.sufficiency !== undefined ? { sufficiency: round.sufficiency } : {}),
     ...(report.verdict.interrupted ? { interrupted: true as const } : {}),
     ...(failures ?? {}),
+    // Same value in both halves: a round is a round, and the null-placeholder
+    // table is a top-level wire rule only.
+    rounds: report.rounds,
   };
 }

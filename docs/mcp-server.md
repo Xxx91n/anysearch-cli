@@ -70,7 +70,7 @@ Five tools are registered by name, with input schemas sourced from the kernel
 | Tool | Arguments | Behavior |
 |------|-----------|----------|
 | `search_web` | `query` (required); `mode` = `fast` (default) \| `index` \| `deep` \| `answer`; `verticalDomain`, `verticalSubDomain`, `verticalParams` | One search sent to the enabled providers at once. Results are fused (RRF) and filtered by the domain filter. `maxResults` is absent from the public schema: each provider adapter's own default (10 per provider) applies, and the tool shows the top 10 of the fused set while `totalResults` still reports the full count. |
-| `research_web` | `question` (required); `depth` = `brief` (1 round) \| `standard` (2) \| `deep` (3, default); same three vertical args | Repeats the deep search per round, dedupes URLs across rounds, and stops early when the `sufficiency` verdict is `correct`. Returns the merged result set (last 10 shown) and the top 5 citations. |
+| `research_web` | `question` (required); `depth` = `brief` (1 round) \| `standard` (2) \| `deep` (3, default); same three vertical args | Repeats the deep search per round, dedupes URLs across rounds, and stops early when the `sufficiency` verdict is `correct`. Returns the merged result set (last 10 shown), the top 5 citations, and `rounds` — one report per readable round. |
 | `recall_memory` | `query` (required); `limit` (default 5, integer ≥ 1); `projectPaths` (optional: up to 10 absolute project roots the user listed under `[recall].projects` in their user config; anything else that is not the current workspace is refused); `expand` (optional: `rowid` required, plus `sectionId` one or an array, `offset`, `limitChars`) | FTS5 recall over the store-level research archive (the same range `query_knowledge` reads), with a time-sensitivity tag (QDF) and time decay. Each internal hit carries `url` (stored identity without a scheme, e.g. `example.com/guide`, not an openable link; null for knowledge rows), `fetchedAt` (row write time, ISO-8601, not the provider fetch time), `rank` (the recalling arm's score, lower is better: FTS is `freshness_factor(bm25(...))` and the vector arms are `-cosine`, so values compare only within one arm; null when the arm has no score: a page found only by its body, entity/relation hits, and knowledge rows found by a substring scan instead of the index), `hasContent` (true only for a page row with a body), and `sections` (up to 20 level-0 sections: `sectionId`, `headingPath`, `chars`, `startOffset`; empty when the row has no body or its sections were never built; `sectionsTotal` is the full count before truncation). When internal hits are short of `limit`, it also asks the local plugin server for the records indexed under this project. That fallback reads the per-request workspace (stdio: the host's working directory; HTTP: the host's `x-ans-project` request header, which must resolve to a real project root); `projectPaths` is the explicit cross-project choice, replaces that workspace, and each path must resolve to a real project root (Git root or `.ans/config.toml`) that is on the user's `[recall].projects` allowlist or is the current workspace. When the project cannot be identified, the server is down, or a request is refused, the result says so in `projectIndexNote` instead of borrowing another project's records. The result carries an `object` field when the query names a known entity: `{"status":"resolved","name":...}` when exactly one is named, or `{"status":"undetermined","candidates":[...]}` when a Chinese name and a Latin name both appear and nothing says whether they are the same object. In the undetermined case no knowledge row is returned: "cannot tell which object" is reported as such, never as "nothing found". |
 | `query_knowledge` | `query` (required) | Dispatches through the current domain's `rag.adapter`. Only `fts` retrieves. `none` and `note` return an explicit empty result. An unknown adapter id falls back to `none` with a stderr warning (deduped within the server instance, so stateless HTTP can repeat it once per request). |
 | `ans_chat` | `message` (required for chat); `sessionId` (optional); `operation` = `chat` (default) \| `consolidate`; `memoryIds`, `allowSingleEvidence`, `dryRun` (consolidate only) | Runs the `PiAgentRuntime` agent loop. Requires `ANS_LLM_PROVIDER` and `ANS_LLM_MODEL`. Missing configuration is an error result, not a successful-looking message. Returns a session handle (see below). With `operation = "consolidate"` it does not chat: it turns the materials selected by `sessionId` or `memoryIds` into long-term knowledge. See [Consolidation](#consolidation). |
@@ -172,9 +172,25 @@ provider-failure fields). Both halves come from one report value through
 placeholder table — the text half writes `abstain`, `attribution` and
 `vertical` as `null` when absent, the structured half leaves them out. A new
 report field appears in both halves because only the serializer writes it.
-`research_web` still builds its two halves separately and its
-`structuredContent` carries the metadata only; its `citations` stay in the
-text half until its own report migration.
+
+Both web tools also carry `rounds`: one small report per round whose books were
+readable. `search_web` has exactly one item; `research_web` has one per readable
+round. A round cut off by the caller before its arm lists are read, or one whose
+arm lists are unreadable, gets no item — the call-level `interrupted` or
+`armStateUnknown` names it instead. Each item carries `round` (1-based), `arms`
+(`queried`, `answered`, `failed`, `cancelled`, `buildErrors`), that round's own
+`failures` (provider, error class, retry-after, hint), `errorClasses` when the
+engine wrote them, `timing` (`elapsedMs`, `providerElapsedMs`), `outcome`, and
+`sufficiency` / `abstain` / `attribution` when that round set them. The top
+level still describes the whole call: its `providersQueried`,
+`providersCancelled`, `providerElapsedMs`, `sufficiency`, `abstain` and
+`attribution` keep the last readable round's window, `providersFailed` and
+`providerErrorClasses` are the union across rounds, and `partial` covers the
+call. Both halves carry the same `rounds` array. The serializer's null
+placeholder table applies only at the top level, so a round omits a marker it
+does not have in both halves.
+`research_web` still assembles its other fields in the tool and its `citations`
+stay in the text half until its own report migration.
 
 `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
@@ -417,7 +433,9 @@ Rules behind the table:
   refusal.
   `search_web` reports `providersCancelled` for the one fanout it ran;
   `research_web` keeps the arm list last-round only and never unions rounds,
-  while its `partial` covers the call. Its failure fields keep the other scale
+  while its `partial` covers the call. Each readable round's `rounds[]` entry
+  carries that round's own arms, so a reader can compare a round against the
+  call-level window without re-deriving it. Its failure fields keep the other scale
   on purpose:
   `providersFailed` and `providerErrorClasses` are a union across rounds,
   because an arm that failed in any round degraded the run. The two lists
@@ -447,7 +465,9 @@ Rules behind the table:
   carry their own record instead). `research_web` reports its last completed round's
   table, never a union across rounds — the same window its `providersQueried` /
   `providersCancelled` describe, while `providersFailed` stays the separate
-  union across rounds.
+  union across rounds. Each `rounds[]` entry carries its own
+  `timing.providerElapsedMs`, so per-round timing is readable without guessing
+  which round the call-level table came from.
 - **Partial failures come with the successful result.** `providersFailed`,
   `providerErrorClasses` (`transient` / `permanent-auth` /
   `quota-exhausted` / `free-quota-exhausted` / `permanent-protocol` /

@@ -83,16 +83,18 @@ async function main() {
 
   const brief = await runResearch(nonCorrect, { question: "q", depth: "brief" });
   assert(brief.calls === 1, "brief executes 1 retrieval round (got " + brief.calls + ")");
-  assert(brief.doc.rounds === 1, "brief reports rounds: 1 in the result text");
+  assert(brief.doc.rounds.length === 1, "brief reports one per-round report in the result text");
+  assert(brief.res.structuredContent.rounds.length === 1, "brief's structuredContent carries the same one round");
+  assert(JSON.stringify(brief.res.structuredContent.rounds) === JSON.stringify(brief.doc.rounds), "both halves carry the same round reports");
   assert(brief.doc.depth === "brief", "brief result echoes depth");
 
   const standard = await runResearch(nonCorrect, { question: "q", depth: "standard" });
   assert(standard.calls === 2, "standard executes 2 retrieval rounds (got " + standard.calls + ")");
-  assert(standard.doc.rounds === 2, "standard reports rounds: 2 in the result text");
+  assert(standard.doc.rounds.length === 2, "standard reports two per-round reports in the result text");
 
   const deep = await runResearch(nonCorrect, { question: "q", depth: "deep" });
   assert(deep.calls === 3, "deep executes 3 retrieval rounds (got " + deep.calls + ")");
-  assert(deep.doc.rounds === 3, "deep reports rounds: 3 in the result text");
+  assert(deep.doc.rounds.length === 3, "deep reports three per-round reports in the result text");
 
   // No depth argument keeps the documented default of deep.
   const omitted = await runResearch(nonCorrect, { question: "q" });
@@ -101,7 +103,7 @@ async function main() {
   // A correct verdict still stops before the configured count.
   const deepCorrectFirst = await runResearch((c) => (c === 1 ? "correct" : "ambiguous"), { question: "q", depth: "deep" });
   assert(deepCorrectFirst.calls === 1, "deep stops after round 1 when the verdict is correct (got " + deepCorrectFirst.calls + ")");
-  assert(deepCorrectFirst.doc.rounds === 1, "early-stopped deep reports rounds: 1");
+  assert(deepCorrectFirst.doc.rounds.length === 1, "early-stopped deep reports one round");
 
   const deepCorrectSecond = await runResearch((c) => (c === 2 ? "correct" : "ambiguous"), { question: "q", depth: "deep" });
   assert(deepCorrectSecond.calls === 2, "deep stops after round 2 when the verdict turns correct (got " + deepCorrectSecond.calls + ")");

@@ -7,7 +7,7 @@
 // a pure value and keeps the serializer free of engine knowledge.
 import type { FusedEnvelope, SearchReport, SearchReportDetail, FailureEntry, RoundReport } from "@anysearch-cli/retriever";
 import { isPartialPool } from "@anysearch-cli/retriever";
-import { envelopeArmLists } from "./envelope-arms";
+import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { providerErrorHints } from "./provider-error-hints";
 import { reportedDeadlineMs } from "./composition";
@@ -62,26 +62,30 @@ function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
   };
 }
 
-export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
-  const { envelope, engine, input, interrupted, where, round = 1 } = args;
-  const arms = envelopeArmLists(envelope.metadata, where);
-  const generation = envelopeGeneration(envelope, engine);
-  const failures = reportFailures(envelope, arms.failed);
+/** What one round did, as a report value. Both hosts build it from facts they
+ * already read: the arm lists, that round's build errors and its 1-based
+ * number. Kept here so the per-round wire has one producer, not one per tool. */
+export function buildRoundReport(args: {
+  envelope: FusedEnvelope;
+  arms: EnvelopeArmLists;
+  providerBuildErrors: Record<string, string>;
+  /** 1-based, the number a reader sees. */
+  round: number;
+}): RoundReport {
+  const { envelope, arms, providerBuildErrors, round } = args;
   const answered = arms.queried.filter(
     (id) => !arms.failed.includes(id) && !arms.cancelled.includes(id),
   );
-  const credentials = generation.credentialSources;
-  const fileFault = credentials?.status === "resolved" ? credentials.credentialFileFault : undefined;
-  const roundReport: RoundReport = {
+  return {
     round,
     arms: {
       queried: arms.queried,
       answered,
       failed: arms.failed,
       cancelled: arms.cancelled,
-      buildErrors: generation.providerBuildErrors,
+      buildErrors: providerBuildErrors,
     },
-    failures,
+    failures: reportFailures(envelope, arms.failed),
     ...(envelope.metadata.providerErrorClasses !== undefined ? { errorClasses: envelope.metadata.providerErrorClasses } : {}),
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
@@ -92,6 +96,15 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     ...(envelope.metadata.abstain !== undefined ? { abstain: envelope.metadata.abstain } : {}),
     ...(envelope.attribution !== undefined ? { attribution: envelope.attribution } : {}),
   };
+}
+
+export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
+  const { envelope, engine, input, interrupted, where, round = 1 } = args;
+  const arms = envelopeArmLists(envelope.metadata, where);
+  const generation = envelopeGeneration(envelope, engine);
+  const credentials = generation.credentialSources;
+  const fileFault = credentials?.status === "resolved" ? credentials.credentialFileFault : undefined;
+  const roundReport = buildRoundReport({ envelope, arms, providerBuildErrors: generation.providerBuildErrors, round });
   return {
     input,
     verdict: {
@@ -100,7 +113,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
       ...(interrupted ? { interrupted: true as const } : {}),
     },
     rounds: [roundReport],
-    failures,
+    failures: roundReport.failures,
     coverage: {
       partial: isPartialPool(arms.cancelled),
       total: envelope.results.length,
