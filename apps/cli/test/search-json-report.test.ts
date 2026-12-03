@@ -157,7 +157,7 @@ test("--json is the frozen CLI document and nothing from the MCP halves", async 
     assert.equal(doc.credentialSources.anysearch, "none");
     assert.deepEqual(doc.answers, []);
     assert.ok(doc.sufficiency !== null && typeof doc.sufficiency === "object", "the sufficiency signal still rides --json");
-    assert.equal(doc.attribution, null);
+    assert.equal(doc.attribution.schema, "anysearch/attribution-report@1", "attribution still rides --json");
     assert.equal(doc.abstain, null);
     assert.equal(doc.outcome, "answer");
     assert.equal(doc.vertical, null);
