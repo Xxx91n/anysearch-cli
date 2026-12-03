@@ -112,12 +112,43 @@ export function appendEntry(root: string, entry: JournalEntry): void {
   try { chmodSync(file, 0o600); } catch { /* 兜底 */ }
 }
 
-/** 该宿主最近一条 entry（跨 op 取最新）。 */
-export function lastEntryFor(root: string, host: string): JournalEntry | null {
-  const { entries } = readJournal(root);
-  const ours = entries.filter((e) => e.host === host);
-  if (ours.length === 0) return null;
-  return ours[ours.length - 1];
+function hostJournalRoots(host: HostDef, projectRoot: string, home: string): Set<string> {
+  return new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)));
+}
+
+/** 该宿主跨 scope 的最近一条记录。 */
+export function lastEntryForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string = resolveConfigHome(),
+): JournalEntry | null {
+  let latest: JournalEntry | null = null;
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
+    const { entries } = readJournal(root);
+    for (const entry of entries) {
+      if (entry.host === host.id && (latest === null || entry.ts > latest.ts)) latest = entry;
+    }
+  }
+  return latest;
+}
+
+/** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
+export function lastChecksEntryForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string = resolveConfigHome(),
+): JournalEntry | null {
+  let latest: JournalEntry | null = null;
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
+    const { entries } = readJournal(root);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i]!;
+      if (entry.host !== host.id || !entry.checks || entry.checks.length === 0) continue;
+      if (latest === null || entry.ts > latest.ts) latest = entry;
+      break;
+    }
+  }
+  return latest;
 }
 
 /**
@@ -148,7 +179,7 @@ export function findInterrupted(root: string, host: string): JournalEntry | null
  * 无关，所以算计划之前就能探。
  */
 export function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
-  for (const root of new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)))) {
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
     const hit = findInterrupted(root, host.id);
     if (hit) return hit;
   }

@@ -4,7 +4,7 @@
 //   - 遇到冲突或解析不安全的文件：整体退出，一个字节不写（先报告再动手）。
 //   - 每个文件写前备份原文；journal 先落 planned 再写，写一个记一个——中断
 //     之后 status 能查到、repair 能续上。
-//   - 密钥全程不看：接线不依赖任何 API key 配置。
+//   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -28,7 +28,7 @@ import {
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, probeInterruptedForHost, shortHash, wiringRoot,
+  appendEntry, backupFile, lastChecksEntryForHost, lastEntryForHost, probeInterruptedForHost, shortHash, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
@@ -480,6 +480,18 @@ async function runVerifyChecks(
 const DETAIL_PREVIEW_LINES = 3;
 const DETAIL_PREVIEW_CHARS = 300;
 
+function clipDetailLine(line: string): string {
+  return line.length > DETAIL_PREVIEW_CHARS ? `${line.slice(0, DETAIL_PREVIEW_CHARS)}…` : line;
+}
+
+function detailLinesOf(check: JournalCheck): string[] {
+  return check.detail.split(/\r?\n/);
+}
+
+function firstDetailLineOf(check: JournalCheck): string {
+  return detailLinesOf(check).find((line) => line.trim().length > 0) ?? "";
+}
+
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
@@ -490,9 +502,9 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    const detailLines = check.detail.split(/\r?\n/);
+    const detailLines = detailLinesOf(check);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
-      lines.push(`     ${raw.length > DETAIL_PREVIEW_CHARS ? `${raw.slice(0, DETAIL_PREVIEW_CHARS)}…` : raw}`);
+      lines.push(`     ${clipDetailLine(raw)}`);
     }
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
@@ -937,36 +949,150 @@ export interface HostStatusResult {
   report?: HostStatusReport;
 }
 
-export function runHostStatus(
-  hostIds: string[],
-  opts: HostRunOptions = {},
-): HostStatusResult {
-  const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+type HostStatusMode = "offline" | "live";
+
+interface StatusContext {
+  projectRoot: string;
+  home: string;
+  hosts: HostDef[];
+  registryProblems: Map<string, string>;
+}
+
+/** 先把用法和注册表查完；live 路径在跑探针前也走这里。 */
+function statusContext(hostIds: string[], opts: HostRunOptions): StatusContext | null {
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
   const home = opts.home ?? resolveConfigHome();
-  // --json：stdout 只留一份文档，人话全走 stderr。
-  const human = opts.json ? err : out;
-  // 只有接线层需要人动手的才算退 1：冲突/阻塞，以及没续上的中断记录（status 打
-  // 了 ! 就该让 `ans host status && ...` 停下来）。安装层缺 bin 是环境信息——
-  // 报告里说清，但不改退出码，也不用 ! 占同一个记号。
-  let attention = false;
   if (!existsSync(projectRoot)) {
     err(`项目目录不存在：${projectRoot}\n`);
-    return { code: 2 };
+    return null;
   }
-
-  // 用法错在打报告之前整体退：先把宿主 id 全校验一遍，免得循环里退 2 时把前面
-  // 已经攒下的 attention（冲突/中断）连着报告一起丢掉。
-  const hosts = hostIds.map((hostId) => {
+  const hosts: HostDef[] = [];
+  for (const hostId of hostIds) {
     const host = getHost(hostId);
     if (!host) {
       err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
       return null;
     }
-    return host;
-  });
-  if (hosts.some((h) => h === null)) return { code: 2 };
+    hosts.push(host);
+  }
+  const registryProblems = new Map<string, string>();
+  for (const host of hosts) {
+    const problem = hostRegistryProblem(host);
+    if (problem) registryProblems.set(host.id, problem);
+  }
+  return { projectRoot, home, hosts, registryProblems };
+}
+
+function uncheckedVerification(detail?: string): HostStatusVerificationBlock {
+  return {
+    state: "unchecked",
+    detail: detail ?? "本工具只证明配置写入；宿主真实执行见各专文记录，不冒充跑过",
+  };
+}
+
+function verificationFromChecks(
+  checks: JournalCheck[],
+  checkedAt: string,
+  live: boolean,
+  limitation?: string,
+): HostStatusVerificationBlock {
+  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
+  const ok = checksAllOk(checks);
+  return {
+    state: ok ? "ok" : "failed",
+    detail: live ? (ok ? "本次实测通过" : "本次实测没全过") : (ok ? "上次实测通过" : "上次实测没全过"),
+    checkedAt,
+    checks,
+    ...(limitation ? { limitation } : {}),
+  };
+}
+
+function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
+  return verificationFromChecks(entry?.checks ?? [], entry?.ts ?? "", false, entry?.limitation);
+}
+
+function verificationFromLive(
+  result: VerifyHostResult | undefined,
+  checkedAt: string,
+): HostStatusVerificationBlock {
+  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation);
+}
+
+function verificationFromHistory(
+  host: HostDef,
+  projectRoot: string,
+  home: string,
+): HostStatusVerificationBlock {
+  const checks = lastChecksEntryForHost(host, projectRoot, home);
+  const latest = lastEntryForHost(host, projectRoot, home);
+  if (checks && latest && latest.id !== checks.id) {
+    return uncheckedVerification("上次实测之后又有接线改动，当前没有可用的实测结论");
+  }
+  return verificationFromEntry(checks);
+}
+
+function aggregateVerification(
+  blocks: HostStatusVerificationBlock[],
+  live: boolean,
+): HostStatusVerificationBlock {
+  const checked = blocks.filter((block) => block.checks && block.checks.length > 0);
+  if (checked.length === 0) {
+    return uncheckedVerification(blocks.length > 0 ? `${blocks.length} 个宿主未验证` : undefined);
+  }
+  const uncheckedCount = blocks.length - checked.length;
+  const failed = checked.some((block) => block.state === "failed");
+  const checkedAt = checked.map((block) => block.checkedAt).filter((ts): ts is string => Boolean(ts)).sort().at(-1);
+  const limitations = [...new Set(checked.map((block) => block.limitation).filter((text): text is string => Boolean(text)))];
+  let state: HostStatusVerificationBlock["state"] = "ok";
+  let detail = live ? "本次实测全部通过" : "上次实测全部通过";
+  if (failed) {
+    state = "failed";
+    detail = `有宿主实测没全过${uncheckedCount > 0 ? `；${uncheckedCount} 个宿主未验证` : ""}`;
+  } else if (uncheckedCount > 0) {
+    state = "unchecked";
+    detail = `${uncheckedCount} 个宿主未验证`;
+  }
+  return {
+    state,
+    detail,
+    ...(checkedAt ? { checkedAt } : {}),
+    ...(limitations.length > 0 ? { limitation: limitations.join("；") } : {}),
+  };
+}
+
+function statusVerificationLine(
+  hostId: string,
+  block: HostStatusVerificationBlock,
+  live: boolean,
+): string {
+  if (!block.checks || block.checks.length === 0) {
+    return `[宿主验证] ${hostId}：未验证——${block.detail}`;
+  }
+  const checks = block.checks.map((check) => {
+    const detail = clipDetailLine(firstDetailLineOf(check));
+    const provenanceText = check.provenance ? `；来源：${check.provenance}` : "";
+    return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenanceText}`;
+  }).join("；");
+  const limitation = block.limitation ? `；注意：${block.limitation}` : "";
+  return `[宿主验证] ${hostId}：${live ? "本次实测" : "上次实测"} ${block.checkedAt ?? ""}；${checks}${limitation}`;
+}
+
+function renderHostStatus(
+  context: StatusContext,
+  opts: HostRunOptions,
+  mode: HostStatusMode,
+  liveResults: ReadonlyMap<string, VerifyHostResult>,
+): HostStatusResult {
+  const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
+  const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
+  const { projectRoot, home, hosts, registryProblems } = context;
+  const live = mode === "live";
+  // --json：stdout 只留一份文档，人话全走 stderr。
+  const human = opts.json ? err : out;
+  // 冲突、中断、验证失败都让脚本停下来；安装层缺 bin 仍只是环境信息。
+  let attention = registryProblems.size > 0;
+  const liveCheckedAt = live ? new Date().toISOString() : "";
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
   const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin) }));
@@ -980,10 +1106,22 @@ export function runHostStatus(
   const rendered: Array<{
     host: HostDef;
     wiring: HostStatusWiringHost;
-    entry: HostStatusHostEntry;
+    entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
   }> = [];
   const nextSteps: string[] = [];
-  for (const host of hosts as HostDef[]) {
+  const env = opts.env ?? process.env;
+  for (const host of hosts) {
+    const registryProblem = registryProblems.get(host.id);
+    if (registryProblem) {
+      const verification = uncheckedVerification("注册表坏了，这次没跑验证");
+      rendered.push({
+        host,
+        wiring: { host: host.id, conflict: false, registryProblem },
+        entry: { host: host.id, files: [], verification },
+      });
+      continue;
+    }
+
     const plan = computePlan(host, "connect", { projectRoot, home });
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
@@ -1003,6 +1141,15 @@ export function runHostStatus(
       attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
     }
+    let verification: HostStatusVerificationBlock;
+    if (live) {
+      verification = registryProblems.size > 0
+        ? uncheckedVerification("这次没跑：同一批里有注册表坏行")
+        : verificationFromLive(liveResults.get(host.id), liveCheckedAt);
+    } else {
+      verification = verificationFromHistory(host, projectRoot, home);
+    }
+    if (live && verification.state === "failed") attention = true;
     rendered.push({
       host,
       wiring,
@@ -1014,15 +1161,18 @@ export function runHostStatus(
           afterText: null,
           host: host.id,
         })),
+        verification,
       },
     });
   }
 
   // 能力层：模型能力独立标未配置——只看「设了没」，不读值本身；
-  // 缺配置不阻断接入，两层各说各的。
-  const env = opts.env ?? process.env;
+  // 缺配置不阻断接入，两层各说各的。默认离线不读凭据，--live 才读。
   const envKeys = ["ANS_LLM_API_KEY", "ANYSEARCH_API_KEY", "EXA_API_KEY", "TAVILY_API_KEY"];
-  const llm = resolveLlmConfig({ cwd: projectRoot, home, env, warn: () => {} });
+  const llm = resolveLlmConfig({
+    cwd: projectRoot, home, env, warn: () => {},
+    credentials: live && registryProblems.size === 0,
+  });
   const capability: HostStatusCapabilityBlock = {
     env: envKeys.map((key) => ({ key, set: Boolean(env[key] && String(env[key]).length > 0) })),
     provider: llm.provider
@@ -1033,12 +1183,8 @@ export function runHostStatus(
       : { configured: false },
   };
 
-  // 宿主层机器做不到：永远 unchecked，说清还差什么，不冒充跑过。
-  const verification: HostStatusVerificationBlock = {
-    state: "unchecked",
-    detail: "本工具只证明配置写入；宿主真实执行见各专文记录，不冒充跑过",
-  };
-
+  const verification = aggregateVerification(rendered.map((item) => item.entry.verification), live);
+  const registryProblem = [...registryProblems.values()].join("\n");
   const code = attention ? 1 : 0;
   const report: HostStatusReport = {
     install,
@@ -1046,6 +1192,7 @@ export function runHostStatus(
     capability,
     verification,
     hosts: rendered.map((item) => item.entry),
+    ...(registryProblem ? { registryProblem } : {}),
   };
 
   // ---- 渲染人话 ----
@@ -1059,6 +1206,10 @@ export function runHostStatus(
 
   for (const { host, wiring, entry } of rendered) {
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
+    if (wiring.registryProblem) {
+      lines.push(`  ! 注册表问题：${wiring.registryProblem}`);
+      continue;
+    }
     const interrupted = wiring.interrupted;
     if (interrupted) {
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
@@ -1079,23 +1230,58 @@ export function runHostStatus(
   }
   lines.push(`  · 模型 provider：${capabilityLabel(capability.provider)}`);
   lines.push(`  · 模型 model：${capabilityLabel(capability.model)}`);
-  lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
+  if (live) {
+    lines.push(registryProblems.size > 0
+      ? "  · --live 通常会读取用户凭据文件；这次注册表有问题，已经在读之前停下"
+      : "  · --live 会读取用户凭据文件，用来检查模型能力；只报告设没设，不显示密钥值");
+  } else {
+    lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
+  }
 
-  for (const { host } of rendered) {
-    lines.push(`[宿主验证] ${host.id}：未验证——${verification.detail}`);
+  for (const { host, entry } of rendered) {
+    lines.push(statusVerificationLine(host.id, entry.verification, live));
   }
 
   human(lines.join("\n") + "\n");
   if (opts.json) {
     out(JSON.stringify(statusJson({
       command: opts.command,
-      host: hostIds.length === 1 ? hostIds[0] : null,
+      host: hosts.length === 1 ? hosts[0]?.id ?? null : null,
       projectRoot,
       exitCode: code,
       files: report.hosts.flatMap((entry) => entry.files),
       nextSteps: [...new Set(nextSteps)],
       report,
+      includeVerification: live,
     }), null, 2) + "\n");
   }
   return { code, report };
+}
+
+/** 默认离线：配置层现算，验证层只读上次结论。签名保持同步。 */
+export function runHostStatus(
+  hostIds: string[],
+  opts: HostRunOptions = {},
+): HostStatusResult {
+  const context = statusContext(hostIds, opts);
+  return context ? renderHostStatus(context, opts, "offline", new Map()) : { code: 2 };
+}
+
+/** --live：坏行整批跳过，健康宿主并行现跑会话层和进程层，再走同一个渲染器。 */
+export async function runHostStatusLive(
+  hostIds: string[],
+  opts: HostRunOptions = {},
+): Promise<HostStatusResult> {
+  const context = statusContext(hostIds, opts);
+  if (!context) return { code: 2 };
+  const liveResults = new Map<string, VerifyHostResult>();
+  if (context.registryProblems.size === 0) {
+    // 每个宿主各有自己的临时目录和隔离子进程，不写共享状态；并行避免 4×65s 串行等待。
+    const results = await Promise.all(context.hosts.map(async (host) => [
+      host.id,
+      await runVerifyChecks(host, ["session", "process"], opts.verifyIo),
+    ] as const));
+    for (const [hostId, result] of results) liveResults.set(hostId, result);
+  }
+  return renderHostStatus(context, opts, "live", liveResults);
 }

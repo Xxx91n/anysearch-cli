@@ -191,6 +191,26 @@ test("用法错走 stderr 并退 2：未知宿主、项目目录不存在、--dr
   assert.ok(text.includes("not-there"));
 });
 
+test("命令层使用注入的 projectRoot，不偷换成 process.cwd()", async () => {
+  const f = fixture();
+  const out: string[] = [];
+  const code = await runHost(["status", "claude", "--json"], {
+    stdout: (text) => out.push(text), stderr: () => {}, projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(out.join("")).projectRoot, f.projectRoot);
+});
+
+test("--live 的非 status 提示不乱推荐 --verify", async () => {
+  const errs: string[] = [];
+  const opts = { stdout: () => {}, stderr: (text: string) => errs.push(text) };
+  assert.equal(await runHost(["remove", "claude", "--live"], opts), 2);
+  assert.match(errs.join(""), /--live 只支持 status/);
+  assert.ok(!errs.join("").includes("--verify"));
+  assert.equal(await runHost(["connect", "claude", "--live"], opts), 2);
+  assert.match(errs.join(""), /connect \/ repair 请用 --verify/);
+});
+
 test("写临时文件就失败：退 1，目标文件不动", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
