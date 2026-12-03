@@ -1,6 +1,6 @@
 // 安装层：版本、安装位置、运行时 Node、完整产品的 bin。
 //
-// Design: 只吃 identity，不碰 HOME、不读配置、不联网；测试直接喂上下文就能断言四行。
+// Design: 吃 identity 和 env.PATH，不碰 HOME、不读配置、不联网；层里不自己读 process.env。
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -42,8 +42,8 @@ function meetsFloor(running: string, floor: string): boolean | null {
   return true;
 }
 
-export function produceInstall(ctx: Pick<DoctorContext, "identity">): DiagEntry[] {
-  const { identity } = ctx;
+export function produceInstall(ctx: Pick<DoctorContext, "identity" | "env">): DiagEntry[] {
+  const { identity, env } = ctx;
   const entries: DiagEntry[] = [];
 
   entries.push({
@@ -88,7 +88,7 @@ export function produceInstall(ctx: Pick<DoctorContext, "identity">): DiagEntry[
     detail: nodeDetail,
   });
 
-  const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin));
+  const missing = PRODUCT_COMMANDS.filter((bin) => !binOnPath(bin, env.PATH));
   if (missing.length === 0) {
     entries.push({
       layer: "install",

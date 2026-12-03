@@ -21,9 +21,9 @@ const HOSTS_SECTION = [
   "  antigravity              Antigravity CLI（用户级：~/.gemini/antigravity-cli/hooks.json）",
 ].join("\n");
 
-async function hostHelp(): Promise<string> {
+async function hostHelp(env: NodeJS.ProcessEnv = {}): Promise<string> {
   const lines: string[] = [];
-  const code = await runHost(["--help"], { stdout: (text) => lines.push(text) });
+  const code = await runHost(["--help"], { stdout: (text) => lines.push(text), env });
   assert.equal(code, 0);
   return lines.join("");
 }
@@ -35,9 +35,18 @@ test("ans host --help 的 Hosts 段跟今天逐字一致", async () => {
 
 test("ans host 不带参数打印同一份清单", async () => {
   const lines: string[] = [];
-  const code = await runHost([], { stdout: (text) => lines.push(text) });
+  const code = await runHost([], { stdout: (text) => lines.push(text), env: {} });
   assert.equal(code, 0);
   assert.equal(lines.join(""), await hostHelp());
+});
+
+test("Codex 位置说明认 CODEX_HOME，没设时显示 ~/.codex", async () => {
+  const withEnv = await hostHelp({ CODEX_HOME: "/tmp/codex" });
+  assert.ok(withEnv.includes("Codex CLI（用户级：$CODEX_HOME/config.toml）"), withEnv);
+  const fallback = await hostHelp({});
+  assert.ok(fallback.includes("Codex CLI（用户级：~/.codex/config.toml）"), fallback);
+  const empty = await hostHelp({ CODEX_HOME: "" });
+  assert.ok(empty.includes("Codex CLI（用户级：~/.codex/config.toml）"), empty);
 });
 
 test("Hosts 段按 HOSTS 声明顺序列出每个宿主", async () => {

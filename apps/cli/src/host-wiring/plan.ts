@@ -11,9 +11,7 @@
 // replace，不决定 remove 敢不敢删。
 
 import { existsSync, readFileSync } from "node:fs";
-import { resolveConfigHome } from "@anysearch-cli/store";
-import { join } from "node:path";
-import type { HostDef, HostFileDef, UnitDef } from "./hosts.js";
+import { hostFilePath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
@@ -271,13 +269,12 @@ function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: Plan
 export function computePlan(
   host: HostDef,
   mode: PlanMode,
-  opts: { projectRoot: string; home?: string },
+  opts: { projectRoot: string; home: string; env: NodeJS.ProcessEnv },
 ): HostPlan {
-  const home = opts.home ?? resolveConfigHome();
-  const plan: HostPlan = { host, projectRoot: opts.projectRoot, home, files: [] };
+  const { projectRoot, home, env } = opts;
+  const plan: HostPlan = { host, projectRoot, home, files: [] };
   for (const file of host.files) {
-    const base = file.scope === "project" ? opts.projectRoot : home;
-    const absPath = join(base, file.relPath);
+    const absPath = hostFilePath(file, projectRoot, home, env);
     const exists = existsSync(absPath);
     let currentText: string | null = null;
     let readFailed: string | undefined;
@@ -293,7 +290,7 @@ export function computePlan(
     // journal 基线（同 scope 的 wiring root）：取最近一条带单元记录的——
     // remove 的 done 行不带 units，基线要回溯到最近一次 connect/repair。
     const root = wiringRoot(file.scope, opts.projectRoot, home);
-    const last = baselineEntryFor(root, host.id);
+    const last = baselineEntryFor(root, host.id, absPath);
     const baselines = last?.units ?? {};
     const filePlan: FilePlan = { file, absPath, exists, currentText, units: [] };
     // 读失败：按不安全处理（绝不当成新建，避免覆盖原配置）。

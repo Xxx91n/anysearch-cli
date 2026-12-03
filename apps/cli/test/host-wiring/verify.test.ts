@@ -12,7 +12,7 @@ import { hookCommandFor, listHostIds } from "../../src/host-wiring/hosts.js";
 import { makeProbeCwd, verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
-import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
+import { appendEntry, readJournal } from "../../src/host-wiring/journal.js";
 import { productBin } from "../../src/host-wiring/verify/commands.js";
 
 /** 大部分用例只关心结论；需要限制时直接用 verifyHost 解构。 */
@@ -639,5 +639,5 @@ test("会话层失败不改 entry.status：done + failed check 不算中断；co
 
   const { entries } = readJournal(root);
   assert.equal(entries.find((entry) => entry.id === "op-session-failed")?.status, "done");
-  assert.equal(findInterrupted(root, "claude"), null, "会话层失败不等于操作中断");
+  assert.ok(entries.every((entry) => entry.status === "done"), "会话层失败不等于操作中断");
 });

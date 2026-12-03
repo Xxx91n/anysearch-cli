@@ -26,7 +26,7 @@ async function runJson(
   f: { projectRoot: string; home: string },
   op: "preview" | "connect" | "repair" | "remove",
   host = "claude",
-  extra: { dryRun?: boolean } = {},
+  extra: { dryRun?: boolean; env?: NodeJS.ProcessEnv } = {},
 ): Promise<JsonRun> {
   const out: string[] = [];
   const err: string[] = [];
@@ -269,7 +269,7 @@ test("reason 七值可达：foreign / modified / mixed-group / duplicate / unrea
     const f = fixture();
     mkdirSync(join(f.home, ".codex"), { recursive: true });
     writeFileSync(join(f.home, ".codex/config.toml"), 'mcp_servers = "oops"\n', "utf8");
-    const { doc } = await runJson(f, "connect", "codex");
+    const { doc } = await runJson(f, "connect", "codex", { env: {} });
     assert.ok(doc);
     const unit = unitsOf(doc, "config.toml").find((u) => u.id === "mcp:anysearch");
     assert.equal(unit?.action, "conflict");

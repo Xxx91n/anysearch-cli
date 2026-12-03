@@ -4,6 +4,7 @@
 
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
 
 /** 一个写入单元：宿主配置文件里「归属本工具」的一块内容。 */
 export type UnitDef =
@@ -37,9 +38,11 @@ export type UnitDef =
   };
 
 export interface HostFileDef {
-  /** project=项目根下；user=用户主目录下。 */
+  /** 账本分桶；没有 userRoot 时也用作目标文件根。 */
   scope: "project" | "user";
-  /** 相对 scope 根的路径。 */
+  /** 宿主用户级配置根的覆盖；不是 GLOSSARY 的用户根（~/.ans）。没设时用 home 下的 fallback。 */
+  userRoot?: { env: string; fallback: string };
+  /** 相对目标文件根（userRoot 或 scope 根）的路径。 */
   relPath: string;
   format: "jsonc" | "toml";
   units: UnitDef[];
@@ -180,7 +183,7 @@ export const HOSTS: Record<string, HostDef> = {
     ],
     files: [
       {
-        scope: "user", relPath: ".codex/config.toml", format: "toml",
+        scope: "user", userRoot: { env: "CODEX_HOME", fallback: ".codex" }, relPath: "config.toml", format: "toml",
         units: CODEX_FILES_UNITS,
       },
     ],
@@ -216,7 +219,7 @@ export function listHostIds(): string[] {
  * shortcut: 单元键现在只有 unit.id，所以要求行内唯一；要让同一个宿主在项目级和
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
-export function hostRegistryProblem(host: HostDef): string | null {
+export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     for (const unit of file.units) {
@@ -224,8 +227,8 @@ export function hostRegistryProblem(host: HostDef): string | null {
       if (first !== undefined) {
         const sameFile = first.scope === file.scope && first.relPath === file.relPath;
         const where = sameFile
-          ? `${fileLocation(file)} 里出现了两次`
-          : `${fileLocation(first)} 和 ${fileLocation(file)} 各有一份`;
+          ? `${fileLocation(file, env)} 里出现了两次`
+          : `${fileLocation(first, env)} 和 ${fileLocation(file, env)} 各有一份`;
         return `宿主 ${host.id} 这一行坏了：unit.id「${unit.id}」在 ${where}，写进接线操作日志会互相盖掉冲突基线。这是本工具的数据错，不是你的配置问题。`;
       }
       seen.set(unit.id, file);
@@ -261,20 +264,91 @@ export function hookCommandFor(host: string): string | undefined {
   return [...found].find((command) => !command.endsWith("session-start"));
 }
 
-/** 一个文件的位置说法：项目级写相对路径，用户级补 `~/`——只此一处规则。 */
-function fileLocation(file: HostFileDef): string {
-  return file.scope === "user" ? `~/${file.relPath}` : file.relPath;
+/** 宿主用户级配置根的环境变量值；空串和纯空白都按没设置处理。 */
+function hostRootFromEnv(file: HostFileDef, env: NodeJS.ProcessEnv): string | undefined {
+  if (!file.userRoot) return undefined;
+  const value = env[file.userRoot.env]?.trim();
+  return value ? value : undefined;
+}
+
+type HostUserRoot =
+  | { ok: true; kind: "fallback"; name: string; fallback: string; label: string }
+  | { ok: true; kind: "absolute"; name: string; value: string; label: string }
+  | { ok: false; kind: "invalid"; name: string; value: string; label: string };
+
+/** 用户级宿主的根只在这里解析一次：校验、写盘和显示都用它。 */
+function parseHostUserRoot(file: HostFileDef, env: NodeJS.ProcessEnv): HostUserRoot | null {
+  if (file.scope !== "user" || !file.userRoot) return null;
+  const name = file.userRoot.env;
+  const value = hostRootFromEnv(file, env);
+  if (value === undefined) {
+    return { ok: true, kind: "fallback", name, fallback: file.userRoot.fallback, label: `~/${file.userRoot.fallback}` };
+  }
+  const label = `$${name}`;
+  return isAbsolute(value)
+    ? { ok: true, kind: "absolute", name, value, label }
+    : { ok: false, kind: "invalid", name, value, label };
+}
+
+function hostRootErrorMessage(name: string, value: string): string {
+  return `${name} 得是绝对路径，现在是「${value}」；改一下再试`;
+}
+
+/** 宿主用户级根必须是绝对路径；相对路径不猜基准，直接当用法错。 */
+export function hostRootProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
+  for (const file of host.files) {
+    const root = parseHostUserRoot(file, env);
+    if (root && !root.ok) {
+      return `宿主 ${host.id} 的 ${hostRootErrorMessage(root.name, root.value)}`;
+    }
+  }
+  return null;
+}
+
+/** 目标文件的绝对根：项目根、系统用户主目录，或宿主自己的用户级配置根。 */
+function hostFileBase(
+  file: HostFileDef,
+  projectRoot: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  if (file.scope === "project") return projectRoot;
+  const root = parseHostUserRoot(file, env);
+  if (!root) return home;
+  switch (root.kind) {
+    case "fallback": return resolve(home, root.fallback);
+    case "absolute": return resolve(root.value);
+    case "invalid": throw new Error(hostRootErrorMessage(root.name, root.value));
+  }
+}
+
+/** 目标文件的绝对路径：计划、journal 和中断查询共用同一份拼法。 */
+export function hostFilePath(
+  file: HostFileDef,
+  projectRoot: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string {
+  return join(hostFileBase(file, projectRoot, home, env), file.relPath);
+}
+
+/** 一个文件的位置说法：项目级写相对路径，用户级根按环境变量或 fallback 显示。 */
+function fileLocation(file: HostFileDef, env: NodeJS.ProcessEnv): string {
+  if (file.scope === "project") return file.relPath;
+  const root = parseHostUserRoot(file, env);
+  return `${root?.label ?? "~"}/${file.relPath}`;
 }
 
 /**
  * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
  * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
- * 项目级直接写相对路径，用户级补 `~/`，同一级的多个文件用 ` + ` 连。
+ * 项目级直接写相对路径，用户级根有环境变量时显示 `$变量/相对路径`，否则显示
+ * `~/fallback/相对路径`；同一级的多个文件用 ` + ` 连。
  */
-export function hostLocation(host: HostDef): string {
+export function hostLocation(host: HostDef, env: NodeJS.ProcessEnv): string {
   const parts: string[] = [];
   for (const scope of ["project", "user"] as const) {
-    const paths = host.files.filter((file) => file.scope === scope).map(fileLocation);
+    const paths = host.files.filter((file) => file.scope === scope).map((file) => fileLocation(file, env));
     if (paths.length > 0) {
       parts.push(`${scope === "project" ? "项目级" : "用户级"}：${paths.join(" + ")}`);
     }
@@ -299,7 +373,7 @@ const PATH_SEP = process.platform === "win32" ? ";" : ":";
  * 用来回答「安装层：接线命令是不是当前完整安装提供的」，答不出就如实说未找到。
  * 路径分隔两种都试（Windows 接受正斜杠，POSIX 上反斜杠文件名不存在而已）。
  */
-export function binOnPath(bin: string, pathEnv: string | undefined = process.env.PATH): boolean {
+export function binOnPath(bin: string, pathEnv: string | undefined): boolean {
   if (!pathEnv) return false;
   for (const dir of pathEnv.split(PATH_SEP)) {
     if (!dir) continue;

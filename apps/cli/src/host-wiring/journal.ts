@@ -14,7 +14,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
-import type { HostDef } from "./hosts.js";
+import { hostFilePath, type HostDef } from "./hosts.js";
 
 export type HostOp = "connect" | "repair" | "remove";
 export type EntryStatus = "planned" | "partial" | "done";
@@ -156,32 +156,56 @@ export function lastChecksEntryForHost(
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），
  * 但基线不能跟着清零——不然再接入时全部单元都会被当成「没有我们写过的
  * 记录」报冲突，正常的再次接入被卡死。所以基线从最近一次 connect/repair
- * 的记录里回溯。
+ * 的记录里回溯；targetPath 防止宿主换根后借用旧根的基线。
  */
-export function baselineEntryFor(root: string, host: string): JournalEntry | null {
+export function baselineEntryFor(root: string, host: string, targetPath: string): JournalEntry | null {
   const { entries } = readJournal(root);
-  const ours = entries.filter((e) => e.host === host && e.units !== undefined && Object.keys(e.units ?? {}).length > 0);
+  const ours = entries.filter((e) =>
+    e.host === host
+    && e.units !== undefined
+    && Object.keys(e.units ?? {}).length > 0
+    && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
   return ours[ours.length - 1];
 }
 
-/** 最后一条没做完的操作（status != done）——中断诊断的依据。 */
-export function findInterrupted(root: string, host: string): JournalEntry | null {
-  const { entries } = readJournal(root);
-  const ours = entries.filter((e) => e.host === host);
+/** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */
+function interruptedFromEntries(
+  entries: JournalEntry[],
+  host: string,
+  targetPath: string,
+): JournalEntry | null {
+  const ours = entries.filter((e) =>
+    e.host === host
+    && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
   const last = ours[ours.length - 1];
   return last.status !== "done" ? last : null;
 }
 
 /**
- * 该宿主在各 scope 里最近一次没做完的操作。只看宿主注册的目录，跟计划方向
- * 无关，所以算计划之前就能探。
+ * 该宿主在当前目标路径里最近一次没做完的操作。只看宿主注册的目录，跟计划方向
+ * 无关，所以算计划之前就能探；env 决定用户级宿主的实际根。同一个 journal 根只读一次。
  */
-export function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
-  for (const root of hostJournalRoots(host, projectRoot, home)) {
-    const hit = findInterrupted(root, host.id);
-    if (hit) return hit;
+export function probeInterruptedForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): JournalEntry | null {
+  const targetsByRoot = new Map<string, string[]>();
+  for (const file of host.files) {
+    const root = wiringRoot(file.scope, projectRoot, home);
+    const targets = targetsByRoot.get(root) ?? [];
+    targets.push(hostFilePath(file, projectRoot, home, env));
+    targetsByRoot.set(root, targets);
+  }
+  for (const [root, targets] of targetsByRoot) {
+    const { entries } = readJournal(root);
+    for (const targetPath of targets) {
+      const hit = interruptedFromEntries(entries, host.id, targetPath);
+      if (hit) return hit;
+    }
   }
   return null;
 }

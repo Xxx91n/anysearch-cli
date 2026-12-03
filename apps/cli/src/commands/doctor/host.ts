@@ -1,26 +1,26 @@
 // 宿主层：每个宿主的计划 vs 现状，以及换版后还没重连的入口。
 //
-// Design: cwd 和 configHome 由命令层传进来，这一层不读 process.cwd() 和环境；
-// 换版记录也从 configHome 算，跟 ctx 用同一个用户根。
+// Design: cwd、configHome 和 env 由命令层传进来，这一层不读 process.cwd() 和环境；
+// 换版记录从 configHome 算，跟 ctx 用同一个用户根。
 
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
-import { getHost, hostRegistryProblem, listHostIds } from "../../host-wiring/hosts";
+import { getHost, hostRegistryProblem, hostRootProblem, listHostIds } from "../../host-wiring/hosts";
 import { computePlan, planConflictUnits, planHasWrites } from "../../host-wiring/plan";
 import { probeInterruptedForHost } from "../../host-wiring/journal";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
-export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): DiagEntry[] {
-  const { cwd, configHome } = ctx;
+export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome" | "env">): DiagEntry[] {
+  const { cwd, configHome, env } = ctx;
   const entries: DiagEntry[] = [];
 
   for (const hostId of listHostIds()) {
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      // Design: 行级坏数据直接判 failed，不能落进「配置在位」。
-      const problem = hostRegistryProblem(host);
+      // Design: 注册表或环境根不对都判 failed，不能落进「配置在位」。
+      const problem = hostRegistryProblem(host, env) ?? hostRootProblem(host, env);
       if (problem) {
         entries.push({
           layer: "host",
@@ -30,8 +30,8 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
           detail: problem,
         });
       } else {
-        const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
-        const interrupted = probeInterruptedForHost(host, cwd, configHome);
+        const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome, env });
+        const interrupted = probeInterruptedForHost(host, cwd, configHome, env);
         const conflicts = planConflictUnits(plan);
         const pending = planHasWrites(plan, "connect");
         const wired = !interrupted && conflicts.length === 0 && !pending;

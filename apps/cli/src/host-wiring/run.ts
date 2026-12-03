@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, hostRegistryProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -553,7 +553,8 @@ export async function runHostOperation(
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
-  const home = opts.home ?? resolveConfigHome();
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? resolveConfigHome(undefined, env);
   const host = getHost(hostId);
   if (!host) {
     err(`没有这个宿主：${hostId}（可用：${listHostIds().join("、")}）\n`);
@@ -563,18 +564,23 @@ export async function runHostOperation(
     err(`项目目录不存在：${projectRoot}\n`);
     return { code: 2 };
   }
+  const rootProblem = hostRootProblem(host, env);
+  if (rootProblem) {
+    err(`${rootProblem}\n`);
+    return { code: 2 };
+  }
   // Design: `preview` 不是第四个方向，就是 `connect --dry-run`。`PlanMode` 只认
   // connect/repair/remove，所以这里把 preview 折成 connect，再由 dryRun 关掉写；
   // 以后加方向改这一处，别在别处再判一次 "preview"。
   const mode: PlanMode = op === "preview" ? "connect" : op;
   const dryRun = op === "preview" || opts.dryRun === true;
   // 先查注册表：坏行不读中断记录、不算计划，后面直接退 1。
-  const registryProblem = hostRegistryProblem(host);
+  const registryProblem = hostRegistryProblem(host, env);
   // 正常操作都先看一眼有没有没续上的中断记录：repair 用它决定续收方向，其余操作
   // 只拿它出结论——宿主有中断时 preview / connect / remove 不能说「无需改动」退 0
   // （status 对同一份现场退 1，脚本就撞出两种答案）。探的是宿主自己的目录，跟计划
   // 方向无关，所以这里不用先算一份计划。
-  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home) : null;
+  const pendingInterruption = registryProblem === null ? probeInterruptedForHost(host, projectRoot, home, env) : null;
   // repair 续收：按中断记录的原始操作方向算计划（不能把中断的移除又接回去）；
   // 没有中断记录时才按 connect 方向修「缺/老」。
   // 下面各分支的顺序就是结论：interruptedBefore 只有 repair 会非空，跟
@@ -583,7 +589,7 @@ export async function runHostOperation(
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
   const plan: HostPlan = registryProblem === null
-    ? computePlan(host, effectiveMode, { projectRoot, home })
+    ? computePlan(host, effectiveMode, { projectRoot, home, env })
     : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
@@ -656,7 +662,7 @@ export async function runHostOperation(
       }
       return finish(1, [repairStep]);
     }
-    human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
+    human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host, env)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
       human(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
     } else if (pendingInterruption) {
@@ -954,6 +960,7 @@ type HostStatusMode = "offline" | "live";
 interface StatusContext {
   projectRoot: string;
   home: string;
+  env: NodeJS.ProcessEnv;
   hosts: HostDef[];
   registryProblems: Map<string, string>;
 }
@@ -962,7 +969,8 @@ interface StatusContext {
 function statusContext(hostIds: string[], opts: HostRunOptions): StatusContext | null {
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
   const projectRoot = opts.projectRoot ?? process.cwd();
-  const home = opts.home ?? resolveConfigHome();
+  const env = opts.env ?? process.env;
+  const home = opts.home ?? resolveConfigHome(undefined, env);
   if (!existsSync(projectRoot)) {
     err(`项目目录不存在：${projectRoot}\n`);
     return null;
@@ -976,12 +984,19 @@ function statusContext(hostIds: string[], opts: HostRunOptions): StatusContext |
     }
     hosts.push(host);
   }
+  for (const host of hosts) {
+    const problem = hostRootProblem(host, env);
+    if (problem) {
+      err(`${problem}\n`);
+      return null;
+    }
+  }
   const registryProblems = new Map<string, string>();
   for (const host of hosts) {
-    const problem = hostRegistryProblem(host);
+    const problem = hostRegistryProblem(host, env);
     if (problem) registryProblems.set(host.id, problem);
   }
-  return { projectRoot, home, hosts, registryProblems };
+  return { projectRoot, home, env, hosts, registryProblems };
 }
 
 function uncheckedVerification(detail?: string): HostStatusVerificationBlock {
@@ -1086,7 +1101,7 @@ function renderHostStatus(
 ): HostStatusResult {
   const out = opts.stdout ?? ((text: string) => process.stdout.write(text));
   const err = opts.stderr ?? ((text: string) => process.stderr.write(text));
-  const { projectRoot, home, hosts, registryProblems } = context;
+  const { projectRoot, home, env, hosts, registryProblems } = context;
   const live = mode === "live";
   // --json：stdout 只留一份文档，人话全走 stderr。
   const human = opts.json ? err : out;
@@ -1095,7 +1110,7 @@ function renderHostStatus(
   const liveCheckedAt = live ? new Date().toISOString() : "";
 
   // 安装层：接线命令是不是当前完整安装提供的（只找文件，不执行进程）。
-  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin) }));
+  const commands = PRODUCT_COMMANDS.map((bin) => ({ bin, found: binOnPath(bin, env.PATH) }));
   const install: HostStatusInstallBlock = {
     commands,
     missing: commands.filter((c) => !c.found).map((c) => c.bin),
@@ -1109,7 +1124,6 @@ function renderHostStatus(
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
   }> = [];
   const nextSteps: string[] = [];
-  const env = opts.env ?? process.env;
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
     if (registryProblem) {
@@ -1122,10 +1136,10 @@ function renderHostStatus(
       continue;
     }
 
-    const plan = computePlan(host, "connect", { projectRoot, home });
+    const plan = computePlan(host, "connect", { projectRoot, home, env });
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
-    const interrupted = probeInterruptedForHost(host, projectRoot, home);
+    const interrupted = probeInterruptedForHost(host, projectRoot, home, env);
     const wiring: HostStatusWiringHost = interrupted
       ? {
         host: host.id,
@@ -1205,7 +1219,7 @@ function renderHostStatus(
   }
 
   for (const { host, wiring, entry } of rendered) {
-    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host)}）：`);
+    lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host, env)}）：`);
     if (wiring.registryProblem) {
       lines.push(`  ! 注册表问题：${wiring.registryProblem}`);
       continue;

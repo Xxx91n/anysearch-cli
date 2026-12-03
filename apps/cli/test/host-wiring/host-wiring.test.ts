@@ -7,10 +7,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
+import { HOSTS } from "../../src/host-wiring/hosts.js";
+import { computePlan } from "../../src/host-wiring/plan.js";
+import { appendEntry, wiringRoot } from "../../src/host-wiring/journal.js";
 import { parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
-import { parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
+import { canonicalJson, parseTomlSafe } from "../../src/host-wiring/toml-edit.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 import { shapeOf } from "../helpers/toml-shape.js";
 
@@ -120,7 +123,7 @@ test("codex 接入（用户级 TOML）：别的 mcp_servers、别的 hooks 段�
   ].join("\n") + "\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), config, "utf8");
-  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 0, f.lines.join("\n"));
   const after = readFileSync(join(f.home, ".codex/config.toml"), "utf8");
   assert.ok(after.includes("# user config"), "comment survives");
@@ -145,12 +148,230 @@ test("codex 接入（用户级 TOML）：别的 mcp_servers、别的 hooks 段�
   assert.ok(text.includes("[features].hooks"));
 });
 
+test("codex 接入：设 CODEX_HOME 时写目标根，journal 和备份仍留用户根", async () => {
+  const f = fixture();
+  const codexHome = join(f.home, "custom-codex");
+  const config = 'model = "gpt-5"\n';
+  mkdirSync(codexHome, { recursive: true });
+  writeFileSync(join(codexHome, "config.toml"), config, "utf8");
+  const env = { CODEX_HOME: codexHome };
+  const result = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const target = join(codexHome, "config.toml");
+  assert.ok(existsSync(target), "写进 CODEX_HOME 根");
+  assert.ok(!existsSync(join(codexHome, ".codex/config.toml")), "不能再套一层 .codex");
+  assert.ok(!existsSync(join(f.home, ".codex/config.toml")), "没设时才用的旧路径不创建");
+
+  const journalPath = join(f.home, ".ans/host-wiring/journal.jsonl");
+  assert.ok(existsSync(journalPath), "journal 仍留在 ans 用户根");
+  const entry = JSON.parse(readFileSync(journalPath, "utf8").trimEnd().split("\n").pop()!);
+  const record = entry.files.find((file: { path: string }) => file.path === target);
+  assert.ok(record, "journal 记的是 CODEX_HOME 下的目标文件");
+  assert.ok(record.backup.startsWith(join(f.home, ".ans/host-wiring/backups")), "备份仍留在 ans 用户根");
+  assert.ok(existsSync(record.backup), "备份文件真的写下来了");
+
+  const statusLines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => statusLines.push(line), projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(status.code, 0, statusLines.join("\n"));
+  assert.ok(statusLines.join("\n").includes("$CODEX_HOME/config.toml"), "status 的位置说明跟着根走");
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, target, "status 读同一个目标路径");
+});
+
+test("codex 移除：CODEX_HOME 根里的条目删干净，别的表不动，journal 记新根", async () => {
+  const f = fixture();
+  const codexHome = join(f.home, "custom-codex");
+  mkdirSync(codexHome, { recursive: true });
+  writeFileSync(join(codexHome, "config.toml"), [
+    "# user config",
+    "[mcp_servers.context7]",
+    'command = "npx"',
+    "",
+    "[[hooks.SessionStart]]",
+    'matcher = "startup"',
+    'hooks = [{ type = "command", command = "other-tool", timeout = 5 }]',
+    "",
+  ].join("\n"), "utf8");
+  const env = { CODEX_HOME: codexHome };
+  const connected = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(connected.code, 0, f.lines.join("\n"));
+
+  const lines: string[] = [];
+  const removed = await runHostOperation("remove", "codex", {
+    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env,
+  });
+  assert.equal(removed.code, 0, lines.join("\n"));
+  const target = join(codexHome, "config.toml");
+  const after = readFileSync(target, "utf8");
+  assert.ok(after.includes("[mcp_servers.context7]"), "别人的表保留");
+  assert.ok(after.includes("other-tool"), "别人的 hook 保留");
+  assert.ok(!after.includes("mcp_servers.anysearch"), "我们的 MCP 表删掉");
+  assert.ok(!after.includes("ans-hook-codex"), "我们的 hook 删掉");
+  const journal = readFileSync(join(f.home, ".ans/host-wiring/journal.jsonl"), "utf8").trimEnd().split("\n").pop()!;
+  assert.equal(JSON.parse(journal).files[0].path, target, "journal 记的是当前 CODEX_HOME 根");
+});
+
+test("codex 接入：不设 CODEX_HOME 时仍写 ~/.codex/config.toml，journal 仍在原根", async () => {
+  const f = fixture();
+  const codexDir = join(f.home, ".codex");
+  mkdirSync(codexDir, { recursive: true });
+  writeFileSync(join(codexDir, "config.toml"), 'model = "gpt-5"\n', "utf8");
+  const result = await runHostOperation("connect", "codex", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const target = join(codexDir, "config.toml");
+  assert.ok(existsSync(target), "fallback 路径行为不变");
+  assert.ok(!existsSync(join(f.home, "config.toml")), "relPath 不再被拼到 home 根");
+  assert.ok(existsSync(join(f.home, ".ans/host-wiring/journal.jsonl")), "journal 仍在 ans 用户根");
+
+  const lines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(status.code, 0, lines.join("\n"));
+  assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "status 显示 fallback 位置");
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, target);
+});
+
+test("codex 接入：CODEX_HOME 空串和纯空白都按没设置处理", async () => {
+  for (const value of ["", "   "]) {
+    const f = fixture();
+    const result = await runHostOperation("connect", "codex", {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: value },
+    });
+    assert.equal(result.code, 0, f.lines.join("\n"));
+    assert.ok(existsSync(join(f.home, ".codex/config.toml")), "空值回退到 ~/.codex");
+    assert.ok(!existsSync(join(f.home, "config.toml")), "不会拿空串当根");
+
+    const lines: string[] = [];
+    const status = runHostStatus(["codex"], {
+      stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: value },
+    });
+    assert.equal(status.code, 0, lines.join("\n"));
+    assert.ok(lines.join("\n").includes("~/.codex/config.toml"), "空值的位置说明也回退");
+  }
+});
+
+test("computePlan：CODEX_HOME 绝对路径两端空白会去掉", () => {
+  const f = fixture();
+  const codexHome = join(f.home, "custom codex");
+  const plan = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot, home: f.home, env: { CODEX_HOME: ` ${codexHome} ` },
+  });
+  assert.equal(plan.files[0].absPath, join(codexHome, "config.toml"));
+  assert.ok(isAbsolute(plan.files[0].absPath), "journal 里不能记相对路径");
+});
+
+test("CODEX_HOME 不是绝对路径：connect / status 都退 2，不写盘", async () => {
+  const f = fixture();
+  for (const value of ["./codex", "codex", "~", "~/codex", "~\\codex", "~foo/x"]) {
+    const errs: string[] = [];
+    const result = await runHostOperation("connect", "codex", {
+      stdout: f.out,
+      stderr: (text) => errs.push(text),
+      projectRoot: f.projectRoot,
+      home: f.home,
+      env: { CODEX_HOME: value },
+    });
+    assert.equal(result.code, 2, value);
+    assert.match(errs.join(""), /CODEX_HOME 得是绝对路径/);
+    assert.ok(errs.join("").includes(`「${value}」`), value);
+    assert.ok(!existsSync(join(f.home, "codex/config.toml")), value);
+    assert.ok(!existsSync(join(f.projectRoot, "codex/config.toml")), value);
+  }
+  const errs: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: () => {},
+    stderr: (text) => errs.push(text),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: "codex" },
+  });
+  assert.equal(status.code, 2);
+  assert.match(errs.join(""), /CODEX_HOME 得是绝对路径/);
+});
+
+test("computePlan：换 CODEX_HOME 后不借用旧根的写入基线", () => {
+  const f = fixture();
+  const oldRoot = join(f.home, "old-codex");
+  const newRoot = join(f.home, "new-codex");
+  mkdirSync(newRoot, { recursive: true });
+  const stale = { command: "ans-mcp", startup_timeout_sec: 30 };
+  writeFileSync(
+    join(newRoot, "config.toml"),
+    '[mcp_servers.anysearch]\ncommand = "ans-mcp"\nstartup_timeout_sec = 30\n',
+    "utf8",
+  );
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "op-old-codex-root",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "codex",
+    status: "done",
+    files: [{ path: join(oldRoot, "config.toml"), scope: "user", written: true, verified: true }],
+    units: { "mcp:anysearch": canonicalJson(stale) },
+  });
+
+  const plan = computePlan(HOSTS.codex, "connect", {
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: newRoot },
+  });
+  const unit = plan.files[0].units.find((entry) => entry.unit.id === "mcp:anysearch");
+  assert.equal(unit?.action, "conflict", "旧根基线不能授权覆盖新根里的同名内容");
+  assert.equal(unit?.reason, "modified");
+});
+
+test("status：换 CODEX_HOME 后不被旧根的中断记录挡住", () => {
+  const f = fixture();
+  const oldRoot = join(f.home, "old-codex");
+  const newRoot = join(f.home, "new-codex");
+  appendEntry(wiringRoot("user", f.projectRoot, f.home), {
+    id: "op-old-codex-interrupt",
+    ts: new Date().toISOString(),
+    op: "connect",
+    host: "codex",
+    status: "partial",
+    files: [{ path: join(oldRoot, "config.toml"), scope: "user", written: false, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  const status = runHostStatus(["codex"], {
+    stdout: (line) => lines.push(line),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    env: { CODEX_HOME: newRoot },
+  });
+  assert.equal(status.code, 0, lines.join("\n"));
+  assert.ok(!lines.join("\n").includes("中断"), "旧根的中断不算当前根的中断");
+});
+
+test("runHostStatus：注入 env 同时决定 home 和 PATH", () => {
+  const f = fixture();
+  const envHome = join(f.home, "env-home");
+  mkdirSync(envHome, { recursive: true });
+  const status = runHostStatus(["codex"], {
+    stdout: () => {},
+    projectRoot: f.projectRoot,
+    env: { USERPROFILE: envHome, HOME: envHome },
+  });
+  assert.equal(status.report?.hosts[0]?.files[0]?.path, join(envHome, ".codex/config.toml"));
+  assert.ok(status.report?.install.commands.every((command) => !command.found), "PATH 也来自注入的 env");
+});
+
 test("语法坏的 TOML → 接入明确失败，文件一个字节不动", async () => {
   const f = fixture();
   const broken = "[mcp_servers.context7\ncommand = oops\n";
   mkdirSync(join(f.home, ".codex"), { recursive: true });
   writeFileSync(join(f.home, ".codex/config.toml"), broken, "utf8");
-  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const result = await runHostOperation("connect", "codex", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(result.code, 1);
   const text = f.lines.join("\n");
   assert.ok(text.includes("语法解析失败"), "explicit unsafe failure");
