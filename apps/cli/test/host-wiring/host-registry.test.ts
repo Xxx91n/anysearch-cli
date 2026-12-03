@@ -179,18 +179,20 @@ test("status 默认和 --live 都拦注册表坏行，JSON 单独报 registryPro
   }
 });
 
-test("status --live 只拦坏行，同批健康宿主仍实测", async (t) => {
+test("status --live 遇坏行整批不跑探针，健康宿主也说清为什么没跑", async (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;
   t.after(() => { delete HOSTS[NO_UNIT_ROW.id]; });
   let probes = 0;
   const result = await runHostStatusLive(["claude", NO_UNIT_ROW.id], {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
-    verifyIo: { spawn: () => { probes++; throw new Error("假探针失败"); } },
+    verifyIo: { spawn: () => { probes++; throw new Error("坏行不该让探针起跑"); } },
   });
   assert.equal(result.code, 1);
-  assert.equal(probes, 2, "健康宿主仍跑会话层和进程层");
-  assert.equal(result.report?.hosts.find((entry) => entry.host === "claude")?.verification?.checks?.length, 2);
+  assert.equal(probes, 0, "任何实测前先拦整批坏行");
+  const healthy = result.report?.hosts.find((entry) => entry.host === "claude")?.verification;
+  assert.equal(healthy?.state, "unchecked");
+  assert.match(healthy?.detail ?? "", /同一批里有注册表坏行/);
   assert.equal(result.report?.hosts.find((entry) => entry.host === NO_UNIT_ROW.id)?.verification?.state, "unchecked");
 });
 

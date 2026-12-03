@@ -480,6 +480,10 @@ async function runVerifyChecks(
 const DETAIL_PREVIEW_LINES = 3;
 const DETAIL_PREVIEW_CHARS = 300;
 
+function clipDetailLine(line: string): string {
+  return line.length > DETAIL_PREVIEW_CHARS ? `${line.slice(0, DETAIL_PREVIEW_CHARS)}…` : line;
+}
+
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
@@ -492,7 +496,7 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
     lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
     const detailLines = check.detail.split(/\r?\n/);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
-      lines.push(`     ${raw.length > DETAIL_PREVIEW_CHARS ? `${raw.slice(0, DETAIL_PREVIEW_CHARS)}…` : raw}`);
+      lines.push(`     ${clipDetailLine(raw)}`);
     }
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
@@ -1034,7 +1038,7 @@ function statusVerificationLine(
   }
   const checks = block.checks.map((check) => {
     const firstDetail = check.detail.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
-    const detail = firstDetail.length > DETAIL_PREVIEW_CHARS ? `${firstDetail.slice(0, DETAIL_PREVIEW_CHARS)}…` : firstDetail;
+    const detail = clipDetailLine(firstDetail);
     const provenance = check.provenance ? `；来源：${check.provenance}` : "";
     return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenance}`;
   }).join("；");
@@ -1106,7 +1110,9 @@ function renderHostStatus(
       nextSteps.push(`ans host repair ${host.id}`);
     }
     const verification = live
-      ? verificationFromLive(liveResults.get(host.id), liveCheckedAt)
+      ? registryProblems.size > 0 && !registryProblems.has(host.id)
+        ? uncheckedVerification("这次没跑：同一批里有注册表坏行")
+        : verificationFromLive(liveResults.get(host.id), liveCheckedAt)
       : verificationFromEntry(lastChecksEntryForHost(host, projectRoot, home));
     if (live && verification.state === "failed") attention = true;
     rendered.push({
@@ -1234,9 +1240,10 @@ export async function runHostStatusLive(
   const context = statusContext(hostIds, opts);
   if (!context) return { code: 2 };
   const liveResults = new Map<string, VerifyHostResult>();
-  for (const host of context.hosts) {
-    if (context.registryProblems.has(host.id)) continue;
-    liveResults.set(host.id, await runVerifyChecks(host, ["session", "process"], opts.verifyIo));
+  if (context.registryProblems.size === 0) {
+    for (const host of context.hosts) {
+      liveResults.set(host.id, await runVerifyChecks(host, ["session", "process"], opts.verifyIo));
+    }
   }
   return renderHostStatus(context, opts, "live", liveResults);
 }

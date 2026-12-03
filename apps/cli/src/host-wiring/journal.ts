@@ -120,6 +120,10 @@ export function lastEntryFor(root: string, host: string): JournalEntry | null {
   return ours[ours.length - 1];
 }
 
+function hostJournalRoots(host: HostDef, projectRoot: string, home: string): Set<string> {
+  return new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)));
+}
+
 /** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
 export function lastChecksEntryForHost(
   host: HostDef,
@@ -127,7 +131,7 @@ export function lastChecksEntryForHost(
   home: string = resolveConfigHome(),
 ): JournalEntry | null {
   let latest: JournalEntry | null = null;
-  for (const root of new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)))) {
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
     const { entries } = readJournal(root);
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i]!;
@@ -167,7 +171,7 @@ export function findInterrupted(root: string, host: string): JournalEntry | null
  * 无关，所以算计划之前就能探。
  */
 export function probeInterruptedForHost(host: HostDef, projectRoot: string, home: string): JournalEntry | null {
-  for (const root of new Set(host.files.map((f) => wiringRoot(f.scope, projectRoot, home)))) {
+  for (const root of hostJournalRoots(host, projectRoot, home)) {
     const hit = findInterrupted(root, host.id);
     if (hit) return hit;
   }
