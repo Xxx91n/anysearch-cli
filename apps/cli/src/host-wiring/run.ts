@@ -1042,7 +1042,10 @@ function aggregateVerification(
   live: boolean,
 ): HostStatusVerificationBlock {
   const checked = blocks.filter((block) => block.checks && block.checks.length > 0);
-  if (checked.length === 0) return uncheckedVerification();
+  if (checked.length === 0) {
+    const detail = [...new Set(blocks.map((block) => block.detail))].join("；");
+    return uncheckedVerification(detail || undefined);
+  }
   const uncheckedCount = blocks.length - checked.length;
   const failed = checked.some((block) => block.state === "failed");
   const checkedAt = checked.map((block) => block.checkedAt).filter((ts): ts is string => Boolean(ts)).sort().at(-1);
