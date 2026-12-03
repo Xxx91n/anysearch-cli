@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type {
+  AttributionReport,
   EnvelopeCredentialSources,
   FusedEnvelope,
   NormalizedResult,
@@ -42,6 +43,10 @@ interface RoundSpec {
   sufficiency?: SufficiencySignal;
   credentialSources?: EnvelopeCredentialSources;
   errorRetryAfterSeconds?: Record<string, number>;
+  /** Answer text the loop re-derives attribution from. */
+  answers?: string[];
+  /** Presence alone turns on the module's merged attribution pass. */
+  attribution?: AttributionReport;
   /** Leave the three arm lists off, so the round reads as a broken envelope. */
   omitArms?: boolean;
 }
@@ -61,7 +66,8 @@ function envelope(spec: RoundSpec = {}): FusedEnvelope {
   }
   return {
     results: spec.results ?? [],
-    answers: [],
+    answers: spec.answers ?? [],
+    ...(spec.attribution ? { attribution: spec.attribution } : {}),
     // Deliberate: `omitArms` exists to build the broken envelope the loop must
     // refuse, which the full type forbids. Only the arm lists may be missing.
     metadata: metadata as FusedEnvelope["metadata"],
@@ -173,6 +179,52 @@ test("the same URL is merged once across rounds", async () => {
   ]);
   const merged = await done;
   assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/x", "https://a.test/y"]);
+});
+
+test("the response carries the display window and attribution indexes that same array", async () => {
+  // 15 merged results: attribution over the whole pool would name rows the
+  // response never carries, which is the sourceKey bug this batch closes.
+  const pool: NormalizedResult[] = Array.from({ length: 15 }, (_, i) => ({
+    ...hit("https://a.test/" + i, "row " + i),
+    snippet: i === 8 ? "alpha beta gamma" : "unrelated wording",
+  }));
+  const { done } = run("brief", [{
+    results: pool,
+    answers: ["alpha beta gamma claim"],
+    attribution: {
+      schema: "anysearch/attribution-report@1",
+      generatedAt: "2026-01-01T00:00:00.000Z",
+      claims: [],
+      gaps: [],
+      supportedCount: 0,
+      uncertainCount: 0,
+      unsupportedCount: 0,
+      judgeEnhanced: false,
+    },
+  }]);
+  const merged = await done;
+
+  assert.equal(merged.totalResults, 15, "the count covers the merged pool");
+  assert.deepEqual(
+    merged.results.map((r) => r.url),
+    pool.slice(-10).map((r) => r.url),
+    "the response carries the pool's last 10",
+  );
+  assert.deepEqual(
+    merged.citations.map((r) => r.url),
+    pool.slice(0, 5).map((r) => r.url),
+    "citations keep the pool's first five, unchanged",
+  );
+
+  const evidence = merged.attribution?.claims.flatMap((c) => c.evidence) ?? [];
+  assert.ok(evidence.length > 0, "the claim found its evidence");
+  for (const e of evidence) {
+    const key = /^retrieval_results\[(\d+)\]$/.exec(e.sourceKey);
+    assert.ok(key, "sourceKey keeps its wire form: " + e.sourceKey);
+    const resolved = merged.results[Number(key[1])];
+    assert.ok(resolved, "sourceKey points inside the returned batch: " + e.sourceKey);
+    assert.equal(resolved.url, e.url, "sourceKey names the row the evidence quotes");
+  }
 });
 
 test("failures union across rounds while the arm lists stay last-round", async () => {

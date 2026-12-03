@@ -14,6 +14,7 @@ import type {
   NormalizedResult,
   ProviderErrorClass,
   SearchOutcome,
+  SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
 import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
@@ -29,6 +30,16 @@ export type ResearchRoundsEngine = Pick<
   CompositionResult,
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
+
+/** How many merged results the response carries.
+ * Design: results and attribution read this one page — an evidence sourceKey
+ * must name a row the caller received; the pool count stays in `totalResults`. */
+const RESEARCH_RESULTS_SHOWN = 10;
+
+/** Design: citations are the pool's first five and results its last ten —
+ * the head holds the earliest rounds' rows, the tail the latest; the two
+ * windows are deliberately not aligned. */
+const RESEARCH_CITATIONS_SHOWN = 5;
 
 export interface ResearchRoundsInput {
   question: string;
@@ -52,8 +63,13 @@ export interface ArmStateUnknown {
 }
 
 export interface ResearchRoundsResult {
-  /** Merged, deduped results across every round that contributed. */
+  /** The batch the caller receives: the merged pool's last
+   * RESEARCH_RESULTS_SHOWN. `attribution` is derived over this same array. */
   results: NormalizedResult[];
+  /** Size of the merged pool, which can exceed `results.length`. */
+  totalResults: number;
+  /** The pool's first five — a separate window, kept as it was. */
+  citations: SearchReportCitation[];
   /** Attribution re-derived over `results`, so its keys point into this array. */
   attribution: AttributionReport | null;
   /** Rounds actually started. */
@@ -206,19 +222,25 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   if (allResults.length > 0) outcome = "answer";
   else if (lastRoundOutcome === "failed") outcome = "empty";
 
-  // Re-derive attribution over the MERGED result set so claim evidence
-  // sourceKeys point into the same results array the tool returns.
-  // (Last-round-only attribution indexes a per-round list the tool never returns.)
+  // Design: the response carries the merged pool's last page, and attribution
+  // is re-derived over that same array — an evidence sourceKey must index a row
+  // the caller received. `totalResults` keeps the pool count.
+  const displayed = allResults.slice(-RESEARCH_RESULTS_SHOWN);
+
   let attribution: AttributionReport | null = null;
   if (lastEnvelope?.attribution) {
-    const merged = { ...lastEnvelope, results: allResults };
+    const merged = { ...lastEnvelope, results: displayed };
     attribution = attachAttribution(merged, {
       ...(engine.calibration ? { calibration: engine.calibration } : {}),
     });
   }
 
   return {
-    results: allResults,
+    results: displayed,
+    totalResults: allResults.length,
+    citations: allResults
+      .slice(0, RESEARCH_CITATIONS_SHOWN)
+      .map((r) => ({ title: r.title, url: r.url, source: r.source })),
     attribution,
     rounds,
     outcome,
