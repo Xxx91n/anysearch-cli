@@ -573,7 +573,25 @@ test("status 移除后的旧 checks 不再冒充当前已验证", () => {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
   });
   assert.equal(result.report?.verification.state, "unchecked");
-  assert.match(result.report?.verification.detail ?? "", /移除之前/);
+  assert.match(result.report?.verification.detail ?? "", /1 个宿主未验证/);
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
+});
+
+test("status repair 续收 remove 后不再沿用旧 checks", () => {
+  const f = prepared();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "before-repair-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude", status: "done", files: [],
+    checks: [{ layer: "session", state: "ok", detail: "通过", ms: 1 }],
+  });
+  appendEntry(root, {
+    id: "repair-remove-done", ts: "2026-12-03T11:00:00.000Z", op: "repair", host: "claude", status: "done", files: [],
+  });
+  const result = runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.report?.hosts[0].verification?.state, "unchecked");
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /接线改动/);
 });
 
 test("status 多宿主部分未验证时，聚合结论不说全部通过", () => {

@@ -492,10 +492,6 @@ function firstDetailLineOf(check: JournalCheck): string {
   return detailLinesOf(check).find((line) => line.trim().length > 0) ?? "";
 }
 
-function provenanceOf(check: JournalCheck): string | undefined {
-  return check.provenance;
-}
-
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
@@ -513,8 +509,7 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
     if (detailLines.length > DETAIL_PREVIEW_LINES) {
       lines.push("     （完整内容见 journal 的 checks.detail）");
     }
-    const provenance = provenanceOf(check);
-    if (provenance) lines.push(`     来源：${provenance}`);
+    if (check.provenance) lines.push(`     来源：${check.provenance}`);
   }
   if (limitation) lines.push(`     注意：${limitation}`);
   return lines;
@@ -1031,8 +1026,8 @@ function verificationFromHistory(
 ): HostStatusVerificationBlock {
   const checks = lastChecksEntryForHost(host, projectRoot, home);
   const latest = lastEntryForHost(host, projectRoot, home);
-  if (checks && latest?.op === "remove" && latest.ts >= checks.ts) {
-    return uncheckedVerification("上次实测发生在移除之前，当前没有接线可验");
+  if (checks && latest && latest.id !== checks.id) {
+    return uncheckedVerification("上次实测之后又有接线改动，当前没有可用的实测结论");
   }
   return verificationFromEntry(checks);
 }
@@ -1043,8 +1038,7 @@ function aggregateVerification(
 ): HostStatusVerificationBlock {
   const checked = blocks.filter((block) => block.checks && block.checks.length > 0);
   if (checked.length === 0) {
-    const detail = [...new Set(blocks.map((block) => block.detail))].join("；");
-    return uncheckedVerification(detail || undefined);
+    return uncheckedVerification(blocks.length > 0 ? `${blocks.length} 个宿主未验证` : undefined);
   }
   const uncheckedCount = blocks.length - checked.length;
   const failed = checked.some((block) => block.state === "failed");
@@ -1077,8 +1071,7 @@ function statusVerificationLine(
   }
   const checks = block.checks.map((check) => {
     const detail = clipDetailLine(firstDetailLineOf(check));
-    const provenance = provenanceOf(check);
-    const provenanceText = provenance ? `；来源：${provenance}` : "";
+    const provenanceText = check.provenance ? `；来源：${check.provenance}` : "";
     return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenanceText}`;
   }).join("；");
   const limitation = block.limitation ? `；注意：${block.limitation}` : "";

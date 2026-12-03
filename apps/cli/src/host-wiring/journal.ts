@@ -112,14 +112,6 @@ export function appendEntry(root: string, entry: JournalEntry): void {
   try { chmodSync(file, 0o600); } catch { /* 兜底 */ }
 }
 
-/** 该宿主最近一条 entry（跨 op 取最新）。 */
-export function lastEntryFor(root: string, host: string): JournalEntry | null {
-  const { entries } = readJournal(root);
-  const ours = entries.filter((e) => e.host === host);
-  if (ours.length === 0) return null;
-  return ours[ours.length - 1];
-}
-
 function hostJournalRoots(host: HostDef, projectRoot: string, home: string): Set<string> {
   return new Set(host.files.map((file) => wiringRoot(file.scope, projectRoot, home)));
 }
