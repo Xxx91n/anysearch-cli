@@ -23,7 +23,6 @@ import { attachAttribution } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
-import { SHOWN_RESULTS } from "./search-report";
 import type { Query, RetrievalObservationSink } from "./ports";
 
 /** The slices of the assembly the loop reads. A test fakes these four. */
@@ -32,9 +31,13 @@ export type ResearchRoundsEngine = Pick<
   "retriever" | "credentialSources" | "providerBuildErrors" | "calibration"
 >;
 
-/** The citation window: the pool's first five.
- * Design: kept separate from the results page on purpose — it predates this
- * module, and the spec freezes the two windows as they are. */
+/** How many merged results the response carries.
+ * Design: results and attribution read this one page — an evidence sourceKey
+ * must name a row the caller received; the pool count stays in `totalResults`. */
+const RESEARCH_RESULTS_SHOWN = 10;
+
+/** Design: citations are the pool's first five, results its last ten — the
+ * head is the fused ranking, the tail is the latest merged rows. */
 const RESEARCH_CITATIONS_SHOWN = 5;
 
 export interface ResearchRoundsInput {
@@ -59,8 +62,8 @@ export interface ArmStateUnknown {
 }
 
 export interface ResearchRoundsResult {
-  /** The batch the caller receives: the merged pool's last SHOWN_RESULTS.
-   * `attribution` is derived over this same array. */
+  /** The batch the caller receives: the merged pool's last
+   * RESEARCH_RESULTS_SHOWN. `attribution` is derived over this same array. */
   results: NormalizedResult[];
   /** Size of the merged pool, which can exceed `results.length`. */
   totalResults: number;
@@ -218,14 +221,11 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   if (allResults.length > 0) outcome = "answer";
   else if (lastRoundOutcome === "failed") outcome = "empty";
 
-  // Design: the response carries a page of the merged pool, not the pool
-  // itself, and attribution reads this one array — an evidence sourceKey must
-  // index a row the caller received. `totalResults` keeps the pool count.
-  const displayed = allResults.slice(-SHOWN_RESULTS);
+  // Design: the response carries the merged pool's last page, and attribution
+  // is re-derived over that same array — an evidence sourceKey must index a row
+  // the caller received. `totalResults` keeps the pool count.
+  const displayed = allResults.slice(-RESEARCH_RESULTS_SHOWN);
 
-  // Re-derive attribution over the displayed batch so claim evidence sourceKeys
-  // point into the same results array the tool returns.
-  // (Attribution over the whole pool names rows the response never carries.)
   let attribution: AttributionReport | null = null;
   if (lastEnvelope?.attribution) {
     const merged = { ...lastEnvelope, results: displayed };

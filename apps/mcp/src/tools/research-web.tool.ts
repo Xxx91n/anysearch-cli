@@ -63,7 +63,6 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             engine: eng,
             progress,
           });
-          const shownResults = merged.results;
           // Nothing merged and the arm state is unknown: fail closed rather than
           // guess whether the pool was an outage. With results in hand the call
           // answers and names the round it could not read.
@@ -93,7 +92,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
               depth: d,
               rounds: merged.rounds,
               totalResults: merged.totalResults,
-              results: shownResults,
+              results: merged.results,
               citations: merged.citations,
               // provider answers pass through unmodified.
               // Round-47 fix: stable output shape.

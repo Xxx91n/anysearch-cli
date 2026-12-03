@@ -991,6 +991,11 @@ async function main() {
       const rw = await captureHandlers(makeEngine(async () => envelope)).research_web({ question: "x", depth: "brief" });
       const rwDoc = JSON.parse(String(rw?.content?.[0]?.text));
       assert(rwDoc.results?.length === 10, "research_web returns the 10-row display window");
+      assert(
+        JSON.stringify(rwDoc.results.map((r: { url: string }) => r.url)) ===
+          JSON.stringify(pool.slice(-10).map((r) => r.url)),
+        "research_web returns the merged pool's tail, not any other 10 rows",
+      );
       assert(rwDoc.totalResults === 12, "totalResults still counts the merged pool");
       const claims = rwDoc.attribution?.claims ?? [];
       assert(claims.length > 0, "research_web attribution classified the claim");
