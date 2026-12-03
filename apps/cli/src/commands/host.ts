@@ -4,6 +4,7 @@
 
 import { runHostOperation, runHostStatus } from "../host-wiring/run.js";
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
+import { quoteForTargetShell } from "../install-layout.js";
 
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
@@ -93,7 +94,10 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     err("ans host: list 不提供 --json（只有 connect / repair / remove / status / preview 能带）\n");
     return 2;
   }
-  const merged = { stdout: out, stderr: err, projectRoot, dryRun, json, command: `ans host ${args.join(" ")}` };
+  const merged = {
+    stdout: out, stderr: err, projectRoot, dryRun, json,
+    command: ["ans", "host", ...args].map(quoteForTargetShell).join(" "),
+  };
 
   if (command === "list") {
     out(`支持的宿主：${listHostIds().join("、")}\n`);

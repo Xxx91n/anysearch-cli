@@ -199,7 +199,7 @@ function defaultRun(command: string, args: string[]): { status: number | null; s
  * 也不一样。两个同名、规矩不同，改错了不会报错。
  * `%` 在 cmd 里加引号也拦不住展开，那种前缀根本不给命令，见 planSteps。
  */
-function quoteForTargetShell(value: string): string {
+export function quoteForTargetShell(value: string): string {
   if (process.platform === "win32") return quoteForCmd(value);
   if (/^[A-Za-z0-9_./:@+=,-]+$/.test(value)) return value;
   return "'" + value.replace(/'/g, "'\\''") + "'";

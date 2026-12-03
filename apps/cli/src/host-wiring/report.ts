@@ -35,8 +35,6 @@ export interface HostJsonFile {
   reason?: HostReason;
   beforeHash?: string;
   afterHash?: string;
-  /** dry-run 算不出计划后文本时的可辨信号（不是假哈希）。 */
-  afterHashUnavailable?: string;
   /** 真跑才有：这个文件这次到底写没写。 */
   written?: boolean;
   /** 真跑且写了已有文件才有；dry-run 与新建文件不给。 */
@@ -136,7 +134,6 @@ export function fileToJson(
   facts: {
     beforeText: string | null;
     afterText: string | null;
-    afterHashUnavailable?: string;
     written?: boolean;
     backup?: string;
     exists?: boolean;
@@ -153,7 +150,6 @@ export function fileToJson(
     ...(file.reason !== undefined ? { reason: file.reason } : {}),
     ...(facts.beforeText !== null ? { beforeHash: shortHash(facts.beforeText) } : {}),
     ...(facts.afterText !== null ? { afterHash: shortHash(facts.afterText) } : {}),
-    ...(facts.afterHashUnavailable !== undefined ? { afterHashUnavailable: facts.afterHashUnavailable } : {}),
     ...(facts.written !== undefined ? { written: facts.written } : {}),
     ...(facts.backup !== undefined ? { backup: facts.backup } : {}),
     ...(facts.host !== undefined ? { host: facts.host } : {}),

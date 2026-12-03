@@ -268,8 +268,9 @@ export function findOurArrayTables(
   const out: Array<{ start: number; end: number; values: Record<string, unknown> }> = [];
   for (const seg of arr) {
     const parsed = parseSegment(seg);
-    // 与 readTomlNamedTable 对齐：段体坏就说语法坏，不静默跳过。
-    if (parsed === null) return { reason: "parse", message: `segment [[${name}]] does not parse` };
+    // 段体不合法就跳过这一段：整份文件已由 parseTomlSafe 拦过，这里只可能是
+    // 扫描器切段或别的工具的段；为它让整次 remove 退 1 不划算。
+    if (parsed === null) continue;
     if (isOurs(parsed)) out.push({ start: seg.start, end: seg.end, values: parsed });
   }
   return out;

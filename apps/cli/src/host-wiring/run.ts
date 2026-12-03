@@ -515,12 +515,9 @@ export function runHostOperation(
         const afterText = wrote
           ? afterTexts.get(file.absPath) ?? null
           : dryRun ? plannedAfterText(file, effectiveMode) : null;
-        const willWrite = actingUnitsOf(file, effectiveMode).length > 0;
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
-          // dry-run 算不出计划后文本时留一个可辨信号，别让字段凭空消失。
-          ...(dryRun && afterText === null && willWrite ? { afterHashUnavailable: "计划后文本算不出来" } : {}),
           exists: wrote ? true : file.exists,
           ...(dryRun ? {} : { written: wrote }),
           ...(wrote && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
@@ -544,6 +541,13 @@ export function runHostOperation(
 
   // ---- 预览 / --dry-run：算完就出结论，一个字节不写、日志不落 ----
   if (dryRun) {
+    // 计划后的内容算不出来 = 我们自己的编辑逻辑出问题：不能假装预览成功。
+    const broken = plan.files.find((file) =>
+      actingUnitsOf(file, effectiveMode).length > 0 && plannedAfterText(file, effectiveMode) === null);
+    if (broken) {
+      human(`  ! ${broken.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
+      return finish(1, [repairStep]);
+    }
     human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
       human(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
@@ -934,14 +938,11 @@ export function runHostStatus(
   for (const item of capability.env) {
     lines.push(`  · ${item.key}：${item.set ? "已设置" : "未设置"}`);
   }
-  const providerLabel = capability.provider.configured
-    ? (capability.provider.source ? `已配置（${capability.provider.source} 层）` : "已配置（来源未知）")
+  const labelOf = (block: { configured: boolean; source?: string }) => block.configured
+    ? (block.source ? `已配置（${block.source} 层）` : "已配置（来源未知）")
     : "未配置";
-  const modelLabel = capability.model.configured
-    ? (capability.model.source ? `已配置（${capability.model.source} 层）` : "已配置（来源未知）")
-    : "未配置";
-  lines.push(`  · 模型 provider：${providerLabel}`);
-  lines.push(`  · 模型 model：${modelLabel}`);
+  lines.push(`  · 模型 provider：${labelOf(capability.provider)}`);
+  lines.push(`  · 模型 model：${labelOf(capability.model)}`);
   lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
 
   for (const { host } of rendered) {

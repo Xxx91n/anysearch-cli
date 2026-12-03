@@ -29,7 +29,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS } from "@anysearch-cli/kernel";
 import { ensureAnsLayoutOrExit, REPAIR_COMMAND, STORE_KEY_COMMAND } from "@anysearch-cli/store";
 import { runTeardown, unrefPendingHandles } from "./teardown";
 import { trackCliCommand } from "./cli-task-tracking";
-import { PKG_VERSION as VERSION } from "./version.js";
+import { PKG_VERSION as VERSION } from "./version";
 
 const argv = process.argv.slice(2);
 

@@ -452,5 +452,19 @@ test("--json + --dry-run 合法：CLI 层说清 dryRun 且不写文件", async (
   assert.equal(doc.action, "connect");
   assert.equal(doc.dryRun, true);
   assert.ok(doc.summary.add > 0);
-  assert.equal(doc.command, "ans host connect claude --json --dry-run", "command 记录实际 argv");
+  assert.equal(doc.command.replace(/["']/g, ""), "ans host connect claude --json --dry-run", "command 记录实际 argv");
+
+  // 带空格的参数要按 shell 规则加引号，否则拿文档里的命令复现会多出位置参数。
+  const spaced = join(f.projectRoot, "with space");
+  mkdirSync(spaced);
+  const out2: string[] = [];
+  const code2 = await runHost(["connect", "claude", "--json", "--dry-run", "--project", spaced], {
+    stdout: (t) => out2.push(t), stderr: () => {}, projectRoot: f.projectRoot,
+  });
+  assert.equal(code2, 0);
+  const doc2 = JSON.parse(out2.join("")) as HostJson;
+  assert.ok(
+    doc2.command.includes(`"${spaced}"`) || doc2.command.includes(`'${spaced}'`),
+    `带空格的参数要加引号：${doc2.command}`,
+  );
 });
