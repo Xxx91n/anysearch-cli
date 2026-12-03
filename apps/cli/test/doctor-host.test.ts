@@ -10,14 +10,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ansUpgradeHistoryPathFor, ansUserWiringDirFor } from "@anysearch-cli/store";
-import type { ProductIdentity } from "../src/build-identity.js";
 import { produceHost } from "../src/commands/doctor/host.js";
 import { listHostIds } from "../src/host-wiring/hosts.js";
 import { runHostOperation } from "../src/host-wiring/run.js";
-
-function identityAt(packageRoot: string): ProductIdentity {
-  return { packageRoot, packageName: "@anysearch-cli/cli", info: null, buildId: null, source: "checkout" };
-}
 
 function makeRoots(): { root: string; project: string; home: string } {
   const root = mkdtempSync(join(tmpdir(), "ans-doctor-host-"));
@@ -29,7 +24,7 @@ function makeRoots(): { root: string; project: string; home: string } {
 }
 
 function produce(project: string, home: string) {
-  return produceHost({ identity: identityAt(project), cwd: project, configHome: home });
+  return produceHost({ cwd: project, configHome: home });
 }
 
 test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还没接入」", () => {
