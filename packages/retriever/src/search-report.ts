@@ -232,15 +232,13 @@ function armStateFields(
 }
 
 /**
- * Both serializers read exactly one round today. Failing loudly beats
- * silently publishing the last round; `research_web` gets its own multi-round
- * mapping when it migrates.
+ * One-round views read exactly one round and refuse anything else: failing
+ * loudly beats silently publishing the last round. `where` is the view's name,
+ * so both refusals say who is reading.
  */
-function soleRound(report: SearchReport): RoundReport {
+export function soleRound(report: SearchReport, where: string): RoundReport {
   if (report.rounds.length !== 1) {
-    throw new Error(report.rounds.length === 0
-      ? "search report has no rounds"
-      : "search report has more than one round; rounds[] is not serialized yet");
+    throw new Error(where + " reads one round; the report has " + report.rounds.length + " rounds");
   }
   return report.rounds[0];
 }
@@ -281,7 +279,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   // migration. Until then a multi-round report fails loudly instead of
   // silently serializing only the last round. The failure fields stay the
   // call-level union.
-  const round = soleRound(report);
+  const round = soleRound(report, "search_web");
   const detail = report.detail;
   const shared = sharedWireValues(report, round);
   const failures = failureFields(report, round.arms.buildErrors, round.errorClasses);
@@ -326,7 +324,7 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
  * placeholders are part of that contract.
  */
 export function serializeCliSearchReport(report: SearchReport): SerializedCliSearchReport {
-  const round = soleRound(report);
+  const round = soleRound(report, "ans search --json");
   const detail = report.detail;
   const shared = sharedWireValues(report, round);
   const query = report.input.query;

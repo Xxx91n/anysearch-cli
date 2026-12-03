@@ -157,7 +157,7 @@ test("unknown arm state drops partial and names the round", () => {
 });
 
 test("a report with no rounds is refused, not serialized empty", () => {
-  assert.throws(() => serializeSearchReport(report({ rounds: [] })), /search report has no rounds/);
+  assert.throws(() => serializeSearchReport(report({ rounds: [] })), /search_web reads one round; the report has 0 rounds/);
 });
 
 test("one round travels in rounds[], in both halves", () => {
@@ -186,7 +186,7 @@ test("a multi-round report is refused; search_web has one round", () => {
       },
     ],
   });
-  assert.throws(() => serializeSearchReport(two, "structured"), /more than one round/);
+  assert.throws(() => serializeSearchReport(two, "structured"), /search_web reads one round; the report has 2 rounds/);
 });
 
 // #831: the CLI document was frozen before the report existed. These pin its

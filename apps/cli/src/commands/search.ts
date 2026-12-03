@@ -1,48 +1,22 @@
 // ans search: run a retrieval query through the retrieval engine.
 // decision 3A: uses createEngine factory, not inline wiring.
 
-import type { Mode, EnvelopeCredentialSources, ProviderErrorClass } from "@anysearch-cli/retriever";
-import { buildVerticalSpec, isPartialPool, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
+import type { Mode } from "@anysearch-cli/retriever";
+import { buildVerticalSpec, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, providerErrorHints, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, envelopeArmLists, captureHostEnv, envelopeGeneration, assembleSearchReport, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
-import {
-  searchExitCode,
-  formatAbstainLine,
-  formatFailedArmLines,
-  formatProviderAbsentLine,
-  formatProvidersCancelledLine,
-  formatResultsLine,
-} from "./search-abstain";
+import { searchExitCode, formatProviderAbsentLine } from "./search-abstain";
+import { renderSearchHuman } from "./search-render";
 
 // #649: the terminal's own wait budget. Absent keeps the engine's 4s default;
 // these bounds are the flag's whole contract. The error message and the
 // top-level help both build from them instead of copying the numbers.
 export const SEARCH_DEADLINE_MIN_MS = 500;
 export const SEARCH_DEADLINE_MAX_MS = 60000;
-
-// Both render paths print "Providers failed" and the remedy beside it, or an
-// abstain hides why the arm died. One helper, so neither branch can drop half.
-function printFailedArms(
-  failed: readonly string[],
-  metadata: {
-    providerErrorClasses?: Record<string, ProviderErrorClass>;
-    providerErrorRetryAfterSeconds?: Record<string, number>;
-  },
-  credentialSources?: EnvelopeCredentialSources,
-): void {
-  const hints = providerErrorHints(
-    failed,
-    metadata.providerErrorClasses,
-    metadata.providerErrorRetryAfterSeconds,
-  );
-  for (const line of formatFailedArmLines({ providersFailed: failed, credentialSources, hints })) {
-    console.log(line);
-  }
-}
 
 export async function runSearch(args: string[]): Promise<number> {
   const query = args.join(" ");
@@ -271,101 +245,33 @@ export async function runSearch(args: string[]): Promise<number> {
       (span) => retriever.search({ query: queryClean, mode, maxResults: SEARCH_RESULT_PAGE, ...(vertical ? { vertical } : {}), ...(providersSel?.length ? { providers: providersSel } : {}), ...(taskBudget ? { taskBudget } : {}), span }),
     );
 
+    // Design: one assembly before the branch — the terminal and --json must
+    // read the same report value, or their fields drift apart.
+    const report = assembleSearchReport({
+      envelope,
+      engine,
+      input: { query: queryClean, mode, vertical: vertical ?? null },
+      where: "ans search",
+      // Eval-channel provenance stays env-gated; only this surface publishes
+      // it, and only when the eval runner asked for it. The human renderer
+      // ignores `fusion`.
+      ...(host.env.ANS_ARM_SNAPSHOT === "1"
+        ? { extraDetail: { fusion: envelope.metadata?.fusion ?? null } }
+        : {}),
+    });
+
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
-      // One report, one serializer: the assembly runs the shared arm and
-      // credential guards too, so this surface cannot disagree with MCP.
-      const report = assembleSearchReport({
-        envelope,
-        engine,
-        input: { query: queryClean, mode, vertical: vertical ?? null },
-        where: "ans search",
-        // Eval-channel provenance stays env-gated; only this surface publishes
-        // it, and only when the eval runner asked for it.
-        ...(host.env.ANS_ARM_SNAPSHOT === "1"
-          ? { extraDetail: { fusion: envelope.metadata?.fusion ?? null } }
-          : {}),
-      });
       process.stdout.write(JSON.stringify(serializeCliSearchReport(report), null, 2) + "\n");
       return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
     }
 
-    // Same guard the MCP tools use: a missing arm list fails the call here
-    // instead of leaving the key out of the human lines.
-    const arms = envelopeArmLists(envelope.metadata, "ans search");
-    // The human lines below read the cut arms from here.
-    const cancelledProviders = arms.cancelled;
-    // A cut arm means the pool is shorter than the fanout that was asked.
-    const partial = isPartialPool(cancelledProviders);
-    // One helper shared with the MCP tools; real engines write both metadata
-    // fields, while the fallback serves hand-built test envelopes.
-    const generation = envelopeGeneration(envelope, engine);
-    const providerAbsentLine = formatProviderAbsentLine(generation.providerBuildErrors);
+    // answers pass through at full length on CLI; if terminal rendering needs
+    // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
+    const rawAnswerCap = host.env.ANSWER_CLI_TRUNCATE;
+    for (const line of renderSearchHuman(report, rawAnswerCap === undefined ? undefined : Number(rawAnswerCap))) console.log(line);
 
-    console.log("ans search: " + JSON.stringify({ query: queryClean, mode }));
-    console.log("---");
-
-    // First-class abstain — one structured line, not an error.
-    const abstain = envelope.metadata.abstain;
-    if (abstain) {
-      console.log(formatAbstainLine(abstain));
-      console.log("---");
-      console.log("Providers queried: " + arms.queried.join(", "));
-      // Reachable: the gate dropped arrivals while another arm failed, which is
-      // still a refusal — and the failed arm's remedy belongs beside it.
-      printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
-      // 这条分支不打 cancelled：拒答本身就要求没有臂被掐断（有一条被掐，
-      // 再说「这个域里没有」就说得太满），所以这里的 cancelled 恒为空表。
-      if (providerAbsentLine) console.log(providerAbsentLine);
-      console.log("Elapsed: " + envelope.metadata.elapsedMs + "ms");
-      return searchExitCode({ outcome: envelope.metadata.outcome, failOnAbstain });
-    }
-
-    // Render results.
-    for (let i = 0; i < envelope.results.length; i++) {
-      const r = envelope.results[i];
-      console.log((i + 1) + ". [" + r.source + "] " + r.title);
-      console.log("   " + r.url);
-      if (r.snippet) {
-        const snip = r.snippet.length > 200 ? r.snippet.slice(0, 200) + "..." : r.snippet;
-        console.log("   " + snip);
-      }
-      console.log("");
-    }
-
-    // Metadata.
-    console.log("---");
-    // print provider answers when present (unverified, provider-side).
-    if (envelope.answers.length > 0) {
-      console.log("Provider answers (unverified):");
-      const pa = envelope.metadata.providerAnswers ?? [];
-      for (const a of pa.length > 0 ? pa : envelope.answers.map(t => ({ provider: "unknown", text: t }))) {
-        // answers pass through at full length on CLI; if terminal rendering needs
-        // a cap, set ANSWER_CLI_TRUNCATE=N env-var. Default no truncation (D1: no silent truncation).
-        const cap = Number(host.env.ANSWER_CLI_TRUNCATE);
-        const truncated = Number.isFinite(cap) && cap > 0 && a.text.length > cap;
-        const text = truncated ? a.text.slice(0, cap) + "..." : a.text;
-        console.log("  [" + a.provider + "] " + text + (truncated ? " (truncated; unset ANSWER_CLI_TRUNCATE for full text)" : ""));
-      }
-      console.log("");
-    }
-    // CLI attribution rendering for TTY (mark/annotated Sources). --json exits earlier.
-    if (envelope.attribution) {
-      const { renderAttributionText } = await import("@anysearch-cli/kernel");
-      console.log(renderAttributionText(envelope.attribution));
-    }
-
-    console.log("Providers queried: " + arms.queried.join(", "));
-    printFailedArms(arms.failed, envelope.metadata, generation.credentialSources ?? undefined);
-    // This command passes no caller signal, so a cut arm here can only be the
-    // request deadline — the wording the formatter prints.
-    const cancelledLine = formatProvidersCancelledLine(cancelledProviders);
-    if (cancelledLine) console.log(cancelledLine);
-    if (providerAbsentLine) console.log(providerAbsentLine);
-    console.log(formatResultsLine(envelope.results.length, partial));
-    console.log("Elapsed: " + envelope.metadata.elapsedMs + "ms");
-
-    return searchExitCode({ outcome: envelope.metadata.outcome, failOnAbstain });
+    return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
   } catch (e: any) {
     // A refused reservation never reached a provider: name the budget stop
     // instead of reporting it as an upstream error.

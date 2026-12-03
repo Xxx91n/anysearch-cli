@@ -559,9 +559,12 @@ function stepStaticAssertions() {
     const engineSrc62 = fs.readFileSync(path.join(ROOT, "packages/kernel/src/engine.ts"), "utf8");
     for (const tok of ["adjudicateUrlPolicy", "retrieval.domain_filter.pre", "retrieval.domain_filter.post", "anysearch.outcome"])
       if (!engineSrc62.includes(tok)) fail("engine missing" + tok);
-    const cliSrc = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/search.ts"), "utf8");
-    for (const tok of ["--fail-on-abstain", "formatAbstainLine"])
-      if (!cliSrc.includes(tok)) fail("CLI abstain surface missing" + tok);
+    for (const [file, tok] of [
+      ["apps/cli/src/commands/search.ts", "--fail-on-abstain"],
+      ["apps/cli/src/commands/search-render.ts", "formatAbstainLine"],
+    ]) {
+      if (!fs.readFileSync(path.join(ROOT, file), "utf8").includes(tok)) fail("CLI abstain surface missing " + tok + " in " + file);
+    }
     const mcpSrc = fs.readFileSync(path.join(ROOT, "apps/mcp/src/tools/search-web.tool.ts"), "utf8");
     if (!mcpSrc.includes("abstain")) fail("MCP search_web missing abstain structuredContent");
     let evalGoldenText;
