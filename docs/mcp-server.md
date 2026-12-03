@@ -182,14 +182,17 @@ or `armStateUnknown` names it instead. Each item carries `round` (1-based), `arm
 (`queried`, `answered`, `failed`, `cancelled`, `buildErrors`), that round's own
 `failures` (provider, error class, retry-after, hint), `errorClasses` when the
 engine wrote them, `timing` (`elapsedMs`, `providerElapsedMs`), `outcome`, and
-`sufficiency` / `abstain` / `attribution` when that round set them. The top
-level still describes the whole call: its `providersQueried`,
-`providersCancelled`, `providerElapsedMs`, `sufficiency`, `abstain` and
-`attribution` keep the last readable round's window, `providersFailed` and
-`providerErrorClasses` are the union across rounds, and `partial` covers the
-call. Both halves carry the same `rounds` array. The serializer's null
-placeholder table applies only at the top level, so a round omits a marker it
-does not have in both halves.
+`sufficiency` / `abstain` / `attribution` when that round set them. On
+`research_web`, a round's `attribution` is re-derived over the same returned
+`results` array as the call-level one, so its `sourceKey` always indexes a row
+the caller received. The top level still describes the whole call: its
+`providersQueried`, `providersCancelled`, `providerElapsedMs` and `sufficiency`
+keep the last readable round's window, `abstain` is that round's marker,
+`attribution` is the call-level report re-derived over the returned page,
+`providersFailed` and `providerErrorClasses` are the union across rounds, and
+`partial` covers the call. Both halves carry the same `rounds` array. The
+serializer's null placeholder table applies only at the top level, so a round
+omits a marker it does not have in both halves.
 `research_web` still assembles its other fields in the tool and its `citations`
 stay in the text half until its own report migration.
 

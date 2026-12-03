@@ -20,7 +20,7 @@ import type {
 } from "@anysearch-cli/retriever";
 import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
-import { attachAttribution } from "./attribution";
+import { attachAttribution, buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
 import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
@@ -130,7 +130,15 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // last-round only; this flag is the call-level fact.
   let partial = false;
   let rounds = 0;
-  const roundReports: RoundReport[] = [];
+  // Readable rounds are kept until the display window is known: their
+  // attribution is re-derived over that same batch (#832), so the report
+  // cannot ship a sourceKey the caller never received.
+  const readableRounds: Array<{
+    round: number;
+    envelope: FusedEnvelope;
+    arms: EnvelopeArmLists;
+    providerBuildErrors: Record<string, string>;
+  }> = [];
   const progress = input.progress;
   // Failure metadata is aggregated across rounds and exposed once on the merged
   // result — an arm that failed in any round counts, so this set is a union
@@ -196,15 +204,16 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundCancelled = cancelledProviders;
     partial = partial || isPartialPool(cancelledProviders);
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
-    // Design: only a round whose arm lists could be read gets a report — an
-    // aborted or unreadable round has no trustworthy arm state, so the call
-    // level's `interrupted` / `armStateUnknown` names it instead.
-    roundReports.push(buildRoundReport({
+    // Design: only a round whose arm lists could be read is kept — an aborted
+    // or unreadable round has no trustworthy arm state, so the call level's
+    // `interrupted` / `armStateUnknown` names it instead. Built after the
+    // display window is known, so attribution keys ride the returned batch.
+    readableRounds.push({
+      round: roundNo,
       envelope,
       arms,
       providerBuildErrors: generation.providerBuildErrors,
-      round: roundNo,
-    }));
+    });
     for (const id of roundFailed) failedProviders.add(id);
     Object.assign(providerErrorClasses, envelope.metadata?.providerErrorClasses ?? {});
     // Follows each arm's latest failure: overwrite when it gave a number, drop
@@ -249,6 +258,20 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       ...(engine.calibration ? { calibration: engine.calibration } : {}),
     });
   }
+
+  // Design: each round's attribution is re-derived over the same returned
+  // batch — a round's raw engine report indexed that round's own pool, whose
+  // rows the caller never receives (#832/#835).
+  const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }) => {
+    const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
+    if (envelope.attribution) {
+      report.attribution = buildAttributionReport(
+        { ...envelope, results: displayed },
+        { ...(engine.calibration ? { calibration: engine.calibration } : {}) },
+      );
+    }
+    return report;
+  });
 
   return {
     results: displayed,

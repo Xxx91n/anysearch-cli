@@ -294,8 +294,9 @@ test("each readable round records its own arms, failures, timing, verdict and at
       elapsed: { tavily: 12 },
       outcome: "cancelled",
       sufficiency: sufficiency("correct"),
+      answers: ["alpha beta gamma claim"],
       attribution: roundAttribution,
-      results: [hit("https://a.test/2")],
+      results: [{ ...hit("https://a.test/2"), snippet: "alpha beta gamma" }],
     },
   ]);
   const merged = await done;
@@ -325,7 +326,17 @@ test("each readable round records its own arms, failures, timing, verdict and at
   assert.deepEqual(second.timing, { elapsedMs: 1, providerElapsedMs: { tavily: 12 } });
   assert.equal(second.outcome, "cancelled");
   assert.equal(second.sufficiency?.verdict, "correct");
-  assert.deepEqual(second.attribution, roundAttribution);
+  assert.equal(second.attribution?.schema, "anysearch/attribution-report@1");
+  assert.ok((second.attribution?.claims.length ?? 0) > 0, "the round's own answer produced claims");
+  for (const claim of second.attribution?.claims ?? []) {
+    for (const evidence of claim.evidence) {
+      const key = /^retrieval_results\[(\d+)\]$/.exec(evidence.sourceKey);
+      assert.ok(key, "sourceKey keeps its wire form: " + evidence.sourceKey);
+      const row = merged.results[Number(key[1])];
+      assert.ok(row, "the round's sourceKey indexes the returned batch: " + evidence.sourceKey);
+      assert.equal(row.url, evidence.url, "the round's sourceKey names the row the evidence quotes");
+    }
+  }
 
   // The call-level union still spans rounds; the per-round reports do not.
   assert.deepEqual(merged.failedProviders, ["exa"]);
