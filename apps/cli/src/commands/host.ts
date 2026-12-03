@@ -122,7 +122,8 @@ export async function runHost(args: string[], opts: HostCommandOptions = {}): Pr
     repair: () => writeCommand("repair"),
     remove: () => writeCommand("remove"),
   };
-  const handler = handlers[command];
+  // 不能直接 handlers[command]：constructor / toString 会顺着原型链命中。
+  const handler = Object.hasOwn(handlers, command) ? handlers[command] : undefined;
   // 未知子命令不该被 --verify / --dry-run 的组合错误抢答。
   if (!handler) {
     err(`ans host: 不认识的子命令 ${command}\n${renderHelp()}`);

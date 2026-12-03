@@ -318,6 +318,33 @@ test("--verify 只认 connect / repair，也不能跟 --dry-run 一起用", asyn
   assert.match(errs.join(""), /不认识的子命令 connct/, "未知子命令优先于组合错误");
 });
 
+test("--verify 的空格形式会吞掉值，末尾缺值退 2", async () => {
+  const f = prepared();
+  const codes: number[] = [];
+  const code = await runHost([
+    "connect", "claude", "--project", f.projectRoot, "--verify", "config",
+  ], { stdout: (text) => f.lines.push(text), stderr: () => {}, projectRoot: f.projectRoot });
+  codes.push(code);
+  assert.equal(code, 0, f.lines.join("\n"));
+  assert.ok(!("checks" in lastEntry(f)), "空格形式也认成 config");
+
+  const errs: string[] = [];
+  codes.push(await runHost(["connect", "claude", "--verify"], {
+    stdout: () => {}, stderr: (text: string) => errs.push(text),
+  }));
+  assert.equal(codes[1], 2);
+  assert.match(errs.join(""), /--verify 需要 config \/ session \/ deep 之一/);
+});
+
+test("原型链上的名字不算子命令", async () => {
+  const errs: string[] = [];
+  for (const name of ["constructor", "toString"]) {
+    const code = await runHost([name, "claude"], { stdout: () => {}, stderr: (text: string) => errs.push(text) });
+    assert.equal(code, 2, name);
+  }
+  assert.match(errs.join(""), /不认识的子命令 constructor/);
+});
+
 test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
   const f = prepared();
   const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));
@@ -331,6 +358,24 @@ test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
   assert.equal(result.code, 1);
   assert.match(f.lines.join("\n"), /注意：探针目录的祖先里有 \.git/, "限制说明单独印，不被截掉");
   assert.match(lastEntry(f).checks?.[0].limitation ?? "", /项目身份/, "限制作为独立字段进 journal");
+});
+
+test("两层都带同一条限制时，终端只印一次", async (t) => {
+  const f = prepared();
+  const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));
+  t.after(() => rmSync(dirty, { recursive: true, force: true }));
+  mkdirSync(join(dirty, ".git"));
+  const session = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const mcp = spawnStub(mcpResponder(ALL_TOOLS));
+  const spawn: VerifySpawn = (command, args, options) =>
+    args[0].includes("ans-mcp") ? mcp.spawn(command, args, options) : session.spawn(command, args, options);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    verify: "deep", verifyIo: { spawn, probeBases: [dirty] },
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  const text = f.lines.join("\n");
+  assert.equal((text.match(/注意：探针目录/g) ?? []).length, 1, "同一条限制不因两层各印一遍");
 });
 
 test("失败 detail 打到终端只留前几行，完整内容在 journal", async () => {

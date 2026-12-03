@@ -54,13 +54,14 @@ test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还�
   }
 });
 
-test("produceHost: 接好一个宿主后配置行可用并多一条待信任，其他宿主不受影响", () => {
+test("produceHost: 接好一个宿主后配置行可用并多一条待信任，其他宿主不受影响", async () => {
   const { root, project, home } = makeRoots();
   try {
-    const connected = runHostOperation("connect", "claude", {
+    const connected = await runHostOperation("connect", "claude", {
       projectRoot: project,
       home,
       stdout: () => {},
+      verifyIo: false,
     });
     assert.equal(connected.code, 0, "测试夹具自己要先接好");
 
