@@ -360,6 +360,22 @@ test("探针目录的限制说明不会被 detail 截断吃掉", async (t) => {
   assert.match(lastEntry(f).limitation ?? "", /项目身份/, "限制挂在 entry 上进 journal");
 });
 
+test("幂等 repair 带脏探针目录：限制也挂到新 entry", async (t) => {
+  const f = prepared();
+  const first = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false });
+  assert.equal(first.code, 0);
+  const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));
+  t.after(() => rmSync(dirty, { recursive: true, force: true }));
+  mkdirSync(join(dirty, ".git"));
+  const { spawn } = spawnStub(sessionResponder(CLAUDE_ENVELOPE));
+  const result = await runHostOperation("repair", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    verifyIo: { spawn, probeBases: [dirty] },
+  });
+  assert.equal(result.code, 0, f.lines.join("\n"));
+  assert.match(lastEntry(f).limitation ?? "", /项目身份/, "幂等路径的 entry 也带限制");
+});
+
 test("两层都带同一条限制时，终端只印一次", async (t) => {
   const f = prepared();
   const dirty = mkdtempSync(join(tmpdir(), "ans-dirty-"));

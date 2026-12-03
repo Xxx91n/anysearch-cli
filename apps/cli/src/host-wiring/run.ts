@@ -25,7 +25,7 @@ import {
   appendEntry, backupFile, probeInterruptedForHost, shortHash, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
-import { verifyHost, type VerifyIo } from "./verify/index.js";
+import { verifyHostDetailed, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
 import { atomicRename, type RenameSeam } from "../fs-atomic.js";
 
 export interface HostRunOptions {
@@ -436,10 +436,10 @@ async function runVerifyChecks(
   host: HostDef,
   layers: readonly CheckLayer[],
   io: VerifyIo | false | undefined,
-): Promise<JournalCheck[]> {
+): Promise<VerifyHostResult> {
   const scope = host.files[0]?.scope;
-  if (!scope || layers.length === 0 || io === false) return [];
-  return verifyHost(host.id, scope, layers, io ?? {});
+  if (!scope || layers.length === 0 || io === false) return { checks: [] };
+  return verifyHostDetailed(host.id, scope, layers, io ?? {});
 }
 
 const DETAIL_PREVIEW_LINES = 3;
@@ -597,13 +597,12 @@ export async function runHostOperation(
   }
 
   // 探针 → 结论打印固定在这里；记账由调用方决定记到哪条 entry。
-  const probeAndReport = async (): Promise<{ checks: JournalCheck[]; limitation?: string }> => {
-    const raw = effectiveMode === "remove" ? [] : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
-    // 限制是整次探测的环境事实，挪到 entry 级；别再给每条 check 复制一份。
-    const limitation = raw.find((check) => check.limitation)?.limitation;
-    const checks = limitation ? raw.map(({ limitation: _drop, ...check }) => check) : raw;
-    for (const line of renderVerifyChecks(checks, limitation)) out(line + "\n");
-    return { checks, limitation };
+  const probeAndReport = async (): Promise<VerifyHostResult> => {
+    const result = effectiveMode === "remove"
+      ? { checks: [] }
+      : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+    for (const line of renderVerifyChecks(result.checks, result.limitation)) out(line + "\n");
+    return result;
   };
 
   // ---- 幂等：没有要写的东西 ----
@@ -798,9 +797,8 @@ export async function runHostOperation(
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  const probe = await probeAndReport();
-  const checks = probe.checks;
-  appendChecksEntry(roots, { ...finalEntry, ...(probe.limitation ? { limitation: probe.limitation } : {}) }, checks);
+  const { checks, limitation } = await probeAndReport();
+  appendChecksEntry(roots, { ...finalEntry, limitation }, checks);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) out(line + "\n");

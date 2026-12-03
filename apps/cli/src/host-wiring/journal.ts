@@ -34,8 +34,6 @@ export interface JournalCheck {
   ms: number;
   /** 会话层引用 docs/per-platform-verification.md 的 Verified 行。 */
   provenance?: string;
-  /** 探针现场的限制（如目录可能带项目身份）；和 detail 分开，渲染不会被截断吃掉。 */
-  limitation?: string;
 }
 
 export interface JournalFileRecord {

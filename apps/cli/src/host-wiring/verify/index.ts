@@ -24,6 +24,12 @@ import { probeSession } from "./session.js";
 
 export type { JournalCheck };
 
+/** 一次探测的结论 + 整次探测的环境限制（限制不归某一层）。 */
+export interface VerifyHostResult {
+  checks: JournalCheck[];
+  limitation?: string;
+}
+
 export interface VerifyIo {
   /** 测试注入；不传就是真的 spawn。 */
   spawn?: VerifySpawn;
@@ -126,15 +132,15 @@ export function makeProbeCwd(
  * 验一个宿主在本 scope 的接线。没写过任何文件的 scope / 不在册的宿主直接返回
  * 空数组：没有可验的东西，就不该编一条 ok。
  */
-export async function verifyHost(
+export async function verifyHostDetailed(
   host: string,
   scope: HostFileDef["scope"],
   layers: readonly CheckLayer[],
   io: VerifyIo = {},
-): Promise<JournalCheck[]> {
-  if (layers.length === 0) return [];
+): Promise<VerifyHostResult> {
+  if (layers.length === 0) return { checks: [] };
   const def = listHostIds().includes(host) ? getHost(host) : undefined;
-  if (!def || !def.files.some((file) => file.scope === scope)) return [];
+  if (!def || !def.files.some((file) => file.scope === scope)) return { checks: [] };
 
   const productRoot = io.productRoot ?? installedProduct().packageRoot;
   const spawn = io.spawn ?? defaultVerifySpawn;
@@ -189,10 +195,18 @@ export async function verifyHost(
         killGraceMs,
       })));
     }
-    // 限制是整次探测的环境事实，不是某一层的结论；只挂第一条，别在账本里存多份。
-    if (probeCwd.limitation && checks[0]) checks[0].limitation = probeCwd.limitation;
-    return checks;
+    return { checks, limitation: probeCwd.limitation };
   } finally {
     probeCwd.cleanup();
   }
+}
+
+/** 只要各层结论的旧签名；需要探针现场限制时用 verifyHostDetailed。 */
+export async function verifyHost(
+  host: string,
+  scope: HostFileDef["scope"],
+  layers: readonly CheckLayer[],
+  io: VerifyIo = {},
+): Promise<JournalCheck[]> {
+  return (await verifyHostDetailed(host, scope, layers, io)).checks;
 }

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { hookCommandFor, listHostIds } from "../../src/host-wiring/hosts.js";
-import { makeProbeCwd, verifyHost } from "../../src/host-wiring/verify/index.js";
+import { makeProbeCwd, verifyHost, verifyHostDetailed } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
 import { appendEntry, findInterrupted, readJournal } from "../../src/host-wiring/journal.js";
@@ -419,9 +419,9 @@ test("脏目录里的 ok 也带限制说明，不只失败才说", async (t) => 
   mkdirSync(join(a, ".git"));
   mkdirSync(join(b, ".git"));
   const { spawn } = spawnStub(mcpResponder(["search_web", "research_web", "recall_memory", "query_knowledge", "ans_chat"]));
-  const checks = await verifyHost("claude", "project", ["process"], { spawn, probeBases: [a, b] });
+  const { checks, limitation } = await verifyHostDetailed("claude", "project", ["process"], { spawn, probeBases: [a, b] });
   assert.equal(checks[0].state, "ok", checks[0].detail);
-  assert.match(checks[0].limitation ?? "", /判定可能受项目身份影响/);
+  assert.match(limitation ?? "", /判定可能受项目身份影响/);
   assert.ok(!checks[0].detail.includes("判定可能受项目身份影响"), "限制不混进 detail");
 });
 
