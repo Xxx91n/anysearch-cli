@@ -623,10 +623,10 @@ export async function runHostOperation(
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
   // 空 files / unit.id 重名都不该有结论可报：前者会走幂等分支说绿，后者会让
-  // journal 的基线互相盖掉。退 1（证明不了目标状态），不是用法错。
+  // 接线操作日志里的冲突基线互相盖掉。退 1（证明不了目标状态），不是用法错。
   const registryProblem = hostRegistryProblem(host);
   if (registryProblem) {
-    human(`${registryProblem.detail}\n`);
+    human(`${registryProblem}\n`);
     return finish(1);
   }
 

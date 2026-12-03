@@ -19,8 +19,8 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
     const host = getHost(hostId);
     if (!host) continue;
     try {
-      // 注册表坏数据（空行 / unit.id 重名）没有「配置在位」可言：计划里一个单元
-      // 都没有，算出来的 pending=false 会把它读成已接好——正好是本票要拦的假绿。
+      // 注册表坏数据（没有可写单元 / unit.id 重名）没有「配置在位」可言：计划里
+      // 一个单元都没有，算出来的 pending=false 会把它读成已接好——正是本票要拦的假绿。
       const problem = hostRegistryProblem(host);
       if (problem) {
         entries.push({
@@ -28,7 +28,7 @@ export function produceHost(ctx: Pick<DoctorContext, "cwd" | "configHome">): Dia
           name: `宿主 ${host.id} 配置`,
           state: "failed",
           mode: "offline",
-          detail: problem.detail,
+          detail: problem,
         });
       } else {
         const plan = computePlan(host, "connect", { projectRoot: cwd, home: configHome });
