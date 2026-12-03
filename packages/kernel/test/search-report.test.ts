@@ -134,7 +134,15 @@ test("the assembled report serializes to the historical wire keys", () => {
 });
 
 test("a surface's extra detail rides the report without changing the other windows", () => {
-  const fusion = { labels: ["tavily"], lists: {} };
+  const fusion = {
+    instance: "web" as const,
+    labels: ["tavily"],
+    lists: [["https://e.example/0"]],
+    weights: [1],
+    fusedIds: ["https://e.example/0"],
+    scoreKind: "rank_fusion" as const,
+    nativeScores: { tavily: { "https://e.example/0": 0.9 } },
+  };
   const report = assembleSearchReport({
     envelope: envelope(),
     engine: engine(),

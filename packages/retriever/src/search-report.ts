@@ -73,7 +73,7 @@ export interface SearchReportDetail {
   citations?: SearchReportCitation[];
   /** Env-gated eval provenance (`ANS_ARM_SNAPSHOT=1`). Only the CLI view
    * publishes it; the MCP halves never did. */
-  fusion?: FusionProvenance & { nativeScores: Record<string, Record<string, number>> };
+  fusion?: SearchFusionSnapshot | null;
 }
 
 export interface SearchReport {
@@ -99,6 +99,12 @@ export interface SearchReport {
   credentials: { generation: EnvelopeCredentialSources | null; fileFault?: EnvelopeCredentialFileFault };
   detail?: SearchReportDetail;
 }
+
+/** The web fusion provenance the eval channel snapshots. `null` is the old
+ * document's placeholder when the engine wrote none. */
+export type SearchFusionSnapshot = FusionProvenance & {
+  nativeScores: Record<string, Record<string, number>>;
+};
 
 /** One serialized report object. The text half is this object as JSON; the
  * structured half is the same object with the null placeholders dropped, which
@@ -168,7 +174,7 @@ export type SerializedCliSearchReport = {
   abstain: AbstainMarker | null;
   outcome: SearchOutcome;
   vertical: VerticalSpec | null;
-  fusion?: unknown;
+  fusion?: SearchFusionSnapshot | null;
 };
 
 /** The four failure keys a successful result carries. They only appear when an

@@ -270,7 +270,15 @@ test("fusion is the CLI view's last key and only when the report carries it", ()
   const plain = serializeCliSearchReport(cliReport());
   assert.equal("fusion" in plain, false);
 
-  const fusion = { labels: ["anysearch"], lists: {} };
+  const fusion: NonNullable<SearchReport["detail"]>["fusion"] = {
+    instance: "web",
+    labels: ["anysearch"],
+    lists: [["https://a.example/1"]],
+    weights: [1],
+    fusedIds: ["https://a.example/1"],
+    scoreKind: "rank_fusion",
+    nativeScores: { anysearch: { "https://a.example/1": 0.9 } },
+  };
   const wire = serializeCliSearchReport(cliReport({
     detail: { results: [], fusion },
   }));
