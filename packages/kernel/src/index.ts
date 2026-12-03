@@ -14,6 +14,8 @@ export * from "./host-env";
 export * from "./credential-sources";
 // Pick the per-search generation out of an envelope, falling back to the engine.
 export * from "./envelope-generation";
+// One search's report value, assembled from its envelope plus engine facts.
+export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
@@ -72,6 +74,11 @@ export * from "./t0-projection";
 // claim-level attribution layer (deterministic multi-signal fusion).
 export * from "./attribution";
 export * from "./attribution-schema";
+
+// Deep research: depth → rounds + what each round asks (one copy, shared with
+// the model-facing schema), then the multi-round loop itself.
+export * from "./research-depth";
+export * from "./research-rounds";
 
 // beta calibration + held-out dual thresholds (pure core).
 export * from "./calibrate";

@@ -7,6 +7,7 @@
 // is ANS_LLM_API_KEY > [llm].env_key > the provider's own env var > the credential file.
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
 
+import { errorText } from "../error-text.js";
 import { PROVIDER_FACTORIES, MODELS, API_KEYS } from "@anysearch-cli/kernel";
 import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
@@ -177,8 +178,8 @@ export async function runLlm(args: string[]): Promise<number> {
     try {
       const path = writeUserLlmConfig({ provider, model });
       console.log("Written to " + path + " ([llm] section; env vars still override it).");
-    } catch (e: any) {
-      process.stderr.write((e?.message || String(e)) + "\n");
+    } catch (e) {
+      process.stderr.write(errorText(e) + "\n");
       return 1;
     }
     console.log("Secrets stay out of the config file — store one once with: " + storeKeyCommand(provider) + ".");
@@ -187,8 +188,8 @@ export async function runLlm(args: string[]): Promise<number> {
     try {
       await PROVIDER_FACTORIES[provider]();
       console.log("[OK] Provider " + provider + " factory loaded successfully.");
-    } catch (e: any) {
-      console.log("[WARN] Provider factory failed: " + (e?.message || String(e)));
+    } catch (e) {
+      console.log("[WARN] Provider factory failed: " + errorText(e));
       console.log("Make sure the SDK is installed.");
       console.log("If the provider needs a key: " + storeKeyCommand(provider) + "   (or export " + (API_KEYS[provider] || "ITS_API_KEY") + ")");
     }
@@ -218,8 +219,8 @@ export async function runLlm(args: string[]): Promise<number> {
       try {
         await factoryFn();
         console.log("  " + name + ": [" + where + "]");
-      } catch (e: any) {
-        console.log("  " + name + ": [ERROR] " + (e?.message || String(e)));
+      } catch (e) {
+        console.log("  " + name + ": [ERROR] " + errorText(e));
       }
     }
     console.log("");

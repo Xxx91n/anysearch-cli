@@ -3,6 +3,7 @@
 // CLI wiring: packages are wired here.
 // CLI wiring: provider registry + store + engine injected per command.
 
+import { errorText } from "./error-text.js";
 import { runDoctor } from "./commands/doctor";
 import { runSearch, SEARCH_DEADLINE_MIN_MS, SEARCH_DEADLINE_MAX_MS } from "./commands/search";
 import { runDomain } from "./commands/domain";
@@ -208,7 +209,7 @@ if (tracking.admissionRefusal) {
     exit(code);
   })
   .catch((e) => {
-    process.stderr.write("ans: " + cmd + " failed: " + (e instanceof Error ? e.message : String(e)) + "\n");
+    process.stderr.write("ans: " + cmd + " failed: " + errorText(e) + "\n");
     tracking.task?.finish(1);
     exit(1);
   });

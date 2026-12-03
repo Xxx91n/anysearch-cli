@@ -14,12 +14,13 @@
 // --apply，两边行为一致。这里不加载主程序，只碰 node 内置模块和这一个迁移
 // 模块，起得来就不依赖任何全局命令是否已经链好。
 
+import { errorText } from "./error-text.js";
 import { runUpgradeInstall } from "./commands/upgrade-install";
 
 runUpgradeInstall(process.argv.slice(2)).then(
   (code) => { process.exitCode = code; },
   (error: unknown) => {
-    process.stderr.write("migrate-install: " + (error instanceof Error ? error.message : String(error)) + "\n");
+    process.stderr.write("migrate-install: " + errorText(error) + "\n");
     process.exitCode = 1;
   },
 );

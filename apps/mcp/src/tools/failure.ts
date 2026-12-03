@@ -6,7 +6,7 @@
 // the output schema stay separate. A partial search (at least one arm answered)
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import type { ProviderErrorClass, SearchOutcome } from "@anysearch-cli/retriever";
+import { failureWireFields, type FailureWireFields, type ProviderErrorClass, type SearchOutcome } from "@anysearch-cli/retriever";
 import { providerErrorHints } from "@anysearch-cli/kernel";
 
 /** Execution-failure result: isError true, text content, no structuredContent. */
@@ -29,18 +29,18 @@ export function toolJsonError(payload: unknown): CallToolResult {
   return toolFailure(JSON.stringify(payload, null, 2));
 }
 
-export interface ProviderFailureMetadata {
-  providersFailed: string[];
-  providerErrorClasses: Record<string, ProviderErrorClass>;
-  providerErrorHints?: Record<string, string>;
-  providerBuildErrors: Record<string, string>;
-}
+/** The failure fields a successful result carries. */
+export type ProviderFailureMetadata = FailureWireFields;
 
 /**
  * Failure metadata for a result that is still a success (at least one arm
  * answered). Runtime failures and construction-time build faults travel
  * together so a host can audit the whole chain. Undefined when every arm is
  * healthy, which keeps the output shape of a clean search unchanged.
+ *
+ * The wire mapping lives in retriever's `failureWireFields`; this wrapper only
+ * fills the kernel-owned hint table, so search_web and research_web cannot
+ * drift on the four keys.
  */
 export function providerFailureMetadata(
   providersFailed: string[],
@@ -52,15 +52,12 @@ export function providerFailureMetadata(
   providerErrorClasses?: Record<string, ProviderErrorClass>,
   providerErrorRetryAfterSeconds?: Record<string, number>,
 ): ProviderFailureMetadata | undefined {
-  const buildErrors = providerBuildErrors ?? {};
-  if (providersFailed.length === 0 && Object.keys(buildErrors).length === 0) return undefined;
-  const hints = providerErrorHints(providersFailed, providerErrorClasses, providerErrorRetryAfterSeconds);
-  return {
-    providersFailed: [...providersFailed],
-    providerErrorClasses: { ...(providerErrorClasses ?? {}) },
-    ...(Object.keys(hints).length > 0 ? { providerErrorHints: hints } : {}),
-    providerBuildErrors: { ...buildErrors },
-  };
+  return failureWireFields({
+    failed: providersFailed,
+    classes: providerErrorClasses,
+    hints: providerErrorHints(providersFailed, providerErrorClasses, providerErrorRetryAfterSeconds),
+    buildErrors: providerBuildErrors,
+  });
 }
 
 /** The engine's verdict: read here, never re-decided. */

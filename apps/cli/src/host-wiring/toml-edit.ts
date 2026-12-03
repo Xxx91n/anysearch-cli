@@ -6,6 +6,7 @@
 
 import { parse as tomlParse } from "smol-toml";
 import { classifyHookList } from "./ownership.js";
+import { isRecord } from "../type-guards.js";
 
 export interface TomlEditError {
   reason: "parse" | "shape";
@@ -336,8 +337,8 @@ function tomlValue(value: unknown): string {
     if (value.length === 0) return "[]";
     return "[\n" + value.map((v) => "  " + tomlValue(v) + ",\n").join("") + "]";
   }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>);
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
     if (entries.length === 0) return "{}";
     return "{ " + entries.map(([k, v]) => `${k} = ${tomlValue(v)}`).join(", ") + " }";
   }
@@ -358,10 +359,10 @@ export function canonicalJson(value: unknown): string {
 
 function sortKeysDeep(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (value !== null && typeof value === "object") {
+  if (isRecord(value)) {
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      out[key] = sortKeysDeep((value as Record<string, unknown>)[key]);
+    for (const key of Object.keys(value).sort()) {
+      out[key] = sortKeysDeep(value[key]);
     }
     return out;
   }

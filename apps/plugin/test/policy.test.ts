@@ -137,6 +137,32 @@ async function main() {
     (await makePreToolUseDecision(input("other.com/a and denied.com/b"))).permission === "deny",
   );
 
+  // 3d. #844: the cache's self-check hashes the canonical list, and the canonical
+  // form drops the dots at either end (#774). The hook keeps its own copy of that
+  // hash to stay dependency-free, so a dotted entry written here and hashed by the
+  // store must still verify on this side — otherwise every dotted policy reads as
+  // "no cache" and the hook answers "ask" instead of "deny".
+  const dotted = { allow: ["good.example"], deny: [".denied.example"] };
+  writeCache(envelope({ ...dotted, policy_version: canonicalVersion(dotted.allow, dotted.deny) }));
+  const p3 = await readPolicy(DEAD, "", dir);
+  assert("a dotted cache still verifies and is consumed", p3 !== null && p3.deny.length === 1);
+  assert(
+    "a leading-dot deny entry still denies through the cache",
+    (await makePreToolUseDecision(input("https://denied.example/x"))).permission === "deny",
+  );
+
+  // 3d2. The trailing dot is the spelling that actually broke, and two spellings of
+  // one site must hash as one entry on both sides: the store folds `denied.example.`
+  // into `denied.example` before hashing, so a hook that only lowercased, or folded
+  // dots but kept both entries, computes a different digest and reads "no cache".
+  const trailing = { allow: ["good.example"], deny: ["denied.example.", "denied.example"] };
+  writeCache(envelope({ ...trailing, policy_version: canonicalVersion(trailing.allow, trailing.deny) }));
+  assert("a trailing-dot cache still verifies", (await readPolicy(DEAD, "", dir)) !== null);
+  assert(
+    "a trailing-dot deny entry still denies through the cache",
+    (await makePreToolUseDecision(input("https://denied.example/x"))).permission === "deny",
+  );
+
   // 4. tampered cache: content replaced but self-declared version kept -> rejected
   writeCache(envelope({ allow: [], deny: [], policy_version: goodPolicy.policy_version }));
   const p4 = await readPolicy(DEAD, "", dir);

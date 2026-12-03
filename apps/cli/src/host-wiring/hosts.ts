@@ -206,6 +206,30 @@ export function listHostIds(): string[] {
 }
 
 /**
+ * 这个宿主注册的 hook bin 名（不带参数）。从 candidate 里已经写好的命令回读，
+ * 不再单开一张 host → bin 的表；`ans-hook-session-start` 是会话启动钩子，
+ * 不是会话层要喂的那条，跳过。
+ */
+export function hookCommandFor(host: string): string | undefined {
+  if (!Object.hasOwn(HOSTS, host)) return undefined;
+  const def = HOSTS[host];
+  if (!def) return undefined;
+  const found = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") {
+      const match = /^(ans-hook-[a-z0-9-]+)/.exec(value);
+      if (match) found.add(match[1]);
+    } else if (Array.isArray(value)) {
+      value.forEach(walk);
+    } else if (value !== null && typeof value === "object") {
+      Object.values(value).forEach(walk);
+    }
+  };
+  for (const file of def.files) for (const unit of file.units) walk(unit.candidate);
+  return [...found].find((command) => !command.endsWith("session-start"));
+}
+
+/**
  * Design: 宿主标题只存名字，位置说明从 scope + relPath 算一次 — 加一个宿主不用
  * 再手抄 help / preview / status 三处，也不会出现「标题里套一层、外面再套一层」。
  * 项目级直接写相对路径，用户级补 `~/`，同一级的多个文件用 ` + ` 连。

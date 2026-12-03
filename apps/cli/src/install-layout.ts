@@ -16,11 +16,13 @@
 //     不动。
 //   - 旧包里没有产品包：只报"这里没有装过"，不替人装。
 //
-// 只用 node 内置模块（加本仓库同样零第三方依赖的 fs-atomic / regex-escape）：这个模块会
+// 只用 node 内置模块和本仓库同样零第三方依赖的小模块（fs-atomic / regex-escape / error-text / type-guards）：这个模块会
 // 被编译成可以单独 `node dist/migrate-install.js` 跑的入口，那条路必须在全局命令
 // 坏掉的时候也能走通（新包的 bin 还没链接上、旧包的 `ans` 还占着名字），所以它
 // 不能依赖任何第三方包。
 
+import { errorText } from "./error-text.js";
+import { isRecord } from "./type-guards.js";
 import { spawnSync } from "node:child_process";
 import { atomicRename } from "./fs-atomic";
 import { escapeRegex } from "./regex-escape";
@@ -117,10 +119,6 @@ export interface InstallInspection {
   steps: InstallStep[];
   /** 前缀是怎么来的（环境变量 / 问 npm / 调用方给的），报告里要说清。 */
   prefixSource: string;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** 全局 node_modules 在哪：Windows 在前缀下，POSIX 在前缀的 lib 下。 */
@@ -247,7 +245,7 @@ function readPackageManifest(dir: string): InstalledProductPackage | null {
   const bin = parsed.bin;
   const binNames = typeof bin === "string"
     ? [parsed.name.split("/").pop() ?? parsed.name]
-    : typeof bin === "object" && bin !== null ? Object.keys(bin) : [];
+    : isRecord(bin) ? Object.keys(bin) : [];
   return { name: parsed.name, version: parsed.version, binNames };
 }
 

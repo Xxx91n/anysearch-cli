@@ -95,17 +95,70 @@ function trimPunctuation(candidate: string): string {
   }
 }
 
-/** Lowercases and drops the trailing dots an FQDN may carry, so `example.com.` matches `example.com`. */
-function normalizeHost(hostname: string): string {
-  return hostname.toLowerCase().replace(/\.+$/, "");
+/**
+ * The one spelling of a host: trimmed, lowercased, dots at either end dropped, so
+ * `example.com.`, `.example.com` and `example.com` are one site.
+ */
+export function normalizeHostname(value: string): string {
+  return value.trim().toLowerCase().replace(/^\.+/, "").replace(/\.+$/, "");
+}
+
+/** LDH label, 1–63 characters: no empty label, no hyphen at either end. */
+const HOSTNAME_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const MAX_HOSTNAME_LENGTH = 253;
+
+/**
+ * Why this entry is not a hostname, or `undefined` when it is. Checked per label:
+ * one label (`localhost`), dotted-decimal IPv4 and punycode are legal, an empty
+ * label or a hyphen at either end is not — the caller can name the entry.
+ */
+export function hostnameProblem(value: unknown): string | undefined {
+  if (typeof value !== "string") return "not a string";
+  const host = normalizeHostname(value);
+  if (host.length === 0) return "empty";
+  if (host.length > MAX_HOSTNAME_LENGTH) return "longer than " + MAX_HOSTNAME_LENGTH + " characters";
+  const labels = host.split(".");
+  if (labels.some((label) => label.length === 0)) return "empty label (two dots in a row)";
+  if (labels.some((label) => label.length > 63)) return "a label longer than 63 characters";
+  if (labels.some((label) => label.startsWith("-") || label.endsWith("-"))) return "a label starts or ends with a hyphen";
+  if (labels.some((label) => !HOSTNAME_LABEL.test(label))) return "contains a character a hostname cannot have (no scheme, port, path or wildcard)";
+  return undefined;
+}
+
+/**
+ * Is this a legal hostname? Spelling is not part of the answer: `Example.COM.`
+ * passes and still needs `normalizeHostname` before it is compared or stored.
+ */
+export function isValidHostname(value: unknown): value is string {
+  return hostnameProblem(value) === undefined;
+}
+
+/** The rejection sentence: the caller's prefix, then each bad entry with its own reason. */
+function invalidHostnameMessage(values: readonly unknown[], prefix: string): string {
+  return prefix + " entries must be hostnames (no scheme/port/wildcard); invalid: "
+    + values.map((v) => JSON.stringify(v) + " (" + hostnameProblem(v) + ")").join(", ");
+}
+
+/**
+ * Validate a whole list and hand it back in canonical spelling, one entry per
+ * site; throws naming every entry that is not a hostname.
+ */
+export function canonicalHostnames(values: readonly unknown[], prefix: string): string[] {
+  const good: string[] = [];
+  const bad: unknown[] = [];
+  for (const value of values) {
+    if (isValidHostname(value)) good.push(value);
+    else bad.push(value);
+  }
+  if (bad.length > 0) throw new Error(invalidHostnameMessage(bad, prefix));
+  return [...new Set(good.map(normalizeHostname))];
 }
 
 /** Structural check for a host we inferred ourselves: LDH labels, no empties, sane lengths. */
 function validHost(host: string): boolean {
-  if (host.length === 0 || host.length > 253) return false;
-  const labels = host.split(".");
-  if (labels.length < 2) return false;
-  return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  // One label in prose is a machine name (`localhost`), not a site to judge.
+  // The same word in a policy list is legal — see `hostnameProblem`.
+  return host.includes(".") && isValidHostname(host);
 }
 
 /** Does this value carry URL syntax — a scheme, path, query, port or `www.`? */
@@ -122,12 +175,12 @@ function authorityHost(raw: string): string | null {
   if (authority.length === 0) return null;
   const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
   const ipv6 = /^\[[0-9A-Fa-f:.]+\]/.exec(hostPort)?.[0];
-  if (ipv6) return normalizeHost(ipv6);
+  if (ipv6) return normalizeHostname(ipv6);
   // `bad.com:abc` has no numeric port and `bad.com%zz` carries junk; both still
   // start with the host, and that prefix is what the deny list has to see. The
   // prefix still has to look like a host: a single label or an underscore
   // spelling produces no candidate here.
-  const host = normalizeHost(hostPort.split(":")[0].split("%")[0]);
+  const host = normalizeHostname(hostPort.split(":")[0].split("%")[0]);
   return validHost(host) ? host : null;
 }
 
@@ -140,7 +193,7 @@ function bareHost(candidate: string): HostCandidate | null {
   // A port, a path or a `www.` prefix is the text saying "this is a URL", which
   // is what lets `main.py/a` through while `main.py` stays a file.
   const urlMarked = urlShaped(raw);
-  const host = normalizeHost(withoutPort);
+  const host = normalizeHostname(withoutPort);
   if (!validHost(host)) return null;
   // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
   // far more often a version than an address.
@@ -166,9 +219,10 @@ export function hostCandidates(text: string): HostCandidate[] {
     const raw = trimPunctuation(match[0]);
     let candidate: HostCandidate | null = null;
     try {
-      const host = normalizeHost(new URL(raw).hostname);
-      // `new URL("https://../")` parses with a hostname of `..`, which is not a host.
-      if (host.length > 0 && host !== ".") candidate = { host, raw, from: "scheme" };
+      const host = normalizeHostname(new URL(raw).hostname);
+      // `new URL("https://../")` parses with a hostname of `..`, which normalizes
+      // to nothing and is not a host.
+      if (host.length > 0) candidate = { host, raw, from: "scheme" };
     } catch {
       // A URL the parser rejects (bad port, stray characters) still names a host:
       // take the host-shaped prefix of its authority, so `bad.com:abc` is judged
@@ -220,7 +274,7 @@ function hostFieldCandidates(value: string): HostCandidate[] {
     hosts.push(raw.split(/[/?#]/)[0].replace(/:\d+$/, ""));
   }
   return hosts
-    .map(normalizeHost)
+    .map(normalizeHostname)
     .filter(validHost)
     .map((host) => ({ host, raw, from: "field" as const }));
 }
@@ -248,15 +302,15 @@ export function routingFieldCandidates(value: string): HostCandidate[] {
 }
 
 /**
- * Does one policy entry cover this host? The entry loses a leading dot and a
- * trailing dot, so `.example.com` and `example.com.` written in a TOML file mean
- * the same site, and a subdomain matches its parent.
+ * Does one policy entry cover this host? Both sides go through
+ * `normalizeHostname`, so `.example.com` and `example.com.` written in a TOML
+ * file mean the same site, and a subdomain matches its parent.
  *
  * Argument order is (entry, host); a swapped call still passes a naive suffix test.
  */
 export function hostMatchesEntry(entry: string, host: string): boolean {
-  const normalized = entry.trim().toLowerCase().replace(/^\./, "").replace(/\.$/, "");
-  const normalizedHost = host.toLowerCase().replace(/\.$/, "");
+  const normalized = normalizeHostname(entry);
+  const normalizedHost = normalizeHostname(host);
   return normalized.length > 0 && (normalizedHost === normalized || normalizedHost.endsWith("." + normalized));
 }
 
@@ -266,7 +320,7 @@ export function hostMatchesEntry(entry: string, host: string): boolean {
  * user wrote.
  */
 export function decideHost(host: string, policy: HostPolicy): HostDecision {
-  const normalized = normalizeHost(host);
+  const normalized = normalizeHostname(host);
   if (policy.deny.some((entry) => hostMatchesEntry(entry, normalized))) return "deny";
   // An empty allow list is "no domain cap", not "ask about everything": that is
   // how fetch admission has always read it, and the other two gates follow it.

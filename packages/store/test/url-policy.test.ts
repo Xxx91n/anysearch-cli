@@ -17,6 +17,7 @@ import {
   resolvePolicyFromSchema,
   loadPolicyFromToml,
   atomicWriteFile,
+  atomicWriteFileVerified,
   createDomainReloader,
   domainTomlPath,
   walkDomainChain,
@@ -106,6 +107,37 @@ const atomicPath = join(tmpDir, "policy.json");
 atomicWriteFile(atomicPath, "{\"allow\":[]}");
 assert("atomicWriteFile materializes content, no .tmp left",
   readFileSync(atomicPath, "utf8") === "{\"allow\":[]}" && !existsSync(atomicPath + ".tmp"));
+
+// --- #774: a write the loader rejects never replaces the file ---
+{
+  const verifiedPath = join(tmpDir, "verified.toml");
+  let seen = "";
+  atomicWriteFileVerified(verifiedPath, "first", (tmp) => { seen = readFileSync(tmp, "utf8"); });
+  assert("#774 verify reads the temp copy, then it becomes the file",
+    seen === "first" && readFileSync(verifiedPath, "utf8") === "first" && !existsSync(verifiedPath + ".tmp"));
+
+  let rejected = false;
+  try {
+    atomicWriteFileVerified(verifiedPath, "second", () => { throw new Error("loader says no"); });
+  } catch { rejected = true; }
+  assert("#774 a rejected write keeps the old bytes and leaves no temp file",
+    rejected && readFileSync(verifiedPath, "utf8") === "first" && !existsSync(verifiedPath + ".tmp"));
+}
+
+// --- #774: one site, one spelling ---
+assert("#774 a trailing dot in the env list is normalized, not rejected",
+  parseEnvHosts("example.com., .Example.COM").join(",") === "example.com");
+assert("#774 a dead entry in the env list is rejected and named with the reason",
+  (() => {
+    try { parseEnvHosts("ok.example.com,example..com"); return false; } catch (e) {
+      const msg = (e as Error).message;
+      return msg.includes("example..com") && msg.includes("empty label");
+    }
+  })());
+assert("#774 canonicalize folds the trailing dot, so one site stays one entry",
+  canonicalizeHosts(["example.com.", "example.com", ".example.com"]).join(",") === "example.com");
+assert("#774 one site cannot produce two policy versions",
+  canonicalVersion(["example.com."], []) === canonicalVersion(["example.com"], []));
 
 // --- mtime reloader (D5) ---
 const rel = createDomainReloader(tomlPath, undefined, { env: process.env, cwd: process.cwd() });
