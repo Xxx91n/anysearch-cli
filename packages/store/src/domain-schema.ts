@@ -4,7 +4,7 @@
 // [prompts], [skills], [sources], [rag], [hooks] = entire section replace
 // ref: atomcode-cc-persona-toml research,.
 
-import { FUSION_REGISTRY } from "@anysearch-cli/retriever";
+import { canonicalHostnames, FUSION_REGISTRY } from "@anysearch-cli/retriever";
 
 export interface DomainSchema {
   name: string;
@@ -233,14 +233,11 @@ export function resolve(
   };
 }
 
-// entries are hostnames only — no scheme/port/wildcard. A malformed
-// entry could never match a real host and would silently deaden allow/deny.
-export const HOSTNAME_RE = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/;
-
-function assertHostnameList(list: unknown, field: string): void {
+// Hostnames only, validated and stored in canonical spelling, so matching and the
+// policy hash never see two rules for `example.com.`/`example.com`.
+function checkHostnameList(list: unknown, field: string): string[] {
   if (!Array.isArray(list)) throw new Error("Domain schema: sources." + field + " must be an array of hostnames");
-  const bad = list.filter((v) => typeof v !== "string" || !HOSTNAME_RE.test(v.trim().toLowerCase()));
-  if (bad.length > 0) throw new Error("Domain schema: sources." + field + " entries must be hostnames (no scheme/port/wildcard); invalid: " + JSON.stringify(bad));
+  return canonicalHostnames(list, "Domain schema: sources." + field);
 }
 
 // #162/#167: single classifier for "the domain was found but its configuration is
@@ -286,9 +283,12 @@ export function validate(schema: DomainSchema): void {
         throw new Error("Domain schema: sources.weights." + key + " must be a finite number > 0");
     }
   }
-  if (schema.sources.urlAllowlist !== undefined) assertHostnameList(schema.sources.urlAllowlist, "urlAllowlist");
+  // The lists are replaced by their canonical form here, at the one place every
+  // load path runs, so allow and deny carry the same spelling the matcher
+  // compares against.
+  if (schema.sources.urlAllowlist !== undefined) schema.sources.urlAllowlist = checkHostnameList(schema.sources.urlAllowlist, "urlAllowlist");
   // deny channel — first-class, evaluated last, never merged into allow.
-  if (schema.sources.urlDenylist !== undefined) assertHostnameList(schema.sources.urlDenylist, "urlDenylist");
+  if (schema.sources.urlDenylist !== undefined) schema.sources.urlDenylist = checkHostnameList(schema.sources.urlDenylist, "urlDenylist");
   // sources.vertical — shape check only. domain must be a
   // non-empty string; sub_domain when present must be a non-empty string. The
   // domain vocabulary itself stays upstream-owned (unknown values are NOT

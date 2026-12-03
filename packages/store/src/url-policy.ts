@@ -6,14 +6,14 @@
 // allow = union across layers (D2); deny is a first-class independent channel evaluated last.
 
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, mkdirSync, statSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ansProjectDomainsDir } from "./ans-paths.js";
 import { loadDomain, loadRawDomain, tryLoadRawDomain } from "./domain-loader";
 import { assertDomainName, tryDomainName } from "./domain-name";
 import { resolveActiveDomain } from "./local-service";
-import { isDomainNotFoundError } from "./domain-schema";
-import { HOSTNAME_RE, type DomainSchema } from "./domain-schema";
+import { isDomainNotFoundError, type DomainSchema } from "./domain-schema";
+import { canonicalHostnames, normalizeHostname } from "@anysearch-cli/retriever";
 import { SqliteObservationStore, generateTraceIdHex } from "./observation";
 import { readSessionId } from "./session-id";
 
@@ -33,19 +33,18 @@ export function parseEnvOverrideSwitch(raw: string | undefined | null): boolean 
   );
 }
 
-// env entries validated to the same bar as TOML (D7 equal strictness).
+// env entries validated to the same bar as the TOML list, with the same predicate
+// and normalization, so a trailing dot works here too.
 export function parseEnvHosts(raw: string | undefined | null): string[] {
-  const entries = (raw ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  const bad = entries.filter((h) => !HOSTNAME_RE.test(h));
-  if (bad.length > 0) {
-    throw new Error("Refusing to start: " + ENV_URL_ALLOWLIST + " entries must be hostnames (no scheme/port/wildcard); invalid: " + JSON.stringify(bad));
-  }
-  return entries;
+  const entries = (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return canonicalHostnames(entries, "Refusing to start: " + ENV_URL_ALLOWLIST);
 }
 
-// canonical = sort(dedupe(trim(lowercase(hosts)))) (D6 hash-input contract).
+// canonical = sort(dedupe(normalize(hosts))) — the hash input contract.
+// Normalization is the matcher's, so `example.com.` and `example.com` are one
+// site and cannot produce two policy versions.
 export function canonicalizeHosts(hosts: readonly string[]): string[] {
-  return [...new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))].sort();
+  return [...new Set(hosts.map(normalizeHostname).filter(Boolean))].sort();
 }
 
 // D2 append-only union across layers.
@@ -141,12 +140,33 @@ export function domainTomlPath(
   return join(ansProjectDomainsDir(cwd), domainName + ".toml");
 }
 
-// D4/D5 structured atomic write: tmp + rename.
-export function atomicWriteFile(path: string, content: string): void {
+/**
+ * Atomic write with a check in between: `verify` reads the temp copy, and only a
+ * check that passes lets the rename happen, so a TOML the loader would reject
+ * never replaces the real file.
+ *
+ * A failed check removes the temp file and rethrows; the original is untouched.
+ */
+export function atomicWriteFileVerified(
+  path: string,
+  content: string,
+  verify: (tmpPath: string) => void,
+): void {
   mkdirSync(dirname(path), { recursive: true });
   const tmp = path + ".tmp";
   writeFileSync(tmp, content, "utf8");
+  try {
+    verify(tmp);
+  } catch (e) {
+    try { rmSync(tmp, { force: true }); } catch { /* the write already failed; nothing to clean */ }
+    throw e;
+  }
   renameSync(tmp, path);
+}
+
+/** The same write with nothing to check in between. */
+export function atomicWriteFile(path: string, content: string): void {
+  atomicWriteFileVerified(path, content, () => {});
 }
 
 // One file's identity for "has this declaration changed since?" questions.

@@ -7,9 +7,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  canonicalHostnames,
   decideHost,
   hostCandidates,
   hostMatchesEntry,
+  hostnameProblem,
+  isValidHostname,
+  normalizeHostname,
   routingFieldCandidates,
 } from "../src/url-decision";
 
@@ -26,6 +30,30 @@ test("case, a leading dot and a trailing dot in an entry all name the same site"
   assert.equal(hostMatchesEntry("example.com.", "example.com"), true);
   assert.equal(hostMatchesEntry("  example.com  ", "example.com"), true);
   assert.equal(hostMatchesEntry("", "example.com"), false);
+});
+
+// #774: the same rule decides whether an entry may be written at all. It is per
+// label, so a typo that could never match anything is named instead of stored.
+test("a policy entry is a hostname per label, with a reason when it is not", () => {
+  for (const ok of ["example.com", "example.com.", ".example.com", "localhost", "1.2.3.4", "xn--fsq.example"]) {
+    assert.equal(hostnameProblem(ok), undefined, ok + " must be a hostname");
+  }
+  assert.match(hostnameProblem("") ?? "", /empty/);
+  assert.match(hostnameProblem("example..com") ?? "", /empty label/);
+  assert.match(hostnameProblem("a-.com") ?? "", /hyphen/);
+  assert.match(hostnameProblem("-a.com") ?? "", /hyphen/);
+  assert.match(hostnameProblem("https://example.com/") ?? "", /scheme/);
+  assert.match(hostnameProblem("*.example.com") ?? "", /wildcard/);
+  assert.match(hostnameProblem("example.com:8080") ?? "", /port/);
+  assert.equal(isValidHostname("a".repeat(63) + ".com"), true);
+  assert.equal(isValidHostname("a".repeat(64) + ".com"), false);
+  assert.equal(isValidHostname(7), false);
+});
+
+test("normalization folds case and the dots at either end, nothing else", () => {
+  assert.equal(normalizeHostname("  ..Example.COM.  "), "example.com");
+  // An empty label in the middle survives, so the check can still see it.
+  assert.equal(normalizeHostname("a..b"), "a..b");
 });
 
 test("deny beats allow, and it beats it on subdomains too", () => {
@@ -127,4 +155,26 @@ test("a routing-id field names a host only when it is URL-shaped", () => {
   const [prose] = routingFieldCandidates("see bad.com");
   assert.equal(prose?.host, "bad.com");
   assert.equal(prose?.from, "field");
+});
+
+test("canonicalHostnames folds one site into one entry", () => {
+  assert.deepEqual(canonicalHostnames(["Example.COM.", ".example.com", " example.com "], "x"), ["example.com"]);
+  assert.deepEqual(canonicalHostnames([], "x"), []);
+});
+
+test("canonicalHostnames names the bad entries and only those", () => {
+  assert.throws(
+    () => canonicalHostnames(["ok.example.com", "example..com"], "Refusing to start: X"),
+    /^Error: Refusing to start: X entries must be hostnames \(no scheme\/port\/wildcard\); invalid: "example\.\.com" \(empty label/,
+  );
+  // The valid entry beside it must not be reported, and must not print "(undefined)":
+  // the function filters for itself instead of trusting the caller to pre-filter.
+  try {
+    canonicalHostnames(["ok.example.com", "example..com"], "p");
+    assert.fail("expected a throw");
+  } catch (e) {
+    assert.equal((e as Error).message.includes("ok.example.com"), false);
+    assert.equal((e as Error).message.includes("undefined"), false);
+  }
+  assert.throws(() => canonicalHostnames([42], "p"), /invalid: 42 \(not a string\)/);
 });
