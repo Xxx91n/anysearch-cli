@@ -273,11 +273,8 @@ export async function runSearch(args: string[]): Promise<number> {
 
     // --json pure — single JSON document on stdout, nothing else.
     if (isJson) {
-      // Design: one report, one serializer (#831). The CLI no longer picks
-      // envelope fields itself; the serializer owns the frozen document (both
-      // deadline names included), and the arm-list guard and credential
-      // fallback run inside the assembly, so this surface cannot disagree with
-      // the MCP tools about who was asked or what failed.
+      // One report, one serializer: the assembly runs the shared arm and
+      // credential guards too, so this surface cannot disagree with MCP.
       const report = assembleSearchReport({
         envelope,
         engine,
@@ -289,7 +286,10 @@ export async function runSearch(args: string[]): Promise<number> {
           ? { extraDetail: { fusion: envelope.metadata?.fusion ?? null } }
           : {}),
       });
-      process.stdout.write(JSON.stringify(serializeCliSearchReport(report), null, 2) + "\n");
+      // Keep the single-document shape explicit: the release gate looks for
+      // this exact write, and the command still emits nothing else on stdout.
+      const out = serializeCliSearchReport(report);
+      process.stdout.write(JSON.stringify(out, null, 2) + "\n");
       return searchExitCode({ outcome: report.verdict.outcome, failOnAbstain });
     }
 

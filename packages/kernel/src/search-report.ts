@@ -33,7 +33,7 @@ export interface AssembleSearchReportInput {
   /** Extra `detail` windows only this surface publishes, e.g. the CLI's
    * env-gated arm snapshot. Merged after the report's own windows so the
    * report stays the only input to every serializer. */
-  extraDetail?: Pick<SearchReportDetail, "fusion">;
+  extraDetail?: Required<Pick<SearchReportDetail, "fusion">>;
 }
 
 function reportFailures(envelope: FusedEnvelope, failed: string[]): FailureEntry[] {

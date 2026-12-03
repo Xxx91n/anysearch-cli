@@ -9,12 +9,12 @@ import type {
   AbstainMarker,
   EnvelopeCredentialFileFault,
   EnvelopeCredentialSources,
-  FusionProvenance,
   NormalizedResult,
   ProviderAnswer,
   ProviderErrorClass,
   SufficiencySignal,
   VerticalSpec,
+  WebFusionSnapshot,
 } from "./contract";
 import type { SearchOutcome } from "./outcome";
 
@@ -71,9 +71,8 @@ export interface SearchReportDetail {
   answersAvailable?: boolean;
   providerAnswers?: ProviderAnswer[];
   citations?: SearchReportCitation[];
-  /** Env-gated eval provenance (`ANS_ARM_SNAPSHOT=1`). Only the CLI view
-   * publishes it; the MCP halves never did. */
-  fusion?: SearchFusionSnapshot | null;
+  /** Env-gated eval provenance. Only the CLI view publishes it. */
+  fusion?: WebFusionSnapshot | null;
 }
 
 export interface SearchReport {
@@ -99,12 +98,6 @@ export interface SearchReport {
   credentials: { generation: EnvelopeCredentialSources | null; fileFault?: EnvelopeCredentialFileFault };
   detail?: SearchReportDetail;
 }
-
-/** The web fusion provenance the eval channel snapshots. `null` is the old
- * document's placeholder when the engine wrote none. */
-export type SearchFusionSnapshot = FusionProvenance & {
-  nativeScores: Record<string, Record<string, number>>;
-};
 
 /** One serialized report object. The text half is this object as JSON; the
  * structured half is the same object with the null placeholders dropped, which
@@ -145,15 +138,13 @@ export type SerializedSearchReport = {
 
 export type SearchReportSurface = "text" | "structured";
 
-/** One page of results every surface publishes. The CLI asks providers for
- * exactly this many, so its frozen `results` array is the whole page rather
- * than a truncated view of a larger pool. */
+/** One page of results this report publishes. `ans search` asks providers for
+ * the same number, so its frozen `results` array is the whole page. */
 export const SEARCH_RESULT_PAGE = 10;
 
-/** `ans search --json`'s document. Its bytes were frozen before the report
- * existed (#831), so the keys are all-or-nothing and keep the historical
- * order; this is the only place the CLI shape is written down, and it reads
- * the report like every other surface. */
+/** `ans search --json`'s document. Its bytes predate the report, so the keys
+ * are all-or-nothing and keep the historical order; this is the only place
+ * that shape is written down. */
 export type SerializedCliSearchReport = {
   query: string;
   mode: string;
@@ -174,7 +165,7 @@ export type SerializedCliSearchReport = {
   abstain: AbstainMarker | null;
   outcome: SearchOutcome;
   vertical: VerticalSpec | null;
-  fusion?: SearchFusionSnapshot | null;
+  fusion?: WebFusionSnapshot | null;
 };
 
 /** The four failure keys a successful result carries. They only appear when an
@@ -322,29 +313,28 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
 }
 
 /**
- * The CLI `--json` view. Same report, the bytes `ans search --json` published
- * before it moved onto the report (#831). That document is all-or-nothing —
- * empty failure maps, `null` placeholders, and both deadline names are always
- * present — so it cannot reuse the MCP text view's "add only when there is a
- * value" rules. Keeping the view here means the command no longer picks
- * envelope fields itself.
+ * The CLI `--json` view: the same report, serialized into the document
+ * `ans search --json` has always published. Its all-or-nothing keys and `null`
+ * placeholders are part of that contract.
  */
 export function serializeCliSearchReport(report: SearchReport): SerializedCliSearchReport {
   const round = soleRound(report);
   const detail = report.detail;
   const shared = sharedWireValues(report, round);
-  // The CLI always had a crude boolean here. "unknown" cannot be published
-  // honestly, and the command's arm-list guard already refuses that envelope;
-  // throwing keeps a hand-built report from claiming a complete pool.
+  const query = report.input.query;
+  const mode = report.input.mode;
+  if (query === undefined || mode === undefined) {
+    throw new Error("cli search report requires a query and a mode");
+  }
+  // The CLI document has no way to say "unknown"; refuse the report rather
+  // than claim a complete pool.
   const partial = report.coverage.partial;
   if (partial === "unknown") {
     throw new Error("cli search report cannot publish an unknown arm state");
   }
   return {
-    query: report.input.query ?? "",
-    // Every search names its mode; the fallback exists only so a hand-built
-    // report still gets the historical key.
-    mode: report.input.mode ?? "fast",
+    query,
+    mode,
     // The eval harness reads requestTimeoutMs; deadlineMs is the report's own
     // name for the same per-round budget.
     requestTimeoutMs: report.timing.deadlineMs,
@@ -355,8 +345,7 @@ export function serializeCliSearchReport(report: SearchReport): SerializedCliSea
     providersCancelled: shared.providersCancelled,
     partial,
     providerElapsedMs: shared.providerElapsedMs,
-    // The engine's whole class map, exactly as the command spread it before:
-    // {} rather than absent when nothing failed.
+    // The engine's whole class map; {} rather than absent when nothing failed.
     providerErrorClasses: round.errorClasses ?? {},
     providerBuildErrors: round.arms.buildErrors,
     credentialSources: shared.credentialSources,
@@ -366,8 +355,7 @@ export function serializeCliSearchReport(report: SearchReport): SerializedCliSea
     abstain: shared.abstain ?? null,
     outcome: shared.outcome,
     vertical: shared.vertical ?? null,
-    // Env-gated eval provenance: absent unless the command asked the report
-    // for it, and last so the historical byte order holds.
+    // Env-gated provenance; last keeps the historical byte order.
     ...(detail !== undefined && "fusion" in detail ? { fusion: detail.fusion } : {}),
   };
 }
