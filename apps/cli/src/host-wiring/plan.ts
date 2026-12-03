@@ -335,7 +335,7 @@ export function planHasWrites(plan: HostPlan, mode: PlanMode): boolean {
   ));
 }
 
-/** 冲突/不安全单元的唯一判据：接入方向一律保留现场，不能覆盖。 */
+/** 冲突/不安全 = 槽位里不是我们的，或文件读不了、解析不了；一律保留现场，不能覆盖。 */
 function isConflictUnit(unit: UnitPlan): boolean {
   return unit.action === "conflict" || unit.action === "blocked";
 }
