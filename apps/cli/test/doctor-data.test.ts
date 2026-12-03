@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { produceData } from "../src/commands/doctor/data.js";
 
@@ -22,6 +22,25 @@ async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
 
 function envAt(root: string, over: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { USERPROFILE: root, HOME: root, ...over };
+}
+
+/** 一条这台机器、这个账户写下但没收紧成功的记录；at 决定它算不算“刚失败”。 */
+function failureRecord(at: Date, reason = "拒绝访问"): string {
+  return JSON.stringify({
+    version: 2,
+    platform: process.platform,
+    user: userInfo().username,
+    host: hostname(),
+    roots: [],
+    ok: false,
+    reason,
+    at: at.toISOString(),
+  });
+}
+
+function seedPermissions(root: string, record: string): void {
+  mkdirSync(join(root, ".ans"), { recursive: true });
+  writeFileSync(join(root, ".ans", ".permissions.json"), record, "utf8");
 }
 
 test("produceData：空家目录报路径、布局、访问保护三行，都归数据层", async () => {
@@ -113,5 +132,31 @@ test("produceData：修复失败写进访问保护那一行，别的行不受影
     const row = entries.find((entry) => entry.name === "数据访问保护");
     assert.equal(row?.state, "failed");
     assert.match(row?.detail ?? "", /权限收紧失败：拒绝访问/);
+  });
+});
+
+test("produceData：刚失败过的记录说重试窗口，不说下次命令就重跑", async () => {
+  await withRoot(async (root) => {
+    seedPermissions(root, failureRecord(new Date(Date.now() - 60 * 60 * 1000)));
+
+    const entries = await produceData({ env: envAt(root), repair: {} });
+
+    const row = entries.find((entry) => entry.name === "数据访问保护");
+    assert.equal(row?.state, "unchecked");
+    assert.match(row?.detail ?? "", /上次核对没过（拒绝访问）；这条记录 24 小时后会自动重试/);
+    assert.doesNotMatch(row?.detail ?? "", /下次跑命令会重跑/);
+  });
+});
+
+test("produceData：过了重试窗口的失败记录说下次命令会重跑", async () => {
+  await withRoot(async (root) => {
+    seedPermissions(root, failureRecord(new Date(Date.now() - 2 * 24 * 60 * 60 * 1000)));
+
+    const entries = await produceData({ env: envAt(root), repair: {} });
+
+    const row = entries.find((entry) => entry.name === "数据访问保护");
+    assert.equal(row?.state, "unchecked");
+    assert.match(row?.detail ?? "", /上次核对没过（拒绝访问）；下次跑命令会重跑一遍并重新核对/);
+    assert.doesNotMatch(row?.detail ?? "", /自动重试/);
   });
 });

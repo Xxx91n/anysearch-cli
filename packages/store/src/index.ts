@@ -89,6 +89,7 @@ export * from "./session-id";
 // owner-only DB permission helper (CWE-732 mitigation, shared by CLI/MCP/plugin).
 export * from "./db-perms";
 export {
+  FAILURE_RETRY_MS,
   ensureUserRootProtected,
   existingUserRoots,
   permissionsRecordCovers,

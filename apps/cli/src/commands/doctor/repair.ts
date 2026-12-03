@@ -12,10 +12,22 @@ export interface PermissionFixResult {
   failure?: string;
 }
 
-export function runPermissionFix(ctx: Pick<DoctorContext, "env">): PermissionFixResult {
-  const result = ensureUserRootProtected(ctx.env, (message) => process.stderr.write(message), { force: true });
+/** 收紧动作的注入口子；生产就是 store 的 ensureUserRootProtected，测试换成假的。 */
+export type PermissionFixRunner = typeof ensureUserRootProtected;
+
+/** 进度和失败原因都写这里；测试传一个攒字符串的假 stderr。 */
+export interface StderrSink {
+  write(message: string): unknown;
+}
+
+export function runPermissionFix(
+  ctx: Pick<DoctorContext, "env">,
+  fix: PermissionFixRunner = ensureUserRootProtected,
+  stderr: StderrSink = process.stderr,
+): PermissionFixResult {
+  const result = fix(ctx.env, (message) => stderr.write(message), { force: true });
   if (result.ok || result.missingRoot) return {};
   const failure = result.reason ?? "未知原因";
-  process.stderr.write("权限收紧没有成功：" + failure + "\n");
+  stderr.write("权限收紧没有成功：" + failure + "\n");
   return { failure };
 }

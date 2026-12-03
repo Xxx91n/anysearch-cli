@@ -9,6 +9,7 @@ import path from "node:path";
 import { errorText } from "../../error-text";
 import {
   EMBEDDING_MODEL_UNAVAILABLE,
+  FAILURE_RETRY_MS,
   MANUAL_RECOVERY_NOTE,
   ansHomeDir,
   embeddingModelId,
@@ -309,14 +310,15 @@ function accessRows(ctx: DataContext): DiagEntry[] {
   }
   const ageMs = Date.now() - Date.parse(permissions.at);
   const retrySoon = permissionsRecordUsable(permissions) &&
-    Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 24 * 60 * 60 * 1000;
+    Number.isFinite(ageMs) && ageMs >= 0 && ageMs < FAILURE_RETRY_MS;
+  const retryHours = FAILURE_RETRY_MS / (60 * 60 * 1000);
   return [{
     layer: "data",
     name: "数据访问保护",
     state: "unchecked",
     mode: "offline",
     detail: retrySoon
-      ? `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；这条记录 24 小时后会自动重试；想现在重试就跑 ans doctor --fix-permissions`
+      ? `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；这条记录 ${retryHours} 小时后会自动重试；想现在重试就跑 ans doctor --fix-permissions`
       : `上次核对没过（${permissions.reason ?? "不是 owner-only"}）；下次跑命令会重跑一遍并重新核对；想现在重试就跑 ans doctor --fix-permissions`,
   }];
 }

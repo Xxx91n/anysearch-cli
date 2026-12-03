@@ -16,7 +16,8 @@ import { applyOwnerOnly, currentUserSid, errorText, verifyOwnerOnly, type OwnerO
 const PERMISSIONS_RECORD_FILENAME = ".permissions.json";
 
 const RECORD_VERSION = 2;
-const FAILURE_RETRY_MS = 24 * 60 * 60 * 1000;
+/** A failed pass is not retried on every command; doctor quotes this window too. */
+export const FAILURE_RETRY_MS = 24 * 60 * 60 * 1000;
 /** A healthy record is re-verified after this long, in case the root was widened. */
 const HEALTHY_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
