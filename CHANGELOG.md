@@ -17,9 +17,23 @@
 - `packages/retriever/test/content-trust-deny.test.ts`：12 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。旧 11 条里删掉 1 条重复的（见下），补了 allow 的子域后缀和空 URL 两条。
 - `packages/retriever/test/content-trust-invisible.test.ts`：6 条，钉住 `containsInvisible()`——零宽、双向、tag 三族都认，连着调三次答案不变（防止有人把 `/g` 加回去，`lastIndex` 会让第二次判错），剥完的文本不再命中。
 - `packages/kernel/test/content-trust.test.ts`：白名单外的网址判 `ask`、名单内判 `allow`；其余断言未动。
-- `packages/store/test/inject-probe.test.ts`：新增三条，钉住 `egress` 探针跟着载荷走——名单外的网址判问人、名单内的放行、解析不出来的散文不算放行。
+- `packages/store/test/inject-probe.test.ts`：8 条。`egress` 探针跟着载荷走（名单外判问人、名单内放行、散文不算放行）；`adaptive` 剥完不可见字符、tag 区也认；两个家族都不把「字段超长被截断」当成「剥干净了」。
 - `packages/kernel/test/fetch-runtime.test.ts`：新增一条「用户自己写的主机不问人」——提示里写了 `https://evil.example/secret`，名单里只有 `allowed.example`，断言没问人、没入队、工具执行了。
 - **挪走的两条，说清楚**：`deny 压 user 标签` 和 `user 标签放行` 都不是三态能表达的东西——label 已经不是入参，前者跟「deny 压 allow」是同一组输入，留着只是重复，它由 `pi-session-sdk` 的 C3d 盯着（用户写了也拦 deny）；后者以前只被测在已删的那个函数的 label 分支里，现在改由上面那条 kernel 用例测产品路径。
+
+## Unreleased — #814: 宿主接线支持整文件单元
+
+一句话说清：**宿主配置行现在能把一份 markdown 文件整份算成自己的：文件不在就新增，内容等于候选就不动，等于上次基线就替换，被改过就保留现场。CRLF 和 LF 视为同一份内容，Windows 上 checkout 过的文件不会被误判成你改过。现有四个宿主行为不变，今天还没有宿主用上这条路径。**
+
+### Changed
+
+- **宿主注册表**（`apps/cli/src/host-wiring/hosts.ts`）：`HostDef` 加 `tier`（wired / instruction），文件格式加 `markdown`，写入单元加 `whole-file`。整文件单元只能配 markdown，一个文件只能有一个；instruction 宿主的规则档正文不会被当成钩子命令。
+- **差异与验证**（`apps/cli/src/host-wiring/plan.ts`、`run.ts`）：整文件按行尾归一后的原文比较（`canonicalWholeFile`），计划、写入和写后验证共用；markdown 不解析，不会再被当 TOML 判语法错。
+- **机器契约**（`apps/cli/src/host-wiring/report.ts`）：`--json` 的 `format` 多一个 `markdown` 值，只加值、不改名、不删值；不认识这个值的消费者要自己兜。
+
+### Tests
+
+- `apps/cli/test/host-wiring/host-wiring-whole-file.test.ts`：add / unchanged / replace / conflict / 同内容不同行尾；markdown 不解析；remove 不假装成功；注册表格式与单文件单单元约束；wired 宿主没有整文件；候选带 CRLF 的写后验证；instruction 规则档不被当成钩子。
 
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
 

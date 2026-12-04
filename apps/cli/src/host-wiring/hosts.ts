@@ -35,6 +35,12 @@ export type UnitDef =
     id: string;
     name: string;
     candidate: Record<string, unknown>;
+  }
+  | {
+    /** 整份文件都是我们的（规则档）：识别不看内容，整份原文就是归属证明。 */
+    type: "whole-file";
+    id: string;
+    candidate: string;
   };
 
 export interface HostFileDef {
@@ -44,7 +50,7 @@ export interface HostFileDef {
   userRoot?: { env: string; fallback: string };
   /** 相对目标文件根（userRoot 或 scope 根）的路径。 */
   relPath: string;
-  format: "jsonc" | "toml";
+  format: "jsonc" | "toml" | "markdown";
   units: UnitDef[];
 }
 
@@ -52,6 +58,8 @@ export interface HostDef {
   id: string;
   /** 宿主显示名。 */
   title: string;
+  /** wired = 接 MCP / 钩子；instruction = 只落一份只读规则档。 */
+  tier: "wired" | "instruction";
   /** 接入完成后列出的待办（信任/重启等）。 */
   todoAfterConnect: string[];
   files: HostFileDef[];
@@ -137,6 +145,7 @@ export const HOSTS: Record<string, HostDef> = {
   claude: {
     id: "claude",
     title: "Claude Code",
+    tier: "wired",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json；交互式 Claude Code 是否自动发现这个文件没验过，别当成已生效。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
@@ -157,6 +166,7 @@ export const HOSTS: Record<string, HostDef> = {
   codebuddy: {
     id: "codebuddy",
     title: "CodeBuddy Code",
+    tier: "wired",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json --strict-mcp-config；交互式 CodeBuddy 是否自动发现这个文件没验过，别当成已生效。",
       "重启 CodeBuddy 会话后 hooks 才生效。",
@@ -176,6 +186,7 @@ export const HOSTS: Record<string, HostDef> = {
   codex: {
     id: "codex",
     title: "Codex CLI",
+    tier: "wired",
     todoAfterConnect: [
       "Codex 需要开启 [features].hooks 才执行 hooks；本工具不替宿主改这个开关，请自行确认。",
       "项目级 .codex/hooks.json 需要宿主信任该项目（[projects] trust_level）。",
@@ -191,6 +202,7 @@ export const HOSTS: Record<string, HostDef> = {
   antigravity: {
     id: "antigravity",
     title: "Antigravity CLI",
+    tier: "wired",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
       "规则兜底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",
@@ -220,9 +232,30 @@ export function listHostIds(): string[] {
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
 export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
+  // instruction 宿主在 verifyHost 里整层不跑探针，前提就是这里保证它只有一份
+  // markdown 规则档；挂了 jsonc 的 MCP / 钩子单元会变成没人验证的坏配置。
+  if (host.tier === "instruction") {
+    if (host.files.length !== 1) {
+      return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落一份规则档，现在有 ${host.files.length} 份。这是本工具的数据错，不是你的配置问题。`;
+    }
+    const file = host.files[0];
+    if (file.format !== "markdown") {
+      return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落 markdown 规则档，${fileLocation(file, env)} 是 ${file.format} 文件。这是本工具的数据错，不是你的配置问题。`;
+    }
+  }
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
+    // 整文件目标只能有一个单元：两个整文件单元会先后写同一份文件，后一个
+    // 悄悄盖掉前一个，写后验证必挂，基线还会记成两套。
+    if (file.format === "markdown" && file.units.length !== 1) {
+      return `宿主 ${host.id} 这一行坏了：${fileLocation(file, env)} 是整文件目标，却放了 ${file.units.length} 个单元。这个文件只能有一个整文件单元。这是本工具的数据错，不是你的配置问题。`;
+    }
     for (const unit of file.units) {
+      // 整文件单元和 markdown 是绑死的一对：错配会让计划说 add、写到一半才编辑失败，
+      // 中层报「内部编辑失败」而不是数据错，中断记录还收不了尾。
+      if ((file.format === "markdown") !== (unit.type === "whole-file")) {
+        return `宿主 ${host.id} 这一行坏了：${fileLocation(file, env)} 是 ${file.format} 文件，却放了 ${unit.type} 单元。整文件单元只能放 markdown 文件，markdown 文件也只能放整文件单元。这是本工具的数据错，不是你的配置问题。`;
+      }
       const first = seen.get(unit.id);
       if (first !== undefined) {
         const sameFile = first.scope === file.scope && first.relPath === file.relPath;
@@ -241,14 +274,14 @@ export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): stri
 }
 
 /**
- * 这个宿主注册的 hook bin 名（不带参数）。从 candidate 里已经写好的命令回读，
- * 不再单开一张 host → bin 的表；`ans-hook-session-start` 是会话启动钩子，
- * 不是会话层要喂的那条，跳过。
+ * 这个宿主注册的 hook bin 名（不带参数）。只对 wired 宿主成立：instruction 宿主
+ * 没有钩子，调用方要先按 tier 过滤（verifyHost 已经在门口拦了）。从 candidate 里
+ * 已经写好的命令回读，不再单开一张 host → bin 的表；`ans-hook-session-start` 是
+ * 会话启动钩子，不是会话层要喂的那条，跳过。
  */
 export function hookCommandFor(host: string): string | undefined {
   if (!Object.hasOwn(HOSTS, host)) return undefined;
   const def = HOSTS[host];
-  if (!def) return undefined;
   const found = new Set<string>();
   const walk = (value: unknown): void => {
     if (typeof value === "string") {

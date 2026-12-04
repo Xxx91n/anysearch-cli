@@ -63,6 +63,8 @@ export interface JournalEntry {
   checks?: JournalCheck[];
   /** 整次探测的环境限制；不是某一层的结论，所以挂在 entry 上只存一份。 */
   limitation?: string;
+  /** 这次一层都没跑的原因（如 instruction 宿主）；status 离线也要能读到。 */
+  skipped?: string;
 }
 
 /** journal 与备份的存放根目录。 */
@@ -132,7 +134,8 @@ export function lastEntryForHost(
   return latest;
 }
 
-/** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
+/** 该宿主最近一次能说明验证状态的记录：带 checks 的实测，或只带 skipped 的跳过原因；
+ *  后来既无 checks 也无 skipped 的普通记录不会把它盖掉。 */
 export function lastChecksEntryForHost(
   host: HostDef,
   projectRoot: string,
@@ -143,7 +146,9 @@ export function lastChecksEntryForHost(
     const { entries } = readJournal(root);
     for (let i = entries.length - 1; i >= 0; i--) {
       const entry = entries[i]!;
-      if (entry.host !== host.id || !entry.checks || entry.checks.length === 0) continue;
+      if (entry.host !== host.id) continue;
+      const hasChecks = entry.checks !== undefined && entry.checks.length > 0;
+      if (!hasChecks && !entry.skipped) continue;
       if (latest === null || entry.ts > latest.ts) latest = entry;
       break;
     }

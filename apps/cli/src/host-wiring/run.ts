@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -25,6 +25,7 @@ import {
 } from "./toml-edit.js";
 import {
   computePlan, planConflictUnits, planHasConflicts, planHasWrites, isEmptySlotValue,
+  canonicalWholeFile, candidateCanonicalOf,
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
@@ -109,15 +110,30 @@ export function renderPlan(plan: HostPlan, mode: PlanMode): string[] {
   return lines;
 }
 
+/** 新建文件的起始文本：JSON 空对象、TOML 空串、markdown 也空串（整文件随后整份写入）。 */
+function emptyTextFor(format: HostFileDef["format"]): string {
+  switch (format) {
+    case "jsonc": return "{}";
+    case "toml": return "";
+    case "markdown": return "";
+  }
+}
+
 /** 单元应用（返回新文本或失败信息）。action 只有三种写动作。 */
 function applyUnit(
   text: string,
   unit: UnitPlan,
   action: "add" | "replace" | "remove",
-  format: "jsonc" | "toml",
+  format: HostFileDef["format"],
 ): { ok: true; text: string } | { ok: false; message: string } {
   const u = unit.unit;
   try {
+    if (format === "markdown") {
+      if (u.type !== "whole-file") return { ok: false, message: "markdown 文件里只支持整文件单元" };
+      if (action === "remove") return { ok: false, message: "整文件单元不支持移除" };
+      // 整份文件就是候选内容：新增和替换都直接覆盖。
+      return { ok: true, text: u.candidate };
+    }
     if (format === "jsonc") {
       if (u.type === "json-key") {
         if (action === "remove") {
@@ -212,7 +228,7 @@ function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPla
 function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): string | null {
   const acting = actingUnitsOf(file, mode);
   if (file.currentText === null && acting.length === 0) return null;
-  let text = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+  let text = file.currentText ?? emptyTextFor(file.file.format);
   for (const unit of acting) {
     const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
     const applied = applyUnit(text, unit, action, file.file.format);
@@ -309,14 +325,14 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
       if (ours.length === 0) return { canonical: undefined };
       return { canonical: ours.length === 1 ? canonicalJson(ours[0].values) : canonicalJson(ours.map((o) => o.values)) };
     }
+    // 整文件跟计划走同一个 canonical：CRLF 归一后再比，Windows 上不会假阳。
+    if (unit.type === "whole-file") {
+      return { canonical: canonicalWholeFile(text) };
+    }
     return { message: "unknown unit type" };
   } catch (e) {
     return { message: (e as Error).message };
   }
-}
-
-function candidateCanonicalOf(unit: UnitDef): string {
-  return canonicalJson(unit.candidate);
 }
 
 /** 读文件；读不出来返回 null（区别于「不存在」——写前比对和收尾都靠它）。 */
@@ -515,14 +531,33 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
   return lines;
 }
 
+/** 一次探测带回来的结论：checks、环境限制、没跑的原因。 */
+type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
+
+/** journal 行的公共字段；checks / limitation / skipped 只从 VerifyOutcome 来。 */
+type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files" | "units">;
+
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
   roots: ReadonlySet<string>,
-  base: Omit<JournalEntry, "ts" | "checks">,
-  checks: JournalCheck[],
+  base: JournalBase,
+  outcome: VerifyOutcome,
 ): void {
-  if (checks.length === 0) return;
-  const entry: JournalEntry = { ...base, ts: new Date().toISOString(), checks };
+  // 一层都没跑但知道为什么（instruction 宿主）也要落一行，status 离线才读得到。
+  if (outcome.checks.length === 0 && !outcome.skipped) return;
+  const entry: JournalEntry = {
+    id: base.id,
+    ts: new Date().toISOString(),
+    op: base.op,
+    host: base.host,
+    status: base.status,
+    files: base.files,
+    ...(base.units ? { units: base.units } : {}),
+    // 没跑的层没有 checks 这一项，跟 JournalEntry 的注释保持一致。
+    ...(outcome.checks.length > 0 ? { checks: outcome.checks } : {}),
+    ...(outcome.limitation ? { limitation: outcome.limitation } : {}),
+    ...(outcome.skipped ? { skipped: outcome.skipped } : {}),
+  };
   for (const root of roots) appendEntry(root, entry);
 }
 
@@ -531,13 +566,11 @@ function recordVerifyEntry(
   op: HostOp,
   hostId: string,
   roots: ReadonlySet<string>,
-  checks: JournalCheck[],
-  limitation?: string,
+  outcome: VerifyOutcome,
 ): void {
   appendChecksEntry(roots, {
     id: newEntryId(), op, host: hostId, status: "done", files: [],
-    ...(limitation ? { limitation } : {}),
-  }, checks);
+  }, outcome);
 }
 
 /** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */
@@ -719,6 +752,8 @@ export async function runHostOperation(
     const result = effectiveMode === "remove"
       ? { checks: [] }
       : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
+    // 跳过与否由 verifyHost 判定并带回来；这里只打印，不再按 tier 猜一次。
+    if (result.skipped) human(`装完验证：${result.skipped}，跳过探测。\n`);
     for (const line of renderVerifyChecks(result.checks, result.limitation)) human(line + "\n");
     return result;
   };
@@ -730,9 +765,9 @@ export async function runHostOperation(
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const { checks, limitation } = await probeAndReport();
-      recordVerifyEntry(op, host.id, roots, checks, limitation);
-      return finish(checksAllOk(checks) ? 0 : 1);
+      const outcome = await probeAndReport();
+      recordVerifyEntry(op, host.id, roots, outcome);
+      return finish(checksAllOk(outcome.checks) ? 0 : 1);
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
@@ -801,7 +836,7 @@ export async function runHostOperation(
   for (const file of plan.files) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
-    let currentText = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+    let currentText = file.currentText ?? emptyTextFor(file.file.format);
     // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
     opts.write?.beforeWrite?.(file.absPath);
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
@@ -913,14 +948,14 @@ export async function runHostOperation(
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  const { checks, limitation } = await probeAndReport();
-  appendChecksEntry(roots, { ...finalEntry, limitation }, checks);
+  const outcome = await probeAndReport();
+  appendChecksEntry(roots, finalEntry, outcome);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) human(line + "\n");
 
   // ---- 收尾 ----
-  if (verified && checksAllOk(checks)) {
+  if (verified && checksAllOk(outcome.checks)) {
     human(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
     if (op !== "remove") {
       human("待办（配置写入不代表宿主已生效）：\n");
@@ -1007,31 +1042,41 @@ function uncheckedVerification(detail?: string): HostStatusVerificationBlock {
 }
 
 function verificationFromChecks(
-  checks: JournalCheck[],
+  outcome: VerifyOutcome,
   checkedAt: string,
   live: boolean,
-  limitation?: string,
 ): HostStatusVerificationBlock {
-  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
-  const ok = checksAllOk(checks);
+  // 空 checks 是「没验过」，不是「通过」；跳过原因和通用话术只在这里定一次。
+  if (outcome.checks.length === 0) {
+    return uncheckedVerification(outcome.skipped ?? (live ? "本次没有可验证的接线层" : undefined));
+  }
+  const ok = checksAllOk(outcome.checks);
   return {
     state: ok ? "ok" : "failed",
     detail: live ? (ok ? "本次实测通过" : "本次实测没全过") : (ok ? "上次实测通过" : "上次实测没全过"),
     checkedAt,
-    checks,
-    ...(limitation ? { limitation } : {}),
+    checks: outcome.checks,
+    ...(outcome.limitation ? { limitation: outcome.limitation } : {}),
   };
 }
 
 function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
-  return verificationFromChecks(entry?.checks ?? [], entry?.ts ?? "", false, entry?.limitation);
+  return verificationFromChecks({
+    checks: entry?.checks ?? [],
+    limitation: entry?.limitation,
+    skipped: entry?.skipped,
+  }, entry?.ts ?? "", false);
 }
 
 function verificationFromLive(
   result: VerifyHostResult | undefined,
   checkedAt: string,
 ): HostStatusVerificationBlock {
-  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation);
+  return verificationFromChecks({
+    checks: result?.checks ?? [],
+    limitation: result?.limitation,
+    skipped: result?.skipped,
+  }, checkedAt, true);
 }
 
 function verificationFromHistory(

@@ -531,7 +531,7 @@ test("status 更晚的无 checks 接线记录让旧结论失效", () => {
 test("status 跨 project/user journal 取最新的 checks", (t) => {
   const f = prepared();
   const host: HostDef = {
-    id: "multi-scope-status", title: "多 scope 测试宿主", todoAfterConnect: [],
+    id: "multi-scope-status", title: "多 scope 测试宿主", tier: "wired", todoAfterConnect: [],
     files: [
       {
         scope: "project", relPath: "multi.json", format: "jsonc",
