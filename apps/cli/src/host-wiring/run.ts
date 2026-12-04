@@ -755,7 +755,7 @@ function checksAllOk(checks: JournalCheck[]): boolean {
 function pruneOldBackups(roots: ReadonlySet<string>, currentEntryId: string): void {
   for (const root of roots) {
     try {
-      pruneBackups(root, { currentEntryId });
+      pruneBackups(root, currentEntryId);
     } catch {
       // 权限不够之类的清理失败不影响这次操作的结论。
     }

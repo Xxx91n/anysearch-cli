@@ -12,8 +12,8 @@
 
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join, resolve, sep } from "node:path";
-import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
+import { dirname, join, relative, sep } from "node:path";
+import { ansProjectWiringDir, ansUserWiringDirFor, isPathInside, resolveConfigHome } from "@anysearch-cli/store";
 import { hostFilePath, type HostDef } from "./hosts.js";
 
 export type HostOp = "connect" | "repair" | "remove";
@@ -310,24 +310,20 @@ export const BACKUP_KEEP_GENERATIONS = 20;
 
 /** 备份文件归哪一代：backups/<entryId>/<文件>.bak；不在 backups/ 下就返回 undefined。 */
 function backupOwnerId(backupsDir: string, backupPath: string): string | undefined {
-  const base = resolve(backupsDir);
-  const abs = resolve(backupPath);
-  if (!abs.startsWith(base + sep)) return undefined;
-  const [owner] = abs.slice(base.length + sep.length).split(sep);
+  if (!isPathInside(backupPath, backupsDir)) return undefined;
+  const [owner] = relative(backupsDir, backupPath).split(sep);
   return owner || undefined;
 }
 
 /**
- * 备份清理：只动 <root>/backups/<entryId>/ 这一层。能删的只有一种：账本最后一次
- * 记录是 done、在最近 keep 代之外、不是这次刚写完的（currentEntryId）、也没有
- * 别的账本行指着它里面文件的。中断中的（planned / partial）永远不删——repair
- * 还要靠它。账本里没有对应代号的目录、散落的文件、backups/ 外面的东西一律不碰，
- * 宁可多留一代，也不猜哪份是别人的。
+ * 备份清理：只动 <root>/backups/<entryId>/ 这一层。
+ * Design: 只删 done、在最近 BACKUP_KEEP_GENERATIONS 代之外、不是这次刚写完的
+ * （currentEntryId）、也没有别的账本行指着它的旧代 — 备份是整份配置，可能带别的
+ * 工具的密钥，不能无界长；但删错就是丢用户的现场，所以中断中的（planned /
+ * partial）永远不删，账本里没有对应代号的目录、散落的文件、backups/ 外面的东西
+ * 一律不碰，宁可多留一代也不猜哪份是别人的。
  */
-export function pruneBackups(
-  root: string,
-  opts: { keep?: number; currentEntryId?: string } = {},
-): string[] {
+export function pruneBackups(root: string, currentEntryId?: string): string[] {
   const backupsDir = join(root, "backups");
   if (!existsSync(backupsDir)) return [];
   const { entries } = readJournal(root);
@@ -341,13 +337,16 @@ export function pruneBackups(
       if (owner && owner !== entry.id) referenced.add(owner);
     }
   }
-  // 保留窗口只数真带备份代：纯探针的 done 记录（files 空）不占代数。
+  // 保留窗口只数这个根里真有备份的 done 代：别的 scope 的备份、纯探针的
+  // done 记录（files 空）都不占本根的代数，否则真备份会被它们挤出窗口。
   const generations = entries
-    .filter((entry) => entry.status === "done" && entry.files.some((file) => file.backup))
+    .filter((entry) => entry.status === "done"
+      && entry.files.some((file) => file.backup !== undefined && backupOwnerId(backupsDir, file.backup) === entry.id))
     .sort((a, b) => a.ts.localeCompare(b.ts));
-  const keep = Math.max(0, opts.keep ?? BACKUP_KEEP_GENERATIONS);
-  const keptIds = new Set(generations.slice(Math.max(0, generations.length - keep)).map((entry) => entry.id));
-  if (opts.currentEntryId) keptIds.add(opts.currentEntryId);
+  const keptIds = new Set(
+    generations.slice(Math.max(0, generations.length - BACKUP_KEEP_GENERATIONS)).map((entry) => entry.id),
+  );
+  if (currentEntryId) keptIds.add(currentEntryId);
 
   const removed: string[] = [];
   for (const dirent of readdirSync(backupsDir, { withFileTypes: true })) {
@@ -356,8 +355,12 @@ export function pruneBackups(
     if (!dirent.isDirectory() || !entry) continue;
     if (entry.status !== "done" || keptIds.has(entry.id) || referenced.has(entry.id)) continue;
     const dir = join(backupsDir, dirent.name);
-    rmSync(dir, { recursive: true, force: true });
-    removed.push(dir);
+    try {
+      rmSync(dir, { recursive: true, force: true });
+      removed.push(dir);
+    } catch {
+      // 删不掉（被占用/没权限）就留着下一轮再试，不能让它挡住别的代。
+    }
   }
   return removed;
 }
