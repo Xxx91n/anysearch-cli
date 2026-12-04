@@ -145,6 +145,7 @@ export async function verifyHost(
   const def = listHostIds().includes(host) ? getHost(host) : undefined;
   if (!def || !def.files.some((file) => file.scope === scope)) return { checks: [] };
   // instruction 宿主只有规则档：没有 MCP、也没有钩子，哪一层探测都没有可验的东西。
+  // 前提是 hostRegistryProblem 保证它恰好一份 markdown 规则档；否则坏配置会被整段跳过。
   // 没跑的层不写 check（不写 ok 也不写 failed），原因带回去让调用方说清。
   if (def.tier === "instruction") {
     return { checks: [], skipped: "instruction 宿主只有规则档，没有 MCP / 会话层" };

@@ -232,8 +232,8 @@ export function listHostIds(): string[] {
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
 export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
-  // instruction 宿主就是一份规则档：没有 MCP、没有钩子，多一份文件或换了格式
-  // 都会让验证层和「只落一份规则档」的说法对不上。
+  // instruction 宿主在 verifyHost 里整层不跑探针，前提就是这里保证它只有一份
+  // markdown 规则档；挂了 jsonc 的 MCP / 钩子单元会变成没人验证的坏配置。
   if (host.tier === "instruction") {
     if (host.files.length !== 1) {
       return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落一份规则档，现在有 ${host.files.length} 份。这是本工具的数据错，不是你的配置问题。`;
