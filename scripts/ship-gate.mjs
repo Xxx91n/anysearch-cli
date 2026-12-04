@@ -20,11 +20,14 @@
 //
 // Flags:
 // --skip-matrix Skip cross-OS tgz install (CI runs the matrix instead).
+// --skip-turbo Skips step 3 (turbo) only; pack/install/smoke still run. CI passes
+//   it on ubuntu/windows, where check-build already ran the same suite (#882).
 // --quick Skips step 3 (turbo) and step 5 (install); author edit loop.
 //
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
+import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -147,6 +150,17 @@ function failUnverifiable(msg) {
   flushReportEntries("unverifiable");
   report("fail", msg);
   process.exit(2);
+}
+
+/** Every manifest-declared entry must be safe and exist inside the tarball. */
+function assertTargetsExist(pkgDir, file, entries) {
+  for (const { field, target } of entries) {
+    const problem = targetProblem(target);
+    if (problem) fail(`${file}: ${field} ${problem}: ${target}`);
+    if (!fs.existsSync(path.join(pkgDir, target))) {
+      fail(`${file}: ${field} target missing in tarball: ${target}`);
+    }
+  }
 }
 
 // A YAML parser that resolves but does not load is "cannot verify" (exit 2), not
@@ -1263,6 +1277,11 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     if (declaresDist && !fs.existsSync(path.join(pkgDir, "dist"))) {
       fail(`${file}: dist/ declared in manifest but missing in tarball`);
     }
+    // Design: check every declared entry (main/module/types, exports, bin) —
+    // a run that skipped the workspace build must not pack a tarball with no
+    // code, and cli/mcp declare no `main`. Source type pointers stay out because
+    // plugin's `files` excludes them on purpose; see entry-targets.mjs.
+    assertTargetsExist(pkgDir, file, entryTargetsOf(pkg));
     // bundled-CLI publish shape. The four apps + embedding are the publish
     // set; kernel/store/retriever are build-time only (bundled) and must NOT appear in the
     // packed manifest's install-time fields. @anysearch-cli/embedding rides as an optional peer
@@ -1317,10 +1336,6 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       }
     }
     if (pkg.bin && Object.keys(pkg.bin).length > 0) {
-      for (const target of Object.values(pkg.bin)) {
-        const bin = path.join(pkgDir, String(target));
-        if (!fs.existsSync(bin)) fail(`${file}: bin target missing at ${bin}`);
-      }
       report("pass", `${pkg.name}@${pkg.version} tarball shape + bin target ok`);
     } else {
       report("pass", `${pkg.name}@${pkg.version} tarball shape ok (no bin)`);
@@ -1429,7 +1444,7 @@ async function stepT0Smoke(tmpDir) {
 
   const cliDist = path.join(ROOT, "apps", "cli", "dist", "index.js");
   if (!fs.existsSync(cliDist)) {
-    fail(`CLI dist missing at ${cliDist} (did turbo build run?)`);
+    fail(`CLI dist missing at ${cliDist} (step 3 builds it; with --skip-turbo, pack's prepack must have built it)`);
   }
 
   // Pref help smoke: process alive, pref command listed, XML wrapper named.
@@ -1666,7 +1681,7 @@ async function stepMcpInitialize() {
 
   const mcpEntry = path.join(ROOT, MCP_MAIN);
   if (!fs.existsSync(mcpEntry)) {
-    fail(`MCP entry missing at ${mcpEntry} (did turbo build run?)`);
+    fail(`MCP entry missing at ${mcpEntry} (step 3 builds it; with --skip-turbo, pack's prepack must have built it)`);
   }
 
   const req = {
@@ -1833,6 +1848,7 @@ const rawArgs = process.argv.slice(2);
 const args = new Set(rawArgs);
 const skipMatrix = args.has("--skip-matrix");
 const quick = args.has("--quick");
+const skipTurbo = args.has("--skip-turbo");
 const overrideIdx = rawArgs.indexOf("--override");
 const overrideReason = overrideIdx >= 0 ? rawArgs[overrideIdx + 1] : undefined;
 const acknowledgeLate = args.has("--acknowledge-late");
@@ -1848,7 +1864,13 @@ if (overrideIdx >= 0 && (!overrideReason || !SHIP_OVERRIDE_REASON_CODES.includes
   stepStaticAssertions();
   stepDocClaims();
   await stepValidateDomains();
-  if (!quick) { reportStep("step_2_turbo"); await stepBuildAndTest(); }
+  reportStep("step_2_turbo");
+  if (quick || skipTurbo) {
+    report("skip", "step 3: turbo check / test / build — " +
+      (quick ? "--quick" : "--skip-turbo") + " (publishable apps still build via prepack during pack)");
+  } else {
+    await stepBuildAndTest();
+  }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "anysearch-ship-gate-"));
   let preserveInstall = false;
   try {

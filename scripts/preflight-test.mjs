@@ -75,8 +75,8 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // Design: a full run covers every scripts/test guard — the gate is the only
 // mechanical stop before a push, so a broken URL policy guard, change policy,
 // workflow checker, backfill fixture check, dependabot directory check, skill
-// checker, probe helper, version lockstep or docs install check should not wait
-// for CI to notice. Incremental pushes skip all of it.
+// checker, probe helper, version lockstep, docs install or entry target walk
+// should not wait for CI to notice. Incremental pushes skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.
@@ -94,6 +94,7 @@ function gateGroups() {
     { name: "probe process ownership", files: ["scripts/test/probe-process.test.mjs"], shared: true },
     { name: "version lockstep check", files: ["scripts/test/check-version-lockstep.test.mjs"], shared: true },
     { name: "docs install check", files: ["scripts/test/check-docs-install.test.mjs"], shared: true },
+    { name: "entry targets check", files: ["scripts/test/entry-targets.test.mjs"], shared: true },
   ];
 }
 
