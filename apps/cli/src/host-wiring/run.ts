@@ -131,8 +131,8 @@ function applyUnit(
   try {
     if (format === "markdown") {
       if (u.type !== "whole-file") return { ok: false, message: "markdown 文件里只支持整文件单元" };
-      // 移除走删文件那条路（写循环里单判别），不在这里把内容编辑成空。
-      if (action === "remove") return { ok: false, message: "整文件移除要删文件，不能按文本编辑处理" };
+      // 移除走删文件那条路（写循环里单判别）；走到这里说明调用点漏了判别。
+      if (action === "remove") throw new Error("整文件移除必须走写循环的删文件分支，不能再编辑文本");
       // 整份文件就是候选内容：新增和替换都直接覆盖。
       return { ok: true, text: u.candidate };
     }
@@ -775,30 +775,27 @@ export async function runHostOperation(
   const removedPaths = new Set<string>();
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
   const plannedTexts = new Map<string, string | null>();
-  // 计划里要删掉的整文件；dry-run 的 exists 也要报 false，不能沿用当前状态。
-  const plannedDeletions = new Set<string>();
   if (dryRun) {
-    for (const file of plan.files) {
-      plannedTexts.set(file.absPath, plannedAfterText(file, effectiveMode));
-      if (isFileRemoval(file, effectiveMode)) plannedDeletions.add(file.absPath);
-    }
+    for (const file of plan.files) plannedTexts.set(file.absPath, plannedAfterText(file, effectiveMode));
   }
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
       const files: HostJsonFile[] = plan.files.map((file) => {
         const wrote = afterTexts.has(file.absPath);
         const deleted = removedPaths.has(file.absPath);
-        // 整文件移除后文件不在；dry-run 也按计划报 false，别让脚本以为还在。
-        const plannedDelete = dryRun && plannedDeletions.has(file.absPath);
+        // exists 只说「盘上现在有没有」：dry-run 不预演删除，计划动作看 units[].action。
+        let exists = file.exists;
+        if (wrote) exists = true;
+        else if (deleted) exists = false;
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         let afterText: string | null = null;
         if (wrote) afterText = afterTexts.get(file.absPath) ?? null;
-        else if (dryRun && !plannedDelete) afterText = plannedTexts.get(file.absPath) ?? null;
+        else if (dryRun) afterText = plannedTexts.get(file.absPath) ?? null;
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
-          exists: wrote ? true : deleted || plannedDelete ? false : file.exists,
+          exists,
           ...(dryRun ? {} : { written: wrote || deleted }),
           ...((wrote || deleted) && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
         });

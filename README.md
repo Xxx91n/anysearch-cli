@@ -252,6 +252,8 @@ flowchart LR
 
 "Verified" means tested end-to-end on a real host and captured in full conversation logs (`stream-json`), not just matching interfaces on paper. Full scopes, dates, and probe evidence are documented in each integration guide.
 
+WindSurf and Kiro are instruction hosts: `ans host connect windsurf` or `ans host connect kiro` writes a read-only `SKILL.md` that teaches the `ans` CLI, with no MCP registration and no hooks. Neither has been live-tested yet.
+
 ## Known Limitations
 
 | Limitation | Impact |

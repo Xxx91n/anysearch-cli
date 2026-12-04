@@ -136,7 +136,7 @@ const CODEX_FILES_UNITS: UnitDef[] = [
  */
 const INSTRUCTION_SKILL = `---
 name: ans
-description: Search the web, run deep research, recall earlier results, query an organization knowledge base, and save selected materials as long-term knowledge with the \`ans\` command-line tool. Use when the user asks to look something up, research a topic, check current events, or reuse earlier research.
+description: Search the web, run a retrieval-augmented chat, and save selected materials as long-term knowledge with the \`ans\` command-line tool. Use when the user asks to look something up, needs a quick answer, or wants results kept for later.
 ---
 
 # ans

@@ -371,7 +371,7 @@ test("写后验证用同一份 canonical：候选本身带 CRLF 也能通过", a
   assert.equal(readFileSync(targetPath(f), "utf8"), crlfCandidate);
 });
 
-test("整文件 remove --json：exists=false、written=true、afterHash 不给", async (t) => {
+test("整文件 remove --json：真跑 exists=false、written=true、afterHash 不给；dry-run 报现况", async (t) => {
   const f = fixture();
   register(t, row());
   const connect = await runHostOperation("connect", ROW_ID, {
@@ -386,7 +386,8 @@ test("整文件 remove --json：exists=false、written=true、afterHash 不给",
   });
   assert.equal(dry.code, 0);
   const dryFile = JSON.parse(dryOut.join("")).files[0];
-  assert.equal(dryFile.exists, false, "dry-run 也要按计划说文件不在");
+  assert.equal(dryFile.exists, true, "exists 只说盘上现况，dry-run 不预演删除");
+  assert.equal(dryFile.units[0].action, "remove", "计划动作在 units[].action");
   assert.ok(!("written" in dryFile), "dry-run 不给 written");
   assert.ok(existsSync(targetPath(f)), "dry-run 一个字节都不动");
 

@@ -1,6 +1,7 @@
-// Capability table — one source for the three lists rendered from it: the
+// Capability table — one source for the four lists rendered from it: the
 // runtime routing card, skills/ans/SKILL.md (## Tools and ## Decision tree),
-// and this package's AGENTS.md capabilities section.
+// this package's AGENTS.md capabilities section, and the CLI-only SKILL.md
+// that `ans host connect` writes for instruction hosts.
 //
 // One row per intent: MCP tool name, CLI commands for the same job without MCP
 // (empty when the CLI has no equivalent), one sentence on what it does, and
@@ -49,7 +50,7 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     mcpTool: "ans_chat",
     cliCommands: ["ans chat -p", "ans consolidate --session <id> | --memory <id>"],
-    purpose: "Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation=\"consolidate\" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode).",
+    purpose: "Agent loop with retrieval augmentation: a conversation that can call several tools in a row; it can also save selected stored materials as long-term knowledge (name a session or memory ids; there is no whole-archive mode).",
     trigger: "The work needs several tools in a row, or the results are worth keeping and you can name the scope: a session or memory ids",
   },
 ];
@@ -88,15 +89,17 @@ export function renderSkillDecisionTree(): string {
     .join("\n");
 }
 
+/** A row the CLI face can serve. Both CLI renderers filter with this one check. */
+function hasCli(capability: Capability): capability is Capability & { cliCommands: readonly string[] } {
+  return capability.cliCommands !== undefined && capability.cliCommands.length > 0;
+}
+
 /**
  * The `## When to use` list for the CLI-only skill. Filtered like the command
  * list: a host without MCP must not be told an intent the CLI cannot serve.
  */
 export function renderCliSkillTriggers(): string {
-  return CAPABILITIES
-    .filter((capability) => capability.cliCommands !== undefined && capability.cliCommands.length > 0)
-    .map((capability) => "- " + capability.trigger)
-    .join("\n");
+  return CAPABILITIES.filter(hasCli).map((capability) => "- " + capability.trigger).join("\n");
 }
 
 /**
@@ -106,9 +109,9 @@ export function renderCliSkillTriggers(): string {
  */
 export function renderCliSkillCommands(): string {
   return CAPABILITIES
-    .filter((capability) => capability.cliCommands !== undefined && capability.cliCommands.length > 0)
+    .filter(hasCli)
     .map((capability) =>
-      "- " + capability.cliCommands!.map((command) => "`" + command + "`").join(" / ") + ": " + capability.purpose)
+      "- " + capability.cliCommands.map((command) => "`" + command + "`").join(" / ") + ": " + capability.purpose)
     .join("\n");
 }
 

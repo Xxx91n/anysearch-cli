@@ -8,7 +8,7 @@ These are the tools the anysearch plugin handles. All use the `ans_*` prefix. A 
 - `ans_research_web` — Deep research: returns merged results, with the citations in its text output, and an evidence check.
 - `ans_recall_memory` — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
 - `ans_query_knowledge` — Search the organization's own knowledge base through the active domain's retrieval adapter.
-- `ans_chat` — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode).
+- `ans_chat` — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; it can also save selected stored materials as long-term knowledge (name a session or memory ids; there is no whole-archive mode).
 
 ## Fail-open behavior
 
