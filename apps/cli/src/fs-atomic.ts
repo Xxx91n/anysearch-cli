@@ -68,25 +68,31 @@ export function setRenameSeam(next: Partial<RenameSeam>): () => void {
 
 // Design: the loop rule is unchanged from #137 — the next wait is only taken when
 // it still fits in the budget, so the caller never waits past the deadline.
+// Design: a failed call never claims the rename landed — without the expected bytes
+// it cannot tell "we moved it" from "the target was already there"; whoever holds
+// the bytes proves it (host-wiring's writeAtomic).
 /** Rename with bounded exponential backoff for transient sharing violations. */
 export function atomicRename(from: string, to: string, injected: Partial<RenameSeam> = {}): void {
   const { rename, sleep, now, platform } = { ...DEFAULT_SEAM, ...renameSeam.current, ...injected };
   const retryable = platform === "win32" ? WINDOWS_RETRYABLE_RENAME_CODES : POSIX_RETRYABLE_RENAME_CODES;
   const deadline = now() + RENAME_RETRY_POLICY.budgetMs;
   let delay = RENAME_RETRY_POLICY.initialDelayMs;
+  let attempts = 0;
   let firstError: unknown;
   for (;;) {
+    attempts += 1;
     try {
       rename(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       firstError ??= error;
-      // Design: 放弃时一律抛第一次的错 — 重试之后的报错可能是重试自己造出来的
-      // （源已经被前一次挪走，就报 ENOENT），拿它归因会把共享冲突说成别的事。
-      // 这里也不猜「改名其实已经成功」：失败的调用证明不了目标已是新内容，改名
-      // 完成与否交给掌握预期字节的调用方核对（host-wiring 的 writeAtomic）。
-      if (code === undefined || !retryable.has(code) || now() + delay > deadline) throw firstError;
+      // Design: 只有「重试之后的 ENOENT」才改报第一次的错 — 源被前一次尝试挪走时，
+      // 后来的 ENOENT 是重试自己造的，拿它归因会把共享冲突说成「文件不见了」。
+      // 第一次就报 ENOENT 的照旧（skill-store 的锁回收靠它判断谁先拿到），别的错也不改。
+      const retryArtifact = attempts > 1 && code === "ENOENT";
+      if (code === undefined || !retryable.has(code)) throw retryArtifact ? firstError : error;
+      if (now() + delay > deadline) throw error;
       sleep(delay);
       delay = Math.min(delay * 2, RENAME_RETRY_POLICY.maxDelayMs);
     }

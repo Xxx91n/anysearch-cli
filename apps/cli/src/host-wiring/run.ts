@@ -622,24 +622,21 @@ function foreignKeptLines(plan: HostPlan): string[] {
 /**
  * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
  * 只传还没落盘的文件：写前重读中途停下时，已经写成的前序文件不能再说成放弃。
+ * 修法句子由调用方给：冲突早退和写前重读停下的下一步不一样。
  */
 function abandonedLines(files: HostPlan["files"]): string[] {
-  const abandoned = files.flatMap((file) => file.units
+  return files.flatMap((file) => file.units
     .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
-    .map((unit) => ({ file, unit })));
-  if (abandoned.length === 0) return [];
-  return [
-    "这次一起放弃的改动（处理完上面这些再跑一次）：",
-    ...abandoned.map(({ file, unit }) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`),
-  ];
+    .map((unit) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`));
 }
 
 /** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
 function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+  const abandoned = abandonedLines(plan.files);
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
-    ...abandonedLines(plan.files),
+    ...(abandoned.length > 0 ? ["这次一起放弃的改动（冲突处理完再跑一次）：", ...abandoned] : []),
   ];
 }
 
@@ -802,10 +799,8 @@ export async function runHostOperation(
   const backups = new Map<string, string>();
   // 真跑删掉的整文件（规则档）：JSON 的 exists 要据此报 false。
   const removedPaths = new Set<string>();
-  // 写前重读才发现「计划时没有、现在有了」的文件：JSON 的 exists 要据此报 true。
-  let appearedPath: string | undefined;
-  // 反过来：计划时在、写前没了的文件，JSON 的 exists 要据此报 false。
-  let lostPath: string | undefined;
+  // 写前重读看到的存在性（计划之后盘上又变了）：JSON 的 exists 要按这个覆盖。
+  const observedExists = new Map<string, boolean>();
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
   const plannedTexts = new Map<string, string | null>();
   if (dryRun) {
@@ -817,11 +812,9 @@ export async function runHostOperation(
         const wrote = afterTexts.has(file.absPath);
         const deleted = removedPaths.has(file.absPath);
         // exists 只说「盘上现在有没有」：dry-run 不预演删除，计划动作看 units[].action。
-        let exists = file.exists;
+        let exists = observedExists.get(file.absPath) ?? file.exists;
         if (wrote) exists = true;
         else if (deleted) exists = false;
-        else if (file.absPath === appearedPath) exists = true;
-        else if (file.absPath === lostPath) exists = false;
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         let afterText: string | null = null;
@@ -1041,7 +1034,7 @@ export async function runHostOperation(
     let preWriteProblem: string | undefined;
     if (now.ok) {
       if (!file.exists) {
-        appearedPath = file.absPath;
+        observedExists.set(file.absPath, true);
         preWriteProblem = `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`;
       } else if (file.currentText !== null && now.text !== file.currentText) {
         preWriteProblem = `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`;
@@ -1049,7 +1042,7 @@ export async function runHostOperation(
     } else if (!now.missing) {
       preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
     } else if (file.exists) {
-      lostPath = file.absPath;
+      observedExists.set(file.absPath, false);
       preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件已经不在，这个文件不动\n`;
     }
     // 计划时不在、写前还是不在：照写不误（下面是新建）。
@@ -1152,8 +1145,12 @@ export async function runHostOperation(
     let line: string;
     if (stop?.kind === "pre-write") {
       // 早退时点名被一起放弃的改动：不能让人以为只差上面那一条。
-      for (const abandoned of abandonedLines(stop.remaining)) human(abandoned + "\n");
-      line = `${opLabel} 停在写前检查：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
+      const abandoned = abandonedLines(stop.remaining);
+      if (abandoned.length > 0) {
+        human("这次一起放弃的改动（处理完上面这条再跑一次）：\n");
+        for (const one of abandoned) human(one + "\n");
+      }
+      line = `${opLabel} 停在写前重读：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (stop?.kind === "post-rename") {
       line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错；剩下的文件没写。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
     } else {

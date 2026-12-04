@@ -41,24 +41,6 @@ test("an exhausted budget rethrows the original error object", () => {
   assert.ok(clock <= RENAME_RETRY_POLICY.budgetMs, "the accumulated wait never passes the budget");
 });
 
-test("an exhausted budget reports the first failure, not a later retry's own error", () => {
-  const first = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
-  let clock = 0;
-  let attempts = 0;
-  assert.throws(() => atomicRename("from", "to", {
-    platform: "win32",
-    rename: () => {
-      attempts += 1;
-      if (attempts === 1) throw first;
-      // 后面的尝试换了错码：拿它归因会把共享冲突说成别的事。
-      throw Object.assign(new Error("busy"), { code: "EBUSY" });
-    },
-    sleep: (ms) => { clock += ms; },
-    now: () => clock,
-  }), (error) => error === first);
-  assert.ok(attempts > 1, "the retryable sequence still runs to the budget");
-});
-
 test("a later attempt's ENOENT never replaces the first failure", () => {
   const first = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
   let attempts = 0;
