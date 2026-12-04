@@ -118,7 +118,7 @@ const rowTokens = (text) =>
 
 /** Load better-sqlite3 the way the store does (it is a dependency of the mcp app). */
 function openDb(dbPath) {
-  // The dist may come from an installed package (CI artifact), where the app's
+  // The dist may come from an installed package (a locally packed tarball), where the app's
   // own node_modules is the right place to resolve from.
   const anchors = [
     join(ROOT, "apps", "mcp", "package.json"),
@@ -141,7 +141,7 @@ async function main() {
     console.error(
       "recall acceptance: no MCP dist at " + DIST + "\n" +
       "  Build it (pnpm -r build), or set ANS_RECALL_MCP_DIST to an installed dist\n" +
-      "  (see the header for the CI-artifact recipe).",
+      "  (see the header for the local pack recipe).",
     );
     process.exit(2);
   }
