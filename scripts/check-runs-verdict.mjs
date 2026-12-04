@@ -11,15 +11,20 @@
 // check-run registered at all; completion asks whether the registered checks
 // finish, bounded by the caller's absolute deadline.
 //
-// Family membership is by name, so the non-blocking anysearch probe counts as
-// test:online too: a skipped conclusion there refuses the gate, and a failed one
-// lands in the failed branch — whether GitHub reports a tolerated failure as
-// "failure" is not verified here. A successful check-run means "this job handled
-// the change" (a job that decides there is nothing to run still reports
-// success), so the gate cannot tell a real pass from a by-design skip.
+// Family membership is by name: a check-run belongs to the release gate only
+// when its name starts with one of the five FAMILIES prefixes. The AnySearch
+// live probe (`Probe AnySearch MCP (advisory)`) stays outside the five families
+// on purpose — GitHub reports a continue-on-error job's failure as conclusion
+// "failure", not "neutral", so keeping it in a gated family would let an
+// external endpoint blip fail a release and break the "external endpoints never
+// gate" contract (#877, superseding #873 item 4). A successful check-run means
+// "this job handled the change" (a job that decides there is nothing to run
+// still reports success), so the gate cannot tell a real pass from a by-design
+// skip.
 //
-// Native-smoke and the macos spillover probe match no family, so they stay
-// outside the gate. macOS is a blocking leg again (docs/limitations.md).
+// Native-smoke, spaced-path, the macOS spillover probe, and the AnySearch live
+// probe match no family, so they stay outside the gate. macOS is a blocking leg
+// again (docs/limitations.md).
 //
 // Design: REQUIRED_LEGS pins every OS leg the release depends on, by the check
 // name GitHub reports — the job id or its `name:`, with the matrix value
@@ -29,21 +34,29 @@
 // ship-gate.yml's matrices: change a matrix there, change this list in the same
 // commit.
 
-export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
-// install-smoke's job name is a description, so GitHub appends the OS to it and
-// the real check name ends with two parenthesised groups.
-const INSTALL_SMOKE = "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)";
+export const FAMILIES = [
+  "Build and test all packages",
+  "Smoke test the installed CLI",
+  "Run the network-gated tests",
+  "Run the release smoke test",
+  "Evaluate memory",
+];
 export const REQUIRED_LEGS = [
-  "check-build (ubuntu-latest)",
-  "check-build (windows-latest)",
-  INSTALL_SMOKE + " (ubuntu-latest)",
-  INSTALL_SMOKE + " (windows-latest)",
-  "ship-gate (ubuntu-latest)",
-  "ship-gate (macos-latest)",
-  "ship-gate (windows-latest)",
+  "Build and test all packages (ubuntu-latest)",
+  "Build and test all packages (windows-latest)",
+  "Smoke test the installed CLI (ubuntu-latest)",
+  "Smoke test the installed CLI (windows-latest)",
+  "Run the release smoke test (ubuntu-latest)",
+  "Run the release smoke test (macos-latest)",
+  "Run the release smoke test (windows-latest)",
 ];
 
-const FAMILY = new RegExp("^(" + FAMILIES.join("|") + ")\\b");
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export const FAMILY_PATTERN = "^(" + FAMILIES.map(escapeRegExp).join("|") + ")\\b";
+const FAMILY = new RegExp(FAMILY_PATTERN);
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 // neutral is allowed next to success because release.yml's wait step (layer 1)
 // allows it too: the two layers must not disagree about a conclusion that did
@@ -51,7 +64,7 @@ const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startu
 // that registers as skipped is red.
 const PASSING_CONCLUSIONS = new Set(["success", "neutral"]);
 
-function familyOf(name) {
+export function familyOf(name) {
   return String(name ?? "").match(FAMILY)?.[1] ?? null;
 }
 

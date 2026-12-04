@@ -17,12 +17,12 @@
 # provider mix can differ from test-online's even though both wire the same
 # variables. Which secrets the repo actually has: `gh secret list`.
 
-name: eval-live-weekly
+name: Live eval
 
 on:
   schedule:
-    # Monday 04:00 UTC — after conformance-heartbeat (02:00) and tld-snapshot
-    # (03:00), so the three weekly jobs do not compete for the same runner.
+    # Monday 04:00 UTC — after Conformance (02:00) and TLD snapshot (03:00),
+    # so the weekly jobs do not compete for the same runner.
     - cron: "0 4 * * 1"
   workflow_dispatch:
 
@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   live:
-    name: live corpus (non-blocking)
+    name: Run the live corpus
     runs-on: ubuntu-latest
     # A round is a build, the serial live entries, then the vertical matrix. A
     # job killed at the cap runs no later step — no summary, no artifact — so

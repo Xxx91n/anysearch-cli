@@ -4,12 +4,12 @@
 # run red so regressions surface without blocking PRs or releases.
 # Crash-signature background: scripts/macos-exit-probe.mjs and docs/limitations.md.
 
-name: macos-spillover-probe
+name: macOS spillover probe
 
 on:
   schedule:
-    # Monday 05:00 UTC — after conformance-heartbeat (02:00), tld-snapshot
-    # (03:00), and eval-live-weekly (04:00), so the weekly jobs do not collide.
+    # Monday 05:00 UTC — after Conformance (02:00), TLD snapshot (03:00),
+    # and Live eval (04:00), so the weekly jobs do not collide.
     - cron: "0 5 * * 1"
   workflow_dispatch:
 
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   macos-spillover-probe:
-    name: macos-spillover-probe (EXPERIMENT, non-blocking — R62 D-007)
+    name: Probe macOS spillover
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

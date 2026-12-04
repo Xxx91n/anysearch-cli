@@ -1,4 +1,4 @@
-name: tau-python
+name: Python reference
 
 on:
   push:
@@ -36,6 +36,7 @@ permissions:
 # never installs python deps. Stack pins live in scripts/tau/requirements.txt.
 jobs:
   bgnbd-fit:
+    name: Fit the BG/NBD reference model
     strategy:
       fail-fast: false
       matrix:

@@ -3,7 +3,7 @@
 # flight). Result is surfaced via step summary + artifact;
 # never blocks main or release. Promotion to blocking requires a tracked decision.
 
-name: conformance-heartbeat
+name: Conformance
 
 on:
   schedule:
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   conformance:
-    name: mcp-conformance (anysearch-mcp)
+    name: Check MCP conformance on the live server
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
