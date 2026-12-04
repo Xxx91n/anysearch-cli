@@ -304,8 +304,8 @@ interface FileVerifyResult {
 }
 
 /**
- * 写后验证：重读文件，逐单元核对。期望 canonical === expected（remove 时期望
- * undefined = 我们的条目不在了）。
+ * 写后验证：逐单元核对。默认重读文件；收尾那边已经读过一次，传 knownText
+ * 就直接用那份内容、不再读盘。读失败统一说「文件在，但读不回来」并带上原因。
  */
 function verifyFile(
   file: HostPlan["files"][number],
@@ -321,7 +321,7 @@ function verifyFile(
     try {
       text = readFileSync(file.absPath, "utf8");
     } catch (e) {
-      return { ok: false, problems: [`读不回来：${(e as Error).message}`], failedIds: new Set(expectedById.keys()) };
+      return { ok: false, problems: [`文件在，但读不回来（${(e as Error).message}）`], failedIds: new Set(expectedById.keys()) };
     }
   }
   for (const unit of file.file.units) {
@@ -379,24 +379,19 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
   }
 }
 
-/** 读文件；读不出来返回 null（区别于「不存在」——写前比对和收尾都靠它）。 */
-function readFileSyncSafe(absPath: string): string | null {
-  try {
-    return readFileSync(absPath, "utf8");
-  } catch {
-    return null;
-  }
-}
+type FileReadOutcome = { ok: true; text: string } | { ok: false; missing: boolean; message: string };
 
-type FileReadOutcome = { ok: true; text: string } | { ok: false; missing: boolean };
-
-/** 读一次就分清「不在」和「在但读不回来」；不先 stat 再 read，免得中间文件被删。 */
+/** 读一次就分清「不在」和「在但读不回来」（ENOENT / 路径中间不是目录都算不在），
+ *  不先 stat 再 read，免得中间文件被删。读失败带上底层 message 方便排查。 */
 function readFileOutcome(absPath: string): FileReadOutcome {
   try {
     return { ok: true, text: readFileSync(absPath, "utf8") };
   } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-    return { ok: false, missing: typeof code === "string" && code === "ENOENT" };
+    const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, missing: code === "ENOENT" || code === "ENOTDIR", message };
   }
 }
 
@@ -432,7 +427,8 @@ function verifyInterruptedRecord(
       }
       byPath.set(file.absPath, false);
       verified = false;
-      out(`  ! ${file.absPath}：${read.missing ? "文件不见了" : "文件在，但读不回来"}，没法确认上次的 ${mode} 已经到位\n`);
+      const why = read.missing ? "文件不见了" : `文件在，但读不回来（${read.message}）`;
+      out(`  ! ${file.absPath}：${why}，没法确认上次的 ${mode} 已经到位\n`);
       continue;
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
@@ -963,13 +959,14 @@ export async function runHostOperation(
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
     // 掉新内容。比对不一致 → 保留现场报冲突，绝不覆盖。
     if (file.exists) {
-      const now = readFileSyncSafe(file.absPath);
-      if (now === null) {
-        human(`  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了，这个文件不动\n`);
+      const now = readFileOutcome(file.absPath);
+      if (!now.ok) {
+        const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
+        human(`  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`);
         failed = true;
         break;
       }
-      if (file.currentText !== null && now !== file.currentText) {
+      if (file.currentText !== null && now.text !== file.currentText) {
         human(`  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
         failed = true;
         break;
