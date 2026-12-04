@@ -535,9 +535,7 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
 type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
 
 /** journal 行的公共字段；checks / limitation / skipped 只从 VerifyOutcome 来。 */
-type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files"> & {
-  units?: Record<string, string>;
-};
+type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files" | "units">;
 
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
@@ -951,7 +949,7 @@ export async function runHostOperation(
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
   const outcome = await probeAndReport();
-  appendChecksEntry(roots, { ...finalEntry }, outcome);
+  appendChecksEntry(roots, finalEntry, outcome);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) human(line + "\n");
