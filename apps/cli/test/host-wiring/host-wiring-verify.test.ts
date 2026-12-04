@@ -2,7 +2,7 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -499,6 +499,25 @@ test("写前重读：计划时不存在、写前出现 → 报冲突退 1，文�
   assert.equal(record?.backup, undefined, "没备份");
 });
 
+test("写前重读：计划时没有、写前出现但读不出来 → 仍报冲突退 1，不写", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("mcp.json")) mkdirSync(absPath);
+      },
+    },
+  });
+  assert.equal(result.code, 1);
+  const text = f.lines.join("\n");
+  assert.match(text, /写前发现文件出现了（计划时还没有），但读不出来/);
+  assert.ok(statSync(join(f.projectRoot, "mcp.json")).isDirectory(), "出现的东西原样保留");
+  const record = lastEntry(f).files.find((file) => file.path.endsWith("mcp.json"));
+  assert.equal(record?.written, false, "读不出来就不写");
+});
+
 test("写前重读发生在第二个文件：已经写成的文件不算被放弃", async () => {
   const f = prepared();
   const changed = "{}\n";
@@ -526,6 +545,28 @@ test("写前重读发生在第二个文件：已经写成的文件不算被放�
   assert.equal(entry.files.find((file) => file.path.endsWith("settings.json"))?.written, false, "第二个文件没写");
 });
 
+test("rename 抛错且目标没有新内容：照旧报写盘失败，不冒充已写", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      rename: {
+        rename: (from, to) => {
+          // 把 tmp 挪去别处再抛：目标既没有新内容，也读不出来。
+          renameSync(from, `${to}.stray`);
+          throw new Error("injected rename failure");
+        },
+      },
+    },
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /写盘失败——injected rename failure/);
+  assert.equal(existsSync(join(f.projectRoot, "mcp.json")), false, "没写成就是没写成");
+  const record = lastEntry(f).files.find((file) => file.path.endsWith("mcp.json"));
+  assert.equal(record?.written, false);
+});
+
 test("rename 落地后才报的错：不报「写盘失败」，按已写记账，退 1", async () => {
   const f = prepared();
   const result = await runHostOperation("connect", "claude", {
@@ -545,6 +586,10 @@ test("rename 落地后才报的错：不报「写盘失败」，按已写记账�
   assert.match(text, /新内容已经写进文件了，但收尾时报错/);
   assert.match(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), /anysearch/, "第一个文件已经写成新内容");
   assert.ok(!readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8").includes("ans-hook"), "后面的文件不再写");
+
+  const abandoned = text.slice(text.indexOf("这次一起放弃的改动"));
+  assert.match(abandoned, /settings\.json/, "没写的文件要点名");
+  assert.ok(!abandoned.includes("mcp:anysearch"), "已经写成的文件不算放弃");
 
   const entry = lastEntry(f);
   assert.equal(entry.status, "partial");
