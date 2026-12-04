@@ -22,6 +22,7 @@ import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import { registerQueryKnowledge } from "../src/tools/query-knowledge.tool.js";
 import { createMcpToolState } from "../src/tool-state.js";
 import { credentialFileNotice, PROVIDER_ERROR_HINTS } from "@anysearch-cli/kernel";
@@ -82,7 +83,7 @@ function captureHandlers(eng: CompositionResult): Record<string, Handler> {
     },
   };
   registerSearchWeb(fakeServer as any, eng);
-  registerResearchWeb(fakeServer as any, eng);
+  registerResearchWeb(fakeServer as any, eng, noModelState());
   registerRecallMemory(fakeServer as any, eng);
   // #300/greptile P1: the "missing config" case must not depend on the
   // operator's real ~/.ans/config.toml. Point the shared resolver at

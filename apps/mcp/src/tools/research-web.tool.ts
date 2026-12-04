@@ -13,7 +13,7 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type NextResearchQuery, type ResearchDepth } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
-import { createMcpToolState, type McpToolState } from "../tool-state.js";
+import type { McpToolState } from "../tool-state.js";
 import { hostSnapshot } from "./host-snapshot.js";
 import { observeTool } from "./observation.js";
 import { createResearchNextQuerySource } from "./research-next-query.js";
@@ -32,9 +32,10 @@ export function registerResearchWeb(
   server: McpServer,
   eng: CompositionResult,
   // #864: the next-question session is built from the same process-level state
-  // ans_chat reads its config through. A direct registration (tests) gets a
-  // fresh state, the same isolation rule as ans_chat.
-  state: McpToolState = createMcpToolState(),
+  // ans_chat reads its config through. Required, not defaulted: a caller that
+  // forgets it would resolve the operator's real `ANS_LLM_*` / TOML config, and
+  // a test would silently start paying for rounds.
+  state: McpToolState,
 ): void {
   server.registerTool(
     "research_web",

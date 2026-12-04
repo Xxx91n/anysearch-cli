@@ -5,16 +5,16 @@
 ### Changed
 
 - **内核多了提示词和解析**（`packages/kernel/src/research-next-query.ts`）：`buildNextQueryPrompt` 把原问题（取 `asked[0]`，轮次类型写死了这一位就是问题）、这一轮发出去的句子、问过的每一句和前 5 条结果拼成两条消息。`parseNextQuery` 只取第一行非空内容，去掉直引号、弯引号、中文角括号和反引号，把空白压成一个空格，截到 200 字；空的、纯空白的、不是字符串的都不算问题。`askNextQuery` 走宿主给的 `streamFn`，3 秒（`NEXT_QUERY_TIMEOUT_MS`）和调用方的取消信号取并集，竞速兜住不理会信号的提供商；调用前过 `assertJudgmentInput`——检索来的标题摘要不能当指令。内核不 import 任何 LLM 客户端，只收 `model` / `streamFn` / `apiKey` 三个字段，跟 consolidation 一个形状。
-- **会话装配抽出共用模块**（`apps/mcp/src/llm-session.ts`）：`llmSessionOptions` 把分层解析出来的配置映射成 `LlmSessionOptions`（provider、model、baseUrl、api、apiKey、`ANS_LLM_CONTEXT_WINDOW`），`hasCompleteEndpoint` 回答「自定义端点声明协议了没有」。`ans_chat` 只留自己的缓存逻辑，行为没变：缓存键、keyHash 轮换判定、密钥不进键的断言、`ANS_LLM_BASE_URL` 缺 `ANS_LLM_API` 的报错原文都照旧。
-- **`research_web` 接上换题来源**（`apps/mcp/src/tools/research-web.tool.ts`、`apps/mcp/src/tools/research-next-query.ts`）：注册函数多收一个 `McpToolState`（注册表本来就传第三个参数）。一轮真要换题时才解析配置、建一个一次性会话——`brief` 和提前停的调用根本不去读配置，`ans_chat` 的进程缓存也不掺和。解析不到 provider/model/key、`baseUrl` 缺 `api`、窗口变量写坏、构造失败，一律当「没有模型」，循环照旧在第 1 轮结束。模型超时或抛错只写一行脱敏 stderr 并返回 `null`，已经合并的结果不动。
-- **文档**（`docs/mcp-server.md`）：工具表写明后续轮的问句由配置的模型写；新增「The next question」一节讲清提示词在哪、3 秒、哪些失败算停、一次性会话、不计入任务预算；环境变量表四行的「谁用」加上 `research_web`，并说明缺 `api` 和窗口写坏在换题这边只是「没有模型」。
+- **会话装配抽出共用模块**（`apps/mcp/src/llm-session.ts`）：`llmSessionOptions` 把分层解析出来的配置映射成 `LlmSessionOptions`（provider、model、baseUrl、api、apiKey、`ANS_LLM_CONTEXT_WINDOW`）；`buildLlmSession` 做「检查端点 + 建会话」这一步，故意不写成 `async`，`ans_chat` 才能在碰缓存之前同步拒掉缺协议的端点；`createOneShotLlmSession` 把「解析 → 建会话」合成一次调用，给不缓存的那个宿主用。`ans_chat` 只剩自己的缓存逻辑，行为没变：缓存键、keyHash 轮换判定、密钥不进键的断言、`ANS_LLM_BASE_URL` 缺 `ANS_LLM_API` 的报错原文都照旧。
+- **`research_web` 接上换题来源**（`apps/mcp/src/tools/research-web.tool.ts`、`apps/mcp/src/tools/research-next-query.ts`）：注册函数多收一个必填的 `McpToolState`（注册表本来就传第三个参数；必填是为了漏不掉）。一轮真要换题时才解析配置、建一个一次性会话——`brief` 和提前停的调用根本不去读配置，`ans_chat` 的进程缓存也不掺和。解析不到 provider/model/key、`baseUrl` 缺 `api`、窗口变量写坏、构造失败，一律当「没有模型」，循环照旧在第 1 轮结束。模型超时或抛错只写一行脱敏 stderr 并返回 `null`，已经合并的结果不动；调用方自己取消的不写——那不是故障。建会话本身也压在同一个 3 秒里（竞速兜底），配置读得再慢也只让深研少跑一轮。
+- **文档**（`docs/mcp-server.md`、`GLOSSARY.md`）：工具表写明后续轮的问句由配置的模型写；新增「The next question」一节讲清提示词在哪、3 秒、哪些失败算停、一次性会话、不计入任务预算；环境变量表四行的「谁用」加上 `research_web`，并说明缺 `api` 和窗口写坏在换题这边只是「没有模型」。
 
 ### Tests
 
 - `packages/kernel/test/research-next-query.test.ts`：3 秒和 200 字就是模块常量；第一行、三种引号、空白压缩、超长截断、空/非字符串都不算问题；提示词带上原问题、上一句、问过的清单和前 5 条结果，没结果也拼得出来；模型只被问一次，拿得到 apiKey 和取消信号；空流返回 `null`，`error` 事件和同步抛错都 reject，不理会信号的提供商也会在超时被切掉，调用方取消先于超时。
-- `apps/mcp/test/research-next-query.test.ts`：假 `McpToolState` 的桩会话跑真注册的 handler。有模型时 `deep` 跑满 3 轮，第 2 轮发出去的是模型写的那句，两半的 `rounds` 一致；第 2 次问模型时能看到第 1 轮的结果和问过的句子；会话不进 `ans_chat` 的缓存。没配置、缺 key、`baseUrl` 缺 `api`、构造失败都只跑 1 轮且结果完整；模型抛错只跑 1 轮、`outcome` 仍是 `answer`、文本里没有 error；模型回原句就停；带引号的回复去掉引号后开第二轮；`brief` 连模型都不问。
+- `apps/mcp/test/research-next-query.test.ts`：假 `McpToolState` 的桩会话跑真注册的 handler。有模型时 `deep` 跑满 3 轮，第 2 轮发出去的是模型写的那句，两半的 `rounds` 一致；第 2 次问模型时看得到这一轮的结果和问过的句子；一次调用只建一个会话。同一个 state 连跑两次调用会建两个会话，`ans_chat` 的缓存始终为空——一次性会话的证据是这个，不是「一个新 state 的缓存恰好是空的」。没配置、缺 key、`baseUrl` 缺 `api`、构造失败都只跑 1 轮且结果完整；模型抛错只跑 1 轮、`outcome` 仍是 `answer`、文本里没有 error；模型回原句就停；带引号的回复去掉引号后开第二轮；`brief` 连模型都不问。
 - `apps/mcp/test/research-depth.test.ts`：显式注入「没有模型」的 state，钉住无模型时每个深度只跑 1 轮——以前这条靠测试环境里恰好没配 `ANS_LLM_*`。
-- `apps/mcp/test/setup-env.ts`（入口脚本 `--import`）：开跑前清掉进程里的 `ANS_LLM_*`。不加这一步，开发机上导出了真 key 的人跑测试会真的去调模型，轮数还会跟着模型的回答变；要模型的用例自己注入 `McpToolState`，要变量的用例自己设。
+- `apps/mcp/test/helpers/no-model-state.ts`：六个会注册 `research_web` 的既有套件（`cancellation` / `failure-semantics` / `partial-deadline` / `research-rounds-report` / `tool-task-budget` / `vertical-guard`）改成显式传一个「没有模型」的 state。注册函数的第三个参数从此必填，没有默认值可漏——漏了就会去读操作者自己的 `~/.ans/config.toml`，在开发机上把单轮断言变成真模型调用。
 - 既有 `ans_chat` 套件全绿：抽出共用映射后缓存行为、报错原文、密钥脱敏都没动。
 
 ### Known limits

@@ -9,7 +9,7 @@
 // retriever (external behavior: how many search calls the engine sees).
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
-import { createMcpToolState } from "../src/tool-state.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -77,25 +77,6 @@ function makeEngine(verdictFor: (call: number) => SufficiencySignal["verdict"]) 
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
   } as unknown as CompositionResult;
   return { eng, calls: () => calls };
-}
-
-/** #864: the suite's premise is the no-model path. Refusing at the resolver
- * keeps it true whatever the operator's shell has exported; the live env must
- * not turn these runs into multi-round ones. */
-function noModelState() {
-  return createMcpToolState({
-    resolveLlmConfig: () => ({
-      provider: undefined,
-      model: undefined,
-      apiKey: undefined,
-      sources: {},
-      configFiles: {
-        user: { layer: "user", status: "missing", present: [], diagnostics: [], displayPath: "~/.ans/config.toml" },
-        project: { layer: "project", status: "missing", present: [], diagnostics: [], displayPath: ".ans/config.toml" },
-      },
-      valueDiagnostics: [],
-    }),
-  });
 }
 
 async function runResearch(

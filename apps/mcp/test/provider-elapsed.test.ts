@@ -14,6 +14,7 @@
 
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
@@ -58,9 +59,12 @@ function engineWith(search: () => Promise<FusedEnvelope>): CompositionResult {
   } as unknown as CompositionResult;
 }
 
-function handlerOf(register: (server: any, eng: CompositionResult) => void, eng: CompositionResult): any {
+// The third argument is the process state research_web needs (#864); the other
+// tools ignore it. A no-model state keeps these runs on one round whatever the
+// operator's machine has configured.
+function handlerOf(register: (server: any, eng: CompositionResult, state?: any) => void, eng: CompositionResult): any {
   let handler: any = null;
-  register({ registerTool: (_n: string, _c: unknown, h: any) => { handler = h; } } as any, eng);
+  register({ registerTool: (_n: string, _c: unknown, h: any) => { handler = h; } } as any, eng, noModelState());
   assert(handler !== null, register.name + " registered a handler");
   return handler;
 }

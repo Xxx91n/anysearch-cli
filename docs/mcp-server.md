@@ -152,8 +152,9 @@ supports answer mode, `answersAvailable` is `false`.
 model this host is configured with — the same layered config `ans_chat` reads
 (`ANS_LLM_PROVIDER` + `ANS_LLM_MODEL`, plus a key) — for one search sentence,
 showing the original question, the query just sent, every query already asked
-and that round's results. The prompt lives in the kernel
-(`packages/kernel/src/research-next-query.ts`); the session lives here.
+and that round's results. The prompt and the parse live in the kernel
+(`buildNextQueryPrompt` / `parseNextQuery` in `packages/kernel/src/research-next-query.ts`);
+the session lives here.
 
 The call is bounded and cheap by construction: 3 seconds, one sentence, cut at
 200 characters, quotes and line breaks off. Any failure ends the research call

@@ -15,6 +15,7 @@
 
 import { buildServer } from "../src/server.js";
 import { TOOL_REGISTRY } from "../src/tools/index.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import {
   KernelJsonSchemas,
@@ -94,7 +95,7 @@ async function main() {
   for (const tool of TOOL_REGISTRY) {
     let config: any = null;
     const fakeServer = { registerTool: (_n: string, c: any, _h: any) => { config = c; } };
-    tool.register(fakeServer as any, createMockEngine());
+    tool.register(fakeServer as any, createMockEngine(), noModelState());
     assert(config !== null, tool.name + " registered via registerTool");
     const std = config?.inputSchema?.["~standard"];
     assert(std !== undefined, tool.name + " inputSchema is a Standard Schema");

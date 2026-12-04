@@ -9,8 +9,9 @@
 // The kernel stays env-free: the window value (#113) is read from the host
 // snapshot here and passed in.
 
-import { parseContextWindow, type HostEnv, type LlmSessionOptions } from "@anysearch-cli/kernel";
+import { parseContextWindow, type HostEnv, type LlmSession, type LlmSessionOptions } from "@anysearch-cli/kernel";
 import type { ResolvedLlmConfig } from "@anysearch-cli/store";
+import type { McpToolState } from "./tool-state.js";
 
 /** ans_chat's refusal when a custom endpoint has no wire protocol. A caller
  * that treats the same state as "no model" (research_web) reads
@@ -42,4 +43,31 @@ export function llmSessionOptions(cfg: ResolvedLlmConfig, host: HostEnv): LlmSes
  * to speak to it. */
 export function hasCompleteEndpoint(opts: LlmSessionOptions): boolean {
   return !opts.baseUrl || Boolean(opts.api);
+}
+
+/**
+ * Build one session from options. Deliberately NOT `async`: an incomplete
+ * endpoint and a build failure reach the caller the same way, and `ans_chat`
+ * must refuse BEFORE it touches its cache — a rejected promise cached even for
+ * one turn is state the old path never wrote.
+ *
+ * Both hosts build through here: `ans_chat` from its cache miss, and
+ * `research_web` from a config it just resolved.
+ */
+export function buildLlmSession(state: McpToolState, opts: LlmSessionOptions): Promise<LlmSession> {
+  if (!hasCompleteEndpoint(opts)) throw new Error(LLM_ENDPOINT_MISSING_API);
+  return state.createAnsChatSession(opts);
+}
+
+/**
+ * The whole sequence for a caller that owns no cache: resolve the layered
+ * config into options, then build one session. `research_web`'s next-question
+ * call is the only such caller today.
+ */
+export function createOneShotLlmSession(
+  state: McpToolState,
+  cfg: ResolvedLlmConfig,
+  host: HostEnv,
+): Promise<LlmSession> {
+  return buildLlmSession(state, llmSessionOptions(cfg, host));
 }

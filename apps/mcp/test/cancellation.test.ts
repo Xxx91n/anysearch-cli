@@ -18,6 +18,7 @@ import { buildServer } from "../src/server.js";
 import { createHttpApp } from "../src/http.js";
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import { stdioRpc } from "./helpers/mcp-harness.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, RetroaererdEngine } from "@anysearch-cli/kernel";
 import type { CompositionResult } from "@anysearch-cli/kernel";
@@ -70,7 +71,7 @@ function captureHandlers(eng: CompositionResult): Record<string, Handler> {
     },
   };
   registerSearchWeb(fakeServer as any, eng);
-  registerResearchWeb(fakeServer as any, eng);
+  registerResearchWeb(fakeServer as any, eng, noModelState());
   return handlers;
 }
 

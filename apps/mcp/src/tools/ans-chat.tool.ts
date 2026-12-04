@@ -66,7 +66,7 @@ import {
 import { currentMcpTask, withMcpTask } from "../mcp-task.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import { createMcpToolState, type AnsChatCacheEntry, type McpToolState } from "../tool-state.js";
-import { llmSessionOptions, hasCompleteEndpoint, LLM_ENDPOINT_MISSING_API } from "../llm-session.js";
+import { llmSessionOptions, buildLlmSession } from "../llm-session.js";
 import { observeTool } from "./observation.js";
 import { hostSnapshot } from "./host-snapshot.js";
 import { requestSignal } from "./signal.js";
@@ -102,7 +102,6 @@ export function registerAnsChat(
   // not a cache partition. Single-process single-credential (env-only) — multi-credential coexistence excluded (T5 #91 #50).
   // Future per-request model override reserves an independent Map slot via an extra key segment, never overwriting the env default slot.
   const sessionCache = state.ansChatSessionCache;
-  const buildSession = state.createAnsChatSession;
   const resolveConfig = state.resolveLlmConfig;
 
   function buildCacheKey(opts: {
@@ -176,9 +175,6 @@ export function registerAnsChat(
 
     const cached = sessionCache.get(key);
     if (cached && cached.keyHash === keyHash) return cached.session;
-    if (!hasCompleteEndpoint(opts)) {
-      throw new Error(LLM_ENDPOINT_MISSING_API);
-    }
     // Lazy init / rotation rebuild: same slot is overwritten on tiebreaker mismatch — not split.
     // The in-flight promise is cached synchronously so concurrent identical requests
     // share one construction instead of each building a client.
@@ -196,7 +192,9 @@ export function registerAnsChat(
     // provider's own env — the same override the CLI has always applied.
     const entry: AnsChatCacheEntry = {
       keyHash,
-      session: buildSession(opts),
+      // Refuses an incomplete endpoint before the slot is written, and builds
+      // through the same module research_web uses.
+      session: buildLlmSession(state, opts),
     };
     sessionCache.set(key, entry);
     try {

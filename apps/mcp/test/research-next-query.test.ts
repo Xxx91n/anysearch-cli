@@ -10,7 +10,7 @@
 // tests use.
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
-import { createMcpToolState } from "../src/tool-state.js";
+import { createMcpToolState, type McpToolState } from "../src/tool-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, LlmSession, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -90,12 +90,30 @@ interface Harness {
   doc: any;
 }
 
-async function runResearch(stateOpts: {
+interface StateOptions {
   resolveLlmConfig?: () => ResolvedLlmConfig;
   createAnsChatSession?: () => Promise<LlmSession>;
-}, args: Record<string, unknown> = {}): Promise<Harness & { state: ReturnType<typeof createMcpToolState> }> {
+}
+
+/** One process state, plus the box its session factory counts into. */
+function makeState(opts: StateOptions, builds: { count: number }): McpToolState {
+  return createMcpToolState({
+    resolveLlmConfig: () => (opts.resolveLlmConfig ? opts.resolveLlmConfig() : config()),
+    createAnsChatSession: async () => {
+      builds.count++;
+      return opts.createAnsChatSession
+        ? opts.createAnsChatSession()
+        : stubSession({ prompts: [], calls: [] }, [])();
+    },
+  });
+}
+
+async function runResearch(
+  stateOpts: StateOptions & { state?: McpToolState },
+  args: Record<string, unknown> = {},
+): Promise<Harness & { state: McpToolState }> {
   const searches: Query[] = [];
-  let builds = 0;
+  const builds = { count: 0 };
   let calls = 0;
   const retriever = {
     search: async (q: Query): Promise<FusedEnvelope> => {
@@ -130,15 +148,9 @@ async function runResearch(stateOpts: {
     host: { env: {}, cwd: "/tmp", home: "/tmp" },
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
   } as unknown as CompositionResult;
-  const state = createMcpToolState({
-    resolveLlmConfig: () => (stateOpts.resolveLlmConfig ? stateOpts.resolveLlmConfig() : config()),
-    createAnsChatSession: async () => {
-      builds++;
-      return stateOpts.createAnsChatSession
-        ? stateOpts.createAnsChatSession()
-        : stubSession({ prompts: [], calls: [] }, [])();
-    },
-  });
+  // A caller may hand the same state to a second call, to show what one call
+  // builds and leaves behind (the one-shot session test below).
+  const state = stateOpts.state ?? makeState(stateOpts, builds);
   let handler: Handler | null = null;
   const fakeServer = {
     registerTool: (_n: string, _c: unknown, h: Handler) => { handler = h; },
@@ -147,7 +159,7 @@ async function runResearch(stateOpts: {
   const result = await handler!({ question: "q", depth: "deep", ...args });
   return {
     searches,
-    builds,
+    builds: builds.count,
     result,
     doc: JSON.parse(String(result.content?.[0]?.text)),
     state,
@@ -175,7 +187,20 @@ async function main() {
     assert(seen.prompts[1]!.includes("https://a.example/2"), "the second ask shows round 2's results");
     assert(seen.prompts[1]!.includes("- q") && seen.prompts[1]!.includes("- second angle"), "the prompt lists what was already asked");
     assert(seen.calls[0]!.apiKey === "sk-test", "the resolved key reaches the call");
-    assert(h.state.ansChatSessionCache.size === 0, "the next-question session stays out of ans_chat's cache");
+    assert(h.builds === 1, "one session per research call, not one per round (got " + h.builds + ")");
+  }
+
+  {
+    // The next-question session is one-shot: the same process state serving two
+    // research calls builds two sessions, and none of them enters ans_chat's
+    // cache. A cached session would build one and leave a slot behind.
+    const builds = { count: 0 };
+    const state = makeState({ createAnsChatSession: stubSession({ prompts: [], calls: [] }, ["second angle"]) }, builds);
+    const first = await runResearch({ state });
+    const second = await runResearch({ state });
+    assert(first.searches.length === 2 && second.searches.length === 2, "both calls run to the model's second round");
+    assert(builds.count === 2, "each call builds its own session (got " + builds.count + " builds for 2 calls)");
+    assert(state.ansChatSessionCache.size === 0, "neither session enters ans_chat's cache");
   }
 
   {

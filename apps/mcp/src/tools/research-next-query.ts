@@ -12,14 +12,34 @@
 // still returns what it found — a side call must never be the reason a
 // research call fails.
 
-import { askNextQuery, type HostEnv, type LlmSession, type LlmSessionOptions, type NextResearchQuery } from "@anysearch-cli/kernel";
+import { NEXT_QUERY_TIMEOUT_MS, askNextQuery, type HostEnv, type LlmSession, type NextResearchQuery } from "@anysearch-cli/kernel";
 import type { ResolvedLlmConfig } from "@anysearch-cli/store";
-import { hasCompleteEndpoint, llmSessionOptions } from "../llm-session.js";
+import { createOneShotLlmSession } from "../llm-session.js";
 import { writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import type { McpToolState } from "../tool-state.js";
 
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/**
+ * Build a session, but never wait longer than the question's own budget for it.
+ * A session build is local work (dynamic imports, a registry); the race is here
+ * so that a build that does hang still costs the research call 3 seconds, not
+ * the rest of the day.
+ */
+function boundedBuild(work: Promise<LlmSession>): Promise<LlmSession> {
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("research next-question session build timed out after " + NEXT_QUERY_TIMEOUT_MS + "ms")),
+        NEXT_QUERY_TIMEOUT_MS,
+      );
+      // A pending timer must not hold the process open on its own.
+      timer.unref?.();
+    }),
+  ]);
 }
 
 /**
@@ -45,20 +65,12 @@ export async function createResearchNextQuerySource(
   // folded the provider's own env and the user credential file into `apiKey`.
   if (!cfg.provider || !cfg.model || !cfg.apiKey) return null;
 
-  let opts: LlmSessionOptions;
-  try {
-    // A malformed ANS_LLM_CONTEXT_WINDOW fails here; ans_chat fails the call
-    // for it, but a question-writing side call is not worth that.
-    opts = llmSessionOptions(cfg, host);
-  } catch (e) {
-    writeRedactedDiagnostic("[anysearch] research_web next-question config: " + describe(e));
-    return null;
-  }
-  if (!hasCompleteEndpoint(opts)) return null;
-
   let session: LlmSession;
   try {
-    session = await state.createAnsChatSession(opts);
+    // Malformed ANS_LLM_CONTEXT_WINDOW, an endpoint missing its `api`, or a
+    // build failure all end here as "no model"; ans_chat refuses the same
+    // states loudly, a question-writing side call is not worth failing over.
+    session = await boundedBuild(createOneShotLlmSession(state, cfg, host));
   } catch (e) {
     writeRedactedDiagnostic("[anysearch] research_web next-question session: " + describe(e));
     return null;
@@ -68,9 +80,13 @@ export async function createResearchNextQuerySource(
     try {
       return await askNextQuery(session, round);
     } catch (e) {
-      // A timeout, a cancelled call or an upstream failure: the round loop
-      // reads null as "no next question" and keeps the material it merged.
-      writeRedactedDiagnostic("[anysearch] research_web next question: " + describe(e));
+      // A timeout or an upstream failure is worth a line; a caller who left
+      // stopped this call on purpose, and the old path stayed quiet for that.
+      if (!round.signal?.aborted) {
+        writeRedactedDiagnostic("[anysearch] research_web next question: " + describe(e));
+      }
+      // Either way the round loop reads null as "no next question" and keeps
+      // the material it merged.
       return null;
     }
   };
