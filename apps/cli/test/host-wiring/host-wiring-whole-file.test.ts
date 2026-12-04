@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTS, hookCommandFor, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
+import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
@@ -204,10 +204,14 @@ test("现有 wired 宿主没有改成整文件（没有 markdown 文件）", () 
   }
 });
 
-test("instruction 宿主的规则档正文不会被当成钩子命令", (t) => {
-  const host = row("ans-hook-claude --probe\n");
-  register(t, host);
-  assert.equal(hookCommandFor(host.id), undefined);
+test("instruction 宿主跑 session 档会说明跳过，而不是一声不响", async (t) => {
+  const f = fixture();
+  register(t, row());
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "session",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.match(f.lines.join(""), /跳过探测/);
 });
 
 test("instruction 宿主不跑会话层验证，不会因为没有 hook 记失败", async (t) => {
