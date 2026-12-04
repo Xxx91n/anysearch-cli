@@ -12,8 +12,7 @@ import { getHost, hostRegistryProblem, hostRootProblem, listHostIds, type HostDe
 import {
   checkDetailFirstLine,
   CHECK_LAYER_LABELS,
-  lastChecksEntryForHost,
-  lastEntryForHost,
+  currentChecksForHost,
   probeInterruptedForHost,
   type JournalCheck,
   type JournalEntry,
@@ -105,19 +104,18 @@ function translatedChecks(
       ...(result.limitation ? { limitation: result.limitation } : {}),
     };
   }
-  const checksEntry = lastChecksEntryForHost(host, ctx.cwd, ctx.configHome);
-  if (!checksEntry) {
+  const history = currentChecksForHost(host, ctx.cwd, ctx.configHome);
+  if (!history) {
     return { checks: [], mode: "offline", reason: "还没跑过装完验证（--live 才现跑）" };
   }
-  const latest = lastEntryForHost(host, ctx.cwd, ctx.configHome);
-  if (latest && latest.id !== checksEntry.id) {
+  if (history.stale) {
     return { checks: [], mode: "offline", reason: "上次实测之后又有接线改动，旧结论不作数" };
   }
   return {
-    checks: checksEntry.checks ?? [],
-    checkedAt: checksEntry.ts,
+    checks: history.entry.checks ?? [],
+    checkedAt: history.entry.ts,
     mode: "offline",
-    ...(checksEntry.limitation ? { limitation: checksEntry.limitation } : {}),
+    ...(history.entry.limitation ? { limitation: history.entry.limitation } : {}),
   };
 }
 

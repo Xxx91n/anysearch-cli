@@ -168,6 +168,26 @@ export function lastChecksEntryForHost(
 }
 
 /**
+ * 该宿主最近一次带 checks 的结论，以及它有没有被后来的接线改动盖过。
+ * status 和 doctor 都靠这一条判断「旧结论还作不作数」，别各写一遍。
+ */
+export interface HostCheckHistory {
+  entry: JournalEntry;
+  stale: boolean;
+}
+
+export function currentChecksForHost(
+  host: HostDef,
+  projectRoot: string,
+  home: string = resolveConfigHome(),
+): HostCheckHistory | null {
+  const entry = lastChecksEntryForHost(host, projectRoot, home);
+  if (!entry) return null;
+  const latest = lastEntryForHost(host, projectRoot, home);
+  return { entry, stale: latest !== null && latest.id !== entry.id };
+}
+
+/**
  * 冲突基线用：该宿主最近一条「带单元记录」的 entry。
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），
  * 但基线不能跟着清零——不然再接入时全部单元都会被当成「没有我们写过的

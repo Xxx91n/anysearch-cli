@@ -123,7 +123,9 @@ test("没有写入单元的宿主：doctor 不报「配置在位，和候选一�
   assert.equal(config?.state, "failed", config?.detail);
   assert.ok((config?.detail ?? "").includes("这一行没有可写单元"), config?.detail);
   assert.ok(!(config?.detail ?? "").includes("配置在位"), "不再报配置在位");
-  assert.ok(!entries.some((entry) => entry.name === `宿主 ${NO_UNIT_ROW.id} 待信任`), "没接上线就没有待信任");
+  const actual = entries.find((entry) => entry.name === `宿主 ${NO_UNIT_ROW.id} 实际连接`);
+  assert.equal(actual?.state, "unchecked", actual?.detail);
+  assert.match(actual?.detail ?? "", /配置没接好/, "实际连接也要说清为什么没验");
   assert.equal(entries.find((entry) => entry.name === "宿主 claude 配置")?.state, "unconfigured", "别的宿主照旧");
 });
 

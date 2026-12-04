@@ -29,7 +29,7 @@ import {
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, checkDetailFirstLine, CHECK_LAYER_LABELS, lastChecksEntryForHost, lastEntryForHost,
+  appendEntry, backupFile, checkDetailFirstLine, CHECK_LAYER_LABELS, currentChecksForHost,
   probeInterruptedForHost, shortHash, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
@@ -1079,12 +1079,12 @@ function verificationFromHistory(
   projectRoot: string,
   home: string,
 ): HostStatusVerificationBlock {
-  const checks = lastChecksEntryForHost(host, projectRoot, home);
-  const latest = lastEntryForHost(host, projectRoot, home);
-  if (checks && latest && latest.id !== checks.id) {
+  const history = currentChecksForHost(host, projectRoot, home);
+  if (!history) return verificationFromEntry(null);
+  if (history.stale) {
     return uncheckedVerification("上次实测之后又有接线改动，当前没有可用的实测结论");
   }
-  return verificationFromEntry(checks);
+  return verificationFromEntry(history.entry);
 }
 
 function aggregateVerification(
