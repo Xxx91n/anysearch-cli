@@ -215,7 +215,7 @@ async function main() {
     assert(h.searches.length === 1, "without a model deep runs one round (got " + h.searches.length + ")");
     assert(h.builds === 0, "no session is built when there is no model");
     assert(h.doc.roundsStarted === 1 && h.doc.totalResults === 1, "the one round's results still come back");
-    assert(!quiet.text.includes("needs a model"), "an unconfigured machine is not a fault: it says nothing about a model");
+    assert(!quiet.text.includes("cannot ask a model"), "an unconfigured machine is not a fault: it says nothing about a model");
   }
 
   {
@@ -230,11 +230,11 @@ async function main() {
     const first = await captureStderr(() => runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) }));
     assert(first.value.searches.length === 1, "a config with no key is no model (got " + first.value.searches.length + " rounds)");
     assert(first.value.builds === 0, "and builds no session");
-    assert(first.text.includes("needs a model: no api key configured"), "a half configuration names the piece that is missing");
+    assert(first.text.includes("cannot ask a model: no api key configured"), "a half configuration names the piece that is missing");
 
     const second = await captureStderr(() => runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) }));
     assert(second.value.searches.length === 1, "the second call stops the same way");
-    assert(!second.text.includes("needs a model"), "and the line is said once per process, not once per call");
+    assert(!second.text.includes("cannot ask a model"), "and the line is said once per process, not once per call");
   }
 
   {
@@ -263,7 +263,7 @@ async function main() {
       resolveLlmConfig: () => config({ provider: undefined, apiKey: undefined }),
     }));
     assert(otherGap.value.searches.length === 1, "a model with no provider and no key is no model");
-    assert(otherGap.text.includes("needs a model:"), "a different gap gets its own line");
+    assert(otherGap.text.includes("cannot ask a model:"), "a different gap gets its own line");
     assert(!otherGap.text.includes("no api key configured"), "and it does not repeat the previous gap's line");
   }
 

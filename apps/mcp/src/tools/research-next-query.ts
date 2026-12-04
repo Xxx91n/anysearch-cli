@@ -11,6 +11,7 @@
 // redacted line naming the missing piece, once per gap per process.
 
 import { NEXT_QUERY_TIMEOUT_MS, askNextQuery, type HostEnv, type LlmSession, type NextResearchQuery } from "@anysearch-cli/kernel";
+import { redactSecrets } from "@anysearch-cli/retriever";
 import { formatLlmConfigGap, type ResolvedLlmConfig } from "@anysearch-cli/store";
 import { buildLlmSession, llmSessionOptions } from "../llm-session.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
@@ -71,16 +72,16 @@ export async function createResearchNextQuerySource(
   // provider's own env and the user credential file into `apiKey`.
   if (!cfg.provider || !cfg.model || !cfg.apiKey) {
     // No model at all is the ordinary unconfigured machine: stay quiet. A half
-    // configuration is the one worth naming. The provider/model gap reuses the
-    // store's wording (it names the file or layer that is half-written); a
-    // missing key has no file record, so it is named here. The dedupe key is the
-    // gap itself: once the machine is fixed into a DIFFERENT gap, that one is
-    // worth saying.
+    // configuration is worth one line: provider/model gaps reuse the store's
+    // sentence, and a missing key is named here because it has no file record.
+    // The dedupe key is the gap, so fixing one gap into another speaks again.
     if (cfg.provider || cfg.model || cfg.apiKey) {
       const gap = cfg.provider && cfg.model
         ? "no api key configured"
-        : formatLlmConfigGap(cfg) ?? "no model configured";
-      warnNoModel("research-next-query-no-model:" + gap, "research_web next-question needs a model: " + gap);
+        : formatLlmConfigGap(cfg) ?? "no provider or model configured";
+      // createWarnOnce writes straight to stderr, so redact the message itself.
+      const line = redactSecrets("research_web next-question cannot ask a model: " + gap, { keepEnvNames: true });
+      warnNoModel("research-next-query-no-model:" + gap, line);
     }
     return null;
   }

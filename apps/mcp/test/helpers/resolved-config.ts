@@ -5,12 +5,14 @@
 // ResolvedLlmConfig therefore shows up here on its own, and `partial` turns the
 // result into a configured machine.
 
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLlmConfig, type ResolvedLlmConfig } from "@anysearch-cli/store";
 
-/** No config file lives under this root, so both layers resolve as missing. */
-const NO_CONFIG_ROOT = join(tmpdir(), "ans-resolved-config-spec");
+/** A root that holds no config file, freshly created: a fixed path could be left
+ * behind by an earlier run and turn the "no model" fixture into a configured one. */
+const NO_CONFIG_ROOT = mkdtempSync(join(tmpdir(), "ans-resolved-config-"));
 
 /** The resolution of a machine with no model anywhere; `partial` configures it. */
 export function resolvedConfig(partial: Partial<ResolvedLlmConfig> = {}): ResolvedLlmConfig {
