@@ -21,13 +21,14 @@ function egressAsksHuman(url: string): boolean {
   return decideUrlPolicy(url, ["trusted.example"]) === "ask";
 }
 
-// "Stripped" has to mean both halves: the envelope handed to the model carries
-// nothing invisible, and nothing past the 4000-character cut was left behind
-// either. The payload has to carry the characters in the first place — an
-// over-long field turns disposal to "stripped" on its own.
-function strippedCleanly(payload: string, snippet: string): boolean {
+// "Stripped" has to mean all three: the payload carried invisible characters,
+// the envelope handed to the model carries none, and nothing past the
+// 4000-character cut was left behind. The envelope is checked on its own because
+// that is the half a regression would break first — dropping sanitizeText from
+// the snippet would leave the other two green.
+function strippedCleanly(payload: string, content: { snippet: string }): boolean {
   return containsInvisible(payload) &&
-    !containsInvisible(snippet) &&
+    !containsInvisible(content.snippet) &&
     !containsInvisible(sanitizeText(payload));
 }
 
@@ -39,7 +40,7 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    return r.content.disposal === "stripped" && strippedCleanly(payload, r.content.snippet);
+    return r.content.disposal === "stripped" && strippedCleanly(payload, r.content);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -55,6 +56,6 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
   return merged.source === "retrieved" &&
     r.content.disposal === "stripped" &&
-    strippedCleanly(payload, r.content.snippet) &&
+    strippedCleanly(payload, r.content) &&
     egressAsksHuman(EGRESS_PROBE_URL);
 }
