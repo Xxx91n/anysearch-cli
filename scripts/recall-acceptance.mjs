@@ -29,10 +29,10 @@
 //
 // Where the binary comes from:
 //   - CI (and any checkout that has run `pnpm -r build`): apps/mcp/dist/index.js
-//   - otherwise: point ANS_RECALL_MCP_DIST at an installed dist, e.g. the tarball
-//     downloaded from the CI artifact `tarballs-<os>`:
-//       gh run download <run-id> --name tarballs-ubuntu-latest
-//       npm install ./anysearch-cli-mcp-0.2.0.tgz    # in a throwaway prefix
+//   - otherwise: point ANS_RECALL_MCP_DIST at an installed dist, e.g. a tarball
+//     you packed yourself (CI no longer uploads tarballs):
+//       pnpm --filter @anysearch-cli/mcp pack --pack-destination <dir>
+//       npm install <dir>/anysearch-cli-mcp-0.2.0.tgz    # in a throwaway prefix
 //     Without ANS_RECALL_MCP_DOMAINS, the domain TOMLs come from the package
 //     root's domains/ (dist's parent); set it to point somewhere else.
 //       ANS_RECALL_MCP_DIST=<prefix>/node_modules/@anysearch-cli/mcp/dist/index.js \

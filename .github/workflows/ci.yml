@@ -22,7 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # 30 min: this job runs the full suite on top of build, pack and the two
+    # 30 min: this job runs the full suite on top of build and the two
     # smokes, so it gets more room than install-smoke's 20; the cap only stops a
     # wedged runner.
     timeout-minutes: 30
@@ -70,14 +70,6 @@ jobs:
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo build
 
-      - name: Pack tarballs
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        run: |
-          pnpm --filter @anysearch-cli/mcp pack --pack-destination artifacts
-          pnpm --filter @anysearch-cli/cli pack --pack-destination artifacts
-          pnpm --filter @anysearch-cli/plugin pack --pack-destination artifacts
-        shell: bash
-
       - name: Smoke — apps/mcp --help + 5-tool stdio & Streamable HTTP (#100)
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
@@ -92,13 +84,6 @@ jobs:
       - name: Smoke — apps/cli --help
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: node apps/cli/dist/index.js --help
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ steps.setup.outputs.run-check-build != 'false' }}
-        with:
-          name: tarballs-${{ matrix.os }}
-          path: artifacts/*.tgz
-          if-no-files-found: error
 
   # Design: test apps/plugin from a copy of the workspace placed at a path with a
   # space and Chinese characters — every other lane checks out into a pure-ASCII
