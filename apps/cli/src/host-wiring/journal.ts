@@ -283,8 +283,8 @@ export function shortHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
 }
 
-/** 备份目录的布局：<wiring 根>/backups/<entryId>/<文件>.bak；写、扫、认三处共用这一个名字。 */
-const BACKUP_DIR_NAME = "backups";
+/** 备份目录名：<wiring 根>/backups/<entryId>/<文件>.bak；写、扫、认、文案共用。 */
+export const BACKUP_DIR_NAME = "backups";
 
 /**
  * 写前备份：把原文复制到 backups/<entry-id>/<序号-文件名>.bak，原文件一个
@@ -312,9 +312,9 @@ export function backupFile(root: string, entryId: string, targetPath: string, or
 export const BACKUP_KEEP_GENERATIONS = 20;
 
 /**
- * Design: 备份归代只认 .../backups/<entryId>/<文件>.bak 这个路径形状，不比绝对根 —
- * 项目或 home 搬过家以后，旧账本里的路径还是旧根，按前缀比会把它们全判成
- * 「不是我们的」，一轮就把保留窗口清空。
+ * 备份文件归哪一代：看路径形状 .../backups/<entryId>/<文件>.bak。
+ * Design: 不比绝对根 — 项目或 home 搬过家以后旧账本里还是旧根，按前缀比会把旧代
+ * 全判成别人的，一轮清空窗口。
  */
 function backupOwnerId(backupPath: string): string | undefined {
   const dir = dirname(backupPath);
@@ -323,25 +323,22 @@ function backupOwnerId(backupPath: string): string | undefined {
 }
 
 /**
- * 备份清理：只动 <root>/backups/<entryId>/ 这一层。
- * Design: 只删 done、在最近 BACKUP_KEEP_GENERATIONS 代之外、不是这次刚写完的
- * （currentEntryId）、也没有别的账本行指着它的旧代 — 备份是整份配置，可能带别的
- * 工具的密钥，不能无界长；但删错就是丢用户的现场，所以中断中的（planned /
- * partial）永远不删，账本里没有对应代号的目录、散落的文件、backups/ 外面的东西
- * 一律不碰，宁可多留一代也不猜哪份是别人的。
+ * 备份清理：只动 <root>/backups/<entryId>/ 这一层，删收尾完成、出了窗口、不是
+ * 这次的、也没被别的账本行指着的旧代。
+ * Design: 中断中的永远不删 — repair 还要靠它；账本里没有的目录和散落文件不碰 —
+ * 宁可多留一代，也不猜哪份是别人的。
  */
-export function pruneBackups(root: string, currentEntryId: string): string[] {
+export function pruneBackups(root: string, currentEntryId: string): void {
   const backupsDir = join(root, BACKUP_DIR_NAME);
-  if (!existsSync(backupsDir)) return [];
+  if (!existsSync(backupsDir)) return;
   const { entries } = readJournal(root);
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  // 只认 backups/ 下真实存在的目录；别的工具、用户手放的、散落文件都不碰（也不跟软链）。
+  // dirent 对符号链接和 Windows junction 都报 isDirectory=false，所以这里只留下真目录。
   const dirsPresent = new Set(
     readdirSync(backupsDir, { withFileTypes: true })
       .filter((dirent) => dirent.isDirectory())
       .map((dirent) => dirent.name),
   );
-  // 别的账本行指着的备份算「有引用」，不删——删了那行就成死链。
   const referenced = new Set<string>();
   for (const entry of entries) {
     for (const file of entry.files) {
@@ -350,8 +347,7 @@ export function pruneBackups(root: string, currentEntryId: string): string[] {
       if (owner && owner !== entry.id) referenced.add(owner);
     }
   }
-  // 保留窗口只数本根里真有备份目录的 done 代：别的 scope 的备份、纯探针的
-  // done 记录（files 空）都不占本根的代数，否则真备份会被它们挤出窗口。
+  // 窗口只数本根里真有备份目录的 done 代；别的 scope 和纯探针记录不占代数。
   const generations = entries
     .filter((entry) => entry.status === "done" && dirsPresent.has(entry.id))
     .sort((a, b) => a.ts.localeCompare(b.ts));
@@ -360,19 +356,14 @@ export function pruneBackups(root: string, currentEntryId: string): string[] {
   );
   keptIds.add(currentEntryId);
 
-  const removed: string[] = [];
   for (const name of dirsPresent) {
     const entry = byId.get(name);
-    // 账本里没有对应 entry 的目录不猜。
     if (!entry) continue;
     if (entry.status !== "done" || keptIds.has(entry.id) || referenced.has(entry.id)) continue;
-    const dir = join(backupsDir, name);
     try {
-      rmSync(dir, { recursive: true, force: true });
-      removed.push(dir);
+      rmSync(join(backupsDir, name), { recursive: true, force: true });
     } catch {
-      // 删不掉（被占用/没权限）就留着下一轮再试，不能让它挡住别的代。
+      // 删不掉（被占用/没权限）就下一轮再试，别挡住别的代。
     }
   }
-  return removed;
 }

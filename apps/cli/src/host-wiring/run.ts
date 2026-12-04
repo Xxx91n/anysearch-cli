@@ -29,8 +29,8 @@ import {
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, checkDetailFirstLine, checkDetailLines, CHECK_LAYER_LABELS, currentChecksForHost,
-  probeInterruptedForHost, pruneBackups, shortHash, STALE_CHECKS_REASON, wiringRoot,
+  appendEntry, BACKUP_DIR_NAME, backupFile, checkDetailFirstLine, checkDetailLines, CHECK_LAYER_LABELS,
+  currentChecksForHost, probeInterruptedForHost, pruneBackups, shortHash, STALE_CHECKS_REASON, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
@@ -1240,7 +1240,7 @@ export async function runHostOperation(
 
   // ---- 收尾 ----
   if (verified && checksAllOk(outcome.checks)) {
-    human(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
+    human(`${opLabel}完成。备份在 host-wiring\\${BACKUP_DIR_NAME}\\${entryId}\\ 下。\n`);
     if (op !== "remove") {
       human("待办（配置写入不代表宿主已生效）：\n");
       for (const todo of host.todoAfterConnect) human(`  - ${todo}\n`);
