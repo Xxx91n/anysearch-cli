@@ -229,7 +229,7 @@ test("produceHost: 账本里查不到证据时仍是未检查，不报失败", a
       cwd: project, configHome: home, env: {}, db: { path: join(home, "missing.db") },
     }).find((entry) => entry.name === "宿主 codex 实际连接");
     assert.equal(actual?.state, "unchecked", actual?.detail);
-    assert.match(actual?.detail ?? "", /账本还没建/, "库文件不在就说库还没建，别冒充「没写过」");
+    assert.match(actual?.detail ?? "", /查不到账本/, "库文件不在/读不了就说查不到账本，别冒充「没写过」");
 
     const pathFailed = produceHost({
       cwd: project, configHome: home, env: {}, db: { error: "家目录认不出" },
