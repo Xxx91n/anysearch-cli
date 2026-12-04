@@ -74,9 +74,9 @@
 ## 五、怎么自己再跑一遍
 
 ```text
-# 用 CI 打好的产物跑（本地不用编译）
-gh run download <run-id> --repo Xxx91n/anysearch-cli -n tarballs-windows-latest
-ANS_ACC_TARBALLS=<那个目录> node scripts/installed-acceptance.mjs
+# 自己在本机打包再跑（CI 不再上传 tarball 产物）
+pnpm -C apps/cli pack --pack-destination <目录>
+ANS_ACC_TARBALLS=<目录> node scripts/installed-acceptance.mjs
 
 # 在 CI 里，作为 install-smoke 的两步
 node scripts/installed-acceptance.mjs

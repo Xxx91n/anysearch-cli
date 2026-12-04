@@ -29,10 +29,10 @@
 //
 // Where the binary comes from:
 //   - CI (and any checkout that has run `pnpm -r build`): apps/mcp/dist/index.js
-//   - otherwise: point ANS_RECALL_MCP_DIST at an installed dist, e.g. the tarball
-//     downloaded from the CI artifact `tarballs-<os>`:
-//       gh run download <run-id> --name tarballs-ubuntu-latest
-//       npm install ./anysearch-cli-mcp-0.2.0.tgz    # in a throwaway prefix
+//   - otherwise: point ANS_RECALL_MCP_DIST at an installed dist, e.g. a tarball
+//     you packed yourself (CI no longer uploads tarballs):
+//       pnpm -C apps/mcp pack --pack-destination <dir>
+//       npm install <dir>/anysearch-cli-mcp-<version>.tgz    # in a throwaway prefix
 //     Without ANS_RECALL_MCP_DOMAINS, the domain TOMLs come from the package
 //     root's domains/ (dist's parent); set it to point somewhere else.
 //       ANS_RECALL_MCP_DIST=<prefix>/node_modules/@anysearch-cli/mcp/dist/index.js \
@@ -118,7 +118,7 @@ const rowTokens = (text) =>
 
 /** Load better-sqlite3 the way the store does (it is a dependency of the mcp app). */
 function openDb(dbPath) {
-  // The dist may come from an installed package (CI artifact), where the app's
+  // The dist may come from an installed package (a locally packed tarball), where the app's
   // own node_modules is the right place to resolve from.
   const anchors = [
     join(ROOT, "apps", "mcp", "package.json"),
@@ -141,7 +141,7 @@ async function main() {
     console.error(
       "recall acceptance: no MCP dist at " + DIST + "\n" +
       "  Build it (pnpm -r build), or set ANS_RECALL_MCP_DIST to an installed dist\n" +
-      "  (see the header for the CI-artifact recipe).",
+      "  (see the header for the local pack recipe).",
     );
     process.exit(2);
   }
