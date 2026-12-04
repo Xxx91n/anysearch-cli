@@ -1,28 +1,38 @@
 // Assemble one fanout's envelope into a SearchReport.
 //
-// Design: the retriever owns the report types and the serializer, but three
-// facts live only in the wiring around the engine — the deadline the fanout
-// ran with, the credential generation's fallback when an envelope omits it,
-// and the construction-time build errors. Filling them here keeps the report
-// a pure value and keeps the serializer free of engine knowledge.
+// Contract: the envelope is the source for the budget, credential generation
+// and build errors; the caller's fallbacks are read only where it has none.
 import type { FusedEnvelope, SearchReport, SearchReportDetail, FailureEntry, RoundReport } from "@anysearch-cli/retriever";
 import { isPartialPool, SEARCH_RESULT_PAGE } from "@anysearch-cli/retriever";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
-import { envelopeGeneration } from "./envelope-generation";
-import { providerErrorHints } from "./provider-error-hints";
-import { reportedDeadlineMs } from "./composition";
+import { envelopeGeneration, type EnvelopeGenerationFallbacks } from "./envelope-generation";
+import { envelopeDeadlineMs, reportedDeadlineMs } from "./composition";
 import type { CompositionResult } from "./composition";
+import { providerErrorHints } from "./provider-error-hints";
 
-/** The engine facts a report needs; narrower than the whole composition result
- * so a test can pass only what the assembly reads. */
-export type SearchReportEngine = Pick<
-  CompositionResult,
-  "requestTimeoutMs" | "retriever" | "credentialSources" | "providerBuildErrors"
->;
+/** The host's fallbacks for a stored envelope: the three facts a live host
+ * knows that a host-written envelope may omit. */
+export interface SearchReportFallbacks extends EnvelopeGenerationFallbacks {
+  /** The budget the fanout ran with. */
+  deadlineMs?: number;
+}
+
+/** The fallbacks a live engine supplies, read only where the envelope lacks a
+ * field. */
+export function searchReportFallbacks(
+  engine: Pick<CompositionResult, "credentialSources" | "providerBuildErrors" | "retriever" | "requestTimeoutMs">,
+): SearchReportFallbacks {
+  return {
+    deadlineMs: reportedDeadlineMs(engine),
+    credentialSources: engine.credentialSources,
+    providerBuildErrors: engine.providerBuildErrors,
+  };
+}
 
 export interface AssembleSearchReportInput {
   envelope: FusedEnvelope;
-  engine: SearchReportEngine;
+  /** Read only where the envelope carries no value. */
+  fallbacks?: SearchReportFallbacks;
   input: SearchReport["input"];
   /** True when the caller aborted, or the envelope's verdict is `cancelled`. */
   interrupted?: boolean;
@@ -98,9 +108,9 @@ export function buildRoundReport(args: {
 }
 
 export function assembleSearchReport(args: AssembleSearchReportInput): SearchReport {
-  const { envelope, engine, input, interrupted, where, round = 1, extraDetail } = args;
+  const { envelope, fallbacks, input, interrupted, where, round = 1, extraDetail } = args;
   const arms = envelopeArmLists(envelope.metadata, where);
-  const generation = envelopeGeneration(envelope, engine);
+  const generation = envelopeGeneration(envelope, fallbacks);
   const detail = reportDetail(envelope);
   const credentials = generation.credentialSources;
   const fileFault = credentials?.status === "resolved" ? credentials.credentialFileFault : undefined;
@@ -121,7 +131,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
     },
     timing: {
       elapsedMs: envelope.metadata.elapsedMs,
-      deadlineMs: reportedDeadlineMs(engine),
+      deadlineMs: envelopeDeadlineMs(envelope.metadata, fallbacks?.deadlineMs),
     },
     credentials: {
       generation: credentials,

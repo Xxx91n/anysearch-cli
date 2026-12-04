@@ -4,7 +4,7 @@
 import type { Mode } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
+import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createPersistentEngine } from "../db";
 import { currentCliTask } from "../cli-task-context";
@@ -168,8 +168,8 @@ export async function runSearch(args: string[]): Promise<number> {
     );
   }
   // 写错的值会静默回落成 4 秒，这一轮评测就白跑了；说清原值和这次实际用的。
-  // reportedDeadlineMs is the same read the --json document uses, so the hint
-  // cannot name a different budget than the run reports.
+  // This is the engine's own budget (what the flag/env value did to it), not the
+  // report's: the report prefers the envelope's recorded budget.
   const armedDeadlineMs = reportedDeadlineMs(engine);
   if (requestTimeoutMs === undefined && evalTimeoutRaw !== undefined && Number(evalTimeoutRaw) !== armedDeadlineMs) {
     process.stderr.write(
@@ -249,7 +249,9 @@ export async function runSearch(args: string[]): Promise<number> {
     // read the same report value, or their fields drift apart.
     const report = assembleSearchReport({
       envelope,
-      engine,
+      // The envelope carries the generation and budget this fanout ran with;
+      // these are the host's copies for an envelope that omits them.
+      fallbacks: searchReportFallbacks(engine),
       input: { query: queryClean, mode, vertical: vertical ?? null },
       where: "ans search",
       // Eval-channel provenance stays env-gated; only this surface publishes

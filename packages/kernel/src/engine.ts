@@ -843,6 +843,9 @@ export class RetroaererdEngine {
         ...(providersFailed.length > 0 ? { providerErrorClasses } : {}),
         ...(Object.keys(providerErrorRetryAfterSeconds).length > 0 ? { providerErrorRetryAfterSeconds } : {}),
         elapsedMs: Date.now() - start,
+        // The budget this fanout actually ran with, so a stored envelope can
+        // be replayed into a report without asking a live engine.
+        deadlineMs: this.requestTimeoutMs,
         // MVSS four-segment sufficiency signal.
         sufficiency: suff.mvs,
         // provenance + fail-open marker.

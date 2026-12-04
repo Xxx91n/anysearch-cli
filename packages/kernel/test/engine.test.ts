@@ -51,6 +51,7 @@ async function main() {
   assert(result1.results.length > 0, "fanout returns results");
   assert(result1.metadata.providersQueried.length === 2, "2 providers queried");
   assert(result1.metadata.providersFailed.length === 0, "0 providers failed");
+  assert(result1.metadata.deadlineMs === 4000, "envelope records the default budget it ran with");
   // b appears in both providers -> should rank first (RRF consensus).
   assert(result1.results[0].url.includes("example.com/b"), "consensus URL b ranks first");
 
@@ -380,6 +381,7 @@ function hangingProvider(id: string, aborted: {v:boolean}): SearchProvider {
   assert(aborted2.v, "deadline: straggler AbortController fired");
   assert(r2.metadata.providersCancelled.includes("slow"), "deadline: straggler reported cancelled");
   assert(!r2.metadata.providersFailed.includes("slow"), "deadline: straggler is not a failure");
+  assert(r2.metadata.deadlineMs === 40, "deadline: the envelope records the budget this fanout ran with");
   assert(r2.results.length >= 3, "deadline: fast provider results kept");
 
   // (c) Non-async arm that rejects on abort -> same cancelled bucket.

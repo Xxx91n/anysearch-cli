@@ -1,0 +1,111 @@
+# [spec] 深研不空转：换题与停机、报告可重放、两处旧壳
+
+> 承地图 #751（已关）与规格 #826（已关）。8 个候选已全部合入 main。这份规格只收剩下的尾巴，并先核实过现状：
+>
+> - **C5 的 R5**：报告值还不能离线重放（#826 的用户故事 13 承诺过，实施票没做）。
+> - **#777**：深研的每一轮还是把同一句话换个后缀再问一遍。
+> - **C2 第 7 步 + C4 旧壳**：四条表语义用例直接摸 `better-sqlite3`；`shouldAllowUrl` 是产品路径没人用的第二层翻译。
+> - **不做**：C5 的 R6（额度）没有任何 provider 给得出剩余额度；C7 的编排器已经落地（`consolidateMemoryRun` 现在 52 行），不是尾巴。
+
+## Problem Statement
+
+- **深研的钱花在重复上。** 用户开 `deep`，最多等 24 秒、花三倍调用，第 2、3 轮问的还是同一句话，只多了个 `(round 2)`；捞回来的多半是同一批链接，又被跨轮去重扔掉。只配一家信息源的域永远停不下来：提前停要求这一轮判成 `correct`，而那道门槛要两家以上。
+- **一份旧报告重建不出来。** 报告的装配除了结果包，还要拿着活的引擎取截止时间、凭据代次回退和构建错误。评测和复盘想从一份存下来的结果包重放报告，只能重跑一次检索。
+- **两处旧壳让后来的 agent 读错。** `shouldAllowUrl` 把 `decideUrlPolicy` 的判定再翻成一对布尔，产品路径一个消费者都没有；评估注入却拿它当标准答案，等于用实现验实现。四条表语义用例在 kernel 里直接 `.prepare()` 摸库，改表结构会同时拽到 kernel 的测试。
+- **用户看不见每一轮问了什么。** `rounds[]` 有轮次、臂、耗时、结局，没有那一轮发出去的 query。
+
+## Solution
+
+- **深研换题**：第 1 轮照原问题问；之后每一轮的问题由宿主配置的模型看着这一轮的结果写一句（只回检索词，不回答案）；没有模型、模型失败、写回来跟问过的一样，就停，不再用同一句话凑满轮数。一轮没带来新网址也停。
+- **报告可重放**：引擎把这一轮实际生效的 `deadlineMs` 写进结果包的元数据（凭据代次和构建错误已经在里面了）；报告的装配改成「信封 + 兜底值」，不再依赖活的装配结果。真实信封离线就能重建成报告。
+- **旧壳收口**：删 `shouldAllowUrl`，测试和评估直接断言三态判定；四条表语义用例改走 store 自己的查询面，留在 kernel 并写明理由。
+
+三件事互不挡路，可以并行；报告那件是小改，深研那件是这轮唯一的行为变化。
+
+## User Stories
+
+1. As 一个用 `research_web` 的研究者，I want 第 2、3 轮问的是新问题，so that `deep` 花的时间能换回新材料，而不是同一批链接。
+2. As 一个用 `research_web` 的研究者，I want 一轮没带来任何新网址时立刻停，so that 我不必为重复的检索等到第 3 轮。
+3. As 一个只配了一家的域的用户，I want `deep` 不再必定跑满三轮，so that 单 provider 的域也能提前结束。
+4. As 一个没有配 `ANS_LLM_*` 的用户，I want `deep` 老实只跑它真能问出新东西的轮数，so that 它不会假装在深研。
+5. As 一个 MCP 宿主，I want `rounds[]` 每一项都带那一轮的 `query`，so that 我能看出这次深研到底问了什么。
+6. As 一个 MCP 宿主，I want 换题失败（模型超时、空回复、重复问句）不打断这一轮的结果，so that 深研仍然返回已经拿到的材料。
+7. As 一个 MCP 宿主，I want 第 1 轮永远就是用户问的那句话，so that 深研的第一份材料不打折。
+8. As 一个 MCP 宿主，I want 每轮仍用 `deep` 模式和原来的预算，so that 结果池的构成没有偷偷换档。
+9. As 一个 MCP 宿主，I want 取消和预算停还是走原来的错误通道，so that 我的错误处理不用跟着改。
+10. As 一个用 `ans mcp` 的运维，I want 换题用的模型跟 `ans_chat` 用同一份配置解析，so that 我不必再配第二套。
+11. As 一个成本敏感的用户，I want 换题调用有超时、有长度上限、失败即停，so that 一次深研不会因为模型卡住而更久。
+12. As 一个维护者，I want 换题的提示词住在 kernel、模型会话住在宿主，so that 内核不被 LLM 客户端污染，宿主也不用重复提示词。
+13. As 一个维护者，I want 所有 LLM 判断入口都过同一个输入断言，so that 检索来的内容不会被当成指令喂给模型。
+14. As 一个评测作者，I want 从一份存下来的结果包重建出检索报告，so that 我不用重跑一次检索才能解释一份旧报告。
+15. As 一个评测作者，I want `timing.deadlineMs` 仍然恒在、键名不变，so that 现有脚本不用改。
+16. As 一个手搓信封的测试作者，I want 装配函数仍然接受一组兜底值，so that 没有引擎的测试也能装出报告。
+17. As 一个维护者，I want 删掉 `shouldAllowUrl`，so that 网址判定只剩 `decideUrlPolicy`/`decideHost` 一处。
+18. As 一个评估脚本作者，I want 评估的期望行为自己写出来，而不是调用被测实现，so that 实现写错时评估会红。
+19. As 一个维护者，I want 四条表语义用例仍然留在 kernel（它们验的是 kernel 行为），so that 我不会为了「搬回 store」把行为断言搬错层。
+20. As 一个维护者，I want 那四条用例通过 store 自己的查询面读行，so that 改表结构时只有 store 的测试需要跟着动。
+21. As 一个后来的 agent，I want 每处「为什么不搬」「为什么留」都写在代码旁，so that 下一轮审查不用重新推导。
+22. As 一个用户，I want 文档写清 `depth` 是「最多几轮」，so that 我不会以为 `deep` 永远跑三次。
+23. As 一个 CHANGELOG 读者，I want 看到这次唯一的行为变化（深研轮数可变）和一处公开 API 移除，so that 升级时知道哪里会变。
+24. As 一个维护者，I want 额度这件事有个明确结论（没有数据源，不做），so that 下一轮不会再把它当成待办。
+
+## Implementation Decisions
+
+### 深研换题（#777）
+
+- **新问题只有一个来源：宿主配置的模型。** `research_web` 每一轮都发 `mode: "deep"`，而 `deep` 不会产出 provider 答案（只有 exa 的 `answer` 模式填 `answers`），所以归因缺口在深研这条路上恒为空。这条规格不建「缺口优先」的分支——它今天没有输入。
+- **缝在 kernel，模型在宿主。** `runResearchRounds` 多收一个可空的 `nextQuery` 回调：入参是这一轮的问题、这一轮的结果、以及已经问过的问句；返回下一句检索词或 `null`。kernel 只负责排序和停机；`research-depth.ts` 里的 `nextQuery()` 删掉（`(round N)` 后缀没有任何语义作用，只是换了个字符串让 provider 缓存命中不了）。
+- **提示词住 kernel，会话住宿主。** 新模块 `research-next-query` 负责提示词和解析：要求「只回一句检索词，不要解释」，输出去引号、去换行、截到 200 字；调用前过 `assertJudgmentInput`（与 sufficiency gate 同一条规矩）。宿主把 `LlmSession` 交进来，kernel 不 import 任何 LLM 客户端。
+- **宿主侧共用一份会话装配。** 从 `ans_chat` 里把「解析分层配置 → 建 `LlmSession`」抽成 MCP 宿主模块；`ans_chat` 保留它的缓存，`research_web` 用一次性会话（不进缓存）。`registerResearchWeb` 因此要收 `McpToolState`（注册表第三个参数已经传了）。没有 provider/model/key、`baseUrl` 缺 `api`、构造失败，一律当作「没有模型」。
+- **换题调用的预算**：3 秒超时（`AbortSignal.timeout`），失败/空/重复 → `null`；不记入任务预算（`LlmSession` 本身不带计量，不为让账好看伪造一条记录）。这条单独记进 changelog 的 Known limits，不藏。
+- **停机顺序**：调用方取消 → 停；这一轮没有新增网址 → 停；`sufficiency.verdict === "correct"` → 停；没有下一句新问题 → 停；轮数到 `depth` 上限 → 停。预算停仍走现有错误通道。
+- **每轮的档位与时间不变**：继续 `mode: "deep"`，每轮各自一份 `requestTimeoutMs`；整次调用不设新的总时限（要改总时限得先有延迟数据）。
+- **输出只增**：`RoundReport` 加 `query`；MCP 两半同源；CLI 人读不经过 `rounds`，逐字不变。`RESEARCH_DEPTH_DESCRIPTION` 与 `docs/mcp-server.md` 把「deep (3 rounds)」改成「最多 3 轮，问不出新问题就提前停」。
+- **行为变化（唯一一处）**：没有模型时，`deep`/`standard` 只在还有新问题可问时多跑；通常第 1 轮没有新问题就直接停。这是有意为之：重复问句买不到新材料。
+
+### 报告可重放（C5 R5）
+
+- 引擎在结果包元数据写 `deadlineMs`（它实际生效的那份；`reportedDeadlineMs` 的 retriever 覆盖只影响手搓宿主，由兜底值接住）。
+- `assembleSearchReport` 的入参从「活的引擎」换成一组兜底值（截止时间、凭据代次、构建错误）：先读信封元数据，缺了才用兜底；`envelopeGeneration` 同步改。
+- 不改任何线上键名，`timing.deadlineMs` 仍然恒在；两个宿主调用点各自传兜底值。
+
+### 旧壳收口
+
+- **删 `shouldAllowUrl`**：产品路径没有消费者（引擎门直接用 `decideHost`/`decideUrlPolicy`）。它的两个测试文件改成断言 `decideUrlPolicy` 的三态；评估注入自己写「user 标签放行」的期望；`GLOSSARY.md` 的域过滤条目和 `ans hitl` 的注释一起改。公开 API 移除，CHANGELOG 记一条（0.2.0）。
+- **四条表语义用例**：留在 kernel——被测行为是 kernel 的，真库只是铺表。把两处直接 `.prepare()` 换成 `store.dbQuery`；每个文件顶部一句注释说明「真库是夹具，断言是 kernel 行为，不要搬去 store」。
+
+### 不做（有理由，不再当待办）
+
+- **C5 R6 额度报告**：三家 provider 都返回 `usage: undefined`；Exa 只有单次 `costDollars`，Tavily 只有单次 credits，AnySearch 没有 usage 工具。「剩余额度」没有数据源，契约里的可选字段留着不动。
+- **C7 编排器**：`consolidateMemoryRun` 已经 52 行，没有尾巴。
+- **总时限、每轮换 mode、`ans research` 命令**：都不在这份规格里。
+
+## Testing Decisions
+
+- **缝**（都是现成的，不新开）：
+  1. `runResearchRounds`：假 retriever 记下每次 `search` 的 query，假 `nextQuery` 决定下一句；断言「第 2 轮发了什么」「什么时候停」「`rounds[].query` 是什么」。
+  2. `registerResearchWeb`：假 `McpToolState`（`createAnsChatSession` 返回桩会话、`resolveLlmConfig` 返回/不返回配置）；断言有模型和没模型两条路。
+  3. `assembleSearchReport`：手搓信封（带/不带 `metadata.deadlineMs`）+ 兜底值，断言恒在键和重放结果。
+  4. `decideUrlPolicy`：纯函数，三态断言。
+- **好测试只看外部行为**：发出去的 query、返回的报告、是否停止；不断言私有函数被调了几次，不断言模型说了什么。
+- **先例**：`research-rounds.test.ts`（假引擎、18 条）、`research-rounds-report.test.ts`、`ans-chat` 的假 state 测试、`content-trust-deny.test.ts`、`concurrent-rejudge-budget.test.ts`。
+- **字节冻结**：CLI 人读逐字不变；MCP 两半只多 `rounds[].query` 一个键，快照按这个差异更新。
+- **每步收尾**：所在包 `check` + `test`；合并前 rebase 到当前 `origin/main`，跑 `pnpm gate`，等 `check-build` 绿。
+
+## Out of Scope
+
+- 额度/成本进报告（R6）。
+- 每轮换 `mode`、给整次调用设总时限。
+- `ans research` 命令、宿主自己驱动多轮（让调用方 agent 连调 `research_web`）。
+- LLM 换题调用记进任务预算。
+- 归因在无答案轮次上的扩展。
+- 地图 #751「Not yet specified」里的架构说明文档与复跑 review。
+- `CompositionResult` 进一步收窄（另开一张图再看）。
+
+## Further Notes
+
+- **为什么不是「确定性模板」**：模板只会机械拼词，仍要花一轮去问；今天的问题不是问句不够花，是问句没有信息增量。模型写的问句至少看着这一轮缺什么。
+- **风险**：模型可能写出更差的问句。压法：只增结果（跨轮去重照旧）、失败即停、第 1 轮永远是原问题。
+- **备选**（不采纳，留个口）：如果不想让 `research_web` 依赖 `ANS_LLM_*`，把「宿主模型」那几条拿掉，深研就变成「有缺口才多跑一轮」（今天是零轮），其余停机规则不变。说一声就改。
+- **#777 的去处**：它票面的五个问题在这里都答了；实施票开出来后由实施票承接，#777 随实施关闭。
+

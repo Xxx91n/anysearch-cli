@@ -60,11 +60,12 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
 // installed package, whose ../../../domains is <prefix>/node_modules/domains.
 {
   // macOS tmpdir is /var → /private/var; resolve once so path assertions and
-  // process.chdir() see the same spelling.
+  // the cwd argument see the same spelling.
   const box = realpathSync(mkdtempSync(join(tmpdir(), "ans-mcp-root-domains-")));
-  const before = process.cwd();
   try {
-    process.chdir(box);
+    // The chain takes cwd as an argument, so this block never needs the global
+    // process.chdir: a global cwd change would race a lazy module import in the
+    // same process and resolve it against this throwaway directory.
     const sourceSelf = join(box, "apps", "mcp", "dist");
     mkdirSync(sourceSelf, { recursive: true });
     mkdirSync(join(box, ".git"), { recursive: true });
@@ -91,7 +92,7 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
       'toolWhitelist = ["search", "fetch"]',
     ].join("\n") + "\n");
 
-    const sourceDirs = hostDomainsDirs(sourceSelf, {}, process.cwd());
+    const sourceDirs = hostDomainsDirs(sourceSelf, {}, box);
     assert(sourceDirs.includes(join(sourceSelf, "..", "domains")), "the package domains dir stays in the chain");
     assert(sourceDirs.includes(join(box, "domains")), "the monorepo layout adds the repo-root domains fallback");
     assert(
@@ -100,12 +101,12 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
     );
     assert(loadDomainByNameIn("docs", sourceDirs).name === "docs", "the fallback loads a repo-root TOML");
 
-    const envDirs = hostDomainsDirs(sourceSelf, { ANS_DOMAINS_DIR: join(box, "domains") }, process.cwd());
+    const envDirs = hostDomainsDirs(sourceSelf, { ANS_DOMAINS_DIR: join(box, "domains") }, box);
     assert(envDirs[0] === join(box, "domains"), "an explicit ANS_DOMAINS_DIR stays at the chain head");
 
     mkdirSync(join(box, ".ans", "domains"), { recursive: true });
     writeFileSync(join(box, ".ans", "domains", "own.toml"), 'name = "own"\ndescription = "operator domain"\n');
-    const ownDirs = hostDomainsDirs(sourceSelf, {}, process.cwd());
+    const ownDirs = hostDomainsDirs(sourceSelf, {}, box);
     assert(ownDirs.includes(join(box, ".ans", "domains")), "the operator's .ans/domains stays in the chain");
     assert(ownDirs.includes(join(box, "domains")), "the repo root still joins after it");
 
@@ -117,17 +118,16 @@ assert(server2 !== server3, "buildServer() returns new instance each call (facto
 
     const bundleSelf = join(box, "apps", "cli", "mcp", "dist");
     mkdirSync(bundleSelf, { recursive: true });
-    const bundleDirs = hostDomainsDirs(bundleSelf, {}, process.cwd());
+    const bundleDirs = hostDomainsDirs(bundleSelf, {}, box);
     assert(bundleDirs.includes(join(box, "domains")), "the bundled ans-mcp entry finds the repo root too");
     assert(loadDomainByNameIn("docs", bundleDirs).name === "docs", "the bundled entry loads a repo-root TOML");
 
     const packagedSelf = join(box, "node_modules", "@anysearch-cli", "mcp", "dist");
     mkdirSync(join(box, "node_modules", "domains"), { recursive: true });
     writeFileSync(join(box, "node_modules", "domains", "default.toml"), 'name = "default"\ndescription = "decoy"\n');
-    const packagedDirs = hostDomainsDirs(packagedSelf, {}, process.cwd());
+    const packagedDirs = hostDomainsDirs(packagedSelf, {}, box);
     assert(!packagedDirs.includes(join(box, "node_modules", "domains")), "an installed package does not read node_modules/domains");
   } finally {
-    process.chdir(before);
     rmSync(box, { recursive: true, force: true });
   }
 }

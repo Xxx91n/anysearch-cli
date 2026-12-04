@@ -6,7 +6,7 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, serializeSearchReport, type CompositionResult, type RunRecordPort, type SearchWebInput, type SessionPort } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, searchReportFallbacks, serializeSearchReport, type CompositionResult, type RunRecordPort, type SearchWebInput, type SessionPort } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
 import { requestSignal } from "./signal.js";
@@ -89,7 +89,11 @@ export function registerSearchWeb(server: McpServer, eng: CompositionResult): vo
           // alone.
           const report = assembleSearchReport({
             envelope,
-            engine: eng,
+            // The envelope carries the generation and budget this fanout ran
+            // with; these are the host's copies for one that omits them.
+            // `research_web` has no per-round budget on its rounds, so its
+            // top-level deadlineMs still comes from `reportedDeadlineMs`.
+            fallbacks: searchReportFallbacks(eng),
             input: { query, mode: resolvedMode, vertical: vertical ?? null },
             interrupted: isInterrupted(outcome, signal),
             where: "search_web",

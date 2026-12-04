@@ -1,11 +1,12 @@
-// The assembly is where the three engine-only facts enter a report: the
-// deadline the fanout ran with, the credential generation (with the engine's
-// fallback when an envelope omits it), and construction-time build errors.
+// The assembly is where the three host-only facts enter a report: the deadline
+// the fanout ran with, the credential generation, and construction-time build
+// errors. The envelope is the primary source; these are the fallbacks a stored
+// envelope or a custom retriever needs.
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { serializeCliSearchReport, serializeSearchReport } from "@anysearch-cli/retriever";
-import { assembleSearchReport, type SearchReportEngine } from "../src/search-report";
+import { assembleSearchReport, type SearchReportFallbacks } from "../src/search-report";
 
 const generation = { status: "resolved", tavily: "env", exa: "none", anysearch: "none" } as const;
 
@@ -31,33 +32,110 @@ function envelope(over: Partial<FusedEnvelope["metadata"]> = {}, results = 2): F
   };
 }
 
-function engine(over: Record<string, unknown> = {}): SearchReportEngine {
+function fallbacks(over: SearchReportFallbacks = {}): SearchReportFallbacks {
   return {
-    retriever: { requestTimeoutMs: 500 },
-    requestTimeoutMs: 9000,
+    deadlineMs: 500,
     credentialSources: generation,
     providerBuildErrors: { exa: "credential fault" },
     ...over,
-  } as unknown as SearchReportEngine;
+  };
 }
 
-test("the deadline is the fanout's budget, not the wrapper's", () => {
-  const report = assembleSearchReport({ envelope: envelope(), engine: engine(), input: { query: "q" } });
+test("the deadline falls back to the caller's value when the envelope has none", () => {
+  const report = assembleSearchReport({ envelope: envelope(), fallbacks: fallbacks(), input: { query: "q" } });
   assert.equal(report.timing.deadlineMs, 500);
   assert.equal(report.timing.elapsedMs, 42);
 });
 
-test("an envelope without a credential generation falls back to the engine's record", () => {
-  const report = assembleSearchReport({ envelope: envelope(), engine: engine(), input: { query: "q" } });
+test("a malformed recorded deadline is skipped in favour of the fallback", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({ deadlineMs: 0 }),
+    fallbacks: fallbacks(),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 500);
+});
+
+test("the envelope's recorded deadline is clamped to setTimeout's ceiling", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({ deadlineMs: 3_000_000_000 }),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 2_147_483_647);
+});
+
+test("a fractional recorded deadline is skipped in favour of the fallback", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({ deadlineMs: 0.5 }),
+    fallbacks: fallbacks(),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 500);
+});
+
+test("a wrapper's reported budget does not outrank the envelope's record", () => {
+  // A retriever that wraps the built-in engine reports its own outer timer,
+  // while the envelope carries the inner engine's budget. The envelope's record
+  // wins; the wrapper's number is only the fallback.
+  const report = assembleSearchReport({
+    envelope: envelope({ deadlineMs: 4000 }),
+    fallbacks: fallbacks({ deadlineMs: 9000 }),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 4000);
+});
+
+test("the envelope's recorded deadline wins over the fallback", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({ deadlineMs: 750 }),
+    fallbacks: fallbacks(),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 750);
+});
+
+test("an envelope carrying all three facts assembles with no fallbacks", () => {
+  const report = assembleSearchReport({
+    envelope: envelope({
+      deadlineMs: 700,
+      credentialSources: generation,
+      providerBuildErrors: { exa: "credential fault" },
+    }),
+    input: { query: "q" },
+  });
+  assert.equal(report.timing.deadlineMs, 700);
+  assert.deepEqual(report.credentials.generation, generation);
+  assert.deepEqual(report.rounds[0]?.arms.buildErrors, { exa: "credential fault" });
+});
+
+test("a stored envelope without the three facts rebuilds the same report from fallbacks", () => {
+  const complete = assembleSearchReport({
+    envelope: envelope({
+      deadlineMs: 500,
+      credentialSources: generation,
+      providerBuildErrors: { exa: "credential fault" },
+    }),
+    input: { query: "q" },
+  });
+  const replayed = assembleSearchReport({
+    envelope: envelope(),
+    fallbacks: fallbacks(),
+    input: { query: "q" },
+  });
+  assert.deepEqual(replayed, complete);
+});
+
+test("an envelope without a credential generation falls back to the caller's record", () => {
+  const report = assembleSearchReport({ envelope: envelope(), fallbacks: fallbacks(), input: { query: "q" } });
   assert.deepEqual(report.credentials.generation, generation);
   assert.deepEqual(report.rounds[0].arms.buildErrors, { exa: "credential fault" });
 });
 
-test("the envelope's own generation wins over the engine's", () => {
+test("the envelope's own generation wins over the fallback", () => {
   const own = { status: "failed", error: "unreadable file" } as const;
   const report = assembleSearchReport({
     envelope: envelope({ credentialSources: own, providerBuildErrors: {} }),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
   });
   assert.deepEqual(report.credentials.generation, own);
@@ -68,7 +146,7 @@ test("a resolved generation carries its file fault into the report", () => {
   const fault = { kind: "unreadable" as const, notice: "cannot read the credential file", errno: "EACCES" as const };
   const report = assembleSearchReport({
     envelope: envelope({ credentialSources: { ...generation, credentialFileFault: fault }, providerBuildErrors: undefined }),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
   });
   assert.deepEqual(report.credentials.fileFault, fault);
@@ -83,7 +161,7 @@ test("arm lists, failures, answered arms and the crowned page are one report", (
       providerErrorClasses: { exa: "transient", tavily: "quota-exhausted" },
       providerErrorRetryAfterSeconds: { exa: 12 },
     }, 12),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
   });
   assert.deepEqual(report.rounds[0].arms.queried, ["tavily", "exa", "anysearch"]);
@@ -106,7 +184,7 @@ test("interrupted and abstain live on the verdict, not re-derived here", () => {
   const abstain = { abstain: true as const, reason: "domain_filter_empty" as const, preFiltered: 0, postFiltered: 0, gate: "pre" as const };
   const report = assembleSearchReport({
     envelope: envelope({ outcome: "abstain", abstain }, 0),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
     interrupted: true,
     round: 2,
@@ -120,7 +198,7 @@ test("interrupted and abstain live on the verdict, not re-derived here", () => {
 test("the assembled report serializes to the historical wire keys", () => {
   const report = assembleSearchReport({
     envelope: envelope({ providerBuildErrors: { exa: "credential fault" } }),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
   });
   const wire = serializeSearchReport(report, "text");
@@ -145,7 +223,7 @@ test("a surface's extra detail rides the report without changing the other windo
   };
   const report = assembleSearchReport({
     envelope: envelope(),
-    engine: engine(),
+    fallbacks: fallbacks(),
     input: { query: "q" },
     extraDetail: { fusion },
   });
@@ -173,10 +251,10 @@ test("the CLI view is the pre-report document for the same envelope, byte for by
     providerErrorRetryAfterSeconds: { exa: 3 },
     fusion,
   });
-  const eng = engine();
+  const fb = fallbacks();
   const report = assembleSearchReport({
     envelope: env,
-    engine: eng,
+    fallbacks: fb,
     input: { query: "q", mode: "fast", vertical: null },
     where: "ans search",
     extraDetail: { fusion: env.metadata?.fusion ?? null },

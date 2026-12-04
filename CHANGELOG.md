@@ -12,6 +12,27 @@
 
 - `apps/cli/test/host-wiring/host-wiring-whole-file.test.ts`：add / unchanged / replace / conflict / 同内容不同行尾；markdown 不解析；remove 不假装成功；注册表格式与单文件单单元约束；wired 宿主没有整文件；候选带 CRLF 的写后验证；instruction 规则档不被当成钩子。
 
+## Unreleased — #861: 结果包自己带着截止时间，报告不接引擎也能重装
+
+一句话说清：**一次检索的截止时间现在写进结果包元数据，跟凭据代次、构建错误放在一起。报告装配不再问活的引擎，改收一组兜底值：信封里有就用信封的，缺了才用兜底。信封带齐这三项时，存下来的结果包不用接引擎就能重装成同一份检索报告；改前存下的信封缺截止时间，就传一个兜底值。线上的键名和值一个没动。**
+
+### Changed
+
+- **结果包**（`packages/retriever/src/contract.ts`、`packages/kernel/src/engine.ts`）：`FusedEnvelope.metadata` 增加可选的 `deadlineMs`，引擎在每次装配结果包时写入这一轮实际生效的预算。
+- **截止时间**（`packages/kernel/src/composition.ts`）：新增 `envelopeDeadlineMs`，按「信封 → 兜底 → 引擎默认」取第一个合法值，和 `reportedDeadlineMs` 共用同一条规则与上限 `MAX_REQUEST_TIMEOUT_MS`。信封优先是规格定的：包在外面的宿主自己起计时器、把内层引擎的信封原样返回时，报告写的是内层实际跑的那份预算；宿主的值只在信封没带 `deadlineMs` 时生效（测试钉住这个先后）。
+- **信封读取**（`packages/kernel/src/envelope-generation.ts`）：`envelopeGeneration` 的第二个入参从活的 `CompositionResult` 换成凭据代次和构建错误两项兜底值。
+- **报告装配**（`packages/kernel/src/search-report.ts`）：`assembleSearchReport` 的 `engine` 入参换成 `fallbacks`（截止时间、凭据代次、构建错误），三项都只在信封缺字段时读；新增 `searchReportFallbacks(engine)` 给宿主拼这组值；`timing.deadlineMs` 仍然恒在。删掉只在这里用的 `SearchReportEngine` 类型。
+- **两个装配调用点**（`apps/cli/src/commands/search.ts`、`apps/mcp/src/tools/search-web.tool.ts`）：都改成 `searchReportFallbacks(engine)`；CLI 的 stderr 提示和兜底值读的是同一个 `reportedDeadlineMs`。
+- **深研循环**（`packages/kernel/src/research-rounds.ts`）：每轮读凭据代次和构建错误时，改传循环前取好的兜底值，不再把引擎塞进 helper。
+- **`ans chat` 的检索上下文**：`ans chat` 的 search 工具把整份信封 JSON 塞进 `snippet` 给模型，所以模型看到的那份会多一个 `deadlineMs` 键；CLI / MCP 的文档输出不变。
+- **文档**（`docs/mcp-server.md`、`docs/eval/request-timeout-budget.md`）：写清宿主自写信封可以省略哪三个字段、省略时报告从哪取；评测那篇的「报告直接拿 reportedDeadlineMs 盖章」改成「先读信封、缺了才用兜底」。
+
+### Tests
+
+- `packages/kernel/test/search-report.test.ts`：信封带齐三项时不用兜底也能装；信封的 `deadlineMs` 赢过兜底；坏掉的记录值被跳过；只有信封、只有兜底两条路装出来的报告逐字段相同。
+- `packages/kernel/test/engine.test.ts`：默认预算和显式 `requestTimeoutMs` 都写进结果包元数据。
+- `apps/mcp/test/server.test.ts`：去掉全局 `process.chdir`，域目录链本来就收 cwd 参数；同一进程里迟到的模块解析不会再看错临时目录（这次改动的模块加载顺序会把它触发出来）。
+
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
 
 一句话说清：**人读的那些行不再自己从结果包里挑字段，改成和 `--json` 用同一份 `SearchReport`：装配一次，`--json` 拿去序列化，终端拿去逐行渲染。用户看到的文字一个字没变——结果页、答案、归因、失败与凭据措辞、被掐的臂、拒答、空池、`Elapsed` 都还是原来的样子。**
