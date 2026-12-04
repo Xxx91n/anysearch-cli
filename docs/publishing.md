@@ -126,8 +126,9 @@ seal. Integrity assurance still comes from review and the gates above.
 
 ## Sequence
 
-1. `pnpm install && pnpm build` (turbo builds all; embedding's `prepack`
-   rebuilds dist).
+1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
+   `prepack` rebuilds its output during packing, so a pack never ships stale
+   or missing `dist/` / `lib/`).
 2. `pnpm -r publish` on the publish set — **user-authorized only**
    (irreversible: registry data cannot be changed; see the unpublish
    boundary below).
