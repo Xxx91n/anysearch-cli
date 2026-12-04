@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { runHostOperation } from "./run-without-probes.js";
 import {
   BACKUP_KEEP_GENERATIONS, appendEntry, pruneBackups, wiringRoot,
-  type EntryStatus, type JournalEntry,
+  type EntryStatus, type JournalEntry, type JournalFileRecord,
 } from "../../src/host-wiring/journal.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
 
@@ -17,19 +17,39 @@ function tsAt(seconds: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 }
 
-/** 造一代备份：backups/<id>/<文件>.bak，并在账本里记一条。 */
+/** 在账本里记一代；备份路径由调用方给，好模拟搬家前的旧根和别的 scope。 */
+function recordGeneration(
+  root: string,
+  id: string,
+  seconds: number,
+  backupPath: string,
+  opts: {
+    status?: EntryStatus;
+    targetPath?: string;
+    scope?: "project" | "user";
+    extraFiles?: JournalFileRecord[];
+  } = {},
+): void {
+  const status = opts.status ?? "done";
+  appendEntry(root, {
+    id, ts: tsAt(seconds), op: "connect", host: "claude", status,
+    files: [
+      {
+        path: opts.targetPath ?? join(root, "target.json"), scope: opts.scope ?? "project",
+        backup: backupPath, written: true, verified: status === "done",
+      },
+      ...(opts.extraFiles ?? []),
+    ],
+    units: {},
+  });
+}
+
+/** 造一代真备份：本根 backups/<id>/ 里落个文件，再按默认路径记账。 */
 function addGeneration(root: string, id: string, seconds: number, status: EntryStatus = "done"): string {
   const dir = join(root, "backups", id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "config.json.bak"), `before ${id}`, "utf8");
-  appendEntry(root, {
-    id, ts: tsAt(seconds), op: "connect", host: "claude", status,
-    files: [{
-      path: join(root, "target.json"), scope: "project",
-      backup: join(dir, "config.json.bak"), written: true, verified: status === "done",
-    }],
-    units: {},
-  });
+  recordGeneration(root, id, seconds, join(dir, "config.json.bak"), { status });
   return dir;
 }
 
@@ -64,13 +84,8 @@ test("别的 scope 的记录不占本根的代数，真备份不会被挤掉", (
     const dir = join(otherRoot, "backups", id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "config.json.bak"), "other scope", "utf8");
-    appendEntry(root, {
-      id, ts: tsAt(100 + i), op: "connect", host: "claude", status: "done",
-      files: [{
-        path: join(otherRoot, "config.toml"), scope: "user",
-        backup: join(dir, "config.json.bak"), written: true, verified: true,
-      }],
-      units: {},
+    recordGeneration(root, id, 100 + i, join(dir, "config.json.bak"), {
+      scope: "user", targetPath: join(otherRoot, "config.toml"),
     });
   }
 
@@ -90,13 +105,8 @@ test("项目搬过家：旧账本里的旧根路径照样算代数，不会一�
     const dir = join(root, "backups", id);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "config.json.bak"), `before ${id}`, "utf8");
-    appendEntry(root, {
-      id, ts: tsAt(i), op: "connect", host: "claude", status: "done",
-      files: [{
-        path: join(oldRoot, "target.json"), scope: "project",
-        backup: join(oldRoot, "backups", id, "config.json.bak"), written: true, verified: true,
-      }],
-      units: {},
+    recordGeneration(root, id, i, join(oldRoot, "backups", id, "config.json.bak"), {
+      targetPath: join(oldRoot, "target.json"),
     });
     return dir;
   });
@@ -138,19 +148,11 @@ test("被别的账本行引用的 entry 不删", () => {
   const root = wiringRoot("project", f.projectRoot, f.home);
   const { ids, dirs } = generations(root, 5);
   // 最新一行既有自己的备份，还指着第二老那代里的文件：后者就是「引用」，删了那行就成死链。
-  appendEntry(root, {
-    id: ids[ids.length - 1]!, ts: tsAt(ids.length + 1), op: "repair", host: "claude", status: "done",
-    files: [
-      {
-        path: join(root, "target.json"), scope: "project",
-        backup: join(dirs[ids.length - 1]!, "config.json.bak"), written: true, verified: true,
-      },
-      {
-        path: join(root, "target.json"), scope: "project",
-        backup: join(dirs[1]!, "config.json.bak"), written: false, verified: true,
-      },
-    ],
-    units: {},
+  recordGeneration(root, ids[ids.length - 1]!, ids.length + 1, join(dirs[ids.length - 1]!, "config.json.bak"), {
+    extraFiles: [{
+      path: join(root, "target.json"), scope: "project",
+      backup: join(dirs[1]!, "config.json.bak"), written: false, verified: true,
+    }],
   });
 
   const removed = pruneBackups(root, ids[ids.length - 1]!);

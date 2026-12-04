@@ -319,7 +319,7 @@ export const BACKUP_KEEP_GENERATIONS = 20;
 function backupOwnerId(backupPath: string): string | undefined {
   const dir = dirname(backupPath);
   if (basename(dirname(dir)) !== BACKUP_DIR_NAME) return undefined;
-  return basename(dir) || undefined;
+  return basename(dir);
 }
 
 /**
