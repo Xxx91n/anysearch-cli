@@ -202,18 +202,31 @@ export function currentChecksForHost(
  * 记录」报冲突，正常的再次接入被卡死。所以基线从最近一次 connect/repair
  * 的记录里回溯；targetPath 防止宿主换根后借用旧根的基线。
  * 每行只记自己写对/没动的单元：中断的 partial 可能只带一部分，按 unit 跨
- * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。
+ * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。某次写盘后验证
+ * 失败的行（written 且 !verified）是反向证据：这行没记的单元这次没写对，
+ * 不能从更早的账本里借一条旧基线回来。
  */
-export function baselineEntryFor(root: string, host: string, targetPath: string): JournalEntry | null {
+export function baselineEntryFor(
+  root: string,
+  host: string,
+  targetPath: string,
+  unitIds: readonly string[] = [],
+): JournalEntry | null {
   const { entries } = readJournal(root);
   const ours = entries.filter((e) =>
     e.host === host
     && e.units !== undefined
-    && Object.keys(e.units ?? {}).length > 0
     && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
   const units: Record<string, string> = {};
-  for (const entry of ours) Object.assign(units, entry.units ?? {});
+  for (const entry of ours) {
+    const unverifiedWrite = entry.files.some((file) =>
+      file.path === targetPath && file.written && !file.verified);
+    if (unverifiedWrite) {
+      for (const id of unitIds) delete units[id];
+    }
+    Object.assign(units, entry.units ?? {});
+  }
   return { ...ours[ours.length - 1]!, units };
 }
 

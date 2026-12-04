@@ -113,10 +113,69 @@ test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也�
     id: "entry-partial", ts: "2026-12-04T00:00:01.000Z", op: "connect", host: "claude",
     status: "partial", files: [file], units: { "mcp:anysearch": "A2" },
   });
-  const merged = baselineEntryFor(root, "claude", target);
+  const merged = baselineEntryFor(root, "claude", target, ["mcp:anysearch", "hook:SessionStart"]);
   assert.ok(merged);
   assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
   assert.equal(merged.id, "entry-partial", "其余字段仍取最近一条");
+});
+
+test("写盘后验证失败的行是反向证据：不从更早账本借回旧基线、不判「你改过」", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const target = join(f.projectRoot, "mcp.json");
+  // 更早的成功基线。
+  appendEntry(root, {
+    id: "entry-old-baseline", ts: "2026-12-04T00:00:00.000Z", op: "connect", host: "claude",
+    status: "done",
+    files: [{ path: target, scope: "project", written: true, verified: true }],
+    units: { "mcp:anysearch": "OLD-CANDIDATE" },
+  });
+  // 这一次写盘后验证失败：写过的文件 verified=false，units 里没有没写对的单元。
+  const wrong = JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--our-wrong-write"], env: {} } },
+  }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", wrong);
+  appendEntry(root, {
+    id: "entry-failed-verify", ts: "2026-12-04T00:00:01.000Z", op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: target, scope: "project", written: true, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  const r = await runHostOperation("connect", "claude", { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.equal(r.code, 1, lines.join("\n"));
+  const text = lines.join("\n");
+  assert.ok(text.includes("没有写入记录"), "按「没有写入记录」归因");
+  assert.ok(!text.includes("你改过"), "旧基线不能把我们的写错判成用户改动");
+});
+
+test("同一文件里验证通过的单元仍入基线，只丢验证失败的那个", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const lines: string[] = [];
+  const r = await runHostOperation("connect", "claude", {
+    stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home,
+    write: {
+      writeFile: (path, text) => {
+        // 只弄坏 PreToolUse / PostToolUse 的命令，SessionStart 保持正确。
+        writeFileSync(path, path.includes("settings.json")
+          ? text.replaceAll("ans-hook-claude", "ans-hook-claude-broken")
+          : text, "utf8");
+      },
+    },
+  });
+  assert.equal(r.code, 1, lines.join("\n"));
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const last = journalLines(root).at(-1)!;
+  assert.equal(last.status, "partial");
+  assert.ok(last.units?.["hook:SessionStart"], "验证通过的单元入基线");
+  assert.equal(last.units?.["hook:PreToolUse"], undefined, "验证失败的单元不入基线");
+  assert.equal(last.units?.["hook:PostToolUse"], undefined, "验证失败的单元不入基线");
+  assert.ok(last.units?.["mcp:anysearch"], "另一个文件的通过单元照常入账");
 });
 
 test("幂等收尾重算全量 units：不把中断行的部分基线固化成 done", async () => {

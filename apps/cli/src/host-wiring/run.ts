@@ -222,6 +222,27 @@ function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPla
   );
 }
 
+/** unchanged 的单元已经等于候选，可以直接算「我们写过的」；remove 方向没有基线。 */
+function unchangedBaselines(plan: HostPlan, mode: PlanMode): Record<string, string> {
+  const units: Record<string, string> = {};
+  if (mode === "remove") return units;
+  for (const file of plan.files) {
+    for (const unit of file.units) {
+      if (unit.action === "unchanged") units[unit.unit.id] = candidateCanonicalOf(unit.unit);
+    }
+  }
+  return units;
+}
+
+/** 本次会动的单元写到盘上后应有的 canonical（remove 时期望 undefined = 条目不在）。 */
+function expectedCanonicals(units: UnitPlan[], mode: PlanMode): Map<string, string | undefined> {
+  const expected = new Map<string, string | undefined>();
+  for (const unit of units) {
+    expected.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
+  }
+  return expected;
+}
+
 /**
  * 按计划把本次要动的单元依次应用到原文上，得到「计划后文本」（dry-run 的
  * afterHash 用）。文件本来不存在且没有写入 → null。
@@ -276,6 +297,12 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
   }
 }
 
+interface FileVerifyResult {
+  ok: boolean;
+  problems: string[];
+  failedIds: Set<string>;
+}
+
 /**
  * 写后验证：重读文件，逐单元核对。期望 canonical === expected（remove 时期望
  * undefined = 我们的条目不在了）。
@@ -283,7 +310,7 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
 function verifyFile(
   file: HostPlan["files"][number],
   expectedById: Map<string, string | undefined>,
-): { ok: boolean; problems: string[]; failedIds: Set<string> } {
+): FileVerifyResult {
   const problems: string[] = [];
   const failedIds = new Set<string>();
   let text: string;
@@ -410,21 +437,12 @@ function closeInterruptedRecord(
   const verified = verifyInterruptedRecord(plan, interrupted, out);
   // 收尾行按这次重读的事实重算基线：只记 unchanged 的单元，不把中断行里的
   // 部分基线（或没验证过的候选）固化成「我们上次写的就是这个」。
-  const units: Record<string, string> = {};
-  if (mode !== "remove") {
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        if (unit.action === "unchanged") units[unit.unit.id] = candidateCanonicalOf(unit.unit);
-      }
-    }
-  }
+  const units = unchangedBaselines(plan, mode);
   // 补 done 行（沿用中断记录的 id；verified 按实际重验结果写）。
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
   for (const root of roots) {
     appendEntry(root, {
       ...interrupted,
-      // op 记实际方向（旧账本里的 repair 行收尾时也归到它真正续的方向）。
-      op: mode,
       status: verified ? "done" : "partial",
       ts: new Date().toISOString(),
       files: interrupted.files.map((f) => ({ ...f, written: true, verified })),
@@ -828,17 +846,11 @@ export async function runHostOperation(
     backup: undefined, beforeHash: undefined, afterHash: undefined,
     written: false, verified: false,
   }));
-  const unitsAfter: Record<string, string> = {};
-  // unchanged 的单元已经等于候选，可以直接算「我们写过的」。真正动过的单元等
-  // 写完并验证通过才入账：验证没过还记候选，下一轮会把「我们自己没写对」误判成
-  // 「你改过」。
-  if (effectiveMode !== "remove") {
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        if (unit.action === "unchanged") unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
-      }
-    }
-  }
+  const unitsAfter = unchangedBaselines(plan, effectiveMode);
+  // remove 方向没有基线可记（条目删光了）。
+  const recordsUnits = effectiveMode !== "remove";
+  // 每个写过的文件的写后验证结果：收尾报告复用，不再重读一遍。
+  const earlyChecks = new Map<string, FileVerifyResult>();
   const opLabel = opLabelOf(op);
 
   // journal 先落 planned（中断可诊断的第一步）。
@@ -859,7 +871,7 @@ export async function runHostOperation(
     for (const root of roots) {
       appendEntry(root, {
         ...plannedEntry, status: "partial", files: [...fileRecords],
-        units: effectiveMode === "remove" ? {} : { ...unitsAfter },
+        units: recordsUnits ? { ...unitsAfter } : {},
       });
     }
   };
@@ -936,14 +948,14 @@ export async function runHostOperation(
     }
     // 每写完一个文件就重读验证：进程死在收尾前，partial 行里也只留下真验证过的
     // 单元基线，下一轮不会把没写对的候选当成「我们写过的」。
-    const expectedNow = new Map<string, string | undefined>();
-    for (const unit of actingUnits) {
-      expectedNow.set(unit.unit.id, effectiveMode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
-    }
-    const earlyCheck = verifyFile(file, expectedNow);
+    const earlyCheck = verifyFile(file, expectedCanonicals(actingUnits, effectiveMode));
+    earlyChecks.set(file.absPath, earlyCheck);
     if (record) record.verified = earlyCheck.ok;
-    if (earlyCheck.ok && effectiveMode !== "remove") {
-      for (const unit of actingUnits) unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
+    if (recordsUnits) {
+      // 整文件有失败也保留同文件里验证通过的单元（失败的那些才不进基线）。
+      for (const unit of actingUnits) {
+        if (!earlyCheck.failedIds.has(unit.unit.id)) unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
+      }
     }
     appendPartial();
   }
@@ -958,23 +970,23 @@ export async function runHostOperation(
   for (const file of plan.files) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
-    const expectedById = new Map<string, string | undefined>();
-    for (const u of actingUnits) {
-      expectedById.set(u.unit.id, effectiveMode === "remove" ? undefined : candidateCanonicalOf(u.unit));
-    }
-    const check = verifyFile(file, expectedById);
+    // 文件写完时就重读过；这里只回报那份结果，不再读第二遍。
+    const check = earlyChecks.get(file.absPath);
+    if (!check) continue;
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (check.ok) {
       if (record) record.verified = true;
-      if (effectiveMode !== "remove") {
-        for (const u of actingUnits) unitsAfter[u.unit.id] = candidateCanonicalOf(u.unit);
-      }
       human(`  ✓ ${file.absPath}：写后验证通过\n`);
     } else {
       verified = false;
-      // 没验过的单元不能留基线（否则下一轮把「我们自己没写对」当成「你改过」）。
-      for (const id of check.failedIds) delete unitsAfter[id];
       for (const problem of check.problems) human(`  ! ${file.absPath}：${problem}\n`);
+    }
+    if (recordsUnits) {
+      // 单元级记账：验证通过的留基线，失败的删掉；不因同文件另一条失败就丢对的。
+      for (const u of actingUnits) {
+        if (!check.failedIds.has(u.unit.id)) unitsAfter[u.unit.id] = candidateCanonicalOf(u.unit);
+      }
+      for (const id of check.failedIds) delete unitsAfter[id];
     }
   }
 
@@ -983,7 +995,7 @@ export async function runHostOperation(
   // units 只在上面按「unchanged / 验证通过」入账，这里不再把全量候选补进去。
   const finalEntry: JournalEntry = {
     ...plannedEntry, status: verified ? "done" : "partial",
-    files: [...fileRecords], units: effectiveMode === "remove" ? {} : { ...unitsAfter },
+    files: [...fileRecords], units: recordsUnits ? { ...unitsAfter } : {},
   };
   for (const root of roots) appendEntry(root, finalEntry);
 
