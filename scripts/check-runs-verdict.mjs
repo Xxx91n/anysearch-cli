@@ -21,21 +21,21 @@
 // Native-smoke and the macos spillover probe match no family, so they stay
 // outside the gate. macOS is a blocking leg again (docs/limitations.md).
 //
-// Design: REQUIRED_LEGS names every OS leg the release depends on — check-build
-// and install-smoke on ubuntu+windows as well as ship-gate's three — by the
-// literal check-run name GitHub reports: the job id or its `name:`, plus the
-// matrix value only when that name does not already interpolate it (ship-gate's
-// name does; install-smoke's is a description, so its legs carry the value as a
-// second parenthesised suffix). Reason: the family regex only proves one leg of
-// a job registered and a trimmed matrix would then ship on its sibling's green.
-// Mirrored by hand from ci.yml's and ship-gate.yml's matrices.
+// Design: REQUIRED_LEGS pins every OS leg the release depends on, by the check
+// name GitHub reports — the job id or its `name:`, with the matrix value
+// appended only when that name does not already interpolate it — because a
+// family-level pass only proves one leg of that job registered, so a trimmed
+// matrix would ship on its sibling's green.
 
 export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
+// install-smoke's job name is a description, so GitHub appends the OS to it and
+// the real check name ends with two parenthesised groups.
+const INSTALL_SMOKE = "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)";
 export const REQUIRED_LEGS = [
   "check-build (ubuntu-latest)",
   "check-build (windows-latest)",
-  "install-smoke (B2: pack -> clean install -> doctor -> domain -> search) (ubuntu-latest)",
-  "install-smoke (B2: pack -> clean install -> doctor -> domain -> search) (windows-latest)",
+  INSTALL_SMOKE + " (ubuntu-latest)",
+  INSTALL_SMOKE + " (windows-latest)",
   "ship-gate (ubuntu-latest)",
   "ship-gate (macos-latest)",
   "ship-gate (windows-latest)",

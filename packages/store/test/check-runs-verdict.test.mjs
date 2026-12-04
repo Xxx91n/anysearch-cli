@@ -61,22 +61,6 @@ test("a blocking leg that only registered as skipped: red in the discovery phase
   assert.match(verdict.reason, /never ran \(skipped\): ship-gate \(macos-latest\)/);
 });
 
-test("a blocking leg that never registered: waits, then red once the discovery window closes", () => {
-  const runs = healthy().filter((r) => r.name !== "ship-gate (macos-latest)");
-
-  const waiting = judgeCheckRuns(runs);
-  assert.equal(waiting.verdict, "wait");
-  assert.equal(waiting.phase, "discovery");
-  assert.deepEqual(waiting.missingLegs, ["ship-gate (macos-latest)"]);
-
-  const closed = judgeCheckRuns(runs, { discoveryExpired: true });
-  assert.equal(closed.verdict, "red");
-  assert.equal(closed.exitCode, 2);
-  assert.equal(closed.phase, "discovery");
-  assert.match(closed.reason, /discovery window closed/);
-  assert.match(closed.reason, /ship-gate \(macos-latest\)/);
-});
-
 test("a family whose every check-run was skipped: red, never green", () => {
   const runs = healthy().map((r) => (r.name.startsWith("memory-eval") ? run(r.name, "skipped") : r));
   const verdict = judgeCheckRuns(runs);
@@ -119,11 +103,14 @@ test("all seven blocking legs are required by name", () => {
 
     const waiting = judgeCheckRuns(runs);
     assert.equal(waiting.verdict, "wait", leg);
+    assert.equal(waiting.phase, "discovery", leg);
     assert.deepEqual(waiting.missingLegs, [leg], leg);
 
     const closed = judgeCheckRuns(runs, { discoveryExpired: true });
     assert.equal(closed.verdict, "red", leg);
     assert.equal(closed.exitCode, 2, leg);
+    assert.equal(closed.phase, "discovery", leg);
+    assert.match(closed.reason, /discovery window closed/, leg);
     assert.ok(closed.reason.includes(leg), leg);
   }
 });

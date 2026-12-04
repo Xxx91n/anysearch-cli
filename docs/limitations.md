@@ -121,7 +121,7 @@
   (head `ef6fda5`), run 42035956744 (head `5acf577`) — after diag run
   42032450895 had confirmed the fix surface (`[pass] turbo run test`,
   `SHIP_GATE_EXIT=0`). `macos-latest` is back in the blocking matrix and
-  `REQUIRED_LEGS` mirrors it. A later run on the CodeRabbit-repaired head adds
+  `REQUIRED_LEGS` pins that leg too. A later run on the CodeRabbit-repaired head adds
   confirmation, but does not count toward the three green runs.
 
   The remaining risk: anything that still force-exits a process with live

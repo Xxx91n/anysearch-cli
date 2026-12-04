@@ -127,13 +127,13 @@ jobs:
       # (audit S2, PR #174): the family-level regexp above cannot require
       # named legs — a queued/never-registered blocking leg passes the wait
       # while the registered legs go green. Re-run the same assert on the
-      # ledger sha (now leg-aware via REQUIRED_LEGS, which covers the OS legs of
-      # check-build and install-smoke too, #881): converges in one poll when
-      # every leg is terminal+green; a missing leg holds discovery and fails
-      # closed after --discovery-sec. --timeout-min 20 matches the wait step's
-      # bound — a leg that registers AFTER the wait returned (the gap this step
-      # closes) still needs its full run time, and 5min would fail-closed a
-      # healthy release (windows leg ran ~6m50s in 41913304226).
+      # ledger sha (now leg-aware via REQUIRED_LEGS, which covers check-build's
+      # and install-smoke's OS legs too): converges in one poll when every leg
+      # is terminal+green; a missing leg holds discovery and fails closed after
+      # --discovery-sec. --timeout-min 20 matches the wait step's bound — a leg
+      # that registers AFTER the wait returned (the gap this step closes) still
+      # needs its full run time, and 5min would fail-closed a healthy release
+      # (windows leg ran ~6m50s in 41913304226).
       - name: assert every required leg green on the ledger commit (pre-tag only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         env:
