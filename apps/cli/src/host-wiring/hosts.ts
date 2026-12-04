@@ -271,7 +271,7 @@ export function hookCommandFor(host: string): string | undefined {
   if (!Object.hasOwn(HOSTS, host)) return undefined;
   const def = HOSTS[host];
   // instruction 宿主只有一份规则档，候选正文里就算出现 ans-hook-* 也不是钩子。
-  if (!def || def.tier !== "wired") return undefined;
+  if (def.tier !== "wired") return undefined;
   const found = new Set<string>();
   const walk = (value: unknown): void => {
     if (typeof value === "string") {

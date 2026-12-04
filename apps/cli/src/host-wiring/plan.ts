@@ -303,6 +303,11 @@ function parseFailureOf(format: HostFileDef["format"], text: string): string | u
       const parsed = parseTomlSafe(text);
       return parsed.ok ? undefined : parsed.error.message;
     }
+    default: {
+      // 加新格式时在这里编译报错，别让它悄悄按「不用解析」放过去。
+      const unhandled: never = format;
+      return unhandled;
+    }
   }
 }
 
