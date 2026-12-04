@@ -156,14 +156,14 @@ function translatedChecks(
 
 const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
   "db-error": "查不到账本",
-  "query-error": "账本打得开，但这次查不动（可能被锁住）",
+  "query-error": "账本打得开，但这次查不动（被锁、文件不是库，或者库坏了）",
   "no-table": "账本里还没有观测表",
   "old-schema": "这个库的观测表缺列（旧库）",
   "bad-row": "账本里有一行记录，但内容读不出来",
   "no-row": "账本里没有这家的调用记录（hook 路径不写 clientId）",
 };
 
-/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库打不开 / 库里缺什么。 */
+/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库打不开或查不动 / 库里缺什么。 */
 function hostEvidence(
   host: HostDef,
   ctx: HostContext,
