@@ -19,6 +19,8 @@ const HOSTS_SECTION = [
   "  codebuddy                CodeBuddy Code（项目级：mcp.json + .codebuddy/settings.json）",
   "  codex                    Codex CLI（用户级：~/.codex/config.toml）",
   "  antigravity              Antigravity CLI（用户级：~/.gemini/antigravity-cli/hooks.json）",
+  "  windsurf                 WindSurf（用户级：~/.windsurf/skills/ans/SKILL.md）",
+  "  kiro                     Kiro（用户级：~/.kiro/skills/ans/SKILL.md）",
 ].join("\n");
 
 async function hostHelp(env: NodeJS.ProcessEnv = {}): Promise<string> {

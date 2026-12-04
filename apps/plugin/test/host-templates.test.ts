@@ -118,9 +118,10 @@ function eachHandler(visit: (hostId: string, event: string, handler: Handler) =>
   }
 }
 
-test("hosts.ts HOSTS and the shipped templates name the same hosts", () => {
-  assert.deepEqual(templateHostIds(), Object.keys(HOSTS).sort(),
-    "every host in HOSTS needs a template, and every template needs a HOSTS entry");
+test("every wired host has a template, and every template has a wired host", () => {
+  const wired = Object.values(HOSTS).filter((host) => host.tier === "wired").map((host) => host.id).sort();
+  assert.deepEqual(templateHostIds(), wired,
+    "every wired host needs a template; instruction hosts have no hook template");
 });
 
 test("every timeout is a positive whole number of seconds", () => {

@@ -127,6 +127,49 @@ const CODEX_FILES_UNITS: UnitDef[] = [
   },
 ];
 
+/**
+ * instruction 宿主的只读规则档：教 agent 跑 `ans` CLI。这些宿主不接 MCP，
+ * `ans_*` 工具不存在，所以正文只写命令行，不写工具名。
+ * Design: 候选是数据不是代码——加宿主只加一行，不新增渲染器；正文用 CLI 的
+ * 稳定动词（search / chat / consolidate），参数细节留给 `ans --help`。
+ */
+export const INSTRUCTION_SKILL = `---
+name: ans
+description: Search the web, run deep research, recall earlier results, query an organization knowledge base, and save selected materials as long-term knowledge with the \`ans\` command-line tool. Use when the user asks to look something up, research a topic, check current events, or reuse earlier research.
+---
+
+# ans
+
+Use the \`ans\` CLI from the shell. This host has no anysearch MCP tools, so
+the tool names other hosts see do not exist here.
+
+## When to use
+
+- The user asks to search the web, research a topic, or check current events
+- The user needs citations before relying on a result
+- The user wants earlier research from local memory
+- The answer should come from the organization's own knowledge base
+- The work needs several steps, or the results are worth keeping
+
+## Commands
+
+- \`ans search --json "<query>"\` searches the web across several sources,
+  drops duplicates and merges the ranked lists. Read the JSON on stdout.
+- \`ans chat -p "<prompt>"\` runs one agent turn with retrieval. It can call
+  tools in a row and answers with citations when the sources provide them.
+- \`ans consolidate --session <id>\` or \`ans consolidate --memory <id>\` saves
+  selected materials as long-term knowledge. A scope is required; there is no
+  "consolidate everything". It applies by default; add \`--dry-run\` to preview.
+
+## Rules
+
+- Prefer \`--json\` with \`ans search\`: stdout is one JSON document, notes go
+  to stderr.
+- Do not invent ids. Pass a session id or stored material ids you actually hold.
+- Exit code 2 means the arguments are wrong; read stderr instead of retrying.
+- If \`ans\` is missing, say so; do not claim a search happened.
+`;
+
 /** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
 const ANTIGRAVITY_MATCHER = "call_mcp_tool|.*ans_.*|.*search_web|.*research_web|.*recall_memory|.*query_knowledge";
 const ANTIGRAVITY_CANDIDATE = {
@@ -211,6 +254,39 @@ export const HOSTS: Record<string, HostDef> = {
       {
         scope: "user", relPath: ".gemini/antigravity-cli/hooks.json", format: "jsonc",
         units: [{ type: "json-key", id: "named:anysearch", path: ["anysearch"], candidate: ANTIGRAVITY_CANDIDATE }],
+      },
+    ],
+  },
+  // 以下两个是纯 instruction 宿主：不接 MCP、没有钩子，只落一份只读规则档。
+  // 技能根用宿主自己的目录，不共用 `.agents/skills`；wired 宿主先不装这份技能
+  //（插件形态已经带 SKILL.md），追加行是数据不是代码。
+  windsurf: {
+    id: "windsurf",
+    title: "WindSurf",
+    tier: "instruction",
+    todoAfterConnect: [
+      "重启 WindSurf 后才会重新读取技能目录。",
+      "规则档教 agent 跑 ans CLI；这台宿主没有 MCP 工具，ans_* 名字用不了。",
+    ],
+    files: [
+      {
+        scope: "user", relPath: ".windsurf/skills/ans/SKILL.md", format: "markdown",
+        units: [{ type: "whole-file", id: "skill:ans", candidate: INSTRUCTION_SKILL }],
+      },
+    ],
+  },
+  kiro: {
+    id: "kiro",
+    title: "Kiro",
+    tier: "instruction",
+    todoAfterConnect: [
+      "重启 Kiro 后才会重新读取技能目录。",
+      "规则档教 agent 跑 ans CLI；这台宿主没有 MCP 工具，ans_* 名字用不了。",
+    ],
+    files: [
+      {
+        scope: "user", relPath: ".kiro/skills/ans/SKILL.md", format: "markdown",
+        units: [{ type: "whole-file", id: "skill:ans", candidate: INSTRUCTION_SKILL }],
       },
     ],
   },

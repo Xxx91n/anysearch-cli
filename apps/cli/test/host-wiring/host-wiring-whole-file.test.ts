@@ -6,7 +6,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
+import { HOSTS, hostLocation, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
+import { validateSkillDirectory } from "../../src/skill-store.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
@@ -134,21 +135,83 @@ test("整文件：markdown 不解析，坏 TOML 也不会被判 unsafe", async (
   assert.equal(file.units[0].action, "conflict");
 });
 
-test("整文件 remove 不假装成功：文件在就 blocked，文件不在就幂等", async (t) => {
+test("整文件 remove：文件本来不在就 n/a", (t) => {
   const f = fixture();
   const host = row();
   register(t, host);
   const absent = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
   assert.equal(absent.files[0].units[0].action, "n/a");
+});
 
+test("整文件 remove：内容等于候选就删文件，顺手收走空目录", async (t) => {
+  const f = fixture();
+  register(t, row());
+  writeTarget(f, CANDIDATE);
+  const p = computePlan(row(), "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(p.files[0].units[0].action, "remove");
+
+  const result = await runHostOperation("remove", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.ok(!existsSync(targetPath(f)), "规则档应该被删掉");
+  assert.ok(!existsSync(join(f.projectRoot, "skills/ans")), "删空的 ans 目录一起收走");
+  assert.ok(existsSync(join(f.projectRoot, "skills")), "上一层目录是共享的，不能动");
+});
+
+test("整文件 remove：内容等于上次写的基线也删", async (t) => {
+  const f = fixture();
+  register(t, row("# 旧版本\n"));
+  const first = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(first.code, 0, f.lines.join(""));
+
+  HOSTS[ROW_ID] = row(CANDIDATE);
+  const p = computePlan(HOSTS[ROW_ID], "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(p.files[0].units[0].action, "remove", "当前内容等于基线，应该敢删");
+  const result = await runHostOperation("remove", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.ok(!existsSync(targetPath(f)));
+});
+
+test("整文件 remove：用户改过的内容保留现场，退 1", async (t) => {
+  const f = fixture();
+  register(t, row());
   writeTarget(f, "# 用户手写的\n");
-  const present = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
-  assert.equal(present.files[0].units[0].action, "blocked");
+  const p = computePlan(row(), "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(p.files[0].units[0].action, "conflict");
   const result = await runHostOperation("remove", ROW_ID, {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
   });
   assert.equal(result.code, 1);
   assert.equal(readFileSync(targetPath(f), "utf8"), "# 用户手写的\n");
+});
+
+test("整文件 remove 撞上别的宿主行指同一路径：blocked，点名宿主，不删", async (t) => {
+  const f = fixture();
+  const host = row();
+  const other: HostDef = {
+    ...row("# 另一个宿主的规则档\n"),
+    id: "other-instruction",
+    title: "另一个 instruction 宿主",
+  };
+  register(t, host);
+  register(t, other);
+  writeTarget(f, CANDIDATE);
+
+  const p = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  const unit = p.files[0].units[0];
+  assert.equal(unit.action, "blocked");
+  assert.match(unit.note, /other-instruction/);
+
+  const result = await runHostOperation("remove", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 1);
+  assert.equal(readFileSync(targetPath(f), "utf8"), CANDIDATE, "一个字节都不删");
 });
 
 test("注册表：整文件单元只能配 markdown，markdown 也只能放整文件单元", async (t) => {
@@ -306,4 +369,118 @@ test("写后验证用同一份 canonical：候选本身带 CRLF 也能通过", a
   assert.equal(result.code, 0, f.lines.join(""));
   assert.ok(existsSync(targetPath(f)));
   assert.equal(readFileSync(targetPath(f), "utf8"), crlfCandidate);
+});
+
+test("整文件 remove --json：exists=false、written=true、afterHash 不给", async (t) => {
+  const f = fixture();
+  register(t, row());
+  const connect = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(connect.code, 0, f.lines.join(""));
+
+  const dryOut: string[] = [];
+  const dry = await runHostOperation("remove", ROW_ID, {
+    stdout: (text) => dryOut.push(text), stderr: () => {},
+    projectRoot: f.projectRoot, home: f.home, verify: "config", json: true, dryRun: true,
+  });
+  assert.equal(dry.code, 0);
+  const dryFile = JSON.parse(dryOut.join("")).files[0];
+  assert.equal(dryFile.exists, false, "dry-run 也要按计划说文件不在");
+  assert.ok(!("written" in dryFile), "dry-run 不给 written");
+  assert.ok(existsSync(targetPath(f)), "dry-run 一个字节都不动");
+
+  const out: string[] = [];
+  const result = await runHostOperation("remove", ROW_ID, {
+    stdout: (text) => out.push(text), stderr: () => {},
+    projectRoot: f.projectRoot, home: f.home, verify: "config", json: true,
+  });
+  assert.equal(result.code, 0);
+  const doc = JSON.parse(out.join(""));
+  const file = doc.files[0];
+  assert.equal(file.exists, false);
+  assert.equal(file.written, true);
+  assert.ok(!("afterHash" in file), "删掉的文件没有 afterHash");
+  assert.ok(file.backup, "删前留了备份");
+  assert.equal(doc.summary.remove, 1);
+});
+
+test("首批 instruction 宿主：WindSurf / Kiro 各一行，路径和正文按 ans CLI 写", () => {
+  const rows = [
+    ["windsurf", "WindSurf", ".windsurf/skills/ans/SKILL.md"],
+    ["kiro", "Kiro", ".kiro/skills/ans/SKILL.md"],
+  ] as const;
+  for (const [id, title, relPath] of rows) {
+    const host = HOSTS[id];
+    assert.ok(host, `${id} 应该在注册表里`);
+    assert.equal(host.tier, "instruction");
+    assert.equal(host.title, title);
+    assert.equal(hostLocation(host, {}), `用户级：~/${relPath}`);
+    assert.equal(host.files.length, 1, `${id} 只落一份规则档`);
+    const file = host.files[0];
+    assert.equal(file.scope, "user");
+    assert.equal(file.relPath, relPath);
+    assert.equal(file.format, "markdown");
+    assert.equal(file.units.length, 1);
+    const unit = file.units[0];
+    assert.equal(unit.type, "whole-file");
+    if (unit.type !== "whole-file") return;
+    assert.match(unit.candidate, /^---\nname: ans\n/);
+    for (const command of ["ans search --json", "ans chat -p", "ans consolidate"]) {
+      assert.ok(unit.candidate.includes(command), `${id} 的正文缺 ${command}`);
+    }
+    assert.ok(!unit.candidate.includes("ans_"), `${id} 不该教 ans_* 工具`);
+    for (const forbidden of ["AGENTS.md", "CLAUDE.md", "GEMINI.md", "CODEBUDDY.md"]) {
+      assert.ok(!unit.candidate.includes(forbidden), `${id} 不该碰 ${forbidden}`);
+    }
+  }
+});
+
+test("生成的 SKILL.md 过产品自己的技能校验：name 等于目录、正文不超长", (t) => {
+  const f = fixture();
+  const dir = join(f.projectRoot, "ans");
+  mkdirSync(dir, { recursive: true });
+  const unit = HOSTS.windsurf.files[0].units[0];
+  assert.equal(unit.type, "whole-file");
+  if (unit.type !== "whole-file") return;
+  writeFileSync(join(dir, "SKILL.md"), unit.candidate, "utf8");
+  assert.equal(validateSkillDirectory(dir), "ans");
+});
+
+test("首批 instruction 宿主走完 add / unchanged / remove 三个动作", async (t) => {
+  for (const id of ["windsurf", "kiro"] as const) {
+    const f = fixture();
+    const target = join(f.home, HOSTS[id].files[0].relPath);
+    const connect = await runHostOperation("connect", id, {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+    });
+    assert.equal(connect.code, 0, `${id}:\n${f.lines.join("")}`);
+    assert.ok(existsSync(target), `${id} 应该写出规则档`);
+
+    const content = readFileSync(target, "utf8");
+    const unchanged = await runHostOperation("connect", id, {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+    });
+    assert.equal(unchanged.code, 0, `${id}:\n${f.lines.join("")}`);
+    assert.equal(readFileSync(target, "utf8"), content, `${id} 幂等时不该重写`);
+    assert.match(f.lines.join(""), /幂等/);
+
+    const remove = await runHostOperation("remove", id, {
+      stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+    });
+    assert.equal(remove.code, 0, `${id}:\n${f.lines.join("")}`);
+    assert.ok(!existsSync(target), `${id} 的规则档应该被删掉`);
+  }
+});
+
+test("首批 instruction 宿主撞上用户改过的文件：conflict，保留现场", async () => {
+  const f = fixture();
+  const target = join(f.home, HOSTS.windsurf.files[0].relPath);
+  mkdirSync(join(f.home, ".windsurf/skills/ans"), { recursive: true });
+  writeFileSync(target, "# 用户手写的\n", "utf8");
+  const result = await runHostOperation("connect", "windsurf", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 1);
+  assert.equal(readFileSync(target, "utf8"), "# 用户手写的\n");
 });
