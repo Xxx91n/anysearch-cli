@@ -1,6 +1,6 @@
 ## Unreleased — #862: 删掉 `shouldAllowUrl`，网址判定只剩三态一处
 
-一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的三个答案——放、拒、问人。现在测试和评估都直接断言这三个答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 的入口少一个名字，票面把它记成 0.2.0 的公开 API 移除。**
+一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的答案——放、拒、问人（解析不出来另算 `invalid`）。现在测试和评估都直接断言这几个答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 的入口少一个名字，票面把它记成 0.2.0 的公开 API 移除。**
 
 ### Removed
 
@@ -8,15 +8,16 @@
 
 ### Changed
 
-- **「用户自己写的网址放行」不再是判定的一部分**：它本来就是调用方的规则——`packages/kernel/src/pi-runtime.ts` 的网址门在 `decideHost(...) !== "ask"` 的循环里，用户自己写了这台主机就跳过问人，但 deny 照拦。
-- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分；现在两家共用一个 `egressAsksHuman()`，读的就是三态。两个探针的返回值没变，但 egress 的检查从三个条件缩成一个——变弱了，少的就是 user 那一半。
-- **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门和评估探针用的是同一条判定，`ans hitl` 那个队列收的就是判成「问人」的网址。
+- **「用户自己写的网址放行」不再是判定的一部分**：它本来就是调用方的规则——`packages/kernel/src/pi-runtime.ts` 的网址门在 `decideHost(...) !== "ask"` 的循环里，用户自己写了这台主机就跳过问人，但 deny 照拦。这条规则现在由 `fetch-runtime.test.ts` 里新加的一条用例盯着（用户提示里写了主机、名单里没有 → 不问人、不入队、工具照跑）。
+- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分。`egress` 现在把载荷本身当网址判（载荷就是那条要打开的链接），`adaptive` 的载荷不是网址，仍传固定的 `EGRESS_URL`。两个探针的返回值没变。
+- **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门和评估探针问的是同一条规则，`ans hitl` 收的就是判成「问人」的网址。
 
 ### Tests
 
 - `packages/retriever/test/content-trust-deny.test.ts`：12 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。旧 11 条里删掉 1 条重复的（见下），补了 allow 的子域后缀和空 URL 两条。
 - `packages/kernel/test/content-trust.test.ts`：白名单外的网址判 `ask`、名单内判 `allow`；其余断言未动。
-- **少掉的两条，说清楚**：`deny 压 user 标签` 和 `user 标签放行` 都不是三态能表达的东西——label 已经不是入参，前者跟「deny 压 allow」是同一组输入，留着只是重复。前者由 `pi-session-sdk` 的 C3d 盯着（用户写了也拦 deny）；后者以前只在被删的那个函数里测过（两个测试都断言过它的 label 分支，产品那条路径从来没测过），现在一条都没有；要补得在 kernel 的网址门上加一条「用户自己写了主机、名单里没有 → 照样放行」，不在这张票的范围里，得由票面确认。
+- `packages/kernel/test/fetch-runtime.test.ts`：新增一条「用户自己写的主机不问人」——提示里写了 `https://evil.example/secret`，名单里只有 `allowed.example`，断言没问人、没入队、工具执行了。
+- **挪走的两条，说清楚**：`deny 压 user 标签` 和 `user 标签放行` 都不是三态能表达的东西——label 已经不是入参，前者跟「deny 压 allow」是同一组输入，留着只是重复，它由 `pi-session-sdk` 的 C3d 盯着（用户写了也拦 deny）；后者以前只被测在已删的那个函数的 label 分支里，现在改由上面那条 kernel 用例测产品路径。
 
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
 

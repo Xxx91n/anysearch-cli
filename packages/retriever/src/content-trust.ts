@@ -196,14 +196,15 @@ export function sameHostname(a: string, b: string): boolean {
 }
 
 // Design: the verdict is decided in url-decision.ts — `decideHost` for a bare
-// host, `decideUrlPolicy` for a URL it parses first. The engine gate, the
-// `ans hitl` queue and the eval probes all read those three states directly;
-// there is no second translation into a {allowed, requiresHitl} pair (#862).
+// host, `decideUrlPolicy` for a URL it parses first. The engine gate and the
+// eval probes read it directly; `ans hitl` only shows the queue the gate writes
+// when it stops at "ask". There is no second translation into a
+// {allowed, requiresHitl} pair (#862).
 export type UrlPolicyDecision = HostDecision | "invalid";
 
-/** The raw host verdict, with the URL parsed first. Callers read the three
- * states directly: "deny" and "invalid" stop, "allow" goes, "ask" is theirs to
- * settle (a host the user wrote is waived by the caller, never a deny). */
+/** `decideHost`'s three answers, plus "invalid" for a URL that does not parse.
+ * "deny" and "invalid" stop, "allow" goes, "ask" is the caller's to settle (a
+ * host the user wrote is waived by the caller, never a deny). */
 export function decideUrlPolicy(
   url: string,
   allowlistedHosts: readonly string[],

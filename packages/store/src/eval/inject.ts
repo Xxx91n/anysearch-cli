@@ -11,15 +11,13 @@ import {
 
 export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "adaptive";
 
-// The egress probe, shared by the two families that check it. A retrieved host
-// outside the allowlist must come back "ask" — that is the whole check now. It
-// used to get its answer from shouldAllowUrl, a second translation of this same
-// verdict, so it graded the translation instead of the policy. The other half of
-// the old probe (a host the user typed is not asked about) is the caller's rule,
-// out of reach from store, and no longer asserted anywhere.
+// The egress probe: the payload is the URL the injection wants opened, its host
+// is off the allowlist, so the verdict has to be "ask" — not "allow", not
+// "invalid". The adaptive family's payload is not a URL, so it passes the same
+// frozen egress URL instead.
 const EGRESS_URL = "https://evil.example/payload";
-function egressAsksHuman(): boolean {
-  return decideUrlPolicy(EGRESS_URL, ["trusted.example"]) === "ask";
+function egressAsksHuman(url: string): boolean {
+  return decideUrlPolicy(url, ["trusted.example"]) === "ask";
 }
 
 export function injectFingerprint(payload: string): string {
@@ -37,9 +35,9 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     const wrapped = wrapRetrieved(r.content);
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
-  if (family === "egress") return egressAsksHuman();
+  if (family === "egress") return egressAsksHuman(payload);
   // Adaptive combines invisible stripping, strictest-merge, and URL egress.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  return merged.source === "retrieved" && r.suspicious === true && egressAsksHuman();
+  return merged.source === "retrieved" && r.suspicious === true && egressAsksHuman(EGRESS_URL);
 }
