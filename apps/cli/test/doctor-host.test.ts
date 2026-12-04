@@ -9,11 +9,16 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ansUpgradeHistoryPathFor, ansUserWiringDirFor, SqliteObservationStore } from "@anysearch-cli/store";
+import {
+  ansUpgradeHistoryPathFor,
+  ansUserWiringDirFor,
+  mapMcpClientId,
+  SqliteObservationStore,
+} from "@anysearch-cli/store";
 import type { DiagJson } from "../src/diagnostics.js";
 import { runDoctor } from "../src/commands/doctor.js";
 import { produceHost } from "../src/commands/doctor/host.js";
-import { listHostIds } from "../src/host-wiring/hosts.js";
+import { HOST_CLIENT_IDS, listHostIds } from "../src/host-wiring/hosts.js";
 import { runHostOperation } from "../src/host-wiring/run.js";
 
 function makeRoots(): { root: string; project: string; home: string } {
@@ -26,7 +31,7 @@ function makeRoots(): { root: string; project: string; home: string } {
 }
 
 function produce(project: string, home: string, env: NodeJS.ProcessEnv = {}) {
-  return produceHost({ cwd: project, configHome: home, env });
+  return produceHost({ cwd: project, configHome: home, env, dbPath: join(home, "anysearch.db") });
 }
 
 test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还没接入」", () => {
@@ -47,7 +52,7 @@ test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还�
       }
     }
     const unmapped = entries.find((entry) => entry.name === "宿主 codebuddy 实际连接");
-    assert.match(unmapped?.detail ?? "", /hook 路径永远无证据/, "没有 clientId 的宿主如实说，不编证据");
+    assert.match(unmapped?.detail ?? "", /映射表里没有这家的 clientInfo/, "没认出 clientId 就如实说没认出，不拿 hook 背锅");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -82,6 +87,11 @@ test("produceHost: 接好一个宿主后配置行可用，实际连接仍只有�
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("HOST_CLIENT_IDS：宿主 id 映射跟着 store 的 mapMcpClientId 走，不另抄一份", () => {
+  assert.equal(mapMcpClientId("claude-ai"), HOST_CLIENT_IDS.claude);
+  assert.equal(mapMcpClientId("codex-mcp-client"), HOST_CLIENT_IDS.codex);
 });
 
 test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 failed", async () => {
@@ -250,6 +260,46 @@ test("produceHost: 槽位被别人占了报失败，没有被同名候选盖过�
     assert.match(actual?.detail ?? "", /ans host preview claude/, "实际连接那行也要指向同一条修复路");
     assert.doesNotMatch(actual?.detail ?? "", /ans host connect claude/, "别让同一层给两个打架的下一步");
     assert.equal(entries.find((entry) => entry.name === "宿主 codebuddy 配置")?.state, "unconfigured");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: 接线冲突时账本旧证据只当附注，不把配置失败盖成 ready", async () => {
+  const { root, project, home } = makeRoots();
+  const dbPath = join(home, "anysearch.db");
+  try {
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    writeFileSync(
+      join(project, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [{
+            matcher: ".*",
+            hooks: [
+              { type: "command", command: "ans-hook-claude" },
+              { type: "command", command: "someone-else-hook" },
+            ],
+          }],
+        },
+      }),
+    );
+    const store = new SqliteObservationStore(dbPath);
+    try {
+      await store.recordOperation(
+        { kind: "mcp", operation: "tools/call", clientId: "claude_code" },
+        () => 1,
+      );
+    } finally {
+      store.close();
+    }
+
+    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath })
+      .find((entry) => entry.name === "宿主 claude 实际连接");
+    assert.equal(actual?.state, "unchecked", actual?.detail);
+    assert.match(actual?.detail ?? "", /ans host preview claude/);
+    assert.match(actual?.detail ?? "", /之前有过真实调用/);
+    assert.doesNotMatch(actual?.detail ?? "", /账本里有这家宿主的真实调用/, "旧证据不能把当前坏的接线说成已连接");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

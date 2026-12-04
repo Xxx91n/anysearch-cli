@@ -28,10 +28,18 @@ export const CHECK_LAYER_LABELS: Record<CheckLayer, string> = {
   process: "进程层",
 };
 
+/** 验证结论 detail 的拆行规则；status 预览和 doctor 取首行都走这里。 */
+export function checkDetailLines(check: JournalCheck): string[] {
+  return check.detail.split(/\r?\n/);
+}
+
 /** 验证结论里第一条非空 detail 行；stderr 原文可能以空行开头。 */
 export function checkDetailFirstLine(check: JournalCheck): string {
-  return check.detail.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+  return checkDetailLines(check).find((line) => line.trim().length > 0) ?? "";
 }
+
+/** 上次实测之后又改过接线：旧 checks 不再作数。status 和 doctor 共用这一句。 */
+export const STALE_CHECKS_REASON = "上次实测之后又有接线改动，旧结论不作数";
 
 /**
  * 装完验证的一层结论。它只记账，不参与恢复判定：entry.status 与 repair 的

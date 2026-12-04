@@ -12,15 +12,15 @@
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 import { readUserCredentials, resolveConfigHome } from "../config-llm";
+import { errorText } from "../error-text";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
-import { getHost, hostRegistryProblem, hostRootProblem, listHostIds, type HostDef } from "../host-wiring/hosts";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "../host-wiring/verify/index";
 import type { DoctorContext } from "./doctor/context";
 import { runPermissionFix, type PermissionFixResult } from "./doctor/repair";
 import { produceCapability } from "./doctor/capability";
 import { produceData } from "./doctor/data";
-import { hostWiringState, produceHost } from "./doctor/host";
+import { liveVerifyTargets, produceHost, type HostWiringState } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
 import { collectLayers, type DoctorLayer } from "./doctor/layers";
 import { PKG_VERSION } from "../version";
@@ -82,9 +82,13 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // Design: 凭据、cwd、configHome 只算一次，四层共用。库路径解析失败只让宿主证据缺席，
   // 不让数据层那几行跟着变成「未检查」——那边自己会再报一次真实原因。
   let dbPath: string | null = null;
+  let dbPathError: string | undefined;
   try {
     dbPath = resolveDbPath(env);
-  } catch { /* 查不到账本就按「没有证据」说，不报失败 */ }
+  } catch (error) {
+    // 查不到账本就按「没有证据」说，不报失败；数据层拿这句原文报它自己的未检查。
+    dbPathError = errorText(error);
+  }
   const credentialFile = readUserCredentials({ home: configHome });
   const credentials = resolveSearchCredentials(env, {
     home: configHome,
@@ -95,22 +99,11 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // 省得起一堆注定不说明问题的子进程；层里只负责把结论翻成四态。
   const verifyResults = new Map<string, VerifyHostResult>();
   const verifyIo = opts.verifyIo;
+  let hostStates: ReadonlyMap<string, HostWiringState> | undefined;
   if (live && verifyIo !== false) {
-    const candidates: Array<{ host: HostDef; scope: "project" | "user" }> = [];
-    for (const hostId of listHostIds()) {
-      const host = getHost(hostId);
-      if (!host) continue;
-      try {
-        if (hostRegistryProblem(host, env) ?? hostRootProblem(host, env)) continue;
-        const scope = host.files[0]?.scope;
-        if (!scope) continue;
-        if (!hostWiringState(host, { cwd, configHome, env }).wired) continue;
-        candidates.push({ host, scope });
-      } catch {
-        // 层里会把这家宿主报成失败，这里不重复，也不起探针。
-      }
-    }
-    const results = await Promise.all(candidates.map(async ({ host, scope }) => [
+    const plan = liveVerifyTargets({ cwd, configHome, env });
+    hostStates = plan.states;
+    const results = await Promise.all(plan.targets.map(async ({ host, scope }) => [
       host.id,
       await verifyHost(host.id, scope, ["session", "process"], verifyIo),
     ] as const));
@@ -127,7 +120,9 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     endpoints: opts.endpoints,
     env,
     dbPath,
+    ...(dbPathError ? { dbPathError } : {}),
     ...(live ? { verifyResults } : {}),
+    ...(hostStates ? { hostStates } : {}),
     repair,
   };
 

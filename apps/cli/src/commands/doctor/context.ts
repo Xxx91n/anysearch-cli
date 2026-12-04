@@ -11,6 +11,7 @@ import type {
 } from "@anysearch-cli/store";
 import type { ProductIdentity } from "../../build-identity";
 import type { VerifyHostResult } from "../../host-wiring/verify/index";
+import type { HostWiringState } from "./host";
 import type { PermissionFixResult } from "./repair";
 
 export interface DoctorContext {
@@ -31,8 +32,12 @@ export interface DoctorContext {
   env: NodeJS.ProcessEnv;
   /** 观测账本的库路径；没算出来就是 null（宿主层查不到证据，不报失败）。 */
   dbPath: string | null;
+  /** 库路径没算出来时的原文原因；数据层直接用它，不再重复解析一次。 */
+  dbPathError?: string;
   /** --live 现跑的宿主验证结论，按 host id 分组；离线时没有这一项。 */
   verifyResults?: ReadonlyMap<string, VerifyHostResult>;
+  /** --live 命令层已经算过的接线现状；宿主层复用，不重读配置和日志。 */
+  hostStates?: ReadonlyMap<string, HostWiringState>;
   /** 命令层跑修复步骤的结果；没跑 --fix-permissions 就是空对象。 */
   repair: PermissionFixResult;
 }

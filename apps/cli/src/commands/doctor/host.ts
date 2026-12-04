@@ -8,12 +8,20 @@
 import { readLatestClientActivityFile, type ClientActivityEvidence } from "@anysearch-cli/store";
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
-import { getHost, hostRegistryProblem, hostRootProblem, listHostIds, type HostDef } from "../../host-wiring/hosts";
+import {
+  getHost,
+  HOST_CLIENT_IDS,
+  hostRegistryProblem,
+  hostRootProblem,
+  listHostIds,
+  type HostDef,
+} from "../../host-wiring/hosts";
 import {
   checkDetailFirstLine,
   CHECK_LAYER_LABELS,
   currentChecksForHost,
   probeInterruptedForHost,
+  STALE_CHECKS_REASON,
   type JournalCheck,
   type JournalEntry,
 } from "../../host-wiring/journal";
@@ -22,20 +30,11 @@ import type { VerifyHostResult } from "../../host-wiring/verify/index";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
-/**
- * 宿主 id → 观测账本的 client_id。映射表在 @anysearch-cli/store 的 mapMcpClientId；
- * 这里只列对得上的宿主。hook / CLI 路径不写 client_id，所以查不到证据是正常的，
- * 不代表宿主坏了。
- */
-const HOST_CLIENT_IDS: Partial<Record<string, string>> = {
-  claude: "claude_code",
-  codex: "codex",
-};
-
-type HostContext = Pick<DoctorContext, "cwd" | "configHome" | "env"> & {
+type HostContext = Pick<DoctorContext, "cwd" | "configHome" | "env" | "dbPath"> & {
   live?: boolean;
-  dbPath?: string | null;
   verifyResults?: ReadonlyMap<string, VerifyHostResult>;
+  /** --live 命令层已经算过的接线现状；传了就复用，不再读一遍配置和日志。 */
+  hostStates?: ReadonlyMap<string, HostWiringState>;
 };
 
 /** 一个宿主的接线现状；命令层跑 --live 前也用它判断值不值得起探针。 */
@@ -44,6 +43,10 @@ export interface HostWiringState {
   conflictCount: number;
   pendingWrites: boolean;
   wired: boolean;
+}
+
+export function hostConfigProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
+  return hostRegistryProblem(host, env) ?? hostRootProblem(host, env);
 }
 
 export function hostWiringState(
@@ -60,6 +63,31 @@ export function hostWiringState(
     pendingWrites,
     wired: interrupted === null && conflictCount === 0 && !pendingWrites,
   };
+}
+
+/**
+ * --live 要验谁：配置本身没坏、而且当前已经接好。只在这里判一次；
+ * 命令层拿走 targets 起探针，produceHost 复用 states，不再把配置和日志读第二遍。
+ */
+export function liveVerifyTargets(
+  ctx: Pick<DoctorContext, "cwd" | "configHome" | "env">,
+): { targets: Array<{ host: HostDef; scope: "project" | "user" }>; states: ReadonlyMap<string, HostWiringState> } {
+  const targets: Array<{ host: HostDef; scope: "project" | "user" }> = [];
+  const states = new Map<string, HostWiringState>();
+  for (const hostId of listHostIds()) {
+    const host = getHost(hostId);
+    if (!host) continue;
+    try {
+      if (hostConfigProblem(host, ctx.env)) continue;
+      const state = hostWiringState(host, ctx);
+      states.set(host.id, state);
+      const scope = host.files[0]?.scope;
+      if (scope && state.wired) targets.push({ host, scope });
+    } catch {
+      // 层里会把这家宿主报成失败，这里不重复，也不起探针。
+    }
+  }
+  return { targets, states };
 }
 
 function checkSummary(checks: readonly JournalCheck[]): string {
@@ -109,7 +137,7 @@ function translatedChecks(
     return { checks: [], mode: "offline", reason: "还没跑过装完验证（--live 才现跑）" };
   }
   if (history.stale) {
-    return { checks: [], mode: "offline", reason: "上次实测之后又有接线改动，旧结论不作数" };
+    return { checks: [], mode: "offline", reason: STALE_CHECKS_REASON };
   }
   return {
     checks: history.entry.checks ?? [],
@@ -126,11 +154,18 @@ function hostEvidence(host: HostDef, ctx: HostContext): ClientActivityEvidence |
 }
 
 /** 每条宿主只留一条「实际连接」：验证层和宿主证据都翻译进这一行。 */
-function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, reason: string): DiagEntry {
+function actualConnectionEntry(
+  host: HostDef,
+  ctx: HostContext,
+  wired: boolean,
+  reason: string,
+  blocked = false,
+): DiagEntry {
   const translated = translatedChecks(host, ctx, wired, reason);
   // 账本是全局的：宿主在别的项目里真调过一次也算证据，不要求当前项目正好接好。
+  // 但当前接线坏着（冲突 / 中断 / 注册表坏）时，旧证据只能当附注，不能把 failed 盖成 ready。
   const evidence = hostEvidence(host, ctx);
-  const evidenceText = evidence
+  const evidenceText = evidence && !blocked
     ? `；账本里最近一次真实调用：${evidence.lastSeen}（${evidence.operation}）`
     : "";
   const caveat = translated.limitation ? `；注意：${translated.limitation}` : "";
@@ -154,7 +189,7 @@ function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, 
       detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}全过${evidenceText}${caveat}`,
     };
   }
-  if (evidence) {
+  if (evidence && !blocked) {
     return {
       layer: "host",
       name: `宿主 ${host.id} 实际连接`,
@@ -164,14 +199,19 @@ function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, 
     };
   }
   const noEvidence = HOST_CLIENT_IDS[host.id]
-    ? "账本里没有这家的 clientId（hook 路径不记 clientId）"
-    : "这家没有对应的 MCP clientId（hook 路径永远无证据）";
+    ? "账本里没有这家的 clientId（hook 路径不写 clientId）"
+    : "账本里没有认出的 clientId（映射表里没有这家的 clientInfo）";
+  const priorEvidence = blocked && evidence
+    ? `；账本里之前有过真实调用：${evidence.lastSeen}（当前接线没弄好，不能算已连接）`
+    : "";
+  // 接入前的待办只在真接好的宿主上给；没接入/接线坏着时先解决那一件下一步。
+  const reminder = wired ? `；宿主那边还要人做的：${host.todoAfterConnect.join("；")}` : "";
   return {
     layer: "host",
     name: `宿主 ${host.id} 实际连接`,
     state: "unchecked",
     mode: "live",
-    detail: `${translated.reason ?? "没跑装完验证"}；${noEvidence}；宿主那边还要人做的：${host.todoAfterConnect.join("；")}`,
+    detail: `${translated.reason ?? "没跑装完验证"}；${noEvidence}${priorEvidence}${reminder}`,
   };
 }
 
@@ -184,7 +224,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
     if (!host) continue;
     try {
       // Design: 注册表或环境根不对都判 failed，不能落进「配置在位」，也不能起探针。
-      const problem = hostRegistryProblem(host, ctx.env) ?? hostRootProblem(host, ctx.env);
+      const problem = hostConfigProblem(host, ctx.env);
       if (problem) {
         entries.push({
           layer: "host",
@@ -193,11 +233,14 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
           mode: "offline",
           detail: problem,
         });
-        entries.push(actualConnectionEntry(host, ctx, false, "配置没接好，装完验证没跑"));
+        entries.push(actualConnectionEntry(host, ctx, false, "配置没接好，装完验证没跑", true));
       } else {
-        const { interrupted, conflictCount, pendingWrites, wired } = hostWiringState(host, ctx);
+        const state = ctx.hostStates?.get(host.id) ?? hostWiringState(host, ctx);
+        const { interrupted, conflictCount, pendingWrites, wired } = state;
         let unwiredReason = `还没接入；先跑 ans host connect ${host.id}`;
+        let blocked = false;
         if (interrupted) {
+          blocked = true;
           unwiredReason = `上次 ${interrupted.op} 没收尾，装完验证没跑；先跑 ans host repair ${host.id}`;
           entries.push({
             layer: "host",
@@ -207,6 +250,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
           });
         } else if (conflictCount > 0) {
+          blocked = true;
           unwiredReason = `有 ${conflictCount} 处冲突/读不了，装完验证没跑；先看 ans host preview ${host.id}`;
           entries.push({
             layer: "host",
@@ -232,7 +276,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: "配置在位，和候选一致",
           });
         }
-        entries.push(actualConnectionEntry(host, ctx, wired, unwiredReason));
+        entries.push(actualConnectionEntry(host, ctx, wired, unwiredReason, blocked));
       }
     } catch (error) {
       const reason = errorText(error).slice(0, 160);

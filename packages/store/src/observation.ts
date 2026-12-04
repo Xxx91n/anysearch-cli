@@ -2,7 +2,6 @@
 // The internal representation is the schema contract. Exporters translate it
 // to volatile gen_ai.* semantics only at the boundary.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, withInitBusyRetry } from "./sqlite-init.js";
@@ -396,7 +395,6 @@ export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
 ): ClientActivityEvidence | null {
-  if (!existsSync(dbPath)) return null;
   let db: Database.Database;
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });

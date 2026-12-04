@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import {
   SqliteObservationStore,
   OBSERVATION_TESTED_WITH,
@@ -85,6 +86,25 @@ try {
   assert.ok(Number.isFinite(Date.parse(evidence.lastSeen)), "要带可解析的最近时间");
   assert.equal(readLatestClientActivityFile(join(dir, "trace.db"), "codex"), null, "没写过就是没证据");
   assert.equal(readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"), null, "没有库也不能抛");
+
+  const oldDbPath = join(dir, "old.db");
+  const oldDb = new Database(oldDbPath);
+  oldDb.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL)");
+  oldDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json) VALUES (?, ?, ?)")
+    .run("old", "tools/call", JSON.stringify({ endUnixNano: 1_000_000 }));
+  oldDb.close();
+  assert.equal(
+    readLatestClientActivityFile(oldDbPath, "claude_code"), null,
+    "旧库缺 client_id 列时返回 null，不能抛",
+  );
+
+  const badDbPath = join(dir, "bad.db");
+  const badDb = new Database(badDbPath);
+  badDb.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+  badDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json, client_id) VALUES (?, ?, ?, ?)")
+    .run("bad", "tools/call", "not-json", "claude_code");
+  badDb.close();
+  assert.equal(readLatestClientActivityFile(badDbPath, "claude_code"), null, "坏 payload 返回 null，不能抛");
 
   assert.equal(OBSERVATION_TESTED_WITH.length, 4);
   console.log("observation trace/eval round-trip: OK");
