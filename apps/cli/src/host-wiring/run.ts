@@ -443,7 +443,7 @@ function closeInterruptedRecord(
       status: verified ? "done" : "partial",
       ts: new Date().toISOString(),
       // 保留文件自己的 written：中断期间没碰过的文件不能补成「写过」。
-      files: interrupted.files.map((f) => ({ ...f, verified })),
+      files: interrupted.files.map((f) => ({ ...f, verified: f.verified || verified })),
       units,
     });
   }
@@ -458,9 +458,14 @@ function interruptionNotice(pending: JournalEntry, hostId: string, writes: boole
     : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
 }
 
+/** 该文件这次该动却没动：既没写，也没达到目标。 */
+function isUnwritten(file: JournalFileRecord): boolean {
+  return !file.written && !file.verified;
+}
+
 /** 中断原因的人话：从同一条记录里分出「没写」和「写了没验证」，两类都点名。 */
 function interruptionReason(pending: JournalEntry): string {
-  const unwritten = pending.files.filter((file) => !file.written && !file.verified).map((file) => file.path);
+  const unwritten = pending.files.filter(isUnwritten).map((file) => file.path);
   const unverified = pending.files.filter((file) => file.written && !file.verified).map((file) => file.path);
   const parts: string[] = [];
   if (unwritten.length > 0) parts.push(`${unwritten.join("、")} 没写`);
@@ -1225,11 +1230,10 @@ function renderHostStatus(
     host: HostDef;
     wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
+    /** 渲染中断原因用；不进 --json 的 report。 */
+    interruption?: { view: NonNullable<HostStatusWiringHost["interrupted"]>; reason: string };
   }> = [];
   const nextSteps: string[] = [];
-  // 渲染中断原因用：wiring.interrupted.files 只放没写的文件，这里留完整记录
-  // 判断「写完了但没验证」还是「都验证过了、只差收尾」。
-  const pendingInterruptions = new Map<string, JournalEntry>();
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
     if (registryProblem) {
@@ -1246,20 +1250,22 @@ function renderHostStatus(
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home, env);
-    const wiring: HostStatusWiringHost = interrupted
-      ? {
-        host: host.id,
-        conflict,
-        interrupted: {
+    let interruption: { view: NonNullable<HostStatusWiringHost["interrupted"]>; reason: string } | undefined;
+    if (interrupted) {
+      interruption = {
+        view: {
           op: interrupted.op,
           ts: interrupted.ts,
-          files: interrupted.files.filter((f) => !f.written && !f.verified).map((f) => f.path),
+          files: interrupted.files.filter(isUnwritten).map((f) => f.path),
         },
-      }
+        reason: interruptionReason(interrupted),
+      };
+    }
+    const wiring: HostStatusWiringHost = interruption
+      ? { host: host.id, conflict, interrupted: interruption.view }
       : { host: host.id, conflict };
     if (interrupted) {
       attention = true;
-      pendingInterruptions.set(host.id, interrupted);
       nextSteps.push(`ans host repair ${host.id}`);
     }
     let verification: HostStatusVerificationBlock;
@@ -1274,6 +1280,7 @@ function renderHostStatus(
     rendered.push({
       host,
       wiring,
+      ...(interruption ? { interruption } : {}),
       entry: {
         host: host.id,
         // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
@@ -1325,17 +1332,14 @@ function renderHostStatus(
     lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  for (const { host, wiring, entry } of rendered) {
+  for (const { host, wiring, entry, interruption } of rendered) {
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host, env)}）：`);
     if (wiring.registryProblem) {
       lines.push(`  ! 注册表问题：${wiring.registryProblem}`);
       continue;
     }
-    const interrupted = wiring.interrupted;
-    if (interrupted) {
-      const pending = pendingInterruptions.get(host.id);
-      const reason = pending ? interruptionReason(pending) : "有文件写了但没验证";
-      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${reason}——先跑 ans host repair ${host.id} 续上`);
+    if (interruption) {
+      lines.push(`  ! 上次 ${interruption.view.op} 中断（${interruption.view.ts}）：${interruption.reason}——先跑 ans host repair ${host.id} 续上`);
     }
     for (const file of entry.files) {
       for (const unit of file.units) {
