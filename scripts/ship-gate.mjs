@@ -27,7 +27,7 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
-import { entryTargetsOf, isTarballTarget } from "./entry-targets.mjs";
+import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -152,13 +152,13 @@ function failUnverifiable(msg) {
   process.exit(2);
 }
 
-/** Every manifest-declared path must exist inside the extracted tarball. */
-function assertTargetsExist(pkgDir, file, targets) {
-  for (const target of targets) {
-    if (String(target) === "") fail(`${file}: manifest declares an empty target`);
-    if (!isTarballTarget(target)) fail(`${file}: manifest target escapes the tarball: ${target}`);
-    if (!fs.existsSync(path.join(pkgDir, String(target)))) {
-      fail(`${file}: declared target missing in tarball: ${target}`);
+/** Every manifest-declared entry must be safe and exist inside the tarball. */
+function assertTargetsExist(pkgDir, file, entries) {
+  for (const { field, target } of entries) {
+    const problem = targetProblem(target);
+    if (problem) fail(`${file}: ${field} ${problem}: ${target}`);
+    if (!fs.existsSync(path.join(pkgDir, target))) {
+      fail(`${file}: ${field} target missing in tarball: ${target}`);
     }
   }
 }

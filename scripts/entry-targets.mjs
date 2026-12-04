@@ -1,43 +1,43 @@
 // scripts/entry-targets.mjs
 // Entry files a packed manifest declares: main/module/types, bin, and every
-// string value under exports. The step-5 gate asserts each one exists, so a
-// pack that skipped the workspace build cannot pass with no code inside.
+// string value under exports. The step-5 gate asserts each exists, so a pack
+// that skipped the workspace build cannot ship an entry that is not there.
 //
-// Design: assert every non-source target, not a dist/lib whitelist — a future
-// build dir must not silently fall out of the gate.
-//
-// Source type pointers (./src/...) are excluded from main/module/types/exports:
-// apps/plugin lists only src/capabilities.ts under `files`, so src/index.ts is
-// deliberately absent from its tarball; kernel/store/retriever and embedding
-// point exports at src in their working manifests (embedding's publishConfig
-// rewrites it to dist before packing). `bin` is a runtime entry, never a type
-// pointer, so it is kept even under src/. Everything else — dist, lib, bin, a
-// root-level asset, a future build dir — is part of the shipped contract.
-//
-// Only string values are collected from exports; condition keys ("import",
-// "require") pick a value and are not paths.
+// Design: skip source type pointers (./src/...) in main/module/types/exports —
+// a package's `files` may exclude them on purpose (apps/plugin's src/index.ts).
+// `bin` is a runtime entry, so it is always checked. No dist/lib whitelist: a
+// future build dir must not silently fall out of the gate.
 
 const SOURCE_TARGET = /^(?:\.\/)?src\//;
 
 /**
+ * @typedef {{ field: string, target: string }} EntryTarget
+ */
+
+/**
  * @param {{ main?: string, module?: string, types?: string, bin?: string | Record<string, string>, exports?: unknown }} pkg
  *   a packed package.json.
- * @returns {string[]} unique entry targets; source type pointers are excluded,
- *   bin targets are kept even under src/.
+ * @returns {EntryTarget[]} unique entry targets, tagged with the field that
+ *   declared them; source type pointers are excluded, bin is always kept.
  */
 export function entryTargetsOf(pkg) {
-  const entries = [pkg.main, pkg.module, pkg.types];
-  collectStrings(pkg.exports, entries);
-  // bin is a runtime entry, not a type pointer: keep it even under src/ so the
-  // gate does not silently stop checking a declared command.
-  const bins = [];
-  if (typeof pkg.bin === "string") bins.push(pkg.bin);
-  else if (pkg.bin && typeof pkg.bin === "object") Object.values(pkg.bin).forEach((t) => bins.push(t));
-  // Empty values are kept so the gate fails loudly instead of skipping them.
-  return [...new Set([
-    ...entries.filter((t) => typeof t === "string" && !SOURCE_TARGET.test(t)),
-    ...bins.filter((t) => typeof t === "string"),
-  ])];
+  /** @type {EntryTarget[]} */
+  const entries = [];
+  for (const field of ["main", "module", "types"]) {
+    if (typeof pkg[field] === "string" && !SOURCE_TARGET.test(pkg[field])) entries.push({ field, target: pkg[field] });
+  }
+  const exported = [];
+  collectStrings(pkg.exports, exported);
+  for (const target of exported) if (!SOURCE_TARGET.test(target)) entries.push({ field: "exports", target });
+  for (const target of binTargets(pkg.bin)) entries.push({ field: "bin", target });
+
+  const seen = new Set();
+  return entries.filter(({ field, target }) => {
+    const key = field + "\0" + target;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function collectStrings(node, out) {
@@ -46,10 +46,21 @@ function collectStrings(node, out) {
   else if (node && typeof node === "object") for (const value of Object.values(node)) collectStrings(value, out);
 }
 
-/** A manifest target must be a non-empty path inside the tarball. */
-export function isTarballTarget(target) {
+function binTargets(bin) {
+  if (typeof bin === "string") return [bin];
+  if (bin && typeof bin === "object") return Object.values(bin).filter((t) => typeof t === "string");
+  return [];
+}
+
+/**
+ * @param {unknown} target
+ * @returns {string} "" when the target is safe to join under the tarball root,
+ *   otherwise what is wrong with it.
+ */
+export function targetProblem(target) {
   const t = String(target);
-  return t.length > 0
-    && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(t)
-    && !t.split(/[\\/]/).includes("..");
+  if (t === "") return "target is empty";
+  if (/^(?:[A-Za-z]:[\\/]|[\\/])/.test(t)) return "target is absolute";
+  if (t.split(/[\\/]/).includes("..")) return "target escapes the tarball";
+  return "";
 }
