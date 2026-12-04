@@ -6,7 +6,7 @@
 
 - **宿主层**（`apps/cli/src/commands/doctor/host.ts`）：每个宿主只留「配置」和「实际连接」两行；验证结论 `ok → ready`、`failed → failed`、没跑 → `unchecked` + 原因。接线冲突/中断时旧证据只当附注，不把失败盖成已连接。
 - **`--live`**：复用 `host-wiring/verify` 的会话层 + 进程层探针，只验已经接好的宿主；探针失败算失败项，退出码按现有政策退 1。HELP 已写明。
-- **账本证据**（`packages/store/src/observation.ts`）：新增只读的 `readLatestClientActivityFile`，查询 observation 账本的 `client_id`；账本打不开或查不动（没建/读不了/不是库/库坏了）、缺表、旧 schema、坏行、没写过分开报，不冒充失败。
+- **账本证据**（`packages/store/src/observation.ts`）：新增只读的 `readLatestClientActivityFile`，查询 observation 账本的 `client_id`；账本打不开或查询出错、缺表、旧 schema、坏行、没写过分开报，不冒充失败。
 - **文案**（`GLOSSARY.md`）：`待信任` 不再单独出行。
 ## Unreleased — #862: 删掉 `shouldAllowUrl`，网址判定只剩三态一处
 

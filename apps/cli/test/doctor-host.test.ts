@@ -214,8 +214,8 @@ test("produceHost: 账本缺表、旧 schema、坏行各自说清缺什么", () 
       assert.match(detailFor(oldSchemaPath), /缺列（旧库）/);
       assert.match(detailFor(badRowPath), /内容读不出来/);
       assert.match(detailFor(noRowPath), /没有这家的调用记录/);
-      assert.match(detailFor(notSqlitePath), /查不动/);
-      assert.match(detailFor(lockedPath), /查不动/);
+      assert.match(detailFor(notSqlitePath), /查询出错/);
+      assert.match(detailFor(lockedPath), /查询出错/);
     } finally {
       locked.exec("ROLLBACK");
       locked.close();
