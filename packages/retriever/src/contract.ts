@@ -480,6 +480,10 @@ export interface FusedEnvelope {
     // carries the number the upstream gave instead of "a moment".
     providerErrorRetryAfterSeconds?: Record<string, number>;
     elapsedMs: number;
+    // The per-request budget this fanout actually ran with, in milliseconds.
+    // Report assembly reads it first; a host-written envelope may omit it and
+    // the caller's fallback then applies.
+    deadlineMs?: number;
     // sufficiency signal from computeSufficiency.
     sufficiency?: SufficiencySignal;
     // per-provider answer attribution for transparency
@@ -501,7 +505,7 @@ export interface FusedEnvelope {
     };
     // The credential generation this fanout used. `credentialSources` is the
     // resolution record; an absent field means this retriever did not report a
-    // generation (consumers fall back to the engine's own record), while an
+    // generation (consumers fall back to the values their host supplies), while an
     // explicit `null` means the engine has no credential seam. `providerBuildErrors`
     // maps a provider id to the safe reason its arm never built. Both are written
     // once per fanout, so a later swap cannot relabel this result.

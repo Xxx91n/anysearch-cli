@@ -75,7 +75,10 @@ function preRefactorHalves(
   const { queried: queriedProviders, cancelled: cancelledProviders, failed: failedProviders } = envelopeArmLists(envelope.metadata, "search_web");
   const outcome = outcomeOf(envelope);
   const providerElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
-  const generation = envelopeGeneration(envelope, eng);
+  const generation = envelopeGeneration(envelope, {
+    credentialSources: eng.credentialSources,
+    providerBuildErrors: eng.providerBuildErrors,
+  });
   const providerFailures = providerFailureMetadata(failedProviders, generation.providerBuildErrors, envelope.metadata?.providerErrorClasses, envelope.metadata?.providerErrorRetryAfterSeconds);
   const credentialSources = generation.credentialSources;
   const partial = isPartialPool(cancelledProviders);

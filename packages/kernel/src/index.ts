@@ -12,9 +12,11 @@ export * from "./credential-file-notice";
 export * from "./host-env";
 // The credential record as the CLI/MCP tools render it, aliased to retriever's shape.
 export * from "./credential-sources";
-// Pick the per-search generation out of an envelope, falling back to the engine.
+// Pick the per-search credential generation out of an envelope, falling back to
+// the values the caller supplies.
 export * from "./envelope-generation";
-// One search's report value, assembled from its envelope plus engine facts.
+// One search's report value, assembled from its envelope; the host's records
+// are read only where the envelope has none.
 export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.

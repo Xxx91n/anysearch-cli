@@ -123,8 +123,14 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   let lastEnvelope: FusedEnvelope | null = null;
   // The credential generation follows the last round that actually ran, not an
   // earlier envelope whose arm lists happened to be readable.
+  // The engine's startup record, in the shape the envelope helper reads. A
+  // custom retriever that omits these fields falls back to it.
+  const generationFallback = {
+    credentialSources: engine.credentialSources,
+    providerBuildErrors: engine.providerBuildErrors,
+  };
   let lastCredentialSources: EnvelopeCredentialSources | null = null;
-  let lastProviderBuildErrors: Record<string, string> = engine.providerBuildErrors;
+  let lastProviderBuildErrors: Record<string, string> = generationFallback.providerBuildErrors;
   // Any readable round that was cut short means the merged pool is missing
   // results, even when the last round came back whole. The arm list stays
   // last-round only; this flag is the call-level fact.
@@ -169,8 +175,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     rounds++;
     progress.rounds = rounds;
     // A custom RetrieverPort may omit these; the shared helper falls back to
-    // the engine's own record and keeps the key present.
-    const generation = envelopeGeneration(envelope, engine);
+    // the record captured before the loop and keeps the key present.
+    const generation = envelopeGeneration(envelope, generationFallback);
     lastCredentialSources = generation.credentialSources;
     lastProviderBuildErrors = generation.providerBuildErrors;
     // #209: a cancelled research call stops after the aborted round — no

@@ -6,7 +6,7 @@
 // decision 4A: loads domain from domains/<name>.toml convention directory.
 
 import { TavilyProvider, AnySearchProvider, createExaProvider, createExaFetchProvider, createTavilyFetchProvider, createAnySearchFetchProvider } from "@anysearch-cli/retriever/providers";
-import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type EnvelopeCredentialProviderId, type FetchProvider, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
+import { isPositiveWholeInt, redactSecrets, writeStderrDiagnostic, type EnvelopeCredentialProviderId, type FetchProvider, type FusedEnvelope, type SearchProvider, type SearchRequest } from "@anysearch-cli/retriever";
 import { createHash } from "node:crypto";
 import { DEFAULT_REQUEST_TIMEOUT_MS, MAX_REQUEST_TIMEOUT_MS, RetroaererdEngine, type ProviderGeneration } from "./engine";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort } from "./ports";
@@ -367,15 +367,32 @@ function resolveRequestTimeoutMs(raw?: number, capMs = EVAL_REQUEST_TIMEOUT_CAP_
 
 /**
  * The budget to report for one fanout: the wrapper's own value, else the
- * result's copy, both only when they are a positive whole number; else the
- * engine default. Clamped to MAX_REQUEST_TIMEOUT_MS, setTimeout's ceiling; the
- * 15s EVAL_REQUEST_TIMEOUT_CAP_MS is not applied here, so a wrapper that reports
- * two hours is reported as two hours.
+ * result's copy. Both only when they are a positive whole number; else the
+ * engine default.
  */
 export function reportedDeadlineMs(eng: Pick<CompositionResult, "requestTimeoutMs" | "retriever">): number {
-  const retrieverMs = eng.retriever.requestTimeoutMs;
-  if (isPositiveWholeInt(retrieverMs)) return Math.min(retrieverMs, MAX_REQUEST_TIMEOUT_MS);
-  if (isPositiveWholeInt(eng.requestTimeoutMs)) return Math.min(eng.requestTimeoutMs, MAX_REQUEST_TIMEOUT_MS);
+  return firstDeadlineMs(eng.retriever.requestTimeoutMs, eng.requestTimeoutMs);
+}
+
+/**
+ * The budget to report for one fanout: the envelope's recorded value (the
+ * built-in engine writes the budget it ran with), else the caller's fallback,
+ * else the engine default. The live paths use `reportedDeadlineMs` instead.
+ */
+export function envelopeDeadlineMs(
+  metadata: FusedEnvelope["metadata"],
+  fallbackMs?: number,
+): number {
+  return firstDeadlineMs(metadata.deadlineMs, fallbackMs);
+}
+
+// The report's one deadline policy: the first candidate that is a positive whole
+// number of milliseconds, clamped to setTimeout's ceiling; none, and the engine
+// default stands. Shared so both report paths cannot drift on the rule.
+function firstDeadlineMs(...candidates: Array<number | undefined>): number {
+  for (const ms of candidates) {
+    if (isPositiveWholeInt(ms)) return Math.min(ms, MAX_REQUEST_TIMEOUT_MS);
+  }
   return DEFAULT_REQUEST_TIMEOUT_MS;
 }
 

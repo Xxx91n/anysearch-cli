@@ -50,8 +50,11 @@ export type Query = SearchRequest & {
 export interface RetrieverPort {
   search(q: Query): Promise<FusedEnvelope>;
   // The timeout this retriever enforces, when it runs its own timer: fill it in
-  // so the reported budget uses it. A wrapper that only delegates leaves it out,
-  // and the budget then comes from the CompositionResult.
+  // so the fallback budget uses it. The report itself prefers the envelope's
+  // recorded `deadlineMs`, so filling it in does not outrank a delegated
+  // envelope; a wrapper that only delegates leaves this out, and the budget
+  // then comes from the envelope's record, or from the CompositionResult when
+  // the envelope has none.
   readonly requestTimeoutMs?: number;
 }
 

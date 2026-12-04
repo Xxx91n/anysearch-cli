@@ -202,11 +202,14 @@ stay in the text half until its own report migration.
 `providersQueried`, `providersCancelled` and
 `providersFailed` are required on the envelope metadata, empty arrays included:
 a host that implements `RetrieverPort` itself must write all three. The two
-generation fields are optional on a host-written envelope: when a custom
-`RetrieverPort` omits `credentialSources` or `providerBuildErrors`, the tools
-fall back to the engine's own record. For a host that never refreshes, that is
-the startup generation, not a per-search snapshot; the built-in engine always
-writes both fields. Both tools
+generation fields and the budget (`deadlineMs`) are optional on a host-written
+envelope: when a custom `RetrieverPort` omits `credentialSources`,
+`providerBuildErrors` or `deadlineMs`, report assembly reads the host's own
+values instead — the engine's startup generation for the two credential fields,
+and the budget `reportedDeadlineMs` reports for the deadline. A complete
+envelope therefore replays into a report without a live engine. For a host that
+never refreshes, the startup generation is not a per-search snapshot; the
+built-in engine always writes all three fields. Both tools
 fail the call with `retriever envelope metadata missing <field>` when a list is
 absent, or `retriever envelope metadata malformed: <field> must be a string[] of
 provider ids` when one is present but unusable — both name the caller and round
@@ -433,7 +436,12 @@ Rules behind the table:
   came back whole — and it is false when no round completed. `deadlineMs` is a
   per-round budget (8s by default on MCP), not a cap on the call: a multi-round
   `research_web` call can wait up to the round count times that long (up to 24s
-  for 3-round `deep`). Zero queried
+  for 3-round `deep`). `search_web` takes it from the fanout's envelope record
+  (the budget that fanout actually ran with); `research_web` takes it from
+  `reportedDeadlineMs` — the wrapper retriever's own timer when it reports one,
+  otherwise the engine's per-round budget — because its `rounds[]` entries carry
+  no budget of their own, so a wrapper retriever can make the two tools name
+  different numbers. Zero queried
   providers is not an outage, and a cancelled provider never counts as an
   answered one, so a search with any cancelled arm cannot abstain: when nothing
   came back the verdict is `cancelled` — or `failed` when every queried arm failed — never a
