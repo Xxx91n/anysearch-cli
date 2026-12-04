@@ -13,9 +13,9 @@ import { registerAnsChat } from "./ans-chat.tool.js";
 export interface ToolRegistry {
   name: string;
   // #210: the third argument carries the process-level state the transport
-  // entry created once. Every tool is handed it; the ones that need it
-  // (`ans_chat`'s cache, `research_web`'s next-question session) declare the
-  // parameter, every other tool keeps its two-argument registration.
+  // entry created once. Every tool is handed it; the two that need it
+  // (`ans_chat`'s cache, `research_web`'s next-question session) declare it
+  // required, every other tool keeps its two-argument registration.
   register: (server: McpServer, eng: CompositionResult, state: McpToolState) => void;
 }
 

@@ -25,6 +25,7 @@ import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
+import { createMcpToolState } from "../src/tool-state.js";
 
 let passed = 0;
 let failed = 0;
@@ -76,7 +77,9 @@ function chatHarness(): ChatHandler {
     retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
     observation: { recordOperation: async (_op: unknown, cb: (span: unknown) => unknown) => cb(undefined) },
   } as unknown as CompositionResult;
-  registerAnsChat(server, engine);
+  // This suite drives real session builds from ANS_LLM_* (see the probes above),
+  // so it passes the process state explicitly instead of inheriting a default.
+  registerAnsChat(server, engine, createMcpToolState());
   if (!handler) throw new Error("ans_chat handler was not registered");
   return handler;
 }

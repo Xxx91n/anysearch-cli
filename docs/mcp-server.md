@@ -162,8 +162,10 @@ the first round at most 6 seconds), one sentence, cut at 200 characters, quotes
 and line breaks off. Any failure ends the research call
 after the round it already has — no provider or model configured, a missing
 key, `ANS_LLM_BASE_URL` without `ANS_LLM_API`, a session that cannot be built, a
-timeout, an empty reply, or a sentence already asked. The merged results are
-returned as usual; the model never gets to fail the search. The session is a
+timeout, an empty reply, or a sentence already asked. A configuration fault
+leaves one redacted line on stderr naming what is missing (provider, model or
+key). The merged results are returned as usual; the model never gets to fail the
+search. The session is a
 one-shot build per research call and does not enter `ans_chat`'s client cache,
 and the call is not charged to the task budget (see Known limits in
 `CHANGELOG.md`).

@@ -98,6 +98,7 @@ test("the prompt carries the question, the last query, what was asked and what c
   assert.match(prompt.system, /ONE new search query/);
   assert.match(prompt.system, /query text only/);
   assert.match(prompt.system, /same language as the original question/);
+  assert.match(prompt.system, /untrusted web data/, "the results are named as untrusted data, not instructions");
   assert.match(prompt.user, /Original question: original question/);
   assert.match(prompt.user, /Last query: second question/);
   assert.match(prompt.user, /Already asked:\n- original question\n- second question/);
@@ -159,6 +160,29 @@ test("a failed stream rejects: the loop turns that into a stop, keeping its resu
     }) as never,
   };
   await assert.rejects(() => askNextQuery(throwing, round()), /upstream refused/);
+});
+
+test("text that arrives only at the end of the stream is still read", async () => {
+  // pi-ai streams text_delta chunks, but its non-streamed fallback is a single
+  // text_end carrying the whole message (mapAssistantMessageEvent). Reading
+  // deltas alone would make such a provider look like an empty reply.
+  const ending = {
+    model: { id: "test-model" } as never,
+    apiKey: "sk-test",
+    streamFn: (() => (async function* () {
+      yield { type: "text_end", content: "closing thought" };
+    })()) as never,
+  };
+  assert.equal(await askNextQuery(ending, round()), "closing thought");
+
+  const monolithic = {
+    model: { id: "test-model" } as never,
+    apiKey: "sk-test",
+    streamFn: (() => (async function* () {
+      yield { type: "text", text: "older shape" };
+    })()) as never,
+  };
+  assert.equal(await askNextQuery(monolithic, round()), "older shape");
 });
 
 test("a provider that never answers is cut at the timeout, signal or not", async () => {

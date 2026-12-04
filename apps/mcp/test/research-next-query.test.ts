@@ -11,6 +11,7 @@
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { createMcpToolState, type McpToolState } from "../src/tool-state.js";
+import { resolvedConfig } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, LlmSession, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -46,18 +47,7 @@ function sufficiency(verdict: SufficiencySignal["verdict"]): SufficiencySignal {
 
 /** A resolved config with a usable model; pass undefined fields to remove them. */
 function config(partial: Partial<ResolvedLlmConfig> = {}): ResolvedLlmConfig {
-  return {
-    provider: "openai",
-    model: "gpt-test",
-    apiKey: "sk-test",
-    sources: {},
-    configFiles: {
-      user: { layer: "user", status: "missing", present: [], diagnostics: [], displayPath: "~/.ans/config.toml" },
-      project: { layer: "project", status: "missing", present: [], diagnostics: [], displayPath: ".ans/config.toml" },
-    },
-    valueDiagnostics: [],
-    ...partial,
-  };
+  return resolvedConfig({ provider: "openai", model: "gpt-test", apiKey: "sk-test", ...partial });
 }
 
 interface Seen {
@@ -238,6 +228,18 @@ async function main() {
     });
     assert(h.searches.length === 1, "a session that fails to build is no model (got " + h.searches.length + " rounds)");
     assert(h.doc.totalResults === 1 && h.doc.outcome === "answer", "the material from round 1 still comes back");
+  }
+
+  {
+    // A build that never settles is capped by boundedBuild: the round loop must
+    // not hang because a session factory did. 3 seconds, then "no model".
+    const started = Date.now();
+    const h = await runResearch({ createAnsChatSession: () => new Promise<LlmSession>(() => { }) });
+    const elapsed = Date.now() - started;
+    assert(h.searches.length === 1, "a session build that never returns stops the call after round 1 (got " + h.searches.length + ")");
+    assert(h.doc.totalResults === 1, "and the call still returns what round 1 found");
+    assert(elapsed >= 2_900, "the build is capped at the question's 3 seconds (took " + elapsed + "ms)");
+    assert(elapsed < 15_000, "and the cap is what ended it, not a slow test (took " + elapsed + "ms)");
   }
 
   {
