@@ -386,6 +386,7 @@ export interface ClientActivityEvidence {
 /** 账本里查不到时，缺的是哪一环；调用方按这个说人话，别把原因都推给「没写过」。 */
 export type ClientActivityMissing =
   | "db-error"
+  | "query-error"
   | "no-table"
   | "old-schema"
   | "bad-row"
@@ -406,9 +407,14 @@ export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
 ): ClientActivityLookup {
-  let db: Database.Database | undefined;
+  let db: Database.Database;
   try {
-    db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
+    // 100ms 就够：doctor 只回答「有没有证据」，不该在锁上等 5 秒。
+    db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 100 });
+  } catch {
+    return { found: false, reason: "db-error" };
+  }
+  try {
     const table = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'observability_traces'",
     ).get();
@@ -438,10 +444,10 @@ export function readLatestClientActivityFile(
     if (Number.isNaN(seen.getTime())) return { found: false, reason: "bad-row" };
     return { found: true, traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
   } catch {
-    // 打开失败和查询失败都归 db-error：找不到库、读不了、不是 sqlite 库都算这一类。
-    return { found: false, reason: "db-error" };
+    // 库已经打开，是这次查询没成（被锁、结构坏）；和「库根本打不开」分开报。
+    return { found: false, reason: "query-error" };
   } finally {
-    db?.close();
+    db.close();
   }
 }
 

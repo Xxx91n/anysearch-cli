@@ -120,9 +120,24 @@ try {
   writeFileSync(notSqlitePath, "this is not sqlite", "utf8");
   assert.deepEqual(
     readLatestClientActivityFile(notSqlitePath, "claude_code"),
-    { found: false, reason: "db-error" },
-    "库打不开时说是库的问题，不冒充坏行",
+    { found: false, reason: "query-error" },
+    "文件不是 SQLite 时能打开、查询失败，报 query-error，不冒充坏行",
   );
+
+  const lockedPath = join(dir, "locked.db");
+  const locked = new Database(lockedPath);
+  locked.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+  locked.exec("BEGIN EXCLUSIVE");
+  try {
+    assert.deepEqual(
+      readLatestClientActivityFile(lockedPath, "claude_code"),
+      { found: false, reason: "query-error" },
+      "库打得开但查询被锁时，和打不开分开报",
+    );
+  } finally {
+    locked.exec("ROLLBACK");
+    locked.close();
+  }
 
   const badDbPath = join(dir, "bad.db");
   const badDb = new Database(badDbPath);
