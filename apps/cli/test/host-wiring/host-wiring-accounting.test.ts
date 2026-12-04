@@ -117,6 +117,14 @@ test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也�
   assert.ok(merged);
   assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
   assert.equal(merged.id, "entry-partial", "其余字段仍取最近一条");
+
+  // remove 行按设计 units 为空；写后没验证也不能当成「全都没写对」抹掉旧基线。
+  appendEntry(root, {
+    id: "entry-remove-unverified", ts: "2026-12-04T00:00:02.000Z", op: "remove", host: "claude",
+    status: "partial", files: [{ ...file, verified: false }], units: {},
+  });
+  const afterRemove = baselineEntryFor(root, "claude", target, ["mcp:anysearch", "hook:SessionStart"]);
+  assert.deepEqual(afterRemove?.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
 });
 
 test("写盘后验证失败的行是反向证据：不从更早账本借回旧基线、不判「你改过」", async () => {

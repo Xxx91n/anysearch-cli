@@ -981,13 +981,6 @@ export async function runHostOperation(
       verified = false;
       for (const problem of check.problems) human(`  ! ${file.absPath}：${problem}\n`);
     }
-    if (recordsUnits) {
-      // 单元级记账：验证通过的留基线，失败的删掉；不因同文件另一条失败就丢对的。
-      for (const u of actingUnits) {
-        if (!check.failedIds.has(u.unit.id)) unitsAfter[u.unit.id] = candidateCanonicalOf(u.unit);
-      }
-      for (const id of check.failedIds) delete unitsAfter[id];
-    }
   }
 
   // journal 收尾先落 done：探针最长 60 秒，不能让它把「配置已经写完」拖成

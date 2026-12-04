@@ -415,7 +415,7 @@ test("失败 detail 打到终端只留前几行，完整内容在 journal", asyn
   assert.match(lastEntry(f).checks?.[0].detail ?? "", /line5 SECRET/, "journal 里留完整原文");
 });
 
-test("写盘失败（ENOSPC）：目标字节不变，journal 停在 planned，repair 能续", async () => {
+test("写盘失败（ENOSPC）：目标字节不变，备份进 journal，repair 能续", async () => {
   const f = prepared();
   const before = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
   let writes = 0;
@@ -436,9 +436,12 @@ test("写盘失败（ENOSPC）：目标字节不变，journal 停在 planned，r
   assert.match(f.lines.join("\n"), /写盘失败——ENOSPC/);
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), before);
 
-  const planned = lastEntry(f);
-  assert.equal(planned.status, "planned");
-  assert.equal(planned.files.find((file) => file.path.endsWith("mcp.json"))?.written, false);
+  const failed = lastEntry(f);
+  assert.equal(failed.status, "partial", "备份一落盘就要进 journal，不能再停在 planned");
+  const mcpRecord = failed.files.find((file) => file.path.endsWith("mcp.json"));
+  assert.equal(mcpRecord?.written, false);
+  assert.ok(mcpRecord?.backup, "备份路径必须进 journal");
+  assert.ok(existsSync(mcpRecord.backup), "备份文件真的在");
 
   const repaired = await runHostOperation("repair", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,

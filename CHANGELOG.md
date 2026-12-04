@@ -31,10 +31,18 @@
 - `packages/kernel/test/fetch-runtime.test.ts`：新增一条「用户自己写的主机不问人」——提示里写了 `https://evil.example/secret`，名单里只有 `allowed.example`，断言没问人、没入队、工具执行了。
 - **挪走的两条，说清楚**：`deny 压 user 标签` 和 `user 标签放行` 都不是三态能表达的东西——label 已经不是入参，前者跟「deny 压 allow」是同一组输入，留着只是重复，它由 `pi-session-sdk` 的 C3d 盯着（用户写了也拦 deny）；后者以前只被测在已删的那个函数的 label 分支里，现在改由上面那条 kernel 用例测产品路径。
 
+## Unreleased — #815: journal 记账按真实方向和已验证事实
+一句话说清：**账本不再诬告用户。修复续收一次中断的移除时，记的是「移除」而不是命令名「修复」，下一次续收不会把刚删的条目又接回去；只有没动过或写后验证通过的单元才记基线，验证没过的候选不再记成「我们写过的」；基线按单元跨记录合并，中断后没写到的单元不丢；收尾按当前文件事实重算；写盘失败不再留下没人认领的临时文件和备份。journal 字段一个没加，旧账本不迁移。**
+### Changed
+- **操作方向**（`apps/cli/src/host-wiring/run.ts`）：新建的 planned / partial / done / checks 行都记 `effectiveMode`；幂等探测记录的也是有效方向。
+- **单元基线**（`apps/cli/src/host-wiring/run.ts`、`journal.ts`）：`units` 只收 unchanged 和写后验证通过的单元，同文件里验证失败的单元单独剔除、通过的照常入账；`baselineEntryFor` 按 unit 跨 entry 合并，并把「写过但没验证过」的行当作反向证据，不从更早账本借回旧基线。
+- **收尾与失败路径**（`apps/cli/src/host-wiring/run.ts`）：幂等收尾按当前重读的计划重算全量 `units`，不把中断行的部分基线固化成 done；`writeAtomic` 失败删 tmp，备份一落盘就进 journal。
+### Tests
+- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`（新文件）：repair 续收 remove 的方向、验证失败后的归因、基线跨 entry 合并与 remove 不清基线、收尾重算、同文件通过单元保留、tmp 清理与备份入账。
+- `apps/cli/test/host-wiring/host-wiring-verify.test.ts`：ENOSPC 写盘失败后 journal 停在 `partial` 且带备份路径，不再是没有任何备份信息的 `planned`。
+
 ## Unreleased — #814: 宿主接线支持整文件单元
-
 一句话说清：**宿主配置行现在能把一份 markdown 文件整份算成自己的：文件不在就新增，内容等于候选就不动，等于上次基线就替换，被改过就保留现场。CRLF 和 LF 视为同一份内容，Windows 上 checkout 过的文件不会被误判成你改过。现有四个宿主行为不变，今天还没有宿主用上这条路径。**
-
 ### Changed
 
 - **宿主注册表**（`apps/cli/src/host-wiring/hosts.ts`）：`HostDef` 加 `tier`（wired / instruction），文件格式加 `markdown`，写入单元加 `whole-file`。整文件单元只能配 markdown，一个文件只能有一个；instruction 宿主的规则档正文不会被当成钩子命令。
