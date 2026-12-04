@@ -1265,13 +1265,22 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     if (declaresDist && !fs.existsSync(path.join(pkgDir, "dist"))) {
       fail(`${file}: dist/ declared in manifest but missing in tarball`);
     }
-    // A declared entry point must exist. Without this, a gate run that skipped
+    // A declared build entry must exist. Without this, a gate run that skipped
     // the workspace build could pack a tarball with no code and still pass.
-    // dsh-plugin ships `lib/` (main + types), not `dist/` (#882).
-    for (const field of ["main", "module", "types"]) {
-      const target = pkg[field];
-      if (typeof target === "string" && !fs.existsSync(path.join(pkgDir, target))) {
-        fail(`${file}: ${field} target missing in tarball: ${target}`);
+    // `exports` counts: cli/mcp have no `main`, their JS entry is `exports["."]`.
+    // Only dist/ and lib/ targets are asserted — source exports (kernel, store,
+    // retriever, embedding's dev shape) are not build outputs.
+    const buildOutput = (t) => typeof t === "string" && /^(?:\.\/)?(?:dist|lib)\//.test(t);
+    const entryTargets = [pkg.main, pkg.module, pkg.types];
+    const collectExportTargets = (node) => {
+      if (typeof node === "string") entryTargets.push(node);
+      else if (Array.isArray(node)) node.forEach(collectExportTargets);
+      else if (node && typeof node === "object") Object.values(node).forEach(collectExportTargets);
+    };
+    collectExportTargets(pkg.exports);
+    for (const target of entryTargets.filter(buildOutput)) {
+      if (!fs.existsSync(path.join(pkgDir, target))) {
+        fail(`${file}: build entry missing in tarball: ${target}`);
       }
     }
     // bundled-CLI publish shape. The four apps + embedding are the publish
