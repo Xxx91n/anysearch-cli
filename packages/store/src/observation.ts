@@ -402,18 +402,18 @@ export type ClientActivityLookup =
  * （doctor 不该为了回答「这家宿主真的来过吗」就去迁移或做备份）。
  *
  * Design: hook / CLI 路径的 client_id 是 NULL——hook 永远查不到证据；
- * 查不到时把「缺库 / 缺表 / 旧库缺列 / 坏行 / 没写过」分开报，不冒充失败。
+ * 查不到时按 ClientActivityMissing 说清缺哪一环，别都推给「没写过」；查不到不冒充失败。
  */
 export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
 ): ClientActivityLookup {
-  if (!existsSync(dbPath)) return { found: false, reason: "no-db" };
   let db: Database.Database;
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
   } catch {
-    return { found: false, reason: "db-error" };
+    // 打开失败后才判文件在不在：之前 stat 通过、打开时被删或换掉，也能说对。
+    return { found: false, reason: existsSync(dbPath) ? "db-error" : "no-db" };
   }
   try {
     const table = db.prepare(

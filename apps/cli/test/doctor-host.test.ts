@@ -193,12 +193,22 @@ test("produceHost: 账本缺表、旧 schema、坏行各自说清缺什么", () 
       .run("bad", "tools/call", "not-json", "claude_code");
     badRow.close();
 
+    const noRowPath = join(home, "no-row.db");
+    const noRow = new Database(noRowPath);
+    noRow.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+    noRow.close();
+
+    const notSqlitePath = join(home, "not-sqlite.db");
+    writeFileSync(notSqlitePath, "this is not sqlite", "utf8");
+
     const detailFor = (path: string) => produceHost({
       cwd: project, configHome: home, env: {}, db: { path },
     }).find((entry) => entry.name === "宿主 claude 实际连接")?.detail ?? "";
     assert.match(detailFor(noTablePath), /还没有观测表/);
     assert.match(detailFor(oldSchemaPath), /缺列（旧库）/);
     assert.match(detailFor(badRowPath), /内容读不出来/);
+    assert.match(detailFor(noRowPath), /没有这家的调用记录/);
+    assert.match(detailFor(notSqlitePath), /打不开或查不动/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
