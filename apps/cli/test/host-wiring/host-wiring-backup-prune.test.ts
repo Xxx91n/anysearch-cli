@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHostOperation } from "./run-without-probes.js";
 import {
@@ -167,6 +167,30 @@ test("被别的账本行引用的 entry 不删", () => {
 
   assertGone([dirs[0]!, dirs[2]!, dirs[3]!, dirs[4]!]);
   assert.ok(existsSync(dirs[1]!), "被引用的旧代留着");
+});
+
+test("backups/ 里的目录链接不跟：删的是链接，不碰它指向的用户目录", (t) => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const { ids } = generations(root, 2); // 22 代真备份，窗口 20
+  // 用户自己的目录，被一个名字像备份代的链接指过来。
+  const userDir = join(f.projectRoot, "user-data");
+  mkdirSync(userDir, { recursive: true });
+  writeFileSync(join(userDir, "keep.txt"), "user data", "utf8");
+  const link = join(root, "backups", "op-link");
+  try {
+    symlinkSync(userDir, link, process.platform === "win32" ? "junction" : "dir");
+  } catch (e) {
+    t.skip(`这个平台建不了目录链接：${(e as Error).message}`);
+    return;
+  }
+  // 时间最老：如果代码把链接当目录、又跟着它走，它就在删除名单里。
+  recordGeneration(root, "op-link", -1, join(link, "config.json.bak"));
+
+  pruneBackups(root, ids[ids.length - 1]!);
+
+  assert.ok(existsSync(join(userDir, "keep.txt")), "链接指向的用户目录原样在");
+  assert.ok(existsSync(link), "链接本身不是真目录，不进删除名单");
 });
 
 test("不碰目录外的东西：别的工具、用户手放的文件、账本里没有的目录", () => {
