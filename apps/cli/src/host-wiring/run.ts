@@ -735,9 +735,9 @@ export async function runHostOperation(
     const result = effectiveMode === "remove"
       ? { checks: [] }
       : await runVerifyChecks(host, verifyLayers, opts.verifyIo);
-    // 规则档没有会话线格式：显式要 session 档也要说清跳过，不能悄悄把请求丢掉。
+    // 规则档没有 MCP / 会话线：显式要验证档也要说清跳过，不能悄悄把请求丢掉。
     if (host.tier === "instruction" && effectiveMode !== "remove" && verifyLayers.length > 0) {
-      human("装完验证：instruction 宿主只有规则档，没有会话线格式，跳过探测。\n");
+      human("装完验证：instruction 宿主只有规则档，没有 MCP / 会话线，跳过探测。\n");
     }
     for (const line of renderVerifyChecks(result.checks, result.limitation)) human(line + "\n");
     return result;

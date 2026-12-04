@@ -214,10 +214,10 @@ test("instruction 宿主跑 session 档会说明跳过，而不是一声不响",
   assert.match(f.lines.join(""), /跳过探测/);
 });
 
-test("instruction 宿主不跑会话层验证，不会因为没有 hook 记失败", async (t) => {
+test("instruction 宿主不跑任何探测层，不会记假失败", async (t) => {
   const host = row();
   register(t, host);
-  const result = await verifyHost(host.id, "project", ["session"], { productRoot: "not-used" });
+  const result = await verifyHost(host.id, "project", ["session", "process"], { productRoot: "not-used" });
   assert.deepEqual(result.checks, []);
 });
 

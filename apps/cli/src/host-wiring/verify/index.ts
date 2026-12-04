@@ -142,6 +142,9 @@ export async function verifyHost(
   if (layers.length === 0) return { checks: [] };
   const def = listHostIds().includes(host) ? getHost(host) : undefined;
   if (!def || !def.files.some((file) => file.scope === scope)) return { checks: [] };
+  // instruction 宿主只有规则档：没有 MCP、也没有钩子，哪一层探测都没有可验的东西。
+  // 没跑的层不写 check（不写 ok 也不写 failed），由调用方负责说清跳过。
+  if (def.tier === "instruction") return { checks: [] };
 
   const productRoot = io.productRoot ?? installedProduct().packageRoot;
   const spawn = io.spawn ?? defaultVerifySpawn;
@@ -172,9 +175,6 @@ export async function verifyHost(
         })));
         continue;
       }
-
-      // 规则档没有会话线格式：instruction 宿主不跑会话层，也不记一条假失败。
-      if (def.tier === "instruction") continue;
 
       // 能走到这里的宿主一定在 SESSION_PAYLOADS：SESSION_HOSTS == listHostIds()
       // 由测试钉住，真漏了先红测试，不再留一条永远走不到的分支。

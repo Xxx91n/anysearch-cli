@@ -263,9 +263,10 @@ export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): stri
 }
 
 /**
- * 这个宿主注册的 hook bin 名（不带参数）。从 candidate 里已经写好的命令回读，
- * 不再单开一张 host → bin 的表；`ans-hook-session-start` 是会话启动钩子，
- * 不是会话层要喂的那条，跳过。
+ * 这个宿主注册的 hook bin 名（不带参数）。只对 wired 宿主成立：instruction 宿主
+ * 没有钩子，调用方要先按 tier 过滤（verifyHost 已经在门口拦了）。从 candidate 里
+ * 已经写好的命令回读，不再单开一张 host → bin 的表；`ans-hook-session-start` 是
+ * 会话启动钩子，不是会话层要喂的那条，跳过。
  */
 export function hookCommandFor(host: string): string | undefined {
   if (!Object.hasOwn(HOSTS, host)) return undefined;
