@@ -201,6 +201,8 @@ export function currentChecksForHost(
  * 但基线不能跟着清零——不然再接入时全部单元都会被当成「没有我们写过的
  * 记录」报冲突，正常的再次接入被卡死。所以基线从最近一次 connect/repair
  * 的记录里回溯；targetPath 防止宿主换根后借用旧根的基线。
+ * 每行只记自己写对/没动的单元：中断的 partial 可能只带一部分，按 unit 跨
+ * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。
  */
 export function baselineEntryFor(root: string, host: string, targetPath: string): JournalEntry | null {
   const { entries } = readJournal(root);
@@ -210,7 +212,9 @@ export function baselineEntryFor(root: string, host: string, targetPath: string)
     && Object.keys(e.units ?? {}).length > 0
     && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
-  return ours[ours.length - 1];
+  const units: Record<string, string> = {};
+  for (const entry of ours) Object.assign(units, entry.units ?? {});
+  return { ...ours[ours.length - 1]!, units };
 }
 
 /** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */

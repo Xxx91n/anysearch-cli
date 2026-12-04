@@ -1,0 +1,178 @@
+// 记账真实性（#815）：op 记有效方向、units 只记真写对的、基线按 unit 合并、
+// 收尾重算、失败路径不留孤儿 tmp / 备份。
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { runHostOperation } from "./run-without-probes.js";
+import { removeJsoncPath, parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
+import { appendEntry, baselineEntryFor, wiringRoot, type JournalEntry } from "../../src/host-wiring/journal.js";
+import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
+
+function journalLines(root: string): JournalEntry[] {
+  return readFileSync(join(root, "journal.jsonl"), "utf8")
+    .trimEnd().split("\n").filter(Boolean).map((line) => JSON.parse(line) as JournalEntry);
+}
+
+test("repair 续收中断的 remove：新记的 op 仍是 remove，下一次 repair 不会接回去", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+
+  // 模拟 remove 写了一半：mcp 的条目删了，settings 还没动。
+  const removed = removeJsoncPath(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), ["mcpServers", "anysearch"]);
+  assert.ok(removed.ok);
+  writeProjectFile(f.projectRoot, "mcp.json", removed.text);
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-remove-half", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+
+  // 第一次 repair 续收 remove，但 settings 写盘失败——新记的 partial 必须还是 remove。
+  const lines1: string[] = [];
+  const r1 = await runHostOperation("repair", "claude", {
+    stdout: (t) => lines1.push(t), projectRoot: f.projectRoot, home: f.home,
+    write: { rename: { rename: () => { throw new Error("injected rename failure"); } } },
+  });
+  assert.equal(r1.code, 1, lines1.join("\n"));
+  const failedEntry = journalLines(root).at(-1)!;
+  assert.equal(failedEntry.op, "remove", "op 记有效方向，不记命令名 repair");
+
+  // 第一次失败没把 dir 弄坏，下一次 repair 仍按 remove 走，不会把刚删的条目接回去。
+  const lines2: string[] = [];
+  const r2 = await runHostOperation("repair", "claude", {
+    stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(r2.code, 0, lines2.join("\n"));
+  const done = journalLines(root).at(-1)!;
+  assert.equal(done.status, "done");
+  assert.equal(done.op, "remove");
+  const mcp = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  assert.ok(mcp.ok);
+  const mcpValue = mcp.value as { mcpServers?: Record<string, unknown> };
+  assert.equal(mcpValue.mcpServers?.anysearch, undefined, "removal not re-connected");
+  const settings = parseJsonc(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"));
+  assert.ok(settings.ok);
+  const settingsValue = settings.value as { hooks?: Record<string, unknown> };
+  assert.equal(settingsValue.hooks?.PostToolUse, undefined, "resumed remove finished");
+});
+
+test("写后验证没过：不把候选写进基线，下一轮按「没有写入记录」归因而不是「你改过」", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  // 写盘成功，但 mcp 的文件内容被换成另一种「认得出本工具」的条目——自检会失败。
+  const wrong = JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--not-the-candidate"], env: {} } },
+  }, null, 2);
+  const lines1: string[] = [];
+  const r1 = await runHostOperation("connect", "claude", {
+    stdout: (t) => lines1.push(t), projectRoot: f.projectRoot, home: f.home,
+    write: {
+      writeFile: (path, text) => {
+        writeFileSync(path, path.includes("mcp.json") ? wrong : text, "utf8");
+      },
+    },
+  });
+  assert.equal(r1.code, 1, lines1.join("\n"));
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const failedEntry = journalLines(root).at(-1)!;
+  assert.equal(failedEntry.status, "partial");
+  assert.equal(failedEntry.units?.["mcp:anysearch"], undefined, "验证失败的候选不能入基线");
+  assert.ok(failedEntry.units?.["hook:PreToolUse"], "验证通过的单元照常入基线");
+
+  // 下一轮：mcp 的内容是我们写的但没验证通过、又没有更早基线 → 诚实说「没有写入记录」。
+  const lines2: string[] = [];
+  const r2 = await runHostOperation("repair", "claude", {
+    stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(r2.code, 1, lines2.join("\n"));
+  const text = lines2.join("\n");
+  assert.ok(text.includes("没有写入记录"), "归因是没有写入记录");
+  assert.ok(!text.includes("你改过"), "不诬告用户改过");
+});
+
+test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也不丢旧基线", () => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const target = join(f.projectRoot, "mcp.json");
+  const file = { path: target, scope: "project" as const, written: true, verified: true };
+  appendEntry(root, {
+    id: "entry-full", ts: "2026-12-04T00:00:00.000Z", op: "connect", host: "claude",
+    status: "done", files: [file], units: { "mcp:anysearch": "A", "hook:SessionStart": "B" },
+  });
+  appendEntry(root, {
+    id: "entry-partial", ts: "2026-12-04T00:00:01.000Z", op: "connect", host: "claude",
+    status: "partial", files: [file], units: { "mcp:anysearch": "A2" },
+  });
+  const merged = baselineEntryFor(root, "claude", target);
+  assert.ok(merged);
+  assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
+  assert.equal(merged.id, "entry-partial", "其余字段仍取最近一条");
+});
+
+test("幂等收尾重算全量 units：不把中断行的部分基线固化成 done", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const journalFile = join(root, "journal.jsonl");
+  const doneUnits = JSON.parse(readFileSync(journalFile, "utf8").trimEnd().split("\n").pop()!).units as Record<string, string>;
+  // 模拟：文件全写完了，但进程死在收尾前；部分基线还是错的。
+  writeFileSync(journalFile, "", "utf8");
+  appendEntry(root, {
+    id: "op-closeout-gap", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: true },
+    ],
+    units: { "bogus:unit": "stale" },
+  });
+  const lines: string[] = [];
+  const r = await runHostOperation("repair", "claude", { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.equal(r.code, 0, lines.join("\n"));
+  const last = journalLines(root).at(-1)!;
+  assert.equal(last.status, "done");
+  assert.equal(last.op, "connect");
+  assert.equal(last.units?.["bogus:unit"], undefined, "中断行的假基线不带进 done");
+  assert.deepEqual(Object.keys(last.units ?? {}).sort(), Object.keys(doneUnits).sort(), "按当前文件事实重算全量");
+});
+
+test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const lines: string[] = [];
+  const r = await runHostOperation("connect", "claude", {
+    stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home,
+    write: { rename: { rename: () => { throw new Error("injected rename failure"); } } },
+  });
+  assert.equal(r.code, 1, lines.join("\n"));
+  const leftovers = readdirSync(f.projectRoot, { recursive: true }) as string[];
+  for (const name of leftovers) {
+    assert.ok(!name.includes(".tmp-anshost-"), `no unclaimed tmp: ${name}`);
+  }
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const last = journalLines(root).at(-1)!;
+  assert.equal(last.status, "partial");
+  const backed = last.files.filter((file) => file.backup);
+  assert.ok(backed.length > 0, "备份必须进 journal");
+  for (const file of backed) assert.ok(existsSync(file.backup!), `backup exists: ${file.backup}`);
+  const onDisk = readdirSync(join(root, "backups"), { recursive: true }) as string[];
+  const referenced = new Set(journalLines(root).flatMap((entry) => entry.files.map((file) => file.backup).filter(Boolean)));
+  for (const name of onDisk) {
+    const abs = join(root, "backups", name);
+    if (!existsSync(abs) || !name.endsWith(".bak")) continue;
+    assert.ok(referenced.has(abs), `backup claimed by journal: ${abs}`);
+  }
+});
