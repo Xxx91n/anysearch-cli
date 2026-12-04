@@ -53,9 +53,9 @@ const shipGateYml = read(".github/workflows/ship-gate.yml");
 assert(/^\s{2}memory-eval:/m.test(shipGateYml), "ship-gate.yml must keep the memory-eval job");
 assert(/^\s{4}name:\s*memory-eval\b/m.test(shipGateYml), "memory-eval check name must start with memory-eval");
 assert(!shipGateYml.includes("node-version: 24"), "ship-gate.yml must not pin Node 24");
-// the macOS spillover probe is a third job again (restored by the PR #174
-// repair after the promotion reversal) — assert EVERY node-version pin is 22
-// rather than a fixed job count (no 24, no other version).
+// ship-gate.yml keeps ship-gate and memory-eval after macos-spillover-probe
+// moved to its own scheduled workflow (#879) — assert EVERY node-version pin
+// is 22 (no 24, no other version).
 const pins = shipGateYml.match(/node-version: \d+/g) ?? [];
 assert(pins.length >= 2 && pins.every((p) => p === "node-version: 22"), "every ship-gate.yml job pins Node 22 (" + pins.join(", ") + ")");
 
