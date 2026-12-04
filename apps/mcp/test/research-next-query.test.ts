@@ -211,6 +211,14 @@ async function main() {
   }
 
   {
+    // A broken TOML throws out of the resolver. That is a configuration fault a
+    // research call must not turn into a failed search.
+    const h = await runResearch({ resolveLlmConfig: () => { throw new Error("config.toml is broken"); } });
+    assert(h.searches.length === 1, "a resolver fault is no model (got " + h.searches.length + " rounds)");
+    assert(h.doc.totalResults === 1 && h.doc.outcome === "answer", "and the material still comes back");
+  }
+
+  {
     const h = await runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) });
     assert(h.searches.length === 1, "a config with no key is no model (got " + h.searches.length + " rounds)");
     assert(h.builds === 0, "and builds no session");

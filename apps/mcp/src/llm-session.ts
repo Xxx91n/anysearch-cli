@@ -60,9 +60,14 @@ export function buildLlmSession(state: McpToolState, opts: LlmSessionOptions): P
 }
 
 /**
- * The whole sequence for a caller that owns no cache: resolve the layered
- * config into options, then build one session. `research_web`'s next-question
- * call is the only such caller today.
+ * A caller that owns no cache still has to turn config into options before it
+ * builds. `research_web`'s next-question call is the only such caller today.
+ *
+ * Design: the CONFIG RESOLUTION itself stays at each caller — `ans_chat` reads
+ * the resolved config for far more than the session (config-gap copy, the
+ * credential-file fault, the failure context), and `research_web` wants the
+ * resolver's warnings on stderr only. What must not drift is the mapping and
+ * the build, and those are here.
  */
 export function createOneShotLlmSession(
   state: McpToolState,

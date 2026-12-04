@@ -24,9 +24,12 @@ function describe(e: unknown): string {
 
 /**
  * Build a session, but never wait longer than the question's own budget for it.
- * A session build is local work (dynamic imports, a registry); the race is here
- * so that a build that does hang still costs the research call 3 seconds, not
- * the rest of the day.
+ *
+ * Design: this is a SECOND 3-second cap, not the question's. The build is local
+ * work (dynamic imports, a registry) and normally instant, so the two caps are
+ * not merged into one deadline: the worst first round is 3s of build plus 3s of
+ * model, and a later round is 3s. Claiming one shared budget here would be
+ * untrue the moment a build took its full cap.
  */
 function boundedBuild(work: Promise<LlmSession>): Promise<LlmSession> {
   return Promise.race([
@@ -53,6 +56,10 @@ export async function createResearchNextQuerySource(
 ): Promise<NextResearchQuery | null> {
   let cfg: ResolvedLlmConfig;
   try {
+    // Design: config resolution stays at the caller rather than inside the
+    // shared session module. ans_chat reads the WHOLE resolved config (config
+    // gap copy, credential fault, failure context); only the options and the
+    // build are common, and those are what llm-session.ts owns.
     // The resolver's own warnings are already sanitized at the source (the
     // store never quotes a key); they go to stderr like ans_chat's do.
     cfg = state.resolveLlmConfig({ ...host, warn: (message) => writeStderr(message) });

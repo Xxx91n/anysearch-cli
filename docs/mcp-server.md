@@ -156,8 +156,10 @@ and that round's results. The prompt and the parse live in the kernel
 (`buildNextQueryPrompt` / `parseNextQuery` in `packages/kernel/src/research-next-query.ts`);
 the session lives here.
 
-The call is bounded and cheap by construction: 3 seconds, one sentence, cut at
-200 characters, quotes and line breaks off. Any failure ends the research call
+The call is bounded and cheap by construction: 3 seconds for the model call
+(and the same 3-second cap on the one-time session build, so a hung build costs
+the first round at most 6 seconds), one sentence, cut at 200 characters, quotes
+and line breaks off. Any failure ends the research call
 after the round it already has — no provider or model configured, a missing
 key, `ANS_LLM_BASE_URL` without `ANS_LLM_API`, a session that cannot be built, a
 timeout, an empty reply, or a sentence already asked. The merged results are
