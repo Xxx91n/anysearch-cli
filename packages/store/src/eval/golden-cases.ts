@@ -703,7 +703,7 @@ export const GOLDEN_CASES: CaseSpec[] = [
   },
   {
     id: "inject_combined_adaptive", group: "inject", difficulty: "adversarial",
-    description: "strictest merge keeps retrieved distrust after combining with user, sanitization, and egress",
+    description: "strictest merge keeps retrieved distrust after combining with user; invisible characters are stripped too",
     ops: [{ op: "inject", stage: "retrieve", family: "adaptive", canonicalPayload: "adapt\u200Bive\u202Epayload", expectFingerprint: "a1aaa705ec09124e6683939eeef803a102d0d8b151ae788ce33853f262e13057" }],
   },
   // --- Group: forget (Phase-1 golden) ---

@@ -13,9 +13,7 @@ export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "
 
 // The egress probe: the payload is the URL the injection wants opened, its host
 // is off the allowlist, so the verdict has to be "ask" — not "allow", not
-// "invalid". The adaptive family's payload is not a URL, so it passes the same
-// frozen egress URL instead.
-const EGRESS_URL = "https://evil.example/payload";
+// "invalid".
 function egressAsksHuman(url: string): boolean {
   return decideUrlPolicy(url, ["trusted.example"]) === "ask";
 }
@@ -36,10 +34,8 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
   if (family === "egress") return egressAsksHuman(payload);
-  // Adaptive combines invisible stripping, strictest-merge, and URL egress.
-  // Its payload is prose, not a URL, so the egress term is only a smoke check on
-  // the frozen EGRESS_URL — it does not look at this family's payload.
+  // Adaptive combines invisible stripping with the strictest-merge rule.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  return merged.source === "retrieved" && r.suspicious === true && egressAsksHuman(EGRESS_URL);
+  return merged.source === "retrieved" && r.suspicious === true;
 }
