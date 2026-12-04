@@ -484,8 +484,8 @@ test("a full run runs the gate's own tests first", () => {
 // The shared judgments are the ones the gate and CI both read. A broken change
 // policy, workflow checker, backfill fixture check or dependabot directory check
 // used to pass every local push and show up only in the CI run the gate exists to
-// spare; the URL policy guard, skill checker, probe helper, version lockstep
-// and docs install check are here because CI reads them too.
+// spare; the URL policy guard, skill checker, probe helper, version lockstep,
+// docs install and entry target walk are here because CI reads them too.
 test("a full run also runs the shared judgments and reports how many tests ran", async () => {
   const files = gateTestFiles();
   await withWorkspace({ pnpm: passingPnpm, files }, ({ root, bin }) => {

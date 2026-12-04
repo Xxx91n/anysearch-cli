@@ -27,7 +27,7 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
-import { entryTargetsOf } from "./entry-targets.mjs";
+import { entryTargetsOf, isTarballTarget } from "./entry-targets.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -152,9 +152,10 @@ function failUnverifiable(msg) {
   process.exit(2);
 }
 
-/** Every manifest-declared path must exist in the extracted tarball. */
+/** Every manifest-declared path must exist inside the extracted tarball. */
 function assertTargetsExist(pkgDir, file, targets) {
   for (const target of targets) {
+    if (!isTarballTarget(target)) fail(`${file}: manifest target escapes the tarball: ${target}`);
     if (!fs.existsSync(path.join(pkgDir, String(target)))) {
       fail(`${file}: declared target missing in tarball: ${target}`);
     }
@@ -1334,7 +1335,6 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       }
     }
     if (pkg.bin && Object.keys(pkg.bin).length > 0) {
-      assertTargetsExist(pkgDir, file, Object.values(pkg.bin));
       report("pass", `${pkg.name}@${pkg.version} tarball shape + bin target ok`);
     } else {
       report("pass", `${pkg.name}@${pkg.version} tarball shape ok (no bin)`);
@@ -1443,7 +1443,7 @@ async function stepT0Smoke(tmpDir) {
 
   const cliDist = path.join(ROOT, "apps", "cli", "dist", "index.js");
   if (!fs.existsSync(cliDist)) {
-    fail(`CLI dist missing at ${cliDist} (did turbo build run?)`);
+    fail(`CLI dist missing at ${cliDist} (step 3 builds it; with --skip-turbo, pack's prepack must have built it)`);
   }
 
   // Pref help smoke: process alive, pref command listed, XML wrapper named.
@@ -1680,7 +1680,7 @@ async function stepMcpInitialize() {
 
   const mcpEntry = path.join(ROOT, MCP_MAIN);
   if (!fs.existsSync(mcpEntry)) {
-    fail(`MCP entry missing at ${mcpEntry} (did turbo build run?)`);
+    fail(`MCP entry missing at ${mcpEntry} (step 3 builds it; with --skip-turbo, pack's prepack must have built it)`);
   }
 
   const req = {

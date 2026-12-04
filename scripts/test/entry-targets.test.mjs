@@ -4,7 +4,7 @@
 // shipped build entry does turn into a checked path.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { entryTargetsOf } from "../entry-targets.mjs";
+import { entryTargetsOf, isTarballTarget } from "../entry-targets.mjs";
 
 test("cli/mcp shape: exports entry and its .d.ts are collected", () => {
   const pkg = {
@@ -35,6 +35,24 @@ test("root-level exported asset is still checked", () => {
   assert.deepEqual(entryTargetsOf(pkg), ["./cordis.patch.yml"]);
 });
 
+test("bin map without ./ prefix is collected", () => {
+  const pkg = { bin: { ans: "bin/ans.cjs", "ans-mcp": "dist/index.js" } };
+  assert.deepEqual(entryTargetsOf(pkg), ["bin/ans.cjs", "dist/index.js"]);
+});
+
+test("bin given as a bare string is collected", () => {
+  assert.deepEqual(entryTargetsOf({ bin: "bin/ans.cjs" }), ["bin/ans.cjs"]);
+});
+
 test("a missing manifest declares nothing", () => {
   assert.deepEqual(entryTargetsOf({}), []);
+});
+
+test("targets that escape the tarball are rejected", () => {
+  for (const bad of ["../outside.js", "dist/../../outside.js", "/abs/index.js", "C:\\abs\\index.js"]) {
+    assert.equal(isTarballTarget(bad), false, bad);
+  }
+  for (const good of ["./dist/index.js", "bin/ans.cjs", "lib/index.js", "cordis.patch.yml"]) {
+    assert.equal(isTarballTarget(good), true, good);
+  }
 });
