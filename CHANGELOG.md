@@ -1,3 +1,33 @@
+## Unreleased — #860: 深研不再把同一句话换个后缀再问
+
+一句话说清：**`research_web` 的每一轮都要问一句新的。第 1 轮照原问题逐字问；之后没有下一句新问题就停，不再拼个 `(round 2)` 把同一句话再问一遍。一轮没带来新网址也停。`rounds[]` 每项多一个 `query`，写清这一轮实际发出去的那句。这个仓库现在还没有写下一句的来源（宿主模型由下一票接上），所以 `deep` / `standard` 实际只跑第 1 轮——`depth` 从此是「最多几轮」，不是「保证几轮」。**
+
+### Changed
+
+- **深研循环多一道缝**（`packages/kernel/src/research-rounds.ts`）：`runResearchRounds` 接受可空的 `nextQuery` 回调，入参是这一轮的问题、这一轮的结果（副本，来源排序也不会动到引擎的数组）、已经问过的问句和这次调用的取消信号；返回下一句检索词或 `null`。回调缺省、返回空、返回一句问过的话、或者抛错，都按「没有下一句」处理，直接停——换题失败不丢已经合并的材料。失败提示走 `writeStderrDiagnostic` 并过 `redactSecrets`（stderr 断了带不崩进程，错误原文里的 key 也不进日志），有测试钉住。缝自己的超时由宿主来源负责（类型注释写死），kernel 不加钟。判重按 `trim` 后的句子：多几个空格的重复句算重复，纯空白和非字符串都不算问题；第 1 轮仍按调用方给的原始字节发出。数到 `depth` 上限时不再多问一次模型。kernel 只排顺序和停机，写句子是宿主的事。
+- **停机顺序**（同上）：调用方取消 → 本轮没有新增网址 → `sufficiency.verdict === "correct"` → 没有下一句 → 到 `depth` 上限。预算停仍走原来的错误通道。一轮无新增时不会再去问下一句，省掉一次白花的模型调用。
+- **后缀生成删掉**（`packages/kernel/src/research-depth.ts`）：`nextQuery(round, question)` 整个删除；`(round N)` 后缀从代码里消失。`RESEARCH_DEPTH_DESCRIPTION` 改成「brief（最多 1 轮）/ standard（最多 2 轮）/ deep（最多 3 轮），一轮没带来新网址或没有新问题就提前停」。
+- **报告多一个字段**（`packages/retriever/src/search-report.ts`、`packages/kernel/src/search-report.ts`）：`RoundReport` 增加 `query`，由装配函数传入；`SearchReport.input.query` 从此是必填（装配点缺了编译不过）。顶层的 `query` 也从这一轮的 `round.query` 读，两个字段不可能对不上。`SearchReport.input` 顺手收口成 `query` / `mode` / `vertical`，删掉从没有生产者的 `question` / `depth`。`search_web` 的 `rounds[0].query` 就是命令发出去的那句；`research_web` 每项写这一轮实际发出去的那句。两个工具的文本 JSON 和 `structuredContent` 仍是同一份 `rounds` 数组。CLI 人读不经过 `rounds`，逐字不变。
+- **文档和词表**（`docs/mcp-server.md`、`GLOSSARY.md`）：`research_web` 的参数表和轮次报告说明改成「最多 N 轮」并点名 `query`；任务预算那节说明没有换题来源时只跑一轮。模型读到的 `research_web` 工具描述（`KernelToolDescriptions`）和能力表跟 docs 同一口径：三条停因只有 `RESEARCH_STOP_RULES` 一份源码，docs 那格也改成同一句；工具描述说明「后续轮问的是宿主给出的新问题（最多 `depth` 轮）」，引用在文本输出里；能力表只留路由需要的信息——合并结果、文本里的引用、证据检查，trigger 收成「要引用才敢用结果」。手写的「deep research … with a written answer」也改掉了：这个工具不写答案。生成出来的 `apps/plugin/AGENTS.md` 和 `skills/ans/SKILL.md` 由同一份能力表重写。
+
+### Tests
+
+- `packages/kernel/test/research-rounds.test.ts`：假 retriever 记下每次查询；无来源时每个深度只跑第 1 轮且逐字发原问题；第 2 轮拿到新问题才开跑；同一句回来即停；带空格的重复句、纯空白和非字符串都不算新问题；问题本身带空格时第 1 轮仍原样发出、来源返回 trim 后的同一句仍算重复；回调抛错时停住并保住已合并的结果；一轮没新增网址即停；`correct` 和「没新增」都先于「问下一句」；换题期间调用方取消则不再开下一轮，来源能拿到同一个取消信号；`rounds[].query` 是发出去的那句；回调拿到的 `query` / `results` / `asked` 对得上；abstain 标记和合并结果的结局仍是最后一轮窗口。
+- `apps/mcp/test/research-depth.test.ts`：每个深度在没有换题来源时都只跑一轮，`rounds[0].query` 是原问题逐字。
+- `apps/mcp/test/research-rounds-report.test.ts`：两半冻结字面量按单轮重钉，只多 `rounds[].query`；读不出来的那一轮仍不出假报告、`partial` 仍缺席。
+- `apps/mcp/test/failure-semantics.test.ts`、`provider-elapsed.test.ts`、`tool-task-budget.test.ts`：多轮场景改成单轮能表达的那部分；跨轮窗口（最后一轮的臂名单、abstain、耗时、预算）留在 kernel 测试里。
+- `packages/retriever/test/search-report.test.ts`、`packages/kernel/test/search-report.test.ts`、`apps/cli/test/search-render.test.ts`、`apps/mcp/test/search-report-source.test.ts`：夹具补 `query`，并断言 `rounds[].query`。
+
+### Known limits
+
+- 下一句问句的来源还没接（下一票接宿主模型，带 3 秒超时、失败即停）。在那之前 `deep` / `standard` 与 `brief` 一样只跑一轮；`roundsStarted` 如实写 1。
+- 换题调用不进任务预算，也不伪造一条记录。
+
+#### 回溯影响
+
+没有换题来源时，`deep` / `standard` 返回的结果会比以前少（以前第 2、3 轮多半是同一批链接，经跨轮去重后所剩无几）。这是有意为之：重复问句买不到新材料。
+
+
 ## Unreleased — #813: `ans doctor` 的宿主层翻验证结论
 
 一句话说清：**宿主层不再一句「未验证」；`待信任` 并进 `实际连接` 一行，上次/本次的会话层与进程层结论翻成四态，observation 账本里有 clientId 记录就升级成「已连接」并附时间。`--live` 现在同时跑信息源免费面探测和宿主验证。**

@@ -103,25 +103,10 @@ async function main() {
     assert(doc.deadlineMs === 500, "3: text half agrees on deadlineMs");
   }
 
-  // 4. research_web: an early round cut, the last round whole. The merged pool
-  // is still short, so the call reports partial — even though the last round's
-  // arm list (the one on the wire) is empty.
-  {
-    const round1 = envelope({
-      providersCancelled: ["b"],
-      results: [{ title: "one", url: "https://example.com/1", source: "anysearch" }],
-    });
-    const round2 = envelope({
-      results: [{ title: "two", url: "https://example.com/2", source: "anysearch" }],
-    });
-    const res = await captureHandlers(makeEngine([round1, round2], 3000)).research_web({ question: "q", depth: "standard" });
-    assert(res?.structuredContent?.partial === true, "4: one cut round makes the whole call partial");
-    assert(res?.structuredContent?.deadlineMs === 3000, "4: the budget is the engine's per-round budget");
-    assert(
-      JSON.stringify(res?.structuredContent?.providersCancelled) === JSON.stringify([]),
-      "4: the arm list is still last-round only, so partial and the list answer different questions",
-    );
-  }
+  // 4. The "early round cut, last round whole" window lives in
+  // packages/kernel/test/research-rounds.test.ts: the tool reaches one round
+  // until a next-question source is wired (#860), so two rounds cannot be staged
+  // here.
 
   // 5. A hand-built CompositionResult without the budget field: the surface
   // still reports a number (the engine's default), never a dropped key.

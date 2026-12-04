@@ -10,7 +10,7 @@ Research and fetch information from many sources, with persistent memory.
 ## When to use
 
 - The user asks to search the web, research a topic, or look up current events
-- The user needs deep research across several steps, with a written answer
+- The user needs deep research with citations before relying on the result
 - The user wants earlier search results from memory
 - The user needs the organization's own knowledge base
 - The user has a research question that needs several tool calls
@@ -19,7 +19,7 @@ Research and fetch information from many sources, with persistent memory.
 ## Tools
 
 - **search_web** — Search the web right now across several sources, drop duplicates and merge the ranked lists into one order. Without MCP: `ans search --json`.
-- **research_web** — Deep research: runs for several rounds, checks the sources and writes up what it found.
+- **research_web** — Deep research: returns merged results, with the citations in its text output, and an evidence check.
 - **recall_memory** — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
 - **query_knowledge** — Search the organization's own knowledge base through the active domain's retrieval adapter.
 - **ans_chat** — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; with operation="consolidate" it saves selected stored materials as long-term knowledge (name a session or memory ids; allowSingleEvidence lets one reliable material correct existing knowledge; there is no whole-archive mode). Without MCP: `ans chat -p` or `ans consolidate --session <id> | --memory <id>`.
@@ -27,7 +27,7 @@ Research and fetch information from many sources, with persistent memory.
 ## Decision tree
 
 1. You need fresh facts, current events, or a quick answer -> search_web
-2. The question needs several rounds of searching and a written answer -> research_web
+2. You need citations before relying on the result -> research_web
 3. You may have looked this up before, or you want to reuse an earlier result -> recall_memory
 4. The answer should come from internal documents, not the open web -> query_knowledge
 5. The work needs several tools in a row, or the results are worth keeping and you can name the scope: a session or memory ids -> ans_chat

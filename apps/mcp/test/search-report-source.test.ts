@@ -290,6 +290,7 @@ test("both halves carry the same one-round report", async () => {
 
   const round = text.rounds[0];
   assert.equal(round.round, 1);
+  assert.equal(round.query, "q", "the round names the query search_web sent");
   assert.deepEqual(round.arms.queried, ["tavily", "exa"]);
   assert.deepEqual(round.arms.answered, ["tavily"]);
   assert.deepEqual(round.arms.failed, ["exa"]);

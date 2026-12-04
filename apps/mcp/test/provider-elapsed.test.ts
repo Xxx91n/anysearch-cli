@@ -3,8 +3,10 @@
 // What this pins:
 //   - search_web: providerElapsedMs passes through keyed by provider id, and
 //     a cut arm has no key (not 0, not null);
-//   - research_web: the last completed round's table, never a union across
-//     rounds — a leg that answered in round 1 does not ride into round 2's map;
+//   - research_web: the completed round's table, carried by both halves; the
+//     last-round-vs-union window lives in the kernel loop, which the tool
+//     cannot reach with more than one round until a next-question source is
+//     wired (#860);
 //   - the text half (content[0].text) carries the same map as structuredContent.
 //
 // Test setup: the real registered handlers, invoked in-process with a mock
@@ -80,29 +82,23 @@ async function main() {
       "search_web: the text half agrees; got " + JSON.stringify(doc.providerElapsedMs));
   }
 
-  // research_web: round 1 answers with exa, round 2 answers with tavily and cuts
-  // exa. The map is round 2's, so exa is gone even though it answered earlier.
+  // research_web: the answered arm's own 5ms rides the one round and both
+  // halves. The last-round-vs-union window is kernel behavior; the tool reaches
+  // one round until the host wires a next-question source (#860), so this pins
+  // the per-round table and its agreement between halves.
   {
-    const rounds = [
-      envelope({ elapsed: { exa: 5 }, url: "https://example.com/1" }),
-      envelope({ elapsed: { tavily: 12 }, cancelled: ["exa"], url: "https://example.com/2" }),
-    ];
-    let call = 0;
     const handler = handlerOf(registerResearchWeb, engineWith(async () =>
-      rounds[Math.min(call++, rounds.length - 1)]));
+      envelope({ elapsed: { exa: 5 }, url: "https://example.com/1" })));
     const res = (await handler({ question: "q", depth: "standard" })) as any;
     assert(res.isError !== true, "research_web: merged results are a success");
     const doc = JSON.parse(res.content[0].text);
-    assert(doc.rounds.length === 2, "research_web: both rounds ran; got " + doc.rounds);
+    assert(doc.rounds.length === 1, "research_web: one round ran; got " + doc.rounds);
+    assert(doc.rounds[0]?.query === "q", "research_web: the round names the query it sent");
     assert(JSON.stringify(doc.rounds[0]?.timing?.providerElapsedMs) === JSON.stringify({ exa: 5 }),
-      "research_web: the first round keeps its own timing");
-    assert(JSON.stringify(doc.rounds[1]?.timing?.providerElapsedMs) === JSON.stringify({ tavily: 12 }),
-      "research_web: the second round keeps its own timing");
-    assert(JSON.stringify(res.structuredContent?.providerElapsedMs) === JSON.stringify({ tavily: 12 }),
-      "research_web: structuredContent is the last round's table; got " + JSON.stringify(res.structuredContent?.providerElapsedMs));
-    assert(!Object.hasOwn(res.structuredContent?.providerElapsedMs ?? {}, "exa"),
-      "research_web: an earlier round's arm does not ride into the last round's map");
-    assert(JSON.stringify(doc.providerElapsedMs) === JSON.stringify({ tavily: 12 }),
+      "research_web: the round keeps its own timing");
+    assert(JSON.stringify(res.structuredContent?.providerElapsedMs) === JSON.stringify({ exa: 5 }),
+      "research_web: structuredContent carries that round's table; got " + JSON.stringify(res.structuredContent?.providerElapsedMs));
+    assert(JSON.stringify(doc.providerElapsedMs) === JSON.stringify({ exa: 5 }),
       "research_web: the text half agrees; got " + JSON.stringify(doc.providerElapsedMs));
   }
 

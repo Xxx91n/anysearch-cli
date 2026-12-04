@@ -1,10 +1,15 @@
-// #205: research_web executes the round count its model-facing schema
-// promises — brief = 1, standard = 2, deep = 3 — while a `correct`
-// sufficiency verdict still stops the loop early.
+// #860: each research round asks a new question, and the call stops when there
+// is none. Until the host wires a next-question source, a call holds only the
+// first round's question, so every depth runs exactly one round and sends it
+// verbatim — `depth` is a cap, not a promise. The fixture answers with a fresh
+// URL every call, so "nothing new came back" is not what stops it: the missing
+// source is.
+//
 // Test setup: real registered tool handler, invoked in-process with a counting
 // retriever (external behavior: how many search calls the engine sees).
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
@@ -15,10 +20,16 @@ function assert(cond: boolean, msg: string) {
   passed++; return true;
 }
 
+interface ToolResult {
+  content?: Array<{ type: string; text: string }>;
+  structuredContent?: { rounds: unknown[] };
+}
+type Handler = (args: unknown) => Promise<ToolResult>;
+
 const fakeSpan = {
   traceId: "t", spanId: "s",
   addEvent: () => { }, setAttributes: () => { },
-  startSpan: async (_o: any, cb: any) => cb(fakeSpan),
+  startSpan: async (_o: unknown, cb: (span: typeof fakeSpan) => unknown) => cb(fakeSpan),
   finish: () => { },
 };
 
@@ -39,14 +50,16 @@ function makeEngine(verdictFor: (call: number) => SufficiencySignal["verdict"]) 
     search: async (_q: Query): Promise<FusedEnvelope> => {
       calls++;
       return {
-        results: [],
+        // A fresh URL per call: a round that brought nothing new would stop the
+        // loop by itself, and these tests are about the missing source.
+        results: [{ url: "https://a.example/" + calls, title: "r" + calls, snippet: "s", source: "exa" }],
         answers: [],
         metadata: {
           providersQueried: ["exa"],
           providersFailed: [],
           providersCancelled: [],
           elapsedMs: 1,
-          outcome: "empty",
+          outcome: "answer",
           sufficiency: sufficiency(verdictFor(calls)),
         },
       };
@@ -70,46 +83,45 @@ async function runResearch(
   args: Record<string, unknown>,
 ) {
   const { eng, calls } = makeEngine(verdictFor);
-  let handler: ((a: unknown) => Promise<unknown>) | null = null;
-  const fakeServer = { registerTool: (_n: string, _c: unknown, h: any) => { handler = h; } };
-  registerResearchWeb(fakeServer as any, eng);
-  const res = (await handler!(args)) as any;
-  return { calls: calls(), res, doc: JSON.parse(res.content[0].text) };
+  let handler: Handler | null = null;
+  const fakeServer = {
+    registerTool: (_n: string, _c: unknown, h: Handler) => { handler = h; },
+  };
+  registerResearchWeb(fakeServer as unknown as McpServer, eng);
+  const res = await handler!(args);
+  return { calls: calls(), res, doc: JSON.parse(String(res.content?.[0]?.text)) };
 }
 
 async function main() {
-  // Non-correct verdict: the configured round count is executed exactly.
   const nonCorrect = () => "ambiguous" as const;
 
-  const brief = await runResearch(nonCorrect, { question: "q", depth: "brief" });
-  assert(brief.calls === 1, "brief executes 1 retrieval round (got " + brief.calls + ")");
-  assert(brief.doc.rounds.length === 1, "brief reports one per-round report in the result text");
-  assert(brief.res.structuredContent.rounds.length === 1, "brief's structuredContent carries the same one round");
-  assert(JSON.stringify(brief.res.structuredContent.rounds) === JSON.stringify(brief.doc.rounds), "both halves carry the same round reports");
-  assert(brief.doc.depth === "brief", "brief result echoes depth");
+  for (const depth of ["brief", "standard", "deep"] as const) {
+    const r = await runResearch(nonCorrect, { question: "q", depth });
+    assert(r.calls === 1, depth + " runs the one round it can ask (got " + r.calls + ")");
+    assert(r.doc.roundsStarted === 1, depth + " counts the round that ran");
+    assert(r.doc.rounds.length === 1, depth + " reports the round it ran");
+    assert(r.res.structuredContent.rounds.length === 1, depth + "'s structuredContent carries the same round");
+    assert(
+      JSON.stringify(r.res.structuredContent.rounds) === JSON.stringify(r.doc.rounds),
+      depth + ": both halves carry the same round reports",
+    );
+    assert(
+      r.doc.rounds[0].query === "q",
+      depth + " sends the question verbatim; got " + JSON.stringify(r.doc.rounds[0].query),
+    );
+    assert(r.doc.depth === depth, depth + " result echoes depth");
+  }
 
-  const standard = await runResearch(nonCorrect, { question: "q", depth: "standard" });
-  assert(standard.calls === 2, "standard executes 2 retrieval rounds (got " + standard.calls + ")");
-  assert(standard.doc.rounds.length === 2, "standard reports two per-round reports in the result text");
-
-  const deep = await runResearch(nonCorrect, { question: "q", depth: "deep" });
-  assert(deep.calls === 3, "deep executes 3 retrieval rounds (got " + deep.calls + ")");
-  assert(deep.doc.rounds.length === 3, "deep reports three per-round reports in the result text");
-
-  // No depth argument keeps the documented default of deep.
+  // No depth argument keeps the documented default; the cap still does not
+  // create a question the call does not have.
   const omitted = await runResearch(nonCorrect, { question: "q" });
-  assert(omitted.calls === 3, "omitted depth defaults to deep = 3 rounds (got " + omitted.calls + ")");
+  assert(omitted.doc.depth === "deep", "omitted depth defaults to deep");
+  assert(omitted.calls === 1, "deep still runs the one question it has (got " + omitted.calls + ")");
 
-  // A correct verdict still stops before the configured count.
-  const deepCorrectFirst = await runResearch((c) => (c === 1 ? "correct" : "ambiguous"), { question: "q", depth: "deep" });
-  assert(deepCorrectFirst.calls === 1, "deep stops after round 1 when the verdict is correct (got " + deepCorrectFirst.calls + ")");
-  assert(deepCorrectFirst.doc.rounds.length === 1, "early-stopped deep reports one round");
-
-  const deepCorrectSecond = await runResearch((c) => (c === 2 ? "correct" : "ambiguous"), { question: "q", depth: "deep" });
-  assert(deepCorrectSecond.calls === 2, "deep stops after round 2 when the verdict turns correct (got " + deepCorrectSecond.calls + ")");
-
-  const standardCorrectFirst = await runResearch((c) => (c === 1 ? "correct" : "ambiguous"), { question: "q", depth: "standard" });
-  assert(standardCorrectFirst.calls === 1, "standard stops after round 1 when the verdict is correct (got " + standardCorrectFirst.calls + ")");
+  // A correct verdict still stops the call; here it simply agrees with the
+  // source's absence.
+  const correct = await runResearch(() => "correct", { question: "q", depth: "deep" });
+  assert(correct.calls === 1, "a correct verdict stops after round 1 (got " + correct.calls + ")");
 
   console.log("--- mcp research_web depth tests: " + passed + " passed, " + failed + " failed ---");
   if (failed > 0) process.exit(1);

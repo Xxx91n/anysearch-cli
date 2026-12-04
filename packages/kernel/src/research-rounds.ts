@@ -1,8 +1,10 @@
 // The research_web round loop: how many rounds run, what each one asks, how
-// their results merge, and the arm state of the last readable round. Lifted out
-// of the MCP tool so the loop can be tested without a server; the tool keeps
-// the argument check, the budget gate, the task/observation wrapper, the
-// rendering and the error channels.
+// their results merge, and the arm state of the last readable round. Round 1
+// asks the question verbatim; a later round exists only when the injected
+// next-question source writes a new sentence. Lifted out of the MCP tool so
+// the loop can be tested without a server; the tool keeps the argument check,
+// the budget gate, the task/observation wrapper, the rendering and the error
+// channels.
 //
 // Two windows point in opposite directions and must stay that way: the failure
 // metadata is a union across rounds, while the arm lists describe only the last
@@ -18,12 +20,12 @@ import type {
   SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
-import { isPartialPool, pickUnseenUrlResults } from "@anysearch-cli/retriever";
+import { isPartialPool, pickUnseenUrlResults, redactSecrets, writeStderrDiagnostic } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
 import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
 import { envelopeGeneration } from "./envelope-generation";
-import { nextQuery, researchRoundCount, type ResearchDepth } from "./research-depth";
+import { researchRoundCount, type ResearchDepth } from "./research-depth";
 import { buildRoundReport } from "./search-report";
 import type { Query, RetrievalObservationSink } from "./ports";
 
@@ -43,6 +45,31 @@ const RESEARCH_RESULTS_SHOWN = 10;
  * windows are deliberately not aligned. */
 const RESEARCH_CITATIONS_SHOWN = 5;
 
+/** What a round hands the next-question source. */
+export interface NextQueryRound {
+  /** The query this round sent, verbatim. */
+  query: string;
+  /** This round's own results, before cross-round dedupe. */
+  results: NormalizedResult[];
+  /** Every query already asked, trimmed for comparison; the first is the
+   * question, and a later entry is a sentence the source wrote. */
+  asked: readonly string[];
+  /** The call's abort signal, so a source can stop when the caller leaves. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Where the next round's question comes from: a new search sentence, or null
+ * when there is none. Who writes it is the host's business (a model, later);
+ * the kernel owns only the order and the stop rules. The source owns its own
+ * timeout and cancellation: the kernel adds no clock around this await, so a
+ * host that calls a model must bound it itself and honour `signal`. A query
+ * already in `asked` is read as null — asking it again buys nothing.
+ */
+export type NextResearchQuery = (
+  round: NextQueryRound,
+) => string | null | Promise<string | null>;
+
 export interface ResearchRoundsInput {
   question: string;
   depth: ResearchDepth;
@@ -51,6 +78,9 @@ export interface ResearchRoundsInput {
   span?: RetrievalObservationSink;
   signal?: AbortSignal;
   engine: ResearchRoundsEngine;
+  /** Round 1 always sends `question`. A later round runs only when this returns
+   * a new sentence; absent means no source, so the call stops after round 1. */
+  nextQuery?: NextResearchQuery;
   /**
    * Written with the rounds started so far after each round's search returns
    * (an aborted round counts). A throw leaves it readable by the caller.
@@ -138,6 +168,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   let rounds = 0;
   const readableRounds: Array<{
     round: number;
+    query: string;
     envelope: FusedEnvelope;
     arms: EnvelopeArmLists;
     providerBuildErrors: Record<string, string>;
@@ -157,14 +188,21 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // Set when a round's envelope cannot be read for its arm lists: the round's
   // results are still merged, but its arm state is unknown.
   let armStateUnknown: ArmStateUnknown | null = null;
-  const mergeRound = (envelope: FusedEnvelope) => {
-    allResults = allResults.concat(pickUnseenUrlResults(seenUrls, envelope.results ?? []));
+  // Every query already asked, trimmed for comparison. The first is the
+  // question as asked; round 1 still goes out with the caller's exact bytes.
+  const asked = new Set<string>([question.trim()]);
+  let roundQuery = question;
+  // Rounds dedupe on the URL identity using the same rule as the engine.
+  const mergeNewResults = (envelope: FusedEnvelope): number => {
+    const fresh = pickUnseenUrlResults(seenUrls, envelope.results ?? []);
+    allResults = allResults.concat(fresh);
+    return fresh.length;
   };
 
   for (let roundIndex = 0; roundIndex < maxRounds; roundIndex++) {
     const roundNo = roundIndex + 1;
     const envelope = await engine.retriever.search({
-      query: nextQuery(roundIndex, question),
+      query: roundQuery,
       mode: "deep" as const,
       maxResults: 10,
       ...(vertical ? { vertical } : {}),
@@ -192,7 +230,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
       armStateUnknown = { round: roundNo, message: e instanceof Error ? e.message : String(e) };
-      mergeRound(envelope);
+      mergeNewResults(envelope);
       break;
     }
     // Only a readable round may hand over its sufficiency, abstain and
@@ -209,6 +247,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
     lastRoundProviderElapsedMs = envelope.metadata?.providerElapsedMs ?? {};
     readableRounds.push({
       round: roundNo,
+      query: roundQuery,
       envelope,
       arms,
       providerBuildErrors: generation.providerBuildErrors,
@@ -227,11 +266,44 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       anyProviderAnswered = true;
     }
 
-    // Rounds dedupe on the URL identity using the same rule as the engine.
-    mergeRound(envelope);
-
-    // Stop early when sufficiency verdict is "correct" (engine D5).
+    // Stop order, cheapest first: the caller's cancellation already returned
+    // above; a round that brought no new URL bought nothing; a `correct`
+    // verdict says the evidence is enough; only then is it worth asking for a
+    // new question.
+    const fresh = mergeNewResults(envelope);
+    if (fresh === 0) break;
     if (envelope.metadata?.sufficiency?.verdict === "correct") break;
+    // A question asked after the last allowed round would never run, so the
+    // cap is checked before the source: no extra model call for a round the
+    // depth cannot start.
+    if (roundNo >= maxRounds) break;
+    let next: string | null | undefined;
+    try {
+      next = await input.nextQuery?.({
+        query: roundQuery,
+        // A copy: a source that sorts or filters in place must not reorder the
+        // round's own envelope, which the merge and the report still read.
+        results: [...(envelope.results ?? [])],
+        asked: [...asked],
+        ...(signal ? { signal } : {}),
+      });
+    } catch (e) {
+      // The question source is best-effort: a host model that times out or
+      // throws must not cost the caller the material already merged. No
+      // sentence means no next round, the same as an empty answer. The note
+      // goes through the guarded writer: a closed stderr must not crash either.
+      next = null;
+      writeStderrDiagnostic("[anysearch] research next-question source failed: " + redactSecrets(e instanceof Error ? e.message : String(e)) + "\n");
+    }
+    // #209 still holds across the host await: a caller who left while the
+    // source was writing gets no further round.
+    if (signal?.aborted) break;
+    // No source, no question, or a repeat: stop rather than pay for it. A
+    // non-string is no question; a padded copy is still a repeat.
+    const sentence = typeof next === "string" ? next.trim() : "";
+    if (sentence.length === 0 || asked.has(sentence)) break;
+    asked.add(sentence);
+    roundQuery = sentence;
   }
 
   const lastRoundOutcome: SearchOutcome | null = lastEnvelope ? lastEnvelope.metadata.outcome : null;
@@ -265,8 +337,8 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
   // indexes that round's own pool, whose rows the caller never receives, so it
   // is re-derived over the returned batch; the last round reuses the call-level
   // report already computed from the same input.
-  const roundReports: RoundReport[] = readableRounds.map(({ round, envelope, arms, providerBuildErrors }, index) => {
-    const report = buildRoundReport({ envelope, arms, providerBuildErrors, round });
+  const roundReports: RoundReport[] = readableRounds.map(({ round, query, envelope, arms, providerBuildErrors }, index) => {
+    const report = buildRoundReport({ envelope, arms, providerBuildErrors, round, query });
     if (envelope.attribution) {
       report.attribution = index === readableRounds.length - 1 && attribution
         ? attribution

@@ -70,7 +70,7 @@ Five tools are registered by name, with input schemas sourced from the kernel
 | Tool | Arguments | Behavior |
 |------|-----------|----------|
 | `search_web` | `query` (required); `mode` = `fast` (default) \| `index` \| `deep` \| `answer`; `verticalDomain`, `verticalSubDomain`, `verticalParams` | One search sent to the enabled providers at once. Results are fused (RRF) and filtered by the domain filter. `maxResults` is absent from the public schema: each provider adapter's own default (10 per provider) applies, and the tool shows the top 10 of the fused set while `totalResults` still reports the full count. |
-| `research_web` | `question` (required); `depth` = `brief` (1 round) \| `standard` (2) \| `deep` (3, default); same three vertical args | Repeats the deep search per round, dedupes URLs across rounds, and stops early when the `sufficiency` verdict is `correct`. Returns the merged result set (last 10 shown), the top 5 citations, and `rounds` — one report per readable round. |
+| `research_web` | `question` (required); `depth` = `brief` (at most 1 round) \| `standard` (at most 2) \| `deep` (at most 3, default); same three vertical args | Round 1 sends `question` verbatim; each later round asks a new question (the host supplies it — without one the call stops after round 1). Dedupes URLs across rounds. The call stops early when a round brings no new URLs, the evidence is already enough, or there is no new question. Returns the merged result set (last 10 shown), the top 5 citations, and `rounds` — one report per readable round, each naming the query it sent. |
 | `recall_memory` | `query` (required); `limit` (default 5, integer ≥ 1); `projectPaths` (optional: up to 10 absolute project roots the user listed under `[recall].projects` in their user config; anything else that is not the current workspace is refused); `expand` (optional: `rowid` required, plus `sectionId` one or an array, `offset`, `limitChars`) | FTS5 recall over the store-level research archive (the same range `query_knowledge` reads), with a time-sensitivity tag (QDF) and time decay. Each internal hit carries `url` (stored identity without a scheme, e.g. `example.com/guide`, not an openable link; null for knowledge rows), `fetchedAt` (row write time, ISO-8601, not the provider fetch time), `rank` (the recalling arm's score, lower is better: FTS is `freshness_factor(bm25(...))` and the vector arms are `-cosine`, so values compare only within one arm; null when the arm has no score: a page found only by its body, entity/relation hits, and knowledge rows found by a substring scan instead of the index), `hasContent` (true only for a page row with a body), and `sections` (up to 20 level-0 sections: `sectionId`, `headingPath`, `chars`, `startOffset`; empty when the row has no body or its sections were never built; `sectionsTotal` is the full count before truncation). When internal hits are short of `limit`, it also asks the local plugin server for the records indexed under this project. That fallback reads the per-request workspace (stdio: the host's working directory; HTTP: the host's `x-ans-project` request header, which must resolve to a real project root); `projectPaths` is the explicit cross-project choice, replaces that workspace, and each path must resolve to a real project root (Git root or `.ans/config.toml`) that is on the user's `[recall].projects` allowlist or is the current workspace. When the project cannot be identified, the server is down, or a request is refused, the result says so in `projectIndexNote` instead of borrowing another project's records. The result carries an `object` field when the query names a known entity: `{"status":"resolved","name":...}` when exactly one is named, or `{"status":"undetermined","candidates":[...]}` when a Chinese name and a Latin name both appear and nothing says whether they are the same object. In the undetermined case no knowledge row is returned: "cannot tell which object" is reported as such, never as "nothing found". |
 | `query_knowledge` | `query` (required) | Dispatches through the current domain's `rag.adapter`. Only `fts` retrieves. `none` and `note` return an explicit empty result. An unknown adapter id falls back to `none` with a stderr warning (deduped within the server instance, so stateless HTTP can repeat it once per request). |
 | `ans_chat` | `message` (required for chat); `sessionId` (optional); `operation` = `chat` (default) \| `consolidate`; `memoryIds`, `allowSingleEvidence`, `dryRun` (consolidate only) | Runs the `PiAgentRuntime` agent loop. Requires `ANS_LLM_PROVIDER` and `ANS_LLM_MODEL`. Missing configuration is an error result, not a successful-looking message. Returns a session handle (see below). With `operation = "consolidate"` it does not chat: it turns the materials selected by `sessionId` or `memoryIds` into long-term knowledge. See [Consolidation](#consolidation). |
@@ -181,7 +181,8 @@ one whose arm lists are unreadable, gets no item — the call-level `interrupted
 or `armStateUnknown` names it instead. `research_web` also carries
 `roundsStarted`, the number of rounds that actually ran (an aborted or
 unreadable round counts there but has no item in `rounds`). Each item
-carries `round` (1-based), `arms` (`queried`, `answered`, `failed`, `cancelled`,
+carries `round` (1-based), `query` (the sentence that round actually sent,
+verbatim), `arms` (`queried`, `answered`, `failed`, `cancelled`,
 `buildErrors`), that round's own
 `failures` (provider, error class, retry-after, hint), `errorClasses` when the
 engine wrote them, `timing` (`elapsedMs`, `providerElapsedMs`), `outcome`, and
@@ -828,9 +829,10 @@ call is one task (`mcp.search_web` / `mcp.research_web` in `task_records`), and
 the Active Domain's `[budget]` caps that task. A bare search has no session, so
 nothing is charged to any conversation.
 
-- Every research round draws from the SAME task row. A `deep` call makes three
-  provider searches under one budget; the rounds do not each start a fresh
-  quota.
+- Every research round draws from the SAME task row. A `deep` call can make up
+  to three provider searches under one budget; the rounds do not each start a
+  fresh quota. Without a next-question source the call stops after round 1, so
+  it makes one.
 - A result that carries `structuredContent` also carries `closeout` when a task
   was registered. The fields are the same as the `ans_chat` closeout, with
   `kind` naming the search tool.
