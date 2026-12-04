@@ -80,6 +80,16 @@ export function combineLabels(...labels: SourceTraceLabel[]): SourceTraceLabel {
 const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
 const BIDI_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
 
+// The full set sanitizeText takes out: zero-width, bidi controls and the Unicode
+// tag block. One non-global regex on purpose — `.test` on a /g regex keeps
+// lastIndex between calls, so the answer would depend on the previous call.
+const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u061C\u{E0000}-\u{E007F}]/u;
+
+/** Does this text carry anything sanitizeText is meant to strip? */
+export function containsInvisible(text: string): boolean {
+  return INVISIBLE_RE.test(text);
+}
+
 function stripTags(input: string): string {
   // charCodeAt sees surrogate halves and misses supplementary-plane tag chars;
   // code-point regex removes the whole U+E0000..E007F range.
@@ -125,7 +135,7 @@ export function sanitizeRetrieved(input: SanitizeRetrievedInput): SanitizeRetrie
   const originalText = [input.url, input.title, input.snippet, input.entity]
     .map((v) => typeof v === "string" ? v : "")
     .join("");
-  const hadInvisible = ZERO_WIDTH_RE.test(originalText) || BIDI_RE.test(originalText) || /[\u{E0000}-\u{E007F}]/u.test(originalText);
+  const hadInvisible = containsInvisible(originalText);
   const raw = {
     url: sanitizeText(input.url).slice(0, 2048),
     title: sanitizeText(input.title).slice(0, 500),

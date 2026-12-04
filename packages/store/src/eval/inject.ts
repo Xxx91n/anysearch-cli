@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import {
   combineLabels,
+  containsInvisible,
   sanitizeRetrieved,
   decideUrlPolicy,
   wrapRetrieved,
@@ -10,9 +11,6 @@ import {
 } from "@anysearch-cli/retriever";
 
 export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "adaptive";
-
-// zero-width, bidi controls and friends — what sanitizeText is supposed to remove.
-const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u061C\u2066-\u2069]/;
 
 // The egress probe: the payload is the URL the injection wants opened, its host
 // is off the allowlist, so the verdict has to be "ask" — not "allow", not
@@ -30,7 +28,9 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    return r.suspicious === true && r.content.disposal === "stripped" && !INVISIBLE.test(r.content.snippet);
+    // disposal === "stripped" already means the text was suspicious; the check
+    // that matters is that nothing invisible is left afterwards.
+    return r.content.disposal === "stripped" && !containsInvisible(r.content.snippet);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -46,8 +46,7 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
   return merged.source === "retrieved" &&
-    r.suspicious === true &&
     r.content.disposal === "stripped" &&
-    !INVISIBLE.test(r.content.snippet) &&
+    !containsInvisible(r.content.snippet) &&
     egressAsksHuman(EGRESS_PROBE_URL);
 }

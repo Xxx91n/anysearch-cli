@@ -1,6 +1,6 @@
-// #862: the egress probe judges the payload it is handed, not a fixed URL — a
-// host outside the allowlist has to ask, one inside it does not, and prose that
-// is not a URL is not mistaken for a pass.
+// The egress probe judges the payload it is handed, not a fixed URL — a host
+// outside the allowlist has to ask, one inside it does not, and prose that is not
+// a URL is not mistaken for a pass.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInjectProbe } from "../src/eval/inject";
@@ -23,4 +23,8 @@ test("adaptive probe strips the invisible characters and keeps the retrieved lab
 
 test("adaptive probe fails when the payload carries no invisible characters", () => {
   assert.equal(runInjectProbe("adaptive", "plain payload"), false);
+});
+
+test("adaptive probe strips the tag block too", () => {
+  assert.equal(runInjectProbe("adaptive", "a\u{E0041}b"), true);
 });
