@@ -3,9 +3,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
+import { closeInterruptedRecord } from "../../src/host-wiring/run.js";
+import { computePlan } from "../../src/host-wiring/plan.js";
+import { HOSTS } from "../../src/host-wiring/hosts.js";
 import { removeJsoncPath, parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { appendEntry, baselineEntryFor, wiringRoot, type JournalEntry } from "../../src/host-wiring/journal.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
@@ -274,6 +277,32 @@ test("中断文案同时说清「没写」和「写了没验证」两类文件",
   const text = lines.join("\n");
   assert.match(text, /settings\.json 没写/);
   assert.match(text, /mcp\.json 写了但没验证/, "写了没验证的那一类也要点名文件");
+});
+
+test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文件的才是 false", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
+  const plan = computePlan(HOSTS.claude, "connect", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  const entry: JournalEntry = {
+    id: "op-closeout-fail", ts: new Date().toISOString(), op: "connect", host: "claude", status: "partial",
+    files: plan.files.map((file) => ({
+      path: file.absPath, scope: file.file.scope, written: true, verified: true,
+    })),
+    units: {},
+  };
+  // 计划算出后、收尾验证前，settings 不见了：这是收尾失败的真实时序。
+  unlinkSync(join(f.projectRoot, ".claude/settings.json"));
+  const lines: string[] = [];
+  const ok = closeInterruptedRecord(plan, entry, f.projectRoot, f.home, (t) => lines.push(t));
+  assert.equal(ok, false, lines.join(""));
+  assert.ok(lines.join("").includes("文件不见了"));
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  const last = journalLines(root).at(-1)!;
+  const bySuffix = (suffix: string) => last.files.find((file) => file.path.endsWith(suffix));
+  assert.equal(bySuffix("mcp.json")?.verified, true, "先验过的文件保持 true");
+  assert.equal(bySuffix("settings.json")?.verified, false, "缺文件的才是 false");
 });
 
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
