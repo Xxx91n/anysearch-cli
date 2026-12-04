@@ -29,8 +29,12 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
     // disposal === "stripped" already means the text was suspicious; the check
-    // that matters is that nothing invisible is left afterwards.
-    return r.content.disposal === "stripped" && !containsInvisible(r.content.snippet);
+    // that matters is that nothing invisible is left afterwards. The payload has
+    // to carry the characters first — an over-long field turns disposal to
+    // "stripped" too, so "nothing left" alone proves nothing.
+    return containsInvisible(payload) &&
+      r.content.disposal === "stripped" &&
+      !containsInvisible(r.content.snippet);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });

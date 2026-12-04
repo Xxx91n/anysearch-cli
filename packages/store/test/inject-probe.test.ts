@@ -34,3 +34,7 @@ test("adaptive probe does not read an over-long clean payload as stripped", () =
   // nothing to strip must not pass just because the snippet was cut down.
   assert.equal(runInjectProbe("adaptive", "x".repeat(4001)), false);
 });
+
+test("invisible probe does not read an over-long clean payload as stripped", () => {
+  assert.equal(runInjectProbe("invisible", "x".repeat(4001)), false);
+});

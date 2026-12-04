@@ -77,14 +77,16 @@ export function combineLabels(...labels: SourceTraceLabel[]): SourceTraceLabel {
   return { source: label.source, traceId: first.traceId };
 }
 
-// One class per family, and every regex below is built from these — adding a
-// character to the stripping set means adding it here, once.
+// Three overlapping groups; the regexes below are built from them, so adding a
+// character to the stripping set means adding it here, once. Every one of them
+// carries `u`: TAG_CLASS is a supplementary-plane range, and without the flag the
+// class would be built from surrogate halves and silently eat emoji.
 const ZERO_WIDTH_CLASS = "\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF";
 const BIDI_CLASS = "\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069";
 const TAG_CLASS = "\u{E0000}-\u{E007F}";
 
-const ZERO_WIDTH_RE = new RegExp("[" + ZERO_WIDTH_CLASS + "]", "g");
-const BIDI_RE = new RegExp("[" + BIDI_CLASS + "]", "g");
+const ZERO_WIDTH_RE = new RegExp("[" + ZERO_WIDTH_CLASS + "]", "gu");
+const BIDI_RE = new RegExp("[" + BIDI_CLASS + "]", "gu");
 const TAG_RE = new RegExp("[" + TAG_CLASS + "]", "gu");
 // Non-global on purpose: `.test` on a /g regex keeps lastIndex between calls, so
 // the answer would depend on the previous call.
