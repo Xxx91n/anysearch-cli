@@ -283,13 +283,16 @@ export function shortHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
 }
 
+/** 备份目录的布局：<wiring 根>/backups/<entryId>/<文件>.bak；写、扫、认三处共用这一个名字。 */
+const BACKUP_DIR_NAME = "backups";
+
 /**
  * 写前备份：把原文复制到 backups/<entry-id>/<序号-文件名>.bak，原文件一个
  * 字节不动。返回备份绝对路径；原文件不存在 → undefined（新建的文件本来就没有
  * 「写前状态」可恢复）。
  */
 export function backupFile(root: string, entryId: string, targetPath: string, original: string): string | undefined {
-  const backupDir = join(root, "backups", entryId);
+  const backupDir = join(root, BACKUP_DIR_NAME, entryId);
   mkdirSync(backupDir, { recursive: true });
   // 文件名带序号防同目录多文件撞名（.codex/config.toml 之类有目录层）。
   const flat = targetPath.replace(/[\\/:*?"<>|]/g, "_");
@@ -305,17 +308,17 @@ export function backupFile(root: string, entryId: string, targetPath: string, or
   return backupPath;
 }
 
-/** 备份留多少代；要改保留窗口就改这一个数。 */
+/** 保留最近几代；改窗口就是改产品策略，测试里钉着 20。 */
 export const BACKUP_KEEP_GENERATIONS = 20;
 
 /**
- * 备份文件归哪一代：账本里的备份路径总长成 .../backups/<entryId>/<文件>.bak。
- * 只认这个形状，不比绝对根——项目或 home 搬过家以后，旧账本里的路径还是旧根，
- * 按前缀比会把它们全判成「不是我们的」，一轮就把保留窗口清空。
+ * Design: 备份归代只认 .../backups/<entryId>/<文件>.bak 这个路径形状，不比绝对根 —
+ * 项目或 home 搬过家以后，旧账本里的路径还是旧根，按前缀比会把它们全判成
+ * 「不是我们的」，一轮就把保留窗口清空。
  */
 function backupOwnerId(backupPath: string): string | undefined {
   const dir = dirname(backupPath);
-  if (basename(dirname(dir)) !== "backups") return undefined;
+  if (basename(dirname(dir)) !== BACKUP_DIR_NAME) return undefined;
   return basename(dir) || undefined;
 }
 
@@ -328,7 +331,7 @@ function backupOwnerId(backupPath: string): string | undefined {
  * 一律不碰，宁可多留一代也不猜哪份是别人的。
  */
 export function pruneBackups(root: string, currentEntryId: string): string[] {
-  const backupsDir = join(root, "backups");
+  const backupsDir = join(root, BACKUP_DIR_NAME);
   if (!existsSync(backupsDir)) return [];
   const { entries } = readJournal(root);
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
