@@ -43,7 +43,8 @@ export const REQUIRED_LEGS = [
   "ship-gate (windows-latest)",
 ];
 
-const FAMILY = new RegExp("^(" + FAMILIES.join("|") + ")\\b");
+export const FAMILY_PATTERN = "^(" + FAMILIES.join("|") + ")\\b";
+const FAMILY = new RegExp(FAMILY_PATTERN);
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 // neutral is allowed next to success because release.yml's wait step (layer 1)
 // allows it too: the two layers must not disagree about a conclusion that did
@@ -51,7 +52,7 @@ const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startu
 // that registers as skipped is red.
 const PASSING_CONCLUSIONS = new Set(["success", "neutral"]);
 
-function familyOf(name) {
+export function familyOf(name) {
   return String(name ?? "").match(FAMILY)?.[1] ?? null;
 }
 

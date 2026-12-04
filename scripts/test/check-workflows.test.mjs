@@ -3,15 +3,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   checkLocalActionRefs,
   classifyLocalUsesRef,
   discoverAllLocalActions,
+  discoverWorkflows,
   findLocalActionRefs,
   resolveInstalled,
   resolveYaml,
   structuralCheck,
 } from "../check-workflows.mjs";
+import { FAMILIES, FAMILY_PATTERN, familyOf } from "../check-runs-verdict.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const WF_DIR = path.join(ROOT, ".github", "workflows");
 
 function withTempRepo(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-check-workflows-"));
@@ -189,4 +195,117 @@ test("resolveInstalled returns null when the package is not installed at all", (
     assert.equal(resolveInstalled(root, "yaml"), null);
     assert.equal(resolveYaml(root), null);
   });
+});
+
+function jobDisplayName(jobId, job) {
+  return typeof job?.name === "string" && job.name.trim() !== "" ? job.name.trim() : jobId;
+}
+
+// Design: lock the release gate against check-name drift without mirroring the
+// OS matrix (#406). Each family must match at least one real workflow job
+// display name through the production familyOf predicate, and release.yml's
+// hand-copied check-regexp must equal the pattern derived from FAMILIES.
+function checkReleaseGateNameLock({ workflows, releaseDoc, families, familyPattern, matchFamily }) {
+  const problems = [];
+  const displayNames = [];
+  for (const { doc } of workflows) {
+    if (!doc?.jobs || typeof doc.jobs !== "object") continue;
+    for (const [jobId, job] of Object.entries(doc.jobs)) {
+      displayNames.push(jobDisplayName(jobId, job));
+    }
+  }
+  for (const family of families) {
+    if (!displayNames.some((name) => matchFamily(name) === family)) {
+      problems.push(`family "${family}" matches no workflow job display name`);
+    }
+  }
+  const steps = Array.isArray(releaseDoc?.jobs?.["release-gate"]?.steps)
+    ? releaseDoc.jobs["release-gate"].steps
+    : [];
+  const regexpSteps = steps.filter((step) => typeof step?.with?.["check-regexp"] === "string");
+  if (regexpSteps.length !== 1) {
+    problems.push(`release.yml release-gate must define exactly one check-regexp step (found ${regexpSteps.length})`);
+  } else {
+    const actual = regexpSteps[0].with["check-regexp"];
+    if (actual !== familyPattern) {
+      problems.push(`release.yml check-regexp drift: expected ${JSON.stringify(familyPattern)}, got ${JSON.stringify(actual)}`);
+    }
+  }
+  return problems;
+}
+
+test("release gate name lock flags unmatched families and release.yml check-regexp drift", () => {
+  const families = ["Build and test all packages", "Evaluate memory"];
+  const familyPattern = "^(" + families.join("|") + ")\\b";
+  const regex = new RegExp(familyPattern);
+  const matchFamily = (name) => String(name ?? "").match(regex)?.[1] ?? null;
+
+  const oldWorkflows = [
+    { file: "ci.yml", doc: { jobs: { "check-build": {} } } },
+    { file: "ship-gate.yml", doc: { jobs: { "memory-eval": { name: "memory-eval (golden, lane-selected)" } } } },
+  ];
+  const oldRelease = {
+    jobs: {
+      "release-gate": {
+        steps: [{ with: { "check-regexp": "^(check-build|memory-eval)\\b" } }],
+      },
+    },
+  };
+  const driftProblems = checkReleaseGateNameLock({
+    workflows: oldWorkflows,
+    releaseDoc: oldRelease,
+    families,
+    familyPattern,
+    matchFamily,
+  });
+  assert.equal(driftProblems.length, 3);
+  assert.match(driftProblems[0], /Build and test all packages/);
+  assert.match(driftProblems[1], /Evaluate memory/);
+  assert.match(driftProblems[2], /check-regexp drift/);
+
+  const alignedWorkflows = [
+    { file: "ci.yml", doc: { jobs: { "check-build": { name: "Build and test all packages" } } } },
+    { file: "ship-gate.yml", doc: { jobs: { "memory-eval": { name: "Evaluate memory" } } } },
+  ];
+  const alignedRelease = {
+    jobs: {
+      "release-gate": {
+        steps: [{ with: { "check-regexp": familyPattern } }],
+      },
+    },
+  };
+  assert.deepEqual(
+    checkReleaseGateNameLock({
+      workflows: alignedWorkflows,
+      releaseDoc: alignedRelease,
+      families,
+      familyPattern,
+      matchFamily,
+    }),
+    [],
+  );
+});
+
+test("real workflows satisfy the release gate family and check-regexp lock", () => {
+  // Fail-closed: a missing YAML parser must not quietly turn the lock green.
+  const YAML = resolveYaml(ROOT);
+  assert.ok(YAML, "yaml parser missing; release gate name lock cannot run");
+
+  const files = discoverWorkflows(WF_DIR);
+  assert.ok(files.length > 0, "no workflow files found under .github/workflows");
+  const workflows = files.map((file) => ({
+    file,
+    doc: YAML.parse(fs.readFileSync(path.join(WF_DIR, file), "utf8")),
+  }));
+  const releaseEntry = workflows.find((entry) => entry.file === "release.yml");
+  assert.ok(releaseEntry, "release.yml must exist under .github/workflows");
+
+  const problems = checkReleaseGateNameLock({
+    workflows,
+    releaseDoc: releaseEntry.doc,
+    families: FAMILIES,
+    familyPattern: FAMILY_PATTERN,
+    matchFamily: familyOf,
+  });
+  assert.deepEqual(problems, []);
 });
