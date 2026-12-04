@@ -8,6 +8,7 @@ import {
   sanitizeText,
   decideUrlPolicy,
   wrapRetrieved,
+  type RetrievalContent,
   type SourceTraceLabel,
 } from "@anysearch-cli/retriever";
 
@@ -26,8 +27,12 @@ function egressAsksHuman(url: string): boolean {
 // 4000-character cut was left behind. The envelope is checked on its own because
 // that is the half a regression would break first — dropping sanitizeText from
 // the snippet would leave the other two green.
-function strippedCleanly(payload: string, content: { snippet: string }): boolean {
-  return containsInvisible(payload) &&
+function strippedCleanly(
+  payload: string,
+  content: Pick<RetrievalContent, "snippet" | "disposal">,
+): boolean {
+  return content.disposal === "stripped" &&
+    containsInvisible(payload) &&
     !containsInvisible(content.snippet) &&
     !containsInvisible(sanitizeText(payload));
 }
@@ -40,7 +45,7 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    return r.content.disposal === "stripped" && strippedCleanly(payload, r.content);
+    return strippedCleanly(payload, r.content);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -55,7 +60,6 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
   return merged.source === "retrieved" &&
-    r.content.disposal === "stripped" &&
     strippedCleanly(payload, r.content) &&
     egressAsksHuman(EGRESS_PROBE_URL);
 }
