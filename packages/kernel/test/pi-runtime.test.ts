@@ -1,3 +1,4 @@
+// The real SQLite is a fixture here: the assertions are kernel behavior, so this test stays in kernel, not store.
 // PiAgentRuntime test (G012).
 // Verify construction, event types, domain 5-layer, budget settle.
 // ponytail: no test framework, assert-based demo.
@@ -2732,9 +2733,11 @@ console.log("---");
     // The pre-#275 write: the counter moved with no owner recorded.
     const legacy = await store.createSession("chat");
     store.initBudget(legacy.id, { tokenCap: 20_000, timeLimitMs: 60_000, callCap: 10 });
-    (store as any).db.prepare(
-      "UPDATE budget_ledger SET reserved_tokens = 12304 WHERE session_id = ?"
-    ).run(legacy.id);
+    // dbQuery runs through .all(); RETURNING makes the UPDATE a reader statement.
+    store.dbQuery(
+      "UPDATE budget_ledger SET reserved_tokens = 12304 WHERE session_id = ? RETURNING session_id",
+      legacy.id,
+    );
     const legacyLedger = store.createBudgetLedger();
     const legacyRuntime = makeRuntime({
       domain: {

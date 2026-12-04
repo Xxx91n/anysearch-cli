@@ -1,3 +1,4 @@
+// The real SQLite is a fixture here: the assertions are kernel behavior, so this test stays in kernel, not store.
 // Engine sufficiency anchor tests (#48, T7 decision #93 — issue #106).
 // A search that clears the provider/budget checks and has both the anchors port
 // and sessionId attempts one append-only "sufficiency" resume_anchor write after
@@ -143,9 +144,8 @@ async function main() {
   // #187: the mock domain declares no [budget], so registration creates no
   // ledger row and the engine's reserve is an unmetered pass. Count raw rows,
   // not getBalance: null alone cannot distinguish "no row" from configured=0.
-  const compRow = (eng.store as unknown as { db: any }).db
-    .prepare("SELECT COUNT(*) AS n FROM budget_ledger WHERE session_id = ?")
-    .get(compSession.id) as { n: number };
+  const compRow = (eng.store as unknown as { dbQuery<R>(sql: string, ...p: unknown[]): R[] })
+    .dbQuery<{ n: number }>("SELECT COUNT(*) AS n FROM budget_ledger WHERE session_id = ?", compSession.id)[0]!;
   assert(compRow.n === 0, "5: no [budget] -> no ledger row; reserve passes unmetered");
 
   // 6. Per-call reserve→settle end-to-end: within cap passes, over cap is
