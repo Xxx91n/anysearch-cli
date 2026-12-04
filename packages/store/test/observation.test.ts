@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -103,8 +103,25 @@ try {
   oldDb.close();
   assert.deepEqual(
     readLatestClientActivityFile(oldDbPath, "claude_code"),
-    { found: false, reason: "no-client-column" },
-    "旧库缺 client_id 列时如实说缺列，不能抛",
+    { found: false, reason: "old-schema" },
+    "旧库缺列时如实说旧 schema，不能抛",
+  );
+
+  const emptyDbPath = join(dir, "empty.db");
+  const emptyDb = new Database(emptyDbPath);
+  emptyDb.close();
+  assert.deepEqual(
+    readLatestClientActivityFile(emptyDbPath, "claude_code"),
+    { found: false, reason: "no-table" },
+    "库建了但观测表还没建时如实说",
+  );
+
+  const notSqlitePath = join(dir, "not-sqlite.db");
+  writeFileSync(notSqlitePath, "this is not sqlite", "utf8");
+  assert.deepEqual(
+    readLatestClientActivityFile(notSqlitePath, "claude_code"),
+    { found: false, reason: "db-error" },
+    "库打不开时说是库的问题，不冒充坏行",
   );
 
   const badDbPath = join(dir, "bad.db");

@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import {
   ansUpgradeHistoryPathFor,
   ansUserWiringDirFor,
@@ -167,6 +168,37 @@ test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次�
     assert.match(actual?.detail ?? "", /tools\/call/);
     assert.match(actual?.detail ?? "", /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/, "要附最近一次时间");
     assert.match(actual?.detail ?? "", /trace [0-9a-f]{32}/, "要附是哪条 trace");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: 账本缺表、旧 schema、坏行各自说清缺什么", () => {
+  const { root, project, home } = makeRoots();
+  try {
+    const noTablePath = join(home, "no-table.db");
+    const noTable = new Database(noTablePath);
+    noTable.exec("CREATE TABLE something_else (id INTEGER)");
+    noTable.close();
+
+    const oldSchemaPath = join(home, "old-schema.db");
+    const oldSchema = new Database(oldSchemaPath);
+    oldSchema.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL)");
+    oldSchema.close();
+
+    const badRowPath = join(home, "bad-row.db");
+    const badRow = new Database(badRowPath);
+    badRow.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+    badRow.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json, client_id) VALUES (?, ?, ?, ?)")
+      .run("bad", "tools/call", "not-json", "claude_code");
+    badRow.close();
+
+    const detailFor = (path: string) => produceHost({
+      cwd: project, configHome: home, env: {}, db: { path },
+    }).find((entry) => entry.name === "宿主 claude 实际连接")?.detail ?? "";
+    assert.match(detailFor(noTablePath), /还没有观测表/);
+    assert.match(detailFor(oldSchemaPath), /缺列（旧库）/);
+    assert.match(detailFor(badRowPath), /内容读不出来/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

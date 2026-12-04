@@ -2,6 +2,7 @@
 // The internal representation is the schema contract. Exporters translate it
 // to volatile gen_ai.* semantics only at the boundary.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, withInitBusyRetry } from "./sqlite-init.js";
@@ -386,8 +387,9 @@ export interface ClientActivityEvidence {
 /** 账本里查不到时，缺的是哪一环；调用方按这个说人话，别把原因都推给「没写过」。 */
 export type ClientActivityMissing =
   | "no-db"
+  | "db-error"
   | "no-table"
-  | "no-client-column"
+  | "old-schema"
   | "bad-row"
   | "no-row";
 
@@ -406,11 +408,12 @@ export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
 ): ClientActivityLookup {
+  if (!existsSync(dbPath)) return { found: false, reason: "no-db" };
   let db: Database.Database;
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
   } catch {
-    return { found: false, reason: "no-db" };
+    return { found: false, reason: "db-error" };
   }
   try {
     const table = db.prepare(
@@ -418,7 +421,7 @@ export function readLatestClientActivityFile(
     ).get();
     if (!table) return { found: false, reason: "no-table" };
     if (!tableHasColumns(db, "observability_traces", ["trace_id", "operation", "payload_json", "client_id"])) {
-      return { found: false, reason: "no-client-column" };
+      return { found: false, reason: "old-schema" };
     }
     const row = db.prepare(
       "SELECT trace_id AS traceId, operation, payload_json AS payload FROM observability_traces " +
@@ -442,7 +445,7 @@ export function readLatestClientActivityFile(
     if (Number.isNaN(seen.getTime())) return { found: false, reason: "bad-row" };
     return { found: true, traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
   } catch {
-    return { found: false, reason: "bad-row" };
+    return { found: false, reason: "db-error" };
   } finally {
     db.close();
   }

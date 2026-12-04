@@ -5,7 +5,6 @@
 // 没跑只翻成 ready / failed / unchecked，不参与恢复判定，也不改退出码政策；
 // 没跑的那些层并进「实际连接」一行，不按层拆条目。
 
-import { existsSync } from "node:fs";
 import {
   readLatestClientActivityFile,
   type ClientActivityEvidence,
@@ -156,9 +155,10 @@ function translatedChecks(
 }
 
 const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
-  "no-db": "账本文件不在，这次没有可查的库",
+  "no-db": "账本还没建，这次没有可查的库文件",
+  "db-error": "账本打不开或查不动（权限、锁，或者文件根本不是库）",
   "no-table": "账本里还没有观测表",
-  "no-client-column": "这个库的观测表还没有 client_id 列（旧库）",
+  "old-schema": "这个库的观测表缺列（旧库）",
   "bad-row": "账本里有一行记录，但内容读不出来",
   "no-row": "账本里没有这家的调用记录（hook 路径不写 clientId）",
 };
@@ -172,9 +172,6 @@ function hostEvidence(
   if (!clientId) return { evidence: null, missing: "映射表里没有这家的 clientInfo" };
   if ("error" in ctx.db) {
     return { evidence: null, missing: "库路径没算出来，查不到账本" };
-  }
-  if (!existsSync(ctx.db.path)) {
-    return { evidence: null, missing: "账本还没建，这次没有可查的库文件" };
   }
   const lookup = readLatestClientActivityFile(ctx.db.path, clientId);
   return lookup.found
