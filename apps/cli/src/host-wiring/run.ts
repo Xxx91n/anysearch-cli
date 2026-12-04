@@ -534,17 +534,27 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
 /** 一次探测带回来的结论：checks、环境限制、没跑的原因。 */
 type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
 
+/** journal 行的公共字段；checks / limitation / skipped 只从 VerifyOutcome 来。 */
+type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files"> & {
+  units?: Record<string, string>;
+};
+
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
   roots: ReadonlySet<string>,
-  base: Omit<JournalEntry, "ts" | "checks" | "skipped" | "limitation">,
+  base: JournalBase,
   outcome: VerifyOutcome,
 ): void {
   // 一层都没跑但知道为什么（instruction 宿主）也要落一行，status 离线才读得到。
   if (outcome.checks.length === 0 && !outcome.skipped) return;
   const entry: JournalEntry = {
-    ...base,
+    id: base.id,
     ts: new Date().toISOString(),
+    op: base.op,
+    host: base.host,
+    status: base.status,
+    files: base.files,
+    ...(base.units ? { units: base.units } : {}),
     // 没跑的层没有 checks 这一项，跟 JournalEntry 的注释保持一致。
     ...(outcome.checks.length > 0 ? { checks: outcome.checks } : {}),
     ...(outcome.limitation ? { limitation: outcome.limitation } : {}),
@@ -1034,33 +1044,41 @@ function uncheckedVerification(detail?: string): HostStatusVerificationBlock {
 }
 
 function verificationFromChecks(
-  checks: JournalCheck[],
+  outcome: VerifyOutcome,
   checkedAt: string,
   live: boolean,
-  limitation?: string,
 ): HostStatusVerificationBlock {
-  const ok = checksAllOk(checks);
+  // 空 checks 是「没验过」，不是「通过」；跳过原因和通用话术只在这里定一次。
+  if (outcome.checks.length === 0) {
+    return uncheckedVerification(outcome.skipped ?? (live ? "本次没有可验证的接线层" : undefined));
+  }
+  const ok = checksAllOk(outcome.checks);
   return {
     state: ok ? "ok" : "failed",
     detail: live ? (ok ? "本次实测通过" : "本次实测没全过") : (ok ? "上次实测通过" : "上次实测没全过"),
     checkedAt,
-    checks,
-    ...(limitation ? { limitation } : {}),
+    checks: outcome.checks,
+    ...(outcome.limitation ? { limitation: outcome.limitation } : {}),
   };
 }
 
 function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
-  if (!entry?.checks || entry.checks.length === 0) return uncheckedVerification(entry?.skipped);
-  return verificationFromChecks(entry.checks, entry.ts, false, entry.limitation);
+  return verificationFromChecks({
+    checks: entry?.checks ?? [],
+    limitation: entry?.limitation,
+    skipped: entry?.skipped,
+  }, entry?.ts ?? "", false);
 }
 
 function verificationFromLive(
   result: VerifyHostResult | undefined,
   checkedAt: string,
 ): HostStatusVerificationBlock {
-  const checks = result?.checks ?? [];
-  if (checks.length === 0) return uncheckedVerification(result?.skipped ?? "本次没有可验证的接线层");
-  return verificationFromChecks(checks, checkedAt, true, result?.limitation);
+  return verificationFromChecks({
+    checks: result?.checks ?? [],
+    limitation: result?.limitation,
+    skipped: result?.skipped,
+  }, checkedAt, true);
 }
 
 function verificationFromHistory(
