@@ -135,11 +135,9 @@ test("repair 续收中断的移除：按原方向继续删，不会把条目又�
   assert.equal(last.status, "done");
 });
 
-test("写前比对：文件在计划读取后被改过 → 保留现场报冲突（通过 runHost 注入真实时序不可行，直接验证计划基线逻辑的行为面）", async () => {
-  // 写前比对的真实时序没法从纯函数外注入（要「计划读到旧内容、写前重读到
-  // 新内容」的窗口）。这里验证等价行为面：computePlan 读了 A 版本后，用户改成
-  // B 版本并再跑一次命令——新计划基于 B 算，不会拿 A 的旧副本覆盖（那是同一
-  // 件事的另一面：每次执行都基于磁盘现状算）。
+test("用户改过之后重跑：新计划基于磁盘现状，不拿旧副本覆盖", async () => {
+  // 进程内的写前竞态由 beforeWrite 注入覆盖（见 host-wiring-verify.test.ts）；
+  // 这里验另一面：用户改完再跑一次命令，computePlan 读的是新版本，不会拿旧副本盖。
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);

@@ -4,7 +4,7 @@
 // Fake clocks drive the budget checks, so no test ever waits real time.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { atomicRename, RENAME_RETRY_POLICY, renameSeam, setRenameSeam } from "../src/fs-atomic.js";
@@ -149,4 +149,26 @@ test("the default seam performs a real rename", (t) => {
   atomicRename(source, target);
   assert.equal(existsSync(source), false, "the source no longer exists");
   assert.equal(readFileSync(target, "utf8"), "payload", "the target holds the original contents");
+});
+
+test("a sharing violation that already moved the file counts as done, never retried", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "fs-atomic-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const source = join(dir, "source.txt");
+  const target = join(dir, "target.txt");
+  writeFileSync(source, "payload", "utf8");
+  let attempts = 0;
+  // 改名真的落到了目标上，错误才到：这正是 Windows 上杀毒/索引器抢句柄的形状。
+  atomicRename(source, target, {
+    platform: "win32",
+    rename: (from, to) => {
+      attempts += 1;
+      renameSync(from, to);
+      throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+    },
+    sleep: () => assert.fail("an already-moved file must not be retried"),
+    now: () => 0,
+  });
+  assert.equal(attempts, 1, "a landed rename returns at once");
+  assert.equal(readFileSync(target, "utf8"), "payload", "the target holds the payload");
 });

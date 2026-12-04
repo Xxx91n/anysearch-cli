@@ -377,6 +377,30 @@ test("写盘失败：备份发生了也不在文档里报 backup", async () => {
   }
 });
 
+test("写前竞态：计划后出现的文件，文档里 exists 报 true、written 报 false", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const out: string[] = [];
+  const result = await runHostOperation("connect", "claude", {
+    stdout: (t) => out.push(t),
+    projectRoot: f.projectRoot,
+    home: f.home,
+    json: true,
+    verify: "config",
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("mcp.json")) writeFileSync(absPath, "{}", "utf8");
+      },
+    },
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as HostJson;
+  const mcp = doc.files.find((file) => file.path.endsWith("mcp.json"));
+  assert.ok(mcp);
+  assert.equal(mcp.exists, true, "盘上已经有了就要报 true");
+  assert.equal(mcp.written, false, "我们没写它");
+});
+
 test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", async () => {
   const f = fixture();
   const { code, doc } = await runJson(f, "connect");
