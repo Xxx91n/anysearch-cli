@@ -3,6 +3,8 @@
 // unchecked 是没能查或没去查，不冒充通过；failed 是查过、确实坏了。
 // mode 只说这条是离线检查（offline）还是真实调用（live），离线通过不等于真实通过。
 // 退出码：有 failed 是 1；--strict 下还有 unchecked 是 5；否则 0。unconfigured 不抬退出码。
+// Design: doctor 只翻译，不自己定规则——验证结论的 ok / failed / 没跑映成
+// ready / failed / unchecked；checks 不参与恢复判定，四态和退码政策不因验证层改动。
 // Design: 每条状态由看见情况的那条检查当场定；层和报告只统计、不改写。
 
 import type { UndetectableClass } from "@anysearch-cli/retriever/providers";

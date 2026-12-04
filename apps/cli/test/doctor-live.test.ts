@@ -65,7 +65,8 @@ async function withSandbox(run: (doctor: Doctor) => Promise<void>): Promise<void
     }
     await run(async (args, options = {}) => {
       const lines: string[] = [];
-      const code = await runDoctor(args, { ...options, stdout: (line) => lines.push(line) });
+      // 宿主验证另有一套测试；这里只钉 provider 探针，别让 --live 顺手起子进程。
+      const code = await runDoctor(args, { verifyIo: false, ...options, stdout: (line) => lines.push(line) });
       const text = lines.join("\n");
       const payload = args.includes("--json")
         ? (JSON.parse(text) as DiagJson)

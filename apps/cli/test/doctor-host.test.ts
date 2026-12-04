@@ -6,10 +6,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ansUpgradeHistoryPathFor, ansUserWiringDirFor } from "@anysearch-cli/store";
+import { ansUpgradeHistoryPathFor, ansUserWiringDirFor, SqliteObservationStore } from "@anysearch-cli/store";
+import type { DiagJson } from "../src/diagnostics.js";
+import { runDoctor } from "../src/commands/doctor.js";
 import { produceHost } from "../src/commands/doctor/host.js";
 import { listHostIds } from "../src/host-wiring/hosts.js";
 import { runHostOperation } from "../src/host-wiring/run.js";
@@ -44,12 +46,14 @@ test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还�
         assert.equal(entry.mode, "offline", entry.name);
       }
     }
+    const unmapped = entries.find((entry) => entry.name === "宿主 codebuddy 实际连接");
+    assert.match(unmapped?.detail ?? "", /hook 路径永远无证据/, "没有 clientId 的宿主如实说，不编证据");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("produceHost: 接好一个宿主后配置行可用并多一条待信任，其他宿主不受影响", async () => {
+test("produceHost: 接好一个宿主后配置行可用，实际连接仍只有一条且说清还差什么", async () => {
   const { root, project, home } = makeRoots();
   try {
     const connected = await runHostOperation("connect", "claude", {
@@ -63,10 +67,119 @@ test("produceHost: 接好一个宿主后配置行可用并多一条待信任，�
     const entries = produce(project, home);
     const config = entries.find((entry) => entry.name === "宿主 claude 配置");
     assert.equal(config?.state, "ready", config?.detail);
-    const trust = entries.find((entry) => entry.name === "宿主 claude 待信任");
-    assert.equal(trust?.state, "unchecked");
-    assert.equal(trust?.mode, "live");
+    const actual = entries.filter((entry) => entry.name === "宿主 claude 实际连接");
+    assert.equal(actual.length, 1, "验证层和待信任都并进这一行，不再按层拆");
+    assert.equal(actual[0]!.state, "unchecked");
+    assert.equal(actual[0]!.mode, "live");
+    assert.match(actual[0]!.detail ?? "", /信任|重启|hooks|--live/, "要说清还差什么：" + actual[0]!.detail);
+    assert.equal(
+      entries.filter((entry) => entry.name.startsWith("宿主 claude ") && entry.mode === "live").length,
+      1,
+      "--strict 下这个宿主的实测项不该从 1 条变成 3 条",
+    );
+    assert.equal(entries.some((entry) => entry.name.includes("待信任")), false);
     assert.equal(entries.find((entry) => entry.name === "宿主 codex 配置")?.state, "unconfigured");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 failed", async () => {
+  const { root, project, home } = makeRoots();
+  const wiring = ansUserWiringDirFor(home);
+  try {
+    const connected = await runHostOperation("connect", "codex", {
+      projectRoot: project,
+      home,
+      stdout: () => {},
+      verifyIo: false,
+    });
+    assert.equal(connected.code, 0, "测试夹具自己要先接好");
+    mkdirSync(wiring, { recursive: true });
+    const base = {
+      ts: "2026-12-04T10:00:00.000Z",
+      op: "connect",
+      host: "codex",
+      status: "done",
+      files: [],
+    };
+    appendFileSync(join(wiring, "journal.jsonl"), JSON.stringify({
+      ...base,
+      id: "verify-ok",
+      checks: [{ layer: "session", state: "ok", detail: "信封齐", ms: 4 }],
+    }) + "\n");
+    const ok = produce(project, home).find((entry) => entry.name === "宿主 codex 实际连接");
+    assert.equal(ok?.state, "ready", ok?.detail);
+    assert.equal(ok?.mode, "offline");
+    assert.match(ok?.detail ?? "", /上次实测/);
+    assert.match(ok?.detail ?? "", /会话层通过/);
+
+    appendFileSync(join(wiring, "journal.jsonl"), JSON.stringify({
+      ...base,
+      id: "verify-failed",
+      ts: "2026-12-04T10:05:00.000Z",
+      checks: [{ layer: "session", state: "failed", detail: "hook 输出空但退 0\n第二行不看", ms: 5 }],
+    }) + "\n");
+    const failed = produce(project, home).find((entry) => entry.name === "宿主 codex 实际连接");
+    assert.equal(failed?.state, "failed", failed?.detail);
+    assert.equal(failed?.mode, "offline");
+    assert.match(failed?.detail ?? "", /会话层失败/);
+    assert.match(failed?.detail ?? "", /hook 输出空但退 0/);
+    assert.doesNotMatch(failed?.detail ?? "", /第二行不看/, "只带第一行，别把整段 stderr 塞进报告");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次时间", async () => {
+  const { root, project, home } = makeRoots();
+  const dbPath = join(home, "anysearch.db");
+  try {
+    const connected = await runHostOperation("connect", "claude", {
+      projectRoot: project,
+      home,
+      stdout: () => {},
+      verifyIo: false,
+    });
+    assert.equal(connected.code, 0, "测试夹具自己要先接好");
+    const store = new SqliteObservationStore(dbPath);
+    try {
+      await store.recordOperation(
+        { kind: "mcp", operation: "tools/call", clientId: "claude_code" },
+        () => 1,
+      );
+    } finally {
+      store.close();
+    }
+
+    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath })
+      .find((entry) => entry.name === "宿主 claude 实际连接");
+    assert.equal(actual?.state, "ready", actual?.detail);
+    assert.equal(actual?.mode, "offline");
+    assert.match(actual?.detail ?? "", /账本里有这家宿主的真实调用/);
+    assert.match(actual?.detail ?? "", /tools\/call/);
+    assert.match(actual?.detail ?? "", /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/, "要附最近一次时间");
+    assert.match(actual?.detail ?? "", /trace [0-9a-f]{32}/, "要附是哪条 trace");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("produceHost: 账本里查不到证据时仍是未检查，不报失败", async () => {
+  const { root, project, home } = makeRoots();
+  try {
+    const connected = await runHostOperation("connect", "codex", {
+      projectRoot: project,
+      home,
+      stdout: () => {},
+      verifyIo: false,
+    });
+    assert.equal(connected.code, 0, "测试夹具自己要先接好");
+
+    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath: join(home, "missing.db") })
+      .find((entry) => entry.name === "宿主 codex 实际连接");
+    assert.equal(actual?.state, "unchecked", actual?.detail);
+    assert.match(actual?.detail ?? "", /查不到|没有.*clientId/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -193,6 +306,62 @@ test("produceHost: 换版记录从传进来的家目录读，待重连数量决�
     assert.equal(clear?.state, "ready", clear?.detail);
     assert.match(clear?.detail ?? "", /没有留下待重连的入口/);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("ans doctor --live：已接好的宿主现跑验证，探针失败如实报 failed", async () => {
+  const { root, project, home } = makeRoots();
+  const originalCwd = process.cwd();
+  const keys = [
+    "HOME", "USERPROFILE", "ANS_DB_PATH",
+    "TAVILY_API_KEY", "EXA_API_KEY", "ANYSEARCH_API_KEY", "ANYSEARCH_ENDPOINT",
+    "ANS_LLM_API_KEY", "ANS_LLM_PROVIDER", "ANS_LLM_MODEL",
+  ];
+  const saved: Record<string, string | undefined> = {};
+  for (const key of keys) saved[key] = process.env[key];
+  const lines: string[] = [];
+  try {
+    const connected = await runHostOperation("connect", "claude", {
+      projectRoot: project,
+      home,
+      stdout: () => {},
+      verifyIo: false,
+    });
+    assert.equal(connected.code, 0, "测试夹具自己要先接好");
+
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    process.env.ANS_DB_PATH = join(home, "anysearch.db");
+    for (const key of keys.slice(3)) delete process.env[key];
+    process.chdir(project);
+
+    let spawns = 0;
+    const code = await runDoctor(["--live", "--json"], {
+      stdout: (line) => lines.push(line),
+      verifyIo: {
+        spawn: () => {
+          spawns++;
+          throw new Error("测试不让起子进程");
+        },
+      },
+    });
+    const payload = JSON.parse(lines.join("\n")) as DiagJson;
+    const hostEntries = payload.layers.find((layer) => layer.layer === "host")?.entries ?? [];
+    const actual = hostEntries.find((entry) => entry.name === "宿主 claude 实际连接");
+    assert.ok(spawns >= 2, "会话层和进程层都要现跑，实际起了 " + spawns + " 次");
+    assert.equal(actual?.state, "failed", actual?.detail);
+    assert.equal(actual?.mode, "live");
+    assert.match(actual?.detail ?? "", /本次实测/);
+    assert.match(actual?.detail ?? "", /测试不让起子进程/);
+    assert.equal(code, 1, "验证失败要让 doctor 退 1，不能假绿");
+    assert.equal(hostEntries.filter((entry) => entry.name === "宿主 claude 实际连接").length, 1);
+  } finally {
+    process.chdir(originalCwd);
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });

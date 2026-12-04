@@ -6,6 +6,7 @@ import {
   SqliteObservationStore,
   OBSERVATION_TESTED_WITH,
   SEMCONV_GENAI_COMMIT,
+  readLatestClientActivityFile,
 } from "../src/observation";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-observation-"));
@@ -73,6 +74,17 @@ try {
   assert.equal(evalTrace.evaluations[0]!.name, "memory-eval");
   const evalOtlp = store.exportOtlp(evalRunId) as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ events: Array<{ name: string }> }> }> }> };
   assert.equal(evalOtlp.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.events[0]!.name, "gen_ai.evaluation.result");
+
+  await store.recordOperation(
+    { runId: "demo-client", kind: "mcp", operation: "tools/call", clientId: "claude_code" },
+    async () => true,
+  );
+  const evidence = readLatestClientActivityFile(join(dir, "trace.db"), "claude_code");
+  assert.ok(evidence, "client_id 写过就该查得到");
+  assert.equal(evidence.operation, "tools/call");
+  assert.ok(Number.isFinite(Date.parse(evidence.lastSeen)), "要带可解析的最近时间");
+  assert.equal(readLatestClientActivityFile(join(dir, "trace.db"), "codex"), null, "没写过就是没证据");
+  assert.equal(readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"), null, "没有库也不能抛");
 
   assert.equal(OBSERVATION_TESTED_WITH.length, 4);
   console.log("observation trace/eval round-trip: OK");

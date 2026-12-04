@@ -2,8 +2,9 @@
 // The internal representation is the schema contract. Exporters translate it
 // to volatile gen_ai.* semantics only at the boundary.
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, withInitBusyRetry } from "./sqlite-init.js";
 // #310: the same pre-migration snapshot the session store takes, so a caller
 // that opens this store on its own (createEngine opens it second) still cannot
@@ -375,8 +376,63 @@ export function mapMcpClientId(rawName: string | null | undefined): string {
   return "mcp_unknown";
 }
 
-// generate a W3C TraceContext 32-hex trace id. Validation happens
-// at parse time (parseAndValidateTraceparent); generation is always randomUUID with
+/** 某家客户端最近一次真的来过：时间 + 那条 trace。 */
+export interface ClientActivityEvidence {
+  traceId: string;
+  /** trace 结束时间，ISO 字符串。 */
+  lastSeen: string;
+  operation: string;
+}
+
+/**
+ * 账本里这个 client_id 最近写过的一行，直接从文件只读打开，不走 store 构造器
+ * （doctor 不该为了回答「这家宿主真的来过吗」就去迁移或做备份）。
+ * null = 没有库、没有观测表、旧表没有 client_id 列、或这一家从没写过。
+ *
+ * Design: hook / CLI 路径的 client_id 是 NULL——hook 永远查不到证据，
+ * 查不到只说明「没有证据」，不是失败。
+ */
+export function readLatestClientActivityFile(
+  dbPath: string,
+  clientId: string,
+): ClientActivityEvidence | null {
+  if (!existsSync(dbPath)) return null;
+  let db: Database.Database;
+  try {
+    db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
+  } catch {
+    return null;
+  }
+  try {
+    if (!tableHasColumns(db, "observability_traces", ["trace_id", "operation", "payload_json", "client_id"])) {
+      return null;
+    }
+    const row = db.prepare(
+      "SELECT trace_id AS traceId, operation, payload_json AS payload FROM observability_traces " +
+        "WHERE client_id = ? ORDER BY rowid DESC LIMIT 1",
+    ).get(clientId) as { traceId: string; operation: string; payload: string } | undefined;
+    if (!row) return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.payload);
+    } catch {
+      return null;
+    }
+    if (parsed === null || typeof parsed !== "object" || !("endUnixNano" in parsed)) return null;
+    const endUnixNano = parsed.endUnixNano;
+    if (typeof endUnixNano !== "number" || !Number.isFinite(endUnixNano) || endUnixNano <= 0) return null;
+    const seen = new Date(Math.round(endUnixNano / 1_000_000));
+    if (Number.isNaN(seen.getTime())) return null;
+    return { traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
+}
+
+// generate a W3C TraceContext 32-hex trace id. Validation happens at
+// parse time (parseAndValidateTraceparent); generation is always randomUUID with
 // dashes stripped.
 export function generateTraceIdHex(): string {
   return randomUUID().replace(/-/g, "");
