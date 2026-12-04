@@ -93,6 +93,22 @@ test("a long reply is cut at the cap, not passed through", () => {
   assert.equal(parseNextQuery(long)?.length, NEXT_QUERY_MAX_CHARS);
 });
 
+test("the cut counts characters, not UTF-16 units: no half an emoji survives", () => {
+  // 199 ASCII characters + one astral character: a code-unit slice at 200 would
+  // keep the emoji's high surrogate and send broken text as the next query.
+  const reply = "a".repeat(NEXT_QUERY_MAX_CHARS - 1) + "😀" + "tail";
+  const cut = parseNextQuery(reply);
+  assert.equal(cut, "a".repeat(NEXT_QUERY_MAX_CHARS - 1) + "😀");
+  assert.equal(Array.from(cut ?? "").length, NEXT_QUERY_MAX_CHARS);
+  assert.ok(!/\p{Cs}/u.test(cut ?? ""), "no lone surrogate is left behind");
+
+  const snippet = "s".repeat(199) + "😀" + "tail";
+  const prompt = buildNextQueryPrompt(round({
+    results: [{ url: "https://a.test/1", title: "hit", snippet, source: "exa" }],
+  }));
+  assert.match(prompt.user, /s{199}😀/, "the snippet is cut the same way, not mid-character");
+});
+
 test("the prompt carries the question, the last query, what was asked and what came back", () => {
   const prompt = buildNextQueryPrompt(round());
   assert.match(prompt.system, /ONE new search query/);

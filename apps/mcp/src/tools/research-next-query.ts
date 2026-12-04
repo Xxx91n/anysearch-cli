@@ -12,12 +12,16 @@
 import { NEXT_QUERY_TIMEOUT_MS, askNextQuery, type HostEnv, type LlmSession, type NextResearchQuery } from "@anysearch-cli/kernel";
 import type { ResolvedLlmConfig } from "@anysearch-cli/store";
 import { buildLlmSession, llmSessionOptions } from "../llm-session.js";
-import { writeRedactedDiagnostic, writeStderr } from "../stderr.js";
+import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import type { McpToolState } from "../tool-state.js";
 
 function describe(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
+
+/** A half configuration is a fault worth one line per process; a long-lived
+ * server must not repeat it on every deep call. */
+const warnNoModel = createWarnOnce("[anysearch] ", 8);
 
 /**
  * Build a session, but never wait longer than the question's own budget for it.
@@ -65,8 +69,15 @@ export async function createResearchNextQuerySource(
   // key is not a credential pi-ai could fill in later — the resolver already
   // folded the provider's own env and the user credential file into `apiKey`.
   if (!cfg.provider || !cfg.model || !cfg.apiKey) {
-    const missing = !cfg.provider ? "provider" : !cfg.model ? "model" : "api key";
-    writeRedactedDiagnostic("[anysearch] research_web next-question needs a model: no " + missing + " configured");
+    // No model at all is the ordinary unconfigured machine, not a fault: stay
+    // quiet. A HALF configuration is the one worth naming, with the missing
+    // piece said once per process rather than once per call.
+    if (cfg.provider || cfg.model || cfg.apiKey) {
+      let missing = "api key";
+      if (!cfg.provider) missing = "provider";
+      else if (!cfg.model) missing = "model";
+      warnNoModel("research-next-query-no-model", "research_web next-question needs a model: no " + missing + " configured");
+    }
     return null;
   }
 

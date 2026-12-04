@@ -11,7 +11,7 @@
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { createMcpToolState, type McpToolState } from "../src/tool-state.js";
-import { resolvedConfig } from "./helpers/no-model-state.js";
+import { resolvedConfig } from "./helpers/resolved-config.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, LlmSession, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -21,6 +21,20 @@ let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
   if (!cond) { failed++; console.error("FAIL: " + msg); return false; }
   passed++; return true;
+}
+
+/** Run `work` with stderr captured: the diagnostics this tool writes are part
+ * of its external behavior (which faults are named, and how often). */
+async function captureStderr<T>(work: () => Promise<T>): Promise<{ value: T; text: string }> {
+  const sink = process.stderr as unknown as { write: (chunk: unknown) => boolean };
+  const original = sink.write;
+  let text = "";
+  sink.write = (chunk: unknown) => { text += String(chunk); return true; };
+  try {
+    return { value: await work(), text };
+  } finally {
+    sink.write = original;
+  }
 }
 
 interface ToolResult {
@@ -194,10 +208,14 @@ async function main() {
   }
 
   {
-    const h = await runResearch({ resolveLlmConfig: () => config({ provider: undefined, model: undefined, apiKey: undefined }) });
+    const quiet = await captureStderr(() => runResearch({
+      resolveLlmConfig: () => config({ provider: undefined, model: undefined, apiKey: undefined }),
+    }));
+    const h = quiet.value;
     assert(h.searches.length === 1, "without a model deep runs one round (got " + h.searches.length + ")");
     assert(h.builds === 0, "no session is built when there is no model");
     assert(h.doc.roundsStarted === 1 && h.doc.totalResults === 1, "the one round's results still come back");
+    assert(!quiet.text.includes("needs a model"), "an unconfigured machine is not a fault: it says nothing about a model");
   }
 
   {
@@ -209,9 +227,14 @@ async function main() {
   }
 
   {
-    const h = await runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) });
-    assert(h.searches.length === 1, "a config with no key is no model (got " + h.searches.length + " rounds)");
-    assert(h.builds === 0, "and builds no session");
+    const first = await captureStderr(() => runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) }));
+    assert(first.value.searches.length === 1, "a config with no key is no model (got " + first.value.searches.length + " rounds)");
+    assert(first.value.builds === 0, "and builds no session");
+    assert(first.text.includes("needs a model: no api key configured"), "a half configuration names the piece that is missing");
+
+    const second = await captureStderr(() => runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) }));
+    assert(second.value.searches.length === 1, "the second call stops the same way");
+    assert(!second.text.includes("needs a model"), "and the line is said once per process, not once per call");
   }
 
   {

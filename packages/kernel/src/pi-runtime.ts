@@ -31,7 +31,7 @@ import {
   SESSION_LOCKS_DIRNAME,
   type SessionLockWindows,
 } from "./session-lock";
-import { estimateTranscriptTokens, omitPartialAnswerFromSummary } from "./message-text";
+import { estimateTranscriptTokens, mapAssistantMessageEvent, omitPartialAnswerFromSummary } from "./message-text";
 import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type SummaryUsage } from "./usage";
 import { createHash } from "node:crypto";
 import { Type } from "@sinclair/typebox";
@@ -668,30 +668,6 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
     scopedRetriever,
     fetch,
   };
-}
-
-// pure event mapping extracted for tests — pi-ai's
-// AssistantMessageEvent union has NO "text" type; text streams as
-// text_delta.delta chunks (+ text_end.content as non-streamed fallback).
-// state.textSeen resets per message_start so a final text_end only fills in
-// when no deltas arrived.
-export function mapAssistantMessageEvent(
-  ame: { type?: string; delta?: unknown; content?: unknown; text?: unknown } | undefined,
-  state: { textSeen: boolean },
-): AgentEvent | null {
-  if (ame?.type === "text_delta" && typeof ame.delta === "string") {
-    state.textSeen = true;
-    return { type: "text", content: ame.delta };
-  }
-  if (ame?.type === "text_end" && !state.textSeen && typeof ame.content === "string" && ame.content) {
-    return { type: "text", content: ame.content };
-  }
-  if (ame?.type === "text" && typeof ame.text === "string" && ame.text) {
-    // Defensive: some pi-ai versions emitted a monolithic "text" event.
-    state.textSeen = true;
-    return { type: "text", content: ame.text };
-  }
-  return null;
 }
 
 // #113: current-context occupancy for the L0 watermark. `lastUsageTokens` is

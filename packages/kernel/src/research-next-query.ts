@@ -13,7 +13,7 @@
 
 import { assertJudgmentInput } from "@anysearch-cli/retriever";
 import type { LlmSession } from "./llm-init";
-import { mapAssistantMessageEvent } from "./pi-runtime";
+import { mapAssistantMessageEvent } from "./message-text";
 import type { NextQueryRound } from "./research-rounds";
 
 /** The model gets this long to write one sentence. Past it the round stops:
@@ -28,6 +28,14 @@ export const NEXT_QUERY_RESULTS_SHOWN = 5;
 
 /** How much of each result's snippet the prompt carries. */
 const NEXT_QUERY_SNIPPET_CHARS = 200;
+
+/** Cut to `max` characters without splitting a surrogate pair: an emoji or an
+ * astral CJK character at the boundary would otherwise leave half a character
+ * in the query the next round sends. */
+function cutChars(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : chars.slice(0, max).join("");
+}
 
 /** The system half: one sentence, no commentary, same language as the question. */
 const NEXT_QUERY_SYSTEM =
@@ -47,7 +55,7 @@ export function buildNextQueryPrompt(round: NextQueryRound): { system: string; u
     ? "(none)"
     : shown.map((r, i) =>
         (i + 1) + ". " + r.title + " (" + r.url + ")\n   " +
-        (r.snippet ?? "").slice(0, NEXT_QUERY_SNIPPET_CHARS),
+        cutChars(r.snippet ?? "", NEXT_QUERY_SNIPPET_CHARS),
       ).join("\n");
   const asked = round.asked.length === 0
     ? "(none)"
@@ -76,7 +84,7 @@ export function parseNextQuery(reply: unknown): string | null {
   if (!line) return null;
   const sentence = line.replace(WRAPPING_QUOTES, "").replace(/\s+/g, " ").trim();
   if (sentence.length === 0) return null;
-  const cut = sentence.slice(0, NEXT_QUERY_MAX_CHARS).trim();
+  const cut = cutChars(sentence, NEXT_QUERY_MAX_CHARS).trim();
   return cut.length === 0 ? null : cut;
 }
 

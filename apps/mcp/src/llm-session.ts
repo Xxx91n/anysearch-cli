@@ -18,11 +18,8 @@ export function llmSessionOptions(cfg: ResolvedLlmConfig, host: HostEnv): LlmSes
     model: cfg.model ?? "",
     baseUrl: cfg.baseUrl,
     api: cfg.api,
-    // Whatever source the resolver accepted is provider-appropriate: an explicit
-    // ANS_LLM_API_KEY, a user-file env_key indirection, or the user credential
-    // file (#300, #301). pi-ai's `options.apiKey ?? auth.apiKey` then uses it
-    // instead of the provider's own env; gating it on baseUrl would make a
-    // working CLI config fail auth only on the MCP path.
+    // The resolver already picked a provider-appropriate key, so it is passed
+    // for catalog providers and custom endpoints alike (#300, #301).
     apiKey: cfg.apiKey,
     // Custom endpoints carry no catalog window; catalog models get theirs from
     // the model table unless this overrides it.
