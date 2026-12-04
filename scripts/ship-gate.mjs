@@ -27,6 +27,7 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
+import { entryTargetsOf } from "./entry-targets.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -149,6 +150,15 @@ function failUnverifiable(msg) {
   flushReportEntries("unverifiable");
   report("fail", msg);
   process.exit(2);
+}
+
+/** Every manifest-declared path must exist in the extracted tarball. */
+function assertTargetsExist(pkgDir, file, targets) {
+  for (const target of targets) {
+    if (!fs.existsSync(path.join(pkgDir, String(target)))) {
+      fail(`${file}: declared target missing in tarball: ${target}`);
+    }
+  }
 }
 
 // A YAML parser that resolves but does not load is "cannot verify" (exit 2), not
@@ -1265,24 +1275,11 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     if (declaresDist && !fs.existsSync(path.join(pkgDir, "dist"))) {
       fail(`${file}: dist/ declared in manifest but missing in tarball`);
     }
-    // A declared build entry must exist. Without this, a gate run that skipped
-    // the workspace build could pack a tarball with no code and still pass.
-    // `exports` counts: cli/mcp have no `main`, their JS entry is `exports["."]`.
-    // Only dist/ and lib/ targets are asserted — source exports (kernel, store,
-    // retriever, embedding's dev shape) are not build outputs.
-    const buildOutput = (t) => typeof t === "string" && /^(?:\.\/)?(?:dist|lib)\//.test(t);
-    const entryTargets = [pkg.main, pkg.module, pkg.types];
-    const collectExportTargets = (node) => {
-      if (typeof node === "string") entryTargets.push(node);
-      else if (Array.isArray(node)) node.forEach(collectExportTargets);
-      else if (node && typeof node === "object") Object.values(node).forEach(collectExportTargets);
-    };
-    collectExportTargets(pkg.exports);
-    for (const target of entryTargets.filter(buildOutput)) {
-      if (!fs.existsSync(path.join(pkgDir, target))) {
-        fail(`${file}: build entry missing in tarball: ${target}`);
-      }
-    }
+    // Design: check every non-source entry (main/module/types plus exports) —
+    // a run that skipped the workspace build must not pack a tarball with no
+    // code, and cli/mcp declare no `main`. Source targets stay out because
+    // plugin's `files` excludes them on purpose; see entry-targets.mjs.
+    assertTargetsExist(pkgDir, file, entryTargetsOf(pkg));
     // bundled-CLI publish shape. The four apps + embedding are the publish
     // set; kernel/store/retriever are build-time only (bundled) and must NOT appear in the
     // packed manifest's install-time fields. @anysearch-cli/embedding rides as an optional peer
@@ -1337,10 +1334,7 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       }
     }
     if (pkg.bin && Object.keys(pkg.bin).length > 0) {
-      for (const target of Object.values(pkg.bin)) {
-        const bin = path.join(pkgDir, String(target));
-        if (!fs.existsSync(bin)) fail(`${file}: bin target missing at ${bin}`);
-      }
+      assertTargetsExist(pkgDir, file, Object.values(pkg.bin));
       report("pass", `${pkg.name}@${pkg.version} tarball shape + bin target ok`);
     } else {
       report("pass", `${pkg.name}@${pkg.version} tarball shape ok (no bin)`);
