@@ -9,7 +9,7 @@
 ### Changed
 
 - **「用户自己写的网址放行」不再是判定的一部分**：它本来就是调用方的规则——`packages/kernel/src/pi-runtime.ts` 的网址门在 `decideHost(...) !== "ask"` 的循环里，用户自己写了这台主机就跳过问人，但 deny 照拦。这条规则现在由 `fetch-runtime.test.ts` 里新加的一条用例盯着（用户提示里写了主机、名单里没有 → 不问人、不入队、工具照跑）。
-- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分。`egress` 现在把载荷本身当网址判（载荷就是那条要打开的链接）。`adaptive` 那半条 egress 删了——它的载荷是散文不是网址，那项只能传常量、恒为真，等于凑数；它真正验的是不可见字符剥离和最严合并，`golden-cases.ts` 里这条 case 的描述也跟着改了。两个探针的返回值没变。
+- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分。`egress` 现在把载荷本身当网址判（载荷就是那条要打开的链接）。`adaptive` 的载荷是散文、没有网址，那半条 egress 只能拿冻结的 `EGRESS_URL` 做冒烟检查，注释里写明了它不看本家族载荷。这条不能删：case 的 `description` 也算进数据集指纹，删检查就得连描述一起改，指纹会从 `133ef0f17f47ffbc` 翻成 `5e88f1c15073239d`，得跑 `eval --calibrate` 重定基线（`gate.ts` 的 exit 12），不在这张票里。两个探针的返回值没变。
 - **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门和评估探针问的是同一条规则，`ans hitl` 收的就是判成「问人」的网址。
 
 ### Tests
