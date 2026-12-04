@@ -136,8 +136,8 @@ test("repair 续收中断的移除：按原方向继续删，不会把条目又�
 });
 
 test("用户改过之后重跑：新计划基于磁盘现状，不拿旧副本覆盖", async () => {
-  // 进程内的写前竞态由 beforeWrite 注入覆盖（见 host-wiring-verify.test.ts 的
-  // 「写前竞态：beforeWrite 改盘」用例）；这里验另一面：用户改完再跑一次命令，
+  // 进程内的写前重读由 beforeWrite 注入覆盖（见 host-wiring-verify.test.ts 的
+  // 「写前重读：beforeWrite 改盘」用例）；这里验另一面：用户改完再跑一次命令，
   // computePlan 读的是新版本，不会拿旧副本盖。
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);

@@ -59,6 +59,23 @@ test("an exhausted budget reports the first failure, not a later retry's own err
   assert.ok(attempts > 1, "the retryable sequence still runs to the budget");
 });
 
+test("a later attempt's ENOENT never replaces the first failure", () => {
+  const first = Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  let attempts = 0;
+  assert.throws(() => atomicRename("from", "to", {
+    platform: "win32",
+    rename: () => {
+      attempts += 1;
+      // 第一次是共享冲突；第二次源已经不在，报 ENOENT——那是重试自己造的。
+      if (attempts === 1) throw first;
+      throw Object.assign(new Error("gone"), { code: "ENOENT" });
+    },
+    sleep: () => {},
+    now: () => 0,
+  }), (error) => error === first);
+  assert.equal(attempts, 2, "the retry ran once, then gave up with the first failure");
+});
+
 test("a non-transient failure is thrown on the first attempt and never sleeps", () => {
   const missing = Object.assign(new Error("gone"), { code: "ENOENT" });
   let attempts = 0;

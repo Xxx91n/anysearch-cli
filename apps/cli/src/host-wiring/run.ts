@@ -58,7 +58,7 @@ export interface HostRunOptions {
   verifyIo?: VerifyIo | false;
 }
 
-/** 写盘的可注入点：写临时文件、写前竞态、rename 本身。 */
+/** 写盘的可注入点：写临时文件、写前重读、rename 本身。 */
 export interface HostWriteSeam {
   /** 替换写临时文件那一步（默认 writeFileSync）。注入的函数必须真的写到给定路径：
    *  后面的 chmod 和 rename 照旧作用在它上面，不写就会在 rename 处失败。 */
@@ -621,7 +621,7 @@ function foreignKeptLines(plan: HostPlan): string[] {
 
 /**
  * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
- * 只传还没落盘的文件：写前竞态中途停下时，已经写成的前序文件不能再说成放弃。
+ * 只传还没落盘的文件：写前重读中途停下时，已经写成的前序文件不能再说成放弃。
  */
 function abandonedLines(files: HostPlan["files"]): string[] {
   const abandoned = files.flatMap((file) => file.units
@@ -804,6 +804,8 @@ export async function runHostOperation(
   const removedPaths = new Set<string>();
   // 写前重读才发现「计划时没有、现在有了」的文件：JSON 的 exists 要据此报 true。
   let appearedPath: string | undefined;
+  // 反过来：计划时在、写前没了的文件，JSON 的 exists 要据此报 false。
+  let lostPath: string | undefined;
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
   const plannedTexts = new Map<string, string | null>();
   if (dryRun) {
@@ -819,6 +821,7 @@ export async function runHostOperation(
         if (wrote) exists = true;
         else if (deleted) exists = false;
         else if (file.absPath === appearedPath) exists = true;
+        else if (file.absPath === lostPath) exists = false;
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         let afterText: string | null = null;
@@ -1018,7 +1021,7 @@ export async function runHostOperation(
     human(interruptionNotice(pendingInterruption, host.id, true));
   }
 
-  human(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
+  human(`${opLabel} ${host.id}——改动如下（每个文件写前先备份原文）：\n`);
   let failed = false;
   // 停下的原因，收尾要说真话：写前检查没过 / 改名完成之后才报错；其余失败走默认那句。
   let stop:
@@ -1036,19 +1039,20 @@ export async function runHostOperation(
     // 文件更糟：候选是照空文件算的，写下去就是静默覆盖。不一样就保留现场。
     const now = readFileOutcome(file.absPath);
     let preWriteProblem: string | undefined;
-    if (!file.exists) {
-      if (now.ok) {
+    if (now.ok) {
+      if (!file.exists) {
         appearedPath = file.absPath;
         preWriteProblem = `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`;
-      } else if (!now.missing) {
-        preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
+      } else if (file.currentText !== null && now.text !== file.currentText) {
+        preWriteProblem = `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`;
       }
-    } else if (!now.ok) {
-      const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
-      preWriteProblem = `  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`;
-    } else if (file.currentText !== null && now.text !== file.currentText) {
-      preWriteProblem = `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`;
+    } else if (!now.missing) {
+      preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
+    } else if (file.exists) {
+      lostPath = file.absPath;
+      preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件已经不在，这个文件不动\n`;
     }
+    // 计划时不在、写前还是不在：照写不误（下面是新建）。
     if (preWriteProblem) {
       human(preWriteProblem);
       failed = true;
