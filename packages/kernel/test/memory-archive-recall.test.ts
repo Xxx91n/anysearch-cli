@@ -1,3 +1,4 @@
+// The real SQLite is a fixture here: the assertions are kernel behavior, so this test stays in kernel, not store.
 // #259 — ans_chat's internal search reaches the research archive, and a later
 // session can recall it.
 //
@@ -23,23 +24,12 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
 import { PiAgentRuntime } from "../src/pi-runtime";
 import { readMessageText } from "../src/message-text";
 import { makeRuntime } from "./helpers/runtime";
-
-// kernel does not depend on better-sqlite3 directly; it arrives with the store.
-// Resolving it from the store's install keeps this test from declaring a
-// dependency the kernel package does not own, which is what would happen if it
-// imported the package by name. The connection is typed structurally for the
-// same reason: kernel has no better-sqlite3 type dependency to import.
-interface RawStatement { run(...params: unknown[]): unknown; }
-interface RawConnection { prepare(sql: string): RawStatement; close(): void }
-const requireFromStore = createRequire(import.meta.url.replace(/test[\\/].*$/, "node_modules/@anysearch-cli/store/package.json"));
-const DatabaseCtor = requireFromStore("better-sqlite3") as new (path: string) => RawConnection;
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -147,13 +137,6 @@ async function main() {
   const workDir = mkdtempSync(join(tmpdir(), "ans-259-archive-"));
   const dbPath = join(workDir, "anysearch.db");
   const store = new SqliteSessionStore(dbPath);
-  // A second connection for the test-only invalidation in A5. `dbQuery` only
-  // runs queries, and the product deliberately has no "invalidate this row"
-  // call — adding one just to drive a test would invent a product surface.
-  // Note this connection WRITES (unlike the read-only diagnostics connections
-  // in the store's coldstart-race test): the write is the point of A5, and it
-  // is confined to this temp database.
-  const raw = new DatabaseCtor(dbPath);
 
   try {
     // ---------- A1 + A2: a search writes, another session recalls ----------
@@ -316,7 +299,9 @@ async function main() {
       );
       assert(rows.length >= 1, "A5: the earlier row is present before invalidation");
       for (const row of rows) {
-        raw.prepare("UPDATE retrieval_results SET valid_until = datetime('now') WHERE id = ?").run(row.id);
+        // The product has no "invalidate this row" call, so the test writes it
+        // through the store's query surface; RETURNING makes the UPDATE a reader.
+        store.dbQuery("UPDATE retrieval_results SET valid_until = datetime('now') WHERE id = ? RETURNING id", row.id);
       }
       const reader = await store.createSession("chat");
       const retriever = new ArchiveRetriever("STALE-259-OWN-SEARCH", "https://stale-259.example/x");
@@ -577,7 +562,6 @@ async function main() {
     }
 
   } finally {
-    try { raw.close(); } catch { /* already closed */ }
     try { store.close?.(); } catch { /* already closed */ }
     try { rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* best effort */ }
   }

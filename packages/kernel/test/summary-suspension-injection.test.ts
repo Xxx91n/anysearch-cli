@@ -1,3 +1,4 @@
+// The real SQLite is a fixture here: the assertions are kernel behavior, so this test stays in kernel, not store.
 // #263 — a suspended summary stops reaching the model.
 //
 // The store test proves the bookkeeping (dependency rows + suspension rows).
@@ -411,9 +412,10 @@ async function main() {
     assert(l2Anchors.length === 1, "P11 fixture: one l2_recall anchor was written (got " + l2Anchors.length + ")");
     const payload = l2Anchors[0]!.payload as any;
     const raw = l2Store as any;
-    const recorded = raw.db
-      .prepare("SELECT source_id FROM summary_sources WHERE anchor_id = ? ORDER BY source_id")
-      .all(l2Anchors[0]!.id) as Array<{ source_id: number }>;
+    const recorded = raw.dbQuery(
+      "SELECT source_id FROM summary_sources WHERE anchor_id = ? ORDER BY source_id",
+      l2Anchors[0]!.id,
+    ) as Array<{ source_id: number }>;
     const ids = recorded.map((r) => r.source_id);
     assert(String(payload.hits).includes("BIGFIRST263"),
       "P11: the first hit fills the block");
@@ -479,9 +481,10 @@ async function main() {
     const anchors = (await p21Store.getAnchors(p21Session)).filter((a) => a.anchorType === "l2_recall");
     assert(anchors.length === 1, "P21 fixture: one l2_recall anchor was written (got " + anchors.length + ")");
     const stored = String((anchors[0]!.payload as any).hits);
-    const recorded = ((p21Store as any).db
-      .prepare("SELECT source_id FROM summary_sources WHERE anchor_id = ? ORDER BY source_id")
-      .all(anchors[0]!.id) as Array<{ source_id: number }>).map((r) => r.source_id);
+    const recorded = (p21Store.dbQuery<{ source_id: number }>(
+      "SELECT source_id FROM summary_sources WHERE anchor_id = ? ORDER BY source_id",
+      anchors[0]!.id,
+    )).map((r) => r.source_id);
     // The stored block never contained the second hit: it starts past the cap.
     assert(!stored.includes("SECOND263"),
       "P21: the second hit's text is not in the stored block");

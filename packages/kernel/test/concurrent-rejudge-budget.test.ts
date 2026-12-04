@@ -1,3 +1,4 @@
+// The real SQLite is a fixture here: the assertions are kernel behavior, so this test stays in kernel, not store.
 // #262 (D11 / D4) — the collision resolution's EXTRA model calls go through
 // the same kernel seams, the same usage accumulator and the same budget
 // reserve/settle as every other consolidation call. The spec names this
