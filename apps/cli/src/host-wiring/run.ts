@@ -472,14 +472,19 @@ function isUnwritten(file: JournalFileRecord): boolean {
 }
 
 /** 一条中断记录里的三类问题文件；JSON 和人话共用这一份拆分。
- *  「文件不在了」只看当前磁盘：账本里的 written 是历史事实，不因为文件后来被删就改。 */
+ *  「文件不在了」只看当前磁盘：账本里的 written 是历史事实，不因为文件后来被删就改。
+ *  remove 方向文件没了本来就是要的结果，不算缺；将来 remove 支持删整文件时，
+ *  这里得跟着重想——那时「文件不在」也可能只是删了一半。 */
 function interruptionFiles(pending: JournalEntry): { missing: string[]; unwritten: string[]; unverified: string[] } {
   const missing: string[] = [];
   const unwritten: string[] = [];
   const unverified: string[] = [];
   for (const file of pending.files) {
-    if (file.written && !existsSync(file.path)) missing.push(file.path);
-    else if (isUnwritten(file)) unwritten.push(file.path);
+    if (file.written && !existsSync(file.path)) {
+      if (pending.op !== "remove") missing.push(file.path);
+      continue;
+    }
+    if (isUnwritten(file)) unwritten.push(file.path);
     else if (file.written && !file.verified) unverified.push(file.path);
   }
   return { missing, unwritten, unverified };
@@ -1249,11 +1254,11 @@ function renderHostStatus(
   // 拿 id 回查（查不到就会静默丢一整段输出）。
   type RenderedHost = {
     host: HostDef;
+    wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
-  } & (
-    | { wiring: HostStatusWiringHost; interruption?: undefined }
-    | { wiring: HostStatusWiringHost & { interrupted: HostStatusInterruption }; interruption: { reason: string } }
-  );
+    /** 渲染中断原因用；wiring.interrupted 是同一份 view，不进 --json 的 report。 */
+    interruption?: { view: HostStatusInterruption; reason: string };
+  };
   const rendered: RenderedHost[] = [];
   const nextSteps: string[] = [];
   for (const host of hosts) {
@@ -1272,18 +1277,19 @@ function renderHostStatus(
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home, env);
-    let interruptedView: HostStatusInterruption | undefined;
-    let interruptionReasonText: string | undefined;
+    let interruption: { view: HostStatusInterruption; reason: string } | undefined;
     if (interrupted) {
       const files = interruptionFiles(interrupted);
-      interruptedView = {
-        op: interrupted.op,
-        ts: interrupted.ts,
-        files: files.unwritten,
-        ...(files.unverified.length > 0 ? { unverified: files.unverified } : {}),
-        ...(files.missing.length > 0 ? { missing: files.missing } : {}),
+      interruption = {
+        view: {
+          op: interrupted.op,
+          ts: interrupted.ts,
+          files: files.unwritten,
+          ...(files.unverified.length > 0 ? { unverified: files.unverified } : {}),
+          ...(files.missing.length > 0 ? { missing: files.missing } : {}),
+        },
+        reason: interruptionReason(files),
       };
-      interruptionReasonText = interruptionReason(files);
       attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
     }
@@ -1306,11 +1312,11 @@ function renderHostStatus(
       })),
       verification,
     };
-    if (interruptedView && interruptionReasonText) {
+    if (interruption) {
       rendered.push({
         host,
-        wiring: { host: host.id, conflict, interrupted: interruptedView },
-        interruption: { reason: interruptionReasonText },
+        wiring: { host: host.id, conflict, interrupted: interruption.view },
+        interruption,
         entry,
       });
     } else {
@@ -1364,7 +1370,7 @@ function renderHostStatus(
       continue;
     }
     if (item.interruption) {
-      const view = item.wiring.interrupted;
+      const view = item.interruption.view;
       lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ans host repair ${host.id} 续上`);
     }
     for (const file of entry.files) {

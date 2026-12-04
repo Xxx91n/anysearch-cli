@@ -286,6 +286,48 @@ test("中断文案同时说清「没写」和「写了没验证」两类文件",
   assert.deepEqual(view?.unverified, [join(f.projectRoot, "mcp.json")], "JSON 也有写了没验证的清单");
 });
 
+test("status 把「账本说写过、文件已经不在了」单列，不混进没写", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  unlinkSync(join(f.projectRoot, "mcp.json"));
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-connect-missing", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  const text = lines.join("\n");
+  assert.match(text, /mcp\.json 文件不在了/);
+  assert.doesNotMatch(text, /mcp\.json 没写/, "写过又被删，不能说没写");
+  const view = status.report?.wiring.hosts.find((host) => host.host === "claude")?.interrupted;
+  assert.deepEqual(view?.missing, [join(f.projectRoot, "mcp.json")]);
+  assert.equal(view?.unverified, undefined, "不在了就不再算没验证");
+});
+
+test("remove 方向文件已经不在算到位，不报文件不在了", () => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-remove-missing", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  const text = lines.join("\n");
+  assert.doesNotMatch(text, /文件不在了/, "remove 的目标就是文件不在");
+  assert.match(text, /只差收尾记录/);
+  const view = status.report?.wiring.hosts.find((host) => host.host === "claude")?.interrupted;
+  assert.equal(view?.missing, undefined);
+  assert.equal(view?.unverified, undefined);
+});
+
 test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文件的才是 false", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
