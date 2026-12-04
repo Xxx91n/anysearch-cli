@@ -22,6 +22,17 @@ export type EntryStatus = "planned" | "partial" | "done";
 export type CheckLayer = "process" | "session";
 export type CheckState = "ok" | "failed";
 
+/** 验证层的人话名字；status 渲染和 doctor 翻译共用一份，别各抄一张表。 */
+export const CHECK_LAYER_LABELS: Record<CheckLayer, string> = {
+  session: "会话层",
+  process: "进程层",
+};
+
+/** 验证结论里第一条非空 detail 行；stderr 原文可能以空行开头。 */
+export function checkDetailFirstLine(check: JournalCheck): string {
+  return check.detail.split(/\r?\n/).find((line) => line.trim().length > 0) ?? "";
+}
+
 /**
  * 装完验证的一层结论。它只记账，不参与恢复判定：entry.status 与 repair 的
  * 方向仍只看配置层和文件事实；没跑的层压根不写，旧账本也不用迁移。

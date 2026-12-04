@@ -71,7 +71,7 @@ test("produceHost: 接好一个宿主后配置行可用，实际连接仍只有�
     assert.equal(actual.length, 1, "验证层和待信任都并进这一行，不再按层拆");
     assert.equal(actual[0]!.state, "unchecked");
     assert.equal(actual[0]!.mode, "live");
-    assert.match(actual[0]!.detail ?? "", /信任|重启|hooks|--live/, "要说清还差什么：" + actual[0]!.detail);
+    assert.match(actual[0]!.detail ?? "", /信任|重启|hooks/, "要说清还差什么：" + actual[0]!.detail);
     assert.equal(
       entries.filter((entry) => entry.name.startsWith("宿主 claude ") && entry.mode === "live").length,
       1,
@@ -96,8 +96,9 @@ test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 fa
     });
     assert.equal(connected.code, 0, "测试夹具自己要先接好");
     mkdirSync(wiring, { recursive: true });
+    // 用「比 connect 更新」的时间，别写死日期：写死的话过了那天这条就变成旧结论。
     const base = {
-      ts: "2026-12-04T10:00:00.000Z",
+      ts: new Date(Date.now() + 60_000).toISOString(),
       op: "connect",
       host: "codex",
       status: "done",
@@ -107,17 +108,19 @@ test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 fa
       ...base,
       id: "verify-ok",
       checks: [{ layer: "session", state: "ok", detail: "信封齐", ms: 4 }],
+      limitation: "临时探针目录建不出来，判定可能受当前目录影响",
     }) + "\n");
     const ok = produce(project, home).find((entry) => entry.name === "宿主 codex 实际连接");
     assert.equal(ok?.state, "ready", ok?.detail);
     assert.equal(ok?.mode, "offline");
     assert.match(ok?.detail ?? "", /上次实测/);
     assert.match(ok?.detail ?? "", /会话层通过/);
+    assert.match(ok?.detail ?? "", /注意：临时探针目录建不出来/, "探针限制不能丢，别把带条件的结论说成全过");
 
     appendFileSync(join(wiring, "journal.jsonl"), JSON.stringify({
       ...base,
       id: "verify-failed",
-      ts: "2026-12-04T10:05:00.000Z",
+      ts: new Date(Date.now() + 120_000).toISOString(),
       checks: [{ layer: "session", state: "failed", detail: "hook 输出空但退 0\n第二行不看", ms: 5 }],
     }) + "\n");
     const failed = produce(project, home).find((entry) => entry.name === "宿主 codex 实际连接");
@@ -131,17 +134,10 @@ test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 fa
   }
 });
 
-test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次时间", async () => {
+test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次时间，不要求当前项目接好", async () => {
   const { root, project, home } = makeRoots();
   const dbPath = join(home, "anysearch.db");
   try {
-    const connected = await runHostOperation("connect", "claude", {
-      projectRoot: project,
-      home,
-      stdout: () => {},
-      verifyIo: false,
-    });
-    assert.equal(connected.code, 0, "测试夹具自己要先接好");
     const store = new SqliteObservationStore(dbPath);
     try {
       await store.recordOperation(
@@ -152,8 +148,9 @@ test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次�
       store.close();
     }
 
-    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath })
-      .find((entry) => entry.name === "宿主 claude 实际连接");
+    const entries = produceHost({ cwd: project, configHome: home, env: {}, dbPath });
+    assert.equal(entries.find((entry) => entry.name === "宿主 claude 配置")?.state, "unconfigured");
+    const actual = entries.find((entry) => entry.name === "宿主 claude 实际连接");
     assert.equal(actual?.state, "ready", actual?.detail);
     assert.equal(actual?.mode, "offline");
     assert.match(actual?.detail ?? "", /账本里有这家宿主的真实调用/);
@@ -249,6 +246,9 @@ test("produceHost: 槽位被别人占了报失败，没有被同名候选盖过�
     const config = entries.find((entry) => entry.name === "宿主 claude 配置");
     assert.equal(config?.state, "failed", config?.detail);
     assert.match(config?.detail ?? "", /冲突\/读不了/);
+    const actual = entries.find((entry) => entry.name === "宿主 claude 实际连接");
+    assert.match(actual?.detail ?? "", /ans host preview claude/, "实际连接那行也要指向同一条修复路");
+    assert.doesNotMatch(actual?.detail ?? "", /ans host connect claude/, "别让同一层给两个打架的下一步");
     assert.equal(entries.find((entry) => entry.name === "宿主 codebuddy 配置")?.state, "unconfigured");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -277,6 +277,9 @@ test("produceHost: 上次接线没收尾时报失败，并给修复入口", () =
     assert.equal(config?.state, "failed", config?.detail);
     assert.match(config?.detail ?? "", /没收尾/);
     assert.match(config?.detail ?? "", /ans host repair codex/);
+    const actual = entries.find((entry) => entry.name === "宿主 codex 实际连接");
+    assert.match(actual?.detail ?? "", /ans host repair codex/, "实际连接那行也要指向 repair");
+    assert.doesNotMatch(actual?.detail ?? "", /ans host connect codex/, "别让同一层给两个打架的下一步");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -10,6 +10,8 @@ import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
 import { getHost, hostRegistryProblem, hostRootProblem, listHostIds, type HostDef } from "../../host-wiring/hosts";
 import {
+  checkDetailFirstLine,
+  CHECK_LAYER_LABELS,
   lastChecksEntryForHost,
   lastEntryForHost,
   probeInterruptedForHost,
@@ -29,11 +31,6 @@ import type { DoctorContext } from "./context";
 const HOST_CLIENT_IDS: Partial<Record<string, string>> = {
   claude: "claude_code",
   codex: "codex",
-};
-
-const CHECK_LAYER_LABELS: Record<JournalCheck["layer"], string> = {
-  session: "会话层",
-  process: "进程层",
 };
 
 type HostContext = Pick<DoctorContext, "cwd" | "configHome" | "env"> & {
@@ -74,7 +71,9 @@ function checkSummary(checks: readonly JournalCheck[]): string {
 
 function failureDetail(checks: readonly JournalCheck[]): string {
   const failed = checks.find((check) => check.state === "failed");
-  return failed ? "：" + (failed.detail.split(/\r?\n/, 1)[0]?.slice(0, 160) ?? "") : "";
+  if (!failed) return "";
+  const detail = checkDetailFirstLine(failed);
+  return "：" + (detail.length > 160 ? detail.slice(0, 160) + "…" : detail);
 }
 
 /**
@@ -91,6 +90,7 @@ function translatedChecks(
   checkedAt?: string;
   mode: "offline" | "live";
   reason?: string;
+  limitation?: string;
 } {
   if (!wired) return { checks: [], mode: "live", reason: unwiredReason };
   if (ctx.live) {
@@ -98,7 +98,12 @@ function translatedChecks(
     if (!result || result.checks.length === 0) {
       return { checks: [], mode: "live", reason: "这次没跑装完验证（没有可验证的接线层）" };
     }
-    return { checks: result.checks, checkedAt: new Date().toISOString(), mode: "live" };
+    return {
+      checks: result.checks,
+      checkedAt: new Date().toISOString(),
+      mode: "live",
+      ...(result.limitation ? { limitation: result.limitation } : {}),
+    };
   }
   const checksEntry = lastChecksEntryForHost(host, ctx.cwd, ctx.configHome);
   if (!checksEntry) {
@@ -108,7 +113,12 @@ function translatedChecks(
   if (latest && latest.id !== checksEntry.id) {
     return { checks: [], mode: "offline", reason: "上次实测之后又有接线改动，旧结论不作数" };
   }
-  return { checks: checksEntry.checks ?? [], checkedAt: checksEntry.ts, mode: "offline" };
+  return {
+    checks: checksEntry.checks ?? [],
+    checkedAt: checksEntry.ts,
+    mode: "offline",
+    ...(checksEntry.limitation ? { limitation: checksEntry.limitation } : {}),
+  };
 }
 
 function hostEvidence(host: HostDef, ctx: HostContext): ClientActivityEvidence | null {
@@ -120,11 +130,12 @@ function hostEvidence(host: HostDef, ctx: HostContext): ClientActivityEvidence |
 /** 每条宿主只留一条「实际连接」：验证层和宿主证据都翻译进这一行。 */
 function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, reason: string): DiagEntry {
   const translated = translatedChecks(host, ctx, wired, reason);
-  // 证据只看「现在接好」的宿主：接线已经拆了，旧调用不代表当前状态。
-  const evidence = wired ? hostEvidence(host, ctx) : null;
+  // 账本是全局的：宿主在别的项目里真调过一次也算证据，不要求当前项目正好接好。
+  const evidence = hostEvidence(host, ctx);
   const evidenceText = evidence
     ? `；账本里最近一次真实调用：${evidence.lastSeen}（${evidence.operation}）`
     : "";
+  const caveat = translated.limitation ? `；注意：${translated.limitation}` : "";
   const source = translated.mode === "live" ? "本次实测" : "上次实测";
 
   if (translated.checks.some((check) => check.state === "failed")) {
@@ -133,7 +144,7 @@ function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, 
       name: `宿主 ${host.id} 实际连接`,
       state: "failed",
       mode: translated.mode,
-      detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}${failureDetail(translated.checks)}${evidenceText}`,
+      detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}${failureDetail(translated.checks)}${evidenceText}${caveat}`,
     };
   }
   if (translated.checks.length > 0) {
@@ -142,7 +153,7 @@ function actualConnectionEntry(host: HostDef, ctx: HostContext, wired: boolean, 
       name: `宿主 ${host.id} 实际连接`,
       state: "ready",
       mode: translated.mode,
-      detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}全过${evidenceText}`,
+      detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}全过${evidenceText}${caveat}`,
     };
   }
   if (evidence) {
@@ -187,7 +198,9 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
         entries.push(actualConnectionEntry(host, ctx, false, "配置没接好，装完验证没跑"));
       } else {
         const { interrupted, conflictCount, pendingWrites, wired } = hostWiringState(host, ctx);
+        let unwiredReason = `还没接入；先跑 ans host connect ${host.id}`;
         if (interrupted) {
+          unwiredReason = `上次 ${interrupted.op} 没收尾，装完验证没跑；先跑 ans host repair ${host.id}`;
           entries.push({
             layer: "host",
             name: `宿主 ${host.id} 配置`,
@@ -196,6 +209,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
           });
         } else if (conflictCount > 0) {
+          unwiredReason = `有 ${conflictCount} 处冲突/读不了，装完验证没跑；先看 ans host preview ${host.id}`;
           entries.push({
             layer: "host",
             name: `宿主 ${host.id} 配置`,
@@ -220,7 +234,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: "配置在位，和候选一致",
           });
         }
-        entries.push(actualConnectionEntry(host, ctx, wired, `还没接入；先跑 ans host connect ${host.id}`));
+        entries.push(actualConnectionEntry(host, ctx, wired, unwiredReason));
       }
     } catch (error) {
       const reason = errorText(error).slice(0, 160);
