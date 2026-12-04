@@ -411,11 +411,10 @@ async function main() {
     const l2Anchors = (await l2Store.getAnchors(l2Session)).filter((a) => a.anchorType === "l2_recall");
     assert(l2Anchors.length === 1, "P11 fixture: one l2_recall anchor was written (got " + l2Anchors.length + ")");
     const payload = l2Anchors[0]!.payload as any;
-    const raw = l2Store as any;
-    const recorded = raw.dbQuery(
+    const recorded = l2Store.dbQuery<{ source_id: number }>(
       "SELECT source_id FROM summary_sources WHERE anchor_id = ? ORDER BY source_id",
       l2Anchors[0]!.id,
-    ) as Array<{ source_id: number }>;
+    );
     const ids = recorded.map((r) => r.source_id);
     assert(String(payload.hits).includes("BIGFIRST263"),
       "P11: the first hit fills the block");
