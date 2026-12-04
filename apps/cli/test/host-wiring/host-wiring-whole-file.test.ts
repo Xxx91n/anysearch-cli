@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
+import { runHostStatusLive } from "../../src/host-wiring/run.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
 import { fixture } from "./materials.js";
 
@@ -246,6 +247,18 @@ test("instruction 宿主跑 deep 档也只打印一次跳过，不起进程层",
   assert.equal(result.code, 0, f.lines.join(""));
   assert.match(f.lines.join(""), /跳过探测/);
   assert.doesNotMatch(f.lines.join(""), /进程层/);
+});
+
+test("status --live 对 instruction 宿主说跳过，不说「没有可验证的接线层」", async (t) => {
+  const f = fixture();
+  register(t, row());
+  const result = await runHostStatusLive([ROW_ID], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {}, verifyIo: { productRoot: "not-used" },
+  });
+  assert.equal(result.code, 0);
+  const block = result.report?.hosts[0].verification;
+  assert.equal(block?.state, "unchecked");
+  assert.match(block?.detail ?? "", /跳过探测|instruction/);
 });
 
 test("instruction 宿主不跑任何探测层，不会记假失败", async (t) => {

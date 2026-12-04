@@ -1029,8 +1029,9 @@ function verificationFromChecks(
   checkedAt: string,
   live: boolean,
   limitation?: string,
+  skipped?: string,
 ): HostStatusVerificationBlock {
-  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
+  if (checks.length === 0) return uncheckedVerification(skipped ?? (live ? "本次没有可验证的接线层" : undefined));
   const ok = checksAllOk(checks);
   return {
     state: ok ? "ok" : "failed",
@@ -1049,7 +1050,7 @@ function verificationFromLive(
   result: VerifyHostResult | undefined,
   checkedAt: string,
 ): HostStatusVerificationBlock {
-  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation);
+  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation, result?.skipped);
 }
 
 function verificationFromHistory(

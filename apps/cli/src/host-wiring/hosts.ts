@@ -239,7 +239,7 @@ export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): stri
       return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落一份规则档，现在有 ${host.files.length} 份。这是本工具的数据错，不是你的配置问题。`;
     }
     const file = host.files[0];
-    if (file && file.format !== "markdown") {
+    if (file.format !== "markdown") {
       return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落 markdown 规则档，${fileLocation(file, env)} 是 ${file.format} 文件。这是本工具的数据错，不是你的配置问题。`;
     }
   }
