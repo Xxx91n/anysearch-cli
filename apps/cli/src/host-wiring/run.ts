@@ -457,14 +457,15 @@ function interruptionNotice(pending: JournalEntry, hostId: string, writes: boole
     : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
 }
 
-/** 中断原因的人话：先看该动的文件有没有没写，再看写了但没验证，最后只剩收尾。 */
+/** 中断原因的人话：没写的文件和写了没验证的文件一次性说全，两类能同时存在。 */
 function interruptionReason(
   interrupted: NonNullable<HostStatusWiringHost["interrupted"]>,
   pending: JournalEntry | undefined,
 ): string {
-  if (interrupted.files.length > 0) return `${interrupted.files.join("、")} 没写`;
-  if (pending?.files.some((file) => file.written && !file.verified)) return "有文件写了但没验证";
-  return "文件都写完并验证过了，只差收尾记录";
+  const parts: string[] = [];
+  if (interrupted.files.length > 0) parts.push(`${interrupted.files.join("、")} 没写`);
+  if (pending?.files.some((file) => file.written && !file.verified)) parts.push("有文件写了但没验证");
+  return parts.length > 0 ? parts.join("；") : "文件都写完并验证过了，只差收尾记录";
 }
 
 // ---------------------------------------------------------------------------
@@ -861,14 +862,11 @@ export async function runHostOperation(
   const earlyChecks = new Map<string, FileVerifyResult>();
   const opLabel = opLabelOf(op);
 
-  // journal 先落 planned（中断可诊断的第一步）。
+  // journal 先落 planned（中断可诊断的第一步）。文件记录复用上面那份：
+  // 没有单元要动的文件已经带着 verified，别在这里再手写一份 false。
   const plannedEntry: JournalEntry = {
     id: entryId, ts, op: effectiveMode, host: host.id, status: "planned",
-    files: plan.files.map((f) => ({
-      path: f.absPath, scope: f.file.scope,
-      backup: undefined, beforeHash: undefined, afterHash: undefined,
-      written: false, verified: false,
-    })),
+    files: fileRecords.map((record) => ({ ...record })),
     units: {},
   };
   for (const root of roots) appendEntry(root, plannedEntry);
@@ -979,7 +977,13 @@ export async function runHostOperation(
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     // 文件写完时就重读过；写循环对每个有动作的文件都存了一份结果。
-    const check = earlyChecks.get(file.absPath)!;
+    // 真缺了也不能静默当通过：降级成诚实的失败结论。
+    const check = earlyChecks.get(file.absPath);
+    if (!check) {
+      verified = false;
+      human(`  ! ${file.absPath}：没拿到写后验证结果——这次不算验证通过\n`);
+      continue;
+    }
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (check.ok) {
       if (record) record.verified = true;

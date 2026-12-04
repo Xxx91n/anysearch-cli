@@ -65,7 +65,9 @@ export interface JournalFileRecord {
   beforeHash?: string;
   /** 写后内容 sha256。 */
   afterHash?: string;
+  /** 这次写没写这个文件。 */
   written: boolean;
+  /** 文件已达到计划目标：写过并验证通过，或计划里本来就没有要动的单元。 */
   verified: boolean;
 }
 

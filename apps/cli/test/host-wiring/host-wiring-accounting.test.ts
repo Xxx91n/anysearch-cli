@@ -257,6 +257,25 @@ test("中断文案不把「本来就不用动」的文件报成没写", async ()
   assert.ok(!/settings\.json 没写/.test(text), "不用动的文件不能报没写");
 });
 
+test("中断文案同时说清「没写」和「写了没验证」两类文件", () => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-both-reasons", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  });
+  const lines: string[] = [];
+  runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  const text = lines.join("\n");
+  assert.match(text, /settings\.json 没写/);
+  assert.ok(text.includes("有文件写了但没验证"), "写了没验证的那一类也要说");
+});
+
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
