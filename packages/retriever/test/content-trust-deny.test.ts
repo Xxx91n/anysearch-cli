@@ -1,7 +1,7 @@
 // golden: deny is a first-class channel — checked first, beats any allow.
 // The three states, asserted as decideUrlPolicy returns them. The label no longer
 // reaches the verdict (see the Design note in src/content-trust.ts), so the two
-// label cases this file used to cover are not expressible here.
+// label cases these tests used to cover are not expressible here.
 // Run: npx tsx packages/retriever/test/content-trust-deny.test.ts
 import { decideUrlPolicy } from "../src/content-trust";
 
