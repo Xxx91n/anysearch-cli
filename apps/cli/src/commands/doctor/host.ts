@@ -155,7 +155,7 @@ function translatedChecks(
 }
 
 const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
-  "db-error": "查不到账本（没建、读不了，或者文件不是库）",
+  "db-error": "查不到账本（没建或读不了，细节看数据层）",
   "no-table": "账本里还没有观测表",
   "old-schema": "这个库的观测表缺列（旧库）",
   "bad-row": "账本里有一行记录，但内容读不出来",

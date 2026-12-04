@@ -406,15 +406,9 @@ export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
 ): ClientActivityLookup {
-  let db: Database.Database;
+  let db: Database.Database | undefined;
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
-  } catch {
-    // 没建、读不了、不是 sqlite 都归这一种：existsSync 分不出 EACCES / 断链，
-    // 硬猜会把「看不了」说成「还没建」，不如让文案把几种可能一起说清。
-    return { found: false, reason: "db-error" };
-  }
-  try {
     const table = db.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'observability_traces'",
     ).get();
@@ -444,9 +438,10 @@ export function readLatestClientActivityFile(
     if (Number.isNaN(seen.getTime())) return { found: false, reason: "bad-row" };
     return { found: true, traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
   } catch {
+    // 打开失败和查询失败都归 db-error：找不到库、读不了、不是 sqlite 库都算这一类。
     return { found: false, reason: "db-error" };
   } finally {
-    db.close();
+    db?.close();
   }
 }
 
