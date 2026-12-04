@@ -622,21 +622,22 @@ function foreignKeptLines(plan: HostPlan): string[] {
 /**
  * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
  * 只传还没落盘的文件：写前重读中途停下时，已经写成的前序文件不能再说成放弃。
- * 修法句子由调用方给：冲突早退和写前重读停下的下一步不一样。
+ * hint 是修法句子：冲突早退和写前重读停下的下一步不一样。
  */
-function abandonedLines(files: HostPlan["files"]): string[] {
-  return files.flatMap((file) => file.units
+function abandonedBlock(files: HostPlan["files"], hint: string): string[] {
+  const lines = files.flatMap((file) => file.units
     .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
     .map((unit) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`));
+  if (lines.length === 0) return [];
+  return [`这次一起放弃的改动（${hint}）：`, ...lines];
 }
 
 /** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
 function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
-  const abandoned = abandonedLines(plan.files);
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
-    ...(abandoned.length > 0 ? ["这次一起放弃的改动（冲突处理完再跑一次）：", ...abandoned] : []),
+    ...abandonedBlock(plan.files, "冲突处理完再跑一次"),
   ];
 }
 
@@ -1145,11 +1146,7 @@ export async function runHostOperation(
     let line: string;
     if (stop?.kind === "pre-write") {
       // 早退时点名被一起放弃的改动：不能让人以为只差上面那一条。
-      const abandoned = abandonedLines(stop.remaining);
-      if (abandoned.length > 0) {
-        human("这次一起放弃的改动（处理完上面这条再跑一次）：\n");
-        for (const one of abandoned) human(one + "\n");
-      }
+      for (const one of abandonedBlock(stop.remaining, "处理完上面这条再跑一次")) human(one + "\n");
       line = `${opLabel} 停在写前重读：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (stop?.kind === "post-rename") {
       line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错；剩下的文件没写。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
