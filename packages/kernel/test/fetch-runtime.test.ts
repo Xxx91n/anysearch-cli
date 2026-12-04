@@ -480,8 +480,8 @@ async function main() {
 
   // ---- #862: a host the user typed is theirs to open -------------------------
   // The gate waives the ask for a host that shows up in the user's own prompt —
-  // never a deny, and nothing lands in the queue. This is the half that used to
-  // be asserted inside shouldAllowUrl's label branch.
+  // never a deny, and nothing lands in the queue. The deleted label-pair helper
+  // used to assert this half; the gate now owns it.
   {
     const hitlDir = mkdtempSync(join(tmpdir(), "ans-862-waive-"));
     let executed = 0;
