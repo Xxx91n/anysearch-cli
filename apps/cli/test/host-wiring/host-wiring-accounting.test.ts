@@ -328,6 +328,24 @@ test("remove 方向文件已经不在算到位，不报文件不在了", () => {
   assert.equal(view?.unverified, undefined);
 });
 
+test("remove 方向还在的文件说「没删干净」，不说「写了但没验证」", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-remove-leftover", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  const text = lines.join("\n");
+  assert.match(text, /mcp\.json 改了但没删干净/);
+  assert.doesNotMatch(text, /写了但没验证/);
+});
+
 test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文件的才是 false", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);

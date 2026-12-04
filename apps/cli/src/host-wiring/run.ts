@@ -383,6 +383,12 @@ function readFileSyncSafe(absPath: string): string | null {
   }
 }
 
+/** 这个文件现在不在，是否已经算到位：remove 的目标就是文件不在。
+ *  将来 remove 支持删整文件时，这里要跟着重想——那时「不在」也可能只是删了一半。 */
+function removalAchieved(op: HostOp, path: string): boolean {
+  return op === "remove" && !existsSync(path);
+}
+
 /**
  * 中断记录的收尾判定（只读）：实际重跑一遍写后验证（按中断方向的期望逐单元
  * 比对磁盘现状）。返回整条结论 `ok` 和按绝对路径的逐文件结论 `byPath`；
@@ -401,7 +407,7 @@ function verifyInterruptedRecord(
     // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
     // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
     if (readFileSyncSafe(file.absPath) === null) {
-      if (mode === "remove") {
+      if (removalAchieved(mode, file.absPath)) {
         byPath.set(file.absPath, true);
         continue;
       }
@@ -472,16 +478,15 @@ function isUnwritten(file: JournalFileRecord): boolean {
 }
 
 /** 一条中断记录里的三类问题文件；JSON 和人话共用这一份拆分。
- *  「文件不在了」只看当前磁盘：账本里的 written 是历史事实，不因为文件后来被删就改。
- *  remove 方向文件没了本来就是要的结果，不算缺；将来 remove 支持删整文件时，
- *  这里得跟着重想——那时「文件不在」也可能只是删了一半。 */
+ *  「文件不在了」只看当前磁盘：账本里的 written 是历史事实，不因为文件后来被删就改。 */
 function interruptionFiles(pending: JournalEntry): { missing: string[]; unwritten: string[]; unverified: string[] } {
   const missing: string[] = [];
   const unwritten: string[] = [];
   const unverified: string[] = [];
   for (const file of pending.files) {
+    if (removalAchieved(pending.op, file.path)) continue;
     if (file.written && !existsSync(file.path)) {
-      if (pending.op !== "remove") missing.push(file.path);
+      missing.push(file.path);
       continue;
     }
     if (isUnwritten(file)) unwritten.push(file.path);
@@ -490,13 +495,21 @@ function interruptionFiles(pending: JournalEntry): { missing: string[]; unwritte
   return { missing, unwritten, unverified };
 }
 
-/** 中断原因的人话：文件不在了、没写、写了没验证，三类都点名。 */
-function interruptionReason(files: { missing: string[]; unwritten: string[]; unverified: string[] }): string {
+/** 中断原因的人话：没写/没删、写了没验证/没删干净、文件不在了，都点名。 */
+function interruptionReason(
+  op: HostOp,
+  files: { missing: string[]; unwritten: string[]; unverified: string[] },
+): string {
   const parts: string[] = [];
   if (files.missing.length > 0) parts.push(`${files.missing.join("、")} 文件不在了`);
-  if (files.unwritten.length > 0) parts.push(`${files.unwritten.join("、")} 没写`);
-  if (files.unverified.length > 0) parts.push(`${files.unverified.join("、")} 写了但没验证`);
-  return parts.length > 0 ? parts.join("；") : "文件都写完并验证过了，只差收尾记录";
+  if (files.unwritten.length > 0) parts.push(`${files.unwritten.join("、")} ${op === "remove" ? "没删" : "没写"}`);
+  if (files.unverified.length > 0) {
+    parts.push(`${files.unverified.join("、")} ${op === "remove" ? "改了但没删干净" : "写了但没验证"}`);
+  }
+  if (parts.length > 0) return parts.join("；");
+  return op === "remove"
+    ? "该删的条目都已经不在了，只差收尾记录"
+    : "文件都写完并验证过了，只差收尾记录";
 }
 
 // ---------------------------------------------------------------------------
@@ -1256,7 +1269,7 @@ function renderHostStatus(
     host: HostDef;
     wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
-    /** 渲染中断原因用；wiring.interrupted 是同一份 view，不进 --json 的 report。 */
+    /** 人话原因放这里，不进 --json；wiring.interrupted 才是 JSON 里那份 view。 */
     interruption?: { view: HostStatusInterruption; reason: string };
   };
   const rendered: RenderedHost[] = [];
@@ -1288,7 +1301,7 @@ function renderHostStatus(
           ...(files.unverified.length > 0 ? { unverified: files.unverified } : {}),
           ...(files.missing.length > 0 ? { missing: files.missing } : {}),
         },
-        reason: interruptionReason(files),
+        reason: interruptionReason(interrupted.op, files),
       };
       attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
