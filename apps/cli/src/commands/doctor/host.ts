@@ -5,6 +5,7 @@
 // 没跑只翻成 ready / failed / unchecked，不参与恢复判定，也不改退出码政策；
 // 没跑的那些层并进「实际连接」一行，不按层拆条目。
 
+import { existsSync } from "node:fs";
 import { readLatestClientActivityFile, type ClientActivityEvidence } from "@anysearch-cli/store";
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
@@ -30,7 +31,7 @@ import type { VerifyHostResult } from "../../host-wiring/verify/index";
 import { readSwitchHistoryFor } from "../../upgrade-record";
 import type { DoctorContext } from "./context";
 
-type HostContext = Pick<DoctorContext, "cwd" | "configHome" | "env" | "dbPath"> & {
+type HostContext = Pick<DoctorContext, "cwd" | "configHome" | "env" | "db"> & {
   live?: boolean;
   verifyResults?: ReadonlyMap<string, VerifyHostResult>;
   /** --live 命令层已经算过的接线现状；传了就复用，不再读一遍配置和日志。 */
@@ -103,6 +104,9 @@ function failureDetail(checks: readonly JournalCheck[]): string {
   return "：" + (detail.length > 160 ? detail.slice(0, 160) + "…" : detail);
 }
 
+/** 这台宿主当前的接线：接好 / 还没接 / 接线坏着（冲突、中断、注册表坏）。 */
+type HostConnection = "wired" | "unwired" | "broken";
+
 /**
  * 上次 / 本次的验证结论。没跑或接线改过就空手回来，由调用方写清「为什么」——
  * 空结论绝不能冒充通过。
@@ -110,7 +114,7 @@ function failureDetail(checks: readonly JournalCheck[]): string {
 function translatedChecks(
   host: HostDef,
   ctx: HostContext,
-  wired: boolean,
+  connection: HostConnection,
   unwiredReason: string,
 ): {
   checks: JournalCheck[];
@@ -119,7 +123,7 @@ function translatedChecks(
   reason?: string;
   limitation?: string;
 } {
-  if (!wired) return { checks: [], mode: "live", reason: unwiredReason };
+  if (connection !== "wired") return { checks: [], mode: "live", reason: unwiredReason };
   if (ctx.live) {
     const result = ctx.verifyResults?.get(host.id);
     if (!result || result.checks.length === 0) {
@@ -147,26 +151,40 @@ function translatedChecks(
   };
 }
 
-function hostEvidence(host: HostDef, ctx: HostContext): ClientActivityEvidence | null {
+/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库还没建 / 这家没写过。 */
+function hostEvidence(
+  host: HostDef,
+  ctx: HostContext,
+): { evidence: ClientActivityEvidence | null; missing: string } {
   const clientId = HOST_CLIENT_IDS[host.id];
-  if (!clientId || !ctx.dbPath) return null;
-  return readLatestClientActivityFile(ctx.dbPath, clientId);
+  if (!clientId) return { evidence: null, missing: "映射表里没有这家的 clientInfo" };
+  if ("error" in ctx.db) {
+    return { evidence: null, missing: "库路径没算出来，查不到账本" };
+  }
+  if (!existsSync(ctx.db.path)) {
+    return { evidence: null, missing: "账本还没建，这次没有可查的库文件" };
+  }
+  const evidence = readLatestClientActivityFile(ctx.db.path, clientId);
+  return {
+    evidence,
+    missing: evidence ? "" : "账本里没有这家的 clientId（hook 路径不写 clientId）",
+  };
 }
 
 /** 每条宿主只留一条「实际连接」：验证层和宿主证据都翻译进这一行。 */
 function actualConnectionEntry(
   host: HostDef,
   ctx: HostContext,
-  wired: boolean,
+  connection: HostConnection,
   reason: string,
-  blocked = false,
 ): DiagEntry {
-  const translated = translatedChecks(host, ctx, wired, reason);
+  const translated = translatedChecks(host, ctx, connection, reason);
   // 账本是全局的：宿主在别的项目里真调过一次也算证据，不要求当前项目正好接好。
   // 但当前接线坏着（冲突 / 中断 / 注册表坏）时，旧证据只能当附注，不能把 failed 盖成 ready。
-  const evidence = hostEvidence(host, ctx);
-  const evidenceText = evidence && !blocked
-    ? `；账本里最近一次真实调用：${evidence.lastSeen}（${evidence.operation}）`
+  const { evidence, missing } = hostEvidence(host, ctx);
+  const usableEvidence = connection === "broken" ? null : evidence;
+  const evidenceText = usableEvidence
+    ? `；账本里最近一次真实调用：${usableEvidence.lastSeen}（${usableEvidence.operation}）`
     : "";
   const caveat = translated.limitation ? `；注意：${translated.limitation}` : "";
   const source = translated.mode === "live" ? "本次实测" : "上次实测";
@@ -189,29 +207,26 @@ function actualConnectionEntry(
       detail: `${source}${translated.checkedAt ? " " + translated.checkedAt : ""}：${checkSummary(translated.checks)}全过${evidenceText}${caveat}`,
     };
   }
-  if (evidence && !blocked) {
+  if (usableEvidence) {
     return {
       layer: "host",
       name: `宿主 ${host.id} 实际连接`,
       state: "ready",
       mode: "offline",
-      detail: `账本里有这家宿主的真实调用：${evidence.lastSeen}（${evidence.operation}，trace ${evidence.traceId}）`,
+      detail: `账本里有这家宿主的真实调用：${usableEvidence.lastSeen}（${usableEvidence.operation}，trace ${usableEvidence.traceId}）`,
     };
   }
-  const noEvidence = HOST_CLIENT_IDS[host.id]
-    ? "账本里没有这家的 clientId（hook 路径不写 clientId）"
-    : "账本里没有认出的 clientId（映射表里没有这家的 clientInfo）";
-  const priorEvidence = blocked && evidence
+  const priorEvidence = evidence
     ? `；账本里之前有过真实调用：${evidence.lastSeen}（当前接线没弄好，不能算已连接）`
     : "";
   // 接入前的待办只在真接好的宿主上给；没接入/接线坏着时先解决那一件下一步。
-  const reminder = wired ? `；宿主那边还要人做的：${host.todoAfterConnect.join("；")}` : "";
+  const reminder = connection === "wired" ? `；宿主那边还要人做的：${host.todoAfterConnect.join("；")}` : "";
   return {
     layer: "host",
     name: `宿主 ${host.id} 实际连接`,
     state: "unchecked",
     mode: "live",
-    detail: `${translated.reason ?? "没跑装完验证"}；${noEvidence}${priorEvidence}${reminder}`,
+    detail: `${translated.reason ?? "没跑装完验证"}；${missing}${priorEvidence}${reminder}`,
   };
 }
 
@@ -233,14 +248,14 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
           mode: "offline",
           detail: problem,
         });
-        entries.push(actualConnectionEntry(host, ctx, false, "配置没接好，装完验证没跑", true));
+        entries.push(actualConnectionEntry(host, ctx, "broken", "配置没接好，装完验证没跑"));
       } else {
         const state = ctx.hostStates?.get(host.id) ?? hostWiringState(host, ctx);
         const { interrupted, conflictCount, pendingWrites, wired } = state;
         let unwiredReason = `还没接入；先跑 ans host connect ${host.id}`;
-        let blocked = false;
+        let connection: HostConnection = wired ? "wired" : "unwired";
         if (interrupted) {
-          blocked = true;
+          connection = "broken";
           unwiredReason = `上次 ${interrupted.op} 没收尾，装完验证没跑；先跑 ans host repair ${host.id}`;
           entries.push({
             layer: "host",
@@ -250,7 +265,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: `上次 ${interrupted.op} 没收尾；先跑 ans host repair ${host.id}`,
           });
         } else if (conflictCount > 0) {
-          blocked = true;
+          connection = "broken";
           unwiredReason = `有 ${conflictCount} 处冲突/读不了，装完验证没跑；先看 ans host preview ${host.id}`;
           entries.push({
             layer: "host",
@@ -276,7 +291,7 @@ export function produceHost(ctx: HostContext): DiagEntry[] {
             detail: "配置在位，和候选一致",
           });
         }
-        entries.push(actualConnectionEntry(host, ctx, wired, unwiredReason, blocked));
+        entries.push(actualConnectionEntry(host, ctx, connection, unwiredReason));
       }
     } catch (error) {
       const reason = errorText(error).slice(0, 160);

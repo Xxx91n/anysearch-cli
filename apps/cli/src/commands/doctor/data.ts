@@ -29,13 +29,11 @@ import {
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { crashedEntry, type DiagEntry } from "../../diagnostics";
 import { BACKFILL_COMMAND } from "../memory";
-import type { DoctorContext } from "./context";
+import type { DbPathState, DoctorContext } from "./context";
 
 type DataContext = Pick<DoctorContext, "env" | "repair"> & {
-  /** 命令层已经算好的库路径；直接调用这一层的测试可以不传，走下面的 reads 缝。 */
-  dbPath?: string | null;
-  /** 命令层算库路径时抛出的原文；有它就说明 dbPath 是 null。 */
-  dbPathError?: string;
+  /** 命令层已经算好的库路径/原因；直接调用这一层的测试可以不传，走下面的 reads 缝。 */
+  db?: DbPathState;
 };
 
 /**
@@ -333,15 +331,17 @@ export async function produceData(ctx: DataContext, reads: DataReads = READ_DB):
 
   // 命令层算过就复用，别在同一个进程里解析两次库路径；直接测这一层时不传，仍走 reads 缝。
   let dbPath: string | null = null;
-  let pathError = ctx.dbPathError;
-  if (ctx.dbPath === undefined) {
+  let pathError: string | undefined;
+  if (ctx.db === undefined) {
     try {
       dbPath = reads.resolveDbPath(ctx.env);
     } catch (error) {
       pathError = errorText(error);
     }
+  } else if ("error" in ctx.db) {
+    pathError = ctx.db.error;
   } else {
-    dbPath = ctx.dbPath;
+    dbPath = ctx.db.path;
   }
   if (pathError !== undefined) {
     entries.push(crashedEntry("data", "durable DB path", "库路径没算出来，这一步没查成：" + pathError.slice(0, 160)));

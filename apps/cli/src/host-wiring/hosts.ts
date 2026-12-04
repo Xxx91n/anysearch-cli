@@ -218,8 +218,9 @@ export const HOSTS: Record<string, HostDef> = {
 
 /**
  * 宿主 id → 观测账本里的 client_id。client_id 的产出规则在
- * `@anysearch-cli/store` 的 `mapMcpClientId`；这里只列已经对得上的宿主，
- * `hostClientIdsMatchStoreMap` 的测试钉住两边不漂。
+ * `@anysearch-cli/store` 的 `mapMcpClientId`；这里只列已经对得上的宿主。
+ * 测试用 claude-ai / codex-mcp-client 两条输入钉住已有映射；以后新增会写
+ * clientId 的宿主时，这里要补一行，否则账本证据会悄悄变成「没认出这家」。
  */
 export const HOST_CLIENT_IDS: Partial<Record<string, string>> = {
   claude: "claude_code",

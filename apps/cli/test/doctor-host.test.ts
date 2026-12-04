@@ -31,7 +31,7 @@ function makeRoots(): { root: string; project: string; home: string } {
 }
 
 function produce(project: string, home: string, env: NodeJS.ProcessEnv = {}) {
-  return produceHost({ cwd: project, configHome: home, env, dbPath: join(home, "anysearch.db") });
+  return produceHost({ cwd: project, configHome: home, env, db: { path: join(home, "anysearch.db") } });
 }
 
 test("produceHost: 行名和顺序固定，空目录里每个宿主都报「还没接入」", () => {
@@ -158,7 +158,7 @@ test("produceHost: 观测账本里有 clientId 就翻 ready 并附最近一次�
       store.close();
     }
 
-    const entries = produceHost({ cwd: project, configHome: home, env: {}, dbPath });
+    const entries = produceHost({ cwd: project, configHome: home, env: {}, db: { path: dbPath } });
     assert.equal(entries.find((entry) => entry.name === "宿主 claude 配置")?.state, "unconfigured");
     const actual = entries.find((entry) => entry.name === "宿主 claude 实际连接");
     assert.equal(actual?.state, "ready", actual?.detail);
@@ -183,10 +183,16 @@ test("produceHost: 账本里查不到证据时仍是未检查，不报失败", a
     });
     assert.equal(connected.code, 0, "测试夹具自己要先接好");
 
-    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath: join(home, "missing.db") })
-      .find((entry) => entry.name === "宿主 codex 实际连接");
+    const actual = produceHost({
+      cwd: project, configHome: home, env: {}, db: { path: join(home, "missing.db") },
+    }).find((entry) => entry.name === "宿主 codex 实际连接");
     assert.equal(actual?.state, "unchecked", actual?.detail);
-    assert.match(actual?.detail ?? "", /查不到|没有.*clientId/);
+    assert.match(actual?.detail ?? "", /账本还没建/, "库文件不在就说库还没建，别冒充「没写过」");
+
+    const pathFailed = produceHost({
+      cwd: project, configHome: home, env: {}, db: { error: "家目录认不出" },
+    }).find((entry) => entry.name === "宿主 codex 实际连接");
+    assert.match(pathFailed?.detail ?? "", /库路径没算出来/, "路径没算出来就直说，不拿 hook 背锅");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -294,7 +300,7 @@ test("produceHost: 接线冲突时账本旧证据只当附注，不把配置失�
       store.close();
     }
 
-    const actual = produceHost({ cwd: project, configHome: home, env: {}, dbPath })
+    const actual = produceHost({ cwd: project, configHome: home, env: {}, db: { path: dbPath } })
       .find((entry) => entry.name === "宿主 claude 实际连接");
     assert.equal(actual?.state, "unchecked", actual?.detail);
     assert.match(actual?.detail ?? "", /ans host preview claude/);

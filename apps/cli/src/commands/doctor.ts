@@ -16,7 +16,7 @@ import { errorText } from "../error-text";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "../host-wiring/verify/index";
-import type { DoctorContext } from "./doctor/context";
+import type { DbPathState, DoctorContext } from "./doctor/context";
 import { runPermissionFix, type PermissionFixResult } from "./doctor/repair";
 import { produceCapability } from "./doctor/capability";
 import { produceData } from "./doctor/data";
@@ -39,6 +39,7 @@ const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
      不花额度。没配 key 的源跳过不探。模型那几家不验（真调一次要花钱）。
   2. 给已经接好的宿主现跑装完验证：起一个 ans-mcp 比工具名（进程层），再按宿主喂录制
      载荷（会话层）；不联网。离线时只翻上次记下的结论，没跑过就如实说未检查。
+     探针失败算失败项，退出码按上面政策变 1；这是 --live 才会发生的行为。
 --fix-permissions 现在就重跑一遍用户根权限：Windows 上是 owner-only 的 ACL，
 POSIX 上把根设回 0700 并核对。数据层「数据访问保护」读的就是这一步记下的结果。
 --json 输出结构化结果。退出码：有失败是 1；加了 --strict 又有未检查是 5；
@@ -79,15 +80,13 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   const configHome = resolveConfigHome();
   const identity = installedProduct();
   const env = process.env;
-  // Design: 凭据、cwd、configHome 只算一次，四层共用。库路径解析失败只让宿主证据缺席，
-  // 不让数据层那几行跟着变成「未检查」——那边自己会再报一次真实原因。
-  let dbPath: string | null = null;
-  let dbPathError: string | undefined;
+  // Design: 凭据、cwd、configHome、库路径只算一次，四层共用。
+  let db: DbPathState;
   try {
-    dbPath = resolveDbPath(env);
+    db = { path: resolveDbPath(env) };
   } catch (error) {
-    // 查不到账本就按「没有证据」说，不报失败；数据层拿这句原文报它自己的未检查。
-    dbPathError = errorText(error);
+    // 宿主层只能把证据判缺席；数据层拿这句原文报它自己的「未检查」。
+    db = { error: errorText(error) };
   }
   const credentialFile = readUserCredentials({ home: configHome });
   const credentials = resolveSearchCredentials(env, {
@@ -119,8 +118,7 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     live,
     endpoints: opts.endpoints,
     env,
-    dbPath,
-    ...(dbPathError ? { dbPathError } : {}),
+    db,
     ...(live ? { verifyResults } : {}),
     ...(hostStates ? { hostStates } : {}),
     repair,
