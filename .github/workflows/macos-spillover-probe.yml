@@ -4,7 +4,7 @@
 # run red so regressions surface without blocking PRs or releases.
 # Crash-signature background: scripts/macos-exit-probe.mjs and docs/limitations.md.
 
-name: macos-spillover-probe
+name: macOS spillover probe
 
 on:
   schedule:
@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   macos-spillover-probe:
-    name: macos-spillover-probe (EXPERIMENT, non-blocking — R62 D-007)
+    name: Probe macOS spillover
     runs-on: macos-latest
     timeout-minutes: 20
     steps:

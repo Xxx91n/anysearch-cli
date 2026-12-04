@@ -1,4 +1,4 @@
-name: knowledge-ranking
+name: Knowledge ranking
 on:
   pull_request:
     paths:
@@ -14,6 +14,7 @@ permissions:
   contents: read
 jobs:
   offline-comparison:
+    name: Compare ranking offline
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

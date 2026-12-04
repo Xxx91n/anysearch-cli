@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   coverage:
+    name: Measure test coverage
     runs-on: ubuntu-latest
     timeout-minutes: 40
     # Design: step if-conditions cannot read the secrets context (it resolves

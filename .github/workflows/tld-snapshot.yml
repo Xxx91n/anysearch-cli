@@ -2,7 +2,7 @@
 # A stale snapshot narrows the URL gate without any signal: a newly delegated TLD
 # stops counting as a host. Scheduled only, so an IANA update never turns an
 # unrelated pull request red.
-name: tld-snapshot
+name: TLD snapshot
 
 on:
   schedule:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   freshness:
-    name: iana-snapshot-freshness
+    name: 'Check the TLD snapshot''s age'
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

@@ -4,7 +4,7 @@
 # The decision-grade peek happens here, exactly once per release, via a pre-tag dispatch. A tag
 # push only asserts the recorded verdict is still fresh — it never spends a new look (no OF
 # double-spend). The updated eval-looks.json ledger is committed back by the pre-tag job.
-name: release
+name: Release
 
 on:
   push:
@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   release-gate:
-    name: release gate
+    name: Run the release gate
     runs-on: ubuntu-latest
     permissions:
       contents: write # pre-tag commits the updated eval-looks.json ledger back
@@ -110,7 +110,7 @@ jobs:
         with:
           ref: ${{ steps.ledger_commit.outputs.sha }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-          check-regexp: '^(check-build|install-smoke|test:online|ship-gate|memory-eval)\b'
+          check-regexp: '^(Build and test all packages|Smoke test the installed CLI|Run the network-gated tests|Run the release smoke test|Evaluate memory)\b'
           wait-interval: 30
           checks-discovery-timeout: 120
           # audit F-S2 + #406: layer 2 (scripts/check-runs-verdict.mjs) counts
@@ -119,7 +119,7 @@ jobs:
           # assert step right below is what rejects a skipped leg.
           allowed-conclusions: 'success,skipped,neutral'
           wait-for-duplicates: false
-          running-workflow-name: release
+          running-workflow-name: Release
           fail-on-no-checks: true
           verbose: true
 
@@ -208,7 +208,7 @@ jobs:
   # environment: (none)
   # See docs/publishing.md for the verbatim setup checklist.
   publish:
-    name: publish to npm (OIDC trusted publishing)
+    name: Publish to npm
     needs: release-gate
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest

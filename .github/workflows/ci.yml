@@ -1,4 +1,4 @@
-name: ci
+name: CI
 
 on:
   push:
@@ -17,6 +17,7 @@ permissions:
 # by better-sqlite3 prebuild). Add macos-latest when a mac user reports a real issue.
 jobs:
   check-build:
+    name: Build and test all packages
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +92,7 @@ jobs:
   #
   # Advisory: this lane does not gate releases (AGENTS.md, Gate rules).
   spaced-path:
+    name: Build from a path with spaces and Chinese characters
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -139,7 +141,7 @@ jobs:
   # excluded per the ponytail note above (arm64 better-sqlite3 prebuild delta
   # only).
   install-smoke:
-    name: "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)"
+    name: Smoke test the installed CLI
     # A wedged lane must fail instead of holding the job for the workflow
     # default (360). The build, install-smoke and three acceptance lanes all
     # live in this job; windows runs land around 9-11 minutes, so 20 covers a
@@ -213,7 +215,7 @@ jobs:
   # round-59 audit: also runs the embedding model tests (packages/embedding test:online),
   # which had no CI home, so the online-gated coverage is complete.
   test-online:
-    name: "test:online (online-gated: store vector-arm + embedding, network required)"
+    name: Run the network-gated tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -237,8 +239,14 @@ jobs:
   # job is continue-on-error by contract: an external endpoint must never gate
   # the pipeline (§5 two-layer probes, live-path; the fail-path stays in
   # install-smoke via the dead-port injection).
+  #
+  # Design: the display name intentionally does not start with any FAMILIES
+  # prefix (#877, superseding #873 item 4) — GitHub reports a failed
+  # continue-on-error check-run with conclusion "failure" (not "neutral"), so
+  # keeping it inside a release-gate family would let external endpoint jitter
+  # block releases.
   test-online-anysearch:
-    name: "test:online anysearch /mcp live probe (non-blocking)"
+    name: Probe AnySearch MCP (advisory)
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:

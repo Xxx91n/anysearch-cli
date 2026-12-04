@@ -1,7 +1,7 @@
 # — release smoke gate (blocking).
 # Runs scripts/ship-gate.mjs; merge and tag are gated on this workflow.
 
-name: ship-gate
+name: Pre-release
 
 on:
   push:
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   ship-gate:
-    name: ship-gate (${{ matrix.os }})
+    name: Run the release smoke test
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -102,7 +102,7 @@ jobs:
   # golden memory-eval as a dedicated lane (signal fast; the lane list lives in
   # scripts/ci-changes.mjs). ship-gate above stays the merge gate.
   memory-eval:
-    name: memory-eval (golden, lane-selected)
+    name: Evaluate memory
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
