@@ -1,0 +1,77 @@
+# Scheduled / on-demand macOS exit-teardown spillover probe — non-blocking by
+# design. Moved out of ship-gate.yml (#879) so PRs do not spend a macOS runner
+# on a check the blocking macOS ship-gate leg already covers; runs weekly and
+# on manual dispatch instead.
+#
+# The name, the bounded continue-on-error, and the minimal repro (NOT the
+# 9-step gate) are the contract: this job reports crash signatures without
+# gating.
+# TTL disposition after the #183 promotion: KEPT, non-blocking (the "改非阻塞
+# 保留" branch of the #16/#183 TTL rule), because it isolates the CLI path in
+# minutes and its signature table is the cheapest early-warning signal we have.
+# It is NOT a promotion/prune clock any more: macOS runs the real 9-step gate
+# as a blocking leg in ship-gate.yml, so
+# - a green probe on a green full gate = redundant confirmation;
+# - a RED probe on a green full gate = CLI-path regression report (open/extend
+#   a ticket, keep the lane until the full gate proves otherwise); a red probe
+#   alone never re-prunes the blocking leg — probe evidence surface != gate
+#   acceptance surface (the PR #174 lesson);
+# - a RED full-gate macOS leg = the gate itself is the signal: re-prune per the
+#   #16/#183 rule, never on probe greens.
+# Historical note (why minimal greens do not promote): the PR #174 promotion
+# trusted 7 consecutive probe greens and crashed 5/76 store test files on its
+# first full-gate run.
+
+name: macos-spillover-probe
+
+on:
+  schedule:
+    # Monday 05:00 UTC — after conformance-heartbeat (02:00), tld-snapshot
+    # (03:00), and eval-live-weekly (04:00), so the weekly jobs do not collide.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-spillover-probe
+  cancel-in-progress: false
+
+jobs:
+  macos-spillover-probe:
+    name: macos-spillover-probe (EXPERIMENT, non-blocking — R62 D-007)
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          node-version: 22
+          dep-age-override: true
+
+      - name: node baseline (env facts before any native load)
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: node -v
+
+      # Signature split A: a require-time SIGSEGV/exit-139 here = better-sqlite3
+      # dlopen/registration family — NOT the exit-time abort being probed.
+      # Design: run from packages/store — better-sqlite3 is a direct dependency of
+      # @anysearch-cli/store, and pnpm's strict layout exposes no root symlink; a
+      # root-level require dies with MODULE_NOT_FOUND (split A) before the probe
+      # ever reaches split B. Build and zero-result repro stay at repo root.
+      - name: better-sqlite3 registration check
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        working-directory: packages/store
+        run: node -e "const D=require('better-sqlite3'); new D(':memory:'); console.log('sqlite registration OK')"
+
+      - name: build cli (bundled artifact is the shipped exit path)
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: pnpm --filter @anysearch-cli/cli build
+
+      # Signature split B: libc++abi/mutex abort on process exit = family.
+      - name: zero-result repro + crash-signature summary
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: node scripts/macos-exit-probe.mjs
