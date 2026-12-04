@@ -94,6 +94,7 @@ function gateGroups() {
     { name: "probe process ownership", files: ["scripts/test/probe-process.test.mjs"], shared: true },
     { name: "version lockstep check", files: ["scripts/test/check-version-lockstep.test.mjs"], shared: true },
     { name: "docs install check", files: ["scripts/test/check-docs-install.test.mjs"], shared: true },
+    { name: "entry targets check", files: ["scripts/test/entry-targets.test.mjs"], shared: true },
   ];
 }
 

@@ -53,7 +53,7 @@ const FAILING_GATE_TEST = PASSING_GATE_TEST.replace("assert.equal(1, 1);", "asse
 
 // The group names the gate must print. One copy, so a wording change lands in
 // one place instead of leaving two assertions to drift apart.
-const GATE_GROUP_NAMES = "push gate, plus the shared judgments (URL policy guard, CI change policy, workflow checks, backfill checks, dependabot coverage, skill spec check, probe process ownership, version lockstep check, docs install check)";
+const GATE_GROUP_NAMES = "push gate, plus the shared judgments (URL policy guard, CI change policy, workflow checks, backfill checks, dependabot coverage, skill spec check, probe process ownership, version lockstep check, docs install check, entry targets check)";
 
 test("a red run exits non-zero and names the failed task", () => {
   withFakePnpm({ code: 1, lines: [" Tasks:    1 successful, 1 failed", "\u001b[31mFailed:\u001b[0m @anysearch-cli/kernel#test"] }, (bin) => {
@@ -494,9 +494,9 @@ test("a full run also runs the shared judgments and reports how many tests ran",
     assert.ok(result.stdout.includes(`running the gate's own tests: ${GATE_GROUP_NAMES}`), result.stdout);
     // The files line names the shared judgment, whatever else it lists.
     assert.match(result.stdout, /\[preflight\] gate self-test files: .*scripts\/test\/ci-changes\.test\.mjs/);
-    // Eleven stand-in tests across ten groups, so the group count cannot stand
-    // in for the total and still pass.
-    assert.ok(result.stdout.includes("gate self-test green: 11 tests in 10 groups"), result.stdout);
+    // Twelve stand-in tests across eleven groups, so the group count cannot
+    // stand in for the total and still pass.
+    assert.ok(result.stdout.includes("gate self-test green: 12 tests in 11 groups"), result.stdout);
     // The suite still runs after the self-test.
     assert.match(result.stdout, /pnpm ran/);
   });
@@ -1305,6 +1305,7 @@ function gateTestFiles(overrides = {}) {
     "scripts/test/probe-process.test.mjs": PASSING_GATE_TEST,
     "scripts/test/check-version-lockstep.test.mjs": PASSING_GATE_TEST,
     "scripts/test/check-docs-install.test.mjs": PASSING_GATE_TEST,
+    "scripts/test/entry-targets.test.mjs": PASSING_GATE_TEST,
     ...overrides,
   };
 }
