@@ -48,6 +48,15 @@ test("bin under src is still collected, unlike a source type pointer", () => {
   assert.deepEqual(entryTargetsOf({ bin: { ans: "./src/ans.ts" } }), ["./src/ans.ts"]);
 });
 
+test("mcp shape: bare bin and its dist export are both collected", () => {
+  const pkg = { types: "./dist/index.d.ts", exports: { ".": "./dist/index.js" }, bin: { "ans-mcp": "dist/index.js" } };
+  assert.deepEqual(entryTargetsOf(pkg), ["./dist/index.d.ts", "./dist/index.js", "dist/index.js"]);
+});
+
+test("empty declared targets are surfaced, not dropped", () => {
+  assert.deepEqual(entryTargetsOf({ main: "", bin: { ans: "" } }), [""]);
+});
+
 test("a missing manifest declares nothing", () => {
   assert.deepEqual(entryTargetsOf({}), []);
 });

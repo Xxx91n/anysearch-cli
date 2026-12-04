@@ -155,6 +155,7 @@ function failUnverifiable(msg) {
 /** Every manifest-declared path must exist inside the extracted tarball. */
 function assertTargetsExist(pkgDir, file, targets) {
   for (const target of targets) {
+    if (String(target) === "") fail(`${file}: manifest declares an empty target`);
     if (!isTarballTarget(target)) fail(`${file}: manifest target escapes the tarball: ${target}`);
     if (!fs.existsSync(path.join(pkgDir, String(target)))) {
       fail(`${file}: declared target missing in tarball: ${target}`);
@@ -1276,9 +1277,9 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     if (declaresDist && !fs.existsSync(path.join(pkgDir, "dist"))) {
       fail(`${file}: dist/ declared in manifest but missing in tarball`);
     }
-    // Design: check every non-source entry (main/module/types plus exports) —
+    // Design: check every declared entry (main/module/types, exports, bin) —
     // a run that skipped the workspace build must not pack a tarball with no
-    // code, and cli/mcp declare no `main`. Source targets stay out because
+    // code, and cli/mcp declare no `main`. Source type pointers stay out because
     // plugin's `files` excludes them on purpose; see entry-targets.mjs.
     assertTargetsExist(pkgDir, file, entryTargetsOf(pkg));
     // bundled-CLI publish shape. The four apps + embedding are the publish
