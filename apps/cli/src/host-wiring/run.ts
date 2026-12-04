@@ -131,9 +131,8 @@ function applyUnit(
   try {
     if (format === "markdown") {
       if (u.type !== "whole-file") return { ok: false, message: "markdown 文件里只支持整文件单元" };
-      // 移除走删文件那条路（写循环里单判别）；走到这里说明调用点漏了判别。
-      if (action === "remove") throw new Error("整文件移除必须走写循环的删文件分支，不能再编辑文本");
-      // 整份文件就是候选内容：新增和替换都直接覆盖。
+      // 整份文件就是候选内容：新增和替换都直接覆盖。移除在写循环里被
+      // isFileRemoval 接走删文件，不会走到这里。
       return { ok: true, text: u.candidate };
     }
     if (format === "jsonc") {

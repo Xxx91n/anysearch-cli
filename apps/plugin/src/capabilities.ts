@@ -70,11 +70,16 @@ export function renderCard(): string {
   ].join("\n");
 }
 
+/** A row the CLI face can serve. Every renderer that needs the CLI column uses this. */
+function hasCli(capability: Capability): capability is Capability & { cliCommands: readonly string[] } {
+  return capability.cliCommands !== undefined && capability.cliCommands.length > 0;
+}
+
 /** The `## Tools` section of skills/ans/SKILL.md. */
 export function renderSkillTools(): string {
   return CAPABILITIES
     .map((capability) => {
-      const cli = capability.cliCommands?.length
+      const cli = hasCli(capability)
         ? " Without MCP: " + capability.cliCommands.map((command) => "`" + command + "`").join(" or ") + "."
         : "";
       return "- **" + capability.mcpTool + "** — " + capability.purpose + cli;
@@ -87,11 +92,6 @@ export function renderSkillDecisionTree(): string {
   return CAPABILITIES
     .map((capability, index) => index + 1 + ". " + capability.trigger + " -> " + capability.mcpTool)
     .join("\n");
-}
-
-/** A row the CLI face can serve. Both CLI renderers filter with this one check. */
-function hasCli(capability: Capability): capability is Capability & { cliCommands: readonly string[] } {
-  return capability.cliCommands !== undefined && capability.cliCommands.length > 0;
 }
 
 /**
