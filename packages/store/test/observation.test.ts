@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Database from "better-sqlite3";
 import {
   SqliteObservationStore,
   OBSERVATION_TESTED_WITH,
   SEMCONV_GENAI_COMMIT,
+  readLatestClientActivityFile,
 } from "../src/observation";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-observation-"));
@@ -73,6 +75,81 @@ try {
   assert.equal(evalTrace.evaluations[0]!.name, "memory-eval");
   const evalOtlp = store.exportOtlp(evalRunId) as { resourceSpans: Array<{ scopeSpans: Array<{ spans: Array<{ events: Array<{ name: string }> }> }> }> };
   assert.equal(evalOtlp.resourceSpans[0]!.scopeSpans[0]!.spans[0]!.events[0]!.name, "gen_ai.evaluation.result");
+
+  await store.recordOperation(
+    { runId: "demo-client", kind: "mcp", operation: "tools/call", clientId: "claude_code" },
+    async () => true,
+  );
+  const evidence = readLatestClientActivityFile(join(dir, "trace.db"), "claude_code");
+  if (!evidence.found) assert.fail("client_id 写过就该查得到");
+  assert.equal(evidence.operation, "tools/call");
+  assert.ok(Number.isFinite(Date.parse(evidence.lastSeen)), "要带可解析的最近时间");
+  assert.deepEqual(
+    readLatestClientActivityFile(join(dir, "trace.db"), "codex"),
+    { found: false, reason: "no-row" },
+    "没写过就是没证据",
+  );
+  assert.deepEqual(
+    readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"),
+    { found: false, reason: "db-error" },
+    "没有库也不能抛",
+  );
+
+  const oldDbPath = join(dir, "old.db");
+  const oldDb = new Database(oldDbPath);
+  oldDb.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL)");
+  oldDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json) VALUES (?, ?, ?)")
+    .run("old", "tools/call", JSON.stringify({ endUnixNano: 1_000_000 }));
+  oldDb.close();
+  assert.deepEqual(
+    readLatestClientActivityFile(oldDbPath, "claude_code"),
+    { found: false, reason: "old-schema" },
+    "旧库缺列时如实说旧 schema，不能抛",
+  );
+
+  const emptyDbPath = join(dir, "empty.db");
+  const emptyDb = new Database(emptyDbPath);
+  emptyDb.close();
+  assert.deepEqual(
+    readLatestClientActivityFile(emptyDbPath, "claude_code"),
+    { found: false, reason: "no-table" },
+    "库建了但观测表还没建时如实说",
+  );
+
+  const notSqlitePath = join(dir, "not-sqlite.db");
+  writeFileSync(notSqlitePath, "this is not sqlite", "utf8");
+  assert.deepEqual(
+    readLatestClientActivityFile(notSqlitePath, "claude_code"),
+    { found: false, reason: "query-error" },
+    "文件不是 SQLite 时能打开、查询失败，报 query-error，不冒充坏行",
+  );
+
+  const lockedPath = join(dir, "locked.db");
+  const locked = new Database(lockedPath);
+  locked.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+  locked.exec("BEGIN EXCLUSIVE");
+  try {
+    assert.deepEqual(
+      readLatestClientActivityFile(lockedPath, "claude_code"),
+      { found: false, reason: "query-error" },
+      "库打得开但查询被锁时，和打不开分开报",
+    );
+  } finally {
+    locked.exec("ROLLBACK");
+    locked.close();
+  }
+
+  const badDbPath = join(dir, "bad.db");
+  const badDb = new Database(badDbPath);
+  badDb.exec("CREATE TABLE observability_traces (trace_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_json TEXT NOT NULL, client_id TEXT)");
+  badDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json, client_id) VALUES (?, ?, ?, ?)")
+    .run("bad", "tools/call", "not-json", "claude_code");
+  badDb.close();
+  assert.deepEqual(
+    readLatestClientActivityFile(badDbPath, "claude_code"),
+    { found: false, reason: "bad-row" },
+    "坏 payload 如实说读不出来，不能抛",
+  );
 
   assert.equal(OBSERVATION_TESTED_WITH.length, 4);
   console.log("observation trace/eval round-trip: OK");

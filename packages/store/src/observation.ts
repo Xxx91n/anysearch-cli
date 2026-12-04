@@ -3,7 +3,7 @@
 // to volatile gen_ai.* semantics only at the boundary.
 import { randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { openDatabase } from "./db";
+import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, withInitBusyRetry } from "./sqlite-init.js";
 // #310: the same pre-migration snapshot the session store takes, so a caller
 // that opens this store on its own (createEngine opens it second) still cannot
@@ -375,8 +375,84 @@ export function mapMcpClientId(rawName: string | null | undefined): string {
   return "mcp_unknown";
 }
 
-// generate a W3C TraceContext 32-hex trace id. Validation happens
-// at parse time (parseAndValidateTraceparent); generation is always randomUUID with
+/** 某家客户端最近一次真的来过：时间 + 那条 trace。 */
+export interface ClientActivityEvidence {
+  traceId: string;
+  /** trace 结束时间，ISO 字符串。 */
+  lastSeen: string;
+  operation: string;
+}
+
+/** 账本里查不到时，缺的是哪一环；调用方按这个说人话，别把原因都推给「没写过」。 */
+export type ClientActivityMissing =
+  | "db-error"
+  | "query-error"
+  | "no-table"
+  | "old-schema"
+  | "bad-row"
+  | "no-row";
+
+export type ClientActivityLookup =
+  | ({ found: true } & ClientActivityEvidence)
+  | { found: false; reason: ClientActivityMissing };
+
+/**
+ * 账本里这个 client_id 最近写过的一行，直接从文件只读打开，不走 store 构造器
+ * （doctor 不该为了回答「这家宿主真的来过吗」就去迁移或做备份）。
+ *
+ * Design: hook / CLI 路径的 client_id 是 NULL——hook 永远查不到证据；
+ * 查不到时按 ClientActivityMissing 说清缺哪一环，别都推给「没写过」；查不到不冒充失败。
+ */
+export function readLatestClientActivityFile(
+  dbPath: string,
+  clientId: string,
+): ClientActivityLookup {
+  let db: Database.Database;
+  try {
+    // 100ms 就够：doctor 只回答「有没有证据」，不该在锁上等 5 秒。
+    db = openDatabase(dbPath, { readonly: true, fileMustExist: true, timeout: 100 });
+  } catch {
+    return { found: false, reason: "db-error" };
+  }
+  try {
+    const table = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'observability_traces'",
+    ).get();
+    if (!table) return { found: false, reason: "no-table" };
+    if (!tableHasColumns(db, "observability_traces", ["trace_id", "operation", "payload_json", "client_id"])) {
+      return { found: false, reason: "old-schema" };
+    }
+    const row = db.prepare(
+      "SELECT trace_id AS traceId, operation, payload_json AS payload FROM observability_traces " +
+        "WHERE client_id = ? ORDER BY rowid DESC LIMIT 1",
+    ).get(clientId) as { traceId: string; operation: string; payload: string } | undefined;
+    if (!row) return { found: false, reason: "no-row" };
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.payload);
+    } catch {
+      return { found: false, reason: "bad-row" };
+    }
+    if (parsed === null || typeof parsed !== "object" || !("endUnixNano" in parsed)) {
+      return { found: false, reason: "bad-row" };
+    }
+    const endUnixNano = parsed.endUnixNano;
+    if (typeof endUnixNano !== "number" || !Number.isFinite(endUnixNano) || endUnixNano <= 0) {
+      return { found: false, reason: "bad-row" };
+    }
+    const seen = new Date(Math.round(endUnixNano / 1_000_000));
+    if (Number.isNaN(seen.getTime())) return { found: false, reason: "bad-row" };
+    return { found: true, traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
+  } catch {
+    // 库已经打开，是这次查询没成（被锁、结构坏）；和「库根本打不开」分开报。
+    return { found: false, reason: "query-error" };
+  } finally {
+    db.close();
+  }
+}
+
+// generate a W3C TraceContext 32-hex trace id. Validation happens at
+// parse time (parseAndValidateTraceparent); generation is always randomUUID with
 // dashes stripped.
 export function generateTraceIdHex(): string {
   return randomUUID().replace(/-/g, "");

@@ -5,18 +5,22 @@
 // 每条还标 offline 或 live：离线检查只证明本机文件/解析/构造器没问题，不证明
 // 联网、模型、宿主真的能用。真实能力要在 live 里单独跑，doctor 不替它打包票。
 //
-// --live 是唯一联网的开关：只打有 key 的那几家信息源的免费面，没配 key 的源跳过不探；
-// 不跑真搜索、不花额度；模型不验。
+// --live 管两件事：打有 key 的那几家信息源的免费面（联网），以及给已经接好的宿主
+// 现跑装完验证（起子进程，不联网）。没配 key 的源跳过不探；不跑真搜索、不花额度；
+// 模型不验。
 
+import { resolveDbPath } from "@anysearch-cli/kernel";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
 import { readUserCredentials, resolveConfigHome } from "../config-llm";
+import { errorText } from "../error-text";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
-import type { DoctorContext } from "./doctor/context";
+import { verifyHost, type VerifyHostResult, type VerifyIo } from "../host-wiring/verify/index";
+import type { DbPathState, DoctorContext } from "./doctor/context";
 import { runPermissionFix, type PermissionFixResult } from "./doctor/repair";
 import { produceCapability } from "./doctor/capability";
 import { produceData } from "./doctor/data";
-import { produceHost } from "./doctor/host";
+import { liveVerifyTargets, produceHost, type HostWiringState } from "./doctor/host";
 import { produceInstall } from "./doctor/install";
 import { collectLayers, type DoctorLayer } from "./doctor/layers";
 import { PKG_VERSION } from "../version";
@@ -30,9 +34,12 @@ const HELP = `ans doctor [--json] [--strict] [--live] [--fix-permissions]
   失败     查过，确实坏了
 
 每条还标着是离线检查还是真实调用。默认只读本机，不联网、不启动宿主。
---live 才联网：只打有 key 的那几家信息源的免费面，给每把 key 一个 auth 结论，一次
-真搜索都不跑、不花额度。没配 key 的源跳过不探——免费额度这条路能不能用不在这里验。
-模型那几家不验（真调一次要花钱，--live 不替它花）。
+--live 管两件事：
+  1. 联网打有 key 的那几家信息源的免费面，给每把 key 一个 auth 结论；一次真搜索都不跑、
+     不花额度。没配 key 的源跳过不探。模型那几家不验（真调一次要花钱）。
+  2. 给已经接好的宿主现跑装完验证：起一个 ans-mcp 比工具名（进程层），再按宿主喂录制
+     载荷（会话层）；不联网。离线时只翻上次记下的结论，没跑过就如实说未检查。
+     探针失败算失败项，会退 1；这是 --live 才会发生的行为。
 --fix-permissions 现在就重跑一遍用户根权限：Windows 上是 owner-only 的 ACL，
 POSIX 上把根设回 0700 并核对。数据层「数据访问保护」读的就是这一步记下的结果。
 --json 输出结构化结果。退出码：有失败是 1；加了 --strict 又有未检查是 5；
@@ -45,6 +52,11 @@ export interface DoctorOptions {
    * 探针走各家的公开端点（anysearch 例外：它本来就有 ANYSEARCH_ENDPOINT）。
    */
   endpoints?: DoctorContext["endpoints"];
+  /**
+   * 测试缝：宿主验证的探针。false = 一条都不跑；生产不传就是真起子进程。
+   * --live 时现跑会话层和进程层，复用 ans host status --live 那套 verify 模块。
+   */
+  verifyIo?: VerifyIo | false;
 }
 
 export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): Promise<number> {
@@ -67,12 +79,36 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
   // 一份家目录走到底：凭据、配置、宿主接线都从同一个根算，别一半读到临时家目录。
   const configHome = resolveConfigHome();
   const identity = installedProduct();
-  // Design: 凭据、cwd、configHome 只算一次，四层共用。
+  const env = process.env;
+  // Design: 凭据、cwd、configHome、库路径只算一次，四层共用。
+  let db: DbPathState;
+  try {
+    db = { path: resolveDbPath(env) };
+  } catch (error) {
+    // 宿主层只能把证据判缺席；数据层拿这句原文报它自己的「未检查」。
+    db = { error: errorText(error) };
+  }
   const credentialFile = readUserCredentials({ home: configHome });
-  const credentials = resolveSearchCredentials(process.env, {
+  const credentials = resolveSearchCredentials(env, {
     home: configHome,
     credentialsFile: credentialFile,
   });
+
+  // --live 的第二件事：给已经接好的宿主现跑会话层 + 进程层。没接入的不跑，
+  // 省得起一堆注定不说明问题的子进程；层里只负责把结论翻成四态。
+  const verifyResults = new Map<string, VerifyHostResult>();
+  const verifyIo = opts.verifyIo;
+  let hostStates: ReadonlyMap<string, HostWiringState> | undefined;
+  if (live && verifyIo !== false) {
+    const plan = liveVerifyTargets({ cwd, configHome, env });
+    hostStates = plan.states;
+    const results = await Promise.all(plan.targets.map(async ({ host, scope }) => [
+      host.id,
+      await verifyHost(host.id, scope, ["session", "process"], verifyIo),
+    ] as const));
+    for (const [hostId, result] of results) verifyResults.set(hostId, result);
+  }
+
   const ctx: DoctorContext = {
     identity,
     cwd,
@@ -81,7 +117,10 @@ export async function runDoctor(args: string[] = [], opts: DoctorOptions = {}): 
     credentials,
     live,
     endpoints: opts.endpoints,
-    env: process.env,
+    env,
+    db,
+    ...(live ? { verifyResults } : {}),
+    ...(hostStates ? { hostStates } : {}),
     repair,
   };
 

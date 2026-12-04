@@ -1,3 +1,13 @@
+## Unreleased — #813: `ans doctor` 的宿主层翻验证结论
+
+一句话说清：**宿主层不再一句「未验证」；`待信任` 并进 `实际连接` 一行，上次/本次的会话层与进程层结论翻成四态，observation 账本里有 clientId 记录就升级成「已连接」并附时间。`--live` 现在同时跑信息源免费面探测和宿主验证。**
+
+### Changed
+
+- **宿主层**（`apps/cli/src/commands/doctor/host.ts`）：每个宿主只留「配置」和「实际连接」两行；验证结论 `ok → ready`、`failed → failed`、没跑 → `unchecked` + 原因。接线冲突/中断时旧证据只当附注，不把失败盖成已连接。
+- **`--live`**：复用 `host-wiring/verify` 的会话层 + 进程层探针，只验已经接好的宿主；探针失败算失败项，退出码按现有政策退 1。HELP 已写明。
+- **账本证据**（`packages/store/src/observation.ts`）：新增只读的 `readLatestClientActivityFile`，查询 observation 账本的 `client_id`；账本打不开或查询出错、缺表、旧 schema、坏行、没写过分开报，不冒充失败。
+- **文案**（`GLOSSARY.md`）：`待信任` 不再单独出行。
 ## Unreleased — #862: 删掉 `shouldAllowUrl`，网址判定只剩三态一处
 
 一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的答案——放、拒、问人（解析不出来另算 `invalid`）。现在测试和评估都直接断言这几个答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 的入口少一个名字，票面把它记成 0.2.0 的公开 API 移除。**

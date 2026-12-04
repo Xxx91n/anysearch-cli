@@ -218,7 +218,7 @@ test("ans doctor：信息源按各家没配 key 时的真实行为写，provider
   }
 });
 
-test("ans doctor --json：四层都在，状态只四种，实测项绝不报 ready", async () => {
+test("ans doctor --json：四层都在，状态只四种，离线时实测项绝不报 ready", async () => {
   const home = mkdtempSync(join(tmpdir(), "ans-doctor-"));
   const saved = {
     HOME: process.env.HOME,
@@ -250,7 +250,7 @@ test("ans doctor --json：四层都在，状态只四种，实测项绝不报 re
         assert.ok(STATES.includes(entry.state), "未知状态 " + entry.state);
         assert.ok(entry.mode === "offline" || entry.mode === "live", "未知来源 " + entry.mode);
         if (entry.mode === "live") {
-          assert.equal(entry.state, "unchecked", "实测项只能报未检查，不能报 ready：" + entry.name);
+          assert.equal(entry.state, "unchecked", "离线时实测项只能报未检查，不能报 ready：" + entry.name);
         }
       }
     }

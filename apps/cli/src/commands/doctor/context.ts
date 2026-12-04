@@ -10,7 +10,12 @@ import type {
   SearchProviderId,
 } from "@anysearch-cli/store";
 import type { ProductIdentity } from "../../build-identity";
+import type { VerifyHostResult } from "../../host-wiring/verify/index";
+import type { HostWiringState } from "./host";
 import type { PermissionFixResult } from "./repair";
+
+/** 账本路径的两种事实：算出来的路径，或者算不出来时的原文原因。 */
+export type DbPathState = { path: string } | { error: string };
 
 export interface DoctorContext {
   identity: ProductIdentity;
@@ -28,6 +33,12 @@ export interface DoctorContext {
   endpoints?: Partial<Record<SearchProviderId, string>>;
   /** 环境变量来源：生产传 process.env，测试传一份干净的；层里不自己读。 */
   env: NodeJS.ProcessEnv;
+  /** 观测账本的库路径；算不出来就带原文原因，宿主层和数据层共用这一份。 */
+  db: DbPathState;
+  /** --live 现跑的宿主验证结论，按 host id 分组；离线时没有这一项。 */
+  verifyResults?: ReadonlyMap<string, VerifyHostResult>;
+  /** --live 命令层已经算过的接线现状；宿主层复用，不重读配置和日志。 */
+  hostStates?: ReadonlyMap<string, HostWiringState>;
   /** 命令层跑修复步骤的结果；没跑 --fix-permissions 就是空对象。 */
   repair: PermissionFixResult;
 }

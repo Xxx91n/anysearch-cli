@@ -55,6 +55,7 @@ async function withSandbox(
       credentials: { warnings: [] },
       credentialFile: { bindings: [] },
       live: false,
+      db: { path: ":memory:" },
       env: { HOME: root, USERPROFILE: root },
       repair: {},
       ...over,

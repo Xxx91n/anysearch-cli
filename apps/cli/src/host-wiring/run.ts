@@ -29,7 +29,8 @@ import {
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
-  appendEntry, backupFile, lastChecksEntryForHost, lastEntryForHost, probeInterruptedForHost, shortHash, wiringRoot,
+  appendEntry, backupFile, checkDetailFirstLine, checkDetailLines, CHECK_LAYER_LABELS, currentChecksForHost,
+  probeInterruptedForHost, shortHash, STALE_CHECKS_REASON, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
@@ -471,8 +472,6 @@ function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
   ];
 }
 
-const LAYER_LABEL: Record<CheckLayer, string> = { session: "会话层", process: "进程层" };
-
 /** --verify 的档位 → 要跑的探测层。配置层由写入验证本身承担，不算探测层。 */
 function verifyLayersOf(level: HostVerifyLevel): CheckLayer[] {
   return level === "config" ? [] : level === "deep" ? ["session", "process"] : ["session"];
@@ -500,14 +499,6 @@ function clipDetailLine(line: string): string {
   return line.length > DETAIL_PREVIEW_CHARS ? `${line.slice(0, DETAIL_PREVIEW_CHARS)}…` : line;
 }
 
-function detailLinesOf(check: JournalCheck): string[] {
-  return check.detail.split(/\r?\n/);
-}
-
-function firstDetailLineOf(check: JournalCheck): string {
-  return detailLinesOf(check).find((line) => line.trim().length > 0) ?? "";
-}
-
 /**
  * 验证结论的人话：成功也印 detail 和 provenance，不藏进 --verbose。
  * detail 可能带 stderr 原文（token、URL、用户路径），终端/CI 日志只印前几行
@@ -517,8 +508,8 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
   if (checks.length === 0) return [];
   const lines = ["装完验证（探针跑的是当前这份产品）："];
   for (const check of checks) {
-    lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${LAYER_LABEL[check.layer]}（${check.ms}ms）`);
-    const detailLines = detailLinesOf(check);
+    lines.push(`  ${check.state === "ok" ? "✓" : "!"} ${CHECK_LAYER_LABELS[check.layer]}（${check.ms}ms）`);
+    const detailLines = checkDetailLines(check);
     for (const raw of detailLines.slice(0, DETAIL_PREVIEW_LINES)) {
       lines.push(`     ${clipDetailLine(raw)}`);
     }
@@ -1084,12 +1075,12 @@ function verificationFromHistory(
   projectRoot: string,
   home: string,
 ): HostStatusVerificationBlock {
-  const checks = lastChecksEntryForHost(host, projectRoot, home);
-  const latest = lastEntryForHost(host, projectRoot, home);
-  if (checks && latest && latest.id !== checks.id) {
-    return uncheckedVerification("上次实测之后又有接线改动，当前没有可用的实测结论");
+  const history = currentChecksForHost(host, projectRoot, home);
+  if (!history) return verificationFromEntry(null);
+  if (history.stale) {
+    return uncheckedVerification(STALE_CHECKS_REASON);
   }
-  return verificationFromEntry(checks);
+  return verificationFromEntry(history.entry);
 }
 
 function aggregateVerification(
@@ -1130,9 +1121,9 @@ function statusVerificationLine(
     return `[宿主验证] ${hostId}：未验证——${block.detail}`;
   }
   const checks = block.checks.map((check) => {
-    const detail = clipDetailLine(firstDetailLineOf(check));
+    const detail = clipDetailLine(checkDetailFirstLine(check));
     const provenanceText = check.provenance ? `；来源：${check.provenance}` : "";
-    return `${LAYER_LABEL[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenanceText}`;
+    return `${CHECK_LAYER_LABELS[check.layer]} ${check.state === "ok" ? "通过" : "失败"}（${check.ms}ms）${detail ? `：${detail}` : ""}${provenanceText}`;
   }).join("；");
   const limitation = block.limitation ? `；注意：${block.limitation}` : "";
   return `[宿主验证] ${hostId}：${live ? "本次实测" : "上次实测"} ${block.checkedAt ?? ""}；${checks}${limitation}`;
