@@ -163,7 +163,7 @@ const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
   "no-row": "账本里没有这家的调用记录（hook 路径不写 clientId）",
 };
 
-/** 查不到账本证据时，说清缺哪一环；分类以 ClientActivityMissing 为准。 */
+/** 查不到账本时挨个说清缺哪一环，别都推给「没写过」。 */
 function hostEvidence(
   host: HostDef,
   ctx: HostContext,
