@@ -130,7 +130,11 @@ function translatedChecks(
   if (ctx.live) {
     const result = ctx.verifyResults?.get(host.id);
     if (!result || result.checks.length === 0) {
-      return { checks: [], mode: "live", reason: "这次没跑装完验证（没有可验证的接线层）" };
+      return {
+        checks: [],
+        mode: "live",
+        reason: result?.skipped ?? "这次没跑装完验证（没有可验证的接线层）",
+      };
     }
     return {
       checks: result.checks,
@@ -146,8 +150,15 @@ function translatedChecks(
   if (history.stale) {
     return { checks: [], mode: "offline", reason: STALE_CHECKS_REASON };
   }
+  if (history.entry.checks === undefined || history.entry.checks.length === 0) {
+    return {
+      checks: [],
+      mode: "offline",
+      reason: history.entry.skipped ?? "还没跑过装完验证（--live 才现跑）",
+    };
+  }
   return {
-    checks: history.entry.checks ?? [],
+    checks: history.entry.checks,
     checkedAt: history.entry.ts,
     mode: "offline",
     ...(history.entry.limitation ? { limitation: history.entry.limitation } : {}),
