@@ -7,6 +7,7 @@
 
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
@@ -62,7 +63,7 @@ async function main() {
     },
   };
   registerSearchWeb(fakeServer as any, eng);
-  registerResearchWeb(fakeServer as any, eng);
+  registerResearchWeb(fakeServer as any, eng, noModelState());
   assert(swHandler !== null && rwHandler !== null, "both tool handlers registered");
 
   // Golden: subDomain without domain → byte-exact error text, retriever untouched.

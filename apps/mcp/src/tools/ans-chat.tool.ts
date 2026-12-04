@@ -11,7 +11,6 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import {
-  parseContextWindow,
   piSessionKey,
   lookupPiSessionRecord,
   resolvePiSessionDir,
@@ -66,7 +65,8 @@ import {
 } from "../ans-chat-session.js";
 import { currentMcpTask, withMcpTask } from "../mcp-task.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
-import { createMcpToolState, type AnsChatCacheEntry, type McpToolState } from "../tool-state.js";
+import type { AnsChatCacheEntry, McpToolState } from "../tool-state.js";
+import { llmSessionOptions, buildLlmSession } from "../llm-session.js";
 import { observeTool } from "./observation.js";
 import { hostSnapshot } from "./host-snapshot.js";
 import { requestSignal } from "./signal.js";
@@ -93,7 +93,7 @@ export function resetAnsChatDegradedWarnings(): void {
 export function registerAnsChat(
   server: McpServer,
   eng: CompositionResult,
-  state: McpToolState = createMcpToolState(),
+  state: McpToolState,
 ): void {
   // Design: cache key = provider+model+baseUrl+api+contextWindow (all wire-affecting config);
   // key material never enters the key. The window participates because it affects request
@@ -102,7 +102,6 @@ export function registerAnsChat(
   // not a cache partition. Single-process single-credential (env-only) — multi-credential coexistence excluded (T5 #91 #50).
   // Future per-request model override reserves an independent Map slot via an extra key segment, never overwriting the env default slot.
   const sessionCache = state.ansChatSessionCache;
-  const buildSession = state.createAnsChatSession;
   const resolveConfig = state.resolveLlmConfig;
 
   function buildCacheKey(opts: {
@@ -139,22 +138,20 @@ export function registerAnsChat(
   // be reported back (#300). ANS_LLM_CONTEXT_WINDOW stays an env-only input
   // (#113): it is a request-budget window, not a TOML model setting.
   async function getLlmSession(cfg: ResolvedLlmConfig, host: HostEnv, modelOverride?: string): Promise<LlmSession> {
-    const providerName = cfg.provider ?? "";
-    const modelName = cfg.model ?? "";
-    // Custom endpoint trio now comes from the same resolution as the CLI. The
-    // project whitelist already dropped any base_url/api/env_key a repo tried to
-    // set; only env or the user file can supply them here.
-    const baseUrl = cfg.baseUrl;
-    const api = cfg.api;
-    // #113: custom endpoints carry no catalog window; the MCP root reads the env
-    // (kernel stays env-free). Malformed values fail the call, not silently 128000.
-    const contextWindow = parseContextWindow(host.env.ANS_LLM_CONTEXT_WINDOW);
+    // #864: the config-to-options mapping is shared with research_web's
+    // next-question session (../llm-session.js); the cache below is ans_chat's
+    // own and stays here. Custom endpoints still come from the same resolution
+    // as the CLI: the project whitelist already dropped any base_url/api/env_key
+    // a repo tried to set, so only env or the user file supply them.
+    // #113: the window comes from the host env (kernel stays env-free); a
+    // malformed value fails the call rather than silently meaning 128000.
+    const opts = llmSessionOptions(cfg, host);
+    const { provider: providerName, model: modelName, baseUrl, api, contextWindow, apiKey } = opts;
     // F-A4 tiebreaker: keyHash detects credential rotation on a long-lived MCP
     // server. #300: it hashes the RESOLVED key, so rotation is seen whether the
     // secret came from ANS_LLM_API_KEY or from a user-file env_key indirection.
     // It is NOT part of the cache key partitioning — same provider/model/baseUrl/api/contextWindow
     // must hit the same cache slot; hash change re-creates the slot value, not a new slot.
-    const apiKey = cfg.apiKey;
     const keyHash = apiKey
       ? createHash("sha256").update(apiKey).digest("hex").slice(0, 12)
       : "";
@@ -178,30 +175,16 @@ export function registerAnsChat(
 
     const cached = sessionCache.get(key);
     if (cached && cached.keyHash === keyHash) return cached.session;
-    if (baseUrl && !api) {
-      throw new Error("ANS_LLM_BASE_URL requires ANS_LLM_API=chat|messages|responses");
-    }
     // Lazy init / rotation rebuild: same slot is overwritten on tiebreaker mismatch — not split.
     // The in-flight promise is cached synchronously so concurrent identical requests
     // share one construction instead of each building a client.
+    // Why the resolved key is passed for catalog providers AND custom endpoints
+    // (#300, #301) lives beside the mapping in llm-session.ts.
     const entry: AnsChatCacheEntry = {
       keyHash,
-      session: buildSession({
-        provider: providerName, model: modelName, baseUrl, api, contextWindow,
-        // Design: pass the resolved key for catalog providers AND custom
-        // endpoints, exactly like CLI chat.ts. cfg.apiKey covers
-        // ANS_LLM_API_KEY, a user-file env_key indirection, and the user
-        // credential file (#301); gating it on baseUrl would make a working CLI
-        // config fail auth only on the MCP path (#300, greptile P1).
-        // Every source is already provider-appropriate: ANS_LLM_API_KEY is an
-        // explicit override, and both file sources passed the resolver's binding
-        // guard (env_key against the user file's provider/endpoint, a stored
-        // entry against its own recorded binding — #301 widened that guard to
-        // every layer, not just the project file). pi-ai's
-        // `options.apiKey ?? auth.apiKey` then uses this key instead of the
-        // provider's own env — the same override the CLI has always applied.
-        apiKey,
-      }),
+      // Refuses an incomplete endpoint before the slot is written, and builds
+      // through the same module research_web uses.
+      session: buildLlmSession(state, opts),
     };
     sessionCache.set(key, entry);
     try {

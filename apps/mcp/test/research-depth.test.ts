@@ -1,14 +1,15 @@
 // #860: each research round asks a new question, and the call stops when there
-// is none. Until the host wires a next-question source, a call holds only the
-// first round's question, so every depth runs exactly one round and sends it
-// verbatim — `depth` is a cap, not a promise. The fixture answers with a fresh
-// URL every call, so "nothing new came back" is not what stops it: the missing
-// source is.
+// is none. #864 wired the host model as the source, but only when one is
+// configured; this suite pins the no-model path — every depth runs exactly one
+// round and sends the question verbatim, because `depth` is a cap, not a
+// promise. The fixture answers with a fresh URL every call, so "nothing new
+// came back" is not what stops it: the missing model is.
 //
 // Test setup: real registered tool handler, invoked in-process with a counting
 // retriever (external behavior: how many search calls the engine sees).
 
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -87,7 +88,7 @@ async function runResearch(
   const fakeServer = {
     registerTool: (_n: string, _c: unknown, h: Handler) => { handler = h; },
   };
-  registerResearchWeb(fakeServer as unknown as McpServer, eng);
+  registerResearchWeb(fakeServer as unknown as McpServer, eng, noModelState());
   const res = await handler!(args);
   return { calls: calls(), res, doc: JSON.parse(String(res.content?.[0]?.text)) };
 }

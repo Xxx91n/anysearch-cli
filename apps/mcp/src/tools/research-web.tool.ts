@@ -1,16 +1,22 @@
 // research_web tool: deep multi-round search via engine.retriever.
 // The round loop lives in kernel's runResearchRounds; this file keeps the
 // argument check, the budget gate, the task/observation wrapper, the rendering
-// and the error channels. Provider answers are marked provider-generated
+// and the error channels. #864: the loop's next-question callback is built here
+// from the host's own model config (./research-next-query.ts) — kernel owns the
+// prompt and the parse, the host owns the session.
+// Provider answers are marked provider-generated
 // (verified:false at contract). Attribution is always in the content JSON
 // (null when it could not be computed) and only present in structuredContent
 // when it was.
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type ResearchDepth } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type NextResearchQuery, type ResearchDepth } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
+import type { McpToolState } from "../tool-state.js";
+import { hostSnapshot } from "./host-snapshot.js";
 import { observeTool } from "./observation.js";
+import { createResearchNextQuerySource } from "./research-next-query.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";
 import { withMcpTask } from "../mcp-task.js";
@@ -22,7 +28,15 @@ import {
   toolFailure,
 } from "./failure.js";
 
-export function registerResearchWeb(server: McpServer, eng: CompositionResult): void {
+export function registerResearchWeb(
+  server: McpServer,
+  eng: CompositionResult,
+  // #864: the next-question session is built from the same process-level state
+  // ans_chat reads its config through. Required, not defaulted: a caller that
+  // forgets it would resolve the operator's real `ANS_LLM_*` / TOML config, and
+  // a test would silently start paying for rounds.
+  state: McpToolState,
+): void {
   server.registerTool(
     "research_web",
     {
@@ -52,6 +66,18 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
         if ("stop" in budget) return budget.stop;
         // Mirrors the settled-round count for the budget-stop message below.
         const progress = { rounds: 0 };
+        // #864: the next question comes from this host's own model (the same
+        // ANS_LLM_* / TOML config ans_chat reads), resolved once per call and
+        // only when a round actually needs it — a brief call, or one that stops
+        // for a full pool, never reads the config at all. No model means the
+        // source answers null and the loop stops after round 1.
+        const host = hostSnapshot(eng);
+        let nextQuerySource: Promise<NextResearchQuery | null> | undefined;
+        const nextQuery: NextResearchQuery = async (round) => {
+          nextQuerySource ??= createResearchNextQuerySource(state, host);
+          const source = await nextQuerySource;
+          return source ? source(round) : null;
+        };
         try {
           const merged = await runResearchRounds({
             question,
@@ -61,6 +87,7 @@ export function registerResearchWeb(server: McpServer, eng: CompositionResult): 
             span,
             signal,
             engine: eng,
+            nextQuery,
             progress,
           });
           // Nothing merged and the arm state is unknown: fail closed rather than

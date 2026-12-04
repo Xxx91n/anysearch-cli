@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readMessageText, appendMessageText, prependMessageText } from "../src/message-text";
+import { readMessageText, appendMessageText, prependMessageText, mapAssistantMessageEvent } from "../src/message-text";
 
 // === read ===
 
@@ -117,4 +117,50 @@ test("real pi shape round-trips: read -> append -> read", () => {
   const injected: any = appendMessageText(piUserTurn, "\n\n[RAG Context] block", target);
   assert.equal(readMessageText(injected)!.text, "how do I reach the wiki?\n\n[RAG Context] block");
   assert.equal(injected.timestamp, 1, "other message fields survive");
+});
+
+// === mapAssistantMessageEvent ===
+//
+// Provenance: ans_chat via MCP once answered bare "Agent completed", because
+// pi-ai's AssistantMessageEvent union has no "text" type — text streams as
+// text_delta.delta, with text_end.content as the fallback. The old inline check
+// dropped all of it.
+
+test("text_delta chunks surface as text events", () => {
+  const state = { textSeen: false };
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_delta", delta: "Hello" }, state), { type: "text", content: "Hello" });
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_delta", delta: " world" }, state), { type: "text", content: " world" });
+});
+
+test("text_end fills in only when no deltas arrived", () => {
+  const afterDeltas = { textSeen: true };
+  assert.equal(mapAssistantMessageEvent({ type: "text_end", content: "Hello world" }, afterDeltas), null, "no duplicate emit");
+  const bare = { textSeen: false };
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "mono reply" }, bare), { type: "text", content: "mono reply" });
+});
+
+test("non-text events never surface as text", () => {
+  const state = { textSeen: false };
+  assert.equal(mapAssistantMessageEvent({ type: "thinking_delta", delta: "hmm" }, state), null);
+  assert.equal(mapAssistantMessageEvent({ type: "toolcall_delta", delta: "{}" }, state), null);
+  assert.equal(mapAssistantMessageEvent({ type: "start" }, state), null);
+  assert.equal(mapAssistantMessageEvent(undefined, state), null);
+});
+
+test("an empty or non-string text_end adds nothing", () => {
+  const state = { textSeen: false };
+  assert.equal(mapAssistantMessageEvent({ type: "text_end", content: "" }, state), null);
+  assert.equal(mapAssistantMessageEvent({ type: "text_end", content: 42 }, state), null);
+});
+
+test("the legacy monolithic text event is still honored", () => {
+  const state = { textSeen: false };
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text", text: "legacy" }, state), { type: "text", content: "legacy" });
+  assert.equal(state.textSeen, true, "a monolithic text counts as seen");
+});
+
+test("a text_end followed by a legacy text event is not appended twice", () => {
+  const state = { textSeen: false };
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "one sentence" }, state), { type: "text", content: "one sentence" });
+  assert.equal(mapAssistantMessageEvent({ type: "text", text: "one sentence" }, state), null, "the same message is not read twice");
 });

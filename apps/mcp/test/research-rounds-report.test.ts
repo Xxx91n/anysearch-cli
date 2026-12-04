@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, RoundReport } from "@anysearch-cli/retriever";
@@ -60,7 +61,7 @@ function capture(eng: CompositionResult): Handler {
       if (name === "research_web") handler = h;
     },
   };
-  registerResearchWeb(server as unknown as McpServer, eng);
+  registerResearchWeb(server as unknown as McpServer, eng, noModelState());
   assert.ok(handler, "research_web handler registered");
   return handler;
 }

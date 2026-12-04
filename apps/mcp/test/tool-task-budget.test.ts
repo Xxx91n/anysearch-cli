@@ -33,6 +33,7 @@ import {
 } from "@anysearch-cli/kernel";
 import type { SearchProvider, SearchRequest, NormalizedResult, ProviderEnvelope } from "@anysearch-cli/retriever";
 import { SqliteSessionStore } from "@anysearch-cli/store";
+import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
@@ -71,7 +72,7 @@ function capture(eng: CompositionResult): Record<string, Handler> {
     },
   } as unknown as McpServer;
   registerSearchWeb(fakeServer, eng);
-  registerResearchWeb(fakeServer, eng);
+  registerResearchWeb(fakeServer, eng, noModelState());
   registerRecallMemory(fakeServer, eng);
   registerQueryKnowledge(fakeServer, eng);
   return handlers;

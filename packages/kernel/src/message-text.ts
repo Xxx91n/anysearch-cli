@@ -9,6 +9,7 @@
 // over both shapes, and refuse to guess, so a caller can stand down instead.
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { AgentEvent } from "./runtime";
 
 // Design: omit interrupted prose from summaries — a summary could repeat it
 // as a conclusion. Keep the tool records that explain what happened.
@@ -161,4 +162,34 @@ export function estimateTranscriptTokens(messages: unknown[]): number {
   let total = 0;
   for (const message of messages ?? []) total += estimateMessageTokens(message);
   return total;
+}
+
+/**
+ * Map one pi-ai assistant-message event onto the agent event it corresponds to.
+ *
+ * pi-ai's AssistantMessageEvent union has NO "text" type: text streams as
+ * text_delta.delta chunks, with text_end.content as the non-streamed fallback.
+ * `state.textSeen` resets per message_start, and the first shape to carry the
+ * message wins: a later text_end or monolithic text event is a duplicate, never
+ * a second sentence. Pure and leaf-level, so a small module reads a stream
+ * without linking the whole runtime.
+ */
+export function mapAssistantMessageEvent(
+  ame: { type?: string; delta?: unknown; content?: unknown; text?: unknown } | undefined,
+  state: { textSeen: boolean },
+): AgentEvent | null {
+  if (ame?.type === "text_delta" && typeof ame.delta === "string") {
+    state.textSeen = true;
+    return { type: "text", content: ame.delta };
+  }
+  if (ame?.type === "text_end" && !state.textSeen && typeof ame.content === "string" && ame.content) {
+    state.textSeen = true;
+    return { type: "text", content: ame.content };
+  }
+  if (ame?.type === "text" && !state.textSeen && typeof ame.text === "string" && ame.text) {
+    // Defensive: some pi-ai versions emitted a monolithic "text" event.
+    state.textSeen = true;
+    return { type: "text", content: ame.text };
+  }
+  return null;
 }
