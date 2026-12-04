@@ -805,7 +805,7 @@ function stepStaticAssertions() {
     const ctPath = path.join(ROOT, "packages/retriever/src/content-trust.ts");
     if (!fs.existsSync(ctPath)) fail("1o: retriever content-trust module missing");
     const ct = fs.readFileSync(ctPath, "utf8");
-    for (const tok of ["sanitizeRetrieved", "RetrievalContentSchema", "combine_labels", "wrapRetrieved", "assertLlamaInput", "shouldAllowUrl", "additionalProperties: false"])
+    for (const tok of ["sanitizeRetrieved", "RetrievalContentSchema", "combine_labels", "wrapRetrieved", "assertLlamaInput", "decideUrlPolicy", "additionalProperties: false"])
       if (!ct.includes(tok)) fail("1o: content-trust missing" + tok);
     const retrieverIndex = fs.readFileSync(path.join(ROOT, "packages/retriever/src/index.ts"), "utf8");
     if (!retrieverIndex.includes("./content-trust")) fail("1o: content-trust not exported");

@@ -1,4 +1,4 @@
-// ans hitl — HITL review queue for shouldAllowUrl-blocked retrieved-derived URLs.
+// ans hitl — HITL review queue for retrieved-derived URLs the URL policy leaves at "ask".
 // headless runs deny-first + enqueue to .ans/hitl.pending (JSONL);
 // `ans hitl review` lists the queue; `--allow-url <host>` pre-authorizes a host by writing
 // it into the active domain's [sources] urlAllowlist and drops matching pending entries.

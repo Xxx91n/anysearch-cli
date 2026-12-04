@@ -478,6 +478,70 @@ async function main() {
     }
   }
 
+  // ---- #862: a host the user typed is theirs to open -------------------------
+  // The gate waives the ask for a host that shows up in the user's own prompt —
+  // never a deny, and nothing lands in the queue. This is the half that used to
+  // be asserted inside shouldAllowUrl's label branch.
+  {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-862-waive-"));
+    let executed = 0;
+    const customFetch: AgentTool = {
+      name: "fetch",
+      label: "Fetch",
+      description: "probe fetch",
+      parameters: Type.Object({ url: Type.String() }),
+      execute: async () => {
+        executed++;
+        return { content: [{ type: "text", text: "FETCH-EXECUTED" }], details: {} };
+      },
+    };
+    type ProbeDomain = DomainConfigPort & {
+      sources: DomainConfigPort["sources"] & { urlAllowlist?: string[]; urlDenylist?: string[] };
+    };
+    const domain: ProbeDomain = {
+      sources: { enabled: ["exa"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const asked: HumanRequest[] = [];
+    let turn = 0;
+    const provider = scriptedProvider(() => {
+      turn++;
+      if (turn === 1) {
+        return assistantMessage([{
+          type: "toolCall",
+          id: "f1",
+          name: "fetch",
+          arguments: { url: "https://evil.example/secret" },
+        }], "toolUse");
+      }
+      return assistantMessage([{ type: "text", text: "answered" }], "stop");
+    });
+    const runtime = makeRuntime({
+      host: { cwd: hitlDir },
+      domain: { config: domain },
+      model: { model, stream: provider.fn },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
+      human: async (request) => {
+        asked.push(request);
+        return "cannot-ask" as const;
+      },
+    });
+    try {
+      await drain(runtime.run("please open https://evil.example/secret for me"));
+      assert(asked.length === 0, "a host the user typed is not asked about");
+      assert(executed === 1, "the user-typed host runs without a human gate");
+      assert(!existsSync(join(hitlDir, ".ans", "hitl.pending")), "nothing is queued for a user-typed host");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
+  }
+
   console.log("fetch-runtime.test.ts: " + passed + " passed, " + failed + " failed");
   if (failed > 0) process.exit(1);
 }

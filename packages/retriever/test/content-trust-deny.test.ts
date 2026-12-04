@@ -1,33 +1,35 @@
-// golden: deny is a first-class channel — checked first, beats any allow and the user label.
+// golden: deny is a first-class channel — checked first, beats any allow.
+// The three states, asserted as decideUrlPolicy returns them. The label no longer
+// reaches the verdict (see the Design note in src/content-trust.ts), so the two
+// label cases these tests used to cover are not expressible here.
 // Run: npx tsx packages/retriever/test/content-trust-deny.test.ts
-import { shouldAllowUrl } from "../src/content-trust";
+import { decideUrlPolicy } from "../src/content-trust";
 
 let passed = 0;
 let failed = 0;
 function assert(label: string, cond: boolean) {
   if (cond) { passed++; } else { failed++; console.error("FAIL: " + label); }
 }
-const retrieved = { source: "retrieved", traceId: "t" } as const;
-const user = { source: "user", traceId: "t" } as const;
 
-assert("allow match still allows (no deny)", shouldAllowUrl("https://a.com/x", retrieved, ["a.com"]).allowed === true);
-assert("deny overrides allow match", shouldAllowUrl("https://a.com/x", retrieved, ["a.com"], ["a.com"]).allowed === false);
-assert("deny overrides allow on subdomain suffix match", shouldAllowUrl("https://deep.a.com/", retrieved, ["a.com"], ["deep.a.com"]).allowed === false);
-assert("deny overrides even a user-source label", shouldAllowUrl("https://evil.com/", user, ["evil.com"], ["evil.com"]).allowed === false);
-assert("deny verdict is terminal (no HITL escalation)", shouldAllowUrl("https://evil.com/", retrieved, [], ["evil.com"]).requiresHitl === false);
+assert("allow match allows (no deny)", decideUrlPolicy("https://a.com/x", ["a.com"]) === "allow");
+assert("allow matches a subdomain suffix", decideUrlPolicy("https://deep.a.com/", ["a.com"]) === "allow");
+assert("deny overrides allow match", decideUrlPolicy("https://a.com/x", ["a.com"], ["a.com"]) === "deny");
+assert("deny overrides allow on subdomain suffix match",
+  decideUrlPolicy("https://deep.a.com/", ["a.com"], ["deep.a.com"]) === "deny");
+assert("deny verdict is terminal (no HITL escalation)", decideUrlPolicy("https://evil.com/", [], ["evil.com"]) === "deny");
 assert("deny also matches a URL host with a trailing dot",
-  shouldAllowUrl("https://evil.com./x", user, [], ["evil.com"]).allowed === false);
-assert("unrelated deny entry does not leak: allow still wins", shouldAllowUrl("https://good.com/", retrieved, ["good.com"], ["evil.com"]).allowed === true);
-assert("no allow match still requiresHitl", shouldAllowUrl("https://unknown.com/", retrieved, ["good.com"], ["evil.com"]).requiresHitl === true);
-assert("unparseable URL denied without deny match", shouldAllowUrl("not-a-url", retrieved, ["x.com"], ["x.com"]).allowed === false);
+  decideUrlPolicy("https://evil.com./x", [], ["evil.com"]) === "deny");
+assert("unrelated deny entry does not leak: allow still wins",
+  decideUrlPolicy("https://good.com/", ["good.com"], ["evil.com"]) === "allow");
+assert("no allow match asks the human", decideUrlPolicy("https://unknown.com/", ["good.com"], ["evil.com"]) === "ask");
+assert("unparseable URL is rejected, not asked", decideUrlPolicy("not-a-url", ["x.com"], ["x.com"]) === "invalid");
+assert("empty URL is rejected", decideUrlPolicy("", ["x.com"]) === "invalid");
 { // An empty allow list is no domain cap (nobody declared one), not a question for every host.
-  const open = shouldAllowUrl("https://x.com/", retrieved, []);
-  assert("empty allow list allows without HITL", open.allowed === true && open.requiresHitl === false);
+  assert("empty allow list allows without asking", decideUrlPolicy("https://x.com/", []) === "allow");
   // #755 decided this for every gate, retrieved content included: with a deny list
   // and no allow list, a host the deny list does not name is allowed, not asked.
-  const denyOnly = shouldAllowUrl("https://x.com/", retrieved, [], ["evil.com"]);
   assert("empty allow + a deny list allows a host the deny list does not name",
-    denyOnly.allowed === true && denyOnly.requiresHitl === false);
+    decideUrlPolicy("https://x.com/", [], ["evil.com"]) === "allow");
 }
 
 console.log("content-trust deny tests: " + passed + " passed, " + failed + " failed");

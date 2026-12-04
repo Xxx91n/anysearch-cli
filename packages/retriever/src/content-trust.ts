@@ -77,13 +77,30 @@ export function combineLabels(...labels: SourceTraceLabel[]): SourceTraceLabel {
   return { source: label.source, traceId: first.traceId };
 }
 
-const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
-const BIDI_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+// Three overlapping groups; the regexes below are built from them, so adding a
+// character to the stripping set means adding it here, once. Every one of them
+// carries `u`: TAG_CLASS is a supplementary-plane range, and without the flag the
+// class would be built from surrogate halves and silently eat emoji.
+const ZERO_WIDTH_CLASS = "\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF";
+const BIDI_CLASS = "\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069";
+const TAG_CLASS = "\u{E0000}-\u{E007F}";
+
+const ZERO_WIDTH_RE = new RegExp("[" + ZERO_WIDTH_CLASS + "]", "gu");
+const BIDI_RE = new RegExp("[" + BIDI_CLASS + "]", "gu");
+const TAG_RE = new RegExp("[" + TAG_CLASS + "]", "gu");
+// Non-global on purpose: `.test` on a /g regex keeps lastIndex between calls, so
+// the answer would depend on the previous call.
+const INVISIBLE_RE = new RegExp("[" + ZERO_WIDTH_CLASS + BIDI_CLASS + TAG_CLASS + "]", "u");
+
+/** Does this text carry anything sanitizeText is meant to strip? */
+export function containsInvisible(text: string): boolean {
+  return INVISIBLE_RE.test(text);
+}
 
 function stripTags(input: string): string {
   // charCodeAt sees surrogate halves and misses supplementary-plane tag chars;
-  // code-point regex removes the whole U+E0000..E007F range.
-  return input.replace(/[\u{E0000}-\u{E007F}]/gu, "");
+  // the code-point regex removes the whole range.
+  return input.replace(TAG_RE, "");
 }
 
 // Fixed point: NFC normalize, zero-width family, Unicode tag decode-rescan, bidi strip.
@@ -125,7 +142,7 @@ export function sanitizeRetrieved(input: SanitizeRetrievedInput): SanitizeRetrie
   const originalText = [input.url, input.title, input.snippet, input.entity]
     .map((v) => typeof v === "string" ? v : "")
     .join("");
-  const hadInvisible = ZERO_WIDTH_RE.test(originalText) || BIDI_RE.test(originalText) || /[\u{E0000}-\u{E007F}]/u.test(originalText);
+  const hadInvisible = containsInvisible(originalText);
   const raw = {
     url: sanitizeText(input.url).slice(0, 2048),
     title: sanitizeText(input.title).slice(0, 500),
@@ -195,13 +212,14 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` exposes
-// the host verdict for the engine gate; `shouldAllowUrl` translates it into the
-// {allowed, requiresHitl} pair the HITL/eval callers consume.
+// Design: the verdict is decided in url-decision.ts — `decideHost` for a bare
+// host, `decideUrlPolicy` for a URL it parses first. The engine gate and the
+// eval probes read it directly; `ans hitl` only shows the queue the gate writes
+// when it stops at "ask".
 export type UrlPolicyDecision = HostDecision | "invalid";
 
-/** The raw host verdict, before the label translation. One parse for both
- * shouldAllowUrl and the engine gate, so they cannot disagree. */
+/** `decideHost`'s three answers, plus "invalid" for a URL that does not parse.
+ * "deny" and "invalid" stop, "allow" goes, "ask" is the caller's to settle. */
 export function decideUrlPolicy(
   url: string,
   allowlistedHosts: readonly string[],
@@ -215,24 +233,6 @@ export function decideUrlPolicy(
     return "invalid";
   }
   return decideHost(host, { allow: allowlistedHosts, deny: denylistedHosts });
-}
-
-export function shouldAllowUrl(
-  url: string,
-  label: SourceTraceLabel,
-  allowlistedHosts: readonly string[],
-  denylistedHosts: readonly string[] = [],
-): { allowed: boolean; requiresHitl: boolean } {
-  const decision = decideUrlPolicy(url, allowlistedHosts, denylistedHosts);
-  // deny is a first-class channel — it overrides any allow, including a
-  // user-source label (Cedar forbid-overrides-permit).
-  if (decision === "deny" || decision === "invalid") return { allowed: false, requiresHitl: false };
-  if (decision === "allow") return { allowed: true, requiresHitl: false };
-  // No list decided. A URL the user wrote is theirs to open, so there is nobody
-  // to ask; anything else is a question for a human.
-  return label.source === "user"
-    ? { allowed: true, requiresHitl: false }
-    : { allowed: false, requiresHitl: true };
 }
 
 // shared pre-LLM judgment assertion. Every LLM judgment boundary asserts
