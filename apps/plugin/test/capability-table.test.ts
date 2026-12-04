@@ -71,11 +71,12 @@ test("CLI-only skill renders every CLI command and no MCP tool name", () => {
   const triggers = renderCliSkillTriggers();
   const commands = renderCliSkillCommands();
   for (const capability of CAPABILITIES) {
-    assert.ok(triggers.includes(capability.trigger), "CLI skill misses a trigger");
     if (!capability.cliCommands?.length) {
+      assert.ok(!triggers.includes(capability.trigger), "no CLI command means the trigger must not appear");
       assert.ok(!commands.includes(capability.mcpTool), "no CLI command means the row must not appear");
       continue;
     }
+    assert.ok(triggers.includes(capability.trigger), "CLI skill misses a trigger");
     for (const command of capability.cliCommands) {
       assert.ok(commands.includes("`" + command + "`"), "CLI skill misses " + command);
     }

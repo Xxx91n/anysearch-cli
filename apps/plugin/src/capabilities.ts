@@ -89,11 +89,14 @@ export function renderSkillDecisionTree(): string {
 }
 
 /**
- * The `## When to use` list for the CLI-only skill. Same triggers as the MCP
- * skill; only the commands differ.
+ * The `## When to use` list for the CLI-only skill. Filtered like the command
+ * list: a host without MCP must not be told an intent the CLI cannot serve.
  */
 export function renderCliSkillTriggers(): string {
-  return CAPABILITIES.map((capability) => "- " + capability.trigger).join("\n");
+  return CAPABILITIES
+    .filter((capability) => capability.cliCommands !== undefined && capability.cliCommands.length > 0)
+    .map((capability) => "- " + capability.trigger)
+    .join("\n");
 }
 
 /**

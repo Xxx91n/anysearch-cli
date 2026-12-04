@@ -134,7 +134,7 @@ const CODEX_FILES_UNITS: UnitDef[] = [
  * Design: 候选是数据不是代码——加宿主只加一行，不新增渲染器；正文用 CLI 的
  * 稳定动词（search / chat / consolidate），参数细节留给 `ans --help`。
  */
-export const INSTRUCTION_SKILL = `---
+const INSTRUCTION_SKILL = `---
 name: ans
 description: Search the web, run deep research, recall earlier results, query an organization knowledge base, and save selected materials as long-term knowledge with the \`ans\` command-line tool. Use when the user asks to look something up, research a topic, check current events, or reuse earlier research.
 ---
