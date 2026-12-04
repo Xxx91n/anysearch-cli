@@ -10,12 +10,18 @@ import { FAMILIES, REQUIRED_LEGS, gateAction, judgeCheckRuns } from "../../../sc
 const AT = "2026-11-22T00:00:00Z";
 const run = (name, conclusion, status = "completed", startedAt = AT) => ({ name, status, conclusion, started_at: startedAt });
 
+// GitHub's check-run name for install-smoke is the job's own `name:` (which
+// carries a parenthesised description) plus the matrix value, so the real name
+// has two parentheses. The gate pins that literal name (#881).
+const INSTALL_SMOKE = "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)";
+
 // One passing run per family and per blocking leg: what a healthy release sees.
 // Every case below starts here and breaks exactly one thing.
 const healthy = () => [
   run("check-build (ubuntu-latest)", "success"),
   run("check-build (windows-latest)", "success"),
-  run("install-smoke (B2: pack -> clean install -> doctor -> domain -> search)", "success"),
+  run(INSTALL_SMOKE + " (ubuntu-latest)", "success"),
+  run(INSTALL_SMOKE + " (windows-latest)", "success"),
   run("test:online (online-gated: store vector-arm + embedding, network required)", "success"),
   run("memory-eval (golden, lane-selected)", "success"),
   run("ship-gate (ubuntu-latest)", "success"),
@@ -90,15 +96,36 @@ test("all five families are required", () => {
   }
 });
 
-test("all three blocking legs are required by name", () => {
-  // Two green legs out of three is not green. This pins the list; the mirroring
-  // against ship-gate.yml's matrix is manual now, by the ticket's order — the
-  // test that read both files with regexes is gone (#406).
-  assert.deepEqual(REQUIRED_LEGS, ["ship-gate (ubuntu-latest)", "ship-gate (macos-latest)", "ship-gate (windows-latest)"]);
-  const runs = healthy().filter((r) => !/^ship-gate \((macos|windows)-latest\)$/.test(r.name));
-  const verdict = judgeCheckRuns(runs);
-  assert.equal(verdict.verdict, "wait");
-  assert.deepEqual(verdict.missingLegs, ["ship-gate (macos-latest)", "ship-gate (windows-latest)"]);
+test("all seven blocking legs are required by name", () => {
+  // Every OS leg of the full build, the installed-CLI smoke and the release
+  // smoke. Two green legs out of three is not green, and a trimmed matrix must
+  // not ship: this pins the list; the mirroring against ci.yml's and
+  // ship-gate.yml's matrices is manual, by the ticket's order — the test that
+  // read both files with regexes is gone (#406).
+  assert.deepEqual(REQUIRED_LEGS, [
+    "check-build (ubuntu-latest)",
+    "check-build (windows-latest)",
+    INSTALL_SMOKE + " (ubuntu-latest)",
+    INSTALL_SMOKE + " (windows-latest)",
+    "ship-gate (ubuntu-latest)",
+    "ship-gate (macos-latest)",
+    "ship-gate (windows-latest)",
+  ]);
+
+  // Drop one leg at a time, with its siblings still green and its family still
+  // present: only the named leg can answer, so the family check cannot hide it.
+  for (const leg of REQUIRED_LEGS) {
+    const runs = healthy().filter((r) => r.name !== leg);
+
+    const waiting = judgeCheckRuns(runs);
+    assert.equal(waiting.verdict, "wait", leg);
+    assert.deepEqual(waiting.missingLegs, [leg], leg);
+
+    const closed = judgeCheckRuns(runs, { discoveryExpired: true });
+    assert.equal(closed.verdict, "red", leg);
+    assert.equal(closed.exitCode, 2, leg);
+    assert.ok(closed.reason.includes(leg), leg);
+  }
 });
 
 test("pending checks wait, and the absolute deadline turns them red", () => {
@@ -127,7 +154,9 @@ test("a completed check with a conclusion the gate does not model is never green
   const runs = healthy().map((r) => (r.name.startsWith("install-smoke") ? run(r.name, "stale") : r));
   const waiting = judgeCheckRuns(runs);
   assert.equal(waiting.verdict, "wait");
-  assert.equal(waiting.counts.unknown, 1);
+  // Both install-smoke legs carry the unmodelled conclusion; each is its own
+  // check, so both land in the unknown bucket.
+  assert.equal(waiting.counts.unknown, 2);
 
   const late = judgeCheckRuns(runs, { completionExpired: true });
   assert.equal(late.verdict, "red");
