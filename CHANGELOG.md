@@ -42,7 +42,9 @@
 - `apps/cli/test/host-wiring/host-wiring-verify.test.ts`：ENOSPC 写盘失败后 journal 停在 `partial` 且带备份路径，不再是没有任何备份信息的 `planned`。
 
 ## Unreleased — #814: 宿主接线支持整文件单元
+
 一句话说清：**宿主配置行现在能把一份 markdown 文件整份算成自己的：文件不在就新增，内容等于候选就不动，等于上次基线就替换，被改过就保留现场。CRLF 和 LF 视为同一份内容，Windows 上 checkout 过的文件不会被误判成你改过。现有四个宿主行为不变，今天还没有宿主用上这条路径。**
+
 ### Changed
 
 - **宿主注册表**（`apps/cli/src/host-wiring/hosts.ts`）：`HostDef` 加 `tier`（wired / instruction），文件格式加 `markdown`，写入单元加 `whole-file`。整文件单元只能配 markdown，一个文件只能有一个；instruction 宿主的规则档正文不会被当成钩子命令。
