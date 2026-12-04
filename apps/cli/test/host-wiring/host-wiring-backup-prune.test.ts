@@ -17,6 +17,12 @@ function tsAt(seconds: number): string {
   return new Date(Date.UTC(2026, 0, 1, 0, 0, seconds)).toISOString();
 }
 
+/** 在 dir 里落一份备份文件。 */
+function writeBackup(dir: string, text: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "config.json.bak"), text, "utf8");
+}
+
 /** 在账本里记一代；备份路径由调用方给，好模拟搬家前的旧根和别的 scope。 */
 function recordGeneration(
   root: string,
@@ -47,8 +53,7 @@ function recordGeneration(
 /** 造一代真备份：本根 backups/<id>/ 里落个文件，再按默认路径记账。 */
 function addGeneration(root: string, id: string, seconds: number, status: EntryStatus = "done"): string {
   const dir = join(root, "backups", id);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "config.json.bak"), `before ${id}`, "utf8");
+  writeBackup(dir, `before ${id}`);
   recordGeneration(root, id, seconds, join(dir, "config.json.bak"), { status });
   return dir;
 }
@@ -82,8 +87,7 @@ test("别的 scope 的记录不占本根的代数，真备份不会被挤掉", (
   for (let i = 0; i < 5; i++) {
     const id = `op-other-${i}`;
     const dir = join(otherRoot, "backups", id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "config.json.bak"), "other scope", "utf8");
+    writeBackup(dir, "other scope");
     recordGeneration(root, id, 100 + i, join(dir, "config.json.bak"), {
       scope: "user", targetPath: join(otherRoot, "config.toml"),
     });
@@ -103,8 +107,7 @@ test("项目搬过家：旧账本里的旧根路径照样算代数，不会一�
   const ids = Array.from({ length: count }, (_, i) => `op-old-${String(i + 1).padStart(2, "0")}`);
   const dirs = ids.map((id, i) => {
     const dir = join(root, "backups", id);
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "config.json.bak"), `before ${id}`, "utf8");
+    writeBackup(dir, `before ${id}`);
     recordGeneration(root, id, i, join(oldRoot, "backups", id, "config.json.bak"), {
       targetPath: join(oldRoot, "target.json"),
     });
