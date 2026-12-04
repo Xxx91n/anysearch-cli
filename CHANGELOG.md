@@ -1,3 +1,17 @@
+## Unreleased — #814: 宿主接线支持整文件单元
+
+一句话说清：**宿主配置行现在能把一份 markdown 文件整份算成自己的：文件不在就新增，内容等于候选就不动，等于上次基线就替换，被改过就保留现场。CRLF 和 LF 视为同一份内容，Windows 上 checkout 过的文件不会被误判成你改过。现有四个宿主行为不变，今天还没有宿主用上这条路径。**
+
+### Changed
+
+- **宿主注册表**（`apps/cli/src/host-wiring/hosts.ts`）：`HostDef` 加 `tier`（wired / instruction），文件格式加 `markdown`，写入单元加 `whole-file`。整文件单元只能配 markdown，一个文件只能有一个；instruction 宿主的规则档正文不会被当成钩子命令。
+- **差异与验证**（`apps/cli/src/host-wiring/plan.ts`、`run.ts`）：整文件按行尾归一后的原文比较（`canonicalWholeFile`），计划、写入和写后验证共用；markdown 不解析，不会再被当 TOML 判语法错。
+- **机器契约**（`apps/cli/src/host-wiring/report.ts`）：`--json` 的 `format` 多一个 `markdown` 值，只加值、不改名、不删值；不认识这个值的消费者要自己兜。
+
+### Tests
+
+- `apps/cli/test/host-wiring/host-wiring-whole-file.test.ts`：add / unchanged / replace / conflict / 同内容不同行尾；markdown 不解析；remove 不假装成功；注册表格式与单文件单单元约束；wired 宿主没有整文件；候选带 CRLF 的写后验证；instruction 规则档不被当成钩子。
+
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
 
 一句话说清：**人读的那些行不再自己从结果包里挑字段，改成和 `--json` 用同一份 `SearchReport`：装配一次，`--json` 拿去序列化，终端拿去逐行渲染。用户看到的文字一个字没变——结果页、答案、归因、失败与凭据措辞、被掐的臂、拒答、空池、`Elapsed` 都还是原来的样子。**

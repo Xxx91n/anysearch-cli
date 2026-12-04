@@ -21,6 +21,16 @@ import { classifyOwnership, type OwnershipState } from "./ownership.js";
 
 export type UnitActionKind = "add" | "replace" | "remove" | "unchanged" | "n/a" | "conflict" | "blocked";
 
+/**
+ * 整文件的 canonical：行尾归一后的原文，`\r\n` → `\n`。
+ * Design: 不复用 canonicalJson——整文件是文本不是 JSON，复用会把基线变成带引号
+ * 的 JSON 串；不归一的话 Windows 上被 checkout 过的规则档会被判成用户改过。
+ * plan 侧和写后验证侧都走这一个函数，两边结论才不会分叉。
+ */
+export function canonicalWholeFile(text: string): string {
+  return text.replace(/\r\n/g, "\n");
+}
+
 export interface UnitPlan {
   unit: UnitDef;
   action: UnitActionKind;
@@ -75,17 +85,26 @@ function classifyDifference(
 /** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
 function connectDecision(
   state: DifferenceState,
+  wholeFile = false,
 ): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
     case "unchanged": return { action: "unchanged", note: "已是想要的形态，不动（幂等）" };
     case "stale-ours": return { action: "replace", note: "是我们上次写的老版本，准备更新为新候选" };
     // 认得本工具但没基线，和「基线对不上」是同一类事实：都不是我们上次写的那份。
+    // 整文件没有 command 可认，说「认得出命令」就是假话，按「文件已存在」说。
     case "unrecorded": return {
       action: "conflict", reason: "modified",
-      note: "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
+      note: wholeFile
+        ? "文件已存在，内容既不是候选也没有写入记录——保留现场，不覆盖"
+        : "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
     };
-    case "modified": return { action: "conflict", reason: "modified", note: "我们的条目后来被改过——保留现场，不覆盖" };
+    case "modified": return {
+      action: "conflict", reason: "modified",
+      note: wholeFile
+        ? "这个文件我们写过后被改过——保留现场，不覆盖"
+        : "我们的条目后来被改过——保留现场，不覆盖",
+    };
   }
 }
 
@@ -238,7 +257,14 @@ function presenceFor(text: string, unit: UnitDef): Presence | PresenceError {
     case "json-hook-array": return jsonHookArrayPresence(text, unit.path);
     case "toml-named-table": return tomlNamedPresence(text, unit.name);
     case "toml-array-table": return tomlArrayTablePresence(text, unit.name);
+    // 整份文件都是我们的：没有槽位，也没有「别人的命令」可认，原文本身就是归属证明。
+    case "whole-file": return { oursCanonical: canonicalWholeFile(text) };
   }
+}
+
+/** 单元的候选 canonical：整文件按文本归一，其余按结构排序。 */
+export function candidateCanonicalOf(unit: UnitDef): string {
+  return unit.type === "whole-file" ? canonicalWholeFile(unit.candidate) : canonicalJson(unit.candidate);
 }
 
 /**
@@ -263,6 +289,26 @@ function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: Plan
       ? "同名但不是本工具的条目，保留不动；要清掉请手动编辑"
       : "同名但不是本工具的条目，需要人工处理（改名、删除或移走后再接入）",
   };
+}
+
+/** 按格式做解析守卫：markdown 是纯文本，不解析；另两种坏在哪原样回。 */
+function parseFailureOf(format: HostFileDef["format"], text: string): string | undefined {
+  switch (format) {
+    case "markdown": return undefined;
+    case "jsonc": {
+      const parsed = parseJsonc(text);
+      return parsed.ok ? undefined : parsed.error.message;
+    }
+    case "toml": {
+      const parsed = parseTomlSafe(text);
+      return parsed.ok ? undefined : parsed.error.message;
+    }
+    default: {
+      // 加新格式时在这里编译报错，别让它悄悄按「不用解析」放过去。
+      const unhandled: never = format;
+      return unhandled;
+    }
+  }
 }
 
 /** 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。 */
@@ -307,12 +353,8 @@ export function computePlan(
       continue;
     }
     // 解析安全检查：语法错 → 该文件整体 blocked。unsafe 存解析器原文，
-    // 不压成固定中文句子（机器要能读到「坏在哪」）。
-    let parseFailure: string | undefined;
-    if (currentText !== null) {
-      const parsed = file.format === "jsonc" ? parseJsonc(currentText) : parseTomlSafe(currentText);
-      if (!parsed.ok) parseFailure = parsed.error.message;
-    }
+    // 不压成固定中文句子（机器要能读到「坏在哪」）。markdown 是纯文本，不解析。
+    const parseFailure = currentText === null ? undefined : parseFailureOf(file.format, currentText);
     if (parseFailure !== undefined) {
       filePlan.unsafe = parseFailure;
       filePlan.reason = "syntax-error";
@@ -326,7 +368,7 @@ export function computePlan(
       continue;
     }
     for (const unit of file.units) {
-      const candidateCanonical = canonicalJson(unit.candidate);
+      const candidateCanonical = candidateCanonicalOf(unit);
       let presence: Presence | PresenceError = {};
       if (currentText !== null) {
         presence = presenceFor(currentText, unit);
@@ -352,6 +394,17 @@ export function computePlan(
         continue;
       }
       if (mode === "remove") {
+        // 整文件单元的移除要删文件（还要查别的宿主行有没有指着同一路径），
+        // 那是 T11 的活；在那之前不能把它说成「没有可动的」或直接写空文件。
+        if (unit.type === "whole-file") {
+          filePlan.units.push(exists
+            ? {
+              unit, action: "blocked",
+              note: "整文件单元还不支持移除——文件保留原样，不删也不改",
+            }
+            : { unit, action: "n/a", note: "文件本来就不在，无事可做（幂等）" });
+          continue;
+        }
         // 移除只认接线证明：内容里认得出本工具的命令才敢删；槽位空着 → 幂等。
         if (presence.oursCanonical === undefined) {
           filePlan.units.push({ unit, action: "n/a", note: "没有我们的条目，无事可做（幂等）" });
@@ -373,7 +426,7 @@ export function computePlan(
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
-      const decision = connectDecision(state);
+      const decision = connectDecision(state, unit.type === "whole-file");
       filePlan.units.push({
         unit,
         action: decision.action,

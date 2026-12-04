@@ -21,12 +21,13 @@ import { observeCredentialReads } from "./credential-read-spy.js";
 const MCP_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 
 /** 无单元行：注册表里有这一行，但没有一个写入单元。 */
-const NO_UNIT_ROW: HostDef = { id: "no-unit-row", title: "无单元行", todoAfterConnect: [], files: [] };
+const NO_UNIT_ROW: HostDef = { id: "no-unit-row", title: "无单元行", tier: "wired", todoAfterConnect: [], files: [] };
 
 /** 重名行：两个文件各写一个同 id 的单元。 */
 const DUPLICATE_ROW: HostDef = {
   id: "duplicate-row",
   title: "重名行",
+  tier: "wired",
   todoAfterConnect: [],
   files: [
     {
@@ -44,6 +45,7 @@ const DUPLICATE_ROW: HostDef = {
 const DUPLICATE_SAME_FILE_ROW: HostDef = {
   id: "duplicate-same-file-row",
   title: "同文件重名行",
+  tier: "wired",
   todoAfterConnect: [],
   files: [
     {
