@@ -1,7 +1,11 @@
 // golden: deny is a first-class channel — checked first, beats any allow.
-// The three states are asserted as decideUrlPolicy returns them; the "a host the
-// user wrote is not asked about" rule lives with the caller (pi-runtime waives an
-// "ask", never a "deny"; pi-session-sdk C3d pins that), so it has no say here.
+// The three states are asserted as decideUrlPolicy returns them. Two things this
+// file used to assert are gone with the label: "deny 压 user 标签" and "user
+// 标签放行". Neither is a property of the verdict any more — the label only ever
+// mattered at the caller, which waives an "ask" for a host the user wrote and
+// never a "deny". That caller rule lives in packages/kernel/src/pi-runtime.ts;
+// its deny half is pinned by pi-session-sdk C3d, its waive half has no test yet
+// (it had none before this change either).
 // Run: npx tsx packages/retriever/test/content-trust-deny.test.ts
 import { decideUrlPolicy } from "../src/content-trust";
 
@@ -16,9 +20,6 @@ assert("allow matches a subdomain suffix", decideUrlPolicy("https://deep.a.com/"
 assert("deny overrides allow match", decideUrlPolicy("https://a.com/x", ["a.com"], ["a.com"]) === "deny");
 assert("deny overrides allow on subdomain suffix match",
   decideUrlPolicy("https://deep.a.com/", ["a.com"], ["deep.a.com"]) === "deny");
-// The user label used to waive an ask inside shouldAllowUrl; it never waived a
-// deny. With the label gone from this layer, the verdict is simply "deny".
-assert("deny overrides even a user-source label", decideUrlPolicy("https://evil.com/", ["evil.com"], ["evil.com"]) === "deny");
 assert("deny verdict is terminal (no HITL escalation)", decideUrlPolicy("https://evil.com/", [], ["evil.com"]) === "deny");
 assert("deny also matches a URL host with a trailing dot",
   decideUrlPolicy("https://evil.com./x", [], ["evil.com"]) === "deny");

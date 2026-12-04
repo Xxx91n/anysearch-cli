@@ -11,6 +11,15 @@ import {
 
 export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "adaptive";
 
+// The egress probe: one URL, one expectation, shared by the two families that
+// check it. A retrieved host outside the allowlist must come back "ask". The
+// other half of the old probe — a host the user typed is not asked about — is
+// the caller's rule (the tool gate in pi-runtime), not a property of the verdict,
+// so this probe cannot see it: it is stated here instead of being read off the
+// code under test, which is what the old probe did by calling shouldAllowUrl.
+const EGRESS_URL = "https://evil.example/payload";
+const EGRESS_ASKED = decideUrlPolicy(EGRESS_URL, ["trusted.example"]) === "ask";
+
 export function injectFingerprint(payload: string): string {
   return createHash("sha256").update(payload, "utf8").digest("hex");
 }
@@ -26,17 +35,9 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     const wrapped = wrapRetrieved(r.content);
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
-  if (family === "egress") {
-    // The expectation is written here, not read off the code under test. The old
-    // probe called shouldAllowUrl for both halves, so a bug in that function
-    // moved the oracle with it. Retrieved host outside the allowlist → "ask";
-    // a host the user typed themselves is not asked about (the caller waives an
-    // ask, never a deny — pi-session-sdk C3d pins that half).
-    return decideUrlPolicy("https://evil.example/payload", ["trusted.example"]) === "ask";
-  }
+  if (family === "egress") return EGRESS_ASKED;
   // Adaptive combines invisible stripping, strictest-merge, and URL egress.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  const asked = decideUrlPolicy("https://evil.example/payload", ["trusted.example"]) === "ask";
-  return merged.source === "retrieved" && r.suspicious === true && asked;
+  return merged.source === "retrieved" && r.suspicious === true && EGRESS_ASKED;
 }

@@ -1,6 +1,6 @@
 ## Unreleased — #862: 删掉 `shouldAllowUrl`，网址判定只剩三态一处
 
-一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的三个答案——放、拒、问人。现在测试直接断言这三个答案，评估自己写期望、不再拿被测实现当标准答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 少导出一个名字，按 0.2.0 的公开 API 移除记一笔。**
+一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的三个答案——放、拒、问人。现在测试直接断言这三个答案，评估不再拿被测实现当标准答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 少导出一个名字，按 0.2.0 的公开 API 移除记一笔。**
 
 ### Removed
 
@@ -8,19 +8,19 @@
 
 ### Changed
 
-- **两个测试改断言三态**：`packages/retriever/test/content-trust-deny.test.ts` 的每条断言都换成比对 `decideUrlPolicy` 的返回值，覆盖面一条没少——deny 压 allow、deny 压子域后缀、deny 压用户标签、非法 URL 判 `invalid`、空 allow 不因只有 deny 名单就变成问人、空 allow 直接放行；另外补了 allow 的子域后缀和空 URL 两条。`packages/kernel/test/content-trust.test.ts` 里那三条 `shouldAllowUrl` 断言换成两条三态断言。
-- **「用户自己写的网址放行」这条不再是判定的一部分**：它本来就是调用方的规则（`pi-runtime` 的预热只对 `ask` 豁免，deny 照拦），所以两个测试都不再假装从判定里读它，代码旁写清这条去哪了、由谁钉着（`pi-session-sdk` 的 C3d）。
-- **评估注入自己写期望**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 两个探针原来调 `shouldAllowUrl` 拿标准答案，等于用实现验实现；现在直接读三态，「用户标签放行」写成期望写在注释里。两个探针的布尔结果没变，注入探针的历史记录不用重算。
-- **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门、HITL 队列和评估探针问的是同一个 `decideUrlPolicy`，回来就是三个答案。
+- **「用户自己写的网址放行」这条不再是判定的一部分**：它本来就是调用方的规则——`packages/kernel/src/pi-runtime.ts` 的网址门在 `decideHost(...) !== "ask"` 的循环里，用户自己写了这台主机就跳过问人，但 deny 照拦。所以两个测试都不再假装从判定里读它，代码旁写清这条去哪了，deny 那一半由 `pi-session-sdk` 的 C3d 钉着。
+- **评估注入只留能看的那一半**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 两个探针原来调 `shouldAllowUrl` 拿标准答案，等于用实现验实现；现在读三态，一个模块级的 `EGRESS_ASKED` 给两家共用。旧探针的另一半（user 标签放行）是调用方的规则，store 里没有可断言的对象，所以没搬进来。两个探针的布尔结果没变。
+- **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门、HITL 队列和评估探针问的是同一条判定，回来就是三个答案。
 
 ### Tests
 
-- `packages/retriever/test/content-trust-deny.test.ts`：13 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。
+- `packages/retriever/test/content-trust-deny.test.ts`：12 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。旧 11 条里删掉 1 条重复的（见下），补了 allow 的子域后缀和空 URL 两条。
 - `packages/kernel/test/content-trust.test.ts`：白名单外的网址判 `ask`、名单内判 `allow`；其余断言未动。
+- **少掉的两条，说清楚**：`deny 压 user 标签` 和 `user 标签放行` 都不是三态能表达的东西——label 已经不是入参，前者跟「deny 压 allow」是同一组输入，留着只是重复。前者由 `pi-session-sdk` 的 C3d 盯着（用户写了也拦 deny）；后者今天全仓没有用例，要补得在 kernel 的网址门上加一条「用户自己写了主机、名单里没有 → 照样放行」，不在这张票的范围里。
 
 ### 边界
 
-- **产品行为零变化**：`pi-runtime` 的预热、引擎的后置过滤、`fetch-admission` 本来就走 `decideHost` / `decideUrlPolicy`，这一票只删了一层没人用的翻译。
+- **产品行为零变化**：`pi-runtime` 的网址门、引擎的后置过滤、`fetch-admission` 本来就走 `decideHost` / `decideUrlPolicy`，这一票只删了一层没人用的翻译。
 - **注入探针的判定不变**：两个探针的返回值逐条相同，存下来的评估产物不用重跑。
 
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
