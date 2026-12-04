@@ -49,7 +49,7 @@ test("保留最近 20 代：更老的 done 备份删掉，窗口里的原样在"
   const removed = pruneBackups(root, ids[ids.length - 1]!);
 
   assert.equal(BACKUP_KEEP_GENERATIONS, 20, "规格钉死最近 20 代");
-  assert.deepEqual(removed, dirs.slice(0, 5), "只删超出窗口的 5 个最老代");
+  assert.deepEqual(removed.sort(), dirs.slice(0, 5).sort(), "只删超出窗口的 5 个最老代");
   for (let i = 5; i < dirs.length; i++) assert.ok(existsSync(dirs[i]!), `窗口里的还在：${dirs[i]}`);
 });
 
@@ -79,6 +79,37 @@ test("别的 scope 的记录不占本根的代数，真备份不会被挤掉", (
   assert.deepEqual(removed, [], "本根 20 代真备份都还在窗口里");
 });
 
+test("项目搬过家：旧账本里的旧根路径照样算代数，不会一轮删光", () => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  // 搬家前的根：账本里的备份路径还长这样，跟现在这个根对不上。
+  const oldRoot = join(f.projectRoot, "old-location", ".ans", "host-wiring");
+  const count = BACKUP_KEEP_GENERATIONS + 1;
+  const ids = Array.from({ length: count }, (_, i) => `op-old-${String(i + 1).padStart(2, "0")}`);
+  const dirs = ids.map((id, i) => {
+    const dir = join(root, "backups", id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "config.json.bak"), `before ${id}`, "utf8");
+    appendEntry(root, {
+      id, ts: tsAt(i), op: "connect", host: "claude", status: "done",
+      files: [{
+        path: join(oldRoot, "target.json"), scope: "project",
+        backup: join(oldRoot, "backups", id, "config.json.bak"), written: true, verified: true,
+      }],
+      units: {},
+    });
+    return dir;
+  });
+  const current = addGeneration(root, "op-current", 100);
+
+  const removed = pruneBackups(root, "op-current");
+
+  assert.equal(removed.length, 2, "22 代只删最老 2 个，不是把旧代全清");
+  assert.ok(!existsSync(dirs[0]!) && !existsSync(dirs[1]!), "最老两代被清");
+  for (let i = 2; i < dirs.length; i++) assert.ok(existsSync(dirs[i]!), `窗口里的还在：${dirs[i]}`);
+  assert.ok(existsSync(current), "这次的备份还在");
+});
+
 test("这次刚写完的 entry 永不删，哪怕时间戳比窗口老", () => {
   const f = fixture();
   const root = wiringRoot("project", f.projectRoot, f.home);
@@ -87,7 +118,7 @@ test("这次刚写完的 entry 永不删，哪怕时间戳比窗口老", () => {
   // 当前这代按时间算是全场最老：窗口照样把它单独留下。
   const removed = pruneBackups(root, ids[0]);
 
-  assert.deepEqual(removed, dirs.slice(1, 5), "只删窗口外的 4 个，当前这代不动");
+  assert.deepEqual(removed.sort(), dirs.slice(1, 5).sort(), "只删窗口外的 4 个，当前这代不动");
   assert.ok(existsSync(dirs[0]!), "当前 entry 的备份留着——成功文案还指着它");
 });
 
@@ -98,7 +129,7 @@ test("中断中的 entry 永不删，哪怕比窗口老", () => {
 
   const removed = pruneBackups(root, ids[ids.length - 1]!);
 
-  assert.deepEqual(removed, dirs.slice(1, 5), "只删窗口外的 done 代");
+  assert.deepEqual(removed.sort(), dirs.slice(1, 5).sort(), "只删窗口外的 done 代");
   assert.ok(existsSync(dirs[0]!), "中断 entry 的备份留着，repair 还要用");
 });
 
@@ -145,7 +176,7 @@ test("不碰目录外的东西：别的工具、用户手放的文件、账本�
 
   const removed = pruneBackups(root, ids[ids.length - 1]!);
 
-  assert.deepEqual(removed, dirs.slice(0, 2), "只删账本里记过的两个老代");
+  assert.deepEqual(removed.sort(), dirs.slice(0, 2).sort(), "只删账本里记过的两个老代");
   assert.ok(existsSync(userDir), "用户手放的备份目录不碰");
   assert.ok(existsSync(unknownDir), "账本里没有对应 entry 的目录不猜");
   assert.ok(existsSync(strayFile), "散落的文件不碰");
