@@ -23,11 +23,12 @@
 //
 // Design: REQUIRED_LEGS names every OS leg the release depends on — check-build
 // and install-smoke on ubuntu+windows as well as ship-gate's three — by the
-// literal check-run name GitHub reports (job `name:` plus matrix value), because
-// the family regex only proves one leg of a job registered and a trimmed matrix
-// would then ship on its sibling's green. Mirrored by hand from ci.yml's
-// check-build/install-smoke matrices and ship-gate.yml's; install-smoke's job
-// name carries its own parenthesised description, so its legs read with two.
+// literal check-run name GitHub reports: the job `name:` when it sets one,
+// otherwise the job id, plus the matrix value. Reason: the family regex only
+// proves one leg of a job registered and a trimmed matrix would then ship on
+// its sibling's green. Mirrored by hand from ci.yml's check-build/install-smoke
+// matrices and ship-gate.yml's; install-smoke's job name carries its own
+// parenthesised description, so its legs read with two parentheses.
 
 export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
 export const REQUIRED_LEGS = [
