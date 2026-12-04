@@ -97,13 +97,12 @@ jobs:
       # checks appear, then it polls to terminal. The step-level
       # timeout-minutes is the fail-closed hard bound (the action has no
       # timeout input). Same-name checks dedupe to the latest run per name
-      # (wait-for-duplicates=false). native-smoke and the non-blocking
-      # macos-spillover-probe stay outside the gate by regexp design (macOS
-      # blocking promotion was attempted and reversed in PR #174 — family
-      # re-manifests under full-suite load). The regexp cannot require NAMED
-      # legs, so the leg-aware assert step right after it closes that gap
-      # (audit S2): wait-on-check returns once the registered checks are
-      # terminal even if a matrix leg never registered.
+      # (wait-for-duplicates=false). native-smoke stays outside the gate by
+      # regexp design; macos-spillover-probe lives in its own scheduled/manual
+      # workflow (#879) and does not run on release commits. The regexp cannot
+      # require NAMED legs, so the leg-aware assert step right after it closes
+      # that gap (audit S2): wait-on-check returns once the registered checks
+      # are terminal even if a matrix leg never registered.
       - name: wait for ci + ship-gate on the ledger commit (pre-tag only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1

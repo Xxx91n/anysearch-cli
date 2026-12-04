@@ -1,0 +1,62 @@
+# Weekly and on-demand macOS exit-teardown spillover probe (#879).
+# Runs outside PRs and release gates because the blocking macOS leg in
+# ship-gate.yml already covers this path. Failures mark this scheduled/manual
+# run red so regressions surface without blocking PRs or releases.
+# Crash-signature background: scripts/macos-exit-probe.mjs and docs/limitations.md.
+
+name: macos-spillover-probe
+
+on:
+  schedule:
+    # Monday 05:00 UTC — after conformance-heartbeat (02:00), tld-snapshot
+    # (03:00), and eval-live-weekly (04:00), so the weekly jobs do not collide.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-spillover-probe
+  cancel-in-progress: false
+
+jobs:
+  macos-spillover-probe:
+    name: macos-spillover-probe (EXPERIMENT, non-blocking — R62 D-007)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup
+        id: setup
+        with:
+          node-version: 22
+          dep-age-override: true
+
+      # Design: setup emits all lanes as 'true' on schedule/workflow_dispatch;
+      # keep the lane guard so scripts/test/ci-changes.test.mjs stays in sync
+      # without altering LANES or setup outputs (#879).
+      - name: node baseline (env facts before any native load)
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: node -v
+
+      # Signature split A: a require-time SIGSEGV/exit-139 here = better-sqlite3
+      # dlopen/registration family — NOT the exit-time abort being probed.
+      # Design: run from packages/store — better-sqlite3 is a direct dependency of
+      # @anysearch-cli/store, and pnpm's strict layout exposes no root symlink; a
+      # root-level require dies with MODULE_NOT_FOUND (split A) before the probe
+      # ever reaches split B. Build and zero-result repro stay at repo root.
+      - name: better-sqlite3 registration check
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        working-directory: packages/store
+        run: node -e "const D=require('better-sqlite3'); new D(':memory:'); console.log('sqlite registration OK')"
+
+      - name: build cli (bundled artifact is the shipped exit path)
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: pnpm --filter @anysearch-cli/cli build
+
+      # Signature split B: libc++abi/mutex abort on process exit = family.
+      - name: zero-result repro + crash-signature summary
+        if: ${{ steps.setup.outputs.run-macos-spillover-probe != 'false' }}
+        run: node scripts/macos-exit-probe.mjs
