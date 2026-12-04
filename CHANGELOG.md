@@ -40,7 +40,7 @@
 - **操作方向**（`apps/cli/src/host-wiring/run.ts`）：新建的 planned / partial / done / checks 行都记 `effectiveMode`；幂等探测记录的也是有效方向。
 - **单元基线**（`apps/cli/src/host-wiring/run.ts`、`journal.ts`）：`units` 只收 unchanged 和写后验证通过的单元，同文件里验证失败的单元单独剔除、通过的照常入账；`baselineEntryFor` 按 unit 跨 entry 合并，并把「写过但没验证过」的行当作反向证据，不从更早账本借回旧基线。
 - **收尾与失败路径**（`apps/cli/src/host-wiring/run.ts`）：幂等收尾按当前重读的计划重算全量 `units`，不把中断行的部分基线固化成 done；`writeAtomic` 失败删 tmp，备份一落盘就进 journal。
-- **status 文案**（`apps/cli/src/host-wiring/run.ts`）：中断原因把「哪些没写」「写了没验证」一起说全，两类同时存在也不漏；都验证过只差收尾就单独说一句；本来就不用动的文件不再被报成「没写」。
+- **status 文案**（`apps/cli/src/host-wiring/run.ts`）：中断原因把「哪些没写」「哪些写了没验证」两类文件都点名说全，同时存在也不漏；都验证过只差收尾就单独说一句；本来就不用动的文件不再被报成「没写」。
 
 ### Tests
 

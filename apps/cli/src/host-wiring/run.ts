@@ -442,7 +442,8 @@ function closeInterruptedRecord(
       ...interrupted,
       status: verified ? "done" : "partial",
       ts: new Date().toISOString(),
-      files: interrupted.files.map((f) => ({ ...f, written: true, verified })),
+      // 保留文件自己的 written：中断期间没碰过的文件不能补成「写过」。
+      files: interrupted.files.map((f) => ({ ...f, verified })),
       units,
     });
   }
@@ -457,14 +458,13 @@ function interruptionNotice(pending: JournalEntry, hostId: string, writes: boole
     : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
 }
 
-/** 中断原因的人话：没写的文件和写了没验证的文件一次性说全，两类能同时存在。 */
-function interruptionReason(
-  interrupted: NonNullable<HostStatusWiringHost["interrupted"]>,
-  pending: JournalEntry | undefined,
-): string {
+/** 中断原因的人话：从同一条记录里分出「没写」和「写了没验证」，两类都点名。 */
+function interruptionReason(pending: JournalEntry): string {
+  const unwritten = pending.files.filter((file) => !file.written && !file.verified).map((file) => file.path);
+  const unverified = pending.files.filter((file) => file.written && !file.verified).map((file) => file.path);
   const parts: string[] = [];
-  if (interrupted.files.length > 0) parts.push(`${interrupted.files.join("、")} 没写`);
-  if (pending?.files.some((file) => file.written && !file.verified)) parts.push("有文件写了但没验证");
+  if (unwritten.length > 0) parts.push(`${unwritten.join("、")} 没写`);
+  if (unverified.length > 0) parts.push(`${unverified.join("、")} 写了但没验证`);
   return parts.length > 0 ? parts.join("；") : "文件都写完并验证过了，只差收尾记录";
 }
 
@@ -866,7 +866,7 @@ export async function runHostOperation(
   // 没有单元要动的文件已经带着 verified，别在这里再手写一份 false。
   const plannedEntry: JournalEntry = {
     id: entryId, ts, op: effectiveMode, host: host.id, status: "planned",
-    files: fileRecords.map((record) => ({ ...record })),
+    files: fileRecords,
     units: {},
   };
   for (const root of roots) appendEntry(root, plannedEntry);
@@ -1333,7 +1333,8 @@ function renderHostStatus(
     }
     const interrupted = wiring.interrupted;
     if (interrupted) {
-      const reason = interruptionReason(interrupted, pendingInterruptions.get(host.id));
+      const pending = pendingInterruptions.get(host.id);
+      const reason = pending ? interruptionReason(pending) : "有文件写了但没验证";
       lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${reason}——先跑 ans host repair ${host.id} 续上`);
     }
     for (const file of entry.files) {

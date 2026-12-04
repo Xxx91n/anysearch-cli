@@ -273,7 +273,7 @@ test("中断文案同时说清「没写」和「写了没验证」两类文件",
   runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
   assert.match(text, /settings\.json 没写/);
-  assert.ok(text.includes("有文件写了但没验证"), "写了没验证的那一类也要说");
+  assert.match(text, /mcp\.json 写了但没验证/, "写了没验证的那一类也要点名文件");
 });
 
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
