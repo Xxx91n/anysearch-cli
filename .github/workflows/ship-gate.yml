@@ -75,10 +75,10 @@ jobs:
           dep-age-override: true
 
       # Design: lane flag at step level; see scripts/ci-changes.mjs. A missing flag runs.
-      # Step 3 (full turbo check/test/build) runs on macOS only: check-build already
-      # covers ubuntu/windows with the same suite, and macOS has no check-build leg.
-      # The skip is an argv flag, not a job-level `if`, so the check still reports
-      # success instead of skipped; packing rebuilds each tarball through prepack.
+      # Design: step 3 (turbo check/test/build) runs on macOS only — check-build
+      # already ran that suite on ubuntu/windows, and macOS has no check-build leg.
+      # The skip is an argv flag, not a job-level `if`, so the check reports success
+      # instead of skipped; each publishable app builds its tarball via prepack.
       - name: ship-gate (9 steps; matrix install runs per-OS in CI)
         if: ${{ steps.setup.outputs.run-ship-gate != 'false' }}
         run: node scripts/ship-gate.mjs ${{ runner.os != 'macOS' && '--skip-turbo' || '' }}

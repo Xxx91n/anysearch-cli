@@ -1860,12 +1860,11 @@ if (overrideIdx >= 0 && (!overrideReason || !SHIP_OVERRIDE_REASON_CODES.includes
   stepStaticAssertions();
   stepDocClaims();
   await stepValidateDomains();
+  reportStep("step_2_turbo");
   if (quick || skipTurbo) {
-    reportStep("step_2_turbo");
     report("skip", "step 3: turbo check / test / build — " +
-      (quick ? "--quick" : "--skip-turbo") + " (pack still builds every package via prepack)");
+      (quick ? "--quick" : "--skip-turbo") + " (publishable apps still build via prepack during pack)");
   } else {
-    reportStep("step_2_turbo");
     await stepBuildAndTest();
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "anysearch-ship-gate-"));
