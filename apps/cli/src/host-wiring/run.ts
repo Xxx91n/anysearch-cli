@@ -534,11 +534,16 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
   roots: ReadonlySet<string>,
-  base: Omit<JournalEntry, "ts" | "checks">,
+  base: Omit<JournalEntry, "ts" | "checks" | "skipped">,
   checks: JournalCheck[],
+  skipped?: string,
 ): void {
-  if (checks.length === 0) return;
-  const entry: JournalEntry = { ...base, ts: new Date().toISOString(), checks };
+  // 一层都没跑但知道为什么（instruction 宿主）也要落一行，status 离线才读得到。
+  if (checks.length === 0 && !skipped) return;
+  const entry: JournalEntry = {
+    ...base, ts: new Date().toISOString(), checks,
+    ...(skipped ? { skipped } : {}),
+  };
   for (const root of roots) appendEntry(root, entry);
 }
 
@@ -549,11 +554,12 @@ function recordVerifyEntry(
   roots: ReadonlySet<string>,
   checks: JournalCheck[],
   limitation?: string,
+  skipped?: string,
 ): void {
   appendChecksEntry(roots, {
     id: newEntryId(), op, host: hostId, status: "done", files: [],
     ...(limitation ? { limitation } : {}),
-  }, checks);
+  }, checks, skipped);
 }
 
 /** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */
@@ -748,8 +754,8 @@ export async function runHostOperation(
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const { checks, limitation } = await probeAndReport();
-      recordVerifyEntry(op, host.id, roots, checks, limitation);
+      const { checks, limitation, skipped } = await probeAndReport();
+      recordVerifyEntry(op, host.id, roots, checks, limitation, skipped);
       return finish(checksAllOk(checks) ? 0 : 1);
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
@@ -931,8 +937,8 @@ export async function runHostOperation(
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  const { checks, limitation } = await probeAndReport();
-  appendChecksEntry(roots, { ...finalEntry, limitation }, checks);
+  const { checks, limitation, skipped } = await probeAndReport();
+  appendChecksEntry(roots, { ...finalEntry, limitation }, checks, skipped);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) human(line + "\n");
@@ -1029,9 +1035,8 @@ function verificationFromChecks(
   checkedAt: string,
   live: boolean,
   limitation?: string,
-  skipped?: string,
 ): HostStatusVerificationBlock {
-  if (checks.length === 0) return uncheckedVerification(skipped ?? (live ? "本次没有可验证的接线层" : undefined));
+  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
   const ok = checksAllOk(checks);
   return {
     state: ok ? "ok" : "failed",
@@ -1043,14 +1048,17 @@ function verificationFromChecks(
 }
 
 function verificationFromEntry(entry: JournalEntry | null): HostStatusVerificationBlock {
-  return verificationFromChecks(entry?.checks ?? [], entry?.ts ?? "", false, entry?.limitation);
+  if (!entry?.checks || entry.checks.length === 0) return uncheckedVerification(entry?.skipped);
+  return verificationFromChecks(entry.checks, entry.ts, false, entry.limitation);
 }
 
 function verificationFromLive(
   result: VerifyHostResult | undefined,
   checkedAt: string,
 ): HostStatusVerificationBlock {
-  return verificationFromChecks(result?.checks ?? [], checkedAt, true, result?.limitation, result?.skipped);
+  const checks = result?.checks ?? [];
+  if (checks.length === 0) return uncheckedVerification(result?.skipped ?? "本次没有可验证的接线层");
+  return verificationFromChecks(checks, checkedAt, true, result?.limitation);
 }
 
 function verificationFromHistory(

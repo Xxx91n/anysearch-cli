@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
-import { runHostStatusLive } from "../../src/host-wiring/run.js";
+import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
 import { fixture } from "./materials.js";
 
@@ -259,6 +259,20 @@ test("status --live 对 instruction 宿主说跳过，不说「没有可验证�
   const block = result.report?.hosts[0].verification;
   assert.equal(block?.state, "unchecked");
   assert.match(block?.detail ?? "", /跳过探测|instruction/);
+});
+
+test("connect 后离线 status 也记得跳过原因", async (t) => {
+  const f = fixture();
+  register(t, row());
+  await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "session",
+    verifyIo: { productRoot: "not-used" },
+  });
+  const result = runHostStatus([ROW_ID], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(result.code, 0);
+  assert.match(result.report?.hosts[0].verification?.detail ?? "", /跳过探测|instruction/);
 });
 
 test("instruction 宿主不跑任何探测层，不会记假失败", async (t) => {
