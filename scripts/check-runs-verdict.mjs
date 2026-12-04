@@ -25,7 +25,9 @@
 // name GitHub reports — the job id or its `name:`, with the matrix value
 // appended only when that name does not already interpolate it — because a
 // family-level pass only proves one leg of that job registered, so a trimmed
-// matrix would ship on its sibling's green.
+// matrix would ship on its sibling's green. Copied by hand from ci.yml's and
+// ship-gate.yml's matrices: change a matrix there, change this list in the same
+// commit.
 
 export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
 // install-smoke's job name is a description, so GitHub appends the OS to it and
