@@ -235,6 +235,11 @@ export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): stri
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     for (const unit of file.units) {
+      // 整文件单元和 markdown 是绑死的一对：错配会让计划说 add、写到一半才编辑失败，
+      // 中层报「内部编辑失败」而不是数据错，中断记录还收不了尾。
+      if ((file.format === "markdown") !== (unit.type === "whole-file")) {
+        return `宿主 ${host.id} 这一行坏了：${fileLocation(file, env)} 是 ${file.format} 文件，却放了 ${unit.type} 单元。整文件单元只能放 markdown 文件，markdown 文件也只能放整文件单元。这是本工具的数据错，不是你的配置问题。`;
+      }
       const first = seen.get(unit.id);
       if (first !== undefined) {
         const sameFile = first.scope === file.scope && first.relPath === file.relPath;

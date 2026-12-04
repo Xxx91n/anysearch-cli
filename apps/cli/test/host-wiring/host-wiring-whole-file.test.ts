@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
+import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
@@ -131,18 +131,51 @@ test("整文件：markdown 不解析，坏 TOML 也不会被判 unsafe", async (
   assert.equal(file.units[0].action, "conflict");
 });
 
-test("整文件 remove 不假装成功：退 1，文件保留", async (t) => {
+test("整文件 remove 不假装成功：文件在就 blocked，文件不在就幂等", async (t) => {
   const f = fixture();
   const host = row();
   register(t, host);
+  const absent = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(absent.files[0].units[0].action, "n/a");
+
   writeTarget(f, "# 用户手写的\n");
-  const removePlan = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
-  assert.equal(removePlan.files[0].units[0].action, "blocked");
+  const present = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(present.files[0].units[0].action, "blocked");
   const result = await runHostOperation("remove", ROW_ID, {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
   });
   assert.equal(result.code, 1);
   assert.equal(readFileSync(targetPath(f), "utf8"), "# 用户手写的\n");
+});
+
+test("注册表：整文件单元只能配 markdown，markdown 也只能放整文件单元", async (t) => {
+  const f = fixture();
+  const wholeFileInJsonc: HostDef = {
+    ...row(),
+    id: "whole-file-in-jsonc",
+    files: [{
+      scope: "project", relPath: "skills/ans/SKILL.md", format: "jsonc",
+      units: [{ type: "whole-file", id: "skill:ans", candidate: CANDIDATE }],
+    }],
+  };
+  assert.match(hostRegistryProblem(wholeFileInJsonc, {}) ?? "", /整文件单元只能放 markdown/);
+
+  const jsonKeyInMarkdown: HostDef = {
+    ...row(),
+    id: "json-key-in-markdown",
+    files: [{
+      scope: "project", relPath: "skills/ans/SKILL.md", format: "markdown",
+      units: [{ type: "json-key", id: "mcp:anysearch", path: ["mcpServers", "anysearch"], candidate: {} }],
+    }],
+  };
+  assert.match(hostRegistryProblem(jsonKeyInMarkdown, {}) ?? "", /markdown 文件也只能放整文件单元/);
+
+  register(t, wholeFileInJsonc);
+  const result = await runHostOperation("connect", wholeFileInJsonc.id, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 1);
+  assert.ok(!existsSync(targetPath(f)), "注册表坏了就不该写任何文件");
 });
 
 test("现有 wired 宿主没有改成整文件（没有 markdown 文件）", () => {

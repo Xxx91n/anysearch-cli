@@ -85,17 +85,26 @@ function classifyDifference(
 /** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
 function connectDecision(
   state: DifferenceState,
+  wholeFile = false,
 ): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
     case "unchanged": return { action: "unchanged", note: "已是想要的形态，不动（幂等）" };
     case "stale-ours": return { action: "replace", note: "是我们上次写的老版本，准备更新为新候选" };
     // 认得本工具但没基线，和「基线对不上」是同一类事实：都不是我们上次写的那份。
+    // 整文件没有 command 可认，说「认得出命令」就是假话，按「文件已存在」说。
     case "unrecorded": return {
       action: "conflict", reason: "modified",
-      note: "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
+      note: wholeFile
+        ? "文件已存在，内容既不是候选也没有写入记录——保留现场，不覆盖"
+        : "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
     };
-    case "modified": return { action: "conflict", reason: "modified", note: "我们的条目后来被改过——保留现场，不覆盖" };
+    case "modified": return {
+      action: "conflict", reason: "modified",
+      note: wholeFile
+        ? "这个文件我们写过后被改过——保留现场，不覆盖"
+        : "我们的条目后来被改过——保留现场，不覆盖",
+    };
   }
 }
 
@@ -374,10 +383,12 @@ export function computePlan(
         // 整文件单元的移除要删文件（还要查别的宿主行有没有指着同一路径），
         // 那是 T11 的活；在那之前不能把它说成「没有可动的」或直接写空文件。
         if (unit.type === "whole-file") {
-          filePlan.units.push({
-            unit, action: "blocked",
-            note: "整文件单元还不支持移除——文件保留原样，不删也不改",
-          });
+          filePlan.units.push(exists
+            ? {
+              unit, action: "blocked",
+              note: "整文件单元还不支持移除——文件保留原样，不删也不改",
+            }
+            : { unit, action: "n/a", note: "文件本来就不在，无事可做（幂等）" });
           continue;
         }
         // 移除只认接线证明：内容里认得出本工具的命令才敢删；槽位空着 → 幂等。
@@ -401,7 +412,7 @@ export function computePlan(
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
-      const decision = connectDecision(state);
+      const decision = connectDecision(state, unit.type === "whole-file");
       filePlan.units.push({
         unit,
         action: decision.action,
