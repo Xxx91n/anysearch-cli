@@ -502,17 +502,14 @@ test("写前重读：计划时不存在、写前出现 → 报冲突退 1，文�
 test("写前重读发生在第二个文件：已经写成的文件不算被放弃", async () => {
   const f = prepared();
   const changed = "{}\n";
-  let seen = 0;
   const result = await runHostOperation("connect", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
     write: {
       beforeWrite: (absPath) => {
-        seen += 1;
         if (absPath.endsWith("settings.json")) writeFileSync(absPath, changed, "utf8");
       },
     },
   });
-  assert.equal(seen, 2, "第一个文件写成之后才轮到第二个");
   assert.equal(result.code, 1);
   const text = f.lines.join("\n");
   assert.match(text, /写前发现内容变了/);

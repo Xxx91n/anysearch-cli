@@ -1,5 +1,5 @@
 // 审查返修补充测试：混合钩子组、表头行尾注释、读失败拦截、修复方向、
-// 写前比对、空容器注释、--project 参数、幂等路径收尾中断记录。
+// 用户改过之后重跑、空容器注释、--project 参数、幂等路径收尾中断记录。
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
