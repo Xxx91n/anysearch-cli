@@ -155,15 +155,14 @@ function translatedChecks(
 }
 
 const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
-  "no-db": "查不到账本（还没建，或者文件读不了）",
-  "db-error": "账本打不开或查不动（权限、锁，或者文件根本不是库）",
+  "db-error": "查不到账本（没建、读不了，或者文件不是库）",
   "no-table": "账本里还没有观测表",
   "old-schema": "这个库的观测表缺列（旧库）",
   "bad-row": "账本里有一行记录，但内容读不出来",
   "no-row": "账本里没有这家的调用记录（hook 路径不写 clientId）",
 };
 
-/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库还没建 / 库里缺什么。 */
+/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库打不开 / 库里缺什么。 */
 function hostEvidence(
   host: HostDef,
   ctx: HostContext,

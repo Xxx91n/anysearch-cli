@@ -208,7 +208,7 @@ test("produceHost: 账本缺表、旧 schema、坏行各自说清缺什么", () 
     assert.match(detailFor(oldSchemaPath), /缺列（旧库）/);
     assert.match(detailFor(badRowPath), /内容读不出来/);
     assert.match(detailFor(noRowPath), /没有这家的调用记录/);
-    assert.match(detailFor(notSqlitePath), /打不开或查不动/);
+    assert.match(detailFor(notSqlitePath), /查不到账本/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

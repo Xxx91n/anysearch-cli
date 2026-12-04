@@ -91,7 +91,7 @@ try {
   );
   assert.deepEqual(
     readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"),
-    { found: false, reason: "no-db" },
+    { found: false, reason: "db-error" },
     "没有库也不能抛",
   );
 

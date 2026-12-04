@@ -2,7 +2,6 @@
 // The internal representation is the schema contract. Exporters translate it
 // to volatile gen_ai.* semantics only at the boundary.
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import Database from "better-sqlite3";
 import { openDatabase, tableHasColumns } from "./db";
 import { beginInit, endInit, execDdlAtomically, withInitBusyRetry } from "./sqlite-init.js";
@@ -386,7 +385,6 @@ export interface ClientActivityEvidence {
 
 /** 账本里查不到时，缺的是哪一环；调用方按这个说人话，别把原因都推给「没写过」。 */
 export type ClientActivityMissing =
-  | "no-db"
   | "db-error"
   | "no-table"
   | "old-schema"
@@ -412,8 +410,9 @@ export function readLatestClientActivityFile(
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
   } catch {
-    // 打开失败后才判文件在不在：之前 stat 通过、打开时被删或换掉，也能说对。
-    return { found: false, reason: existsSync(dbPath) ? "db-error" : "no-db" };
+    // 没建、读不了、不是 sqlite 都归这一种：existsSync 分不出 EACCES / 断链，
+    // 硬猜会把「看不了」说成「还没建」，不如让文案把几种可能一起说清。
+    return { found: false, reason: "db-error" };
   }
   try {
     const table = db.prepare(
