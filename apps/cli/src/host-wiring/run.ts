@@ -619,6 +619,11 @@ function foreignKeptLines(plan: HostPlan): string[] {
     .map((unit) => `  · ${file.absPath} → ${unit.unit.id}：${unit.note}`));
 }
 
+/** 写前现场跟计划对不上：三种原因共用同一句尾巴，别一边改一边漏。 */
+function preWriteConflictLine(absPath: string, reason: string): string {
+  return `  ! ${absPath}：${reason}——保留现场不覆盖，重新跑一次本命令再试\n`;
+}
+
 /**
  * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
  * 调用方只传还没落盘的文件：中途停下时，已经写成的前序文件不能再说成放弃。
@@ -1036,18 +1041,20 @@ export async function runHostOperation(
     if (now.ok) {
       if (!file.exists) {
         observedExists.set(file.absPath, true);
-        preWriteProblem = `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`;
+        preWriteProblem = preWriteConflictLine(file.absPath, "写前发现文件出现了（计划时还没有）");
       } else if (file.currentText !== null && now.text !== file.currentText) {
-        preWriteProblem = `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`;
+        preWriteProblem = preWriteConflictLine(file.absPath, "写前发现内容变了（计划读取后有人保存过）");
       }
     } else if (!now.missing) {
       // 读失败不一定是「锁/权限变了」：计划时没有的路径现在读不出来，是出现了
       // 一个读不了的东西（权限 0000、目录）。补一次存在性判断，把话说准；两种都停。
       if (!file.exists && existsSync(file.absPath)) {
         observedExists.set(file.absPath, true);
-        preWriteProblem = `  ! ${file.absPath}：写前发现文件出现了（计划时还没有），但读不出来（${now.message}）——保留现场不覆盖，重新跑一次本命令再试\n`;
-      } else {
+        preWriteProblem = preWriteConflictLine(file.absPath, `写前发现文件出现了（计划时还没有），但读不出来（${now.message}）`);
+      } else if (file.exists) {
         preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
+      } else {
+        preWriteProblem = `  ! ${file.absPath}：写前重读失败——计划时没有，现在也读不出来（${now.message}），这个文件不动\n`;
       }
     } else if (file.exists) {
       observedExists.set(file.absPath, false);
@@ -1115,7 +1122,7 @@ export async function runHostOperation(
       if (e instanceof RenameLandedError) {
         // Design: 改名完成之后报错就停下，不装作成功 — 文件字节是对的，但过错在
         // 哪儿还不知道；后面的文件先不写，这个文件按已写记账，重跑本命令可以续。
-        human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${e.message}；后面的文件先不写，查完这个错再跑一次本命令\n`);
+        human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${e.message}；查完这个错再跑一次本命令\n`);
         stop = { kind: "post-rename", path: file.absPath, remaining: plan.files.slice(index + 1) };
         failed = true;
       } else {
@@ -1157,7 +1164,7 @@ export async function runHostOperation(
       line = `${opLabel} 停在写前重读：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (stop?.kind === "post-rename") {
       for (const one of abandonedBlock(stop.remaining, "查完上面这个错再跑一次")) human(one + "\n");
-      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错；剩下的文件没写。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
+      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
     } else {
       line = `${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
     }
