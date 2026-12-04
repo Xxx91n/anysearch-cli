@@ -7,14 +7,14 @@
 //   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
-  type HostStatusInstallBlock, type HostStatusReport, type HostStatusVerificationBlock,
+  type HostStatusInstallBlock, type HostStatusInterruption, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
 import { PRODUCT_COMMANDS } from "../install-layout.js";
@@ -222,6 +222,27 @@ function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPla
   );
 }
 
+/** unchanged 的单元已经等于候选，可以直接算「我们写过的」。
+ *  remove 方向的计划只有 remove / n/a，不会有 unchanged，调用方也不用再传方向。 */
+function unchangedBaselines(plan: HostPlan): Record<string, string> {
+  const units: Record<string, string> = {};
+  for (const file of plan.files) {
+    for (const unit of file.units) {
+      if (unit.action === "unchanged") units[unit.unit.id] = candidateCanonicalOf(unit.unit);
+    }
+  }
+  return units;
+}
+
+/** 本次会动的单元写到盘上后应有的 canonical（remove 时期望 undefined = 条目不在）。 */
+function expectedCanonicals(units: UnitPlan[], mode: PlanMode): Map<string, string | undefined> {
+  const expected = new Map<string, string | undefined>();
+  for (const unit of units) {
+    expected.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
+  }
+  return expected;
+}
+
 /**
  * 按计划把本次要动的单元依次应用到原文上，得到「计划后文本」（dry-run 的
  * afterHash 用）。文件本来不存在且没有写入 → null。
@@ -250,48 +271,70 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
   mkdirSync(dirname(absPath), { recursive: true });
   const base = absPath.split(/[\\/]/).pop() ?? "file";
   const tmp = join(dirname(absPath), `.${base}.tmp-anshost-${entryId}`);
-  (seam.writeFile ?? ((path: string, text: string) => writeFileSync(path, text, "utf8")))(tmp, content);
+  let renamed = false;
   try {
-    chmodSync(tmp, 0o600);
-    // 已有目标文件的权限原样继承；新文件就用 0o600。
+    (seam.writeFile ?? ((path: string, text: string) => writeFileSync(path, text, "utf8")))(tmp, content);
     try {
-      const mode = statSync(absPath).mode & 0o777;
-      chmodSync(tmp, mode);
+      chmodSync(tmp, 0o600);
+      // 已有目标文件的权限原样继承；新文件就用 0o600。
+      try {
+        const mode = statSync(absPath).mode & 0o777;
+        chmodSync(tmp, mode);
+      } catch {
+        // 目标不存在（新建）→ 保持 0o600。
+      }
     } catch {
-      // 目标不存在（新建）→ 保持 0o600。
+      // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
     }
-  } catch {
-    // chmod 不可用（个别平台）→ 不阻断写入，权限尽量收紧。
+    // 注入的 rename 也走 atomicRename：有界重试和 setRenameSeam 都还在。
+    atomicRename(tmp, absPath, seam.rename ?? {});
+    renamed = true;
+  } finally {
+    // 失败路径不留没人认领的 tmp：rename 没成（或写 tmp 本身就失败）就删。
+    if (!renamed) {
+      try { unlinkSync(tmp); } catch { /* 本来就没建出来，或已经被删 */ }
+    }
   }
-  // 注入的 rename 也走 atomicRename：有界重试和 setRenameSeam 都还在。
-  atomicRename(tmp, absPath, seam.rename ?? {});
+}
+
+interface FileVerifyResult {
+  ok: boolean;
+  problems: string[];
+  failedIds: Set<string>;
 }
 
 /**
- * 写后验证：重读文件，逐单元核对。期望 canonical === expected（remove 时期望
- * undefined = 我们的条目不在了）。
+ * 写后验证：逐单元核对。默认重读文件；收尾那边已经读过一次，传 knownText
+ * 就直接用那份内容、不再读盘。读失败统一说「文件在，但读不回来」并带上原因。
  */
 function verifyFile(
   file: HostPlan["files"][number],
   expectedById: Map<string, string | undefined>,
-): { ok: boolean; problems: string[] } {
+  knownText?: string,
+): FileVerifyResult {
   const problems: string[] = [];
+  const failedIds = new Set<string>();
   let text: string;
-  try {
-    text = readFileSync(file.absPath, "utf8");
-  } catch (e) {
-    return { ok: false, problems: [`读不回来：${(e as Error).message}`] };
+  if (knownText !== undefined) {
+    text = knownText;
+  } else {
+    try {
+      text = readFileSync(file.absPath, "utf8");
+    } catch (e) {
+      return { ok: false, problems: [`文件在，但读不回来（${(e as Error).message}）`], failedIds: new Set(expectedById.keys()) };
+    }
   }
   for (const unit of file.file.units) {
     if (!expectedById.has(unit.id)) continue; // 该单元没参与本次写入，不查
     const expected = expectedById.get(unit.id);
     const probe = presenceCanonical(text, unit);
-    if (probe.message) { problems.push(`${unit.id}：${probe.message}`); continue; }
+    if (probe.message) { failedIds.add(unit.id); problems.push(`${unit.id}：${probe.message}`); continue; }
     if (probe.canonical !== expected) {
+      failedIds.add(unit.id);
       problems.push(`${unit.id}：写后内容跟预期对不上`);
     }
   }
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, failedIds };
 }
 
 /** 一个单元当前「我们的条目」canonical（验证用；没有 → undefined）。 */
@@ -336,50 +379,71 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
   }
 }
 
-/** 读文件；读不出来返回 null（区别于「不存在」——写前比对和收尾都靠它）。 */
-function readFileSyncSafe(absPath: string): string | null {
+type FileReadOutcome = { ok: true; text: string } | { ok: false; missing: boolean; message: string };
+
+/** 读一次就分清「不在」和「在但读不回来」（ENOENT / 路径中间不是目录都算不在），
+ *  不先 stat 再 read，免得中间文件被删。读失败带上底层 message 方便排查。 */
+function readFileOutcome(absPath: string): FileReadOutcome {
   try {
-    return readFileSync(absPath, "utf8");
-  } catch {
-    return null;
+    return { ok: true, text: readFileSync(absPath, "utf8") };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+      ? error.code
+      : undefined;
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, missing: code === "ENOENT" || code === "ENOTDIR", message };
   }
+}
+
+/** 文件不在，是否已经算到位：remove 的目标就是条目不在（不是删文件）。
+ *  将来 remove 支持删整文件时，这里要跟着重想——那时「不在」也可能只是删了一半。 */
+function removalAchieved(op: HostOp, present: boolean): boolean {
+  return op === "remove" && !present;
 }
 
 /**
  * 中断记录的收尾判定（只读）：实际重跑一遍写后验证（按中断方向的期望逐单元
- * 比对磁盘现状）。全过 = true。dry-run 和真跑共用这一份，结论才不会两边不一样。
+ * 比对磁盘现状）。返回整条结论 `ok` 和按绝对路径的逐文件结论 `byPath`；
+ * 计划里的每个文件都会有一项，读不回来的记 false。dry-run 和真跑共用这一份，
+ * 结论才不会两边不一样。
  */
 function verifyInterruptedRecord(
   plan: HostPlan,
   interrupted: JournalEntry,
   out: (text: string) => void,
-): boolean {
+): { ok: boolean; byPath: Map<string, boolean> } {
   const mode = interrupted.op;
+  const byPath = new Map<string, boolean>();
   let verified = true;
   for (const file of plan.files) {
-    // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
-    // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
-    if (readFileSyncSafe(file.absPath) === null) {
-      if (mode === "remove") continue;
-      if (file.file.scope === "project") {
-        out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
-        return false;
+    // 读一次就拿到内容，也一并知道「不在」还是「在但读不回来」；校验直接用这份内容。
+    const read = readFileOutcome(file.absPath);
+    if (!read.ok) {
+      // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
+      // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
+      if (removalAchieved(mode, !read.missing)) {
+        byPath.set(file.absPath, true);
+        continue;
       }
+      byPath.set(file.absPath, false);
+      verified = false;
+      const why = read.missing ? "文件不见了" : `文件在，但读不回来（${read.message}）`;
+      out(`  ! ${file.absPath}：${why}，没法确认上次的 ${mode} 已经到位\n`);
+      continue;
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
     // 方向就是我们的条目不在）。foreign 本来就不是我们的，留着不动不算没做完。
-    const expectedById = new Map<string, string | undefined>();
-    for (const unit of file.units) {
-      if (mode === "remove" && unit.ownership === "none") continue;
-      expectedById.set(unit.unit.id, mode === "remove" ? undefined : candidateCanonicalOf(unit.unit));
-    }
-    const check = verifyFile(file, expectedById);
+    const expectedUnits = mode === "remove"
+      ? file.units.filter((unit) => unit.ownership !== "none")
+      : file.units;
+    const check = verifyFile(file, expectedCanonicals(expectedUnits, mode), read.text);
+    byPath.set(file.absPath, check.ok);
     if (!check.ok) {
       verified = false;
       for (const problem of check.problems) out(`  ! ${file.absPath}：${problem}\n`);
     }
   }
-  return verified;
+  return { ok: verified, byPath };
 }
 
 /**
@@ -388,14 +452,17 @@ function verifyInterruptedRecord(
  * 都在、该删的都没了）才会走到这里。收尾前实际重跑一遍收尾判定，全过才补一条
  * done 行——不是把「没验证过」的记录直接标成已验证。返回 true = 收尾成功。
  */
-function closeInterruptedRecord(
+export function closeInterruptedRecord(
   plan: HostPlan,
   interrupted: JournalEntry,
   projectRoot: string,
   home: string,
   out: (text: string) => void,
 ): boolean {
-  const verified = verifyInterruptedRecord(plan, interrupted, out);
+  const { ok: verified, byPath } = verifyInterruptedRecord(plan, interrupted, out);
+  // 收尾行按这次重读的事实重算基线：只记 unchanged 的单元，不把中断行里的
+  // 部分基线（或没验证过的候选）固化成「我们上次写的就是这个」。
+  const units = unchangedBaselines(plan);
   // 补 done 行（沿用中断记录的 id；verified 按实际重验结果写）。
   const roots = new Set(plan.files.map((f) => wiringRoot(f.file.scope, projectRoot, home)));
   for (const root of roots) {
@@ -403,7 +470,10 @@ function closeInterruptedRecord(
       ...interrupted,
       status: verified ? "done" : "partial",
       ts: new Date().toISOString(),
-      files: interrupted.files.map((f) => ({ ...f, written: true, verified })),
+      // 保留文件自己的 written；计划内的文件都有这次的结论，只有不在计划里的
+      // 老路径才退回记录里的旧值。
+      files: interrupted.files.map((f) => ({ ...f, verified: byPath.get(f.path) ?? f.verified })),
+      units,
     });
   }
   return verified;
@@ -415,6 +485,49 @@ function interruptionNotice(pending: JournalEntry, hostId: string, writes: boole
   return writes
     ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
     : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
+}
+
+/** 该文件这次该动却没动：既没写，也没达到目标。 */
+function isUnwritten(file: JournalFileRecord): boolean {
+  return !file.written && !file.verified;
+}
+
+/** 一条中断记录里的三类问题文件；JSON 和人话共用这一份拆分。
+ *  「文件不在了」只看当前磁盘：账本里的 written 是历史事实，不因为文件后来被删就改。 */
+function interruptionFiles(pending: JournalEntry): { missing: string[]; unwritten: string[]; unverified: string[] } {
+  const missing: string[] = [];
+  const unwritten: string[] = [];
+  const unverified: string[] = [];
+  for (const file of pending.files) {
+    const present = existsSync(file.path);
+    if (removalAchieved(pending.op, present)) continue;
+    if (file.written && !present) {
+      missing.push(file.path);
+      continue;
+    }
+    if (isUnwritten(file)) unwritten.push(file.path);
+    else if (file.written && !file.verified) unverified.push(file.path);
+  }
+  return { missing, unwritten, unverified };
+}
+
+/** 中断原因的人话：没写/没删、写了没验证/没删干净、文件不在了，都点名。 */
+function interruptionReason(
+  op: HostOp,
+  files: { missing: string[]; unwritten: string[]; unverified: string[] },
+): string {
+  const parts: string[] = [];
+  if (files.missing.length > 0) parts.push(`${files.missing.join("、")} 文件不在了`);
+  if (files.unwritten.length > 0) {
+    parts.push(`${files.unwritten.join("、")} ${op === "remove" ? "的条目没删" : "没写"}`);
+  }
+  if (files.unverified.length > 0) {
+    parts.push(`${files.unverified.join("、")} ${op === "remove" ? "的条目没删干净" : "写了但没验证"}`);
+  }
+  if (parts.length > 0) return parts.join("；");
+  return op === "remove"
+    ? "该删的条目都已经不在了，只差收尾记录"
+    : "文件都写完并验证过了，只差收尾记录";
 }
 
 // ---------------------------------------------------------------------------
@@ -701,7 +814,7 @@ export async function runHostOperation(
     if (!writes && interruptedBefore) {
       // 真跑到幂等分支会先做一遍收尾判定（可能打 ! 行、可能退 1）；dry-run 的
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
-      if (!verifyInterruptedRecord(plan, interruptedBefore, human)) {
+      if (!verifyInterruptedRecord(plan, interruptedBefore, human).ok) {
         human(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
         return finish(1, [repairStep]);
       }
@@ -757,7 +870,7 @@ export async function runHostOperation(
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
       const outcome = await probeAndReport();
-      recordVerifyEntry(op, host.id, roots, outcome);
+      recordVerifyEntry(effectiveMode, host.id, roots, outcome);
       return finish(checksAllOk(outcome.checks) ? 0 : 1);
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
@@ -797,26 +910,39 @@ export async function runHostOperation(
   const entryId = newEntryId();
   const ts = new Date().toISOString();
   // 文件记录基于计划完整列表（不是只含已写文件）：中断时 status 才能准确报
-  // 「哪个文件没写」，已完成项的备份路径也保留。
+  // 「哪个文件没写」，已完成项的备份路径也保留。没有单元要动的文件本来就到位，
+  // 先记 verified，status 才不会把「不用动」说成「没写」。
   const fileRecords: JournalFileRecord[] = plan.files.map((f) => ({
     path: f.absPath, scope: f.file.scope,
     backup: undefined, beforeHash: undefined, afterHash: undefined,
-    written: false, verified: false,
+    written: false, verified: actingUnitsOf(f, effectiveMode).length === 0,
   }));
-  const unitsAfter: Record<string, string> = {};
+  const unitsAfter = unchangedBaselines(plan);
+  // remove 方向没有基线可记（条目删光了）。
+  const recordsUnits = effectiveMode !== "remove";
+  // 每个写过的文件的写后验证结果：收尾报告复用，不再重读一遍。
+  const earlyChecks = new Map<string, FileVerifyResult>();
   const opLabel = opLabelOf(op);
 
-  // journal 先落 planned（中断可诊断的第一步）。
+  // journal 先落 planned（中断可诊断的第一步）。文件记录复用上面那份：
+  // 没有单元要动的文件已经带着 verified，别在这里再手写一份 false。
   const plannedEntry: JournalEntry = {
-    id: entryId, ts, op, host: host.id, status: "planned",
-    files: plan.files.map((f) => ({
-      path: f.absPath, scope: f.file.scope,
-      backup: undefined, beforeHash: undefined, afterHash: undefined,
-      written: false, verified: false,
-    })),
+    id: entryId, ts, op: effectiveMode, host: host.id, status: "planned",
+    files: fileRecords,
     units: {},
   };
   for (const root of roots) appendEntry(root, plannedEntry);
+
+  // 写一个文件记一条 partial：备份一建出来就入账（失败也不留没人认领的备份），
+  // units 只放已经确认的（unchanged 或本次验证通过的）。
+  const appendPartial = (): void => {
+    for (const root of roots) {
+      appendEntry(root, {
+        ...plannedEntry, status: "partial", files: [...fileRecords],
+        units: recordsUnits ? { ...unitsAfter } : {},
+      });
+    }
+  };
 
   if (pendingInterruption) {
     human(interruptionNotice(pendingInterruption, host.id, true));
@@ -833,13 +959,14 @@ export async function runHostOperation(
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
     // 掉新内容。比对不一致 → 保留现场报冲突，绝不覆盖。
     if (file.exists) {
-      const now = readFileSyncSafe(file.absPath);
-      if (now === null) {
-        human(`  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了，这个文件不动\n`);
+      const now = readFileOutcome(file.absPath);
+      if (!now.ok) {
+        const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
+        human(`  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`);
         failed = true;
         break;
       }
-      if (file.currentText !== null && now !== file.currentText) {
+      if (file.currentText !== null && now.text !== file.currentText) {
         human(`  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
         failed = true;
         break;
@@ -853,6 +980,8 @@ export async function runHostOperation(
       if (backupPath) backups.set(file.absPath, backupPath);
       const record = fileRecords.find((r) => r.path === file.absPath);
       if (record) record.backup = backupPath;
+      // 备份已经落盘就先进 journal：后面编辑/写盘失败也不会留下没人认领的备份。
+      if (backupPath) appendPartial();
     }
     // 逐单元应用。
     for (const unit of actingUnits) {
@@ -866,9 +995,6 @@ export async function runHostOperation(
       currentText = applied.text;
       const mark = actionMark(action);
       human(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
-      // 已写单元的基线即时入账：中断后 partial 行里也有这部分记录，续修时
-      // 归因（你改过 vs 没有写入记录）才准。
-      if (effectiveMode !== "remove") unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
     }
     if (failed) break;
     // 原子写盘。
@@ -889,9 +1015,18 @@ export async function runHostOperation(
       record.written = true;
       record.verified = false;
     }
-    for (const root of roots) {
-      appendEntry(root, { ...plannedEntry, status: "partial", files: [...fileRecords], units: { ...unitsAfter } });
+    // 每写完一个文件就重读验证：进程死在收尾前，partial 行里也只留下真验证过的
+    // 单元基线，下一轮不会把没写对的候选当成「我们写过的」。
+    const earlyCheck = verifyFile(file, expectedCanonicals(actingUnits, effectiveMode));
+    earlyChecks.set(file.absPath, earlyCheck);
+    if (record) record.verified = earlyCheck.ok;
+    if (recordsUnits) {
+      // 整文件有失败也保留同文件里验证通过的单元（失败的那些才不进基线）。
+      for (const unit of actingUnits) {
+        if (!earlyCheck.failedIds.has(unit.unit.id)) unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
+      }
     }
+    appendPartial();
   }
 
   if (failed) {
@@ -904,11 +1039,14 @@ export async function runHostOperation(
   for (const file of plan.files) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
-    const expectedById = new Map<string, string | undefined>();
-    for (const u of actingUnits) {
-      expectedById.set(u.unit.id, effectiveMode === "remove" ? undefined : candidateCanonicalOf(u.unit));
+    // 文件写完时就重读过；写循环对每个有动作的文件都存了一份结果。
+    // 真缺了也不能静默当通过：降级成诚实的失败结论。
+    const check = earlyChecks.get(file.absPath);
+    if (!check) {
+      verified = false;
+      human(`  ! ${file.absPath}：没拿到写后验证结果——这次不算验证通过\n`);
+      continue;
     }
-    const check = verifyFile(file, expectedById);
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (check.ok) {
       if (record) record.verified = true;
@@ -921,18 +1059,10 @@ export async function runHostOperation(
 
   // journal 收尾先落 done：探针最长 60 秒，不能让它把「配置已经写完」拖成
   // 一条中断记录，让下次 status 误报「有文件写了但没验证」。
-  // 基线记全单元（不只本次动过的）：unchanged 的单元也记下来，下次用户改动时
-  // 归因才准（是「你改过」而不是「没有写入记录」）。
-  if (effectiveMode !== "remove") {
-    for (const file of plan.files) {
-      for (const unit of file.units) {
-        unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
-      }
-    }
-  }
+  // units 只在上面按「unchanged / 验证通过」入账，这里不再把全量候选补进去。
   const finalEntry: JournalEntry = {
     ...plannedEntry, status: verified ? "done" : "partial",
-    files: [...fileRecords], units: effectiveMode === "remove" ? {} : { ...unitsAfter },
+    files: [...fileRecords], units: recordsUnits ? { ...unitsAfter } : {},
   };
   for (const root of roots) appendEntry(root, finalEntry);
 
@@ -1154,11 +1284,14 @@ function renderHostStatus(
 
   // 接线层 + 宿主分组：一次循环把宿主、接线结论、文件条目配成对，渲染时不再
   // 拿 id 回查（查不到就会静默丢一整段输出）。
-  const rendered: Array<{
+  type RenderedHost = {
     host: HostDef;
     wiring: HostStatusWiringHost;
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
-  }> = [];
+    /** 人话原因放这里，不进 --json；wiring.interrupted 才是 JSON 里那份 view。 */
+    interruption?: { view: HostStatusInterruption; reason: string };
+  };
+  const rendered: RenderedHost[] = [];
   const nextSteps: string[] = [];
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
@@ -1176,18 +1309,19 @@ function renderHostStatus(
     const conflict = planHasConflicts(plan);
     if (conflict) attention = true;
     const interrupted = probeInterruptedForHost(host, projectRoot, home, env);
-    const wiring: HostStatusWiringHost = interrupted
-      ? {
-        host: host.id,
-        conflict,
-        interrupted: {
+    let interruption: { view: HostStatusInterruption; reason: string } | undefined;
+    if (interrupted) {
+      const files = interruptionFiles(interrupted);
+      interruption = {
+        view: {
           op: interrupted.op,
           ts: interrupted.ts,
-          files: interrupted.files.filter((f) => !f.written).map((f) => f.path),
+          files: files.unwritten,
+          ...(files.unverified.length > 0 ? { unverified: files.unverified } : {}),
+          ...(files.missing.length > 0 ? { missing: files.missing } : {}),
         },
-      }
-      : { host: host.id, conflict };
-    if (interrupted) {
+        reason: interruptionReason(interrupted.op, files),
+      };
       attention = true;
       nextSteps.push(`ans host repair ${host.id}`);
     }
@@ -1200,20 +1334,26 @@ function renderHostStatus(
       verification = verificationFromHistory(host, projectRoot, home);
     }
     if (live && verification.state === "failed") attention = true;
-    rendered.push({
-      host,
-      wiring,
-      entry: {
+    const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
+      host: host.id,
+      // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
+      files: plan.files.map((file) => fileToJson(file, {
+        beforeText: file.currentText,
+        afterText: null,
         host: host.id,
-        // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
-        files: plan.files.map((file) => fileToJson(file, {
-          beforeText: file.currentText,
-          afterText: null,
-          host: host.id,
-        })),
-        verification,
-      },
-    });
+      })),
+      verification,
+    };
+    if (interruption) {
+      rendered.push({
+        host,
+        wiring: { host: host.id, conflict, interrupted: interruption.view },
+        interruption,
+        entry,
+      });
+    } else {
+      rendered.push({ host, wiring: { host: host.id, conflict }, entry });
+    }
   }
 
   // 能力层：模型能力独立标未配置——只看「设了没」，不读值本身；
@@ -1254,17 +1394,16 @@ function renderHostStatus(
     lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
   }
 
-  for (const { host, wiring, entry } of rendered) {
+  for (const item of rendered) {
+    const { host, wiring, entry } = item;
     lines.push(`[接线] ${host.id}（${host.title}，${hostLocation(host, env)}）：`);
     if (wiring.registryProblem) {
       lines.push(`  ! 注册表问题：${wiring.registryProblem}`);
       continue;
     }
-    const interrupted = wiring.interrupted;
-    if (interrupted) {
-      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
-        interrupted.files.length > 0 ? interrupted.files.join("、") + " 没写" : "有文件写了但没验证"
-      }——先跑 ans host repair ${host.id} 续上`);
+    if (item.interruption) {
+      const view = item.interruption.view;
+      lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ans host repair ${host.id} 续上`);
     }
     for (const file of entry.files) {
       for (const unit of file.units) {

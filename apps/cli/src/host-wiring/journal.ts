@@ -65,7 +65,9 @@ export interface JournalFileRecord {
   beforeHash?: string;
   /** 写后内容 sha256。 */
   afterHash?: string;
+  /** 这次写没写这个文件。 */
   written: boolean;
+  /** 文件已达到计划目标：写过并验证通过，或计划里本来就没有要动的单元。 */
   verified: boolean;
 }
 
@@ -196,21 +198,40 @@ export function currentChecksForHost(
 }
 
 /**
- * 冲突基线用：该宿主最近一条「带单元记录」的 entry。
+ * 冲突基线用：该宿主在该目标文件上、按 unit 合并后的写入记录。
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），
  * 但基线不能跟着清零——不然再接入时全部单元都会被当成「没有我们写过的
  * 记录」报冲突，正常的再次接入被卡死。所以基线从最近一次 connect/repair
  * 的记录里回溯；targetPath 防止宿主换根后借用旧根的基线。
+ * 每行只记自己写对/没动的单元：中断的 partial 可能只带一部分，按 unit 跨
+ * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。某次写盘后验证
+ * 失败的行（written 且 !verified）是反向证据：这行没记的单元这次没写对，
+ * 不能从更早的账本里借一条旧基线回来。
  */
-export function baselineEntryFor(root: string, host: string, targetPath: string): JournalEntry | null {
+export function baselineEntryFor(
+  root: string,
+  host: string,
+  targetPath: string,
+  unitIds: readonly string[],
+): JournalEntry | null {
   const { entries } = readJournal(root);
   const ours = entries.filter((e) =>
     e.host === host
     && e.units !== undefined
-    && Object.keys(e.units ?? {}).length > 0
     && e.files.some((file) => file.path === targetPath));
   if (ours.length === 0) return null;
-  return ours[ours.length - 1];
+  const units: Record<string, string> = {};
+  for (const entry of ours) {
+    // remove 行按设计就不带 units（条目删光了），不能把它的空表当成「全都没写对」；
+    // 只有写入方向且写后没验证过的行才是反向证据。
+    const unverifiedWrite = entry.op !== "remove" && entry.files.some((file) =>
+      file.path === targetPath && file.written && !file.verified);
+    if (unverifiedWrite) {
+      for (const id of unitIds) delete units[id];
+    }
+    Object.assign(units, entry.units ?? {});
+  }
+  return { ...ours[ours.length - 1]!, units };
 }
 
 /** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */
