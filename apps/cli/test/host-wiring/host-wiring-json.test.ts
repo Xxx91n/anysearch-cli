@@ -399,7 +399,7 @@ test("写前重读：计划时在、写前没了的文件，文档里 exists 报
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const { code, doc } = await runJson(f, "connect", "claude", {
+  const { code, doc, stderr } = await runJson(f, "connect", "claude", {
     write: {
       beforeWrite: (absPath) => {
         if (absPath.endsWith("mcp.json")) rmSync(absPath, { force: true });
@@ -407,6 +407,7 @@ test("写前重读：计划时在、写前没了的文件，文档里 exists 报
     },
   });
   assert.equal(code, 1);
+  assert.match(stderr, /写前重读失败——文件已经不在/);
   assert.ok(doc);
   const mcp = doc.files.find((file) => file.path.endsWith("mcp.json"));
   assert.ok(mcp);
