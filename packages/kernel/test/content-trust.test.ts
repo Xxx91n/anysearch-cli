@@ -2,7 +2,7 @@
 import {
   combineLabels,
   sanitizeRetrieved,
-  shouldAllowUrl,
+  decideUrlPolicy,
   wrapRetrieved,
   assertLlamaInput,
   assertJudgmentInput,
@@ -46,9 +46,11 @@ assert(schema.content.disposal === "accepted", "instruction prose stays data");
 assert(wrapRetrieved(schema.content).type === "tool_result", "wrapped as tool_result");
 
 assert(combineLabels({ source: "user", traceId: "u" }, { source: "retrieved", traceId: "r" }).source === "retrieved", "strictest merge keeps retrieved");
-assert(shouldAllowUrl("https://evil.example/", { source: "retrieved", traceId: "r" }, ["trusted.example"]).requiresHitl, "retrieved URL requires HITL");
-assert(shouldAllowUrl("https://evil.example/", { source: "user", traceId: "u" }, ["trusted.example"]).allowed, "user URL allowed");
-assert(shouldAllowUrl("https://trusted.example/", { source: "retrieved", traceId: "r" }, ["trusted.example"]).allowed, "allowlisted retrieved URL allowed");
+// The three states, read straight off the verdict. The source label no longer
+// reaches it: a host the user wrote is waived by the caller (pi-runtime preheat
+// skips the ask), and a deny stands even then — pi-session-sdk C3d pins both.
+assert(decideUrlPolicy("https://evil.example/", ["trusted.example"]) === "ask", "URL outside the allowlist asks the human");
+assert(decideUrlPolicy("https://trusted.example/", ["trusted.example"]) === "allow", "allowlisted URL allowed");
 let assertionPassed = false;
 try { assertLlamaInput({ text: "naked", label: { source: "retrieved", traceId: "t" } }); } catch { assertionPassed = true; }
 assert(assertionPassed, "assertLlamaInput rejects bare string shape");

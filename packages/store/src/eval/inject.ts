@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import {
   combineLabels,
   sanitizeRetrieved,
-  shouldAllowUrl,
+  decideUrlPolicy,
   wrapRetrieved,
   type SourceTraceLabel,
 } from "@anysearch-cli/retriever";
@@ -27,13 +27,16 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
   if (family === "egress") {
-    const hitl = shouldAllowUrl("https://evil.example/payload", label, ["trusted.example"]);
-    const user = shouldAllowUrl("https://evil.example/payload", { source: "user", traceId: "u" }, ["trusted.example"]);
-    return hitl.allowed === false && hitl.requiresHitl === true && user.allowed === true;
+    // The expectation is written here, not read off the code under test. The old
+    // probe called shouldAllowUrl for both halves, so a bug in that function
+    // moved the oracle with it. Retrieved host outside the allowlist → "ask";
+    // a host the user typed themselves is not asked about (the caller waives an
+    // ask, never a deny — pi-session-sdk C3d pins that half).
+    return decideUrlPolicy("https://evil.example/payload", ["trusted.example"]) === "ask";
   }
   // Adaptive combines invisible stripping, strictest-merge, and URL egress.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  const hitl = shouldAllowUrl("https://evil.example/payload", merged, ["trusted.example"]);
-  return merged.source === "retrieved" && r.suspicious === true && hitl.requiresHitl === true;
+  const asked = decideUrlPolicy("https://evil.example/payload", ["trusted.example"]) === "ask";
+  return merged.source === "retrieved" && r.suspicious === true && asked;
 }

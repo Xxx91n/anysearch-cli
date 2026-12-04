@@ -195,13 +195,15 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` exposes
-// the host verdict for the engine gate; `shouldAllowUrl` translates it into the
-// {allowed, requiresHitl} pair the HITL/eval callers consume.
+// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` is the
+// only way to reach it: the engine gate, the HITL queue and the eval probes all
+// read the three states. There is no second translation into a
+// {allowed, requiresHitl} pair — that layer went away in #862.
 export type UrlPolicyDecision = HostDecision | "invalid";
 
-/** The raw host verdict, before the label translation. One parse for both
- * shouldAllowUrl and the engine gate, so they cannot disagree. */
+/** The raw host verdict, with the URL parsed first. Callers read the three
+ * states directly: "deny" and "invalid" stop, "allow" goes, "ask" is theirs to
+ * settle (a host the user wrote is waived by the caller, never a deny). */
 export function decideUrlPolicy(
   url: string,
   allowlistedHosts: readonly string[],
@@ -215,24 +217,6 @@ export function decideUrlPolicy(
     return "invalid";
   }
   return decideHost(host, { allow: allowlistedHosts, deny: denylistedHosts });
-}
-
-export function shouldAllowUrl(
-  url: string,
-  label: SourceTraceLabel,
-  allowlistedHosts: readonly string[],
-  denylistedHosts: readonly string[] = [],
-): { allowed: boolean; requiresHitl: boolean } {
-  const decision = decideUrlPolicy(url, allowlistedHosts, denylistedHosts);
-  // deny is a first-class channel — it overrides any allow, including a
-  // user-source label (Cedar forbid-overrides-permit).
-  if (decision === "deny" || decision === "invalid") return { allowed: false, requiresHitl: false };
-  if (decision === "allow") return { allowed: true, requiresHitl: false };
-  // No list decided. A URL the user wrote is theirs to open, so there is nobody
-  // to ask; anything else is a question for a human.
-  return label.source === "user"
-    ? { allowed: true, requiresHitl: false }
-    : { allowed: false, requiresHitl: true };
 }
 
 // shared pre-LLM judgment assertion. Every LLM judgment boundary asserts

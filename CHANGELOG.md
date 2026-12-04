@@ -1,3 +1,28 @@
+## Unreleased — #862: 删掉 `shouldAllowUrl`，网址判定只剩三态一处
+
+一句话说清：**网址判定的「放行 / 要问人」这对布尔删了。它只被两个测试和评估注入调用，产品路径早就直接吃 `decideUrlPolicy` 的三个答案——放、拒、问人。现在测试直接断言这三个答案，评估自己写期望、不再拿被测实现当标准答案。用户看到的行为一个字没变；`@anysearch-cli/retriever` 少导出一个名字，按 0.2.0 的公开 API 移除记一笔。**
+
+### Removed
+
+- **`shouldAllowUrl`**（`packages/retriever/src/content-trust.ts`）：它只是把 `decideUrlPolicy` 的判定再翻成一对布尔，产品路径一个消费者都没有。包入口是 `export * from "./content-trust"`，所以 `@anysearch-cli/retriever` 的零售出点也不再带这个名字——外部按名字 import 会直接报错。`decideUrlPolicy` 和 `decideHost` 不动，判定仍然只有 `url-decision.ts` 一处。
+
+### Changed
+
+- **两个测试改断言三态**：`packages/retriever/test/content-trust-deny.test.ts` 的每条断言都换成比对 `decideUrlPolicy` 的返回值，覆盖面一条没少——deny 压 allow、deny 压子域后缀、deny 压用户标签、非法 URL 判 `invalid`、空 allow 不因只有 deny 名单就变成问人、空 allow 直接放行；另外补了 allow 的子域后缀和空 URL 两条。`packages/kernel/test/content-trust.test.ts` 里那三条 `shouldAllowUrl` 断言换成两条三态断言。
+- **「用户自己写的网址放行」这条不再是判定的一部分**：它本来就是调用方的规则（`pi-runtime` 的预热只对 `ask` 豁免，deny 照拦），所以两个测试都不再假装从判定里读它，代码旁写清这条去哪了、由谁钉着（`pi-session-sdk` 的 C3d）。
+- **评估注入自己写期望**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 两个探针原来调 `shouldAllowUrl` 拿标准答案，等于用实现验实现；现在直接读三态，「用户标签放行」写成期望写在注释里。两个探针的布尔结果没变，注入探针的历史记录不用重算。
+- **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门、HITL 队列和评估探针问的是同一个 `decideUrlPolicy`，回来就是三个答案。
+
+### Tests
+
+- `packages/retriever/test/content-trust-deny.test.ts`：13 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。
+- `packages/kernel/test/content-trust.test.ts`：白名单外的网址判 `ask`、名单内判 `allow`；其余断言未动。
+
+### 边界
+
+- **产品行为零变化**：`pi-runtime` 的预热、引擎的后置过滤、`fetch-admission` 本来就走 `decideHost` / `decideUrlPolicy`，这一票只删了一层没人用的翻译。
+- **注入探针的判定不变**：两个探针的返回值逐条相同，存下来的评估产物不用重跑。
+
 ## Unreleased — #834: `ans search` 的终端输出改成从同一份检索报告渲染
 
 一句话说清：**人读的那些行不再自己从结果包里挑字段，改成和 `--json` 用同一份 `SearchReport`：装配一次，`--json` 拿去序列化，终端拿去逐行渲染。用户看到的文字一个字没变——结果页、答案、归因、失败与凭据措辞、被掐的臂、拒答、空池、`Elapsed` 都还是原来的样子。**
