@@ -273,10 +273,13 @@ test("中断文案同时说清「没写」和「写了没验证」两类文件",
     units: {},
   });
   const lines: string[] = [];
-  runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
   assert.match(text, /settings\.json 没写/);
   assert.match(text, /mcp\.json 写了但没验证/, "写了没验证的那一类也要点名文件");
+  const view = status.report?.wiring.hosts.find((host) => host.host === "claude")?.interrupted;
+  assert.deepEqual(view?.files, [join(f.projectRoot, ".claude/settings.json")], "JSON 的 files 只放没写的");
+  assert.deepEqual(view?.unverified, [join(f.projectRoot, "mcp.json")], "JSON 也有写了没验证的清单");
 });
 
 test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文件的才是 false", async () => {
@@ -303,6 +306,7 @@ test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文
   const bySuffix = (suffix: string) => last.files.find((file) => file.path.endsWith(suffix));
   assert.equal(bySuffix("mcp.json")?.verified, true, "先验过的文件保持 true");
   assert.equal(bySuffix("settings.json")?.verified, false, "缺文件的才是 false");
+  assert.equal(bySuffix("settings.json")?.written, false, "文件已经不在了，不能说写过");
 });
 
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {

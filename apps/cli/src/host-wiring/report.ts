@@ -68,6 +68,8 @@ export interface HostStatusInterruption {
   ts: string;
   /** 中断时还没写的文件路径。 */
   files: string[];
+  /** 写了但这次没验证过的文件路径；没有就不出现。 */
+  unverified?: string[];
 }
 
 export interface HostStatusWiringHost {
