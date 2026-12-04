@@ -75,11 +75,11 @@ jobs:
       # check-runs and wait-on-check-action's FAIL_ON_NO_CHECKS always fails at
       # discovery (run 35385345425). Repair without weakening the assertion:
       # self-dispatch the two check-producing workflows on a temp ref pinned at
-      # the ledger sha, so the wait below sees REAL check-runs (ci:
-      # check-build/install-smoke/test:online; ship-gate.yml:
-      # ship-gate/memory-eval — memory-eval always registers; its lane flag
-      # only gates the eval step). The temp ref pins the sha deterministically
-      # (a --ref main race could land checks on a newer tip).
+      # the ledger sha, so the wait below sees REAL check-runs for all five
+      # families defined in scripts/check-runs-verdict.mjs (`FAMILIES`; the
+      # `memory-eval` job always registers — its lane flag only gates the eval
+      # step). The temp ref pins the sha deterministically (a --ref main race
+      # could land checks on a newer tip).
       - name: trigger ci + ship-gate on the ledger commit (pre-tag only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         env:
@@ -126,13 +126,14 @@ jobs:
       # (audit S2, PR #174): the family-level regexp above cannot require
       # named legs — a queued/never-registered blocking leg passes the wait
       # while the registered legs go green. Re-run the same assert on the
-      # ledger sha (now leg-aware via REQUIRED_LEGS, which covers check-build's
-      # and install-smoke's OS legs too): converges in one poll when every leg
-      # is terminal+green; a missing leg holds discovery and fails closed after
-      # --discovery-sec. --timeout-min 20 matches the wait step's bound — a leg
-      # that registers AFTER the wait returned (the gap this step closes) still
-      # needs its full run time, and 5min would fail-closed a healthy release
-      # (windows leg ran ~6m50s in 41913304226).
+      # ledger sha (now leg-aware via REQUIRED_LEGS in
+      # scripts/check-runs-verdict.mjs, covering all seven blocking OS legs):
+      # converges in one poll when every leg is terminal+green; a missing leg
+      # holds discovery and fails closed after --discovery-sec.
+      # --timeout-min 20 matches the wait step's bound — a leg that registers
+      # AFTER the wait returned (the gap this step closes) still needs its full
+      # run time, and 5min would fail-closed a healthy release (windows leg ran
+      # ~6m50s in 41913304226).
       - name: assert every required leg green on the ledger commit (pre-tag only)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         env:

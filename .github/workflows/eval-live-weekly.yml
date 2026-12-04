@@ -21,8 +21,8 @@ name: Live eval
 
 on:
   schedule:
-    # Monday 04:00 UTC — after conformance-heartbeat (02:00) and tld-snapshot
-    # (03:00), so the three weekly jobs do not compete for the same runner.
+    # Monday 04:00 UTC — after Conformance (02:00) and TLD snapshot (03:00),
+    # so the weekly jobs do not compete for the same runner.
     - cron: "0 4 * * 1"
   workflow_dispatch:
 

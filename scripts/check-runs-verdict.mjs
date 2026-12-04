@@ -51,7 +51,11 @@ export const REQUIRED_LEGS = [
   "Run the release smoke test (windows-latest)",
 ];
 
-export const FAMILY_PATTERN = "^(" + FAMILIES.join("|") + ")\\b";
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export const FAMILY_PATTERN = "^(" + FAMILIES.map(escapeRegExp).join("|") + ")\\b";
 const FAMILY = new RegExp(FAMILY_PATTERN);
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 // neutral is allowed next to success because release.yml's wait step (layer 1)

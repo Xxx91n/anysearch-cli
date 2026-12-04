@@ -227,9 +227,19 @@ function checkReleaseGateNameLock({ workflows, releaseDoc }) {
   if (regexpSteps.length !== 1) {
     problems.push(`release.yml release-gate must define exactly one check-regexp step (found ${regexpSteps.length})`);
   } else {
-    const actual = regexpSteps[0].with["check-regexp"];
+    const waitStep = regexpSteps[0];
+    const actual = waitStep.with["check-regexp"];
     if (actual !== FAMILY_PATTERN) {
       problems.push(`release.yml check-regexp drift: expected ${JSON.stringify(FAMILY_PATTERN)}, got ${JSON.stringify(actual)}`);
+    }
+    const workflowName = typeof releaseDoc?.name === "string" ? releaseDoc.name.trim() : "";
+    const runningName = typeof waitStep.with["running-workflow-name"] === "string"
+      ? waitStep.with["running-workflow-name"].trim()
+      : "";
+    if (!workflowName || runningName !== workflowName) {
+      problems.push(
+        `release.yml running-workflow-name drift: expected ${JSON.stringify(workflowName)}, got ${JSON.stringify(runningName)}`,
+      );
     }
   }
   return problems;
@@ -258,9 +268,17 @@ test("release gate name lock flags unmatched families and release.yml check-rege
     },
   ];
   const oldRelease = {
+    name: "Release",
     jobs: {
       "release-gate": {
-        steps: [{ with: { "check-regexp": "^(check-build|install-smoke|test:online|ship-gate|memory-eval)\\b" } }],
+        steps: [
+          {
+            with: {
+              "check-regexp": "^(check-build|install-smoke|test:online|ship-gate|memory-eval)\\b",
+              "running-workflow-name": "release",
+            },
+          },
+        ],
       },
     },
   };
@@ -268,11 +286,12 @@ test("release gate name lock flags unmatched families and release.yml check-rege
     workflows: oldWorkflows,
     releaseDoc: oldRelease,
   });
-  assert.equal(driftProblems.length, FAMILIES.length + 1);
+  assert.equal(driftProblems.length, FAMILIES.length + 2);
   for (let i = 0; i < FAMILIES.length; i++) {
     assert.ok(driftProblems[i].includes(FAMILIES[i]), `missing family should be named: ${FAMILIES[i]}`);
   }
   assert.match(driftProblems[FAMILIES.length], /check-regexp drift/);
+  assert.match(driftProblems[FAMILIES.length + 1], /running-workflow-name drift/);
 
   const [checkBuild, installSmoke, testOnline, shipGate, memoryEval] = FAMILIES;
   const alignedWorkflows = [
@@ -297,9 +316,10 @@ test("release gate name lock flags unmatched families and release.yml check-rege
     },
   ];
   const alignedRelease = {
+    name: "Release",
     jobs: {
       "release-gate": {
-        steps: [{ with: { "check-regexp": FAMILY_PATTERN } }],
+        steps: [{ with: { "check-regexp": FAMILY_PATTERN, "running-workflow-name": "Release" } }],
       },
     },
   };

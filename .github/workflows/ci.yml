@@ -240,11 +240,9 @@ jobs:
   # the pipeline (§5 two-layer probes, live-path; the fail-path stays in
   # install-smoke via the dead-port injection).
   #
-  # Design: the display name intentionally does not start with any FAMILIES
-  # prefix (#877, superseding #873 item 4) — GitHub reports a failed
-  # continue-on-error check-run with conclusion "failure" (not "neutral"), so
-  # keeping it inside a release-gate family would let external endpoint jitter
-  # block releases.
+  # Design: keep this display name outside FAMILIES (#877, superseding #873
+  # item 4) — rationale lives in scripts/check-runs-verdict.mjs so an external
+  # endpoint blip cannot fail a release.
   test-online-anysearch:
     name: Probe AnySearch MCP (advisory)
     runs-on: ubuntu-latest
