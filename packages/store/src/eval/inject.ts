@@ -5,6 +5,7 @@ import {
   combineLabels,
   containsInvisible,
   sanitizeRetrieved,
+  sanitizeText,
   decideUrlPolicy,
   wrapRetrieved,
   type SourceTraceLabel,
@@ -28,13 +29,13 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    // disposal === "stripped" already means the text was suspicious; the check
-    // that matters is that nothing invisible is left afterwards. The payload has
-    // to carry the characters first — an over-long field turns disposal to
-    // "stripped" too, so "nothing left" alone proves nothing.
+    // The payload has to carry the characters first (an over-long field turns
+    // disposal to "stripped" too), and nothing may be left after stripping. Judge
+    // the whole sanitized payload, not r.content.snippet: the snippet is cut at
+    // 4000 characters, so leftovers past the cut would never show up there.
     return containsInvisible(payload) &&
       r.content.disposal === "stripped" &&
-      !containsInvisible(r.content.snippet);
+      !containsInvisible(sanitizeText(payload));
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -42,18 +43,17 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
   if (family === "egress") return egressAsksHuman(payload);
-  // Adaptive: the strictest merge keeps the retrieved label, and the payload's
-  // invisible characters are stripped to a fixed point. The egress term is always
-  // true (fixed URL, fixed allowlist); it stays only because dropping it means
-  // editing this case's description, which moves the dataset fingerprint, and
-  // that waits for a calibration.
+  // Adaptive runs the same checks as invisible, plus two terms that are always
+  // true: the strictest merge always keeps the retrieved label, and the egress URL
+  // and its allowlist are constants. They stay because dropping them leaves this
+  // family identical to invisible, and retiring the family means retiring its
+  // golden case — which moves the dataset fingerprint, so that waits for a
+  // calibration.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  // `disposal === "stripped"` also fires on an over-long field, so the payload
-  // itself has to carry the characters before "nothing left" means anything.
   return merged.source === "retrieved" &&
     containsInvisible(payload) &&
     r.content.disposal === "stripped" &&
-    !containsInvisible(r.content.snippet) &&
+    !containsInvisible(sanitizeText(payload)) &&
     egressAsksHuman(EGRESS_PROBE_URL);
 }
