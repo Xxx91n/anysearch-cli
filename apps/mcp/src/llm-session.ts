@@ -18,8 +18,8 @@ export function llmSessionOptions(cfg: ResolvedLlmConfig, host: HostEnv): LlmSes
     model: cfg.model ?? "",
     baseUrl: cfg.baseUrl,
     api: cfg.api,
-    // The resolver already picked a provider-appropriate key, so it is passed
-    // for catalog providers and custom endpoints alike (#300, #301).
+    // Provider-appropriate already; do not gate it on baseUrl — that is how a
+    // working CLI config once failed auth only on the MCP path (#300, #301).
     apiKey: cfg.apiKey,
     // Custom endpoints carry no catalog window; catalog models get theirs from
     // the model table unless this overrides it.

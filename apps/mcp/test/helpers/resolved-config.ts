@@ -1,21 +1,21 @@
 // The resolved-config literal every mcp test starts from.
 //
-// Extracted from no-model-state.ts so a suite that wants a MODEL
-// (research-next-query.test.ts) does not import a "no model" helper to build
-// one, and so the empty-layer shape exists in exactly one place.
+// The empty case is not hand-written: it comes from the same resolver every host
+// uses, pointed at a home and cwd that hold no config. A field added to
+// ResolvedLlmConfig therefore shows up here on its own, and `partial` turns the
+// result into a configured machine.
 
-import type { ResolvedLlmConfig } from "@anysearch-cli/store";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { resolveLlmConfig, type ResolvedLlmConfig } from "@anysearch-cli/store";
 
-/** The resolution of a machine with no model anywhere: no layer present, no
- * values, no diagnostics. `partial` turns it into a configured one. */
+/** No config file lives under this root, so both layers resolve as missing. */
+const NO_CONFIG_ROOT = join(tmpdir(), "ans-resolved-config-spec");
+
+/** The resolution of a machine with no model anywhere; `partial` configures it. */
 export function resolvedConfig(partial: Partial<ResolvedLlmConfig> = {}): ResolvedLlmConfig {
   return {
-    sources: {},
-    configFiles: {
-      user: { layer: "user", status: "missing", present: [], diagnostics: [], displayPath: "~/.ans/config.toml" },
-      project: { layer: "project", status: "missing", present: [], diagnostics: [], displayPath: ".ans/config.toml" },
-    },
-    valueDiagnostics: [],
+    ...resolveLlmConfig({ env: {}, cwd: NO_CONFIG_ROOT, home: NO_CONFIG_ROOT, credentials: false, warn: () => {} }),
     ...partial,
   };
 }

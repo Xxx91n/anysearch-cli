@@ -29,12 +29,10 @@ export const NEXT_QUERY_RESULTS_SHOWN = 5;
 /** How much of each result's snippet the prompt carries. */
 const NEXT_QUERY_SNIPPET_CHARS = 200;
 
-/** Cut to `max` characters without splitting a surrogate pair: an emoji or an
- * astral CJK character at the boundary would otherwise leave half a character
- * in the query the next round sends. */
+/** Cut to `max` code points, so a surrogate pair is never split. */
 function cutChars(text: string, max: number): string {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : chars.slice(0, max).join("");
+  if (text.length <= max) return text;
+  return Array.from(text).slice(0, max).join("");
 }
 
 /** The system half: one sentence, no commentary, same language as the question. */

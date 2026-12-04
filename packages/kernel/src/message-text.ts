@@ -169,8 +169,9 @@ export function estimateTranscriptTokens(messages: unknown[]): number {
  *
  * pi-ai's AssistantMessageEvent union has NO "text" type: text streams as
  * text_delta.delta chunks, with text_end.content as the non-streamed fallback.
- * `state.textSeen` resets per message_start, so a final text_end only fills in
- * when no deltas arrived. Pure and leaf-level, so a small module reads a stream
+ * `state.textSeen` resets per message_start, and the first shape to carry the
+ * message wins: a later text_end or monolithic text event is a duplicate, never
+ * a second sentence. Pure and leaf-level, so a small module reads a stream
  * without linking the whole runtime.
  */
 export function mapAssistantMessageEvent(
@@ -182,9 +183,10 @@ export function mapAssistantMessageEvent(
     return { type: "text", content: ame.delta };
   }
   if (ame?.type === "text_end" && !state.textSeen && typeof ame.content === "string" && ame.content) {
+    state.textSeen = true;
     return { type: "text", content: ame.content };
   }
-  if (ame?.type === "text" && typeof ame.text === "string" && ame.text) {
+  if (ame?.type === "text" && !state.textSeen && typeof ame.text === "string" && ame.text) {
     // Defensive: some pi-ai versions emitted a monolithic "text" event.
     state.textSeen = true;
     return { type: "text", content: ame.text };

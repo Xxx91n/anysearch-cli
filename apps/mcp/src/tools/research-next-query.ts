@@ -6,11 +6,12 @@
 // call writes one sentence and nothing else.
 //
 // Every configuration fault reads as "no model": the research call stops after
-// round 1 and still returns what it found. A side call must never be the reason
-// a research call fails, so each fault leaves one diagnostic line naming it.
+// round 1 and still returns what it found. A machine with no model at all is the
+// ordinary unconfigured case and stays quiet; a HALF configuration leaves one
+// redacted line naming the missing piece, once per gap per process.
 
 import { NEXT_QUERY_TIMEOUT_MS, askNextQuery, type HostEnv, type LlmSession, type NextResearchQuery } from "@anysearch-cli/kernel";
-import type { ResolvedLlmConfig } from "@anysearch-cli/store";
+import { formatLlmConfigGap, type ResolvedLlmConfig } from "@anysearch-cli/store";
 import { buildLlmSession, llmSessionOptions } from "../llm-session.js";
 import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.js";
 import type { McpToolState } from "../tool-state.js";
@@ -65,18 +66,21 @@ export async function createResearchNextQuerySource(
     writeRedactedDiagnostic("[anysearch] research_web next-question config: " + describe(e));
     return null;
   }
-  // The ticket's rule: provider, model and key all have to resolve. An absent
-  // key is not a credential pi-ai could fill in later — the resolver already
-  // folded the provider's own env and the user credential file into `apiKey`.
+  // Provider, model and key all have to resolve. An absent key is not a
+  // credential pi-ai could fill in later — the resolver already folded the
+  // provider's own env and the user credential file into `apiKey`.
   if (!cfg.provider || !cfg.model || !cfg.apiKey) {
-    // No model at all is the ordinary unconfigured machine, not a fault: stay
-    // quiet. A HALF configuration is the one worth naming, with the missing
-    // piece said once per process rather than once per call.
+    // No model at all is the ordinary unconfigured machine: stay quiet. A half
+    // configuration is the one worth naming. The provider/model gap reuses the
+    // store's wording (it names the file or layer that is half-written); a
+    // missing key has no file record, so it is named here. The dedupe key is the
+    // gap itself: once the machine is fixed into a DIFFERENT gap, that one is
+    // worth saying.
     if (cfg.provider || cfg.model || cfg.apiKey) {
-      let missing = "api key";
-      if (!cfg.provider) missing = "provider";
-      else if (!cfg.model) missing = "model";
-      warnNoModel("research-next-query-no-model", "research_web next-question needs a model: no " + missing + " configured");
+      const gap = cfg.provider && cfg.model
+        ? "no api key configured"
+        : formatLlmConfigGap(cfg) ?? "no model configured";
+      warnNoModel("research-next-query-no-model:" + gap, "research_web next-question needs a model: " + gap);
     }
     return null;
   }

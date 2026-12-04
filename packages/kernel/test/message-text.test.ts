@@ -158,3 +158,9 @@ test("the legacy monolithic text event is still honored", () => {
   assert.deepEqual(mapAssistantMessageEvent({ type: "text", text: "legacy" }, state), { type: "text", content: "legacy" });
   assert.equal(state.textSeen, true, "a monolithic text counts as seen");
 });
+
+test("a text_end followed by a legacy text event is not appended twice", () => {
+  const state = { textSeen: false };
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "one sentence" }, state), { type: "text", content: "one sentence" });
+  assert.equal(mapAssistantMessageEvent({ type: "text", text: "one sentence" }, state), null, "the same message is not read twice");
+});

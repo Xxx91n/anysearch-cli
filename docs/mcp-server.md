@@ -164,7 +164,8 @@ after the round it already has — no provider or model configured, a missing
 key, `ANS_LLM_BASE_URL` without `ANS_LLM_API`, a session that cannot be built, a
 timeout, an empty reply, or a sentence already asked. A half configuration —
 one of provider, model or key present — leaves one redacted line on stderr
-naming the missing piece, once per process; a machine with no model at all stays
+naming the missing piece (the store's own sentence when a file or layer is
+half-written), once per gap per process; a machine with no model at all stays
 quiet. The merged results are returned as usual; the model never gets to fail the
 search. The session is a
 one-shot build per research call and does not enter `ans_chat`'s client cache,

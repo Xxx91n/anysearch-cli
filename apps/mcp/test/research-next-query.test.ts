@@ -238,6 +238,36 @@ async function main() {
   }
 
   {
+    // The provider/model gap is described by the store, which knows which file or
+    // layer is half-written; the tool must not paraphrase it into "no provider".
+    const half = await captureStderr(() => runResearch({
+      resolveLlmConfig: () => config({
+        provider: undefined,
+        configFiles: {
+          user: { layer: "user", status: "half", present: ["model"], diagnostics: [], displayPath: "~/.ans/config.toml" },
+          project: { layer: "project", status: "missing", present: [], diagnostics: [], displayPath: ".ans/config.toml" },
+        },
+      }),
+    }));
+    assert(half.value.searches.length === 1, "a half-written file is no model either");
+    assert(
+      half.text.includes("The user config file sets model but not provider."),
+      "the line carries the store's own sentence, naming the file and the missing key (got: " + half.text.trim() + ")",
+    );
+  }
+
+  {
+    // The dedupe key is the gap, not "a warning happened once": fixing one gap
+    // into a different one must speak again.
+    const otherGap = await captureStderr(() => runResearch({
+      resolveLlmConfig: () => config({ provider: undefined, apiKey: undefined }),
+    }));
+    assert(otherGap.value.searches.length === 1, "a model with no provider and no key is no model");
+    assert(otherGap.text.includes("needs a model:"), "a different gap gets its own line");
+    assert(!otherGap.text.includes("no api key configured"), "and it does not repeat the previous gap's line");
+  }
+
+  {
     const h = await runResearch({
       resolveLlmConfig: () => config({ baseUrl: "http://127.0.0.1:1234/v1", api: undefined }),
     });
