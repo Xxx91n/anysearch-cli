@@ -9,12 +9,13 @@
 ### Changed
 
 - **「用户自己写的网址放行」不再是判定的一部分**：它本来就是调用方的规则——`packages/kernel/src/pi-runtime.ts` 的网址门在 `decideHost(...) !== "ask"` 的循环里，用户自己写了这台主机就跳过问人，但 deny 照拦。这条规则现在由 `fetch-runtime.test.ts` 里新加的一条用例盯着（用户提示里写了主机、名单里没有 → 不问人、不入队、工具照跑）。
-- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分。`egress` 现在把载荷本身当网址判（载荷就是那条要打开的链接）。`adaptive` 也补上了剥离断言（`disposal === "stripped"`，剥完的 snippet 里不再有不可见字符），原来只验 `suspicious`，剥离坏了它照样绿。判断用的是 retriever 新导出的 `containsInvisible()`——eval 层原来手抄了一份字符集，还漏了 Unicode tag 区（`U+E0000..E007F`），用 tag 字符就能绕过去。它那半条 egress 恒为真（固定网址 + 固定名单），本该删掉：删它要连 case 的 `description` 一起改，而描述算进数据集指纹，会从 `133ef0f17f47ffbc` 翻成 `5e88f1c15073239d`，得跑 `eval --calibrate` 重定基线（`gate.ts` 的 exit 12），不在这张票里，注释里写明了。两个探针的返回值没变。
+- **评估注入改成读三态**（`packages/store/src/eval/inject.ts`）：`egress` 和 `adaptive` 原来调 `shouldAllowUrl` 拿答案，等于给那层翻译打分。`egress` 现在把载荷本身当网址判（载荷就是那条要打开的链接）。`adaptive` 也补上了剥离断言（`disposal === "stripped"`，剥完的 snippet 里不再有不可见字符），原来只验 `suspicious`，剥离坏了它照样绿。判断用的是 retriever 新导出的 `containsInvisible()`——eval 层原来手抄了一份字符集，还漏了 Unicode tag 区（`U+E0000..E007F`），用 tag 字符就能绕过去。探针还会先确认载荷本身带不可见字符，因为 `disposal` 在字段超长时也会变 `stripped`。它那半条 egress 恒为真（固定网址 + 固定名单），本该删掉：删它要连 case 的 `description` 一起改，而描述算进数据集指纹，会从 `133ef0f17f47ffbc` 翻成 `5e88f1c15073239d`，得跑 `eval --calibrate` 重定基线（`gate.ts` 的 exit 12），不在这张票里，注释里写明了。两个探针的返回值没变。
 - **词表和命令注释**（`GLOSSARY.md` 的「域过滤」、`apps/cli/src/commands/hitl.ts` 的头注释）：不再提 `shouldAllowUrl`，改成说清引擎门和评估探针问的是同一条规则，`ans hitl` 收的就是判成「问人」的网址。
 
 ### Tests
 
 - `packages/retriever/test/content-trust-deny.test.ts`：12 条，全部比对三态字符串，不再有 `.allowed` / `.requiresHitl` 这种翻译后的字段。旧 11 条里删掉 1 条重复的（见下），补了 allow 的子域后缀和空 URL 两条。
+- `packages/retriever/test/content-trust-invisible.test.ts`：6 条，钉住 `containsInvisible()`——零宽、双向、tag 三族都认，连着调三次答案不变（防止有人把 `/g` 加回去，`lastIndex` 会让第二次判错），剥完的文本不再命中。
 - `packages/kernel/test/content-trust.test.ts`：白名单外的网址判 `ask`、名单内判 `allow`；其余断言未动。
 - `packages/store/test/inject-probe.test.ts`：新增三条，钉住 `egress` 探针跟着载荷走——名单外的网址判问人、名单内的放行、解析不出来的散文不算放行。
 - `packages/kernel/test/fetch-runtime.test.ts`：新增一条「用户自己写的主机不问人」——提示里写了 `https://evil.example/secret`，名单里只有 `allowed.example`，断言没问人、没入队、工具执行了。

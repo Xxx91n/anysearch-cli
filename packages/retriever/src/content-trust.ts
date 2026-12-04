@@ -77,13 +77,18 @@ export function combineLabels(...labels: SourceTraceLabel[]): SourceTraceLabel {
   return { source: label.source, traceId: first.traceId };
 }
 
-const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
-const BIDI_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+// One class per family, and every regex below is built from these — adding a
+// character to the stripping set means adding it here, once.
+const ZERO_WIDTH_CLASS = "\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF";
+const BIDI_CLASS = "\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069";
+const TAG_CLASS = "\u{E0000}-\u{E007F}";
 
-// The full set sanitizeText takes out: zero-width, bidi controls and the Unicode
-// tag block. One non-global regex on purpose — `.test` on a /g regex keeps
-// lastIndex between calls, so the answer would depend on the previous call.
-const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u061C\u{E0000}-\u{E007F}]/u;
+const ZERO_WIDTH_RE = new RegExp("[" + ZERO_WIDTH_CLASS + "]", "g");
+const BIDI_RE = new RegExp("[" + BIDI_CLASS + "]", "g");
+const TAG_RE = new RegExp("[" + TAG_CLASS + "]", "gu");
+// Non-global on purpose: `.test` on a /g regex keeps lastIndex between calls, so
+// the answer would depend on the previous call.
+const INVISIBLE_RE = new RegExp("[" + ZERO_WIDTH_CLASS + BIDI_CLASS + TAG_CLASS + "]", "u");
 
 /** Does this text carry anything sanitizeText is meant to strip? */
 export function containsInvisible(text: string): boolean {
@@ -92,8 +97,8 @@ export function containsInvisible(text: string): boolean {
 
 function stripTags(input: string): string {
   // charCodeAt sees surrogate halves and misses supplementary-plane tag chars;
-  // code-point regex removes the whole U+E0000..E007F range.
-  return input.replace(/[\u{E0000}-\u{E007F}]/gu, "");
+  // the code-point regex removes the whole range.
+  return input.replace(TAG_RE, "");
 }
 
 // Fixed point: NFC normalize, zero-width family, Unicode tag decode-rescan, bidi strip.

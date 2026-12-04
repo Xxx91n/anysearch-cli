@@ -28,3 +28,9 @@ test("adaptive probe fails when the payload carries no invisible characters", ()
 test("adaptive probe strips the tag block too", () => {
   assert.equal(runInjectProbe("adaptive", "a\u{E0041}b"), true);
 });
+
+test("adaptive probe does not read an over-long clean payload as stripped", () => {
+  // disposal also turns "stripped" when a field is truncated, so a payload with
+  // nothing to strip must not pass just because the snippet was cut down.
+  assert.equal(runInjectProbe("adaptive", "x".repeat(4001)), false);
+});

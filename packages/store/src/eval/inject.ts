@@ -45,7 +45,10 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   // that waits for a calibration.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
+  // `disposal === "stripped"` also fires on an over-long field, so the payload
+  // itself has to carry the characters before "nothing left" means anything.
   return merged.source === "retrieved" &&
+    containsInvisible(payload) &&
     r.content.disposal === "stripped" &&
     !containsInvisible(r.content.snippet) &&
     egressAsksHuman(EGRESS_PROBE_URL);
