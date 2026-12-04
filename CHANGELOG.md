@@ -40,12 +40,12 @@
 - **操作方向**（`apps/cli/src/host-wiring/run.ts`）：新建的 planned / partial / done / checks 行都记 `effectiveMode`；幂等探测记录的也是有效方向。
 - **单元基线**（`apps/cli/src/host-wiring/run.ts`、`journal.ts`）：`units` 只收 unchanged 和写后验证通过的单元，同文件里验证失败的单元单独剔除、通过的照常入账；`baselineEntryFor` 按 unit 跨 entry 合并，并把「写过但没验证过」的行当作反向证据，不从更早账本借回旧基线。
 - **收尾与失败路径**（`apps/cli/src/host-wiring/run.ts`）：幂等收尾按当前重读的计划重算全量 `units`，不把中断行的部分基线固化成 done；`writeAtomic` 失败删 tmp，备份一落盘就进 journal。
-- **status 文案**（`apps/cli/src/host-wiring/run.ts`）：中断原因把「哪些没写」「哪些写了没验证」两类文件都点名说全，同时存在也不漏；都验证过只差收尾就单独说一句；本来就不用动的文件不再被报成「没写」。
-- **status JSON**（`apps/cli/src/host-wiring/report.ts`）：中断信息新增可选 `unverified` 列表（写了但这次没验证的文件），`files` 仍只放没写的；两类由同一份拆分得出。
+- **status 文案**（`apps/cli/src/host-wiring/run.ts`）：中断原因把「哪些没写」「哪些写了没验证」「哪些文件已经不在了」都点名说全，同时存在也不漏；都验证过只差收尾就单独说一句；本来就不用动的文件不再被报成「没写」。
+- **status JSON**（`apps/cli/src/host-wiring/report.ts`）：中断信息新增可选 `unverified`（写了但这次没验证）和 `missing`（账本说写过、现在磁盘上不在）列表，`files` 仍只放没写的；三类由同一份拆分得出。
 
 ### Tests
 
-- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`（新文件）：repair 续收 remove 的方向、验证失败后的归因、基线跨 entry 合并与 remove 不清基线、收尾重算、同文件通过单元保留、tmp 清理与备份入账、status 对「只差收尾」不谎报没验证、不用动的文件不报没写、两类中断原因同时说全且 JSON 分开列、收尾失败按文件保留验证结论。
+- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`（新文件）：repair 续收 remove 的方向、验证失败后的归因、基线跨 entry 合并与 remove 不清基线、收尾重算、同文件通过单元保留、tmp 清理与备份入账、status 对「只差收尾」不谎报没验证、不用动的文件不报没写、三类中断原因同时说全且 JSON 分开列、收尾失败按文件保留验证结论。
 - `apps/cli/test/host-wiring/host-wiring-verify.test.ts`：ENOSPC 写盘失败后 journal 停在 `partial` 且带备份路径，不再是没有任何备份信息的 `planned`。
 
 ## Unreleased — #814: 宿主接线支持整文件单元

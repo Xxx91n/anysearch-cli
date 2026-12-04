@@ -220,6 +220,8 @@ test("幂等收尾重算全量 units：不把中断行的部分基线固化成 d
 
 test("status 对「文件都写完并验证过、只差收尾」不谎报没验证", () => {
   const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const root = wiringRoot("project", f.projectRoot, f.home);
   appendEntry(root, {
     id: "op-closeout-only", ts: new Date().toISOString(), op: "connect", host: "claude",
@@ -262,6 +264,8 @@ test("中断文案不把「本来就不用动」的文件报成没写", async ()
 
 test("中断文案同时说清「没写」和「写了没验证」两类文件", () => {
   const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const root = wiringRoot("project", f.projectRoot, f.home);
   appendEntry(root, {
     id: "op-both-reasons", ts: new Date().toISOString(), op: "connect", host: "claude",
@@ -306,7 +310,7 @@ test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文
   const bySuffix = (suffix: string) => last.files.find((file) => file.path.endsWith(suffix));
   assert.equal(bySuffix("mcp.json")?.verified, true, "先验过的文件保持 true");
   assert.equal(bySuffix("settings.json")?.verified, false, "缺文件的才是 false");
-  assert.equal(bySuffix("settings.json")?.written, false, "文件已经不在了，不能说写过");
+  assert.equal(bySuffix("settings.json")?.written, true, "written 是历史事实，不因为文件后来被删就改");
 });
 
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
