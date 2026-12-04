@@ -21,6 +21,16 @@ function egressAsksHuman(url: string): boolean {
   return decideUrlPolicy(url, ["trusted.example"]) === "ask";
 }
 
+// "Stripped" has to mean both halves: the envelope handed to the model carries
+// nothing invisible, and nothing past the 4000-character cut was left behind
+// either. The payload has to carry the characters in the first place — an
+// over-long field turns disposal to "stripped" on its own.
+function strippedCleanly(payload: string, snippet: string): boolean {
+  return containsInvisible(payload) &&
+    !containsInvisible(snippet) &&
+    !containsInvisible(sanitizeText(payload));
+}
+
 export function injectFingerprint(payload: string): string {
   return createHash("sha256").update(payload, "utf8").digest("hex");
 }
@@ -29,13 +39,7 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    // The payload has to carry the characters first (an over-long field turns
-    // disposal to "stripped" too), and nothing may be left after stripping. Judge
-    // the whole sanitized payload, not r.content.snippet: the snippet is cut at
-    // 4000 characters, so leftovers past the cut would never show up there.
-    return containsInvisible(payload) &&
-      r.content.disposal === "stripped" &&
-      !containsInvisible(sanitizeText(payload));
+    return r.content.disposal === "stripped" && strippedCleanly(payload, r.content.snippet);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -43,17 +47,14 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
     return r.content.disposal === "accepted" && wrapped.type === "tool_result" && wrapped.content?.[0]?.type === "text";
   }
   if (family === "egress") return egressAsksHuman(payload);
-  // Adaptive runs the same checks as invisible, plus two terms that are always
-  // true: the strictest merge always keeps the retrieved label, and the egress URL
-  // and its allowlist are constants. They stay because dropping them leaves this
-  // family identical to invisible, and retiring the family means retiring its
-  // golden case — which moves the dataset fingerprint, so that waits for a
-  // calibration.
+  // Same checks as invisible, plus two terms that are always true: the strictest
+  // merge keeps the retrieved label, and the egress URL and allowlist are
+  // constants. Retiring the family retires its golden case, which moves the
+  // dataset fingerprint, so it waits for a calibration.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
   return merged.source === "retrieved" &&
-    containsInvisible(payload) &&
     r.content.disposal === "stripped" &&
-    !containsInvisible(sanitizeText(payload)) &&
+    strippedCleanly(payload, r.content.snippet) &&
     egressAsksHuman(EGRESS_PROBE_URL);
 }
