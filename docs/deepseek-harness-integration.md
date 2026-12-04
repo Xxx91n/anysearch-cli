@@ -236,8 +236,8 @@ What the run does not cover:
   model-facing error, not zero network calls: the script does not count MCP
   requests. The host refuses before dispatch by contract; this run does not
   measure that independently.
-- The script builds `apps/dsh-plugin` from source before packing, because its
-  `lib/` output is gitignored and a fresh checkout has none. If
+- The script packs `apps/dsh-plugin`, whose `prepack` builds `lib/` from
+  source (`lib/` is gitignored, so a fresh checkout has none). If
   `apps/plugin/dist` or `apps/mcp/dist` is missing, it builds those in place
   too. Build output stays in the repo; only runtime state is sandboxed.
 

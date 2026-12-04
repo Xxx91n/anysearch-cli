@@ -431,10 +431,9 @@ async function main() {
 
   const token = createHash("sha256").update(String(Math.random())).digest("hex").slice(0, 32);
 
-  // lib/ is gitignored, so a fresh checkout has no entry file. Build from
-  // source before packing; otherwise the tarball loads no plugin at all.
-  console.log("building apps/dsh-plugin from source before packing...");
-  runOrFail("pnpm", ["-C", "apps/dsh-plugin", "build"]);
+  // lib/ is gitignored, but the package's prepack builds it from source before
+  // the tarball is written, so packing is the only step needed here.
+  console.log("packing apps/dsh-plugin (prepack builds lib/ from source)...");
   runOrFail("pnpm", ["-C", "apps/dsh-plugin", "pack", "--pack-destination", temp]);
   const tarballs = (await readdir(temp)).filter((f) => f.endsWith(".tgz"));
   must(tarballs.length === 1, `expected one packed tarball, found ${tarballs.length}`);
