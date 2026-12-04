@@ -10,9 +10,9 @@
 //   3. 冲突基线：每个单元记录「上次我们写入的规范化内容」，用户后来改过就是
 //      当前 != 基线 → 保留现场，不盲目套旧备份。
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
 import { hostFilePath, type HostDef } from "./hosts.js";
 
@@ -283,13 +283,16 @@ export function shortHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 16);
 }
 
+/** 备份目录名：<wiring 根>/backups/<entryId>/<文件>.bak；写、扫、认、文案共用。 */
+export const BACKUP_DIR_NAME = "backups";
+
 /**
  * 写前备份：把原文复制到 backups/<entry-id>/<序号-文件名>.bak，原文件一个
  * 字节不动。返回备份绝对路径；原文件不存在 → undefined（新建的文件本来就没有
  * 「写前状态」可恢复）。
  */
 export function backupFile(root: string, entryId: string, targetPath: string, original: string): string | undefined {
-  const backupDir = join(root, "backups", entryId);
+  const backupDir = join(root, BACKUP_DIR_NAME, entryId);
   mkdirSync(backupDir, { recursive: true });
   // 文件名带序号防同目录多文件撞名（.codex/config.toml 之类有目录层）。
   const flat = targetPath.replace(/[\\/:*?"<>|]/g, "_");
@@ -303,4 +306,64 @@ export function backupFile(root: string, entryId: string, targetPath: string, or
     // chmod 不可用的平台不阻断，权限尽量收紧。
   }
   return backupPath;
+}
+
+/** 保留最近几代；改窗口就是改产品策略，测试里钉着 20。 */
+export const BACKUP_KEEP_GENERATIONS = 20;
+
+/**
+ * 备份文件归哪一代：看路径形状 .../backups/<entryId>/<文件>.bak。
+ * Design: 不比绝对根 — 项目或 home 搬过家以后旧账本里还是旧根，按前缀比会把旧代
+ * 全判成别人的，一轮清空窗口。
+ */
+function backupOwnerId(backupPath: string): string | undefined {
+  const dir = dirname(backupPath);
+  if (basename(dirname(dir)) !== BACKUP_DIR_NAME) return undefined;
+  return basename(dir);
+}
+
+/**
+ * 备份清理：只动 <root>/backups/<entryId>/ 这一层，删收尾完成、出了窗口、不是
+ * 这次的、也没被别的账本行指着的旧代。
+ * Design: 中断中的永远不删 — repair 还要靠它；账本里没有的目录和散落文件不碰 —
+ * 宁可多留一代，也不猜哪份是别人的。
+ */
+export function pruneBackups(root: string, currentEntryId: string): void {
+  const backupsDir = join(root, BACKUP_DIR_NAME);
+  if (!existsSync(backupsDir)) return;
+  const { entries } = readJournal(root);
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  // dirent 对符号链接和 Windows junction 都报 isDirectory=false，所以这里只留下真目录。
+  const dirsPresent = new Set(
+    readdirSync(backupsDir, { withFileTypes: true })
+      .filter((dirent) => dirent.isDirectory())
+      .map((dirent) => dirent.name),
+  );
+  const referenced = new Set<string>();
+  for (const entry of entries) {
+    for (const file of entry.files) {
+      if (!file.backup) continue;
+      const owner = backupOwnerId(file.backup);
+      if (owner && owner !== entry.id) referenced.add(owner);
+    }
+  }
+  // 窗口只数本根里真有备份目录的 done 代；别的 scope 和纯探针记录不占代数。
+  const generations = entries
+    .filter((entry) => entry.status === "done" && dirsPresent.has(entry.id))
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const keptIds = new Set(
+    generations.slice(Math.max(0, generations.length - BACKUP_KEEP_GENERATIONS)).map((entry) => entry.id),
+  );
+  keptIds.add(currentEntryId);
+
+  for (const name of dirsPresent) {
+    const entry = byId.get(name);
+    if (!entry) continue;
+    if (entry.status !== "done" || keptIds.has(entry.id) || referenced.has(entry.id)) continue;
+    try {
+      rmSync(join(backupsDir, name), { recursive: true, force: true });
+    } catch {
+      // 删不掉（被占用/没权限）就下一轮再试，别挡住别的代。
+    }
+  }
 }
