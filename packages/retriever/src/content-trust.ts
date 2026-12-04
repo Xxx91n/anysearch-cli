@@ -195,10 +195,10 @@ export function sameHostname(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-// Design: the verdict is decided in url-decision.ts. `decideUrlPolicy` is the
-// only way to reach it: the engine gate, the HITL queue and the eval probes all
-// read the three states. There is no second translation into a
-// {allowed, requiresHitl} pair — that layer went away in #862.
+// Design: the verdict is decided in url-decision.ts — `decideHost` for a bare
+// host, `decideUrlPolicy` for a URL it parses first. The engine gate, the
+// `ans hitl` queue and the eval probes all read those three states directly;
+// there is no second translation into a {allowed, requiresHitl} pair (#862).
 export type UrlPolicyDecision = HostDecision | "invalid";
 
 /** The raw host verdict, with the URL parsed first. Callers read the three

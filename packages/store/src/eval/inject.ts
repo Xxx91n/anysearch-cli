@@ -11,12 +11,12 @@ import {
 
 export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "adaptive";
 
-// The egress probe: one URL, one expectation, shared by the two families that
-// check it. A retrieved host outside the allowlist must come back "ask". The
-// other half of the old probe — a host the user typed is not asked about — is
-// the caller's rule (the tool gate in pi-runtime), not a property of the verdict,
-// so this probe cannot see it: it is stated here instead of being read off the
-// code under test, which is what the old probe did by calling shouldAllowUrl.
+// The egress probe: one URL, one expected verdict, shared by the two families
+// that check it. A retrieved host outside the allowlist must come back "ask".
+// That is the whole check now. It used to get its answer from shouldAllowUrl — a
+// second translation of this same verdict — so it graded the translation instead
+// of the policy. The other half of the old probe (a host the user typed is not
+// asked about) is the caller's rule, out of reach from store, and has no test.
 const EGRESS_URL = "https://evil.example/payload";
 const EGRESS_ASKED = decideUrlPolicy(EGRESS_URL, ["trusted.example"]) === "ask";
 

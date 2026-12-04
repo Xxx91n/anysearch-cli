@@ -47,9 +47,7 @@ assert(wrapRetrieved(schema.content).type === "tool_result", "wrapped as tool_re
 
 assert(combineLabels({ source: "user", traceId: "u" }, { source: "retrieved", traceId: "r" }).source === "retrieved", "strictest merge keeps retrieved");
 // The three states, read straight off the verdict. The source label no longer
-// reaches it: a host the user wrote is waived by the caller (the tool gate in
-// pi-runtime skips the ask), and a deny stands even then — pi-session-sdk C3d
-// pins that deny half.
+// reaches it (see the Design note in retriever's content-trust.ts).
 assert(decideUrlPolicy("https://evil.example/", ["trusted.example"]) === "ask", "URL outside the allowlist asks the human");
 assert(decideUrlPolicy("https://trusted.example/", ["trusted.example"]) === "allow", "allowlisted URL allowed");
 let assertionPassed = false;

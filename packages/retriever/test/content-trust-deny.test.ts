@@ -1,11 +1,7 @@
 // golden: deny is a first-class channel — checked first, beats any allow.
-// The three states are asserted as decideUrlPolicy returns them. Two things this
-// file used to assert are gone with the label: "deny 压 user 标签" and "user
-// 标签放行". Neither is a property of the verdict any more — the label only ever
-// mattered at the caller, which waives an "ask" for a host the user wrote and
-// never a "deny". That caller rule lives in packages/kernel/src/pi-runtime.ts;
-// its deny half is pinned by pi-session-sdk C3d, its waive half has no test yet
-// (it had none before this change either).
+// The three states, asserted as decideUrlPolicy returns them. The label no longer
+// reaches the verdict (see the Design note in src/content-trust.ts), so the two
+// label cases this file used to cover are not expressible here.
 // Run: npx tsx packages/retriever/test/content-trust-deny.test.ts
 import { decideUrlPolicy } from "../src/content-trust";
 
