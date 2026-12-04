@@ -134,7 +134,8 @@ export function lastEntryForHost(
   return latest;
 }
 
-/** 该宿主最近一次带 checks 的结论；后来的无 checks 记录不把它盖掉。 */
+/** 该宿主最近一次能说明验证状态的记录：带 checks 的实测，或只带 skipped 的跳过原因；
+ *  后来既无 checks 也无 skipped 的普通记录不会把它盖掉。 */
 export function lastChecksEntryForHost(
   host: HostDef,
   projectRoot: string,

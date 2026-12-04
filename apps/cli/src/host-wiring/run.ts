@@ -531,18 +531,24 @@ function renderVerifyChecks(checks: JournalCheck[], limitation?: string): string
   return lines;
 }
 
+/** 一次探测带回来的结论：checks、环境限制、没跑的原因。 */
+type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
+
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
 function appendChecksEntry(
   roots: ReadonlySet<string>,
-  base: Omit<JournalEntry, "ts" | "checks" | "skipped">,
-  checks: JournalCheck[],
-  skipped?: string,
+  base: Omit<JournalEntry, "ts" | "checks" | "skipped" | "limitation">,
+  outcome: VerifyOutcome,
 ): void {
   // 一层都没跑但知道为什么（instruction 宿主）也要落一行，status 离线才读得到。
-  if (checks.length === 0 && !skipped) return;
+  if (outcome.checks.length === 0 && !outcome.skipped) return;
   const entry: JournalEntry = {
-    ...base, ts: new Date().toISOString(), checks,
-    ...(skipped ? { skipped } : {}),
+    ...base,
+    ts: new Date().toISOString(),
+    // 没跑的层没有 checks 这一项，跟 JournalEntry 的注释保持一致。
+    ...(outcome.checks.length > 0 ? { checks: outcome.checks } : {}),
+    ...(outcome.limitation ? { limitation: outcome.limitation } : {}),
+    ...(outcome.skipped ? { skipped: outcome.skipped } : {}),
   };
   for (const root of roots) appendEntry(root, entry);
 }
@@ -552,14 +558,11 @@ function recordVerifyEntry(
   op: HostOp,
   hostId: string,
   roots: ReadonlySet<string>,
-  checks: JournalCheck[],
-  limitation?: string,
-  skipped?: string,
+  outcome: VerifyOutcome,
 ): void {
   appendChecksEntry(roots, {
     id: newEntryId(), op, host: hostId, status: "done", files: [],
-    ...(limitation ? { limitation } : {}),
-  }, checks, skipped);
+  }, outcome);
 }
 
 /** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */
@@ -754,9 +757,9 @@ export async function runHostOperation(
     // Design: 幂等路径的 checks 另起一条 done 记录 — 不碰配置写入的基线（units 空），
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
-      const { checks, limitation, skipped } = await probeAndReport();
-      recordVerifyEntry(op, host.id, roots, checks, limitation, skipped);
-      return finish(checksAllOk(checks) ? 0 : 1);
+      const outcome = await probeAndReport();
+      recordVerifyEntry(op, host.id, roots, outcome);
+      return finish(checksAllOk(outcome.checks) ? 0 : 1);
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
     // 否则 status 会永远催修复。没有中断就是纯幂等。
@@ -937,14 +940,14 @@ export async function runHostOperation(
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
-  const { checks, limitation, skipped } = await probeAndReport();
-  appendChecksEntry(roots, { ...finalEntry, limitation }, checks, skipped);
+  const outcome = await probeAndReport();
+  appendChecksEntry(roots, { ...finalEntry }, outcome);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) human(line + "\n");
 
   // ---- 收尾 ----
-  if (verified && checksAllOk(checks)) {
+  if (verified && checksAllOk(outcome.checks)) {
     human(`${opLabel}完成。备份在 host-wiring\\backups\\${entryId}\\ 下。\n`);
     if (op !== "remove") {
       human("待办（配置写入不代表宿主已生效）：\n");
@@ -1036,7 +1039,6 @@ function verificationFromChecks(
   live: boolean,
   limitation?: string,
 ): HostStatusVerificationBlock {
-  if (checks.length === 0) return uncheckedVerification(live ? "本次没有可验证的接线层" : undefined);
   const ok = checksAllOk(checks);
   return {
     state: ok ? "ok" : "failed",

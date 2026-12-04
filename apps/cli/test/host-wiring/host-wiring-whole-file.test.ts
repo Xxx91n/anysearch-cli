@@ -11,6 +11,7 @@ import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
+import { readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
 import { fixture } from "./materials.js";
 
 const ROW_ID = "whole-file-fixture";
@@ -273,6 +274,19 @@ test("connect 后离线 status 也记得跳过原因", async (t) => {
   });
   assert.equal(result.code, 0);
   assert.match(result.report?.hosts[0].verification?.detail ?? "", /跳过探测|instruction/);
+});
+
+test("跳过原因落盘：journal 有 skipped，没有空 checks", async (t) => {
+  const f = fixture();
+  register(t, row());
+  await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "session",
+    verifyIo: { productRoot: "not-used" },
+  });
+  const entries = readJournal(wiringRoot("project", f.projectRoot, f.home)).entries
+    .filter((entry) => entry.host === ROW_ID && entry.skipped);
+  assert.ok(entries.length > 0, "journal 里应有跳过原因");
+  assert.ok(!("checks" in entries[entries.length - 1]!), "没跑的层不写 checks 字段");
 });
 
 test("instruction 宿主不跑任何探测层，不会记假失败", async (t) => {
