@@ -1038,11 +1038,8 @@ export async function runHostOperation(
       for (const unit of actingUnits) human(`  ${actionMark("remove")} ${unit.unit.id}：${unit.note}\n`);
       const record = fileRecords.find((r) => r.path === file.absPath);
       if (record) {
-        record.backup = backupPath;
         record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
-        record.afterHash = undefined;
         record.written = true;
-        record.verified = true;
       }
       const earlyCheck = verifyRemovedFile(file);
       earlyChecks.set(file.absPath, earlyCheck);

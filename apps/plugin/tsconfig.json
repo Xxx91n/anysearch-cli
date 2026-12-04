@@ -11,7 +11,12 @@
     "declaration": true,
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@anysearch-cli/plugin/capabilities": [
+        "./src/capabilities.ts"
+      ]
+    }
   },
   "include": [
     "src/**/*.ts"

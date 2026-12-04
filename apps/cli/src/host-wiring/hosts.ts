@@ -2,6 +2,7 @@
 // 候选命令用完整安装自带的 bin（装一次就全有，不用另装全局插件包），各宿主
 // 的 schema、matcher、envelope 按真实协议保留，不做宿主间通用化。
 
+import { renderCliSkillCommands, renderCliSkillTriggers } from "@anysearch-cli/plugin/capabilities";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -145,21 +146,11 @@ the tool names other hosts see do not exist here.
 
 ## When to use
 
-- The user asks to search the web, research a topic, or check current events
-- The user needs citations before relying on a result
-- The user wants earlier research from local memory
-- The answer should come from the organization's own knowledge base
-- The work needs several steps, or the results are worth keeping
+${renderCliSkillTriggers()}
 
 ## Commands
 
-- \`ans search --json "<query>"\` searches the web across several sources,
-  drops duplicates and merges the ranked lists. Read the JSON on stdout.
-- \`ans chat -p "<prompt>"\` runs one agent turn with retrieval. It can call
-  tools in a row and answers with citations when the sources provide them.
-- \`ans consolidate --session <id>\` or \`ans consolidate --memory <id>\` saves
-  selected materials as long-term knowledge. A scope is required; there is no
-  "consolidate everything". It applies by default; add \`--dry-run\` to preview.
+${renderCliSkillCommands()}
 
 ## Rules
 
@@ -258,8 +249,8 @@ export const HOSTS: Record<string, HostDef> = {
     ],
   },
   // 以下两个是纯 instruction 宿主：不接 MCP、没有钩子，只落一份只读规则档。
-  // 技能根用宿主自己的目录，不共用 `.agents/skills`；wired 宿主先不装这份技能
-  //（插件形态已经带 SKILL.md），追加行是数据不是代码。
+  // Design: 技能根用宿主自己的目录，不共用 `.agents/skills`；wired 宿主先不装
+  // 这份技能（插件形态已经带 SKILL.md）——追加行是数据不是代码。
   windsurf: {
     id: "windsurf",
     title: "WindSurf",

@@ -8,7 +8,8 @@
 // 文件解析不安全（语法错）→ 该文件整体 blocked，一个字节不写。
 // 归属只看内容里的 command（接线证明，见 ownership.ts）；基线是 journal 里上次
 // 我们写入的规范化内容（写入证明，见 journal.ts）——它只决定 connect 敢不敢原地
-// replace，不决定 remove 敢不敢删。
+// replace，不决定 remove 敢不敢删。整文件单元例外：没有 command 可认，移除时
+// 原文等于候选或基线才删。
 
 import { existsSync, readFileSync } from "node:fs";
 import { HOSTS, hostFilePath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";

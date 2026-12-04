@@ -27,6 +27,9 @@
       ],
       "@anysearch-cli/retriever/providers": [
         "../../packages/retriever/src/providers/index.ts"
+      ],
+      "@anysearch-cli/plugin/capabilities": [
+        "../../apps/plugin/src/capabilities.ts"
       ]
     }
   },

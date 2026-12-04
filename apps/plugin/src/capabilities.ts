@@ -88,6 +88,27 @@ export function renderSkillDecisionTree(): string {
     .join("\n");
 }
 
+/**
+ * The `## When to use` list for the CLI-only skill. Same triggers as the MCP
+ * skill; only the commands differ.
+ */
+export function renderCliSkillTriggers(): string {
+  return CAPABILITIES.map((capability) => "- " + capability.trigger).join("\n");
+}
+
+/**
+ * The `## Commands` section for the CLI-only skill. Rows with no CLI command are
+ * omitted: the CLI face is narrower than the MCP face, and a host without MCP
+ * must not be told to call a tool it does not have.
+ */
+export function renderCliSkillCommands(): string {
+  return CAPABILITIES
+    .filter((capability) => capability.cliCommands !== undefined && capability.cliCommands.length > 0)
+    .map((capability) =>
+      "- " + capability.cliCommands!.map((command) => "`" + command + "`").join(" / ") + ": " + capability.purpose)
+    .join("\n");
+}
+
 /** The `## Capabilities` section of this package's AGENTS.md. */
 export function renderAgentsCapabilities(): string {
   const intro =
