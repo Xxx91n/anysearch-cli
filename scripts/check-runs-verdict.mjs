@@ -19,17 +19,15 @@
 // success), so the gate cannot tell a real pass from a by-design skip.
 //
 // Native-smoke and the macos spillover probe match no family, so they stay
-// outside the gate. REQUIRED_LEGS mirrors three matrices by hand: ci.yml's
-// check-build (ubuntu+windows), ci.yml's install-smoke (ubuntu+windows) and
-// ship-gate.yml's ship-gate (ubuntu+macos+windows). macOS is a blocking leg
-// again (docs/limitations.md).
+// outside the gate. macOS is a blocking leg again (docs/limitations.md).
 //
-// Each entry is the check-run name GitHub reports: the job's `name:` plus the
-// matrix value. install-smoke's job name carries its own parenthesised
-// description, so its legs read with two parentheses — that is the literal
-// check name on the PR page, not a typo (#881). Every leg here is also in a
-// family, so a leg whose job never registered reds at the discovery window
-// instead of the family check passing on its sibling.
+// Design: REQUIRED_LEGS names every OS leg the release depends on — check-build
+// and install-smoke on ubuntu+windows as well as ship-gate's three — by the
+// literal check-run name GitHub reports (job `name:` plus matrix value), because
+// the family regex only proves one leg of a job registered and a trimmed matrix
+// would then ship on its sibling's green. Mirrored by hand from ci.yml's
+// check-build/install-smoke matrices and ship-gate.yml's; install-smoke's job
+// name carries its own parenthesised description, so its legs read with two.
 
 export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
 export const REQUIRED_LEGS = [

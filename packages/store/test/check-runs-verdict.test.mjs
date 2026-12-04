@@ -10,9 +10,9 @@ import { FAMILIES, REQUIRED_LEGS, gateAction, judgeCheckRuns } from "../../../sc
 const AT = "2026-11-22T00:00:00Z";
 const run = (name, conclusion, status = "completed", startedAt = AT) => ({ name, status, conclusion, started_at: startedAt });
 
-// GitHub's check-run name for install-smoke is the job's own `name:` (which
-// carries a parenthesised description) plus the matrix value, so the real name
-// has two parentheses. The gate pins that literal name (#881).
+// GitHub's check-run name for install-smoke is its job `name:` plus the matrix
+// value — the double parenthesis is real, not a typo. Why the gate pins the
+// literal name is told once, in scripts/check-runs-verdict.mjs.
 const INSTALL_SMOKE = "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)";
 
 // One passing run per family and per blocking leg: what a healthy release sees.
@@ -98,7 +98,7 @@ test("all five families are required", () => {
 
 test("all seven blocking legs are required by name", () => {
   // Every OS leg of the full build, the installed-CLI smoke and the release
-  // smoke. Two green legs out of three is not green, and a trimmed matrix must
+  // smoke. Six green legs out of seven is not green, and a trimmed matrix must
   // not ship: this pins the list; the mirroring against ci.yml's and
   // ship-gate.yml's matrices is manual, by the ticket's order — the test that
   // read both files with regexes is gone (#406).
