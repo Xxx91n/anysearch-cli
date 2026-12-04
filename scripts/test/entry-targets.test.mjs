@@ -44,12 +44,16 @@ test("bin given as a bare string is collected", () => {
   assert.deepEqual(entryTargetsOf({ bin: "bin/ans.cjs" }), ["bin/ans.cjs"]);
 });
 
+test("bin under src is still collected, unlike a source type pointer", () => {
+  assert.deepEqual(entryTargetsOf({ bin: { ans: "./src/ans.ts" } }), ["./src/ans.ts"]);
+});
+
 test("a missing manifest declares nothing", () => {
   assert.deepEqual(entryTargetsOf({}), []);
 });
 
 test("targets that escape the tarball are rejected", () => {
-  for (const bad of ["../outside.js", "dist/../../outside.js", "/abs/index.js", "C:\\abs\\index.js"]) {
+  for (const bad of ["", "../outside.js", "dist/../../outside.js", "/abs/index.js", "C:\\abs\\index.js"]) {
     assert.equal(isTarballTarget(bad), false, bad);
   }
   for (const good of ["./dist/index.js", "bin/ans.cjs", "lib/index.js", "cordis.patch.yml"]) {

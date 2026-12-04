@@ -24,11 +24,17 @@ const SOURCE_TARGET = /^(?:\.\/)?src\//;
  * @returns {string[]} unique non-source entry targets.
  */
 export function entryTargetsOf(pkg) {
-  const targets = [pkg.main, pkg.module, pkg.types];
-  collectStrings(pkg.exports, targets);
-  if (typeof pkg.bin === "string") targets.push(pkg.bin);
-  else if (pkg.bin && typeof pkg.bin === "object") Object.values(pkg.bin).forEach((t) => targets.push(t));
-  return [...new Set(targets.filter((t) => typeof t === "string" && t && !SOURCE_TARGET.test(t)))];
+  const entries = [pkg.main, pkg.module, pkg.types];
+  collectStrings(pkg.exports, entries);
+  // bin is a runtime entry, not a type pointer: keep it even under src/ so the
+  // gate does not silently stop checking a declared command.
+  const bins = [];
+  if (typeof pkg.bin === "string") bins.push(pkg.bin);
+  else if (pkg.bin && typeof pkg.bin === "object") Object.values(pkg.bin).forEach((t) => bins.push(t));
+  return [...new Set([
+    ...entries.filter((t) => typeof t === "string" && t && !SOURCE_TARGET.test(t)),
+    ...bins.filter((t) => typeof t === "string"),
+  ])];
 }
 
 function collectStrings(node, out) {
@@ -37,8 +43,10 @@ function collectStrings(node, out) {
   else if (node && typeof node === "object") for (const value of Object.values(node)) collectStrings(value, out);
 }
 
-/** A manifest target must stay inside the tarball when joined to its root. */
+/** A manifest target must be a non-empty path inside the tarball. */
 export function isTarballTarget(target) {
   const t = String(target);
-  return !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(t) && !t.split(/[\\/]/).includes("..");
+  return t.length > 0
+    && !/^(?:[A-Za-z]:[\\/]|[\\/])/.test(t)
+    && !t.split(/[\\/]/).includes("..");
 }
