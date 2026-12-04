@@ -287,10 +287,15 @@ class RenameLandedError extends Error {
   }
 }
 
-/** 目标现在是不是就是这份内容：rename 报错时用来判断提交点过没过，不猜。 */
-function targetHoldsText(absPath: string, text: string): boolean {
+/**
+ * 目标现在是不是就是这份内容，以及我们的 tmp 还在不在。
+ * Design: 落地只看「tmp 没了 + 目标字节就是这份」— 异常可能是改名完成之后才抛的；
+ * 只看目标存在会被旧目标冒充成功，只看 tmp 没了会把别人删了 tmp 当成搬完。
+ */
+function renameLanded(tmp: string, absPath: string, content: string): boolean {
+  if (existsSync(tmp)) return false;
   try {
-    return readFileSync(absPath, "utf8") === text;
+    return readFileSync(absPath, "utf8") === content;
   } catch {
     return false;
   }
@@ -328,8 +333,8 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
       renamed = true;
     } catch (error) {
       // 改名报错不一定是没改成：注入的接缝或平台层可能在换名落地之后才抛。
-      // 目标已经是新内容就是提交点过了——按落地算，交给调用方如实归因。
-      if (!targetHoldsText(absPath, content)) throw error;
+      // 目标已经是新内容、tmp 也没了，才是提交点过了——交给调用方如实归因。
+      if (!renameLanded(tmp, absPath, content)) throw error;
       renamed = true;
       landedLate = error as Error;
     }
@@ -619,9 +624,13 @@ function foreignKeptLines(plan: HostPlan): string[] {
 /**
  * 整体退出时被一起放弃的写入/删除。一个字节都不写，那些改动也跟着作废——
  * 不点名，人就会以为只差冲突那一条。
+ * fromPath 给「写到一半撞上写前竞态」用：只算从它起还没落盘的文件，已经写成的
+ * 前序文件不能再说成放弃。
  */
-function abandonedLines(plan: HostPlan): string[] {
-  const abandoned = plan.files.flatMap((file) => file.units
+function abandonedLines(plan: HostPlan, fromPath?: string): string[] {
+  const start = fromPath === undefined ? 0 : plan.files.findIndex((file) => file.absPath === fromPath);
+  if (start < 0) return [];
+  const abandoned = plan.files.slice(start).flatMap((file) => file.units
     .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
     .map((unit) => ({ file, unit })));
   if (abandoned.length === 0) return [];
@@ -800,7 +809,7 @@ export async function runHostOperation(
   // 真跑删掉的整文件（规则档）：JSON 的 exists 要据此报 false。
   const removedPaths = new Set<string>();
   // 写前重读才发现「计划时没有、现在有了」的文件：JSON 的 exists 要据此报 true。
-  const appearedPaths = new Set<string>();
+  let appearedPath: string | undefined;
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
   const plannedTexts = new Map<string, string | null>();
   if (dryRun) {
@@ -815,7 +824,7 @@ export async function runHostOperation(
         let exists = file.exists;
         if (wrote) exists = true;
         else if (deleted) exists = false;
-        else if (appearedPaths.has(file.absPath)) exists = true;
+        else if (file.absPath === appearedPath) exists = true;
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         let afterText: string | null = null;
@@ -1017,47 +1026,41 @@ export async function runHostOperation(
 
   human(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
   let failed = false;
-  // 停下的原因，收尾要说真话：写前竞态 / 写盘失败 / 落地后报错。
-  let failure: { kind: "race" | "write" | "post-rename"; path: string } | undefined;
+  // 停下的原因，收尾要说真话：写前检查没过 / rename 落地后才报错；其余失败走默认那句。
+  let failure: { kind: "pre-write" | "post-rename"; path: string } | undefined;
+  // 写前检查没过的三种情况，处理一样：这个文件不动，也不再往下写。
+  const stopBeforeWrite = (path: string, line: string): void => {
+    human(line);
+    failed = true;
+    failure = { kind: "pre-write", path };
+  };
   for (const file of plan.files) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     let currentText = file.currentText ?? emptyTextFor(file.file.format);
     // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
     opts.write?.beforeWrite?.(file.absPath);
-    // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖
-    // 掉新内容。比对不一致 → 保留现场报冲突，绝不覆盖。
+    // Design: 每个文件写前都重读一次，不管计划时它在不在 — 计划读取后文件被
+    // 宿主/编辑器保存过，继续写会拿旧副本盖掉新内容；计划时不在、写前出现的
+    // 文件更糟：候选是照空文件算的，写下去就是静默覆盖。不一样就保留现场。
     const now = readFileOutcome(file.absPath);
     if (!file.exists) {
-      // 计划时不在的文件也一样要重读：写前出现说明别人刚建了它，而我们的候选
-      // 是照空文件算的——写下去就是静默覆盖。
       if (now.ok) {
-        appearedPaths.add(file.absPath);
-        human(`  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`);
-        failed = true;
-        failure = { kind: "race", path: file.absPath };
+        appearedPath = file.absPath;
+        stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`);
         break;
       }
       if (!now.missing) {
-        human(`  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`);
-        failed = true;
-        failure = { kind: "race", path: file.absPath };
+        stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`);
         break;
       }
-    } else {
-      if (!now.ok) {
-        const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
-        human(`  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`);
-        failed = true;
-        failure = { kind: "race", path: file.absPath };
-        break;
-      }
-      if (file.currentText !== null && now.text !== file.currentText) {
-        human(`  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
-        failed = true;
-        failure = { kind: "race", path: file.absPath };
-        break;
-      }
+    } else if (!now.ok) {
+      const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
+      stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`);
+      break;
+    } else if (file.currentText !== null && now.text !== file.currentText) {
+      stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
+      break;
     }
     // 备份（原文件存在时）。
     let backupPath: string | undefined;
@@ -1113,13 +1116,13 @@ export async function runHostOperation(
       writeAtomic(file.absPath, currentText, entryId, opts.write);
     } catch (e) {
       if (e instanceof RenameLandedError) {
-        // 提交点已经过了：文件就是新内容。报「写盘失败」是诬告；后面的文件也先不写。
+        // Design: 落地之后报错就停下，不装作成功 — 文件字节是对的，但过错在哪儿还
+        // 不知道；后面的文件先不写，这个文件按已写记账，repair 可以续。
         postCommitError = e.renameError;
         human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${postCommitError.message}；后面的文件先不写，查完这个错再跑一次本命令\n`);
       } else {
         human(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
         failed = true;
-        failure = { kind: "write", path: file.absPath };
         break;
       }
     }
@@ -1155,7 +1158,9 @@ export async function runHostOperation(
 
   if (failed) {
     let line: string;
-    if (failure?.kind === "race") {
+    if (failure?.kind === "pre-write") {
+      // 早退时点名被一起放弃的改动：不能让人以为只差上面那一条。
+      for (const abandoned of abandonedLines(plan, failure.path)) human(abandoned + "\n");
       line = `${opLabel} 停在写前检查：${failure.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (failure?.kind === "post-rename") {
       line = `${opLabel} 写到一半停了：${failure.path} 已经写成新内容，收尾时报错；剩下的文件没写。运行 ans host status ${host.id} 查看中断位置，修好这个错再用 repair 继续。\n`;

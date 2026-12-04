@@ -488,6 +488,8 @@ test("写前竞态：计划时不存在、写前出现 → 报冲突退 1，文�
   const text = f.lines.join("\n");
   assert.match(text, /写前发现文件出现了/);
   assert.match(text, /停在写前检查/);
+  assert.match(text, /这次一起放弃的改动/, "早退要把没做的改动点名");
+  assert.match(text, /mcp:anysearch/, "被放弃的单元要能看到");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), appeared, "新出现的文件原样保留");
   assert.equal(existsSync(join(wiringRoot("project", f.projectRoot, f.home), "backups")), false, "还没备份就停了");
 

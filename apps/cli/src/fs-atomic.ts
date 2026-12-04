@@ -7,7 +7,7 @@
 // or share — is retried. Exhaustion rethrows the original error: the commit point
 // stays "rename to the new name", never "rename onto something else".
 
-import { existsSync, renameSync } from "node:fs";
+import { renameSync } from "node:fs";
 
 export interface RenameRetryPolicy {
   /** First wait; doubled on every attempt. */
@@ -80,10 +80,6 @@ export function atomicRename(from: string, to: string, injected: Partial<RenameS
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      // 改名其实已经落地、错误只是晚到：Windows 上杀毒或索引器抢着句柄时，
-      // rename 可能先换好再报 EPERM/EBUSY。源不在了、目标在，就是搬完了——
-      // 按成功返回，别让调用方把「已经写进去」报成失败。
-      if (code !== undefined && retryable.has(code) && !existsSync(from) && existsSync(to)) return;
       if (code === undefined || !retryable.has(code) || now() + delay > deadline) throw error;
       sleep(delay);
       delay = Math.min(delay * 2, RENAME_RETRY_POLICY.maxDelayMs);
