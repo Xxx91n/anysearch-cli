@@ -29,6 +29,7 @@ export interface HostJsonFile {
   path: string;
   scope: "project" | "user";
   format: "jsonc" | "toml" | "markdown";
+  /** 盘上现在有没有；dry-run 不预演删除，计划动作看 units[].action。 */
   exists: boolean;
   /** 原文消息，不压成布尔（压了就丢了「为什么」）。 */
   readFailed?: string;

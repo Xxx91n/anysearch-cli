@@ -249,6 +249,10 @@ flowchart LR
 这里说的“已验证”，是指在真实宿主里跑过一轮，抓到了完整的对话记录
 （`stream-json`），不是只看接口长什么样。完整范围、日期和探针证据都在各专文里。
 
+WindSurf 和 Kiro 是 instruction 宿主：`ans host connect windsurf` 或
+`ans host connect kiro` 只写一份只读 `SKILL.md` 教 agent 跑 `ans` CLI，
+不接 MCP、不装钩子；还没有在真宿主里验证。
+
 ## 已知限制
 
 | 限制 | 影响 |

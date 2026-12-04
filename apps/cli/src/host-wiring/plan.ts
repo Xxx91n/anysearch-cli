@@ -8,10 +8,11 @@
 // 文件解析不安全（语法错）→ 该文件整体 blocked，一个字节不写。
 // 归属只看内容里的 command（接线证明，见 ownership.ts）；基线是 journal 里上次
 // 我们写入的规范化内容（写入证明，见 journal.ts）——它只决定 connect 敢不敢原地
-// replace，不决定 remove 敢不敢删。
+// replace，不决定 remove 敢不敢删。整文件单元例外：没有 command 可认，移除时
+// 原文等于候选或基线才删。
 
 import { existsSync, readFileSync } from "node:fs";
-import { hostFilePath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
+import { HOSTS, hostFilePath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { readJsoncPath, findOurItems, parseJsonc, hookEntryIsMixed } from "./jsonc-edit.js";
 import { readTomlNamedTable, findOurArrayTables, codexHookSegmentIsOurs, codexHookSegmentIsMixed, canonicalJson, parseTomlSafe } from "./toml-edit.js";
@@ -311,6 +312,33 @@ function parseFailureOf(format: HostFileDef["format"], text: string): string | u
   }
 }
 
+/**
+ * 删整份规则档前查：还有别的宿主行指着同一个路径吗？删了会把别人的接线一起弄坏。
+ * 按绝对路径比（hostFilePath 是计划和 journal 共用的唯一拼法）；坏 root 的行
+ * 自己会被 hostRootProblem 拦，这里跳过，不让一条坏数据把整份计划带崩。
+ */
+function hostsSharingPath(
+  host: HostDef,
+  absPath: string,
+  opts: { projectRoot: string; home: string; env: NodeJS.ProcessEnv },
+): string[] {
+  const sharing = new Set<string>();
+  for (const other of Object.values(HOSTS)) {
+    if (other.id === host.id) continue;
+    for (const file of other.files) {
+      try {
+        if (hostFilePath(file, opts.projectRoot, opts.home, opts.env) === absPath) {
+          sharing.add(other.id);
+          break;
+        }
+      } catch {
+        // 路径都算不出来的行不是这次 remove 的障碍。
+      }
+    }
+  }
+  return [...sharing];
+}
+
 /** 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。 */
 export function computePlan(
   host: HostDef,
@@ -395,15 +423,33 @@ export function computePlan(
         continue;
       }
       if (mode === "remove") {
-        // 整文件单元的移除要删文件（还要查别的宿主行有没有指着同一路径），
-        // 那是 T11 的活；在那之前不能把它说成「没有可动的」或直接写空文件。
+        // 整文件单元的移除就是删文件：内容等于候选（或上次写过的基线）才敢删，
+        // 有人改过就保留现场；别的宿主行还指着同一路径时整次 remove 停住，
+        // 删了会连它们的接线一起弄坏。
         if (unit.type === "whole-file") {
-          filePlan.units.push(exists
-            ? {
+          if (!exists || currentText === null) {
+            filePlan.units.push({ unit, action: "n/a", note: "文件本来就不在，无事可做（幂等）" });
+            continue;
+          }
+          const sharing = hostsSharingPath(host, absPath, { projectRoot, home, env });
+          if (sharing.length > 0) {
+            filePlan.units.push({
               unit, action: "blocked",
-              note: "整文件单元还不支持移除——文件保留原样，不删也不改",
-            }
-            : { unit, action: "n/a", note: "文件本来就不在，无事可做（幂等）" });
+              note: `还有宿主 ${sharing.join("、")} 的行指着同一个文件——删了会弄坏它们的接线，这次不删`,
+            });
+            continue;
+          }
+          const current = canonicalWholeFile(currentText);
+          if (current === candidateCanonical) {
+            filePlan.units.push({ unit, action: "remove", note: "内容就是候选，删除文件" });
+          } else if (baselineCanonical !== undefined && current === baselineCanonical) {
+            filePlan.units.push({ unit, action: "remove", note: "内容还是上次我们写的版本，删除文件" });
+          } else {
+            filePlan.units.push({
+              unit, action: "conflict", reason: "modified",
+              note: "文件内容既不是候选也不是上次我们写的版本——保留现场，不删",
+            });
+          }
           continue;
         }
         // 移除只认接线证明：内容里认得出本工具的命令才敢删；槽位空着 → 幂等。

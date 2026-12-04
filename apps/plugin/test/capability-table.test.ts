@@ -14,6 +14,8 @@ import {
   renderSkillTools,
   renderSkillDecisionTree,
   renderAgentsCapabilities,
+  renderCliSkillTriggers,
+  renderCliSkillCommands,
 } from "../src/capabilities.js";
 
 let passed = 0;
@@ -63,6 +65,23 @@ test("every render names every row", () => {
   for (const name of ["ans_search_web", "ans_research_web", "ans_recall_memory", "ans_query_knowledge", "ans_chat"]) {
     assert.ok(agents.includes("`" + name + "`"), "AGENTS.md capabilities miss " + name);
   }
+});
+
+test("CLI-only skill renders every CLI command and no MCP tool name", () => {
+  const triggers = renderCliSkillTriggers();
+  const commands = renderCliSkillCommands();
+  for (const capability of CAPABILITIES) {
+    if (!capability.cliCommands?.length) {
+      assert.ok(!triggers.includes(capability.trigger), "no CLI command means the trigger must not appear");
+      assert.ok(!commands.includes(capability.mcpTool), "no CLI command means the row must not appear");
+      continue;
+    }
+    assert.ok(triggers.includes(capability.trigger), "CLI skill misses a trigger");
+    for (const command of capability.cliCommands) {
+      assert.ok(commands.includes("`" + command + "`"), "CLI skill misses " + command);
+    }
+  }
+  assert.ok(!commands.includes("ans_"), "a host without MCP must not be told to call an ans_* tool");
 });
 
 test("AGENTS.md fail-open section names every tool", () => {

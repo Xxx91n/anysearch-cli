@@ -23,6 +23,24 @@
 - 模型写的问句好不好，没人保证。压法是只增不删：第 1 轮永远是原问题，跨轮去重照旧，失败即停，句子截到 200 字。
 - 换题要 provider、model、key 三样都解析得到；连本地不要 key 的端点也算「没有模型」。
 
+## Unreleased — #816: 只读规则档落数据（instruction 宿主）
+
+一句话说清：**不接 MCP 的宿主也能用上 ans：`ans host connect windsurf` / `ans host connect kiro` 写一份 `<宿主技能根>/ans/SKILL.md`，只教 agent 跑 `ans` CLI。它是一条正常的宿主行，接入/修复/移除都按同一套单元规则走；移除时内容等于候选或基线才删文件，别的宿主行还指着同一路径就 blocked 并点名。**
+
+### Changed
+
+- **instruction 宿主**（`apps/cli/src/host-wiring/hosts.ts`）：新增 `windsurf` / `kiro` 两行，`tier: "instruction"`，目标 `.windsurf/skills/ans/SKILL.md` / `.kiro/skills/ans/SKILL.md`；正文由 `@anysearch-cli/plugin/capabilities` 的 CLI 列渲染，frontmatter `name: ans`，不写 `ans_*` 工具，也不碰 `AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / `CODEBUDDY.md`。
+- **移除整文件**（`apps/cli/src/host-wiring/plan.ts`、`run.ts`）：内容等于候选或基线才删；删完收走空目录；别的宿主行指同一路径时 `blocked`，点名宿主，不删任何东西。`--json` 的 `exists` 保持「盘上现况」，dry-run 不预演删除，计划动作看 `units[].action`。
+- **模板检查**（`apps/plugin/test/host-templates.test.ts`）：集合相等改成只对 wired 宿主要求模板。
+
+### Tests
+
+- `apps/cli/test/host-wiring/host-wiring-whole-file.test.ts`：add / unchanged / replace / conflict / remove、跨宿主同路径 blocked、删后空目录、dry-run 与真跑 JSON、生成正文过 `validateSkillDirectory`。
+- `apps/plugin/test/capability-table.test.ts`：CLI 渲染只出有 CLI 命令的行，正文不出现 `ans_*` 工具名。
+
+### Known limits
+
+- WindSurf / Kiro 还没在真宿主里跑过；注册表里暂时没有两个宿主共用同一技能路径的行，跨宿主守卫由测试里的合成行覆盖。
 
 ## Unreleased — #860: 深研不再把同一句话换个后缀再问
 

@@ -2,6 +2,7 @@
 // 候选命令用完整安装自带的 bin（装一次就全有，不用另装全局插件包），各宿主
 // 的 schema、matcher、envelope 按真实协议保留，不做宿主间通用化。
 
+import { renderCliSkillCommands, renderCliSkillTriggers } from "@anysearch-cli/plugin/capabilities";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -127,6 +128,39 @@ const CODEX_FILES_UNITS: UnitDef[] = [
   },
 ];
 
+/**
+ * instruction 宿主的只读规则档：教 agent 跑 `ans` CLI。这些宿主不接 MCP，
+ * `ans_*` 工具不存在，所以正文只写命令行，不写工具名。
+ * Design: 候选是数据不是代码——加宿主只加一行，不新增渲染器；正文用 CLI 的
+ * 稳定动词（search / chat / consolidate），参数细节留给 `ans --help`。
+ */
+const INSTRUCTION_SKILL = `---
+name: ans
+description: Search the web, run a retrieval-augmented chat, and save selected materials as long-term knowledge with the \`ans\` command-line tool. Use when the user asks to look something up, needs a quick answer, or wants results kept for later.
+---
+
+# ans
+
+Use the \`ans\` CLI from the shell. This host has no anysearch MCP tools, so
+the tool names other hosts see do not exist here.
+
+## When to use
+
+${renderCliSkillTriggers()}
+
+## Commands
+
+${renderCliSkillCommands()}
+
+## Rules
+
+- Prefer \`--json\` with \`ans search\`: stdout is one JSON document, notes go
+  to stderr.
+- Do not invent ids. Pass a session id or stored material ids you actually hold.
+- Exit code 2 means the arguments are wrong; read stderr instead of retrying.
+- If \`ans\` is missing, say so; do not claim a search happened.
+`;
+
 /** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
 const ANTIGRAVITY_MATCHER = "call_mcp_tool|.*ans_.*|.*search_web|.*research_web|.*recall_memory|.*query_knowledge";
 const ANTIGRAVITY_CANDIDATE = {
@@ -211,6 +245,39 @@ export const HOSTS: Record<string, HostDef> = {
       {
         scope: "user", relPath: ".gemini/antigravity-cli/hooks.json", format: "jsonc",
         units: [{ type: "json-key", id: "named:anysearch", path: ["anysearch"], candidate: ANTIGRAVITY_CANDIDATE }],
+      },
+    ],
+  },
+  // 以下两个是纯 instruction 宿主：不接 MCP、没有钩子，只落一份只读规则档。
+  // Design: 技能根用宿主自己的目录，不共用 `.agents/skills`；wired 宿主先不装
+  // 这份技能（插件形态已经带 SKILL.md）——追加行是数据不是代码。
+  windsurf: {
+    id: "windsurf",
+    title: "WindSurf",
+    tier: "instruction",
+    todoAfterConnect: [
+      "重启 WindSurf 后才会重新读取技能目录。",
+      "规则档教 agent 跑 ans CLI；这台宿主没有 MCP 工具，ans_* 名字用不了。",
+    ],
+    files: [
+      {
+        scope: "user", relPath: ".windsurf/skills/ans/SKILL.md", format: "markdown",
+        units: [{ type: "whole-file", id: "skill:ans", candidate: INSTRUCTION_SKILL }],
+      },
+    ],
+  },
+  kiro: {
+    id: "kiro",
+    title: "Kiro",
+    tier: "instruction",
+    todoAfterConnect: [
+      "重启 Kiro 后才会重新读取技能目录。",
+      "规则档教 agent 跑 ans CLI；这台宿主没有 MCP 工具，ans_* 名字用不了。",
+    ],
+    files: [
+      {
+        scope: "user", relPath: ".kiro/skills/ans/SKILL.md", format: "markdown",
+        units: [{ type: "whole-file", id: "skill:ans", candidate: INSTRUCTION_SKILL }],
       },
     ],
   },

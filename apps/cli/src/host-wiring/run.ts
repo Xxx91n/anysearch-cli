@@ -7,7 +7,7 @@
 //   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
@@ -131,8 +131,8 @@ function applyUnit(
   try {
     if (format === "markdown") {
       if (u.type !== "whole-file") return { ok: false, message: "markdown 文件里只支持整文件单元" };
-      if (action === "remove") return { ok: false, message: "整文件单元不支持移除" };
-      // 整份文件就是候选内容：新增和替换都直接覆盖。
+      // 整份文件就是候选内容：新增和替换都直接覆盖。移除在写循环里被
+      // isFileRemoval 接走删文件，不会走到这里。
       return { ok: true, text: u.candidate };
     }
     if (format === "jsonc") {
@@ -222,6 +222,22 @@ function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPla
   );
 }
 
+/** 这次方向是不是把整份文件删掉（instruction 宿主的规则档）。 */
+function isFileRemoval(file: HostPlan["files"][number], mode: PlanMode): boolean {
+  if (mode !== "remove") return false;
+  const acting = actingUnitsOf(file, mode);
+  return acting.length > 0 && acting.every((unit) => unit.unit.type === "whole-file");
+}
+
+/** 删完文件顺手收走空目录；目录里还有别的文件就留着，别动别人的东西。 */
+function removeEmptyParent(absPath: string): void {
+  try {
+    rmdirSync(dirname(absPath));
+  } catch {
+    // 非空、本来就不在或没权限：留着，删文件本身已经到位。
+  }
+}
+
 /** unchanged 的单元已经等于候选，可以直接算「我们写过的」。
  *  remove 方向的计划只有 remove / n/a，不会有 unchanged，调用方也不用再传方向。 */
 function unchangedBaselines(plan: HostPlan): Record<string, string> {
@@ -248,6 +264,8 @@ function expectedCanonicals(units: UnitPlan[], mode: PlanMode): Map<string, stri
  * afterHash 用）。文件本来不存在且没有写入 → null。
  */
 function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): string | null {
+  // 整文件移除的计划后状态是「文件不在」，没有文本可算——这不是编辑失败。
+  if (isFileRemoval(file, mode)) return null;
   const acting = actingUnitsOf(file, mode);
   if (file.currentText === null && acting.length === 0) return null;
   let text = file.currentText ?? emptyTextFor(file.file.format);
@@ -337,6 +355,15 @@ function verifyFile(
   return { ok: problems.length === 0, problems, failedIds };
 }
 
+/** 整文件移除的写后验证：目标就是「文件不在」，不在才算过。 */
+function verifyRemovedFile(file: HostPlan["files"][number]): FileVerifyResult {
+  const failedIds = new Set(file.file.units.map((unit) => unit.id));
+  const read = readFileOutcome(file.absPath);
+  if (!read.ok && read.missing) return { ok: true, problems: [], failedIds: new Set() };
+  if (read.ok) return { ok: false, problems: ["文件还在，没删掉"], failedIds };
+  return { ok: false, problems: [`文件读不回来（${read.message}），删没删不确认`], failedIds };
+}
+
 /** 一个单元当前「我们的条目」canonical（验证用；没有 → undefined）。 */
 function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; message?: string } {
   try {
@@ -395,8 +422,9 @@ function readFileOutcome(absPath: string): FileReadOutcome {
   }
 }
 
-/** 文件不在，是否已经算到位：remove 的目标就是条目不在（不是删文件）。
- *  将来 remove 支持删整文件时，这里要跟着重想——那时「不在」也可能只是删了一半。 */
+/** 文件不在，是否已经算到位：remove 的目标就是「没有我们的东西」——普通宿主的
+ *  条目不在，instruction 宿主的整份规则档被删掉了。写到一半时文件还在，会走
+ *  下面的逐单元验证，不会拿「不在」蒙混过去。 */
 function removalAchieved(op: HostOp, present: boolean): boolean {
   return op === "remove" && !present;
 }
@@ -742,6 +770,8 @@ export async function runHostOperation(
   const human = opts.json ? err : out;
   const afterTexts = new Map<string, string>();
   const backups = new Map<string, string>();
+  // 真跑删掉的整文件（规则档）：JSON 的 exists 要据此报 false。
+  const removedPaths = new Set<string>();
   // dry-run 的计划后文本只算一次：guard 和 afterHash 共用，n 个文件不再重放两遍。
   const plannedTexts = new Map<string, string | null>();
   if (dryRun) {
@@ -751,6 +781,11 @@ export async function runHostOperation(
     if (opts.json) {
       const files: HostJsonFile[] = plan.files.map((file) => {
         const wrote = afterTexts.has(file.absPath);
+        const deleted = removedPaths.has(file.absPath);
+        // exists 只说「盘上现在有没有」：dry-run 不预演删除，计划动作看 units[].action。
+        let exists = file.exists;
+        if (wrote) exists = true;
+        else if (deleted) exists = false;
         // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
         // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
         let afterText: string | null = null;
@@ -759,9 +794,9 @@ export async function runHostOperation(
         return fileToJson(file, {
           beforeText: file.currentText,
           afterText,
-          exists: wrote ? true : file.exists,
-          ...(dryRun ? {} : { written: wrote }),
-          ...(wrote && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
+          exists,
+          ...(dryRun ? {} : { written: wrote || deleted }),
+          ...((wrote || deleted) && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
         });
       });
       out(JSON.stringify(operationJson({
@@ -792,7 +827,9 @@ export async function runHostOperation(
   if (dryRun) {
     // 计划后的内容算不出来 = 我们自己的编辑逻辑出问题：不能假装预览成功。
     const broken = plan.files.filter((file) =>
-      actingUnitsOf(file, effectiveMode).length > 0 && plannedTexts.get(file.absPath) === null);
+      actingUnitsOf(file, effectiveMode).length > 0
+      && !isFileRemoval(file, effectiveMode)
+      && plannedTexts.get(file.absPath) === null);
     if (broken.length > 0) {
       for (const file of broken) {
         human(`  ! ${file.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
@@ -983,6 +1020,29 @@ export async function runHostOperation(
       // 备份已经落盘就先进 journal：后面编辑/写盘失败也不会留下没人认领的备份。
       if (backupPath) appendPartial();
     }
+    // 整文件移除：删文件本身，不是把内容编辑成空；删完顺手收走空目录。
+    if (isFileRemoval(file, effectiveMode)) {
+      try {
+        unlinkSync(file.absPath);
+      } catch (e) {
+        human(`  ! ${file.absPath}：删除失败——${(e as Error).message}\n`);
+        failed = true;
+        break;
+      }
+      removeEmptyParent(file.absPath);
+      removedPaths.add(file.absPath);
+      for (const unit of actingUnits) human(`  ${actionMark("remove")} ${unit.unit.id}：${unit.note}\n`);
+      const record = fileRecords.find((r) => r.path === file.absPath);
+      if (record) {
+        record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
+        record.written = true;
+      }
+      const earlyCheck = verifyRemovedFile(file);
+      earlyChecks.set(file.absPath, earlyCheck);
+      if (record) record.verified = earlyCheck.ok;
+      appendPartial();
+      continue;
+    }
     // 逐单元应用。
     for (const unit of actingUnits) {
       const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
@@ -1050,7 +1110,9 @@ export async function runHostOperation(
     const record = fileRecords.find((r) => r.path === file.absPath);
     if (check.ok) {
       if (record) record.verified = true;
-      human(`  ✓ ${file.absPath}：写后验证通过\n`);
+      human(isFileRemoval(file, effectiveMode)
+        ? `  ✓ ${file.absPath}：文件已删除\n`
+        : `  ✓ ${file.absPath}：写后验证通过\n`);
     } else {
       verified = false;
       for (const problem of check.problems) human(`  ! ${file.absPath}：${problem}\n`);
@@ -1081,13 +1143,17 @@ export async function runHostOperation(
     if (op !== "remove") {
       human("待办（配置写入不代表宿主已生效）：\n");
       for (const todo of host.todoAfterConnect) human(`  - ${todo}\n`);
+    } else if (removedPaths.size > 0) {
+      human("移除删掉了本工具写的规则档文件；资料、对话、账目和凭据都没动。\n");
     } else {
       human("移除只摘了本工具在宿主配置里的条目；资料、对话、账目和凭据都没动。\n");
     }
     return finish(0);
   }
   if (!verified) {
-    human(`${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
+    human(removedPaths.size > 0
+      ? `${opLabel}删完但验证没全过：文件还在或删没删不确认，看上面 ! 的行；备份在，可修复。\n`
+      : `${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
     return finish(1, [repairStep]);
   }
   human(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ans host ${op} ${host.id} --verify=${verifyLevel}。\n`);
