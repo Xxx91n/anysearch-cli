@@ -68,6 +68,9 @@ export function setRenameSeam(next: Partial<RenameSeam>): () => void {
 
 // Design: the loop rule is unchanged from #137 — the next wait is only taken when
 // it still fits in the budget, so the caller never waits past the deadline.
+// Design: a failed call never claims the rename landed — without the expected bytes
+// it cannot tell "we moved it" from "the target was already there"; whoever holds
+// the bytes proves it (host-wiring's writeAtomic).
 /** Rename with bounded exponential backoff for transient sharing violations. */
 export function atomicRename(from: string, to: string, injected: Partial<RenameSeam> = {}): void {
   const { rename, sleep, now, platform } = { ...DEFAULT_SEAM, ...renameSeam.current, ...injected };
