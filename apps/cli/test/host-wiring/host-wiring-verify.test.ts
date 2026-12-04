@@ -500,6 +500,36 @@ test("写前竞态：计划时不存在、写前出现 → 报冲突退 1，文�
   assert.equal(record?.backup, undefined, "没备份");
 });
 
+test("写前竞态发生在第二个文件：已经写成的文件不算被放弃", async () => {
+  const f = prepared();
+  const changed = "{}\n";
+  let seen = 0;
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      beforeWrite: (absPath) => {
+        seen += 1;
+        if (absPath.endsWith("settings.json")) writeFileSync(absPath, changed, "utf8");
+      },
+    },
+  });
+  assert.equal(seen, 2, "第一个文件写成之后才轮到第二个");
+  assert.equal(result.code, 1);
+  const text = f.lines.join("\n");
+  assert.match(text, /写前发现内容变了/);
+  assert.match(text, /这次一起放弃的改动/);
+  const abandoned = text.slice(text.indexOf("这次一起放弃的改动"));
+  assert.match(abandoned, /settings\.json/, "被放弃的是第二个文件");
+  assert.ok(!abandoned.includes("mcp:anysearch"), "已经写成的文件不算放弃");
+  assert.match(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), /anysearch/, "第一个文件已经写成");
+  assert.equal(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"), changed, "第二个文件保留现场");
+
+  const entry = lastEntry(f);
+  assert.equal(entry.status, "partial");
+  assert.equal(entry.files.find((file) => file.path.endsWith("mcp.json"))?.written, true, "第一个文件按已写记账");
+  assert.equal(entry.files.find((file) => file.path.endsWith("settings.json"))?.written, false, "第二个文件没写");
+});
+
 test("rename 落地后才报的错：不报「写盘失败」，按已写记账，退 1", async () => {
   const f = prepared();
   const result = await runHostOperation("connect", "claude", {

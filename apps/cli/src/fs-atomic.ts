@@ -74,13 +74,20 @@ export function atomicRename(from: string, to: string, injected: Partial<RenameS
   const retryable = platform === "win32" ? WINDOWS_RETRYABLE_RENAME_CODES : POSIX_RETRYABLE_RENAME_CODES;
   const deadline = now() + RENAME_RETRY_POLICY.budgetMs;
   let delay = RENAME_RETRY_POLICY.initialDelayMs;
+  let firstError: unknown;
   for (;;) {
     try {
       rename(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === undefined || !retryable.has(code) || now() + delay > deadline) throw error;
+      firstError ??= error;
+      // Design: 重试用尽抛第一次的错 — 后面的尝试可能因为源已经不在而报 ENOENT，
+      // 那是重试自己造出来的错，拿它归因会把共享冲突说成「文件不见了」。
+      // 这里也不猜「改名其实已经成功」：失败的调用证明不了目标已是新内容，落地
+      // 与否交给掌握预期字节的调用方核对（host-wiring 的写盘那步）。
+      if (code === undefined || !retryable.has(code)) throw error;
+      if (now() + delay > deadline) throw firstError;
       sleep(delay);
       delay = Math.min(delay * 2, RENAME_RETRY_POLICY.maxDelayMs);
     }

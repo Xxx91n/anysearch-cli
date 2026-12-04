@@ -279,17 +279,17 @@ function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): stri
   return text;
 }
 
-/** rename 已经把文件换成新内容、异常发生在提交点之后：不能再报成「写盘失败」。 */
+/** rename 已经把文件换成新内容、异常发生在改名完成之后：不能再报成「写盘失败」。 */
 class RenameLandedError extends Error {
-  constructor(readonly renameError: Error) {
-    super(renameError.message);
+  constructor(cause: Error) {
+    super(cause.message, { cause });
     this.name = "RenameLandedError";
   }
 }
 
 /**
- * 目标现在是不是就是这份内容，以及我们的 tmp 还在不在。
- * Design: 落地只看「tmp 没了 + 目标字节就是这份」— 异常可能是改名完成之后才抛的；
+ * 改名是不是真的完成了，以及我们的 tmp 还在不在。
+ * Design: 只看「tmp 没了 + 目标字节就是这份」— 异常可能是改名完成之后才抛的；
  * 只看目标存在会被旧目标冒充成功，只看 tmp 没了会把别人删了 tmp 当成搬完。
  */
 function renameLanded(tmp: string, absPath: string, content: string): boolean {
@@ -312,7 +312,6 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
   const base = absPath.split(/[\\/]/).pop() ?? "file";
   const tmp = join(dirname(absPath), `.${base}.tmp-anshost-${entryId}`);
   let renamed = false;
-  let landedLate: Error | undefined;
   try {
     (seam.writeFile ?? ((path: string, text: string) => writeFileSync(path, text, "utf8")))(tmp, content);
     try {
@@ -332,11 +331,11 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
       atomicRename(tmp, absPath, seam.rename ?? {});
       renamed = true;
     } catch (error) {
-      // 改名报错不一定是没改成：注入的接缝或平台层可能在换名落地之后才抛。
-      // 目标已经是新内容、tmp 也没了，才是提交点过了——交给调用方如实归因。
+      // 改名报错不一定是没改成：注入的接缝或平台层可能在换名完成之后才抛。
+      // 目标已经是新内容、tmp 也没了，才算改名完成——交给调用方如实归因。
       if (!renameLanded(tmp, absPath, content)) throw error;
       renamed = true;
-      landedLate = error as Error;
+      throw new RenameLandedError(error as Error);
     }
   } finally {
     // 失败路径不留没人认领的 tmp：rename 没成（或写 tmp 本身就失败）就删。
@@ -344,7 +343,6 @@ function writeAtomic(absPath: string, content: string, entryId: string, seam: Ho
       try { unlinkSync(tmp); } catch { /* 本来就没建出来，或已经被删 */ }
     }
   }
-  if (landedLate) throw new RenameLandedError(landedLate);
 }
 
 interface FileVerifyResult {
@@ -622,20 +620,16 @@ function foreignKeptLines(plan: HostPlan): string[] {
 }
 
 /**
- * 整体退出时被一起放弃的写入/删除。一个字节都不写，那些改动也跟着作废——
- * 不点名，人就会以为只差冲突那一条。
- * fromPath 给「写到一半撞上写前竞态」用：只算从它起还没落盘的文件，已经写成的
- * 前序文件不能再说成放弃。
+ * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
+ * 只传还没落盘的文件：写前竞态中途停下时，已经写成的前序文件不能再说成放弃。
  */
-function abandonedLines(plan: HostPlan, fromPath?: string): string[] {
-  const start = fromPath === undefined ? 0 : plan.files.findIndex((file) => file.absPath === fromPath);
-  if (start < 0) return [];
-  const abandoned = plan.files.slice(start).flatMap((file) => file.units
+function abandonedLines(files: HostPlan["files"]): string[] {
+  const abandoned = files.flatMap((file) => file.units
     .filter((unit) => unit.action === "add" || unit.action === "replace" || unit.action === "remove")
     .map((unit) => ({ file, unit })));
   if (abandoned.length === 0) return [];
   return [
-    "这次一起放弃的改动（冲突处理完再跑一次）：",
+    "这次一起放弃的改动（处理完上面这些再跑一次）：",
     ...abandoned.map(({ file, unit }) => `  ${actionMark(unit.action)} ${file.absPath} → ${unit.unit.id}：${unit.note}`),
   ];
 }
@@ -645,7 +639,7 @@ function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
-    ...abandonedLines(plan),
+    ...abandonedLines(plan.files),
   ];
 }
 
@@ -1026,15 +1020,12 @@ export async function runHostOperation(
 
   human(`${opLabel} ${host.id}——改动如下（写前已备份原文）：\n`);
   let failed = false;
-  // 停下的原因，收尾要说真话：写前检查没过 / rename 落地后才报错；其余失败走默认那句。
-  let failure: { kind: "pre-write" | "post-rename"; path: string } | undefined;
-  // 写前检查没过的三种情况，处理一样：这个文件不动，也不再往下写。
-  const stopBeforeWrite = (path: string, line: string): void => {
-    human(line);
-    failed = true;
-    failure = { kind: "pre-write", path };
-  };
-  for (const file of plan.files) {
+  // 停下的原因，收尾要说真话：写前检查没过 / 改名完成之后才报错；其余失败走默认那句。
+  let stop:
+    | { kind: "pre-write"; path: string; remaining: HostPlan["files"] }
+    | { kind: "post-rename"; path: string }
+    | undefined;
+  for (const [index, file] of plan.files.entries()) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     let currentText = file.currentText ?? emptyTextFor(file.file.format);
@@ -1044,22 +1035,24 @@ export async function runHostOperation(
     // 宿主/编辑器保存过，继续写会拿旧副本盖掉新内容；计划时不在、写前出现的
     // 文件更糟：候选是照空文件算的，写下去就是静默覆盖。不一样就保留现场。
     const now = readFileOutcome(file.absPath);
+    let preWriteProblem: string | undefined;
     if (!file.exists) {
       if (now.ok) {
         appearedPath = file.absPath;
-        stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`);
-        break;
-      }
-      if (!now.missing) {
-        stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`);
-        break;
+        preWriteProblem = `  ! ${file.absPath}：写前发现文件出现了（计划时还没有）——保留现场不覆盖，重新跑一次本命令再试\n`;
+      } else if (!now.missing) {
+        preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
       }
     } else if (!now.ok) {
       const why = now.missing ? "文件已经不在" : `文件可能被锁/权限变了（${now.message}）`;
-      stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`);
-      break;
+      preWriteProblem = `  ! ${file.absPath}：写前重读失败——${why}，这个文件不动\n`;
     } else if (file.currentText !== null && now.text !== file.currentText) {
-      stopBeforeWrite(file.absPath, `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`);
+      preWriteProblem = `  ! ${file.absPath}：写前发现内容变了（计划读取后有人保存过）——保留现场不覆盖，重新跑一次本命令再试\n`;
+    }
+    if (preWriteProblem) {
+      human(preWriteProblem);
+      failed = true;
+      stop = { kind: "pre-write", path: file.absPath, remaining: plan.files.slice(index) };
       break;
     }
     // 备份（原文件存在时）。
@@ -1111,15 +1104,15 @@ export async function runHostOperation(
     }
     if (failed) break;
     // 原子写盘。
-    let postCommitError: Error | undefined;
     try {
       writeAtomic(file.absPath, currentText, entryId, opts.write);
     } catch (e) {
       if (e instanceof RenameLandedError) {
-        // Design: 落地之后报错就停下，不装作成功 — 文件字节是对的，但过错在哪儿还
-        // 不知道；后面的文件先不写，这个文件按已写记账，repair 可以续。
-        postCommitError = e.renameError;
-        human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${postCommitError.message}；后面的文件先不写，查完这个错再跑一次本命令\n`);
+        // Design: 改名完成之后报错就停下，不装作成功 — 文件字节是对的，但过错在
+        // 哪儿还不知道；后面的文件先不写，这个文件按已写记账，重跑本命令可以续。
+        human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${e.message}；后面的文件先不写，查完这个错再跑一次本命令\n`);
+        stop = { kind: "post-rename", path: file.absPath };
+        failed = true;
       } else {
         human(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
         failed = true;
@@ -1148,22 +1141,17 @@ export async function runHostOperation(
       }
     }
     appendPartial();
-    if (postCommitError) {
-      // 这个文件已经按已写记账（上面验证过），只是收尾报了错：停在这里，后面的不写。
-      failed = true;
-      failure = { kind: "post-rename", path: file.absPath };
-      break;
-    }
+    if (stop) break;
   }
 
   if (failed) {
     let line: string;
-    if (failure?.kind === "pre-write") {
+    if (stop?.kind === "pre-write") {
       // 早退时点名被一起放弃的改动：不能让人以为只差上面那一条。
-      for (const abandoned of abandonedLines(plan, failure.path)) human(abandoned + "\n");
-      line = `${opLabel} 停在写前检查：${failure.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
-    } else if (failure?.kind === "post-rename") {
-      line = `${opLabel} 写到一半停了：${failure.path} 已经写成新内容，收尾时报错；剩下的文件没写。运行 ans host status ${host.id} 查看中断位置，修好这个错再用 repair 继续。\n`;
+      for (const abandoned of abandonedLines(stop.remaining)) human(abandoned + "\n");
+      line = `${opLabel} 停在写前检查：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
+    } else if (stop?.kind === "post-rename") {
+      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错；剩下的文件没写。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
     } else {
       line = `${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
     }
