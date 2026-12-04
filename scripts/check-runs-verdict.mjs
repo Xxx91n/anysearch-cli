@@ -19,11 +19,29 @@
 // success), so the gate cannot tell a real pass from a by-design skip.
 //
 // Native-smoke and the macos spillover probe match no family, so they stay
-// outside the gate. REQUIRED_LEGS mirrors ship-gate.yml's matrix by hand, and
-// macOS is a blocking leg again (docs/limitations.md).
+// outside the gate. macOS is a blocking leg again (docs/limitations.md).
+//
+// Design: REQUIRED_LEGS pins every OS leg the release depends on, by the check
+// name GitHub reports — the job id or its `name:`, with the matrix value
+// appended only when that name does not already interpolate it — because a
+// family-level pass only proves one leg of that job registered, so a trimmed
+// matrix would ship on its sibling's green. Copied by hand from ci.yml's and
+// ship-gate.yml's matrices: change a matrix there, change this list in the same
+// commit.
 
 export const FAMILIES = ["check-build", "install-smoke", "test:online", "ship-gate", "memory-eval"];
-export const REQUIRED_LEGS = ["ship-gate (ubuntu-latest)", "ship-gate (macos-latest)", "ship-gate (windows-latest)"];
+// install-smoke's job name is a description, so GitHub appends the OS to it and
+// the real check name ends with two parenthesised groups.
+const INSTALL_SMOKE = "install-smoke (B2: pack -> clean install -> doctor -> domain -> search)";
+export const REQUIRED_LEGS = [
+  "check-build (ubuntu-latest)",
+  "check-build (windows-latest)",
+  INSTALL_SMOKE + " (ubuntu-latest)",
+  INSTALL_SMOKE + " (windows-latest)",
+  "ship-gate (ubuntu-latest)",
+  "ship-gate (macos-latest)",
+  "ship-gate (windows-latest)",
+];
 
 const FAMILY = new RegExp("^(" + FAMILIES.join("|") + ")\\b");
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
