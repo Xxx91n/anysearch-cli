@@ -203,8 +203,7 @@ export function sameHostname(a: string, b: string): boolean {
 export type UrlPolicyDecision = HostDecision | "invalid";
 
 /** `decideHost`'s three answers, plus "invalid" for a URL that does not parse.
- * "deny" and "invalid" stop, "allow" goes, "ask" is the caller's to settle (see
- * `decideHost` for the order, including a host the user wrote). */
+ * "deny" and "invalid" stop, "allow" goes, "ask" is the caller's to settle. */
 export function decideUrlPolicy(
   url: string,
   allowlistedHosts: readonly string[],
