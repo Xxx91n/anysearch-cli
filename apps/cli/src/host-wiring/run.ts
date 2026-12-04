@@ -310,14 +310,19 @@ interface FileVerifyResult {
 function verifyFile(
   file: HostPlan["files"][number],
   expectedById: Map<string, string | undefined>,
+  knownText?: string,
 ): FileVerifyResult {
   const problems: string[] = [];
   const failedIds = new Set<string>();
   let text: string;
-  try {
-    text = readFileSync(file.absPath, "utf8");
-  } catch (e) {
-    return { ok: false, problems: [`读不回来：${(e as Error).message}`], failedIds: new Set(expectedById.keys()) };
+  if (knownText !== undefined) {
+    text = knownText;
+  } else {
+    try {
+      text = readFileSync(file.absPath, "utf8");
+    } catch (e) {
+      return { ok: false, problems: [`读不回来：${(e as Error).message}`], failedIds: new Set(expectedById.keys()) };
+    }
   }
   for (const unit of file.file.units) {
     if (!expectedById.has(unit.id)) continue; // 该单元没参与本次写入，不查
@@ -383,6 +388,18 @@ function readFileSyncSafe(absPath: string): string | null {
   }
 }
 
+type FileReadOutcome = { ok: true; text: string } | { ok: false; missing: boolean };
+
+/** 读一次就分清「不在」和「在但读不回来」；不先 stat 再 read，免得中间文件被删。 */
+function readFileOutcome(absPath: string): FileReadOutcome {
+  try {
+    return { ok: true, text: readFileSync(absPath, "utf8") };
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    return { ok: false, missing: typeof code === "string" && code === "ENOENT" };
+  }
+}
+
 /** 文件不在，是否已经算到位：remove 的目标就是条目不在（不是删文件）。
  *  将来 remove 支持删整文件时，这里要跟着重想——那时「不在」也可能只是删了一半。 */
 function removalAchieved(op: HostOp, present: boolean): boolean {
@@ -404,24 +421,18 @@ function verifyInterruptedRecord(
   const byPath = new Map<string, boolean>();
   let verified = true;
   for (const file of plan.files) {
-    // 文件在不在只算一次，收尾和 status 共用同一个事实；读失败另算，不混成「不见了」。
-    const present = existsSync(file.absPath);
-    // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
-    // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
-    if (!present) {
-      if (removalAchieved(mode, present)) {
+    // 读一次就拿到内容，也一并知道「不在」还是「在但读不回来」；校验直接用这份内容。
+    const read = readFileOutcome(file.absPath);
+    if (!read.ok) {
+      // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
+      // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
+      if (removalAchieved(mode, !read.missing)) {
         byPath.set(file.absPath, true);
         continue;
       }
       byPath.set(file.absPath, false);
       verified = false;
-      out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
-      continue;
-    }
-    if (readFileSyncSafe(file.absPath) === null) {
-      byPath.set(file.absPath, false);
-      verified = false;
-      out(`  ! ${file.absPath}：文件在，但读不回来，没法确认上次的 ${mode} 已经到位\n`);
+      out(`  ! ${file.absPath}：${read.missing ? "文件不见了" : "文件在，但读不回来"}，没法确认上次的 ${mode} 已经到位\n`);
       continue;
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
@@ -429,7 +440,7 @@ function verifyInterruptedRecord(
     const expectedUnits = mode === "remove"
       ? file.units.filter((unit) => unit.ownership !== "none")
       : file.units;
-    const check = verifyFile(file, expectedCanonicals(expectedUnits, mode));
+    const check = verifyFile(file, expectedCanonicals(expectedUnits, mode), read.text);
     byPath.set(file.absPath, check.ok);
     if (!check.ok) {
       verified = false;

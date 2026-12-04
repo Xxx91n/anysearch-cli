@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { closeInterruptedRecord } from "../../src/host-wiring/run.js";
@@ -344,6 +344,44 @@ test("remove 方向还在的文件说「没删干净」，不说「写了但没�
   const text = lines.join("\n");
   assert.match(text, /mcp\.json 的条目没删干净/);
   assert.doesNotMatch(text, /写了但没验证/);
+});
+
+test("remove 方向没动过的文件说「的条目没删」", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-remove-unwritten", ts: new Date().toISOString(), op: "remove", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false }],
+    units: {},
+  });
+
+  const lines: string[] = [];
+  runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.match(lines.join("\n"), /mcp\.json 的条目没删/);
+});
+
+test("收尾时文件在但读不回来：报读失败，不混成文件不见了", () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const plan = computePlan(HOSTS.claude, "connect", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  const entry: JournalEntry = {
+    id: "op-closeout-unreadable", ts: new Date().toISOString(), op: "connect", host: "claude", status: "partial",
+    files: plan.files.map((file) => ({
+      path: file.absPath, scope: file.file.scope, written: true, verified: true,
+    })),
+    units: {},
+  };
+  // 用目录顶替文件：existsSync 为真，读出来是 EISDIR。
+  unlinkSync(join(f.projectRoot, "mcp.json"));
+  mkdirSync(join(f.projectRoot, "mcp.json"));
+  const lines: string[] = [];
+  const ok = closeInterruptedRecord(plan, entry, f.projectRoot, f.home, (t) => lines.push(t));
+  assert.equal(ok, false, lines.join(""));
+  assert.match(lines.join("\n"), /文件在，但读不回来/);
+  assert.doesNotMatch(lines.join("\n"), /文件不见了/);
 });
 
 test("收尾失败时按文件保留验证结论：验过的仍是 true，缺文件的才是 false", async () => {
