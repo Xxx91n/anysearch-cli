@@ -154,6 +154,7 @@ test("注册表：整文件单元只能配 markdown，markdown 也只能放整�
   const wholeFileInJsonc: HostDef = {
     ...row(),
     id: "whole-file-in-jsonc",
+    tier: "wired",
     files: [{
       scope: "project", relPath: "skills/ans/SKILL.md", format: "jsonc",
       units: [{ type: "whole-file", id: "skill:ans", candidate: CANDIDATE }],
@@ -184,6 +185,26 @@ test("注册表：整文件单元只能配 markdown，markdown 也只能放整�
   };
   assert.match(hostRegistryProblem(twoWholeFiles, {}) ?? "", /只能有一个整文件单元/);
 
+  const instructionWithJsonc: HostDef = {
+    ...row(),
+    id: "instruction-with-jsonc",
+    files: [{
+      scope: "project", relPath: "config.json", format: "jsonc",
+      units: [{ type: "json-key", id: "mcp:anysearch", path: ["mcpServers", "anysearch"], candidate: {} }],
+    }],
+  };
+  assert.match(hostRegistryProblem(instructionWithJsonc, {}) ?? "", /instruction 宿主只能落 markdown/);
+
+  const instructionWithTwoFiles: HostDef = {
+    ...row(),
+    id: "instruction-with-two-files",
+    files: [
+      row().files[0],
+      { ...row().files[0], relPath: "skills/ans/other.md" },
+    ],
+  };
+  assert.match(hostRegistryProblem(instructionWithTwoFiles, {}) ?? "", /instruction 宿主只能落一份规则档/);
+
   register(t, wholeFileInJsonc);
   const result = await runHostOperation("connect", wholeFileInJsonc.id, {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
@@ -209,9 +230,22 @@ test("instruction 宿主跑 session 档会说明跳过，而不是一声不响",
   register(t, row());
   const result = await runHostOperation("connect", ROW_ID, {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "session",
+    verifyIo: { productRoot: "not-used" },
   });
   assert.equal(result.code, 0, f.lines.join(""));
   assert.match(f.lines.join(""), /跳过探测/);
+});
+
+test("instruction 宿主跑 deep 档也只打印一次跳过，不起进程层", async (t) => {
+  const f = fixture();
+  register(t, row());
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "deep",
+    verifyIo: { productRoot: "not-used" },
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.match(f.lines.join(""), /跳过探测/);
+  assert.doesNotMatch(f.lines.join(""), /进程层/);
 });
 
 test("instruction 宿主不跑任何探测层，不会记假失败", async (t) => {

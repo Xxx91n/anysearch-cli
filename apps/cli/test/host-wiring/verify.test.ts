@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { PassThrough } from "node:stream";
-import { hookCommandFor, listHostIds } from "../../src/host-wiring/hosts.js";
+import { HOSTS, hookCommandFor } from "../../src/host-wiring/hosts.js";
 import { makeProbeCwd, verifyHost } from "../../src/host-wiring/verify/index.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { SESSION_HOSTS } from "../../src/host-wiring/verify/payloads.js";
@@ -526,8 +526,9 @@ test("没写过文件的 scope / 不在册的宿主：不编 ok，直接空数�
   assert.equal(children.length, 0);
 });
 
-test("每个在册宿主都有录制载荷", () => {
-  assert.deepEqual([...SESSION_HOSTS].sort(), listHostIds().sort());
+test("每个 wired 宿主都有录制载荷", () => {
+  const wired = Object.values(HOSTS).filter((host) => host.tier === "wired").map((host) => host.id);
+  assert.deepEqual([...SESSION_HOSTS].sort(), wired.sort());
 });
 
 test("hookCommandFor 从已注册的 candidate 回读，不另造表", () => {

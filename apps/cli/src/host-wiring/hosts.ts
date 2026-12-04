@@ -232,6 +232,17 @@ export function listHostIds(): string[] {
  * 用户级复用同一个 id，得把 journal 的 units 键改成「文件 + unit.id」，那要走迁移。
  */
 export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
+  // instruction 宿主就是一份规则档：没有 MCP、没有钩子，多一份文件或换了格式
+  // 都会让验证层和「只落一份规则档」的说法对不上。
+  if (host.tier === "instruction") {
+    if (host.files.length !== 1) {
+      return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落一份规则档，现在有 ${host.files.length} 份。这是本工具的数据错，不是你的配置问题。`;
+    }
+    const file = host.files[0];
+    if (file && file.format !== "markdown") {
+      return `宿主 ${host.id} 这一行坏了：instruction 宿主只能落 markdown 规则档，${fileLocation(file, env)} 是 ${file.format} 文件。这是本工具的数据错，不是你的配置问题。`;
+    }
+  }
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
     // 整文件目标只能有一个单元：两个整文件单元会先后写同一份文件，后一个
