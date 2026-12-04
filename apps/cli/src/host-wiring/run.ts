@@ -1216,6 +1216,9 @@ function renderHostStatus(
     entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock };
   }> = [];
   const nextSteps: string[] = [];
+  // 渲染中断原因用：wiring.interrupted.files 只放没写的文件，这里留完整记录
+  // 判断「写完了但没验证」还是「都验证过了、只差收尾」。
+  const pendingInterruptions = new Map<string, JournalEntry>();
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
     if (registryProblem) {
@@ -1245,6 +1248,7 @@ function renderHostStatus(
       : { host: host.id, conflict };
     if (interrupted) {
       attention = true;
+      pendingInterruptions.set(host.id, interrupted);
       nextSteps.push(`ans host repair ${host.id}`);
     }
     let verification: HostStatusVerificationBlock;
@@ -1318,9 +1322,14 @@ function renderHostStatus(
     }
     const interrupted = wiring.interrupted;
     if (interrupted) {
-      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${
-        interrupted.files.length > 0 ? interrupted.files.join("、") + " 没写" : "有文件写了但没验证"
-      }——先跑 ans host repair ${host.id} 续上`);
+      const pending = pendingInterruptions.get(host.id);
+      const unverified = pending?.files.some((file) => file.written && !file.verified) ?? false;
+      const reason = interrupted.files.length > 0
+        ? interrupted.files.join("、") + " 没写"
+        : unverified
+          ? "有文件写了但没验证"
+          : "文件都写完并验证过了，只差收尾记录";
+      lines.push(`  ! 上次 ${interrupted.op} 中断（${interrupted.ts}）：${reason}——先跑 ans host repair ${host.id} 续上`);
     }
     for (const file of entry.files) {
       for (const unit of file.units) {

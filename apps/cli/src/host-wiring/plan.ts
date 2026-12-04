@@ -333,8 +333,9 @@ export function computePlan(
         currentText = null;
       }
     }
-    // journal 基线（同 scope 的 wiring root）：取最近一条带单元记录的——
-    // remove 的 done 行不带 units，基线要回溯到最近一次 connect/repair。
+    // journal 基线（同 scope 的 wiring root）：按 unit 跨 entry 合并；remove 的
+    // done 行不带 units，不贡献也不清掉更早的基线。unitIds 让「写过但没验证」
+    // 的行只清本文件里的单元。
     const root = wiringRoot(file.scope, opts.projectRoot, home);
     const last = baselineEntryFor(root, host.id, absPath, file.units.map((unit) => unit.id));
     const baselines = last?.units ?? {};

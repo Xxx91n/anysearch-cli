@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runHostOperation } from "./run-without-probes.js";
+import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { removeJsoncPath, parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
 import { appendEntry, baselineEntryFor, wiringRoot, type JournalEntry } from "../../src/host-wiring/journal.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK } from "./materials.js";
@@ -213,6 +213,26 @@ test("幂等收尾重算全量 units：不把中断行的部分基线固化成 d
   assert.equal(last.op, "connect");
   assert.equal(last.units?.["bogus:unit"], undefined, "中断行的假基线不带进 done");
   assert.deepEqual(Object.keys(last.units ?? {}).sort(), Object.keys(doneUnits).sort(), "按当前文件事实重算全量");
+});
+
+test("status 对「文件都写完并验证过、只差收尾」不谎报没验证", () => {
+  const f = fixture();
+  const root = wiringRoot("project", f.projectRoot, f.home);
+  appendEntry(root, {
+    id: "op-closeout-only", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [
+      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true },
+      { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: true },
+    ],
+    units: {},
+  });
+  const lines: string[] = [];
+  const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
+  assert.equal(status.code, 1, "中断仍然退 1，要人续收");
+  const text = lines.join("\n");
+  assert.ok(text.includes("只差收尾记录"), "说清是收尾缺失");
+  assert.ok(!text.includes("有文件写了但没验证"), "不诬告没验证");
 });
 
 test("rename 失败不收尾：tmp 删掉，已建的备份进 journal", async () => {
