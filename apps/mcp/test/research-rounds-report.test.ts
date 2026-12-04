@@ -1,7 +1,10 @@
-// #835 characterization: research_web's `rounds` used to be a number. The
-// `frozenHalves` literals below were captured from the handler at 0f91bb4ec
-// with the scenarios in this file; they are fixtures, not a second
-// implementation. Each test removes `rounds` from the new output and compares
+// #835 characterization, re-based by #860: research_web's `rounds` is an array
+// of per-round reports, and both halves carry the same one. #860 made the call
+// stop after the first round when no next-question source is wired, so the
+// scenarios here are one round; round 1's fields are the ones #835 froze.
+//
+// The `frozenHalves` literals below are fixtures, not a second implementation.
+// Each test removes `rounds` / `roundsStarted` from the new output and compares
 // the remaining bytes with the frozen half, then asserts the new `rounds`.
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -93,34 +96,30 @@ function envelope(spec: {
 }
 
 const RESULT_A = { url: "https://a.example/1", title: "A1", snippet: "s1", source: "tavily" };
-const RESULT_B = { url: "https://b.example/2", title: "B2", snippet: "s2", source: "tavily" };
 const RESULT_C = { url: "https://c.example/3", title: "C3", snippet: "s3", source: "exa" };
-const RESULT_D = { url: "https://d.example/4", title: "D4", snippet: "s4", source: "exa" };
 
 const FAILURE_HINT = "the upstream had a temporary problem — retry in a moment";
 
-/** Captured from the handler at 0f91bb4ec for the two scenarios below. */
-function frozenHalves(kind: "multi-round" | "unreadable"): { text: Record<string, unknown>; structured: Record<string, unknown> } {
-  if (kind === "multi-round") {
+/** What both halves said for the one-round scenarios below, `rounds` aside. */
+function frozenHalves(kind: "one-round" | "unreadable"): { text: Record<string, unknown>; structured: Record<string, unknown> } {
+  if (kind === "one-round") {
     return {
       text: {
         question: "q",
         depth: "standard",
-        rounds: 2,
-        totalResults: 2,
-        results: [RESULT_A, RESULT_B],
+        totalResults: 1,
+        results: [RESULT_A],
         citations: [
           { title: "A1", url: RESULT_A.url, source: "tavily" },
-          { title: "B2", url: RESULT_B.url, source: "tavily" },
         ],
         attribution: null,
         abstain: null,
         outcome: "answer",
-        providersQueried: ["tavily"],
-        providersCancelled: ["exa"],
-        partial: true,
+        providersQueried: ["exa", "tavily"],
+        providersCancelled: [],
+        partial: false,
         deadlineMs: 9000,
-        providerElapsedMs: { tavily: 12 },
+        providerElapsedMs: { tavily: 5 },
         credentialSources: null,
         vertical: null,
         providersFailed: ["exa"],
@@ -134,11 +133,11 @@ function frozenHalves(kind: "multi-round" | "unreadable"): { text: Record<string
         providerErrorClasses: { exa: "transient" },
         providerErrorHints: { exa: FAILURE_HINT },
         providerBuildErrors: {},
-        providersQueried: ["tavily"],
-        providersCancelled: ["exa"],
-        partial: true,
+        providersQueried: ["exa", "tavily"],
+        providersCancelled: [],
+        partial: false,
         deadlineMs: 9000,
-        providerElapsedMs: { tavily: 12 },
+        providerElapsedMs: { tavily: 5 },
         credentialSources: null,
       },
     };
@@ -147,36 +146,34 @@ function frozenHalves(kind: "multi-round" | "unreadable"): { text: Record<string
     text: {
       question: "q",
       depth: "standard",
-      rounds: 2,
-      totalResults: 2,
-      results: [RESULT_C, RESULT_D],
+      totalResults: 1,
+      results: [RESULT_C],
       citations: [
         { title: "C3", url: RESULT_C.url, source: "exa" },
-        { title: "D4", url: RESULT_D.url, source: "exa" },
       ],
       attribution: null,
       abstain: null,
       outcome: "answer",
-      providersQueried: ["exa"],
+      providersQueried: [],
       providersCancelled: [],
       deadlineMs: 9000,
       providerElapsedMs: {},
       armStateUnknown: {
-        round: 2,
-        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 2)",
+        round: 1,
+        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 1)",
       },
       credentialSources: null,
       vertical: null,
     },
     structured: {
       outcome: "answer",
-      providersQueried: ["exa"],
+      providersQueried: [],
       providersCancelled: [],
       deadlineMs: 9000,
       providerElapsedMs: {},
       armStateUnknown: {
-        round: 2,
-        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 2)",
+        round: 1,
+        message: "retriever envelope metadata missing providersQueried, providersCancelled, providersFailed (research_web round 1)",
       },
       credentialSources: null,
     },
@@ -199,7 +196,7 @@ function parseRounds(wire: Record<string, unknown>): RoundReport[] {
   return rounds as RoundReport[];
 }
 
-test("a multi-round call keeps both halves byte-identical except rounds", async () => {
+test("a one-round call keeps both halves byte-identical except rounds", async () => {
   const rounds = [
     envelope({
       queried: ["exa", "tavily"],
@@ -207,15 +204,9 @@ test("a multi-round call keeps both halves byte-identical except rounds", async 
       elapsed: { tavily: 5 },
       results: [RESULT_A],
     }),
-    envelope({
-      queried: ["tavily"],
-      cancelled: ["exa"],
-      elapsed: { tavily: 12 },
-      results: [RESULT_B],
-    }),
   ];
   const result = await capture(makeEngine(rounds))({ question: "q", depth: "standard" });
-  const frozen = frozenHalves("multi-round");
+  const frozen = frozenHalves("one-round");
 
   const text = JSON.parse(String(result.content?.[0]?.text)) as Record<string, unknown>;
   assert.equal(withoutRoundFields(text), withoutRoundFields(frozen.text));
@@ -223,11 +214,12 @@ test("a multi-round call keeps both halves byte-identical except rounds", async 
 
   const textRounds = parseRounds(text);
   const structuredRounds = parseRounds(result.structuredContent ?? {});
-  assert.equal(text.roundsStarted, 2, "two rounds actually ran");
-  assert.equal(result.structuredContent?.roundsStarted, 2);
-  assert.equal(textRounds.length, 2, "one report per readable round");
+  assert.equal(text.roundsStarted, 1, "one round actually ran: no source, no second question");
+  assert.equal(result.structuredContent?.roundsStarted, 1);
+  assert.equal(textRounds.length, 1, "one report per readable round");
   assert.deepEqual(textRounds, structuredRounds, "both halves carry the same reports");
-  assert.deepEqual(textRounds.map((round) => round.round), [1, 2]);
+  assert.deepEqual(textRounds.map((round) => round.round), [1]);
+  assert.deepEqual(textRounds.map((round) => round.query), ["q"], "the round names the query it sent");
 
   assert.deepEqual(textRounds[0].arms.queried, ["exa", "tavily"]);
   assert.deepEqual(textRounds[0].arms.answered, ["tavily"]);
@@ -236,14 +228,11 @@ test("a multi-round call keeps both halves byte-identical except rounds", async 
   assert.equal(textRounds[0].failures[0]?.hint, FAILURE_HINT);
   assert.deepEqual(textRounds[0].timing, { elapsedMs: 7, providerElapsedMs: { tavily: 5 } });
   assert.equal(textRounds[0].outcome, "answer");
-  assert.deepEqual(textRounds[1].arms.cancelled, ["exa"]);
-  assert.deepEqual(textRounds[1].timing, { elapsedMs: 7, providerElapsedMs: { tavily: 12 } });
 });
 
 test("an unreadable round keeps the old absence rules and adds no fake report", async () => {
   const rounds = [
-    envelope({ queried: ["exa"], results: [RESULT_C] }),
-    envelope({ omitArms: true, results: [RESULT_D] }),
+    envelope({ omitArms: true, results: [RESULT_C] }),
   ];
   const result = await capture(makeEngine(rounds))({ question: "q", depth: "standard" });
   const frozen = frozenHalves("unreadable");
@@ -258,7 +247,7 @@ test("an unreadable round keeps the old absence rules and adds no fake report", 
   assert.equal("partial" in (result.structuredContent ?? {}), false);
 
   const textRounds = parseRounds(text);
-  assert.equal(text.roundsStarted, 2, "the unreadable round still ran");
-  assert.deepEqual(textRounds.map((round) => round.round), [1], "only the readable round gets a report");
+  assert.equal(text.roundsStarted, 1, "the unreadable round still ran");
+  assert.deepEqual(textRounds, [], "the unreadable round gets no report");
   assert.deepEqual(textRounds, parseRounds(result.structuredContent ?? {}));
 });

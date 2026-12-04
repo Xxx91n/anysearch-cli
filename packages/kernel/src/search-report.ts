@@ -33,6 +33,8 @@ export interface AssembleSearchReportInput {
   envelope: FusedEnvelope;
   /** Read only where the envelope carries no value. */
   fallbacks?: SearchReportFallbacks;
+  /** `query` is required: a round report names the sentence it sent, and this
+   * assembler has no other honest source for it. */
   input: SearchReport["input"];
   /** True when the caller aborted, or the envelope's verdict is `cancelled`. */
   interrupted?: boolean;
@@ -72,21 +74,25 @@ function reportDetail(envelope: FusedEnvelope): SearchReportDetail {
 }
 
 /** What one round did, as a report value. Both hosts build it from facts they
- * already read: the arm lists, that round's build errors and its 1-based
- * number. Kept here so the per-round wire has one producer, not one per tool. */
+ * already read: the arm lists, that round's build errors, its 1-based number
+ * and the query it sent. Kept here so the per-round wire has one producer, not
+ * one per tool. */
 export function buildRoundReport(args: {
   envelope: FusedEnvelope;
   arms: EnvelopeArmLists;
   providerBuildErrors: Record<string, string>;
   /** 1-based, the number a reader sees. */
   round: number;
+  /** The query this round actually sent, verbatim. */
+  query: string;
 }): RoundReport {
-  const { envelope, arms, providerBuildErrors, round } = args;
+  const { envelope, arms, providerBuildErrors, round, query } = args;
   const answered = arms.queried.filter(
     (id) => !arms.failed.includes(id) && !arms.cancelled.includes(id),
   );
   return {
     round,
+    query,
     arms: {
       queried: arms.queried,
       answered,
@@ -114,7 +120,7 @@ export function assembleSearchReport(args: AssembleSearchReportInput): SearchRep
   const detail = reportDetail(envelope);
   const credentials = generation.credentialSources;
   const fileFault = credentials?.status === "resolved" ? credentials.credentialFileFault : undefined;
-  const roundReport = buildRoundReport({ envelope, arms, providerBuildErrors: generation.providerBuildErrors, round });
+  const roundReport = buildRoundReport({ envelope, arms, providerBuildErrors: generation.providerBuildErrors, round, query: input.query });
   return {
     input,
     verdict: {

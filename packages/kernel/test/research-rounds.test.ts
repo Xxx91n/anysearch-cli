@@ -15,11 +15,16 @@ import {
   RESEARCH_DEPTH_DESCRIPTION,
   RESEARCH_DEPTH_ROUNDS,
   RESEARCH_DEPTHS,
-  nextQuery,
   researchRoundCount,
   type ResearchDepth,
 } from "../src/research-depth";
-import { runResearchRounds, type ResearchRoundsEngine } from "../src/research-rounds";
+import {
+  runResearchRounds,
+  type NextQueryRound,
+  type NextResearchQuery,
+  type ResearchRoundsEngine,
+  type ResearchRoundsResult,
+} from "../src/research-rounds";
 
 function hit(url: string, title = url): NormalizedResult {
   return { url, title, snippet: "s", source: "exa" };
@@ -55,6 +60,8 @@ interface RoundSpec {
   failed?: string[];
   cancelled?: string[];
   sufficiency?: SufficiencySignal;
+  /** This round's abstain marker, when the domain gate emptied its pool. */
+  abstain?: NonNullable<FusedEnvelope["metadata"]["abstain"]>;
   credentialSources?: EnvelopeCredentialSources;
   errorRetryAfterSeconds?: Record<string, number>;
   /** What each answered arm said it took, for that round's own report. */
@@ -73,6 +80,7 @@ function envelope(spec: RoundSpec = {}): FusedEnvelope {
     elapsedMs: 1,
     outcome: spec.outcome ?? "answer",
     ...(spec.sufficiency ? { sufficiency: spec.sufficiency } : {}),
+    ...(spec.abstain ? { abstain: spec.abstain } : {}),
     ...(spec.credentialSources ? { credentialSources: spec.credentialSources } : {}),
     ...(spec.errorRetryAfterSeconds ? { providerErrorRetryAfterSeconds: spec.errorRetryAfterSeconds } : {}),
     ...(spec.elapsed ? { providerElapsedMs: spec.elapsed } : {}),
@@ -118,33 +126,78 @@ function scripted(
 function run(depth: ResearchDepth, rounds: RoundSpec[] | ((round: number) => RoundSpec), extra: {
   onSearch?: (round: number) => void;
   signal?: AbortSignal;
+  /** null = no source at all, the MCP wiring until the host model lands. */
+  nextQuery?: NextResearchQuery | null;
+  onAsked?: (round: NextQueryRound) => void;
 } = {}) {
   const script = scripted(rounds, extra.onSearch);
+  // Default: a fresh sentence every round, so the existing multi-round tests
+  // keep exercising the loop without each one writing its own source.
+  const source: NextResearchQuery | null = extra.nextQuery === undefined
+    ? ({ asked }: NextQueryRound) => "follow-up " + asked.length
+    : extra.nextQuery;
   return {
     script,
     done: runResearchRounds({
       question: "what changed",
       depth,
       ...(extra.signal ? { signal: extra.signal } : {}),
+      ...(source ? { nextQuery: (round: NextQueryRound) => { extra.onAsked?.(round); return source(round); } } : {}),
       engine: script.engine,
       progress: { rounds: 0 },
     }),
   };
 }
 
-test("each depth runs the round count it promises", async () => {
+test("each depth runs up to its round count when every round has a new question and new URLs", async () => {
   for (const depth of ["brief", "standard", "deep"] as const) {
-    const { script, done } = run(depth, [{ results: [hit("https://a.test")] }]);
+    const { script, done } = run(depth, (round) => ({ results: [hit("https://a.test/" + round)] }));
     const merged = await done;
-    assert.equal(script.searches, RESEARCH_DEPTH_ROUNDS[depth], depth + " runs its promised rounds");
-    assert.equal(merged.roundsStarted, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports the rounds it ran");
-    assert.equal(merged.roundReports.length, RESEARCH_DEPTH_ROUNDS[depth], depth + " reports every readable round");
+    const count = RESEARCH_DEPTH_ROUNDS[depth];
+    assert.equal(script.searches, count, depth + " runs its promised rounds");
+    assert.equal(merged.roundsStarted, count, depth + " reports the rounds it ran");
+    assert.equal(merged.roundReports.length, count, depth + " reports every readable round");
     assert.deepEqual(
       merged.roundReports.map((report) => report.round),
-      Array.from({ length: RESEARCH_DEPTH_ROUNDS[depth] }, (_, i) => i + 1),
+      Array.from({ length: count }, (_, i) => i + 1),
       depth + " numbers its rounds 1-based",
     );
+    assert.deepEqual(
+      merged.roundReports.map((report) => report.query),
+      ["what changed", "follow-up 1", "follow-up 2"].slice(0, count),
+      depth + " reports the query each round sent",
+    );
   }
+});
+
+test("no next-question source stops after round 1, which sends the question verbatim", async () => {
+  for (const depth of ["brief", "standard", "deep"] as const) {
+    const { script, done } = run(depth, [{ results: [hit("https://a.test/1")] }], { nextQuery: null });
+    const merged = await done;
+    assert.equal(script.searches, 1, depth + " stops after the only question it has");
+    assert.deepEqual(script.queries, ["what changed"], "round 1 sends the question verbatim, with no suffix");
+    assert.equal(merged.roundReports[0]?.query, "what changed");
+  }
+});
+
+test("a new question starts the next round, and the source sees this round's material", async () => {
+  const asked: NextQueryRound[] = [];
+  const { script, done } = run("standard", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    nextQuery: () => "a new angle",
+    onAsked: (round) => { asked.push(round); },
+  });
+  const merged = await done;
+
+  assert.deepEqual(script.queries, ["what changed", "a new angle"], "round 2 sends the new sentence");
+  assert.deepEqual(
+    merged.roundReports.map((report) => report.query),
+    ["what changed", "a new angle"],
+    "rounds[] names the sentence each round sent",
+  );
+  assert.equal(asked.length, 1, "the cap is checked before the source, so the last allowed round asks nothing");
+  assert.equal(asked[0]?.query, "what changed");
+  assert.deepEqual(asked[0]?.asked, ["what changed"]);
+  assert.deepEqual(asked[0]?.results.map((r) => r.url), ["https://a.test/0"], "the source sees this round's own results");
 });
 
 test("a correct verdict stops the loop before the configured count", async () => {
@@ -427,7 +480,15 @@ test("a throw later still reports how many rounds settled", async () => {
     providerBuildErrors: {},
   };
   await assert.rejects(
-    runResearchRounds({ question: "q", depth: "deep", engine, progress }),
+    runResearchRounds({
+      question: "q",
+      depth: "deep",
+      engine,
+      progress,
+      // A source is what makes a second round exist now; without one the loop
+      // stops after round 1 and the throw is never reached.
+      nextQuery: ({ asked }) => "q " + asked.length,
+    }),
     /boom/,
   );
   assert.equal(progress.rounds, 1, "the first round settled before the second threw");
@@ -435,8 +496,14 @@ test("a throw later still reports how many rounds settled", async () => {
 
 test("a caller's progress object cannot change the returned round count", async () => {
   const progress = { rounds: 99 };
-  const { engine } = scripted([{ results: [hit("https://a.test/1")] }]);
-  const merged = await runResearchRounds({ question: "q", depth: "standard", engine, progress });
+  const { engine } = scripted((round) => ({ results: [hit("https://a.test/" + round)] }));
+  const merged = await runResearchRounds({
+    question: "q",
+    depth: "standard",
+    engine,
+    progress,
+    nextQuery: ({ asked }) => "q " + asked.length,
+  });
   assert.equal(merged.roundsStarted, 2, "the call counts its own rounds");
   assert.equal(progress.rounds, 2, "the mirror is overwritten with the real count");
 });
@@ -455,17 +522,171 @@ test("a reused progress object starts each call from zero", async () => {
   assert.equal(progress.rounds, 0, "the first round never returned, so nothing settled");
 });
 
-test("nextQuery keeps round 0 as asked and labels later rounds 1-based", async () => {
-  assert.equal(nextQuery(0, "q"), "q");
-  assert.equal(nextQuery(1, "q"), "q (round 2)");
-  assert.equal(nextQuery(2, "q"), "q (round 3)");
-
-  const { script, done } = run("deep", [{ results: [] }]);
-  await done;
-  assert.deepEqual(script.queries, ["what changed", "what changed (round 2)", "what changed (round 3)"]);
+test("a repeated sentence stops the loop instead of asking it twice", async () => {
+  const { script, done } = run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    nextQuery: ({ asked }) => asked[0] ?? null,
+  });
+  const merged = await done;
+  assert.equal(script.searches, 1, "the question coming back unchanged ends the call");
+  assert.deepEqual(script.queries, ["what changed"]);
+  assert.equal(merged.roundsStarted, 1);
 });
 
-test("the schema's promised round counts come from the one table", () => {
+test("a padded or blank sentence is not a new question", async () => {
+  const padded = await run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    nextQuery: ({ asked }) => "  " + asked[0] + "  ",
+  }).done;
+  assert.equal(padded.roundsStarted, 1, "a padded copy of an earlier question is still a repeat");
+
+  const blank = await run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    nextQuery: () => "   ",
+  }).done;
+  assert.equal(blank.roundsStarted, 1, "whitespace alone is no question");
+
+  const nonString = await run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    nextQuery: () => 42 as unknown as string,
+  }).done;
+  assert.equal(nonString.roundsStarted, 1, "a non-string is no question");
+});
+
+test("a padded question still goes out verbatim, and its trimmed copy is a repeat", async () => {
+  const script = scripted((round) => ({ results: [hit("https://a.test/" + round)] }));
+  const merged = await runResearchRounds({
+    question: "  what changed  ",
+    depth: "deep",
+    engine: script.engine,
+    progress: { rounds: 0 },
+    nextQuery: ({ asked }) => asked[0]?.trim() ?? null,
+  });
+  assert.equal(script.searches, 1, "the trimmed copy of a padded question is still a repeat");
+  assert.deepEqual(script.queries, ["  what changed  "], "round 1 still sends the caller's exact bytes");
+  assert.equal(merged.roundReports[0]?.query, "  what changed  ");
+});
+
+test("a failing question source logs one redacted diagnostic and keeps going", async () => {
+  const original = process.stderr.write;
+  let captured = "";
+  process.stderr.write = ((chunk: unknown) => { captured += String(chunk); return true; }) as typeof process.stderr.write;
+  let merged: ResearchRoundsResult | undefined;
+  try {
+    const { done } = run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+      nextQuery: () => { throw new Error("model failed for key sk-live-abcdefghijklmnopqrstuvwxyz012345"); },
+    });
+    merged = await done;
+  } finally {
+    process.stderr.write = original;
+  }
+  assert.equal(merged?.roundsStarted, 1, "no next round after the source failed");
+  assert.deepEqual(merged?.results.map((r) => r.url), ["https://a.test/0"], "the paid material is kept");
+  assert.equal(merged?.outcome, "answer");
+  assert.match(captured, /\[anysearch\] research next-question source failed:/);
+  assert.match(captured, /\[redacted\]/);
+  assert.doesNotMatch(captured, /sk-live-abcdefghijklmnopqrstuvwxyz012345/);
+});
+
+test("a round that brings no new URL stops before the source is asked", async () => {
+  let asked = 0;
+  const { script, done } = run("deep", [{ results: [] }], {
+    nextQuery: () => "next",
+    onAsked: () => { asked++; },
+  });
+  await done;
+  assert.equal(script.searches, 1, "an empty round is not worth another call");
+  assert.equal(asked, 0, "the source is not consulted when the round brought nothing");
+});
+
+test("a round whose URLs were all seen before stops the loop", async () => {
+  const { script, done } = run("deep", [
+    { results: [hit("https://a.test/x")] },
+    { results: [hit("https://a.test/x")] },
+    { results: [hit("https://a.test/y")] },
+  ]);
+  await done;
+  assert.equal(script.searches, 2, "the repeat round ends a deep call before its third slot");
+});
+
+test("a correct verdict stops before the next question is requested", async () => {
+  let asked = 0;
+  const { script, done } = run("deep", (round) => ({
+    results: [hit("https://a.test/" + round)],
+    sufficiency: sufficiency("correct"),
+  }), {
+    nextQuery: () => "next",
+    onAsked: () => { asked++; },
+  });
+  const merged = await done;
+  assert.equal(script.searches, 1);
+  assert.equal(asked, 0, "an already-correct round does not pay for another question");
+  assert.equal(merged.lastRoundSufficiency?.verdict, "correct");
+});
+
+test("a cut arm in an early round marks the call partial while the arm list stays last-round", async () => {
+  const { done } = run("standard", [
+    { results: [hit("https://a.test/1")], cancelled: ["b"] },
+    { results: [hit("https://a.test/2")] },
+  ]);
+  const merged = await done;
+  assert.equal(merged.partial, true, "one cut round makes the whole call partial");
+  assert.deepEqual(merged.providersCancelled, [], "the arm list is still the last round's, so the two answer differently");
+  assert.deepEqual(merged.failedProviders, []);
+});
+
+test("the call-level timing table is the last readable round's, never a union", async () => {
+  const { done } = run("standard", [
+    { results: [hit("https://a.test/1")], elapsed: { exa: 5 } },
+    { results: [hit("https://a.test/2")], elapsed: { tavily: 12 } },
+  ]);
+  const merged = await done;
+  assert.deepEqual(merged.providerElapsedMs, { tavily: 12 }, "the last round's table wins");
+  assert.deepEqual(merged.roundReports[0]?.timing.providerElapsedMs, { exa: 5 }, "the earlier round keeps its own");
+});
+
+test("merged results make the call answer even when the last round says cancelled", async () => {
+  const { done } = run("standard", [
+    { results: [hit("https://a.test/1")] },
+    { outcome: "cancelled", cancelled: ["exa"] },
+  ]);
+  const merged = await done;
+  assert.equal(merged.outcome, "answer", "the pool holds a result, so the call ended with an answer");
+  assert.equal(merged.lastRoundOutcome, "cancelled", "the last readable round's own verdict is still reported");
+  assert.deepEqual(merged.providersCancelled, ["exa"]);
+});
+
+test("the abstain marker follows the last readable round while earlier results stay", async () => {
+  const marker = {
+    abstain: true as const,
+    reason: "domain_filter_empty" as const,
+    preFiltered: 3,
+    postFiltered: 0,
+    gate: "post" as const,
+  };
+  const { done } = run("standard", [
+    { results: [hit("https://a.test/1")] },
+    { abstain: marker, outcome: "abstain" },
+  ]);
+  const merged = await done;
+  assert.equal(merged.outcome, "answer");
+  assert.deepEqual(merged.lastRoundAbstain, marker, "the marker is the last round's, not a union");
+  assert.deepEqual(merged.results.map((r) => r.url), ["https://a.test/1"], "the earlier round's material stays");
+});
+
+test("a caller who leaves while the source is writing gets no further round", async () => {
+  const controller = new AbortController();
+  let sawSignal: AbortSignal | undefined;
+  const { script, done } = run("deep", (round) => ({ results: [hit("https://a.test/" + round)] }), {
+    signal: controller.signal,
+    nextQuery: (round) => {
+      sawSignal = round.signal;
+      controller.abort();
+      return "another angle";
+    },
+  });
+  await done;
+  assert.equal(sawSignal, controller.signal, "the source can see the caller's abort signal");
+  assert.equal(script.searches, 1, "the abort during the source wins over the question it returned");
+});
+
+test("the schema's depth caps come from the one table", () => {
   // KernelJsonSchemas' declared value type is `{}` for wire purity; tests read
   // its properties, so name the shape once here instead of inline at the read.
   const researchSchema = KernelJsonSchemas.research_web as {
@@ -482,6 +703,12 @@ test("the schema's promised round counts come from the one table", () => {
   );
   for (const value of Object.keys(RESEARCH_DEPTH_ROUNDS) as ResearchDepth[]) {
     assert.equal(researchRoundCount(value), RESEARCH_DEPTH_ROUNDS[value]);
-    assert.match(depth.description, new RegExp(value + " \\(" + RESEARCH_DEPTH_ROUNDS[value] + " round"));
+    // A depth is a cap now, not a promise: the copy has to say "at most".
+    assert.match(depth.description, new RegExp(value + " \\(at most " + RESEARCH_DEPTH_ROUNDS[value] + " round"));
   }
+  assert.match(depth.description, /stops early when a round brings no new URLs/);
+  // All three stop reasons live in one constant; a two-way or `correct` stop
+  // missing from the model-facing copy would be a lie the loop tells.
+  assert.match(depth.description, /the evidence is already enough/);
+  assert.match(depth.description, /there is no new question/);
 });

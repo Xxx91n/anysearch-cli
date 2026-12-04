@@ -33,8 +33,8 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     mcpTool: "research_web",
-    purpose: "Deep research: runs for several rounds, checks the sources and writes up what it found.",
-    trigger: "The question needs several rounds of searching and a written answer",
+    purpose: "Deep research: returns merged results, with the citations in its text output, and an evidence check.",
+    trigger: "You need citations before relying on the result",
   },
   {
     mcpTool: "recall_memory",

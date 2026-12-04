@@ -51,7 +51,7 @@
 - **检索报告**:一次检索的收据。薄层写这次问了谁、怎么结束的、哪条臂失败、池子短没短、跑了多久、用的哪一代凭据；明细里放一页结果、答案和引用。工具返回的文本和 `structuredContent`、CLI 的 `ans search --json` 与终端人读都由这一份值产出：前两者只在 serializer 的 null 占位表上不同，CLI 视图则按老文档的键序和恒在键单独排一遍，人读由 renderer 逐行渲染（代码里叫 `SearchReport` / `serializeSearchReport` / `serializeCliSearchReport` / `renderSearchHuman`）。
   _Avoid_: 报告对象、响应模型、输出 DTO
 
-- **轮次报告**:检索报告里的一轮干了什么：轮次、臂名单、这一轮的失败、耗时、结局、够不够用的判断、拒答、归因。`search_web` 只有一份，`research_web` 每读懂一轮一份，整次调用的汇总留在检索报告顶层（代码里叫 `RoundReport`，线上字段是 `rounds`）。
+- **轮次报告**:检索报告里的一轮干了什么：轮次、这一轮发出去的查询、臂名单、这一轮的失败、耗时、结局、够不够用的判断、拒答、归因。`search_web` 只有一份，`research_web` 每读懂一轮一份，整次调用的汇总留在检索报告顶层（代码里叫 `RoundReport`，线上字段是 `rounds`）。
   _Avoid_: 轮次对象、单轮结果、round 明细
 
 - **读页**:内部 agent 拿一个本会话的句柄换一页正文；正文整页进资料库，模型当轮只看截到 4000 字以内的副本，没抓到或不让抓都回一句普通工具错误，不中断这一轮（代码里叫 `fetch` 工具 / FetchProvider）。

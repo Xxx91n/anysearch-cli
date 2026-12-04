@@ -72,6 +72,7 @@ function reportOf(args: {
     rounds: [
       {
         round: 1,
+        query: "q",
         arms,
         failures,
         timing: { elapsedMs, providerElapsedMs: {} },

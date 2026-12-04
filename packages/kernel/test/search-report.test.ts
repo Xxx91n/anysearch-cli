@@ -131,6 +131,11 @@ test("an envelope without a credential generation falls back to the caller's rec
   assert.deepEqual(report.rounds[0].arms.buildErrors, { exa: "credential fault" });
 });
 
+test("the assembled round names the query the surface asked", () => {
+  const report = assembleSearchReport({ envelope: envelope(), fallbacks: fallbacks(), input: { query: "q" } });
+  assert.equal(report.rounds[0].query, "q");
+});
+
 test("the envelope's own generation wins over the fallback", () => {
   const own = { status: "failed", error: "unreadable file" } as const;
   const report = assembleSearchReport({

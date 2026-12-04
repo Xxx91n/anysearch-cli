@@ -427,28 +427,26 @@ async function main() {
       assert(res?.structuredContent === undefined, "research_web all providers failed: no structuredContent");
     }
 
-    // ---- 5b. research_web: one round's arm lists unreadable keeps the results ----
+    // ---- 5b. research_web: an unreadable round still keeps its results ----
     {
       let call = 0;
       const h = captureHandlers(makeEngine(async () => {
         call++;
         const env = partialEnvelope();
-        if (call === 2) {
-          // A host that forgot the field on its second round: the round's own
-          // results are real, only its arm accounting is unreadable.
-          env.results = [{ url: "https://example.com/b", title: "B", snippet: "s", source: "exa" } as any];
-          delete (env.metadata as any).providersFailed;
-          // #715: credentials still describe the LAST round that ran, even when
-          // that round's arm lists are the part that broke.
-          env.metadata.credentialSources = { status: "resolved", tavily: "none", exa: "user", anysearch: "none" };
-        }
+        // A host that forgot the field: the round's own results are real, only
+        // its arm accounting is unreadable.
+        const metadata: Partial<FusedEnvelope["metadata"]> = env.metadata;
+        delete metadata.providersFailed;
+        // #715: credentials still describe the last round that ran, even when
+        // that round's arm lists are the part that broke.
+        env.metadata.credentialSources = { status: "resolved", tavily: "none", exa: "user", anysearch: "none" };
         return env;
       }));
       const res = await h.research_web({ question: "x", depth: "standard" });
       assert(res?.isError !== true, "research_web unreadable round: stays a success");
       const doc = JSON.parse(String(res?.content?.[0]?.text));
-      assert(doc.totalResults === 2, "research_web unreadable round: keeps both rounds' results");
-      assert(doc.armStateUnknown?.round === 2, "research_web unreadable round: names the round");
+      assert(doc.totalResults === 1, "research_web unreadable round: keeps the round's results");
+      assert(doc.armStateUnknown?.round === 1, "research_web unreadable round: names the round");
       assert(
         String(doc.armStateUnknown?.message).includes("missing providersFailed"),
         "research_web unreadable round: keeps the reason",
@@ -456,8 +454,8 @@ async function main() {
       assert(doc.credentialSources?.exa === "user",
         "research_web unreadable round: still reports the last round's credential generation");
       const sc = res?.structuredContent;
-      assert(sc?.armStateUnknown?.round === 2, "research_web unreadable round: structuredContent names it too");
-      assert(call === 2, "research_web unreadable round: stops spending after the broken round");
+      assert(sc?.armStateUnknown?.round === 1, "research_web unreadable round: structuredContent names it too");
+      assert(call === 1, "research_web unreadable round: stops spending after the broken round");
     }
 
     // ---- 5c. research_web: nothing merged and the arm state unreadable fails closed ----
@@ -679,56 +677,43 @@ async function main() {
       assert(mDoc.abstain === null, "mixed failed+cancel: no abstain marker");
     }
 
-    // ---- 8c. research_web reports the LAST round's arm state, never a union (#475) ----
+    // ---- 8c. research_web reports the round's arm state in both halves (#475) ----
     {
-      let round = 0;
-      const eng = makeEngine(async () => {
-        round++;
-        // Round 1 cut anysearch off; round 2 has no cancellation. A union would
-        // keep calling an arm cancelled that has since answered.
-        return round === 1 ? partialCancelledEnvelope() : partialEnvelope();
-      });
-      const res = await captureHandlers(eng).research_web({ question: "x", depth: "standard" });
-      assert(round === 2, "research cancel: the fixture ran both rounds");
+      // The last-round-vs-union window lives in research-rounds.test.ts; the
+      // tool can reach only one round until the host wires a next-question
+      // source (#860). This pins the tool boundary: the round's own lists ride
+      // both halves unchanged.
+      const res = await captureHandlers(makeEngine(async () => partialCancelledEnvelope()))
+        .research_web({ question: "x", depth: "standard" });
       const doc = JSON.parse(String(res?.content?.[0]?.text));
-      assert(JSON.stringify(doc.providersCancelled) === JSON.stringify([]), "research cancel: a later round clears the earlier cancellation");
-      assert(JSON.stringify(res?.structuredContent?.providersCancelled) === JSON.stringify([]), "research cancel: structuredContent agrees");
-      assert(JSON.stringify(doc.providersQueried) === JSON.stringify(["exa", "tavily"]), "research cancel: the last round's asked arms win");
+      assert(JSON.stringify(doc.providersCancelled) === JSON.stringify(["anysearch"]), "research cancel: the round's cut arm is named");
+      assert(JSON.stringify(res?.structuredContent?.providersCancelled) === JSON.stringify(["anysearch"]), "research cancel: structuredContent agrees");
+      assert(JSON.stringify(doc.providersQueried) === JSON.stringify(["exa", "anysearch"]), "research cancel: the round's asked arms");
     }
 
-    // ---- 8d. research_web: a dead last round after a zero-hit arm answered is `empty` ----
+    // ---- 8d. research_web: a zero-hit round where an arm answered is `empty` ----
     {
-      let round = 0;
-      const eng = makeEngine(async () => {
-        round++;
-        // Round 1: an arm answered and brought nothing back (`empty`). Round 2:
-        // every arm died. The call brought nothing back but an arm did answer,
-        // so it is a successful `empty` — a host that read `failed` here would
-        // treat a successful call as an outage.
-        return round === 1 ? emptyEnvelope(["exa", "tavily"]) : allFailedEnvelope(["exa", "tavily"]);
-      });
-      const res = await captureHandlers(eng).research_web({ question: "x", depth: "standard" });
-      assert(res?.isError !== true, "research zero-hit then outage: isError is not true");
+      // A round with no hits now ends the loop (nothing new to merge), so this
+      // is the only shape the case can take; a host that read `failed` here
+      // would treat a successful call as an outage.
+      const res = await captureHandlers(makeEngine(async () => emptyEnvelope(["exa", "tavily"])))
+        .research_web({ question: "x", depth: "standard" });
+      assert(res?.isError !== true, "research zero-hit: isError is not true");
       const doc = JSON.parse(String(res?.content?.[0]?.text));
-      assert(doc.outcome === "empty", "research zero-hit then outage: content says outcome=empty (got " + doc.outcome + ")");
-      assert(res?.structuredContent?.outcome === "empty", "research zero-hit then outage: structuredContent agrees");
-      assert(
-        Array.isArray(doc.providersFailed) && doc.providersFailed.includes("exa"),
-        "research zero-hit then outage: the dead arms are still named",
-      );
+      assert(doc.outcome === "empty", "research zero-hit: content says outcome=empty (got " + doc.outcome + ")");
+      assert(res?.structuredContent?.outcome === "empty", "research zero-hit: structuredContent agrees");
     }
 
-    // ---- 8e. research_web: a cut-off last round with merged results is `answer` ----
+    // ---- 8e. research_web: a cut-off round with merged results is `answer` ----
     {
-      let round = 0;
       const eng = makeEngine(async () => {
-        round++;
-        // Round 1 answered with a result; round 2's only arm was cut off by the
-        // engine deadline. The call still returned results, so it is not
-        // `cancelled` — the docs table ties that word to "nothing came back".
-        return round === 1 ? partialEnvelope() : allCancelledEnvelope();
+        // The round's own verdict is `cancelled`, but it brought results back:
+        // the docs table ties that word to "nothing came back".
+        const env = partialCancelledEnvelope();
+        env.metadata.outcome = "cancelled";
+        return env;
       });
-      const res = await captureHandlers(eng).research_web({ question: "x", depth: "standard" });
+      const res = await captureHandlers(eng).research_web({ question: "x", depth: "brief" });
       assert(res?.isError !== true, "research result then cancel: isError is not true");
       const doc = JSON.parse(String(res?.content?.[0]?.text));
       assert(doc.outcome === "answer", "research result then cancel: content says outcome=answer (got " + doc.outcome + ")");
@@ -737,7 +722,7 @@ async function main() {
         JSON.stringify(doc.providersCancelled) === JSON.stringify(["anysearch"]),
         "research result then cancel: the cut-off arm is still named (" + JSON.stringify(doc.providersCancelled) + ")",
       );
-      // The last round came back `cancelled`, but merged results make the call
+      // The round came back `cancelled`, but merged results make the call
       // `answer`; the flag follows the call verdict, not the round.
       assert(
         res?.structuredContent?.interrupted === undefined,
@@ -769,46 +754,11 @@ async function main() {
       assert(doc.abstain === null, "research all cancel: no abstain marker");
     }
 
-    // ---- 8g. research_web: an abstain marker describes the last round only ----
-    {
-      let round = 0;
-      const eng = makeEngine(async () => {
-        round++;
-        // Round 1 answered with a result; round 2's gate emptied the pool. The
-        // merged result stays in the response, so a non-null marker must not be
-        // read as "the whole call is empty".
-        return round === 1 ? partialEnvelope() : abstainEnvelope();
-      });
-      const res = await captureHandlers(eng).research_web({ question: "x", depth: "standard" });
-      assert(res?.isError !== true, "research result then abstain: isError is not true");
-      const doc = JSON.parse(String(res?.content?.[0]?.text));
-      assert(doc.totalResults === 1, "research result then abstain: the merged result stays in the response");
-      assert(doc.outcome === "answer", "research result then abstain: content says outcome=answer (got " + doc.outcome + ")");
-      assert(res?.structuredContent?.outcome === "answer", "research result then abstain: structuredContent agrees");
-      assert(res?.structuredContent?.abstain?.gate === "post", "research result then abstain: the marker describes the last round");
-      assert(res?.structuredContent?.abstain?.preFiltered === 3, "research result then abstain: the gate count is readable");
-      assert(doc.abstain?.abstain === true, "research result then abstain: content carries the same marker");
-    }
-
-    // ---- 8h. research_web: a markerless last round does not erase an earlier abstain ----
-    {
-      let round = 0;
-      const eng = makeEngine(async () => {
-        round++;
-        // Round 1 abstained; round 2 answered with a result. The last round has
-        // no marker, so the response has none either — a union or a
-        // first-non-null implementation would keep the stale one.
-        return round === 1 ? abstainEnvelope() : partialEnvelope();
-      });
-      const res = await captureHandlers(eng).research_web({ question: "x", depth: "standard" });
-      assert(res?.isError !== true, "research abstain then result: isError is not true");
-      const doc = JSON.parse(String(res?.content?.[0]?.text));
-      assert(doc.totalResults === 1, "research abstain then result: the merged result stays in the response");
-      assert(doc.outcome === "answer", "research abstain then result: content says outcome=answer (got " + doc.outcome + ")");
-      assert(res?.structuredContent?.outcome === "answer", "research abstain then result: structuredContent agrees");
-      assert(res?.structuredContent?.abstain === undefined, "research abstain then result: the last round has no marker");
-      assert(doc.abstain === null, "research abstain then result: an empty marker does not mean the result set is empty");
-    }
+    // 8g/8h (abstain window across rounds) and the research half of 8i moved to
+    // packages/kernel/test/research-rounds.test.ts: the tool reaches only one
+    // round until the host wires a next-question source (#860), and a round that
+    // brings nothing new now ends the loop, so a second round cannot be staged
+    // here.
 
     // ---- 8i. A caller abort with results in hand stays `answer` + `interrupted` ----
     {
@@ -824,26 +774,6 @@ async function main() {
       assert(sDoc.outcome === "answer", "answer + caller abort: content says outcome=answer");
       assert(search?.structuredContent?.outcome === "answer", "answer + caller abort: structuredContent agrees");
       assert(search?.structuredContent?.interrupted === true, "answer + caller abort: the call says it was interrupted");
-
-      // Round 1 lands a result; the round-2 request aborts the caller mid-search,
-      // so round 2 is dropped and the call still holds round 1.
-      const researchCaller = new AbortController();
-      let researchRound = 0;
-      const researchEng = makeEngine(async () => {
-        researchRound++;
-        if (researchRound === 2) researchCaller.abort("caller left");
-        return partialEnvelope();
-      });
-      const research = await captureHandlers(researchEng).research_web(
-        { question: "x", depth: "standard" },
-        { mcpReq: { signal: researchCaller.signal } },
-      );
-      assert(research?.isError !== true, "research answer + caller abort: isError is not true");
-      const rDoc = JSON.parse(String(research?.content?.[0]?.text));
-      assert(rDoc.totalResults === 1, "research answer + caller abort: the first round's result is kept");
-      assert(rDoc.outcome === "answer", "research answer + caller abort: content says outcome=answer");
-      assert(research?.structuredContent?.outcome === "answer", "research answer + caller abort: structuredContent agrees");
-      assert(research?.structuredContent?.interrupted === true, "research answer + caller abort: the call says it was interrupted");
     }
 
     // ---- 8j. research_web: a mixed failed+cancelled pool is not an outage ----

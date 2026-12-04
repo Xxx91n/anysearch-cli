@@ -44,6 +44,9 @@ export interface RoundArms {
 export interface RoundReport {
   /** 1-based, the number a reader sees. */
   round: number;
+  /** The query this round actually sent, verbatim. Round 1 is the question as
+   * asked; a later round carries whatever the next-question source wrote. */
+  query: string;
   arms: RoundArms;
   /** This round's failures. The whole call's union lives on SearchReport. */
   failures: FailureEntry[];
@@ -77,10 +80,8 @@ export interface SearchReportDetail {
 
 export interface SearchReport {
   input: {
-    query?: string;
-    question?: string;
+    query: string;
     mode?: string;
-    depth?: string;
     vertical?: VerticalSpec | null;
   };
   verdict: { outcome: SearchOutcome; abstain?: AbstainMarker; interrupted?: true };
@@ -107,9 +108,7 @@ export interface SearchReport {
  * so it would not assign to the SDK's `Record<string, unknown>` structured
  * content slot, while this object type does. */
 export type SerializedSearchReport = {
-  query?: string;
-  question?: string;
-  depth?: string;
+  query: string;
   totalResults: number;
   showing: number;
   results: NormalizedResult[];
@@ -287,9 +286,9 @@ export function serializeSearchReport(report: SearchReport, surface: SearchRepor
   const abstain = shared.abstain ?? null;
   const vertical = shared.vertical ?? null;
   return {
-    ...(report.input.query !== undefined ? { query: report.input.query } : {}),
-    ...(report.input.question !== undefined ? { question: report.input.question } : {}),
-    ...(report.input.depth !== undefined ? { depth: report.input.depth } : {}),
+    // The one round's query, so the top level and rounds[] cannot disagree
+    // about what search_web sent.
+    query: round.query,
     totalResults: report.coverage.total,
     showing: report.coverage.shown,
     results: shared.results,
@@ -329,8 +328,10 @@ export function serializeCliSearchReport(report: SearchReport): SerializedCliSea
   const shared = sharedWireValues(report, round);
   const query = report.input.query;
   const mode = report.input.mode;
-  if (query === undefined || mode === undefined) {
-    throw new Error("cli search report requires a query and a mode");
+  // The query is part of the report's required input; the mode is not, and the
+  // CLI document has always carried both.
+  if (mode === undefined) {
+    throw new Error("cli search report requires a mode");
   }
   // The CLI document has no way to say "unknown"; refuse the report rather
   // than claim a complete pool.

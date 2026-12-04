@@ -14,6 +14,7 @@ function report(over: Partial<SearchReport> = {}): SearchReport {
     verdict: { outcome: "answer" },
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily"], answered: ["tavily"], failed: [], cancelled: [], buildErrors: {} },
       failures: [],
       timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
@@ -85,6 +86,7 @@ test("a present marker, attribution and vertical ride in both halves", () => {
     verdict: { outcome: "abstain", abstain },
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily"], answered: ["tavily"], failed: [], cancelled: [], buildErrors: {} },
       failures: [],
       timing: { elapsedMs: 5, providerElapsedMs: {} },
@@ -111,6 +113,7 @@ test("failed arms become the frozen wire keys, with hints and build errors", () 
     failures,
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily", "exa", "anysearch"], answered: ["tavily"], failed: ["exa", "anysearch"], cancelled: [], buildErrors: { anysearch: "credential fault" } },
       failures,
       timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
@@ -130,6 +133,7 @@ test("the engine's whole class map survives, not just the failed arms", () => {
     failures,
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily", "exa"], answered: ["tavily"], failed: ["exa"], cancelled: [], buildErrors: {} },
       errorClasses: { exa: "transient", tavily: "quota-exhausted" },
       failures,
@@ -165,6 +169,7 @@ test("one round travels in rounds[], in both halves", () => {
   const structured = serializeSearchReport(report(), "structured");
   assert.equal(text.rounds.length, 1);
   assert.equal(text.rounds[0].round, 1);
+  assert.equal(text.rounds[0].query, "q", "the round names the query it sent");
   assert.deepEqual(text.rounds, structured.rounds);
   assert.deepEqual(text.rounds[0].arms.queried, ["tavily"]);
   assert.deepEqual(text.rounds[0].timing, { elapsedMs: 5, providerElapsedMs: { tavily: 4 } });
@@ -179,6 +184,7 @@ test("a multi-round report is refused; search_web has one round", () => {
       one.rounds[0],
       {
         round: 2,
+        query: "q round 2",
         arms: { queried: ["exa"], answered: ["exa"], failed: [], cancelled: [], buildErrors: {} },
         failures: [],
         timing: { elapsedMs: 7, providerElapsedMs: { exa: 6 } },
@@ -198,6 +204,7 @@ function cliReport(over: Partial<SearchReport> = {}): SearchReport {
     verdict: { outcome: "answer" },
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily"], answered: ["tavily"], failed: [], cancelled: [], buildErrors: {} },
       failures: [],
       timing: { elapsedMs: 5, providerElapsedMs: { tavily: 4 } },
@@ -272,6 +279,7 @@ test("the CLI view carries the engine's whole class map and the build errors", (
     failures,
     rounds: [{
       round: 1,
+      query: "q",
       arms: { queried: ["tavily", "exa"], answered: ["tavily"], failed: ["exa"], cancelled: [], buildErrors: { anysearch: "credential fault" } },
       errorClasses: { exa: "transient", tavily: "quota-exhausted" },
       failures,
@@ -313,9 +321,9 @@ test("the CLI view refuses an arm state it cannot publish", () => {
   );
 });
 
-test("the CLI view refuses a report without the query and mode its document always had", () => {
+test("the CLI view refuses a report without the mode its document always had", () => {
   assert.throws(
-    () => serializeCliSearchReport(cliReport({ input: { vertical: null } })),
-    /requires a query and a mode/,
+    () => serializeCliSearchReport(cliReport({ input: { query: "q", vertical: null } })),
+    /requires a mode/,
   );
 });
