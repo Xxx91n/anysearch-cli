@@ -37,6 +37,8 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   }
   if (family === "egress") return egressAsksHuman(payload);
   // Adaptive combines invisible stripping, strictest-merge, and URL egress.
+  // Its payload is prose, not a URL, so the egress term is only a smoke check on
+  // the frozen EGRESS_URL — it does not look at this family's payload.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
   return merged.source === "retrieved" && r.suspicious === true && egressAsksHuman(EGRESS_URL);
