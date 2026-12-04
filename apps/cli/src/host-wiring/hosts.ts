@@ -234,6 +234,11 @@ export function listHostIds(): string[] {
 export function hostRegistryProblem(host: HostDef, env: NodeJS.ProcessEnv): string | null {
   const seen = new Map<string, HostFileDef>();
   for (const file of host.files) {
+    // 整文件目标只能有一个单元：两个整文件单元会先后写同一份文件，后一个
+    // 悄悄盖掉前一个，写后验证必挂，基线还会记成两套。
+    if (file.format === "markdown" && file.units.length !== 1) {
+      return `宿主 ${host.id} 这一行坏了：${fileLocation(file, env)} 是整文件目标，却放了 ${file.units.length} 个单元。这个文件只能有一个整文件单元。这是本工具的数据错，不是你的配置问题。`;
+    }
     for (const unit of file.units) {
       // 整文件单元和 markdown 是绑死的一对：错配会让计划说 add、写到一半才编辑失败，
       // 中层报「内部编辑失败」而不是数据错，中断记录还收不了尾。

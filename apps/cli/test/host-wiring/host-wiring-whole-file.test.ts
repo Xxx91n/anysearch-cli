@@ -170,6 +170,19 @@ test("注册表：整文件单元只能配 markdown，markdown 也只能放整�
   };
   assert.match(hostRegistryProblem(jsonKeyInMarkdown, {}) ?? "", /markdown 文件也只能放整文件单元/);
 
+  const twoWholeFiles: HostDef = {
+    ...row(),
+    id: "two-whole-files",
+    files: [{
+      scope: "project", relPath: "skills/ans/SKILL.md", format: "markdown",
+      units: [
+        { type: "whole-file", id: "skill:one", candidate: CANDIDATE },
+        { type: "whole-file", id: "skill:two", candidate: CANDIDATE },
+      ],
+    }],
+  };
+  assert.match(hostRegistryProblem(twoWholeFiles, {}) ?? "", /只能有一个整文件单元/);
+
   register(t, wholeFileInJsonc);
   const result = await runHostOperation("connect", wholeFileInJsonc.id, {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
