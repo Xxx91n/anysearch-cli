@@ -35,6 +35,12 @@ export type UnitDef =
     id: string;
     name: string;
     candidate: Record<string, unknown>;
+  }
+  | {
+    /** 整份文件都是我们的（规则档）：识别不看内容，整份原文就是归属证明。 */
+    type: "whole-file";
+    id: string;
+    candidate: string;
   };
 
 export interface HostFileDef {
@@ -44,7 +50,7 @@ export interface HostFileDef {
   userRoot?: { env: string; fallback: string };
   /** 相对目标文件根（userRoot 或 scope 根）的路径。 */
   relPath: string;
-  format: "jsonc" | "toml";
+  format: "jsonc" | "toml" | "markdown";
   units: UnitDef[];
 }
 
@@ -52,6 +58,8 @@ export interface HostDef {
   id: string;
   /** 宿主显示名。 */
   title: string;
+  /** wired = 接 MCP / 钩子；instruction = 只落一份只读规则档。 */
+  tier: "wired" | "instruction";
   /** 接入完成后列出的待办（信任/重启等）。 */
   todoAfterConnect: string[];
   files: HostFileDef[];
@@ -137,6 +145,7 @@ export const HOSTS: Record<string, HostDef> = {
   claude: {
     id: "claude",
     title: "Claude Code",
+    tier: "wired",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json；交互式 Claude Code 是否自动发现这个文件没验过，别当成已生效。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
@@ -157,6 +166,7 @@ export const HOSTS: Record<string, HostDef> = {
   codebuddy: {
     id: "codebuddy",
     title: "CodeBuddy Code",
+    tier: "wired",
     todoAfterConnect: [
       "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json --strict-mcp-config；交互式 CodeBuddy 是否自动发现这个文件没验过，别当成已生效。",
       "重启 CodeBuddy 会话后 hooks 才生效。",
@@ -176,6 +186,7 @@ export const HOSTS: Record<string, HostDef> = {
   codex: {
     id: "codex",
     title: "Codex CLI",
+    tier: "wired",
     todoAfterConnect: [
       "Codex 需要开启 [features].hooks 才执行 hooks；本工具不替宿主改这个开关，请自行确认。",
       "项目级 .codex/hooks.json 需要宿主信任该项目（[projects] trust_level）。",
@@ -191,6 +202,7 @@ export const HOSTS: Record<string, HostDef> = {
   antigravity: {
     id: "antigravity",
     title: "Antigravity CLI",
+    tier: "wired",
     todoAfterConnect: [
       "重启 Antigravity CLI 后 hooks 才生效。",
       "规则兜底文件 .antigravity/rules/anysearch.mdc 由钩子运行时自动写，不用接线工具管。",

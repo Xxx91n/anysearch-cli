@@ -10,7 +10,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
-import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type UnitDef } from "./hosts.js";
+import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
   type HostJsonFile, type HostStatusCapabilityBlock, type HostStatusHostEntry,
@@ -25,6 +25,7 @@ import {
 } from "./toml-edit.js";
 import {
   computePlan, planConflictUnits, planHasConflicts, planHasWrites, isEmptySlotValue,
+  canonicalWholeFile, candidateCanonicalOf,
   type HostPlan, type PlanMode, type UnitActionKind, type UnitPlan,
 } from "./plan.js";
 import {
@@ -109,15 +110,30 @@ export function renderPlan(plan: HostPlan, mode: PlanMode): string[] {
   return lines;
 }
 
+/** 新建文件的起始文本：JSON 空对象、TOML 空串、markdown 也空串（整文件随后整份写入）。 */
+function emptyTextFor(format: HostFileDef["format"]): string {
+  switch (format) {
+    case "jsonc": return "{}";
+    case "toml": return "";
+    case "markdown": return "";
+  }
+}
+
 /** 单元应用（返回新文本或失败信息）。action 只有三种写动作。 */
 function applyUnit(
   text: string,
   unit: UnitPlan,
   action: "add" | "replace" | "remove",
-  format: "jsonc" | "toml",
+  format: HostFileDef["format"],
 ): { ok: true; text: string } | { ok: false; message: string } {
   const u = unit.unit;
   try {
+    if (format === "markdown") {
+      if (u.type !== "whole-file") return { ok: false, message: "markdown 文件里只支持整文件单元" };
+      if (action === "remove") return { ok: false, message: "整文件单元不支持移除" };
+      // 整份文件就是候选内容：新增和替换都直接覆盖。
+      return { ok: true, text: u.candidate };
+    }
     if (format === "jsonc") {
       if (u.type === "json-key") {
         if (action === "remove") {
@@ -212,7 +228,7 @@ function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPla
 function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode): string | null {
   const acting = actingUnitsOf(file, mode);
   if (file.currentText === null && acting.length === 0) return null;
-  let text = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+  let text = file.currentText ?? emptyTextFor(file.file.format);
   for (const unit of acting) {
     const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
     const applied = applyUnit(text, unit, action, file.file.format);
@@ -309,14 +325,14 @@ function presenceCanonical(text: string, unit: UnitDef): { canonical?: string; m
       if (ours.length === 0) return { canonical: undefined };
       return { canonical: ours.length === 1 ? canonicalJson(ours[0].values) : canonicalJson(ours.map((o) => o.values)) };
     }
+    // 整文件跟计划走同一个 canonical：CRLF 归一后再比，Windows 上不会假阳。
+    if (unit.type === "whole-file") {
+      return { canonical: canonicalWholeFile(text) };
+    }
     return { message: "unknown unit type" };
   } catch (e) {
     return { message: (e as Error).message };
   }
-}
-
-function candidateCanonicalOf(unit: UnitDef): string {
-  return canonicalJson(unit.candidate);
 }
 
 /** 读文件；读不出来返回 null（区别于「不存在」——写前比对和收尾都靠它）。 */
@@ -801,7 +817,7 @@ export async function runHostOperation(
   for (const file of plan.files) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
-    let currentText = file.currentText ?? (file.file.format === "jsonc" ? "{}" : "");
+    let currentText = file.currentText ?? emptyTextFor(file.file.format);
     // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
     opts.write?.beforeWrite?.(file.absPath);
     // 写前重读比对：计划读取后文件被宿主/编辑器保存过，继续写会拿旧副本盖

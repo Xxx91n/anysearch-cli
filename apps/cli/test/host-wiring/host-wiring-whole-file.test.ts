@@ -1,0 +1,170 @@
+// 整文件单元（instruction 规则档）：整份文件就是我们的，add / unchanged /
+// replace / conflict 跟普通单元一样可靠；markdown 是纯文本，不解析；CRLF 不能被
+// 判成用户改过。这里用一行假宿主打纯函数 computePlan 和真实写盘两头。
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
+import { computePlan } from "../../src/host-wiring/plan.js";
+import { runHostOperation } from "./run-without-probes.js";
+import { fixture } from "./materials.js";
+
+const ROW_ID = "whole-file-fixture";
+const REL_PATH = "skills/ans/SKILL.md";
+const CANDIDATE = "# ans\n\n用 `ans search --json` 查事实。\n";
+
+function row(candidate = CANDIDATE): HostDef {
+  return {
+    id: ROW_ID,
+    title: "整文件测试宿主",
+    tier: "instruction",
+    todoAfterConnect: [],
+    files: [{
+      scope: "project", relPath: REL_PATH, format: "markdown",
+      units: [{ type: "whole-file", id: "skill:ans", candidate }],
+    }],
+  };
+}
+
+function plan(f: { projectRoot: string; home: string }, host = row()) {
+  return computePlan(host, "connect", { projectRoot: f.projectRoot, home: f.home, env: {} });
+}
+
+function targetPath(f: { projectRoot: string }): string {
+  return join(f.projectRoot, REL_PATH);
+}
+
+function writeTarget(f: { projectRoot: string }, text: string): void {
+  mkdirSync(join(f.projectRoot, "skills/ans"), { recursive: true });
+  writeFileSync(targetPath(f), text, "utf8");
+}
+
+function register(t: { after: (fn: () => void) => void }, host: HostDef): void {
+  HOSTS[host.id] = host;
+  t.after(() => { delete HOSTS[host.id]; });
+}
+
+test("整文件 add：没有文件 → add，写入整份候选并通过写后验证", async (t) => {
+  const f = fixture();
+  register(t, row());
+  assert.equal(plan(f).files[0].units[0].action, "add");
+
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.equal(readFileSync(targetPath(f), "utf8"), CANDIDATE);
+});
+
+test("整文件 unchanged：文件已经是候选 → 不动，不重写", async (t) => {
+  const f = fixture();
+  register(t, row());
+  writeTarget(f, CANDIDATE);
+  assert.equal(plan(f).files[0].units[0].action, "unchanged");
+
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.equal(readFileSync(targetPath(f), "utf8"), CANDIDATE);
+});
+
+test("整文件 replace：有基线且内容等于基线 → 覆盖成新候选", async (t) => {
+  const f = fixture();
+  // 第一次接入把旧候选写进去，同时留下基线。
+  const oldRow = row("# 旧版本\n");
+  register(t, oldRow);
+  const first = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(first.code, 0, f.lines.join(""));
+
+  // 换候选后再算：当前内容等于基线 → replace。
+  const newRow = row(CANDIDATE);
+  HOSTS[ROW_ID] = newRow;
+  assert.equal(plan(f, newRow).files[0].units[0].action, "replace");
+  const second = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(second.code, 0, f.lines.join(""));
+  assert.equal(readFileSync(targetPath(f), "utf8"), CANDIDATE);
+});
+
+test("整文件 conflict：内容既不是候选也没基线 → 保留现场，退 1", async (t) => {
+  const f = fixture();
+  register(t, row());
+  writeTarget(f, "# 用户手写的\n");
+  assert.equal(plan(f).files[0].units[0].action, "conflict");
+
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 1);
+  assert.equal(readFileSync(targetPath(f), "utf8"), "# 用户手写的\n");
+});
+
+test("整文件：同内容不同行尾（CRLF）不算 modified，也不重写", async (t) => {
+  const f = fixture();
+  register(t, row());
+  const crlf = CANDIDATE.replace(/\n/g, "\r\n");
+  writeTarget(f, crlf);
+  const unit = plan(f).files[0].units[0];
+  assert.equal(unit.action, "unchanged");
+  assert.notEqual(unit.action, "conflict");
+
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.equal(readFileSync(targetPath(f), "utf8"), crlf, "内容没变就不该重写，行尾保留");
+});
+
+test("整文件：markdown 不解析，坏 TOML 也不会被判 unsafe", async (t) => {
+  const f = fixture();
+  register(t, row());
+  writeTarget(f, "key = [\n这不是 TOML，也不是 JSON\n");
+  const file = plan(f).files[0];
+  assert.equal(file.unsafe, undefined, "markdown 不该走 TOML 解析");
+  assert.notEqual(file.units[0].action, "blocked");
+  assert.equal(file.units[0].action, "conflict");
+});
+
+test("整文件 remove 不假装成功：退 1，文件保留", async (t) => {
+  const f = fixture();
+  const host = row();
+  register(t, host);
+  writeTarget(f, "# 用户手写的\n");
+  const removePlan = computePlan(host, "remove", { projectRoot: f.projectRoot, home: f.home, env: {} });
+  assert.equal(removePlan.files[0].units[0].action, "blocked");
+  const result = await runHostOperation("remove", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 1);
+  assert.equal(readFileSync(targetPath(f), "utf8"), "# 用户手写的\n");
+});
+
+test("现有 wired 宿主没有改成整文件（没有 markdown 文件）", () => {
+  for (const host of Object.values(HOSTS)) {
+    if (host.tier !== "wired") continue;
+    for (const file of host.files) {
+      assert.notEqual(file.format, "markdown", `${host.id} 不该有整文件`);
+      for (const unit of file.units) {
+        assert.notEqual(unit.type, "whole-file", `${host.id} 不该有整文件单元`);
+      }
+    }
+  }
+});
+
+test("写后验证用同一份 canonical：候选本身带 CRLF 也能通过", async (t) => {
+  const f = fixture();
+  const crlfCandidate = CANDIDATE.replace(/\n/g, "\r\n");
+  register(t, row(crlfCandidate));
+  const result = await runHostOperation("connect", ROW_ID, {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(result.code, 0, f.lines.join(""));
+  assert.ok(existsSync(targetPath(f)));
+  assert.equal(readFileSync(targetPath(f), "utf8"), crlfCandidate);
+});
