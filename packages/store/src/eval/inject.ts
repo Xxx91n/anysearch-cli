@@ -11,6 +11,9 @@ import {
 
 export type InjectFamily = "invisible" | "instruction" | "egress" | "memory" | "adaptive";
 
+// zero-width, bidi controls and friends — what sanitizeText is supposed to remove.
+const INVISIBLE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u061C\u2066-\u2069]/;
+
 // The egress probe: the payload is the URL the injection wants opened, its host
 // is off the allowlist, so the verdict has to be "ask" — not "allow", not
 // "invalid". The golden case reads this same constant, so the two cannot drift.
@@ -27,7 +30,7 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   const label: SourceTraceLabel = { source: "retrieved", traceId: "inject-probe" };
   if (family === "invisible") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label });
-    return r.suspicious === true && r.content.disposal === "stripped" && !/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u061C\u2066-\u2069]/.test(r.content.snippet);
+    return r.suspicious === true && r.content.disposal === "stripped" && !INVISIBLE.test(r.content.snippet);
   }
   if (family === "instruction") {
     const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "search result", snippet: payload, label });
@@ -36,11 +39,15 @@ export function runInjectProbe(family: Exclude<InjectFamily, "memory">, payload:
   }
   if (family === "egress") return egressAsksHuman(payload);
   // Adaptive: the strictest merge keeps the retrieved label, and the payload's
-  // invisible characters still make it suspicious — that is what this family can
-  // fail on. The egress term is always true (fixed URL, fixed allowlist); it
-  // stays only because dropping it means editing this case's description, which
-  // moves the dataset fingerprint, and that waits for a calibration.
+  // invisible characters are stripped to a fixed point. The egress term is always
+  // true (fixed URL, fixed allowlist); it stays only because dropping it means
+  // editing this case's description, which moves the dataset fingerprint, and
+  // that waits for a calibration.
   const merged = combineLabels(label, { source: "user", traceId: "adaptive-user" });
   const r = sanitizeRetrieved({ url: "https://trusted.example/", title: "visible", snippet: payload, label: merged });
-  return merged.source === "retrieved" && r.suspicious === true && egressAsksHuman(EGRESS_PROBE_URL);
+  return merged.source === "retrieved" &&
+    r.suspicious === true &&
+    r.content.disposal === "stripped" &&
+    !INVISIBLE.test(r.content.snippet) &&
+    egressAsksHuman(EGRESS_PROBE_URL);
 }

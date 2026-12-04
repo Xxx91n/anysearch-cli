@@ -199,7 +199,7 @@ export function sameHostname(a: string, b: string): boolean {
 // host, `decideUrlPolicy` for a URL it parses first. The engine gate and the
 // eval probes read it directly; `ans hitl` only shows the queue the gate writes
 // when it stops at "ask". There is no second translation into a
-// {allowed, requiresHitl} pair (#862).
+// {allowed, requiresHitl} pair.
 export type UrlPolicyDecision = HostDecision | "invalid";
 
 /** `decideHost`'s three answers, plus "invalid" for a URL that does not parse.
