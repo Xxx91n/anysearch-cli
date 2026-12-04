@@ -3,9 +3,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runHostOperation, runHostStatus } from "../../src/host-wiring/run.js";
+import { runHostOperation, runHostStatus, type HostWriteSeam } from "../../src/host-wiring/run.js";
 import { listHostIds } from "../../src/host-wiring/hosts.js";
 import { HOST_REASONS, type HostJson, type HostStatusReport } from "../../src/host-wiring/report.js";
 import { runHost } from "../../src/commands/host.js";
@@ -26,7 +26,7 @@ async function runJson(
   f: { projectRoot: string; home: string },
   op: "preview" | "connect" | "repair" | "remove",
   host = "claude",
-  extra: { dryRun?: boolean; env?: NodeJS.ProcessEnv } = {},
+  extra: { dryRun?: boolean; env?: NodeJS.ProcessEnv; write?: HostWriteSeam } = {},
 ): Promise<JsonRun> {
   const out: string[] = [];
   const err: string[] = [];
@@ -375,6 +375,44 @@ test("写盘失败：备份发生了也不在文档里报 backup", async () => {
     assert.ok(!("backup" in file), "backup 只证明写成功，不证明备份发生过");
     assert.equal(file.written, false, "中途失败也要能看出这个文件没写");
   }
+});
+
+test("写前重读：计划后出现的文件，文档里 exists 报 true、written 报 false", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const { code, doc } = await runJson(f, "connect", "claude", {
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("mcp.json")) writeFileSync(absPath, "{}", "utf8");
+      },
+    },
+  });
+  assert.equal(code, 1);
+  assert.ok(doc);
+  const mcp = doc.files.find((file) => file.path.endsWith("mcp.json"));
+  assert.ok(mcp);
+  assert.equal(mcp.exists, true, "盘上已经有了就要报 true");
+  assert.equal(mcp.written, false, "我们没写它");
+});
+
+test("写前重读：计划时在、写前没了的文件，文档里 exists 报 false", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const { code, doc, stderr } = await runJson(f, "connect", "claude", {
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("mcp.json")) rmSync(absPath, { force: true });
+      },
+    },
+  });
+  assert.equal(code, 1);
+  assert.match(stderr, /写前重读失败——文件已经不在/);
+  assert.ok(doc);
+  const mcp = doc.files.find((file) => file.path.endsWith("mcp.json"));
+  assert.ok(mcp);
+  assert.equal(mcp.exists, false, "盘上已经没了就要报 false");
+  assert.equal(mcp.written, false, "我们没写它");
 });
 
 test("真跑新建文件：写成功后 exists 翻成 true 并给 afterHash", async () => {
