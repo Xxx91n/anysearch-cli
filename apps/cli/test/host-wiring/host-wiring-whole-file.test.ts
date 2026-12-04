@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { HOSTS, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
+import { HOSTS, hookCommandFor, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
@@ -201,6 +201,12 @@ test("现有 wired 宿主没有改成整文件（没有 markdown 文件）", () 
       }
     }
   }
+});
+
+test("instruction 宿主的规则档正文不会被当成钩子命令", (t) => {
+  const host = row("ans-hook-claude --probe\n");
+  register(t, host);
+  assert.equal(hookCommandFor(host.id), undefined);
 });
 
 test("写后验证用同一份 canonical：候选本身带 CRLF 也能通过", async (t) => {

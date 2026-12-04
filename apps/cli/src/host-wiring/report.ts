@@ -1,6 +1,7 @@
 // Design: --json 契约只加字段、不改名 — action / reason 冻结，note 只给人看、
 // 不算契约，不加 schemaVersion；加值等于契约变更。
-// format 枚举加 markdown 也是加值（只加不改），读的人遇到不认识的格式按纯文本降级。
+// format 枚举加 markdown 也是加值：旧读者会看到一个不认识的值，按未知格式处理；
+// 不改名、不删值，也不替外部读者承诺「看到未知值会自动降级」。
 // currentText / currentCanonical / baselineCanonical
 // 永不进文档——可能带着别的工具的键和用户手写的值；要前后差异只给
 // beforeHash / afterHash / backup。dry-run 不给 backup，afterHash 按计划后的

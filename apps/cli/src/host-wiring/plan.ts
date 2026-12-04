@@ -291,6 +291,21 @@ function ownershipVerdict(unit: UnitDef, ownership: "mixed" | "none", mode: Plan
   };
 }
 
+/** 按格式做解析守卫：markdown 是纯文本，不解析；另两种坏在哪原样回。 */
+function parseFailureOf(format: HostFileDef["format"], text: string): string | undefined {
+  switch (format) {
+    case "markdown": return undefined;
+    case "jsonc": {
+      const parsed = parseJsonc(text);
+      return parsed.ok ? undefined : parsed.error.message;
+    }
+    case "toml": {
+      const parsed = parseTomlSafe(text);
+      return parsed.ok ? undefined : parsed.error.message;
+    }
+  }
+}
+
 /** 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。 */
 export function computePlan(
   host: HostDef,
@@ -334,13 +349,7 @@ export function computePlan(
     }
     // 解析安全检查：语法错 → 该文件整体 blocked。unsafe 存解析器原文，
     // 不压成固定中文句子（机器要能读到「坏在哪」）。markdown 是纯文本，不解析。
-    let parseFailure: string | undefined;
-    if (currentText !== null) {
-      const parsed = file.format === "jsonc" ? parseJsonc(currentText)
-        : file.format === "toml" ? parseTomlSafe(currentText)
-        : null;
-      if (parsed && !parsed.ok) parseFailure = parsed.error.message;
-    }
+    const parseFailure = currentText === null ? undefined : parseFailureOf(file.format, currentText);
     if (parseFailure !== undefined) {
       filePlan.unsafe = parseFailure;
       filePlan.reason = "syntax-error";
