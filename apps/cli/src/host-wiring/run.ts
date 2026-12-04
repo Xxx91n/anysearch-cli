@@ -30,7 +30,7 @@ import {
 } from "./plan.js";
 import {
   appendEntry, backupFile, checkDetailFirstLine, checkDetailLines, CHECK_LAYER_LABELS, currentChecksForHost,
-  probeInterruptedForHost, shortHash, STALE_CHECKS_REASON, wiringRoot,
+  probeInterruptedForHost, pruneBackups, shortHash, STALE_CHECKS_REASON, wiringRoot,
   type CheckLayer, type JournalCheck, type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
@@ -748,6 +748,20 @@ function checksAllOk(checks: JournalCheck[]): boolean {
   return checks.every((check) => check.state === "ok");
 }
 
+/**
+ * 收尾完成后清掉超出保留窗口的旧备份。清理是善后：删不掉就留着下次再清，
+ * 不能把一次已经成功的操作改判成失败。
+ */
+function pruneOldBackups(roots: ReadonlySet<string>, currentEntryId: string): void {
+  for (const root of roots) {
+    try {
+      pruneBackups(root, { currentEntryId });
+    } catch {
+      // 权限不够之类的清理失败不影响这次操作的结论。
+    }
+  }
+}
+
 export async function runHostOperation(
   op: HostOp | "preview",
   hostId: string,
@@ -955,6 +969,8 @@ export async function runHostOperation(
     if (interruptedBefore) {
       const closed = closeInterruptedRecord(plan, interruptedBefore, projectRoot, home, human);
       if (closed) {
+        // 收尾补的是 done 行：顺手把超出保留窗口的旧备份收走。
+        pruneOldBackups(roots, interruptedBefore.id);
         // 移除方向收尾时，没删的 foreign 条目也点名——跟 remove 的结论一个口径。
         for (const line of foreignKept) human(line + "\n");
         human(`修复 ${host.id}：上次没做完的操作已验证到位，日志收尾完成（没有需要改动的条目，${UNTOUCHED_PHRASE.real}）。\n`);
@@ -1210,6 +1226,8 @@ export async function runHostOperation(
     files: [...fileRecords], units: recordsUnits ? { ...unitsAfter } : {},
   };
   for (const root of roots) appendEntry(root, finalEntry);
+  // 收尾是 done 才清旧代：中断/没验证通过的这一代不在可删范围里，留着 repair 用。
+  if (finalEntry.status === "done") pruneOldBackups(roots, entryId);
 
   // ---- 装完验证：配置层之外再跑探针 ----
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。

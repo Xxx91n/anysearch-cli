@@ -10,9 +10,9 @@
 //   3. 冲突基线：每个单元记录「上次我们写入的规范化内容」，用户后来改过就是
 //      当前 != 基线 → 保留现场，不盲目套旧备份。
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { ansProjectWiringDir, ansUserWiringDirFor, resolveConfigHome } from "@anysearch-cli/store";
 import { hostFilePath, type HostDef } from "./hosts.js";
 
@@ -303,4 +303,61 @@ export function backupFile(root: string, entryId: string, targetPath: string, or
     // chmod 不可用的平台不阻断，权限尽量收紧。
   }
   return backupPath;
+}
+
+/** 备份留多少代；要改保留窗口就改这一个数。 */
+export const BACKUP_KEEP_GENERATIONS = 20;
+
+/** 备份文件归哪一代：backups/<entryId>/<文件>.bak；不在 backups/ 下就返回 undefined。 */
+function backupOwnerId(backupsDir: string, backupPath: string): string | undefined {
+  const base = resolve(backupsDir);
+  const abs = resolve(backupPath);
+  if (!abs.startsWith(base + sep)) return undefined;
+  const [owner] = abs.slice(base.length + sep.length).split(sep);
+  return owner || undefined;
+}
+
+/**
+ * 备份清理：只动 <root>/backups/<entryId>/ 这一层。能删的只有一种：账本最后一次
+ * 记录是 done、在最近 keep 代之外、不是这次刚写完的（currentEntryId）、也没有
+ * 别的账本行指着它里面文件的。中断中的（planned / partial）永远不删——repair
+ * 还要靠它。账本里没有对应代号的目录、散落的文件、backups/ 外面的东西一律不碰，
+ * 宁可多留一代，也不猜哪份是别人的。
+ */
+export function pruneBackups(
+  root: string,
+  opts: { keep?: number; currentEntryId?: string } = {},
+): string[] {
+  const backupsDir = join(root, "backups");
+  if (!existsSync(backupsDir)) return [];
+  const { entries } = readJournal(root);
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  // 别的账本行指着的备份算「有引用」，不删——删了那行就成死链。
+  const referenced = new Set<string>();
+  for (const entry of entries) {
+    for (const file of entry.files) {
+      if (!file.backup) continue;
+      const owner = backupOwnerId(backupsDir, file.backup);
+      if (owner && owner !== entry.id) referenced.add(owner);
+    }
+  }
+  // 保留窗口只数真带备份代：纯探针的 done 记录（files 空）不占代数。
+  const generations = entries
+    .filter((entry) => entry.status === "done" && entry.files.some((file) => file.backup))
+    .sort((a, b) => a.ts.localeCompare(b.ts));
+  const keep = Math.max(0, opts.keep ?? BACKUP_KEEP_GENERATIONS);
+  const keptIds = new Set(generations.slice(Math.max(0, generations.length - keep)).map((entry) => entry.id));
+  if (opts.currentEntryId) keptIds.add(opts.currentEntryId);
+
+  const removed: string[] = [];
+  for (const dirent of readdirSync(backupsDir, { withFileTypes: true })) {
+    const entry = byId.get(dirent.name);
+    // 只认账本里记过的目录；别的工具、用户手放的、同名文件都不碰（也不跟软链）。
+    if (!dirent.isDirectory() || !entry) continue;
+    if (entry.status !== "done" || keptIds.has(entry.id) || referenced.has(entry.id)) continue;
+    const dir = join(backupsDir, dirent.name);
+    rmSync(dir, { recursive: true, force: true });
+    removed.push(dir);
+  }
+  return removed;
 }
