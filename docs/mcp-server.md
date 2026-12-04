@@ -70,7 +70,7 @@ Five tools are registered by name, with input schemas sourced from the kernel
 | Tool | Arguments | Behavior |
 |------|-----------|----------|
 | `search_web` | `query` (required); `mode` = `fast` (default) \| `index` \| `deep` \| `answer`; `verticalDomain`, `verticalSubDomain`, `verticalParams` | One search sent to the enabled providers at once. Results are fused (RRF) and filtered by the domain filter. `maxResults` is absent from the public schema: each provider adapter's own default (10 per provider) applies, and the tool shows the top 10 of the fused set while `totalResults` still reports the full count. |
-| `research_web` | `question` (required); `depth` = `brief` (at most 1 round) \| `standard` (at most 2) \| `deep` (at most 3, default); same three vertical args | Round 1 sends `question` verbatim; each later round asks a new question (the host supplies it — without one the call stops after round 1). Dedupes URLs across rounds. The call stops early when a round brings no new URLs, the evidence is already enough, or there is no new question. Returns the merged result set (last 10 shown), the top 5 citations, and `rounds` — one report per readable round, each naming the query it sent. |
+| `research_web` | `question` (required); `depth` = `brief` (at most 1 round) \| `standard` (at most 2) \| `deep` (at most 3, default); same three vertical args | Round 1 sends `question` verbatim; each later round asks a new question, written by the configured `ANS_LLM_*` model (without one the call stops after round 1 — see [The next question](#the-next-question)). Dedupes URLs across rounds. The call stops early when a round brings no new URLs, the evidence is already enough, or there is no new question. Returns the merged result set (last 10 shown), the top 5 citations, and `rounds` — one report per readable round, each naming the query it sent. |
 | `recall_memory` | `query` (required); `limit` (default 5, integer ≥ 1); `projectPaths` (optional: up to 10 absolute project roots the user listed under `[recall].projects` in their user config; anything else that is not the current workspace is refused); `expand` (optional: `rowid` required, plus `sectionId` one or an array, `offset`, `limitChars`) | FTS5 recall over the store-level research archive (the same range `query_knowledge` reads), with a time-sensitivity tag (QDF) and time decay. Each internal hit carries `url` (stored identity without a scheme, e.g. `example.com/guide`, not an openable link; null for knowledge rows), `fetchedAt` (row write time, ISO-8601, not the provider fetch time), `rank` (the recalling arm's score, lower is better: FTS is `freshness_factor(bm25(...))` and the vector arms are `-cosine`, so values compare only within one arm; null when the arm has no score: a page found only by its body, entity/relation hits, and knowledge rows found by a substring scan instead of the index), `hasContent` (true only for a page row with a body), and `sections` (up to 20 level-0 sections: `sectionId`, `headingPath`, `chars`, `startOffset`; empty when the row has no body or its sections were never built; `sectionsTotal` is the full count before truncation). When internal hits are short of `limit`, it also asks the local plugin server for the records indexed under this project. That fallback reads the per-request workspace (stdio: the host's working directory; HTTP: the host's `x-ans-project` request header, which must resolve to a real project root); `projectPaths` is the explicit cross-project choice, replaces that workspace, and each path must resolve to a real project root (Git root or `.ans/config.toml`) that is on the user's `[recall].projects` allowlist or is the current workspace. When the project cannot be identified, the server is down, or a request is refused, the result says so in `projectIndexNote` instead of borrowing another project's records. The result carries an `object` field when the query names a known entity: `{"status":"resolved","name":...}` when exactly one is named, or `{"status":"undetermined","candidates":[...]}` when a Chinese name and a Latin name both appear and nothing says whether they are the same object. In the undetermined case no knowledge row is returned: "cannot tell which object" is reported as such, never as "nothing found". |
 | `query_knowledge` | `query` (required) | Dispatches through the current domain's `rag.adapter`. Only `fts` retrieves. `none` and `note` return an explicit empty result. An unknown adapter id falls back to `none` with a stderr warning (deduped within the server instance, so stateless HTTP can repeat it once per request). |
 | `ans_chat` | `message` (required for chat); `sessionId` (optional); `operation` = `chat` (default) \| `consolidate`; `memoryIds`, `allowSingleEvidence`, `dryRun` (consolidate only) | Runs the `PiAgentRuntime` agent loop. Requires `ANS_LLM_PROVIDER` and `ANS_LLM_MODEL`. Missing configuration is an error result, not a successful-looking message. Returns a session handle (see below). With `operation = "consolidate"` it does not chat: it turns the materials selected by `sessionId` or `memoryIds` into long-term knowledge. See [Consolidation](#consolidation). |
@@ -145,6 +145,25 @@ free-quota arm has no answer capability. Provider answers are real fields,
 not local synthesis: `answers` carries the text, and `providerAnswers`
 carries `{provider, text, verified: false, citations?}`. When no provider
 supports answer mode, `answersAvailable` is `false`.
+
+### The next question
+
+`research_web` does not make up its own follow-up. After a round it asks the
+model this host is configured with — the same layered config `ans_chat` reads
+(`ANS_LLM_PROVIDER` + `ANS_LLM_MODEL`, plus a key) — for one search sentence,
+showing the original question, the query just sent, every query already asked
+and that round's results. The prompt lives in the kernel
+(`packages/kernel/src/research-next-query.ts`); the session lives here.
+
+The call is bounded and cheap by construction: 3 seconds, one sentence, cut at
+200 characters, quotes and line breaks off. Any failure ends the research call
+after the round it already has — no provider or model configured, a missing
+key, `ANS_LLM_BASE_URL` without `ANS_LLM_API`, a session that cannot be built, a
+timeout, an empty reply, or a sentence already asked. The merged results are
+returned as usual; the model never gets to fail the search. The session is a
+one-shot build per research call and does not enter `ans_chat`'s client cache,
+and the call is not charged to the task budget (see Known limits in
+`CHANGELOG.md`).
 
 ### Result shape
 
@@ -896,18 +915,18 @@ file's definition and protection, `docs/ans-layout.md` its position.
 | `ANS_MCP_KEY` | HTTP transport only | When set, every HTTP request must send `Authorization: Bearer <key>`. Otherwise HTTP returns 401 with `{error:{code:-32001, message:"Unauthorized"}}` (an error object, not a full JSON-RPC response). Unset = no MCP-level auth; the listener is still bound to `127.0.0.1` (see Start the server). |
 | `ANS_SERVER_URL` / `ANS_SERVER_TOKEN` | `recall_memory` fallback | Address and bearer token of the local plugin server. When unset, MCP reads the address published in `~/.ans/server.json` and the token in `~/.ans/server-token` (`%USERPROFILE%` on Windows), then falls back to `http://127.0.0.1:33333`. No token means no server has run for this installation; the fallback then reports itself unavailable. |
 | `ANS_URL_ALLOWLIST` + `ANS_ALLOW_ENV_OVERRIDE` | engine URL gate | Dev-only append-only allowlist override: a comma-separated host list, applied only when `ANS_ALLOW_ENV_OVERRIDE` is `1`/`true` (`0`/`false`/empty keeps it off; any other value makes the policy deny by default when it resolves). Domain TOML `urlAllowlist`/`urlDenylist` remain authoritative, and deny has no env override. Read once at engine construction; a changed value needs a restart. |
-| `ANS_LLM_PROVIDER` + `ANS_LLM_MODEL` | `ans_chat` | Required. Missing either makes the call an error result. |
-| `ANS_LLM_API_KEY` | `ans_chat` | Credential for the upstream; a rotation rebuilds the cached client. When it is unset the key comes from the `[llm].env_key` variable, then the provider's own env (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY`), then a key stored with `ans auth` in the user credential file — an exported key is never shadowed by the file. |
-| `ANS_LLM_BASE_URL` + `ANS_LLM_API` | `ans_chat` | Custom upstream. `ANS_LLM_API` must be `chat`, `messages`, or `responses` whenever `ANS_LLM_BASE_URL` is set. |
-| `ANS_LLM_CONTEXT_WINDOW` | `ans_chat` | The real model window. It drives request budgeting, the L0 low-water mark, PI's compaction trigger, and the window reported back in `structuredContent.context`. It overrides a catalog model's own window; a malformed value fails the call rather than silently defaulting to 128K. |
+| `ANS_LLM_PROVIDER` + `ANS_LLM_MODEL` | `ans_chat`, `research_web` next question | Required for `ans_chat`: missing either makes the call an error result. For `research_web` they are optional — without them (or a key) the call simply stops after round 1. |
+| `ANS_LLM_API_KEY` | `ans_chat`, `research_web` next question | Credential for the upstream; a rotation rebuilds the cached client. When it is unset the key comes from the `[llm].env_key` variable, then the provider's own env (`OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GOOGLE_API_KEY`), then a key stored with `ans auth` in the user credential file — an exported key is never shadowed by the file. |
+| `ANS_LLM_BASE_URL` + `ANS_LLM_API` | `ans_chat`, `research_web` next question | Custom upstream. `ANS_LLM_API` must be `chat`, `messages`, or `responses` whenever `ANS_LLM_BASE_URL` is set; `research_web`'s next-question call treats the missing kind as "no model" instead of failing. |
+| `ANS_LLM_CONTEXT_WINDOW` | `ans_chat`, `research_web` next question | The real model window. It drives request budgeting, the L0 low-water mark, PI's compaction trigger, and the window reported back in `structuredContent.context`. It overrides a catalog model's own window; a malformed value fails an `ans_chat` call rather than silently defaulting to 128K, and only means "no model" for the next-question call. |
 | `ANS_PI_SESSION_DIR` | `ans_chat` | Where PI keeps its append-only session records. Defaults to `pi-sessions/` under `~/.ans`, beside the durable DB only when `ANS_DB_PATH` names one. Threading the same `sessionId` back resumes the conversation, including after a restart. |
 | `ANS_PI_LOCK_STALE_MS` / `ANS_PI_LOCK_TIMEOUT_MS` | `ans_chat` | Override the cross-process session lock windows: how long a lock whose owner this machine cannot confirm is kept (default 600000), and the same-session wait cap before "session busy" (default 120000). The wait cap applies to the run lock only: a chat attempt's lease never waits and answers "running elsewhere" at once (#299). Meant for observing expiry and recovery in seconds during a test run; an unparsable value keeps the default. |
 | `ANS_PI_COMPACTION_RESERVE_TOKENS` / `ANS_PI_COMPACTION_KEEP_RECENT_TOKENS` | `ans_chat` | Override PI's compaction thresholds (defaults 16384 / 20000). Meant for forcing compaction on a small context during a test run; an unparsable value keeps PI's default. |
 
 Auth layers are separate. Provider keys authenticate upstream calls.
 `ANS_MCP_KEY` guards the optional HTTP listener. The LLM trio configures
-`ans_chat`. stdio has no transport-level auth; it runs as the process that
-spawned it.
+`ans_chat` and the next-question call in `research_web`. stdio has no
+transport-level auth; it runs as the process that spawned it.
 
 ## Upstream provider transport matrix
 

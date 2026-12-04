@@ -1,3 +1,29 @@
+## Unreleased — #864: 深研换题接上宿主模型
+
+一句话说清：**配了 `ANS_LLM_*` 的机器，`research_web` 每跑完一轮就问一次模型：「看着这一轮的结果，下一句该搜什么」。模型只回一句检索词，这句话就是下一轮的问句。没配模型、模型 3 秒没回、回了空、回了已经问过的话——就停，已经拿到的结果照常返回。换题出任何岔子都只让深研少跑一轮，不会让这次检索报错。**
+
+### Changed
+
+- **内核多了提示词和解析**（`packages/kernel/src/research-next-query.ts`）：`buildNextQueryPrompt` 把原问题（取 `asked[0]`，轮次类型写死了这一位就是问题）、这一轮发出去的句子、问过的每一句和前 5 条结果拼成两条消息。`parseNextQuery` 只取第一行非空内容，去掉直引号、弯引号、中文角括号和反引号，把空白压成一个空格，截到 200 字；空的、纯空白的、不是字符串的都不算问题。`askNextQuery` 走宿主给的 `streamFn`，3 秒（`NEXT_QUERY_TIMEOUT_MS`）和调用方的取消信号取并集，竞速兜住不理会信号的提供商；调用前过 `assertJudgmentInput`——检索来的标题摘要不能当指令。内核不 import 任何 LLM 客户端，只收 `model` / `streamFn` / `apiKey` 三个字段，跟 consolidation 一个形状。
+- **会话装配抽出共用模块**（`apps/mcp/src/llm-session.ts`）：`llmSessionOptions` 把分层解析出来的配置映射成 `LlmSessionOptions`（provider、model、baseUrl、api、apiKey、`ANS_LLM_CONTEXT_WINDOW`），`hasCompleteEndpoint` 回答「自定义端点声明协议了没有」。`ans_chat` 只留自己的缓存逻辑，行为没变：缓存键、keyHash 轮换判定、密钥不进键的断言、`ANS_LLM_BASE_URL` 缺 `ANS_LLM_API` 的报错原文都照旧。
+- **`research_web` 接上换题来源**（`apps/mcp/src/tools/research-web.tool.ts`、`apps/mcp/src/tools/research-next-query.ts`）：注册函数多收一个 `McpToolState`（注册表本来就传第三个参数）。一轮真要换题时才解析配置、建一个一次性会话——`brief` 和提前停的调用根本不去读配置，`ans_chat` 的进程缓存也不掺和。解析不到 provider/model/key、`baseUrl` 缺 `api`、窗口变量写坏、构造失败，一律当「没有模型」，循环照旧在第 1 轮结束。模型超时或抛错只写一行脱敏 stderr 并返回 `null`，已经合并的结果不动。
+- **文档**（`docs/mcp-server.md`）：工具表写明后续轮的问句由配置的模型写；新增「The next question」一节讲清提示词在哪、3 秒、哪些失败算停、一次性会话、不计入任务预算；环境变量表四行的「谁用」加上 `research_web`，并说明缺 `api` 和窗口写坏在换题这边只是「没有模型」。
+
+### Tests
+
+- `packages/kernel/test/research-next-query.test.ts`：3 秒和 200 字就是模块常量；第一行、三种引号、空白压缩、超长截断、空/非字符串都不算问题；提示词带上原问题、上一句、问过的清单和前 5 条结果，没结果也拼得出来；模型只被问一次，拿得到 apiKey 和取消信号；空流返回 `null`，`error` 事件和同步抛错都 reject，不理会信号的提供商也会在超时被切掉，调用方取消先于超时。
+- `apps/mcp/test/research-next-query.test.ts`：假 `McpToolState` 的桩会话跑真注册的 handler。有模型时 `deep` 跑满 3 轮，第 2 轮发出去的是模型写的那句，两半的 `rounds` 一致；第 2 次问模型时能看到第 1 轮的结果和问过的句子；会话不进 `ans_chat` 的缓存。没配置、缺 key、`baseUrl` 缺 `api`、构造失败都只跑 1 轮且结果完整；模型抛错只跑 1 轮、`outcome` 仍是 `answer`、文本里没有 error；模型回原句就停；带引号的回复去掉引号后开第二轮；`brief` 连模型都不问。
+- `apps/mcp/test/research-depth.test.ts`：显式注入「没有模型」的 state，钉住无模型时每个深度只跑 1 轮——以前这条靠测试环境里恰好没配 `ANS_LLM_*`。
+- `apps/mcp/test/setup-env.ts`（入口脚本 `--import`）：开跑前清掉进程里的 `ANS_LLM_*`。不加这一步，开发机上导出了真 key 的人跑测试会真的去调模型，轮数还会跟着模型的回答变；要模型的用例自己注入 `McpToolState`，要变量的用例自己设。
+- 既有 `ans_chat` 套件全绿：抽出共用映射后缓存行为、报错原文、密钥脱敏都没动。
+
+### Known limits
+
+- 换题调用不计入任务预算：`LlmSession` 本身不带计量，不为让账好看伪造一条记录。
+- 模型写的问句好不好，没人保证。压法是只增不删：第 1 轮永远是原问题，跨轮去重照旧，失败即停，句子截到 200 字。
+- 换题要 provider、model、key 三样都解析得到；连本地不要 key 的端点也算「没有模型」。
+
+
 ## Unreleased — #860: 深研不再把同一句话换个后缀再问
 
 一句话说清：**`research_web` 的每一轮都要问一句新的。第 1 轮照原问题逐字问；之后没有下一句新问题就停，不再拼个 `(round 2)` 把同一句话再问一遍。一轮没带来新网址也停。`rounds[]` 每项多一个 `query`，写清这一轮实际发出去的那句。这个仓库现在还没有写下一句的来源（宿主模型由下一票接上），所以 `deep` / `standard` 实际只跑第 1 轮——`depth` 从此是「最多几轮」，不是「保证几轮」。**
@@ -20,7 +46,7 @@
 
 ### Known limits
 
-- 下一句问句的来源还没接（下一票接宿主模型，带 3 秒超时、失败即停）。在那之前 `deep` / `standard` 与 `brief` 一样只跑一轮；`roundsStarted` 如实写 1。
+- 下一句问句的来源由 #864 接上（宿主模型，3 秒超时、失败即停）。没配 `ANS_LLM_*` 的机器上，`deep` / `standard` 与 `brief` 一样只跑一轮；`roundsStarted` 如实写 1。
 - 换题调用不进任务预算，也不伪造一条记录。
 
 #### 回溯影响

@@ -78,9 +78,11 @@ export * from "./attribution";
 export * from "./attribution-schema";
 
 // Deep research: depth → rounds + what each round asks (one copy, shared with
-// the model-facing schema), then the multi-round loop itself.
+// the model-facing schema), then the multi-round loop itself, then the prompt
+// and parse for a host model that writes the next question.
 export * from "./research-depth";
 export * from "./research-rounds";
+export * from "./research-next-query";
 
 // beta calibration + held-out dual thresholds (pure core).
 export * from "./calibrate";

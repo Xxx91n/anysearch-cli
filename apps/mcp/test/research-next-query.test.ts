@@ -1,0 +1,246 @@
+// #864 acceptance — research_web asks the host's own model what to search next.
+//
+// External behavior only: what queries the engine was asked, how many rounds
+// ran, what `rounds[].query` says, and whether the call still returns its
+// material when the model is absent, broken or repeats itself. The stub
+// session stands in for the model; no network, no real provider.
+//
+// Test setup: the registered research_web handler with an injected
+// McpToolState (config resolver + session factory), the same seam ans_chat's
+// tests use.
+
+import { registerResearchWeb } from "../src/tools/research-web.tool.js";
+import { createMcpToolState } from "../src/tool-state.js";
+import type { McpServer } from "@modelcontextprotocol/server";
+import type { CompositionResult, LlmSession, Query } from "@anysearch-cli/kernel";
+import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
+import type { SessionStore, ResolvedLlmConfig } from "@anysearch-cli/store";
+
+let passed = 0, failed = 0;
+function assert(cond: boolean, msg: string) {
+  if (!cond) { failed++; console.error("FAIL: " + msg); return false; }
+  passed++; return true;
+}
+
+interface ToolResult {
+  content?: Array<{ type: string; text: string }>;
+  structuredContent?: { rounds: unknown[]; roundsStarted: number };
+}
+type Handler = (args: unknown) => Promise<ToolResult>;
+
+const fakeSpan = {
+  traceId: "t", spanId: "s",
+  addEvent: () => { }, setAttributes: () => { },
+  startSpan: async (_o: unknown, cb: (span: typeof fakeSpan) => unknown) => cb(fakeSpan),
+  finish: () => { },
+};
+
+function sufficiency(verdict: SufficiencySignal["verdict"]): SufficiencySignal {
+  return {
+    verdict,
+    agreement: { jaccardAtK: 0, rboAtK: 0 },
+    volume: { uniqueResults: 0, uniqueDomains: 0, successfulProviders: 1 },
+    spread: { rrfVariance: 0 },
+  };
+}
+
+/** A resolved config with a usable model; pass undefined fields to remove them. */
+function config(partial: Partial<ResolvedLlmConfig> = {}): ResolvedLlmConfig {
+  return {
+    provider: "openai",
+    model: "gpt-test",
+    apiKey: "sk-test",
+    sources: {},
+    configFiles: {
+      user: { layer: "user", status: "missing", present: [], diagnostics: [], displayPath: "~/.ans/config.toml" },
+      project: { layer: "project", status: "missing", present: [], diagnostics: [], displayPath: ".ans/config.toml" },
+    },
+    valueDiagnostics: [],
+    ...partial,
+  };
+}
+
+interface Seen {
+  /** The user half of each prompt the stub model received. */
+  prompts: string[];
+  /** The options each call handed the stream (apiKey, signal). */
+  calls: Array<{ apiKey?: string; signal?: AbortSignal }>;
+}
+
+/** A session whose stream answers with `replies` in order (the last repeats). */
+function stubSession(seen: Seen, replies: string[]): () => Promise<LlmSession> {
+  return async () => ({
+    model: { id: "stub" } as never,
+    apiKey: "sk-test",
+    streamFn: ((_model: unknown, context: { messages: Array<{ content: string }> }, options: any) => {
+      seen.prompts.push(context.messages[1]!.content);
+      seen.calls.push(options);
+      const reply = replies[Math.min(seen.prompts.length - 1, replies.length - 1)] ?? "";
+      return (async function* () {
+        if (reply.length > 0) yield { type: "text_delta", delta: reply };
+      })();
+    }) as never,
+  }) as unknown as LlmSession;
+}
+
+interface Harness {
+  searches: Query[];
+  builds: number;
+  result: ToolResult;
+  doc: any;
+}
+
+async function runResearch(stateOpts: {
+  resolveLlmConfig?: () => ResolvedLlmConfig;
+  createAnsChatSession?: () => Promise<LlmSession>;
+}, args: Record<string, unknown> = {}): Promise<Harness & { state: ReturnType<typeof createMcpToolState> }> {
+  const searches: Query[] = [];
+  let builds = 0;
+  let calls = 0;
+  const retriever = {
+    search: async (q: Query): Promise<FusedEnvelope> => {
+      searches.push(q);
+      calls++;
+      return {
+        // A fresh URL per round: "nothing new came back" is never what stops
+        // these runs, so every stop is the one under test.
+        results: [{ url: "https://a.example/" + calls, title: "r" + calls, snippet: "s", source: "exa" }],
+        answers: [],
+        metadata: {
+          providersQueried: ["exa"],
+          providersFailed: [],
+          providersCancelled: [],
+          elapsedMs: 1,
+          outcome: "answer",
+          sufficiency: sufficiency("ambiguous"),
+        },
+      };
+    },
+  };
+  const store = {
+    createSession: async () => ({ id: "s", domain: "mcp", createdAt: "" }),
+    append: async () => { }, searchFts5: async () => [], searchMemory: async () => [],
+    saveResults: async () => { }, saveAnchor: async () => { }, getAnchors: async () => [],
+  } as unknown as SessionStore;
+  const eng = {
+    retriever,
+    store,
+    // An explicit empty environment: the operator's own ANS_LLM_* must never
+    // steer a test.
+    host: { env: {}, cwd: "/tmp", home: "/tmp" },
+    observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
+  } as unknown as CompositionResult;
+  const state = createMcpToolState({
+    resolveLlmConfig: () => (stateOpts.resolveLlmConfig ? stateOpts.resolveLlmConfig() : config()),
+    createAnsChatSession: async () => {
+      builds++;
+      return stateOpts.createAnsChatSession
+        ? stateOpts.createAnsChatSession()
+        : stubSession({ prompts: [], calls: [] }, [])();
+    },
+  });
+  let handler: Handler | null = null;
+  const fakeServer = {
+    registerTool: (_n: string, _c: unknown, h: Handler) => { handler = h; },
+  };
+  registerResearchWeb(fakeServer as unknown as McpServer, eng, state);
+  const result = await handler!({ question: "q", depth: "deep", ...args });
+  return {
+    searches,
+    builds,
+    result,
+    doc: JSON.parse(String(result.content?.[0]?.text)),
+    state,
+  };
+}
+
+async function main() {
+  const seen: Seen = { prompts: [], calls: [] };
+  {
+    const h = await runResearch({
+      createAnsChatSession: stubSession(seen, ["second angle", "third angle"]),
+    });
+    assert(h.searches.length === 3, "a configured model lets deep run its three rounds (got " + h.searches.length + ")");
+    assert(h.searches[0]!.query === "q", "round 1 still asks the question verbatim");
+    assert(h.searches[1]!.query === "second angle", "round 2 asks what the model wrote; got " + JSON.stringify(h.searches[1]!.query));
+    assert(h.searches[2]!.query === "third angle", "round 3 asks the model's next sentence");
+    assert(h.doc.rounds[1].query === "second angle", "the round report names the sentence that round sent");
+    assert(
+      JSON.stringify(h.result.structuredContent!.rounds) === JSON.stringify(h.doc.rounds),
+      "both halves carry the same round reports",
+    );
+    assert(seen.prompts.length === 2, "the model is asked once per extra round (got " + seen.prompts.length + ")");
+    // Each ask carries the results of the round that just ran, not the whole pool.
+    assert(seen.prompts[0]!.includes("https://a.example/1"), "the first ask shows round 1's results");
+    assert(seen.prompts[1]!.includes("https://a.example/2"), "the second ask shows round 2's results");
+    assert(seen.prompts[1]!.includes("- q") && seen.prompts[1]!.includes("- second angle"), "the prompt lists what was already asked");
+    assert(seen.calls[0]!.apiKey === "sk-test", "the resolved key reaches the call");
+    assert(h.state.ansChatSessionCache.size === 0, "the next-question session stays out of ans_chat's cache");
+  }
+
+  {
+    const h = await runResearch({ resolveLlmConfig: () => config({ provider: undefined, model: undefined, apiKey: undefined }) });
+    assert(h.searches.length === 1, "without a model deep runs one round (got " + h.searches.length + ")");
+    assert(h.builds === 0, "no session is built when there is no model");
+    assert(h.doc.roundsStarted === 1 && h.doc.totalResults === 1, "the one round's results still come back");
+  }
+
+  {
+    const h = await runResearch({ resolveLlmConfig: () => config({ apiKey: undefined }) });
+    assert(h.searches.length === 1, "a config with no key is no model (got " + h.searches.length + " rounds)");
+    assert(h.builds === 0, "and builds no session");
+  }
+
+  {
+    const h = await runResearch({
+      resolveLlmConfig: () => config({ baseUrl: "http://127.0.0.1:1234/v1", api: undefined }),
+    });
+    assert(h.searches.length === 1, "a custom endpoint without its API kind is no model (got " + h.searches.length + " rounds)");
+    assert(h.builds === 0, "the incomplete endpoint never reaches the session factory");
+  }
+
+  {
+    const h = await runResearch({
+      createAnsChatSession: async () => { throw new Error("provider registry exploded"); },
+    });
+    assert(h.searches.length === 1, "a session that fails to build is no model (got " + h.searches.length + " rounds)");
+    assert(h.doc.totalResults === 1 && h.doc.outcome === "answer", "the material from round 1 still comes back");
+  }
+
+  {
+    const throwing = async () => ({
+      model: { id: "stub" } as never,
+      apiKey: "sk-test",
+      streamFn: (() => { throw new Error("upstream refused"); }) as never,
+    }) as unknown as LlmSession;
+    const h = await runResearch({ createAnsChatSession: throwing });
+    assert(h.searches.length === 1, "a model that throws stops the call after round 1 (got " + h.searches.length + ")");
+    assert(h.doc.totalResults === 1, "and the call still returns what round 1 found");
+    assert(h.doc.outcome === "answer", "the call is an answer, not a failure");
+    assert(h.result.content?.[0]?.text && !String(h.result.content[0].text).includes("error"), "the caller sees no error text");
+  }
+
+  {
+    // "q" is the question already asked; a repeat buys nothing and must stop.
+    const h = await runResearch({ createAnsChatSession: stubSession({ prompts: [], calls: [] }, ["q"]) });
+    assert(h.searches.length === 1, "a repeated question stops the call (got " + h.searches.length + " rounds)");
+  }
+
+  {
+    const distinct: Seen = { prompts: [], calls: [] };
+    const h = await runResearch({ createAnsChatSession: stubSession(distinct, ['  "second angle"  ']) });
+    assert(h.searches.length === 2, "a quoted answer still becomes a question (got " + h.searches.length + " rounds)");
+    assert(h.searches[1]!.query === "second angle", "quotes and padding come off before the round sends it");
+  }
+
+  {
+    const brief: Seen = { prompts: [], calls: [] };
+    const h = await runResearch({ createAnsChatSession: stubSession(brief, ["never"]) }, { depth: "brief" });
+    assert(h.searches.length === 1, "brief never runs a second round");
+    assert(brief.prompts.length === 0, "and never asks the model at all");
+  }
+
+  console.log("--- mcp research_web next-query tests: " + passed + " passed, " + failed + " failed ---");
+  if (failed > 0) process.exit(1);
+}
+main().catch((e) => { console.error(e); process.exit(1); });
