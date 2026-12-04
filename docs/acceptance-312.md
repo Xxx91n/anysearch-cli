@@ -64,7 +64,7 @@
 | `pnpm -C apps/cli check`（`tsc --noEmit`） | 退出码 0 |
 | `node --import tsx --test apps/cli/test/doctor.test.ts` | 7 个用例全过 |
 | 真跑一轮 `ans doctor`（源码） | 退出码 0，四层都打出来，`[未检查]` 逐条点名 |
-| 临时目录里 `ans host connect claude` 后再跑 `ans doctor` | 多出 `[未检查] 宿主 claude 待信任` 和 `[未检查] 宿主 claude 实际连接`（#813 后 `待信任` 并进 `实际连接`，不再单独出行） |
+| 临时目录里 `ans host connect claude` 后再跑 `ans doctor` | 多出 `[未检查] 宿主 claude 实际连接`（更早的版本这里还有一条 `待信任`，后来并进这一行） |
 | 同一场景加 `--strict` | 退出码 5 |
 
 `doctor.test.ts` 钉的是这几件事：四层都在、状态只有四种、需要实测的项只能是 `[未检查]`、`--strict` 把 `[未检查]` 顶成 5、`[未配置]` 不抬退出码、假密钥不出现在输出里。

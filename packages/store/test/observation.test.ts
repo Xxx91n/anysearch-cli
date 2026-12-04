@@ -81,11 +81,19 @@ try {
     async () => true,
   );
   const evidence = readLatestClientActivityFile(join(dir, "trace.db"), "claude_code");
-  assert.ok(evidence, "client_id 写过就该查得到");
+  if (!evidence.found) assert.fail("client_id 写过就该查得到");
   assert.equal(evidence.operation, "tools/call");
   assert.ok(Number.isFinite(Date.parse(evidence.lastSeen)), "要带可解析的最近时间");
-  assert.equal(readLatestClientActivityFile(join(dir, "trace.db"), "codex"), null, "没写过就是没证据");
-  assert.equal(readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"), null, "没有库也不能抛");
+  assert.deepEqual(
+    readLatestClientActivityFile(join(dir, "trace.db"), "codex"),
+    { found: false, reason: "no-row" },
+    "没写过就是没证据",
+  );
+  assert.deepEqual(
+    readLatestClientActivityFile(join(dir, "missing.db"), "claude_code"),
+    { found: false, reason: "no-db" },
+    "没有库也不能抛",
+  );
 
   const oldDbPath = join(dir, "old.db");
   const oldDb = new Database(oldDbPath);
@@ -93,9 +101,10 @@ try {
   oldDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json) VALUES (?, ?, ?)")
     .run("old", "tools/call", JSON.stringify({ endUnixNano: 1_000_000 }));
   oldDb.close();
-  assert.equal(
-    readLatestClientActivityFile(oldDbPath, "claude_code"), null,
-    "旧库缺 client_id 列时返回 null，不能抛",
+  assert.deepEqual(
+    readLatestClientActivityFile(oldDbPath, "claude_code"),
+    { found: false, reason: "no-client-column" },
+    "旧库缺 client_id 列时如实说缺列，不能抛",
   );
 
   const badDbPath = join(dir, "bad.db");
@@ -104,7 +113,11 @@ try {
   badDb.prepare("INSERT INTO observability_traces (trace_id, operation, payload_json, client_id) VALUES (?, ?, ?, ?)")
     .run("bad", "tools/call", "not-json", "claude_code");
   badDb.close();
-  assert.equal(readLatestClientActivityFile(badDbPath, "claude_code"), null, "坏 payload 返回 null，不能抛");
+  assert.deepEqual(
+    readLatestClientActivityFile(badDbPath, "claude_code"),
+    { found: false, reason: "bad-row" },
+    "坏 payload 如实说读不出来，不能抛",
+  );
 
   assert.equal(OBSERVATION_TESTED_WITH.length, 4);
   console.log("observation trace/eval round-trip: OK");

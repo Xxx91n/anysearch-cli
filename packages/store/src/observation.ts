@@ -383,47 +383,66 @@ export interface ClientActivityEvidence {
   operation: string;
 }
 
+/** 账本里查不到时，缺的是哪一环；调用方按这个说人话，别把原因都推给「没写过」。 */
+export type ClientActivityMissing =
+  | "no-db"
+  | "no-table"
+  | "no-client-column"
+  | "bad-row"
+  | "no-row";
+
+export type ClientActivityLookup =
+  | ({ found: true } & ClientActivityEvidence)
+  | { found: false; reason: ClientActivityMissing };
+
 /**
  * 账本里这个 client_id 最近写过的一行，直接从文件只读打开，不走 store 构造器
  * （doctor 不该为了回答「这家宿主真的来过吗」就去迁移或做备份）。
- * null = 没有库、没有观测表、旧表没有 client_id 列、或这一家从没写过。
  *
- * Design: hook / CLI 路径的 client_id 是 NULL——hook 永远查不到证据，
- * 查不到只说明「没有证据」，不是失败。
+ * Design: hook / CLI 路径的 client_id 是 NULL——hook 永远查不到证据；
+ * 查不到时把「缺库 / 缺表 / 旧库缺列 / 坏行 / 没写过」分开报，不冒充失败。
  */
 export function readLatestClientActivityFile(
   dbPath: string,
   clientId: string,
-): ClientActivityEvidence | null {
+): ClientActivityLookup {
   let db: Database.Database;
   try {
     db = openDatabase(dbPath, { readonly: true, fileMustExist: true });
   } catch {
-    return null;
+    return { found: false, reason: "no-db" };
   }
   try {
+    const table = db.prepare(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'observability_traces'",
+    ).get();
+    if (!table) return { found: false, reason: "no-table" };
     if (!tableHasColumns(db, "observability_traces", ["trace_id", "operation", "payload_json", "client_id"])) {
-      return null;
+      return { found: false, reason: "no-client-column" };
     }
     const row = db.prepare(
       "SELECT trace_id AS traceId, operation, payload_json AS payload FROM observability_traces " +
         "WHERE client_id = ? ORDER BY rowid DESC LIMIT 1",
     ).get(clientId) as { traceId: string; operation: string; payload: string } | undefined;
-    if (!row) return null;
+    if (!row) return { found: false, reason: "no-row" };
     let parsed: unknown;
     try {
       parsed = JSON.parse(row.payload);
     } catch {
-      return null;
+      return { found: false, reason: "bad-row" };
     }
-    if (parsed === null || typeof parsed !== "object" || !("endUnixNano" in parsed)) return null;
+    if (parsed === null || typeof parsed !== "object" || !("endUnixNano" in parsed)) {
+      return { found: false, reason: "bad-row" };
+    }
     const endUnixNano = parsed.endUnixNano;
-    if (typeof endUnixNano !== "number" || !Number.isFinite(endUnixNano) || endUnixNano <= 0) return null;
+    if (typeof endUnixNano !== "number" || !Number.isFinite(endUnixNano) || endUnixNano <= 0) {
+      return { found: false, reason: "bad-row" };
+    }
     const seen = new Date(Math.round(endUnixNano / 1_000_000));
-    if (Number.isNaN(seen.getTime())) return null;
-    return { traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
+    if (Number.isNaN(seen.getTime())) return { found: false, reason: "bad-row" };
+    return { found: true, traceId: row.traceId, lastSeen: seen.toISOString(), operation: row.operation };
   } catch {
-    return null;
+    return { found: false, reason: "bad-row" };
   } finally {
     db.close();
   }

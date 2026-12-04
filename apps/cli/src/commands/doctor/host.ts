@@ -6,7 +6,11 @@
 // 没跑的那些层并进「实际连接」一行，不按层拆条目。
 
 import { existsSync } from "node:fs";
-import { readLatestClientActivityFile, type ClientActivityEvidence } from "@anysearch-cli/store";
+import {
+  readLatestClientActivityFile,
+  type ClientActivityEvidence,
+  type ClientActivityMissing,
+} from "@anysearch-cli/store";
 import { errorText } from "../../error-text";
 import type { DiagEntry } from "../../diagnostics";
 import {
@@ -151,7 +155,15 @@ function translatedChecks(
   };
 }
 
-/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库还没建 / 这家没写过。 */
+const EVIDENCE_MISSING: Record<ClientActivityMissing, string> = {
+  "no-db": "账本文件不在，这次没有可查的库",
+  "no-table": "账本里还没有观测表",
+  "no-client-column": "这个库的观测表还没有 client_id 列（旧库）",
+  "bad-row": "账本里有一行记录，但内容读不出来",
+  "no-row": "账本里没有这家的调用记录（hook 路径不写 clientId）",
+};
+
+/** 查不到账本证据时，缺的是哪一环：没映射 / 路径没算出来 / 库还没建 / 库里缺什么。 */
 function hostEvidence(
   host: HostDef,
   ctx: HostContext,
@@ -164,11 +176,10 @@ function hostEvidence(
   if (!existsSync(ctx.db.path)) {
     return { evidence: null, missing: "账本还没建，这次没有可查的库文件" };
   }
-  const evidence = readLatestClientActivityFile(ctx.db.path, clientId);
-  return {
-    evidence,
-    missing: evidence ? "" : "账本里没有这家的 clientId（hook 路径不写 clientId）",
-  };
+  const lookup = readLatestClientActivityFile(ctx.db.path, clientId);
+  return lookup.found
+    ? { evidence: lookup, missing: "" }
+    : { evidence: null, missing: EVIDENCE_MISSING[lookup.reason] };
 }
 
 /** 每条宿主只留一条「实际连接」：验证层和宿主证据都翻译进这一行。 */
@@ -217,16 +228,19 @@ function actualConnectionEntry(
     };
   }
   const priorEvidence = evidence
-    ? `；账本里之前有过真实调用：${evidence.lastSeen}（当前接线没弄好，不能算已连接）`
+    ? `账本里之前有过真实调用：${evidence.lastSeen}（当前接线没弄好，不能算已连接）`
     : "";
   // 接入前的待办只在真接好的宿主上给；没接入/接线坏着时先解决那一件下一步。
-  const reminder = connection === "wired" ? `；宿主那边还要人做的：${host.todoAfterConnect.join("；")}` : "";
+  const reminder = connection === "wired" ? `宿主那边还要人做的：${host.todoAfterConnect.join("；")}` : "";
+  const detail = [translated.reason ?? "没跑装完验证", missing, priorEvidence, reminder]
+    .filter((part) => part.length > 0)
+    .join("；");
   return {
     layer: "host",
     name: `宿主 ${host.id} 实际连接`,
     state: "unchecked",
     mode: "live",
-    detail: `${translated.reason ?? "没跑装完验证"}；${missing}${priorEvidence}${reminder}`,
+    detail,
   };
 }
 

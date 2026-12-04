@@ -306,6 +306,7 @@ test("produceHost: 接线冲突时账本旧证据只当附注，不把配置失�
     assert.match(actual?.detail ?? "", /ans host preview claude/);
     assert.match(actual?.detail ?? "", /之前有过真实调用/);
     assert.doesNotMatch(actual?.detail ?? "", /账本里有这家宿主的真实调用/, "旧证据不能把当前坏的接线说成已连接");
+    assert.doesNotMatch(actual?.detail ?? "", /；；/, "拼说明时别留双分号");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
