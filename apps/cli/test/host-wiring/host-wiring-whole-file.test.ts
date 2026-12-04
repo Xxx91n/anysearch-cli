@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { HOSTS, hookCommandFor, hostRegistryProblem, type HostDef } from "../../src/host-wiring/hosts.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
+import { verifyHost } from "../../src/host-wiring/verify/index.js";
 import { fixture } from "./materials.js";
 
 const ROW_ID = "whole-file-fixture";
@@ -207,6 +208,13 @@ test("instruction 宿主的规则档正文不会被当成钩子命令", (t) => {
   const host = row("ans-hook-claude --probe\n");
   register(t, host);
   assert.equal(hookCommandFor(host.id), undefined);
+});
+
+test("instruction 宿主不跑会话层验证，不会因为没有 hook 记失败", async (t) => {
+  const host = row();
+  register(t, host);
+  const result = await verifyHost(host.id, "project", ["session"], { productRoot: "not-used" });
+  assert.deepEqual(result.checks, []);
 });
 
 test("写后验证用同一份 canonical：候选本身带 CRLF 也能通过", async (t) => {
