@@ -342,7 +342,7 @@ test("remove 方向还在的文件说「没删干净」，不说「写了但没�
   const lines: string[] = [];
   runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
-  assert.match(text, /mcp\.json 改了但没删干净/);
+  assert.match(text, /mcp\.json 的条目没删干净/);
   assert.doesNotMatch(text, /写了但没验证/);
 });
 

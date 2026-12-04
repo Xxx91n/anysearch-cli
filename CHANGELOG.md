@@ -45,7 +45,7 @@
 
 ### Tests
 
-- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`（新文件）：repair 续收 remove 的方向、验证失败后的归因、基线跨 entry 合并与 remove 不清基线、收尾重算、同文件通过单元保留、tmp 清理与备份入账、status 对「只差收尾」不谎报没验证、不用动的文件不报没写、三类中断原因同时说全且 JSON 分开列、文件不在不混进没写、remove 方向文件不在算到位且文案说「没删干净」、收尾失败按文件保留验证结论。
+- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`（新文件）：repair 续收 remove 的方向、验证失败后的归因、基线跨 entry 合并与 remove 不清基线、收尾重算、同文件通过单元保留、tmp 清理与备份入账、status 对「只差收尾」不谎报没验证、不用动的文件不报没写、三类中断原因同时说全且 JSON 分开列、文件不在不混进没写、remove 方向文件不在算到位且文案说「条目没删干净」、收尾失败按文件保留验证结论。
 - `apps/cli/test/host-wiring/host-wiring-verify.test.ts`：ENOSPC 写盘失败后 journal 停在 `partial` 且带备份路径，不再是没有任何备份信息的 `planned`。
 
 ## Unreleased — #814: 宿主接线支持整文件单元

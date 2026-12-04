@@ -383,10 +383,10 @@ function readFileSyncSafe(absPath: string): string | null {
   }
 }
 
-/** 这个文件现在不在，是否已经算到位：remove 的目标就是文件不在。
+/** 文件不在，是否已经算到位：remove 的目标就是条目不在（不是删文件）。
  *  将来 remove 支持删整文件时，这里要跟着重想——那时「不在」也可能只是删了一半。 */
-function removalAchieved(op: HostOp, path: string): boolean {
-  return op === "remove" && !existsSync(path);
+function removalAchieved(op: HostOp, present: boolean): boolean {
+  return op === "remove" && !present;
 }
 
 /**
@@ -404,16 +404,24 @@ function verifyInterruptedRecord(
   const byPath = new Map<string, boolean>();
   let verified = true;
   for (const file of plan.files) {
+    // 文件在不在只算一次，收尾和 status 共用同一个事实；读失败另算，不混成「不见了」。
+    const present = existsSync(file.absPath);
     // remove 方向的目标就是「我们的条目不在」：文件整个没了已经算到位，不能反过来
     // 报「证明不了」——那样 repair 每次都退 1，中断记录永远收不掉。
-    if (readFileSyncSafe(file.absPath) === null) {
-      if (removalAchieved(mode, file.absPath)) {
+    if (!present) {
+      if (removalAchieved(mode, present)) {
         byPath.set(file.absPath, true);
         continue;
       }
       byPath.set(file.absPath, false);
       verified = false;
       out(`  ! ${file.absPath}：文件不见了，没法确认上次的 ${mode} 已经到位\n`);
+      continue;
+    }
+    if (readFileSyncSafe(file.absPath) === null) {
+      byPath.set(file.absPath, false);
+      verified = false;
+      out(`  ! ${file.absPath}：文件在，但读不回来，没法确认上次的 ${mode} 已经到位\n`);
       continue;
     }
     // 期望 = 该单元达到中断方向的目标状态（connect 方向就是候选内容；remove
@@ -484,8 +492,9 @@ function interruptionFiles(pending: JournalEntry): { missing: string[]; unwritte
   const unwritten: string[] = [];
   const unverified: string[] = [];
   for (const file of pending.files) {
-    if (removalAchieved(pending.op, file.path)) continue;
-    if (file.written && !existsSync(file.path)) {
+    const present = existsSync(file.path);
+    if (removalAchieved(pending.op, present)) continue;
+    if (file.written && !present) {
       missing.push(file.path);
       continue;
     }
@@ -502,9 +511,11 @@ function interruptionReason(
 ): string {
   const parts: string[] = [];
   if (files.missing.length > 0) parts.push(`${files.missing.join("、")} 文件不在了`);
-  if (files.unwritten.length > 0) parts.push(`${files.unwritten.join("、")} ${op === "remove" ? "没删" : "没写"}`);
+  if (files.unwritten.length > 0) {
+    parts.push(`${files.unwritten.join("、")} ${op === "remove" ? "的条目没删" : "没写"}`);
+  }
   if (files.unverified.length > 0) {
-    parts.push(`${files.unverified.join("、")} ${op === "remove" ? "改了但没删干净" : "写了但没验证"}`);
+    parts.push(`${files.unverified.join("、")} ${op === "remove" ? "的条目没删干净" : "写了但没验证"}`);
   }
   if (parts.length > 0) return parts.join("；");
   return op === "remove"
