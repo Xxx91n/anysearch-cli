@@ -2,7 +2,7 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -514,6 +514,43 @@ test("写前重读：计划时没有、写前出现但读不出来 → 仍报冲
   const text = f.lines.join("\n");
   assert.match(text, /写前发现文件出现了（计划时还没有），但读不出来/);
   assert.ok(statSync(join(f.projectRoot, "mcp.json")).isDirectory(), "出现的东西原样保留");
+  const record = lastEntry(f).files.find((file) => file.path.endsWith("mcp.json"));
+  assert.equal(record?.written, false, "读不出来就不写");
+});
+
+test("写前重读：计划时在、写前读不出来 → 退 1，文件不动", async () => {
+  const f = prepared();
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+    write: {
+      beforeWrite: (absPath) => {
+        if (absPath.endsWith("settings.json")) {
+          unlinkSync(absPath);
+          mkdirSync(absPath);
+        }
+      },
+    },
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /写前重读失败——文件可能被锁\/权限变了/);
+  assert.ok(statSync(join(f.projectRoot, ".claude/settings.json")).isDirectory(), "现场原样保留");
+  const record = lastEntry(f).files.find((file) => file.path.endsWith("settings.json"));
+  assert.equal(record?.written, false, "读不出来就不写");
+});
+
+test("写前重读：计划时没有、现在也读不出来 → 退 1，不写", {
+  skip: process.platform === "win32" ? "symlink loop needs privileges on Windows" : false,
+}, async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  // 自指软链：read 报 ELOOP，existsSync 也说不存在。
+  symlinkSync("mcp.json", join(f.projectRoot, "mcp.json"));
+  const result = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verifyIo: false,
+  });
+  assert.equal(result.code, 1);
+  assert.match(f.lines.join("\n"), /写前重读失败——计划时没有，现在也读不出来/);
+  assert.ok(lstatSync(join(f.projectRoot, "mcp.json")).isSymbolicLink(), "现场原样保留");
   const record = lastEntry(f).files.find((file) => file.path.endsWith("mcp.json"));
   assert.equal(record?.written, false, "读不出来就不写");
 });

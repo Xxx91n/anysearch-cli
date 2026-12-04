@@ -624,6 +624,11 @@ function preWriteConflictLine(absPath: string, reason: string): string {
   return `  ! ${absPath}：${reason}——保留现场不覆盖，重新跑一次本命令再试\n`;
 }
 
+/** 写前读不出来 / 已经不在了：这个文件不动，也不再往下写。 */
+function preWriteBlockedLine(absPath: string, reason: string): string {
+  return `  ! ${absPath}：${reason}，这个文件不动\n`;
+}
+
 /**
  * 早退 / 冲突时被一起放弃的写入、删除；不点名，人会以为只差冲突那一条。
  * 调用方只传还没落盘的文件：中途停下时，已经写成的前序文件不能再说成放弃。
@@ -1052,13 +1057,13 @@ export async function runHostOperation(
         observedExists.set(file.absPath, true);
         preWriteProblem = preWriteConflictLine(file.absPath, `写前发现文件出现了（计划时还没有），但读不出来（${now.message}）`);
       } else if (file.exists) {
-        preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件可能被锁/权限变了（${now.message}），这个文件不动\n`;
+        preWriteProblem = preWriteBlockedLine(file.absPath, `写前重读失败——文件可能被锁/权限变了（${now.message}）`);
       } else {
-        preWriteProblem = `  ! ${file.absPath}：写前重读失败——计划时没有，现在也读不出来（${now.message}），这个文件不动\n`;
+        preWriteProblem = preWriteBlockedLine(file.absPath, `写前重读失败——计划时没有，现在也读不出来（${now.message}）`);
       }
     } else if (file.exists) {
       observedExists.set(file.absPath, false);
-      preWriteProblem = `  ! ${file.absPath}：写前重读失败——文件已经不在，这个文件不动\n`;
+      preWriteProblem = preWriteBlockedLine(file.absPath, "写前重读失败——文件已经不在");
     }
     // 计划时不在、写前还是不在：照写不误（下面是新建）。
     if (preWriteProblem) {
