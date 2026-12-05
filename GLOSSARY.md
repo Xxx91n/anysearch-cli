@@ -268,7 +268,7 @@
 - **领域约束**:当前领域到底有没有按它配的那样在跑，只有三种答案——没指定领域（合法，全量扇出、不做网址过滤）、已经建起来（白名单、信息源、工具名单按它的来）、没建起来。第三种要分三件事看：文件根本不在（missing），只有有人点名了才算故障，没人点名就是合法退回全量扇出；名字本身不是单名、带了路径（invalid），不管有没有人点名都算故障，因为校验发生在拼路径之前；文件在但读不出来（broken），不管有没有人点名都算故障，因为那说明声明的规则坏了。故障一律报错停下，不会悄悄变成"全网、不过滤"（代码里叫 resolveDomainConstraint，三种状态是 undeclared / established / failed，失败里带 fault 和 fatal）。
   _Avoid_: Domain State、领域状态机、配置健康度
 
-- **网址策略**:工具真正跑之前，钩子把这次调用会碰到的每台主机拿去跟项目的白名单、黑名单比一遍——黑名单命中就拒绝，白名单非空又不在其中就问，规则拿不到也问；白名单为空当「没有域上限」，只剩黑名单在管（代码里叫 `decideHost`，判断写在 `url-decision.ts`，取主机靠 `toolInputCandidates`）。裸域名也算主机，`site:bad.com` 一样拦。它只看会把文本送出去的字段（`query`、`question`、`message`、`verticalParams`）；`verticalDomain`、`verticalSubDomain` 是路由 id，写成网址或路径时才按主机判（`ip.global` 是 id，不是站点）。所以 `recall_memory`、`query_knowledge` 的查询不在其列；跟「域过滤」不是一回事：那条管的是拿回来的结果。
+- **网址策略**:工具真正跑之前，钩子把这次调用会碰到的每台主机拿去跟项目的白名单、黑名单比一遍——黑名单命中就拒绝，白名单非空又不在其中就问，规则拿不到也问；白名单为空当「没有域上限」，只剩黑名单在管（代码里叫 `decideHost`，判断写在 `url-decision.ts`，取主机靠 `toolInputCandidates`）。裸域名也算主机（中文等 IDN 裸写法折成 punycode 后一样算），`site:bad.com` 一样拦。它只看会把文本送出去的字段（`query`、`question`、`message`、`verticalParams`）；`verticalDomain`、`verticalSubDomain` 是路由 id，写成网址或路径时才按主机判（`ip.global` 是 id，不是站点）。所以 `recall_memory`、`query_knowledge` 的查询不在其列；跟「域过滤」不是一回事：那条管的是拿回来的结果。
 - **域过滤**:白名单非空时只留名单里的网址，黑名单永远优先，信息源支持就先让它筛，引擎再本地筛一遍；名单为空时不设域上限，但黑名单照样生效（引擎门和评估探针问的是同一条规则：放、拒、问人，网址解析不出来另算 `invalid`；`ans hitl` 收的就是判成「问人」的网址；规则都在 `url-decision.ts`）。
   _Avoid_: Dual-Gate Domain Filtering、双闸域过滤
 

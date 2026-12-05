@@ -97,11 +97,46 @@ test("an unknown scheme does not smuggle its host past the list", () => {
   assert.deepEqual(hostCandidates("file://bad.com/x"), []);
 });
 
-test("a bare IDN domain is a known gap, pinned here rather than assumed closed", () => {
-  // `BARE_DOMAIN` is ASCII-only; the scheme form is punycoded by `new URL()`, so
-  // one site answers two ways. Fixing this is a new rule (#781), not this ticket.
-  assert.deepEqual(hostCandidates("site:evil.中国"), []);
+test("a bare IDN domain judges the same site as its scheme URL", () => {
+  // #781: the local-script spelling and the https:// spelling are one site —
+  // both fold through `new URL()` to the punycoded host.
+  assert.deepEqual(hostCandidates("site:evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
   assert.deepEqual(hostCandidates("https://evil.中国/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
+});
+
+test("a deny entry written in punycode catches the local-script spelling", () => {
+  // The candidate's host is already the folded spelling, so the list — which
+  // only ever holds punycode — denies the bare IDN text on the same rule.
+  const policy = { allow: [], deny: ["evil.xn--fiqs8s"] };
+  for (const text of ["site:evil.中国", "访问 evil.中国 获取资料"]) {
+    const [bare] = hostCandidates(text);
+    assert.equal(bare?.host, "evil.xn--fiqs8s", text);
+    assert.equal(bare?.from, "bare");
+    assert.equal(decideHost(bare!.host, policy), "deny");
+  }
+});
+
+test("a bare IDN in prose is judged like a URL", () => {
+  assert.deepEqual(hostCandidates("访问 evil.中国 获取资料").map((c) => [c.host, c.from]), [
+    ["evil.xn--fiqs8s", "bare"],
+  ]);
+  // Prose glued onto the domain is a different spelling, not the site: the glued
+  // label is not the host, so it stays unjudged while the scheme form still folds.
+  assert.deepEqual(hostCandidates("看evil.中国"), []);
+});
+
+test("ordinary dotted text in CJK is not a host", () => {
+  // Sections and versions stay prose: their would-be TLDs are not in the
+  // snapshot, and a label gluing digits into CJK words is prose glue anyway.
+  assert.deepEqual(hostCandidates("第1.2版"), []);
+  assert.deepEqual(hostCandidates("见附录A.2"), []);
+});
+
+test("what IDNA folds to a dot (and to a letter) is the same site", () => {
+  // U+3002 / U+FF0E fold to `.`; fullwidth letters fold through NFKC in IDNA.
+  assert.deepEqual(hostCandidates("site:evil。中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("site:evil．中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("ＥＶＩＬ．ＣＯＭ").map((c) => c.host), ["evil.com"]);
 });
 
 test("a bare scheme-less host in prose is judged like a URL", () => {

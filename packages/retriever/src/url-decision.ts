@@ -4,8 +4,11 @@
 // their own shape. A bare domain counts as a host, or `site:bad.com` walks
 // around the list.
 //
-// Known limit: bare domains are ASCII-only — `site:evil.中国` is not a candidate,
-// while `https://evil.中国` is punycoded by `new URL()` and matches the lists.
+// Design: a bare IDN judges the same site as its scheme spelling — every path
+// folds through `new URL()`'s IDNA, so `site:evil.中国` lands on
+// `evil.xn--fiqs8s` like `https://evil.中国` does (#781). Prose glued onto the
+// domain without a separator (`看evil.中国`) is a different string, not the
+// site, and stays unjudged.
 //
 // Design: no dependencies on purpose — this module is bundled into hook
 // processes, and the retriever barrel would drag typebox in.
@@ -67,6 +70,43 @@ const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 // `bareHost` is what decides whether the shape is a host.
 const BARE_DOMAIN =
   /(?<![A-Za-z0-9@._-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?(?:\/[^\s<>"'`\u0080-\uffff]*)?/g;
+
+// The sister pass for runs the ASCII class cannot see: an IDN spelled in the
+// local script. `u` + property classes carry the shape; separators are the
+// characters IDNA folds into a dot (U+3002, U+FF0E, U+FF61), and combining
+// marks ride inside a label because NFC composition happens at the parser.
+// The ASCII pass stays byte-identical: a pure-ASCII span is not re-read here,
+// and a label that glues ASCII into a non-ASCII word (`看example`) is prose
+// around the domain the ASCII pass already owns — see `isProseGlue`.
+const NON_ASCII = /[^\u0000-\u007f]/;
+
+// What IDNA folds into a dot before host parsing (WHATWG URL): the ASCII dot
+// plus the three stops written as text (`中。国`, `中．国`, `中｡国`). The
+// matcher and the prose-glue splitter must fold exactly the same set, so both
+// are built from this one class.
+const IDN_DOT = /[.\u3002\uFF0E\uFF61]/;
+
+const BARE_IDN_DOMAIN = new RegExp(
+  "(?<![A-Za-z0-9@._-])[\\p{L}\\p{N}\\p{M}-]+" +
+  "(?:" + IDN_DOT.source + "[\\p{L}\\p{N}\\p{M}-]+)+" +
+  "(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff]*)?",
+  "gu",
+);
+
+/** The authority a bare run or a field value names, port stripped: the slice a
+ * host decision can be taken on. */
+function authorityOf(value: string): string {
+  return value.split(/[/?#]/)[0].replace(/:\d+$/, "");
+}
+
+/** True when a run's own label holds both ASCII word characters and non-ASCII
+ * letters (`看example.com`): prose that swallowed a domain, not a host — the
+ * ASCII pass reads the domain it contains. */
+function isProseGlue(run: string): boolean {
+  return authorityOf(run)
+    .split(IDN_DOT)
+    .some((label) => /[A-Za-z0-9]/.test(label) && /[\p{L}\p{N}]/u.test(label.replace(/[A-Za-z0-9]/g, "")));
+}
 
 /** Index where the `scheme:` prefix of the match at `start` begins (or `start` itself). */
 function schemePrefixStart(text: string, start: number): number {
@@ -167,6 +207,18 @@ function urlShaped(value: string): boolean {
     /^www\./i.test(value) || /[/?#]/.test(value) || /:\d+(?:$|[/?#])/.test(value);
 }
 
+/** The host's one identity on the wire: IDN labels folded through the same
+ * parser the scheme path uses, so both spellings of a site land on one host.
+ * Pure-ASCII hosts skip the round trip (`new URL` would be an identity). */
+function toPunycodeHost(host: string): string | null {
+  if (!NON_ASCII.test(host)) return host;
+  try {
+    return normalizeHostname(new URL("http://" + host).hostname);
+  } catch {
+    return null;
+  }
+}
+
 /** The host part of a URL the parser rejected: authority minus userinfo, port and any `%…` tail. */
 function authorityHost(raw: string): string | null {
   const prefix = SCHEME_PREFIX.exec(raw);
@@ -186,15 +238,14 @@ function authorityHost(raw: string): string | null {
 
 function bareHost(candidate: string): HostCandidate | null {
   const raw = trimPunctuation(candidate);
-  const [authority] = raw.split(/[/?#]/);
+  const authority = authorityOf(raw);
   // An `@` means email or userinfo; neither is a host we gate here.
   if (authority.includes("@")) return null;
-  const withoutPort = authority.replace(/:\d+$/, "");
   // A port, a path or a `www.` prefix is the text saying "this is a URL", which
   // is what lets `main.py/a` through while `main.py` stays a file.
   const urlMarked = urlShaped(raw);
-  const host = normalizeHostname(withoutPort);
-  if (!validHost(host)) return null;
+  const host = toPunycodeHost(normalizeHostname(authority));
+  if (host === null || !validHost(host)) return null;
   // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
   // far more often a version than an address.
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
@@ -235,21 +286,26 @@ export function hostCandidates(text: string): HostCandidate[] {
     // hide the text from the bare pass as well.
     if (candidate) schemeRanges.push([match.index, match.index + match[0].length]);
   }
-  for (const match of text.matchAll(BARE_DOMAIN)) {
-    const start = match.index;
-    const end = start + match[0].length;
-    if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
-    // `ftp://example.com`, `mailto:example.com` and friends are out of scope: the
-    // gate is about http(s) hosts, so the bare pass must not pick their host up
-    // either. Only those listed schemes skip the host — an unknown scheme
-    // (`x://bad.com`) is exactly the bypass a bare `site:bad.com` used to be, so
-    // it gets read and judged. A bare `//` matches no scheme and is read too.
-    // Walk back over the scheme's own characters instead of a fixed window: a
-    // scheme name has no length limit, and slicing the whole prefix would copy
-    // the text once per host.
-    const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(schemePrefixStart(text, start), start));
-    if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
-    add(bareHost(match[0]));
+  for (const [matcher, isIdnPass] of [[BARE_DOMAIN, false], [BARE_IDN_DOMAIN, true]] as const) {
+    for (const match of text.matchAll(matcher)) {
+      // The sister pass re-reads only what the ASCII class cannot see, and even
+      // then only runs that are a host rather than prose around one.
+      if (isIdnPass && (!NON_ASCII.test(match[0]) || isProseGlue(match[0]))) continue;
+      const start = match.index;
+      const end = start + match[0].length;
+      if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
+      // `ftp://example.com`, `mailto:example.com` and friends are out of scope: the
+      // gate is about http(s) hosts, so the bare pass must not pick their host up
+      // either. Only those listed schemes skip the host — an unknown scheme
+      // (`x://bad.com`) is exactly the bypass a bare `site:bad.com` used to be, so
+      // it gets read and judged. A bare `//` matches no scheme and is read too.
+      // Walk back over the scheme's own characters instead of a fixed window: a
+      // scheme name has no length limit, and slicing the whole prefix would copy
+      // the text once per host.
+      const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(schemePrefixStart(text, start), start));
+      if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
+      add(bareHost(match[0]));
+    }
   }
   return out;
 }
@@ -271,11 +327,11 @@ function hostFieldCandidates(value: string): HostCandidate[] {
       if (host) hosts.push(host);
     }
   } else {
-    hosts.push(raw.split(/[/?#]/)[0].replace(/:\d+$/, ""));
+    hosts.push(authorityOf(raw));
   }
   return hosts
-    .map(normalizeHostname)
-    .filter(validHost)
+    .map((value) => toPunycodeHost(normalizeHostname(value)))
+    .filter((host): host is string => host !== null && validHost(host))
     .map((host) => ({ host, raw, from: "field" as const }));
 }
 

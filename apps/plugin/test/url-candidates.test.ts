@@ -87,8 +87,10 @@ test("a non-http scheme does not smuggle its host in through the bare pass", () 
   assert.deepEqual(hosts("ssh:example.com/a"), []);
 });
 
-test("a bare unicode domain is deliberately not handled", () => {
-  assert.deepEqual(hosts("例え.中国/a"), []);
+test("a bare unicode domain punycodes to the same host as its scheme form", () => {
+  // #781 flipped the deliberate gap: the bare spelling is the same site.
+  assert.deepEqual(hosts("例え.中国/a"), ["xn--r8jz45g.xn--fiqs8s"]);
+  assert.deepEqual(hosts("例え.中国"), ["xn--r8jz45g.xn--fiqs8s"]);
 });
 
 test("file names, versions, IPs, emails, localhost and placeholders are not hosts", () => {
@@ -182,6 +184,14 @@ test("a vertical id is not a host; a URL written in that field is", () => {
     toolInputCandidates("search_web", { query: "x", verticalSubDomain: "bad.com/path" }).map((c) => c.host),
     ["bad.com"],
   );
+  // A bare IDN in a routing field is judged like any other text (#781).
+  const [idnField] = toolInputCandidates("search_web", { query: "x", verticalDomain: "例え.中国" });
+  assert.equal(idnField?.host, "xn--r8jz45g.xn--fiqs8s");
+  assert.equal(idnField?.from, "field");
+  // A bare IDN as a verticalParams field value folds to the same host.
+  const [idnParam] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "例え.中国" } });
+  assert.equal(idnParam?.host, "xn--r8jz45g.xn--fiqs8s");
+  assert.equal(idnParam?.from, "field");
   // verticalParams is a tool parameter, so its text is reported as a field too.
   const [param] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "example.com/a" } });
   assert.equal(param?.from, "field");
