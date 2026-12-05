@@ -35,6 +35,13 @@ allowBuilds:
   sharp: false #: transitive via transformers.js; prebuilt @img/* optional deps used
 
 overrides:
+  # PI 是 agent 内核，四个包必须同版。catalog 记已批准版本，overrides 把这四名
+  # 连直接带传递一起按到 catalog 值；升版只改 catalog 四行，再重生成锁文件。
+  # 漂移由 scripts/check-pi-version.mjs 在 CI 的 check-build 里拦。
+  '@earendil-works/pi-agent-core': 'catalog:'
+  '@earendil-works/pi-ai': 'catalog:'
+  '@earendil-works/pi-coding-agent': 'catalog:'
+  '@earendil-works/pi-telemetry': 'catalog:'
   # 下限 4.6.6：MCP SDK 要 >=4.2，而 4.6.6 才修掉超大数组撑爆内存那个洞。
   # 别往下调，调回去等于把洞放回来。
   zod: ">=4.6.6"
@@ -76,13 +83,6 @@ overrides:
   '@deepseek-ai/dsh-user-approval': 'catalog:'
   '@deepseek-ai/dsh-util-values': 'catalog:'
   '@deepseek-ai/dsh-workspace': 'catalog:'
-  # PI 是 agent 内核，四个包必须同版。catalog 记已批准版本，overrides 把这四名
-  # 连直接带传递一起按到 catalog 值；升版只改 catalog 四行加重生成锁文件。
-  # 漂移由 scripts/check-pi-version.mjs 在 CI 的 check-build 里拦（#909）。
-  '@earendil-works/pi-agent-core': 'catalog:'
-  '@earendil-works/pi-ai': 'catalog:'
-  '@earendil-works/pi-coding-agent': 'catalog:'
-  '@earendil-works/pi-telemetry': 'catalog:'
 
 # /: dsh 上游依赖族钉版——catalog 单点承载版本号，overrides 逐名枚举
 # 把全树（直接+传递）强制收敛到 catalog 值。直接依赖在 apps/dsh-plugin 用 catalog: 引用。

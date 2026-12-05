@@ -246,8 +246,8 @@ test("a tree with no PI declaration at all refuses to pass", (t) => {
 test("peer variants of one base version are not drift", (t) => {
   const run = check(fixture(t, {
     editLockfile: (text) => text.replace(
-      "  '" + AI + "@" + VERSION + "(peer@1.0.0)':",
-      "  '" + AI + "@" + VERSION + "(peer@2.0.0)':",
+      "        version: " + VERSION + "\n",
+      "        version: " + VERSION + "(peer@2.0.0)\n",
     ),
   }));
   assert.equal(run.status, 0, run.stdout + run.stderr);
@@ -349,4 +349,39 @@ test("a missing lockfile still reports the drift found before it", (t) => {
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stdout, /\[FAIL\] pnpm-workspace\.yaml: overrides\.@earendil-works\/pi-ai is "1\.8\.0"/);
   assert.match(run.stderr, /cannot read pnpm-lock\.yaml/);
+});
+
+test("an importer resolved version at another base version is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "        version: " + VERSION + "\n",
+      "        version: 1.7.0(peer@1.0.0)\n",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: importers\["packages\/store"\]\.version for @earendil-works\/pi-telemetry resolves to 1\.7\.0\(peer@1\.0\.0\) — catalog says 1\.8\.0/);
+});
+
+test("a catalog range is not an approved version, so it exits 2", (t) => {
+  const run = check(fixture(t, {
+    catalog: DEFAULT_CATALOG().map(([name, value]) => [name, name === AI ? "^1.8.0" : value]),
+  }));
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /catalog\.@earendil-works\/pi-ai is not a version \(\^1\.8\.0\)/);
+});
+
+test("a decoy overrides block in the first lockfile document is ignored", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => [
+      "lockfileVersion: '9.0'",
+      "",
+      "overrides:",
+      "",
+      "  '" + AI + "': 1.7.0",
+      "",
+      "---",
+      text,
+    ].join("\n"),
+  }));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });

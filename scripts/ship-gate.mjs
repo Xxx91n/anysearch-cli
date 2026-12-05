@@ -1268,9 +1268,9 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       fail(`${file}: unexpected pkg name ${pkg.name}`);
     }
     // pnpm pack rewrites workspace: and catalog: in every dependency field.
-    // A tarball that still carries either one cannot be installed by the
-    // publish path; check every packed manifest, not only the publish set,
-    // because the file: install in this step reads all of them.
+    // A tarball that still carries either one is not a manifest npm can
+    // install; every packed manifest must be canonical, no matter which of
+    // them this step later installs.
     for (const problem of protocolLeaks(pkg)) fail(file + ": " + problem);
     // follow-up: only packages whose manifest points at dist/ are
     // expected to ship one. The four source-only workspace packages

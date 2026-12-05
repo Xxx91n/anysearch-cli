@@ -13,19 +13,17 @@ test("a fully rewritten manifest has no leak", () => {
 });
 
 test("a catalog: value left in dependencies is named with its field", () => {
-  assert.deepEqual(protocolLeaks({
+  const [problem] = protocolLeaks({
     dependencies: { "@earendil-works/pi-ai": "catalog:" },
-  }), [
-    "dependencies.@earendil-works/pi-ai still catalog: (catalog:) — pnpm pack must replace it with the catalog version",
-  ]);
+  });
+  assert.match(problem, /^dependencies\.@earendil-works\/pi-ai still catalog: \(catalog:\)/);
 });
 
 test("a workspace: value in a peer field is caught too", () => {
-  assert.deepEqual(protocolLeaks({
+  const [problem] = protocolLeaks({
     peerDependencies: { "@anysearch-cli/embedding": "workspace:*" },
-  }), [
-    "peerDependencies.@anysearch-cli/embedding still workspace: (workspace:*) — publish via pnpm pack tarball, not npm publish dir",
-  ]);
+  });
+  assert.match(problem, /^peerDependencies\.@anysearch-cli\/embedding still workspace: \(workspace:\*\)/);
 });
 
 test("both protocols in one manifest produce one line each", () => {

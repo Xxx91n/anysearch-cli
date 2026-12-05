@@ -47,7 +47,11 @@ const PINNED = new Map([
   ["packages/store/package.json", ["@earendil-works/pi-telemetry"]],
 ]);
 const PINNED_COUNT = [...PINNED.values()].reduce((sum, names) => sum + names.length, 0);
+// PI declarations live in these two fields; the pin does not police where a
+// package might move them (peer/optional) by design.
 const DEP_FIELDS = ["dependencies", "devDependencies"];
+// The same discovery shape check-version-lockstep uses: apps/* and packages/*.
+// A new top-level workspace glob has to be added here too.
 const WORKSPACE_DIRS = ["apps", "packages"];
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 
@@ -252,8 +256,8 @@ function run() {
   const report = () => {
     for (const line of violations) process.stdout.write("[FAIL] " + line + "\n");
   };
-  // Design: every cannot-run path reports what it already found. Five hand-rolled
-  // copies of "report, stderr, return 2" is how two of them lost the report.
+  // Design: every cannot-run path reports what it already found before it
+  // returns 2.
   const bail = (lines) => {
     report();
     for (const line of [].concat(lines)) process.stderr.write("check-pi-version: " + line + "\n");
@@ -367,11 +371,15 @@ function run() {
   } catch (error) {
     return bail("cannot read pnpm-lock.yaml: " + error.message);
   }
+  // pnpm writes the lockfile as two YAML documents: packageManager dependencies
+  // first, the workspace tree second. The gate reads the last one, so a decoy
+  // overrides/importers block in the first document cannot answer for it.
+  const workspaceLock = lockText.split(/^---$/m).pop();
 
   const references = new Map();
   let referenceCount = 0;
   for (const name of PI_PACKAGES) {
-    const counts = lockfileVersions(lockText, name);
+    const counts = lockfileVersions(workspaceLock, name);
     references.set(name, counts);
     for (const count of counts.values()) referenceCount += count;
   }
@@ -379,7 +387,7 @@ function run() {
     return bail("no @earendil-works/pi-* entry in pnpm-lock.yaml — refusing to pass with nothing checked");
   }
 
-  const lockfileOverrides = topLevelMap(lockText, "overrides");
+  const lockfileOverrides = topLevelMap(workspaceLock, "overrides");
   for (const name of PI_PACKAGES) {
     const value = lockfileOverrides?.get(name);
     if (value === undefined) {
@@ -389,7 +397,7 @@ function run() {
     }
   }
 
-  const importers = lockfileImporters(lockText);
+  const importers = lockfileImporters(workspaceLock);
   for (const [file, declared] of declaredByManifest) {
     const importerPath = file.replace(/\/package\.json$/, "");
     const importer = importers.get(importerPath);
@@ -418,7 +426,7 @@ function run() {
     }
   }
 
-  const edges = lockfileEdges(lockText);
+  const edges = lockfileEdges(workspaceLock);
   for (const name of PI_PACKAGES) {
     for (const version of edges.get(name) ?? []) {
       if (version !== approvedVersion) {
