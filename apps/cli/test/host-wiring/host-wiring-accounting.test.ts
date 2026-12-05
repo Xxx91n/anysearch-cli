@@ -308,7 +308,7 @@ test("中断文案不把「本来就不用动」的文件报成没写", async ()
   const lines: string[] = [];
   runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
-  assert.match(text, /mcp\.json 没写/, "真该动的文件要说没写");
+  assert.match(text, /\.mcp\.json 没写/, "真该动的文件要说没写");
   assert.ok(!/settings\.json 没写/.test(text), "不用动的文件不能报没写");
 });
 
@@ -330,7 +330,7 @@ test("中断文案同时说清「没写」和「写了没验证」两类文件",
   const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
   assert.match(text, /settings\.json 没写/);
-  assert.match(text, /mcp\.json 写了但没验证/, "写了没验证的那一类也要点名文件");
+  assert.match(text, /\.mcp\.json 写了但没验证/, "写了没验证的那一类也要点名文件");
   const view = status.report?.wiring.hosts.find((host) => host.host === "claude")?.interrupted;
   assert.deepEqual(view?.files, [join(f.projectRoot, ".claude/settings.json")], "JSON 的 files 只放没写的");
   assert.deepEqual(view?.unverified, [join(f.projectRoot, ".mcp.json")], "JSON 也有写了没验证的清单");
@@ -351,8 +351,8 @@ test("status 把「账本说写过、文件已经不在了」单列，不混进�
   const lines: string[] = [];
   const status = runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
-  assert.match(text, /mcp\.json 文件不在了/);
-  assert.doesNotMatch(text, /mcp\.json 没写/, "写过又被删，不能说没写");
+  assert.match(text, /\.mcp\.json 文件不在了/);
+  assert.doesNotMatch(text, /\.mcp\.json 没写/, "写过又被删，不能说没写");
   const view = status.report?.wiring.hosts.find((host) => host.host === "claude")?.interrupted;
   assert.deepEqual(view?.missing, [join(f.projectRoot, ".mcp.json")]);
   assert.equal(view?.unverified, undefined, "不在了就不再算没验证");
@@ -392,7 +392,7 @@ test("remove 方向还在的文件说「没删干净」，不说「写了但没�
   const lines: string[] = [];
   runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   const text = lines.join("\n");
-  assert.match(text, /mcp\.json 的条目没删干净/);
+  assert.match(text, /\.mcp\.json 的条目没删干净/);
   assert.doesNotMatch(text, /写了但没验证/);
 });
 
@@ -409,7 +409,7 @@ test("remove 方向没动过的文件说「的条目没删」", () => {
 
   const lines: string[] = [];
   runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
-  assert.match(lines.join("\n"), /mcp\.json 的条目没删/);
+  assert.match(lines.join("\n"), /\.mcp\.json 的条目没删/);
 });
 
 test("收尾时文件在但读不回来：报读失败，不混成文件不见了", () => {

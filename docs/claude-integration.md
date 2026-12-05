@@ -87,7 +87,7 @@ tools show up. The probe commands and the raw `init` projection are in
 [eval/claude-mcp-discovery-2026-12-05.md](eval/claude-mcp-discovery-2026-12-05.md).
 
 `ans host connect claude` writes this file. Versions before this change wrote
-`mcp.json`; Claude Code does not read that name, so re-run connect and delete
+`mcp.json`; 2.1.251 does not read that name, so re-run connect and delete
 the old file if it only holds our entry.
 
 To drive it headless, run

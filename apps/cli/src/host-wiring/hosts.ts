@@ -181,13 +181,15 @@ export const HOSTS: Record<string, HostDef> = {
     title: "Claude Code",
     tier: "wired",
     todoAfterConnect: [
-      "项目根的 .mcp.json 会被 Claude Code 自动加载（2.1.251 实测）；以前版本写下的 mcp.json 它不读，确认没别的用途后可以删。",
+      "项目根的 .mcp.json 会被 Claude Code 自动加载（2.1.251 实测）；它不读以前版本写下的 mcp.json，确认没别的用途后可以删。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
       "重启 Claude Code 会话后 hooks 才生效。",
       "钩子命令走 PATH 上的 ans-hook-claude / ans-hook-session-start（完整安装提供）。",
     ],
     files: [
       {
+        // Design: 项目级 MCP 写 .mcp.json — Claude Code 2.1.251 只自动加载这个名字；
+        // mcp.json 写完不报错但宿主不读（#796，证据见 docs/eval/claude-mcp-discovery-2026-12-05.md）。
         scope: "project", relPath: ".mcp.json", format: "jsonc",
         units: [{ type: "json-key", id: "mcp:anysearch", path: ["mcpServers", "anysearch"], candidate: MCP_SERVER_CANDIDATE }],
       },

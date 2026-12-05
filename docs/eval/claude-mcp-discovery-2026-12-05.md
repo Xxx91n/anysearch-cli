@@ -2,8 +2,8 @@
 
 Evidence for **#796** (host wiring: which project-level file name Claude Code
 actually reads). Entry family: `ans host connect claude` MCP registration. The
-raw text came from three headless `claude -p` runs on this machine; the `init`
-events are projected below and in
+raw text came from four headless `claude -p` runs on this machine (A–C
+before the change, D after); the `init` events are projected below and in
 [claude-mcp-discovery-2026-12-05.json](claude-mcp-discovery-2026-12-05.json).
 
 ## Trigger
@@ -17,19 +17,24 @@ shape as #792 (`CODEX_HOME`).
 ## Method
 
 - Date: 2026-12-05. Host: Claude Code 2.1.251 (Windows 11, `claude.exe`).
-- Temp project: `pnpm -C apps/cli dev host connect claude --project <tmp>/p1`
-  run from the repo. It wrote `<tmp>/p1/mcp.json` and
-  `<tmp>/p1/.claude/settings.json`. That reproduces today's value; the MCP
-  registration body in every run was
+- Tree: runs A–C used the #796 base (bfbbd899), where
+  `pnpm -C apps/cli dev host connect claude --project <tmp>/p1` wrote
+  `<tmp>/p1/mcp.json` and `<tmp>/p1/.claude/settings.json`. Run D used this
+  branch after the `relPath` change, with
+  `pnpm -C apps/cli dev host connect claude --verify=config --project <tmp>/p2`,
+  which wrote `<tmp>/p2/.mcp.json`. The global `ans` on this machine is 0.2.0
+  and has no `host` command, so every connect went through `pnpm ... dev` from
+  the source tree; nothing was built.
+- The MCP registration body in every run was
   `{"mcpServers":{"anysearch":{"command":"ans-mcp","args":[],"env":{}}}}`.
-- Three headless runs, all in `<tmp>/p1`. The prompt and flags:
+- Three headless runs in `<tmp>/p1` (A–C), same prompt and flags:
 
   ```
   claude -p "list the tools you have that start with ans_" --output-format stream-json --verbose
   ```
 
-  Run C adds `--mcp-config mcp.json`. The file was renamed between runs; nothing
-  else changed.
+  Run C adds `--mcp-config mcp.json`. The file was renamed between runs;
+  nothing else changed. Run D is the same command in `<tmp>/p2`, no flags.
 - The measurement is the first `{"type":"system","subtype":"init"}` line of each
   run: its `mcp_servers` and `tools` fields. `init` is emitted before the first
   model call; the runs themselves ended with `Not logged in · Please run
@@ -64,10 +69,10 @@ Run C — file named `mcp.json`, explicit `--mcp-config mcp.json`:
 
 Same five `mcp__anysearch__*` tools.
 
-Run D — after changing `relPath`: `ans host connect claude --verify=config
---project <tmp>/p2` (source tree, no build) wrote `<tmp>/p2/.mcp.json`. The same
-headless command in that directory, no flags, shows the same connected server
-and the same five tools.
+Run D — this branch after the `relPath` change:
+`pnpm -C apps/cli dev host connect claude --verify=config --project <tmp>/p2`
+wrote `<tmp>/p2/.mcp.json`. The same headless command in that directory, no
+flags, shows the same connected server and the same five tools.
 
 ## Evidence table
 
@@ -88,5 +93,5 @@ and the same five tools.
   exposes; the product change is the `relPath` value plus the copy around it.
 - Run D proves the wiring, not the host: it shows that what `connect` writes
   today is a file this host version loads on its own.
-- Host behavior is version-specific. Re-run the three commands above after a
-  Claude Code upgrade before trusting the file name again.
+- Host behavior is version-specific. Re-run A–C after a Claude Code upgrade
+  before trusting the file name again.
