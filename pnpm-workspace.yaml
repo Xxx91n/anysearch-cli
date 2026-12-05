@@ -35,9 +35,7 @@ allowBuilds:
   sharp: false #: transitive via transformers.js; prebuilt @img/* optional deps used
 
 overrides:
-  # PI 是 agent 内核，四个包必须同版。catalog 记已批准版本，overrides 把这四名
-  # 连直接带传递一起按到 catalog 值；升版只改 catalog 四行，再重生成锁文件。
-  # 漂移由 scripts/check-pi-version.mjs 在 CI 的 check-build 里拦。
+  # 四个 PI 包同版，版本真源见下面的 catalog；漂移由 scripts/check-pi-version.mjs 拦。
   '@earendil-works/pi-agent-core': 'catalog:'
   '@earendil-works/pi-ai': 'catalog:'
   '@earendil-works/pi-coding-agent': 'catalog:'

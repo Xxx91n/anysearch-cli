@@ -16,13 +16,14 @@
 // to check.
 //
 // `ANS_CHECK_PI_VERSION_ROOT` retargets the scan at another checkout; only the
-// tests use it. It is a tripwire, not a proof: it reads the four names in two
-// dependency fields and the lockfile's overrides, importer and snapshot shapes,
+// tests use it. It is a tripwire, not a proof: it reads the four names in every
+// dependency field and the lockfile's overrides, importer and snapshot shapes,
 // and `pnpm install` is what actually proves the tree installs.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { readWorkspace } from "./preflight-plan.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.ANS_CHECK_PI_VERSION_ROOT
@@ -47,41 +48,13 @@ const PINNED = new Map([
   ["packages/store/package.json", ["@earendil-works/pi-telemetry"]],
 ]);
 const PINNED_COUNT = [...PINNED.values()].reduce((sum, names) => sum + names.length, 0);
-// PI declarations live in these two fields; the pin does not police where a
-// package might move them (peer/optional) by design.
-const DEP_FIELDS = ["dependencies", "devDependencies"];
-// The same discovery shape check-version-lockstep uses: apps/* and packages/*.
-// A new top-level workspace glob has to be added here too.
-const WORKSPACE_DIRS = ["apps", "packages"];
+// Every field pnpm installs from: a literal version moved into a peer or
+// optional field is the same drift.
+const DEP_FIELDS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 
 function relative(file) {
   return path.relative(ROOT, file).split(path.sep).join("/");
-}
-
-function isFile(file) {
-  return Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-}
-
-/** Every workspace manifest, the same discovery shape the lockstep check uses. */
-function workspaceManifests() {
-  const manifests = [];
-  for (const group of WORKSPACE_DIRS) {
-    const dir = path.join(ROOT, group);
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const file = path.join(dir, entry.name, "package.json");
-      if (isFile(file)) manifests.push(file);
-    }
-  }
-  return manifests.sort();
 }
 
 /** An unquoted scalar: `'catalog:'` → `catalog:`, `<version> # note` → `<version>`. */
@@ -319,12 +292,11 @@ function run() {
     }
   }
 
-  let manifests = [];
-  try {
-    manifests = workspaceManifests();
-  } catch (error) {
-    return bail("cannot list the workspace packages: " + error.message);
+  const packages = readWorkspace(ROOT);
+  if (packages === null) {
+    return bail("cannot read the workspace packages named by pnpm-workspace.yaml");
   }
+  const manifests = packages.map((pkg) => path.join(ROOT, pkg.dir, "package.json"));
 
   let declarationCount = 0;
   const declaredByManifest = new Map();
@@ -374,7 +346,7 @@ function run() {
   // pnpm writes the lockfile as two YAML documents: packageManager dependencies
   // first, the workspace tree second. The gate reads the last one, so a decoy
   // overrides/importers block in the first document cannot answer for it.
-  const workspaceLock = lockText.split(/^---$/m).pop();
+  const workspaceLock = lockText.split(/^---\r?$/m).pop();
 
   const references = new Map();
   let referenceCount = 0;

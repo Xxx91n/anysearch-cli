@@ -63,7 +63,9 @@ jobs:
         run: node scripts/check-pi-boundary.mjs
       # Design: these three steps take no lane `if` — a docs-only PR is exactly
       # where a documented install command changes, and the version pins ride
-      # along so they never depend on how the PR was classified.
+      # along so they never depend on how the PR was classified. Setup's frozen
+      # install already fails on a lockfile that disagrees with the catalog;
+      # these steps name the drift and check the declarations themselves.
       - name: Version lockstep check — one version across every manifest and inline constant
         run: node scripts/check-version-lockstep.mjs
       - name: Docs install check — every documented install is the single package

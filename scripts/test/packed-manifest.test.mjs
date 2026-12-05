@@ -13,17 +13,15 @@ test("a fully rewritten manifest has no leak", () => {
 });
 
 test("a catalog: value left in dependencies is named with its field", () => {
-  const [problem] = protocolLeaks({
-    dependencies: { "@earendil-works/pi-ai": "catalog:" },
-  });
-  assert.match(problem, /^dependencies\.@earendil-works\/pi-ai still catalog: \(catalog:\)/);
+  const problems = protocolLeaks({ dependencies: { "@earendil-works/pi-ai": "catalog:" } });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^dependencies\.@earendil-works\/pi-ai still catalog: \(catalog:\)/);
 });
 
 test("a workspace: value in a peer field is caught too", () => {
-  const [problem] = protocolLeaks({
-    peerDependencies: { "@anysearch-cli/embedding": "workspace:*" },
-  });
-  assert.match(problem, /^peerDependencies\.@anysearch-cli\/embedding still workspace: \(workspace:\*\)/);
+  const problems = protocolLeaks({ peerDependencies: { "@anysearch-cli/embedding": "workspace:*" } });
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^peerDependencies\.@anysearch-cli\/embedding still workspace: \(workspace:\*\)/);
 });
 
 test("both protocols in one manifest produce one line each", () => {

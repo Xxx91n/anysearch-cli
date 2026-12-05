@@ -220,7 +220,7 @@ test("a missing catalog entry cannot be checked, so it exits 2", (t) => {
 test("an unreadable manifest exits 2", (t) => {
   const run = check(fixture(t, { raw: { "apps/cli/package.json": "{ not json" } }));
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /check-pi-version: apps\/cli\/package\.json: /);
+  assert.match(run.stderr, /cannot read the workspace packages named by pnpm-workspace\.yaml/);
 });
 
 test("a missing lockfile exits 2", (t) => {
@@ -257,6 +257,18 @@ test("a version bump that only moves the catalog and lockfile passes with the ma
   const run = check(fixture(t, { version: "1.9.0" }));
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /10 PI declarations \(10 pinned\), .* 0 violations/);
+});
+
+test("a PI literal moved into peerDependencies is still drift", (t) => {
+  const run = check(fixture(t, {
+    editManifest(rel, pkg) {
+      if (rel !== "apps/cli/package.json") return;
+      delete pkg.dependencies[AI];
+      pkg.peerDependencies = { [AI]: VERSION };
+    },
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: peerDependencies\.@earendil-works\/pi-ai is "1\.8\.0" — must be "catalog:"/);
 });
 
 test("the same package in both dependency fields is drift, not an overwrite", (t) => {
