@@ -87,7 +87,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     // here would silently change the path under test.
     model: {
       ...model,
-      model: model?.model ?? TEST_MODEL_DESCRIPTOR,
+      model: model?.model ?? { ...TEST_MODEL_DESCRIPTOR },
       stream: model?.stream ?? makeStream(),
     },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },

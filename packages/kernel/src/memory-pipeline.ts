@@ -7,7 +7,7 @@
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
 import { loadPiCodingAgent, type PiSummaryModel, type PiSummaryStreamFn } from "./pi-sdk";
-import { collectStreamFrom } from "./stream-collect";
+import { collectStream } from "./stream-collect";
 import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
@@ -16,17 +16,21 @@ import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 function ensureResult(streamFn: StreamPort): StreamPort {
   return (model, request, options) => {
     const stream = streamFn(model, request, options);
-    if (stream && typeof stream.result !== "function") {
-      stream.result = async () => {
+    if (!stream || typeof stream.result === "function") return stream;
+    // Do not write onto the object the provider returned: PI's stream may be
+    // frozen or shared, and `stream.result = ...` would throw inside the
+    // fire-and-forget summary path.
+    return {
+      [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
+      result: async () => {
         let last: unknown;
         for await (const event of stream) {
           if (event?.type === "done" && event.message) last = event.message;
         }
         if (!last) throw new Error("summarization stream produced no final message");
         return last;
-      };
-    }
-    return stream;
+      },
+    };
   };
 }
 // reuse summary engine only, NOT compact window management.
@@ -522,7 +526,7 @@ export async function adjudicateReuseCompress(
   // fire-and-forget and must never unwind the agent loop. A `length` cut is
   // treated the same way: a partial "reuse" must not switch compression off.
   // The failed turn's usage still travels back (D4: nothing hidden).
-  const collected = await collectStreamFrom(() => streamFn(model, context, signal ? { signal } : {}));
+  const collected = await collectStream(() => streamFn(model, context, signal ? { signal } : {}));
   if (!collected.accepted) {
     return { decision: "compress", usage: collected.usage };
   }
@@ -1450,19 +1454,12 @@ export class MemoryPipeline {
       // unknown, do not guess "openai" — keep the main model.
       const provider = typeof model?.provider === "string" ? model.provider : undefined;
       const summaryModelId = compactionCfg?.model;
-      const summaryModel = summaryModelId && provider && models?.getModel
-        ? models.getModel(provider, summaryModelId)
-        : undefined;
+      const summaryModel = summaryModelId && provider ? models?.getModel(provider, summaryModelId) : undefined;
       if (summaryModelId && !summaryModel) {
         const label = provider ? provider + "/" + summaryModelId : summaryModelId;
-        let reason: string;
-        if (!models?.getModel) {
-          reason = "no model registry was supplied";
-        } else if (!provider) {
-          reason = "the main model has no provider";
-        } else {
-          reason = "not found in that provider";
-        }
+        const reason = !models
+          ? "no model registry was supplied"
+          : provider ? "not found in that provider" : "the main model has no provider";
         warnSummaryModelOnce(label, reason);
       }
       const actualModel = summaryModel ?? model;

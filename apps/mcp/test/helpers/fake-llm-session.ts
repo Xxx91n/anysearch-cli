@@ -1,22 +1,17 @@
-// A fake LLM session for tests that do not wire a real provider.
-//
-// Pass PI's `streamSimple` or a hand-written async generator as `streamFn`;
-// the helper owns the one cast the port requires. `ModelDescriptor` and
-// `ModelsPort` are the port's own types, so callers stay free of PI imports.
+// A fake LLM session for tests that do not wire a real provider. PI's
+// `streamSimple` or a hand-written generator can be passed as `streamFn`; the
+// helper casts that slot once, and the model/registry slots use the port's own
+// types so callers stay free of PI imports.
 import type { LlmSession, ModelDescriptor, ModelsPort, StreamPort } from "@anysearch-cli/kernel";
-
-/**
- * PI's `streamSimple` and a hand-written async generator do not share one
- * structural signature. `apps/mcp`'s tests run under `tsx` with `src/**` only
- * in `tsc`, so a union here would document intent but could not reject a bad
- * shape; the field stays loose and the seam casts once.
- */
-export type FakeStreamFn = unknown;
 
 export interface FakeLlmSessionOptions {
   /** Identity fields default to a harmless fake; callers usually pass a PI record. */
   model?: Partial<ModelDescriptor> & { id: string };
-  streamFn?: FakeStreamFn;
+  /**
+   * Both shapes are accepted; this package's tests are not typechecked
+   * (`tsc` includes `src/**` only), so the slot stays loose on purpose.
+   */
+  streamFn?: unknown;
   models?: ModelsPort;
   apiKey?: string | undefined;
   contextWindow?: number | undefined;

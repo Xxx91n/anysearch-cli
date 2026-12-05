@@ -13,7 +13,7 @@
 
 import { assertJudgmentInput } from "@anysearch-cli/retriever";
 import type { LlmSession } from "./llm-port";
-import { collectStreamFrom } from "./stream-collect";
+import { collectStream } from "./stream-collect";
 import type { NextQueryRound } from "./research-rounds";
 
 /** The model gets this long to write one sentence. Past it the round stops:
@@ -143,9 +143,9 @@ export async function askNextQuery(
   });
 
   const read = (async (): Promise<string> => {
-    // collectStreamFrom reads text_delta, the text_end fallback and the legacy
+    // collectStream reads text_delta, the text_end fallback and the legacy
     // monolithic event, and turns a synchronous refusal into a failure.
-    const collected = await collectStreamFrom(() => session.streamFn(
+    const collected = await collectStream(() => session.streamFn(
       session.model,
       { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] },
       { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal },

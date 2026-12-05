@@ -1,16 +1,11 @@
-// The kernel's own LLM vocabulary (#907).
-//
-// Design: this describes the subset of PI's model/stream record the kernel's
-// consumers actually read — not a full mirror, which would need upkeep on every
-// PI release and buy nothing. PI's `Model` / `Models` / `streamSimple` stop at
-// `llm-init.ts`; a host or a test can stand a fake session on this seam without
-// importing PI at all.
+// The PI model/stream fields the kernel actually reads. PI's `Model` / `Models` /
+// `streamSimple` stop at `llm-init.ts`; a host or a test can implement a session
+// on this seam without importing PI.
 
 /**
- * One chat model as this product reads it. Every PI `Model` satisfies it, so
- * the real sessions need no cast. The fields are the ones the kernel reads
- * (budgeting, the summary-model lookup, price accounting); PI's headers,
- * thinking maps and sampling parameters stay in PI's own record.
+ * One chat model as this product reads it: the fields budgeting, the
+ * summary-model lookup and price accounting use. Every PI `Model` satisfies it;
+ * PI's headers, thinking maps and sampling parameters stay in PI's record.
  */
 export interface ModelDescriptor {
   id: string;
@@ -104,7 +99,7 @@ export interface LlmSession {
   modelName: string;
   apiKey?: string;
   /**
-   * #113: the REAL context window, or undefined when it is unknown (custom
+   * The REAL context window, or undefined when it is unknown (custom
    * endpoint without LlmSessionOptions.contextWindow). `model.contextWindow`
    * always carries a number for PI's request budgeting, so it cannot tell
    * "known 128000" from "unknown -> 128000 placeholder".

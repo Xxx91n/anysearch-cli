@@ -1,7 +1,5 @@
-// scripts/check-pi-boundary.mjs: what the exit codes mean (0 the list holds /
-// 1 a new direct import or a stale entry / 2 the check could not run), and the
-// shapes it has to catch. The named-file path needs no Git; the discovery path
-// gets a throwaway repository.
+// The guard's self-test: the shapes it must catch, and the trees it refuses to
+// judge. The named-file path needs no Git; discovery gets a throwaway repo.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +11,18 @@ import { gitEnv } from "../preflight-git.mjs";
 import { ALLOWED } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
-/** The guard's own list, so the self-test cannot drift from it. */
-const SCAFFOLD = [...ALLOWED];
+// The reviewed seams, pinned here on purpose: the guard's ratchet only works if
+/// removing an entry is a deliberate edit in two places, not one that follows.
+const SCAFFOLD = [
+  "packages/kernel/src/pi-runtime.ts",
+  "packages/kernel/src/pi-sdk.ts",
+  "packages/kernel/src/llm-init.ts",
+  "packages/kernel/src/pi-session-recovery.ts",
+  "packages/kernel/src/chat-attempt.ts",
+  "packages/kernel/src/message-text.ts",
+  "packages/kernel/src/fetch-tool.ts",
+  "packages/store/src/observation.ts",
+];
 
 const PI_IMPORT = 'import type { Model } from "@earendil-works/pi-ai";\n';
 
@@ -53,6 +61,10 @@ function check(files, { args, git = false, skip = [] } = {}) {
 }
 
 const NAMED_FILE = "apps/mcp/test/contract.test.ts";
+
+test("the allowlist is exactly the reviewed seams", () => {
+  assert.deepEqual([...ALLOWED].sort(), [...SCAFFOLD].sort());
+});
 
 test("the current allowlist, discovered through Git, passes", () => {
   const run = check({}, { git: true });
@@ -153,11 +165,13 @@ test("a block comment is stripped without moving the next import", () => {
   assert.match(run.stdout, /block\.ts:4: direct import of @earendil-works\/pi-ai/);
 });
 
-test("a // inside a string does not start a comment", () => {
+test("a // inside a string does not hide what follows it", () => {
   const run = check({
-    "packages/kernel/src/inline.ts": 'export const NOTE = "see // then import { Model } from \\"@earendil-works/pi-ai\\"";\nexport const x = 1;\n',
+    "packages/kernel/src/inline.ts": 'export const NOTE = "see // then import { Model } from \\"@earendil-works/pi-ai\\"";\nexport const lazy = () => import("@earendil-works/pi-ai");\n',
   }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /inline\.ts:2: direct import of @earendil-works\/pi-ai/);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "the quoted text is not an import");
 });
 
 test("a regex literal's quotes do not turn a commented import into an import", () => {
@@ -172,9 +186,9 @@ test("a regex literal's quotes do not turn a commented import into an import", (
   assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "the commented import stays out");
 });
 
-test("a regex after a keyword does not hide the comment that follows", () => {
+test("a regex after `return` does not hide the comment that follows", () => {
   const run = check({
-    "packages/kernel/src/keyword.ts": 'export const ok = (value: string) => /^"[^"]*"$/.test(value);\n// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
+    "packages/kernel/src/keyword.ts": 'export function ok(value: string) {\n  return /^"[^"]*"$/.test(value);\n}\n// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
@@ -216,10 +230,25 @@ test("an inherited GIT_DIR does not decide which repository is scanned", (t) => 
   assert.match(String(run.stdout), /apps\/mcp\/src\/chat\.ts:1: direct import/);
 });
 
-test("a named file outside the scanned roots is skipped, not judged", () => {
+test("a named file outside the scanned roots is skipped and says nothing was judged", () => {
   const run = check({ [NAMED_FILE]: PI_IMPORT }, { args: [NAMED_FILE] });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /nothing to check/);
+  assert.match(run.stderr, /nothing was judged/);
+});
+
+test("a named directory exits 2 instead of reporting nothing to check", () => {
+  const run = check({}, { args: ["."] });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /not a file/);
+});
+
+test("a static and a dynamic import of the same specifier on one line count once", () => {
+  const run = check({
+    "packages/kernel/src/twice.ts": 'import type { Model } from "@earendil-works/pi-ai"; const lazy = () => import("@earendil-works/pi-ai");\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "one seam, one report");
 });
 
 test("a named allowlisted file is checked without the rest of the tree", () => {

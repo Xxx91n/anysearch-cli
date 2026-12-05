@@ -24,7 +24,7 @@ import type {
 } from "./ports";
 import type { SummaryRebuildReport } from "./runtime";
 import type { ModelDescriptor, StreamPort } from "./llm-port";
-import { collectStreamFrom } from "./stream-collect";
+import { collectStream } from "./stream-collect";
 // #286: the store owns the injection cap; see the re-export below.
 import { SUMMARY_INJECT_MAX_CHARS } from "@anysearch-cli/store";
 
@@ -172,9 +172,9 @@ export type SummaryRebuildAttempt = SummaryRebuildReport;
 /**
  * Generate the rebuilt summary text from one plan.
  *
- * A failed stream yields no text (a truncated answer is not a summary), and the
- * caller then leaves the suspension in place — the ticket's "failure must not
- * look like a recovery".
+ * A failed or cut-off stream yields no text (a truncated answer is not a
+ * summary), and the caller then leaves the suspension in place — the ticket's
+ * "failure must not look like a recovery".
  *
  * The api key travels the same way every peer call sends it (sufficiency-gate,
  * consolidation): a host that configured the key outside ANS_LLM_API_KEY only
@@ -185,8 +185,9 @@ export type SummaryRebuildAttempt = SummaryRebuildReport;
  * no text. Reading only the `done` event would drop that spend (D4: nothing
  * hidden outside the main call).
  *
- * @returns The text plus the provider usage; `null` text when nothing usable
- *   came back, with the usage of the call that was nonetheless made.
+ * @returns The text plus the provider usage; empty text when nothing usable
+ *   came back (with `truncated: true` for a fragment), plus the usage of the
+ *   call that was nonetheless made.
  */
 export async function generateRebuiltSummary(
   streamFn: StreamPort,
@@ -198,16 +199,19 @@ export async function generateRebuiltSummary(
   const callOptions: { apiKey?: string; signal?: AbortSignal } = {};
   if (options?.apiKey) callOptions.apiKey = options.apiKey;
   if (options?.signal) callOptions.signal = options.signal;
-  // A synchronous throw from the stream function is a fragment too; a stream
-  // that breaks mid-read is already reported by `truncated`.
-  const collected = await collectStreamFrom(() => streamFn(
+  // The factory can only refuse synchronously here; a stream that throws
+  // mid-read or reports an `error` event is folded into `failed` by
+  // `collectStream`. All three land in the caller as the same failed result.
+  const collected = await collectStream(() => streamFn(
     model,
     { messages: [{ role: "user", content: prompt }] },
     callOptions,
   ));
   const usage = collected.usage;
-  // `truncated` covers both "cut off / no terminal event" and "the stream
-  // threw"; `failed` alone (an `error` event) is a failure, not a fragment.
+  // `accepted` alone would keep a legacy no-terminal stream: it is accepted so
+  // other consumers can read its text, but a summary must not be built from a
+  // fragment. That is why both flags are read here, and `truncated` is then
+  // reported to the caller (K14 distinguishes a cut-off from an error).
   if (collected.failed || collected.truncated) {
     return {
       text: "",

@@ -1,15 +1,7 @@
-// One reader for a model stream (#907).
-//
-// Design: `failed` and `truncated` stay separate because the existing callers
-// report an errored turn differently from a cut-off one; `accepted` is the one
-// verdict the consumers share. Collapsing the flags would make a cut-off answer
-// look like a provider fault.
-//
-// Six consumers used to walk the same event protocol by hand: accumulate
-// `text_delta`, fall back to `text_end`, take usage off `done`, notice `error`.
-// Every copy had its own idea of what a failed turn looked like, so a new PI
-// event shape had to be learned six times. The protocol now lives here and the
-// consumers read a plain result.
+// Read a model stream into one plain result: `text_delta` accumulates,
+// `text_end` / `done.message` fill in, `done` carries usage and the stop reason,
+// `error` marks the turn failed. Consumers read the result instead of walking
+// PI's event protocol each.
 
 import { mapAssistantMessageEvent, readMessageText } from "./message-text";
 import type { ModelStream } from "./llm-port";
@@ -25,38 +17,36 @@ export interface CollectedStream {
    * finished answer.
    */
   failed: boolean;
-  /**
-   * The answer is a fragment: the stream threw, ended without a terminal event,
-   * or a `done` said anything other than `stop`. Distinct from `failed` because
-   * the existing callers report a cut-off answer differently from an error.
-   * A legacy stream that only emits text and then ends is `truncated` too; a
-   * caller that must accept those keeps reading `text` and ignores this flag.
-   */
+  /** The answer is a fragment: the stream threw, ended without a terminal event, or a `done` said anything other than `stop`. */
   truncated: boolean;
   /** The thrown error's message, or the `error` event's `errorMessage`. */
   errorMessage?: string;
-  /**
-   * The consumers take `text` as this turn's answer: no failure and no explicit
-   * non-`stop` terminal. A stream with no terminal event is still accepted (the
-   * legacy text-only shape) even though `truncated` says it may be incomplete,
-   * so callers that must reject those read `truncated` instead.
-   */
+  /** No failure and no explicit non-`stop` terminal. A no-terminal legacy stream is accepted too; `truncated` is the completeness flag. */
   accepted: boolean;
 }
 
-/** Text carried by a terminal message; one reader with `readMessageText`. */
-function textOfMessage(message: unknown): string {
-  return readMessageText(message)?.text ?? "";
-}
-
 /**
- * Read one stream to its end.
+ * Read a stream (or the factory that makes one) to its end.
  *
- * Never throws: a stream fault is part of the answer (`failed`), because every
- * caller here treats a failed provider call as a value it must report or skip,
- * not an exception that unwinds the run.
+ * Never throws: a synchronous refusal by the factory, a throw mid-read and an
+ * `error` event all come back as `failed`, because every caller here reports or
+ * skips a failed provider call instead of unwinding the run.
  */
-export async function collectStream(stream: ModelStream): Promise<CollectedStream> {
+export async function collectStream(source: ModelStream | (() => ModelStream)): Promise<CollectedStream> {
+  let stream: ModelStream;
+  try {
+    stream = typeof source === "function" ? source() : source;
+  } catch (error) {
+    // The factory refused before a stream existed.
+    return {
+      text: "",
+      failed: true,
+      truncated: true,
+      accepted: false,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    };
+  }
+
   let text = "";
   let usage: unknown;
   let terminal = false;
@@ -75,15 +65,17 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
         terminal = true;
         reason = event.reason;
         usage = event.message?.usage;
-        if (!text && event.message) {
-          text = textOfMessage(event.message);
-          seen.textSeen = text.length > 0;
+        // PI's terminal message carries the whole reply; it wins over streamed
+        // deltas (which may only be a placeholder) when it has text.
+        if (event.message) {
+          const complete = readMessageText(event.message)?.text ?? "";
+          if (complete) text = complete;
         }
         continue;
       }
       if (event.type === "error") {
         terminal = true;
-        reason = event.reason;
+        // An `error` is a failure regardless of the reason it names.
         // A `done` that arrived before this error already reported the spend;
         // only overwrite it when the error carries its own usage.
         if (event.error?.usage !== undefined) usage = event.error.usage;
@@ -125,28 +117,4 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
     accepted: !truncated,
     ...(usage === undefined ? {} : { usage }),
   };
-}
-
-/**
- * Call a stream factory, then read the stream it returns.
- *
- * The factory is the one thing that can throw *before* there is a stream (a
- * host whose `streamFn` refuses synchronously). Folding it in here keeps every
- * consumer's failure handling in one place instead of a try/catch around each
- * call site.
- */
-export async function collectStreamFrom(start: () => ModelStream): Promise<CollectedStream> {
-  try {
-    return await collectStream(start());
-  } catch (error) {
-    // `collectStream` never throws, so this is the factory refusing before a
-    // stream exists.
-    return {
-      text: "",
-      failed: true,
-      truncated: true,
-      accepted: false,
-      errorMessage: error instanceof Error ? error.message : String(error),
-    };
-  }
 }

@@ -36,7 +36,7 @@ import { classifyClaim } from "./attribution";
 import type { BudgetLedgerPort, SessionPort } from "./ports";
 import type { TaskBudgetWiring } from "./task-budget";
 import type { LlmSession } from "./llm-port";
-import { collectStreamFrom } from "./stream-collect";
+import { collectStream } from "./stream-collect";
 import type { AliasJudgeFn, AliasJudgeVerdict } from "@anysearch-cli/store";
 
 /**
@@ -448,14 +448,11 @@ async function completeText(
 
   let text = "";
   let usage: RawUsage | undefined;
-  // A stream that ends with an `error`/`aborted` event has still emitted its
-  // text deltas. Those deltas are a truncated answer, not a summary, and the
-  // store would classify and persist them. A `done` cut off by the token limit
-  // (`reason: "length"`) is the same kind of fragment. A legacy text-only
-  // stream has no reason at all and stays accepted.
+  // A fragment (an error event, a token cut-off, a throw) is not a summary;
+  // `collectStream` folds all three into `accepted: false`.
   let streamFailed = false;
   try {
-    const collected = await collectStreamFrom(() => session.streamFn(
+    const collected = await collectStream(() => session.streamFn(
       session.model,
       { messages: [{ role: "user", content: prompt }] },
       session.apiKey ? { apiKey: session.apiKey } : {},

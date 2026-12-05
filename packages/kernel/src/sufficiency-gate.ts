@@ -10,7 +10,7 @@
 import { computeSufficiency } from "./engine";
 import type { RetrieverPort, DomainConfigPort } from "./ports";
 import type { ModelDescriptor, StreamPort } from "./llm-port";
-import { collectStreamFrom } from "./stream-collect";
+import { collectStream } from "./stream-collect";
 import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import { MAX_SUFFICIENCY_REROUNDS, isValidSufficiencyRerounds } from "@anysearch-cli/store";
 
@@ -151,18 +151,19 @@ export class SufficiencyEvaluator {
         "sufficiency-judge",
       );
 
-      let gapQuery = "";
+      let gapQuery: string;
       const apiKey = await getApiKey?.();
-      // 1.5.1 stream contract: one call, one event stream. `collectStreamFrom`
-      // folds the factory's synchronous throw and an `error` event into the same
-      // `accepted` verdict, so neither leaves this block as an exception. A
-      // `length` cut lands here too: the question is unfinished, not the request
-      // failed, and the log says which.
-      const collected = await collectStreamFrom(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
+      // 1.5.1 stream contract: one call, one event stream. `collectStream`
+      // folds the factory's synchronous throw, a throw mid-read and an `error`
+      // event into one `accepted` verdict, so none of them escapes as an
+      // exception. A `length` cut also lands here: the question is unfinished,
+      // not the request failed, and the log below says which.
+      const collected = await collectStream(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
       if (!collected.accepted) {
         if (!scope?.aborted) {
+          const what = collected.failed ? "模型请求失败" : "模型答复被截断";
           const detail = collected.errorMessage ? "：" + collected.errorMessage : "";
-          process.stderr.write("[anysearch] 补搜前的模型答复不完整或请求失败，已跳过补搜" + detail + "。\n");
+          process.stderr.write("[anysearch] 补搜前的" + what + "，已跳过补搜" + detail + "。\n");
         }
         return empty;
       }

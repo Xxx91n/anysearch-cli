@@ -178,6 +178,18 @@ test("a failed stream rejects: the loop turns that into a stop, keeping its resu
   await assert.rejects(() => askNextQuery(throwing, round()), /upstream refused/);
 });
 
+test("a `length` cut rejects instead of returning half a question", async () => {
+  const cut = {
+    model: { id: "test-model" } as never,
+    apiKey: "sk-test",
+    streamFn: (() => (async function* () {
+      yield { type: "text_delta", delta: "what next" };
+      yield { type: "done", reason: "length" };
+    })()) as never,
+  };
+  await assert.rejects(() => askNextQuery(cut, round()), /model request failed/);
+});
+
 test("text that arrives only at the end of the stream is still read", async () => {
   // pi-ai streams text_delta chunks, but its non-streamed fallback is a single
   // text_end carrying the whole message (mapAssistantMessageEvent). Reading

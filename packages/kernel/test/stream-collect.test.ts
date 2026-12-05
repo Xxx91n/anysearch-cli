@@ -1,9 +1,9 @@
-// One reader for the model stream (#907): what each event shape contributes,
-// what a failure looks like, and what stays absent when the provider says
-// nothing. The six consumers used to each guess at these; the tests pin them here.
+// What each stream event contributes, what a failure looks like, and what stays
+// absent when the provider says nothing. The consumers read this result instead
+// of walking PI's protocol, so these are the cases they rely on.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectStream, collectStreamFrom } from "../src/stream-collect";
+import { collectStream } from "../src/stream-collect";
 import type { ModelStream, ModelStreamEvent } from "../src/llm-port";
 
 /** A stream over a fixed event list. */
@@ -70,6 +70,16 @@ test("a done message supplies the text when no event carried it", async () => {
   assert.equal(out.text, "from the message");
 });
 
+test("a done message wins over a streamed placeholder", async () => {
+  // A provider may stream a placeholder (whitespace) and put the real reply on
+  // the terminal message. Taking only the deltas would return the placeholder.
+  const out = await collectStream(streamOf([
+    { type: "text_delta", delta: " " },
+    { type: "done", reason: "stop", message: { content: [{ type: "text", text: "the whole answer" }] } },
+  ]));
+  assert.equal(out.text, "the whole answer");
+});
+
 test("usage absent stays absent, not undefined-valued", async () => {
   const out = await collectStream(streamOf([{ type: "text_delta", delta: "x" }]));
   assert.equal("usage" in out, false);
@@ -133,15 +143,15 @@ test("a stream that throws is failed, truncated, and keeps the error", async () 
 });
 
 test("a factory that throws before returning a stream is failed and truncated", async () => {
-  const out = await collectStreamFrom(() => { throw new Error("no stream"); });
+  const out = await collectStream(() => { throw new Error("no stream"); });
   assert.equal(out.failed, true);
   assert.equal(out.truncated, true);
   assert.equal(out.text, "");
   assert.match(out.errorMessage ?? "", /no stream/);
 });
 
-test("collectStreamFrom reads the stream the factory returns", async () => {
-  const out = await collectStreamFrom(() => streamOf([
+test("collectStream reads the stream the factory returns", async () => {
+  const out = await collectStream(() => streamOf([
     { type: "text_delta", delta: "ok" },
     { type: "done", reason: "stop" },
   ]));
@@ -156,7 +166,7 @@ test("a stream that ends without a terminal event is truncated, not failed", asy
   assert.equal(out.text, "half");
   assert.equal(out.failed, false);
   assert.equal(out.truncated, true);
-  assert.equal(out.accepted, true, "the legacy text-only shape stays usable");
+  assert.equal(out.accepted, true, "the legacy text-only shape stays accepted");
 });
 
 test("an aborted terminal is a failure, never a finished answer", async () => {

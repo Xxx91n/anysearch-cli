@@ -1,25 +1,21 @@
 #!/usr/bin/env node
-// One gate decides who may import PI directly (#907, #902).
-//
 // The kernel talks to `@earendil-works/*` through `LlmSession` and the stream
-// port, not through its types spread across the tree. A new direct import is a
+// port, not through PI's types spread across the tree. A new direct import is a
 // new seam nobody reviewed; a file that stops importing is a seam that moved,
 // and the allowlist must shrink with it (ratchet).
 //
 // Usage:
 //   node scripts/check-pi-boundary.mjs                    # this checkout
-//   node scripts/check-pi-boundary.mjs <file> [<file>...] # only these paths
+//   node scripts/check-pi-boundary.mjs <file> [<file>...] # the scannable files among these paths
 //
 // Exit codes: 0 clean · 1 a direct import outside the list, or a stale entry ·
-// 2 the check could not run (no Git, an unreadable file, a missing named path,
-// or a full-tree scan that found no source files at all). A named subset with
-// nothing scannable prints "nothing to check" and exits 0: it makes no claim
-// about a tree it was told to ignore.
+// 2 the check could not run (no Git, an unreadable file, a named directory or
+// missing path, an allowlist entry outside the scanned roots, or a full-tree
+// scan with no source files). Named paths with nothing scannable are skipped
+// and say so: they make no claim about a tree they were told to ignore.
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
-// "works/pi-ai"`) is not seen, an `import x = require(...)` is not seen, and
-// neither is a re-export that hides behind another module. It catches the shape
-// people actually write.
+// "works/pi-ai"`) and an `import x = require(...)` are not seen.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -32,8 +28,8 @@ const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.ANS_CHECK_PI_BOUNDARY_ROOT) : SCRIPT_ROOT;
 
 /**
- * The files allowed to import PI. `pi-session.ts` is not here: it has no import;
- * it mirrors PI's on-disk format, a semantic boundary #900 decides.
+ * The files allowed to import PI. `pi-session.ts` is not here: it has no import,
+ * it only mirrors PI's on-disk format.
  */
 export const ALLOWED = new Set([
   "packages/kernel/src/pi-runtime.ts",
@@ -50,20 +46,14 @@ export const ALLOWED = new Set([
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
-// A static import or re-export that names an `@earendil-works/...` specifier.
-// Static statements start a line (indentation allowed), so anchoring them there
-// is what keeps a comment out: a `// ...` or `* ...` line can never match, even
-// when the comment stripper below was left in string state by a regex literal.
-// `[^;"'`]` stops the gap at a quote or statement end, so a later `from "..."` on
-// another statement is never stitched onto this one; newlines are allowed for
-// multi-line brace lists.
+// Static imports and re-exports start a line (indentation allowed), so anchoring
+// them there keeps every `// ...` / `* ...` comment out even when the comment
+// stripper below was left in string state by a regex literal.
 const FROM_SPECIFIER = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
 const SIDE_EFFECT_SPECIFIER = /^[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-// `import("...")` — used by the lazy endpoint loaders, and by anything that
-// copies that pattern without going through the allowlisted loader. It can sit
-// anywhere in an expression, so it is not line-anchored to the keyword; only a
-// line that *starts* as a comment is excluded. A trailing `// import(...)` on a
-// code line is a known false positive (write `import (…)` in prose instead).
+// `import("...")` — the lazy endpoint loaders use it. It can sit anywhere in an
+// expression, so only a line that *starts* as a comment is excluded; a trailing
+// `// import(...)` on a code line is a known false positive.
 const DYNAMIC_SPECIFIER = /^(?![\t ]*(?:\/\/|\*|\/\*))[^\n]*?\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/gm;
 
 function gitListed() {
@@ -90,16 +80,13 @@ function isScanned(file) {
 }
 
 /**
- * Blank out comments and string contents, keeping length and newlines so
- * reported line numbers stay. A commented-out import does nothing at runtime,
- * and a block comment body can start a line with `import ...`, which the
- * line-anchored static patterns would otherwise take for a real one.
+ * Blank out comments (skipping string contents), keeping length and newlines so
+ * reported line numbers stay. A block comment body can start a line with
+ * `import ...`, which the static patterns would otherwise take for a real one.
  *
- * Strings are tracked too because a `//` inside one is not a comment. A regex
- * literal is the one blind spot left: a quote inside one can hold the scanner
- * in string state, so a later block comment is not stripped. That only matters
- * for a block comment whose own line starts with an import, and the static
- * patterns are anchored so an ordinary `//` comment is unaffected either way.
+ * A quote inside a regex literal is the one blind spot: it can hold the scanner
+ * in string state, so a later block comment is not stripped. Ordinary `//`
+ * comments are unaffected by the line anchoring either way.
  */
 function stripComments(text) {
   const out = text.split("");
@@ -149,6 +136,7 @@ function argumentFiles(args) {
     // running from somewhere else, and a relative argument names a file in that checkout.
     const absolute = path.resolve(ROOT, arg);
     if (!fs.existsSync(absolute)) throw new Error("no such file: " + absolute);
+    if (!fs.statSync(absolute).isFile()) throw new Error("not a file: " + absolute);
     return path.relative(ROOT, absolute).split(path.sep).join("/");
   });
 }
@@ -156,12 +144,19 @@ function argumentFiles(args) {
 /** Every PI specifier imported by `text`, with its 1-based line. */
 function piImports(text) {
   const found = [];
+  const seen = new Set();
   for (const pattern of [FROM_SPECIFIER, SIDE_EFFECT_SPECIFIER, DYNAMIC_SPECIFIER]) {
     pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(text)) !== null) {
       // Every pattern starts at the `import`/`export` keyword itself.
-      found.push({ specifier: match[1], line: text.slice(0, match.index).split("\n").length });
+      const line = text.slice(0, match.index).split("\n").length;
+      // A static import and a dynamic one can share a line; report the
+      // specifier once per line instead of counting the same seam twice.
+      const key = line + ":" + match[1];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      found.push({ specifier: match[1], line });
     }
   }
   return found.sort((a, b) => a.line - b.line);
@@ -184,9 +179,18 @@ function run() {
   if (files.length === 0) {
     if (named) {
       process.stdout.write("check-pi-boundary: no scannable source files among the named paths — nothing to check\n");
+      process.stderr.write("check-pi-boundary: those paths are outside the scanned roots; nothing was judged\n");
       return 0;
     }
     process.stderr.write("check-pi-boundary: no source files found — refusing to pass with nothing checked\n");
+    return 2;
+  }
+
+  // An allowlisted entry outside the scanned roots would silently escape both
+  // the import check and the ratchet, so refuse instead of passing.
+  const outOfScope = [...ALLOWED].filter((file) => !isScanned(file));
+  if (outOfScope.length > 0) {
+    process.stderr.write("check-pi-boundary: allowlist entries outside the scanned roots: " + outOfScope.join(", ") + "\n");
     return 2;
   }
 
