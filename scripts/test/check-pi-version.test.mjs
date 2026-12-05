@@ -253,3 +253,37 @@ test("a version bump that only moves the catalog and lockfile passes with the ma
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /10 PI declarations \(10 pinned\), .* 0 violations/);
 });
+
+test("the same package in both dependency fields is drift, not an overwrite", (t) => {
+  const run = check(fixture(t, {
+    editManifest(rel, pkg) {
+      if (rel !== "apps/cli/package.json") return;
+      pkg.dependencies[AI] = VERSION;
+      pkg.devDependencies = { [AI]: "catalog:" };
+    },
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: @earendil-works\/pi-ai is declared in both dependencies and devDependencies — keep one declaration/);
+});
+
+test("a declared package with no importer entry is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "      '" + TELEMETRY + "':\n        specifier: " + VERSION + "\n        version: " + VERSION + "\n",
+      "",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: importers\["packages\/store"\]\.@earendil-works\/pi-telemetry is missing/);
+});
+
+test("a package with no name@version entry anywhere in the lockfile is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "  '" + TELEMETRY + "@" + VERSION + "':\n    resolution: {integrity: sha512-x}\n",
+      "",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: no @earendil-works\/pi-telemetry entry — the manifests declare it/);
+});

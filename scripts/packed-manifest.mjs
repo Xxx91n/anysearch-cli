@@ -12,8 +12,9 @@ const DEP_FIELD = /[Dd]ependencies$/;
 
 /**
  * @param {Record<string, unknown>} pkg a packed package.json.
- * @returns {string[]} one line per dependency value that still names a
- *   workspace protocol; empty when the pack rewrote everything.
+ * @returns {string[]} one line per dependency value that still names an
+ *   unresolved `workspace:` / `catalog:` protocol; empty when the pack
+ *   rewrote everything.
  */
 export function protocolLeaks(pkg) {
   const problems = [];

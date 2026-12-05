@@ -2,11 +2,12 @@
 // PI version gate: one approved version, declared once.
 //
 // `catalog` in pnpm-workspace.yaml is the only source of the approved PI
-// version. Every workspace manifest that depends on PI must say `catalog:`,
-// `overrides` must pin the same four names to `catalog:`, and pnpm-lock.yaml
-// must resolve every reference to that same base version. The ten manifest
-// declarations are also part of the pin: removing one is a change the gate
-// should see, not a silent shrink of the surface it watches.
+// version. Every workspace manifest that declares one of the four direct PI
+// packages must say `catalog:`, `overrides` must pin the same four names to
+// `catalog:`, and pnpm-lock.yaml must resolve every reference to that same base
+// version. The ten manifest declarations are also part of the pin: removing one
+// is a change the gate should see, not a silent shrink of the surface it
+// watches.
 //
 // Usage:
 //   node scripts/check-pi-version.mjs
@@ -137,21 +138,20 @@ function lockfileVersions(text, name) {
 }
 
 /**
- * `importers` from the lockfile: importer path → package name → { field,
- * specifier, version }. Only the dependency fields the gate reads are tracked.
+ * `importers` from the lockfile: importer path → package name → { specifier,
+ * version }. Only the dependency sections are read; peer variants live in the
+ * version value and are kept whole.
  */
 function lockfileImporters(text) {
   const importers = new Map();
   let section = "";
   let importer = null;
-  let field = null;
   let packageName = null;
   for (const raw of text.split(/\r?\n/)) {
     if (!raw.trim()) continue;
     if (!/^\s/.test(raw)) {
       section = raw.replace(/:.*$/, "");
       importer = null;
-      field = null;
       packageName = null;
       continue;
     }
@@ -161,12 +161,10 @@ function lockfileImporters(text) {
     if (indent === 2 && line.endsWith(":")) {
       importer = scalar(line.slice(0, -1).trim());
       importers.set(importer, new Map());
-      field = null;
       packageName = null;
       continue;
     }
     if (indent === 4 && /^[A-Za-z][\w-]*:$/.test(line)) {
-      field = line.slice(0, -1);
       packageName = null;
       continue;
     }
@@ -186,18 +184,29 @@ function lockfileImporters(text) {
   return importers;
 }
 
-/** PI declarations in one manifest: name → { field, value }. */
+/**
+ * PI declarations in one manifest: name → { field, value }, plus any name that
+ * appears in both dependency fields. A duplicate is reported as drift: one
+ * declaration is the shape the gate pins, and a second value would otherwise be
+ * overwritten and never checked.
+ */
 function declarationsOf(pkg) {
   const declared = new Map();
+  const duplicates = [];
   for (const field of DEP_FIELDS) {
     const deps = pkg?.[field];
     if (!deps || typeof deps !== "object" || Array.isArray(deps)) continue;
     for (const name of PI_PACKAGES) {
       if (!(name in deps)) continue;
+      const first = declared.get(name);
+      if (first) {
+        duplicates.push({ name, first: first.field, second: field });
+        continue;
+      }
       declared.set(name, { field, value: String(deps[name]) });
     }
   }
-  return declared;
+  return { declared, duplicates };
 }
 
 function run() {
@@ -280,7 +289,13 @@ function run() {
       errors.push(relative(file) + ": " + error.message);
       continue;
     }
-    const declared = declarationsOf(pkg);
+    const { declared, duplicates } = declarationsOf(pkg);
+    for (const duplicate of duplicates) {
+      violations.push(
+        relative(file) + ": " + duplicate.name +
+        " is declared in both " + duplicate.first + " and " + duplicate.second + " — keep one declaration",
+      );
+    }
     if (declared.size === 0) continue;
     declaredByManifest.set(relative(file), declared);
     declarationCount += declared.size;
