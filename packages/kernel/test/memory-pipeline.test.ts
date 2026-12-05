@@ -387,7 +387,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
     models: { getModel: () => undefined },
     retriever: new MockRetriever(),
     domain: mockDomain,
-    model: { id: "test", name: "test", provider: "test", api: "openai-completions" },
+    model: TEST_MODEL_DESCRIPTOR,
     streamFn: (_model, context) => {
       requests.push(context);
       const message = { stopReason: "stop", content: [{ type: "text", text: "已完成内容的摘要" }] };

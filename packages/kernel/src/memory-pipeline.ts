@@ -523,7 +523,7 @@ export async function adjudicateReuseCompress(
   // treated the same way: a partial "reuse" must not switch compression off.
   // The failed turn's usage still travels back (D4: nothing hidden).
   const collected = await collectStreamFrom(() => streamFn(model, context, signal ? { signal } : {}));
-  if (!collected.usable) {
+  if (!collected.accepted) {
     return { decision: "compress", usage: collected.usage };
   }
 

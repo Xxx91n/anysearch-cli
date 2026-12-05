@@ -371,7 +371,7 @@ function makeMockStreamFn(decision: string): any {
     capturedContext = context;
     return {
       async *[Symbol.asyncIterator]() {
-        yield { type: "text", text: "reuse" };
+        yield { type: "text", text: "reuse" } as const;
       },
     };
   };

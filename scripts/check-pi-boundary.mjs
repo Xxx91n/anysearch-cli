@@ -51,17 +51,20 @@ const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
 // A static import or re-export that names an `@earendil-works/...` specifier.
-// Three shapes, kept apart so a plain string literal (`export const URL =
-// "@earendil-works/pi-ai"`) is not mistaken for an import:
-//   import ... from "spec" · export ... from "spec" · import "spec"
+// Static statements start a line (indentation allowed), so anchoring them there
+// is what keeps a comment out: a `// ...` or `* ...` line can never match, even
+// when the comment stripper below was left in string state by a regex literal.
 // `[^;"'`]` stops the gap at a quote or statement end, so a later `from "..."` on
 // another statement is never stitched onto this one; newlines are allowed for
 // multi-line brace lists.
-const FROM_SPECIFIER = /\b(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/g;
-const SIDE_EFFECT_SPECIFIER = /\bimport\s*["'`](@earendil-works\/[^"'`]*)["'`]/g;
+const FROM_SPECIFIER = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
+const SIDE_EFFECT_SPECIFIER = /^[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
 // `import("...")` — used by the lazy endpoint loaders, and by anything that
-// copies that pattern without going through the allowlisted loader.
-const DYNAMIC_SPECIFIER = /\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/g;
+// copies that pattern without going through the allowlisted loader. It can sit
+// anywhere in an expression, so it is not line-anchored to the keyword; only a
+// line that *starts* as a comment is excluded. A trailing `// import(...)` on a
+// code line is a known false positive (write `import (…)` in prose instead).
+const DYNAMIC_SPECIFIER = /^(?![\t ]*(?:\/\/|\*|\/\*))[^\n]*?\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/gm;
 
 function gitListed() {
   // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
@@ -86,33 +89,17 @@ function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
 }
 
-const REGEX_PREFIX_WORDS = new Set([
-  "return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "yield", "await", "instanceof",
-]);
-
 /**
- * Whether a `/` at `index` starts a regex literal rather than a division.
- * Read backwards: a value was expected after an opening bracket, a keyword, or
- * the start of a line; after a value it is division. Heuristic, but it keeps a
- * regex's quotes from leaving the scanner in string state.
- */
-function regexAllowed(text, index) {
-  let i = index - 1;
-  while (i >= 0 && /\s/.test(text[i])) i--;
-  if (i < 0) return true;
-  const ch = text[i];
-  if ("([{=,:;!&|?+-*%~^<>".includes(ch)) return true;
-  if (!/[A-Za-z_$]/.test(ch)) return false;
-  let start = i;
-  while (start >= 0 && /[\w$]/.test(text[start])) start--;
-  return REGEX_PREFIX_WORDS.has(text.slice(start + 1, i + 1));
-}
-
-/**
- * Blank out comments and regex literals, keeping length and newlines so
+ * Blank out comments and string contents, keeping length and newlines so
  * reported line numbers stay. A commented-out import does nothing at runtime,
- * and a regex is the other place a quote is not a string delimiter
- * (`/^"[^"]*"$/`); either one would otherwise hide or invent imports.
+ * and a block comment body can start a line with `import ...`, which the
+ * line-anchored static patterns would otherwise take for a real one.
+ *
+ * Strings are tracked too because a `//` inside one is not a comment. A regex
+ * literal is the one blind spot left: a quote inside one can hold the scanner
+ * in string state, so a later block comment is not stripped. That only matters
+ * for a block comment whose own line starts with an import, and the static
+ * patterns are anchored so an ordinary `//` comment is unaffected either way.
  */
 function stripComments(text) {
   const out = text.split("");
@@ -140,20 +127,6 @@ function stripComments(text) {
         i++;
       }
       if (i < text.length) { out[i] = " "; out[i + 1] = " "; i += 2; }
-      continue;
-    }
-    if (ch === "/" && regexAllowed(text, i)) {
-      i++;
-      let inClass = false;
-      while (i < text.length) {
-        const c = text[i];
-        if (c === "\\") { i += 2; continue; }
-        if (c === "\n") break; // not a regex after all; resume as code
-        if (c === "[") inClass = true;
-        else if (c === "]") inClass = false;
-        else if (c === "/" && !inClass) { i++; break; }
-        i++;
-      }
       continue;
     }
     i++;

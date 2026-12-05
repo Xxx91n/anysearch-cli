@@ -155,15 +155,18 @@ export class SufficiencyEvaluator {
       const apiKey = await getApiKey?.();
       // 1.5.1 stream contract: one call, one event stream. `collectStreamFrom`
       // folds the factory's synchronous throw and an `error` event into the same
-      // `usable` verdict, so neither leaves this block as an exception.
-      try {
-        const collected = await collectStreamFrom(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
-        if (!collected.usable) throw new Error("Gap model request failed");
-        gapQuery = collected.text;
-      } catch {
-        if (!scope?.aborted) process.stderr.write("[anysearch] 补搜前的模型请求失败，已跳过补搜。\n");
+      // `accepted` verdict, so neither leaves this block as an exception. A
+      // `length` cut lands here too: the question is unfinished, not the request
+      // failed, and the log says which.
+      const collected = await collectStreamFrom(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
+      if (!collected.accepted) {
+        if (!scope?.aborted) {
+          const detail = collected.errorMessage ? "：" + collected.errorMessage : "";
+          process.stderr.write("[anysearch] 补搜前的模型答复不完整或请求失败，已跳过补搜" + detail + "。\n");
+        }
         return empty;
       }
+      gapQuery = collected.text;
       gapQuery = gapQuery.trim().replace(/^["']|["']$/g, "");
       if (gapQuery.length <= 3) return empty;
 

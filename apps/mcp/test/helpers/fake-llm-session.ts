@@ -7,11 +7,11 @@ import type { LlmSession, ModelDescriptor, ModelsPort, StreamPort } from "@anyse
 
 /**
  * PI's `streamSimple` and a hand-written async generator do not share one
- * structural signature; both shapes are named here, and the helper casts once.
+ * structural signature. `apps/mcp`'s tests run under `tsx` with `src/**` only
+ * in `tsc`, so a union here would document intent but could not reject a bad
+ * shape; the field stays loose and the seam casts once.
  */
-export type FakeStreamFn =
-  | StreamPort
-  | ((model: unknown, request: unknown, options?: unknown) => AsyncIterable<unknown>);
+export type FakeStreamFn = unknown;
 
 export interface FakeLlmSessionOptions {
   /** Identity fields default to a harmless fake; callers usually pass a PI record. */

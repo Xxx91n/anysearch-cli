@@ -17,6 +17,7 @@ import {
 } from "../src/pi-runtime";
 import type { BudgetLedgerPort, Query, RetrieverPort, TaskBudgetScope } from "../src/ports";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { TEST_MODEL_DESCRIPTOR } from "./helpers/model";
 import { makeDomain } from "./helpers/runtime";
 
 const domain = makeDomain();
@@ -66,7 +67,7 @@ function options(overrides: WireOverrides = {}): PiAgentRuntimeOptions {
     host: { env: process.env, cwd: process.cwd(), ...overrides.host },
     domain: { config: domain, ...overrides.domain },
     model: {
-      model: { id: "test", name: "test", provider: "test", api: "openai-completions" },
+      model: TEST_MODEL_DESCRIPTOR,
       stream: () => ({ async *[Symbol.asyncIterator]() {} }),
       ...overrides.model,
     },

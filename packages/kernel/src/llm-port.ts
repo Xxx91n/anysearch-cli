@@ -49,10 +49,11 @@ export interface StreamOptions {
 }
 
 /**
- * One event of a model reply. Only the fields the six consumers read: text as
- * it streams, the terminal message (and its spend), and a failed turn. PI sends
- * more (`partial`, `contentIndex`, tool-call events); those pass through
- * untouched and are simply not part of this contract.
+ * One event of a model reply. Only the fields the consumers read: text as it
+ * streams, the terminal message (and its spend), and a failed turn with the
+ * provider's own text (`errorMessage`, which `research-next-query` puts in its
+ * thrown error). PI sends more (`partial`, `contentIndex`, tool-call events);
+ * those pass through untouched and are simply not part of this contract.
  */
 export type ModelStreamEvent =
   | { type: "text_delta"; delta: string }

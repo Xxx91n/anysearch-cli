@@ -41,6 +41,7 @@ ok(s.apiKey === undefined, "kernel never mirrors provider env into the session (
 const catalog = await createLlmSession({ provider: "openai", model: "gpt-5" });
 const catalogWindow = catalog.model.contextWindow;
 ok(typeof catalogWindow === "number" && catalogWindow > 0, "#113: catalog model carries a context window");
+if (typeof catalogWindow !== "number") throw new Error("catalog model must carry a numeric context window");
 ok(catalog.contextWindow === catalogWindow, "#113: catalog LlmSession exposes the real window");
 
 // #258: a declared window wins over the catalog value. A user who says

@@ -1,9 +1,9 @@
 // One reader for a model stream (#907).
 //
 // Design: `failed` and `truncated` stay separate because the existing callers
-// report an errored turn differently from a cut-off one; `reason` is kept so a
-// caller can tell a normal `stop` from a `length` cut. Collapsing them would
-// make a cut-off answer look like a provider fault.
+// report an errored turn differently from a cut-off one; `accepted` is the one
+// verdict the consumers share. Collapsing the flags would make a cut-off answer
+// look like a provider fault.
 //
 // Six consumers used to walk the same event protocol by hand: accumulate
 // `text_delta`, fall back to `text_end`, take usage off `done`, notice `error`.
@@ -33,16 +33,15 @@ export interface CollectedStream {
    * caller that must accept those keeps reading `text` and ignores this flag.
    */
   truncated: boolean;
-  /** The `done`/`error` stop reason, when the stream named one. */
-  reason?: string;
   /** The thrown error's message, or the `error` event's `errorMessage`. */
   errorMessage?: string;
   /**
-   * `text` is a complete answer: no failure, and no explicit non-`stop`
-   * terminal. A stream with no terminal event stays usable (the legacy
-   * text-only shape), so callers that must reject those read `truncated`.
+   * The consumers take `text` as this turn's answer: no failure and no explicit
+   * non-`stop` terminal. A stream with no terminal event is still accepted (the
+   * legacy text-only shape) even though `truncated` says it may be incomplete,
+   * so callers that must reject those read `truncated` instead.
    */
-  usable: boolean;
+  accepted: boolean;
 }
 
 /** Text carried by a terminal message; one reader with `readMessageText`. */
@@ -93,8 +92,7 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
           text,
           failed: true,
           truncated: false,
-          usable: false,
-          ...(reason === undefined ? {} : { reason }),
+          accepted: false,
           ...(usage === undefined ? {} : { usage }),
           ...(errorMessage === undefined ? {} : { errorMessage }),
         };
@@ -108,8 +106,7 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
       text,
       failed: true,
       truncated: true,
-      usable: false,
-      ...(reason === undefined ? {} : { reason }),
+      accepted: false,
       ...(usage === undefined ? {} : { usage }),
       errorMessage: error instanceof Error ? error.message : String(error),
     };
@@ -117,7 +114,7 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
 
   // No terminal event: the text is still what the provider sent, so consumers
   // that accept the legacy text-only shape keep it; `truncated` says why.
-  if (!terminal) return { text, failed: false, truncated: true, usable: true, ...(usage === undefined ? {} : { usage }) };
+  if (!terminal) return { text, failed: false, truncated: true, accepted: true, ...(usage === undefined ? {} : { usage }) };
   // `done` without a reason is an old, still-successful shape. Only an explicit
   // non-`stop` terminal (a token cut-off, a deferred answer) is a fragment.
   const truncated = reason !== undefined && reason !== "stop";
@@ -125,8 +122,7 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
     text,
     failed: false,
     truncated,
-    usable: !truncated,
-    ...(reason === undefined ? {} : { reason }),
+    accepted: !truncated,
     ...(usage === undefined ? {} : { usage }),
   };
 }
@@ -149,7 +145,7 @@ export async function collectStreamFrom(start: () => ModelStream): Promise<Colle
       text: "",
       failed: true,
       truncated: true,
-      usable: false,
+      accepted: false,
       errorMessage: error instanceof Error ? error.message : String(error),
     };
   }

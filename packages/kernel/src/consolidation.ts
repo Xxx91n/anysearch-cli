@@ -36,7 +36,7 @@ import { classifyClaim } from "./attribution";
 import type { BudgetLedgerPort, SessionPort } from "./ports";
 import type { TaskBudgetWiring } from "./task-budget";
 import type { LlmSession } from "./llm-port";
-import { collectStream } from "./stream-collect";
+import { collectStreamFrom } from "./stream-collect";
 import type { AliasJudgeFn, AliasJudgeVerdict } from "@anysearch-cli/store";
 
 /**
@@ -455,14 +455,14 @@ async function completeText(
   // stream has no reason at all and stays accepted.
   let streamFailed = false;
   try {
-    const collected = await collectStream(session.streamFn(
+    const collected = await collectStreamFrom(() => session.streamFn(
       session.model,
       { messages: [{ role: "user", content: prompt }] },
       session.apiKey ? { apiKey: session.apiKey } : {},
     ));
     text = collected.text;
     usage = collected.usage as RawUsage | undefined;
-    streamFailed = !collected.usable;
+    streamFailed = !collected.accepted;
   } finally {
     if (budget) {
       // Design: a call that reported no usage still books its reservation as

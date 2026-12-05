@@ -95,7 +95,7 @@ test("a done with a non-stop reason is truncated, not failed", async () => {
   ]));
   assert.equal(out.failed, false);
   assert.equal(out.truncated, true);
-  assert.equal(out.usable, false, "a cut-off answer is not usable");
+  assert.equal(out.accepted, false, "a cut-off answer is not usable");
   assert.deepEqual(out.usage, { totalTokens: 5 }, "the billed call is still reported");
 });
 
@@ -106,7 +106,7 @@ test("an error event is failed, keeps its usage and message, and is not truncate
   ]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, false);
-  assert.equal(out.usable, false);
+  assert.equal(out.accepted, false);
   assert.equal(out.text, "partial");
   assert.deepEqual(out.usage, { totalTokens: 7 });
   assert.equal(out.errorMessage, "upstream died");
@@ -122,17 +122,6 @@ test("an error after a done keeps the spend the done reported", async () => {
   assert.equal(out.failed, true);
   assert.deepEqual(out.usage, { totalTokens: 5 }, "the earlier terminal's spend survives");
   assert.equal("errorMessage" in out, false, "an error event with no text adds no message");
-});
-
-test("the terminal stop reason is reported", async () => {
-  const stopped = await collectStream(streamOf([
-    { type: "text_delta", delta: "done" },
-    { type: "done", reason: "stop" },
-  ]));
-  assert.equal(stopped.reason, "stop");
-  assert.equal(stopped.usable, true);
-  const unterminated = await collectStream(streamOf([{ type: "text_delta", delta: "half" }]));
-  assert.equal("reason" in unterminated, false);
 });
 
 test("a stream that throws is failed, truncated, and keeps the error", async () => {
@@ -158,7 +147,7 @@ test("collectStreamFrom reads the stream the factory returns", async () => {
   ]));
   assert.equal(out.text, "ok");
   assert.equal(out.failed, false);
-  assert.equal(out.usable, true);
+  assert.equal(out.accepted, true);
 });
 
 test("a stream that ends without a terminal event is truncated, not failed", async () => {
@@ -167,7 +156,7 @@ test("a stream that ends without a terminal event is truncated, not failed", asy
   assert.equal(out.text, "half");
   assert.equal(out.failed, false);
   assert.equal(out.truncated, true);
-  assert.equal(out.usable, true, "the legacy text-only shape stays usable");
+  assert.equal(out.accepted, true, "the legacy text-only shape stays usable");
 });
 
 test("an aborted terminal is a failure, never a finished answer", async () => {
@@ -176,6 +165,6 @@ test("an aborted terminal is a failure, never a finished answer", async () => {
   ]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, false);
-  assert.equal(out.usable, false);
+  assert.equal(out.accepted, false);
   assert.equal(out.text, "");
 });

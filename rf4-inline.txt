@@ -1,0 +1,25 @@
+### packages/kernel/src/consolidation.ts:465
+<!-- ocr-1796466457190181-1-495781e5926e7f88 -->
+![bug · medium](https://img.shields.io/badge/bug-medium-orange)
+换成 !collected.usable，截断这块对了。但第 458 行还是 collectStream(session.streamFn(...))，不是 collectStreamFrom：streamFn 同步抛错时，异常会从 completeText 直接冒出去，consolidate 整个 run 跟着炸。同一个 PR 里另外三个消费方（memory-pipeline、research-next-query、summary-rebuild）都把这种同步 refusal 收成一个值。结果是同一个供应商拒绝，同步抛就炸流程、发 error 事件就走 llmUnavailable，两种口径。改成 collectStreamFrom(() => session.streamFn(...))，和那三处对齐。
+
+### packages/kernel/src/stream-collect.ts:45
+<!-- ocr-1796466457190181-1-0deae1c563d9c021 -->
+![bug · medium](https://img.shields.io/badge/bug-medium-orange)
+同一个返回值里两个字段互相打脸：这里 truncated: true（答复不完整），usable: true（上面注释写的是「text 是完整答复」）。只读 usable 的人会把「流没给终态就断了」当成正常答复——consolidation 现在就是 streamFailed = !collected.usable，半截摘要照样进 store，正是这批改动想堵的坑。别直接把这里改成 false（旧式只发 text、没有 done 的流会被一起毙掉，gate 现有用例全是这种流），改名字更便宜：usable 叫 accepted 或 answered，或者拆成 answered + complete，让字段名和注释对得上。顺带一句，summary-rebuild.ts:211 还在自己算 collected.failed || collected.truncated，四个调用方换了、那一个没换，同一个判断两份写法。
+
+### scripts/check-pi-boundary.mjs:109
+<!-- ocr-1796466457190181-1-7aa56ab1de75aac9 -->
+![maintainability · medium](https://img.shields.io/badge/maintainability-medium-orange)
+这个「/ 是不是正则」的判断只往回看一个 token，括号不闭合的情况还是漏：/ 紧跟在 } 或 ) 后面时被当除号，正则里的引号照样把扫描器带进字符串态，后面整行注释剔不掉——也就是这次要修的误报在 } 和 ) 后面还在。另外新逻辑一条测试都没有覆盖「除号」那一半，只有 replace(/^"... 这种括号开头的 happy path。省事的做法是删掉这 20 行，把两条静态 import 正则锚到行首（^\s*(?:import|export)\b，注释行首是 /，天然不命中，块注释里的 import 交给 stripComments），动态 import() 那条保持原样。留着这个启发式也行，但至少补一条 } 后面跟正则、一条除号后面跟 // 注释的用例，别让它只在一个分支上成立。
+
+### scripts/test/check-pi-boundary.test.mjs:172
+<!-- ocr-1796466457190181-1-d268e2d7418e330c -->
+![test · medium](https://img.shields.io/badge/test-medium-orange)
+只钉住了 / 跟在 ( 后面这一种。regexAllowed 的另一半——return / typeof / case 这些关键字后面的正则——一条用例都没有；除号方向也没有，万一哪天把 (a + b) / 2 当成正则吞掉，没人知道。补两条就够：return /^"[^"]*"$/.test(x) 后面跟被注释掉的 import，以及 const half = (a + b) / 2; 后面跟 // import ...。这段新解析器的全部价值就在这两个分支上。
+
+### scripts/test/check-pi-boundary.test.mjs:192
+<!-- ocr-1796466457190181-1-ac8459bcf18737d2 -->
+![test · medium](https://img.shields.io/badge/test-medium-orange)
+这条用例在 root 环境（Docker、DevContainer、很多 CI 容器）里必挂：uid 0 读 mode 000 的文件照样成功，guard 正常扫完返回 0，assert.equal(run.status, 2) 直接红。仓库里同类用例都先探一次再跑——check-skills.test.mjs 的 denies()、check-version-lockstep.test.mjs 的 readFileSync 试探。照抄两行：读不出来才继续，读得出来就 t.skip("this user can read a 000-mode file")。
+
