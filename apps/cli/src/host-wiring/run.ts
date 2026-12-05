@@ -541,9 +541,7 @@ export function closeInterruptedRecord(
  * 一条 ans host 子命令的两种说法，一次算出来：
  * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
  * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
- * 只认 process.cwd()：host-wiring 的入口都从调用方当前目录出发。doctor 那层
- * 传的是 ctx.cwd、明说不读 process.cwd()，真要把它的提示接到这里，得把 cwd
- * 沿调用链传进来，不能让它悄悄按进程当前目录判断 --project。
+ * shortcut: 只认 process.cwd() 判断要不要补 --project；doctor 传的是 ctx.cwd，真要把它的提示接进来，得沿调用链把 cwd 传下来。
  */
 function hostCommandParts(
   verb: string,
