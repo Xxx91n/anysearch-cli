@@ -5,9 +5,9 @@
 // Consumers: CLI chat command, MCP server ans_chat tool, plugin server.
 
 import { createModels, createProvider, lazyApi, envApiKeyAuth } from "@earendil-works/pi-ai";
-import type { Api, Context, Model, Models } from "@earendil-works/pi-ai";
+import type { Model, Models } from "@earendil-works/pi-ai";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import type { LlmSession, ModelStream, StreamPort } from "./llm-port";
+import type { LlmSession, StreamPort } from "./llm-port";
 
 export type {
   LlmSession,
@@ -94,19 +94,13 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
 /**
  * The PI-facing half of {@link StreamPort}.
  *
- * This function is the adapter's escape hatch, and the only place that turns
- * our vocabulary into a PI call: `request` is already PI's public `Context`
- * shape (messages / systemPrompt / tools), and `model` is the PI record
- * `createLlmSession` resolved. `Models.streamSimple` normalizes the context
- * itself, so the branded `TranscriptContext` never has to be produced here.
+ * This function is the adapter's escape hatch. It is a straight bind: PI's
+ * `streamSimple` already takes our request shape (messages / systemPrompt /
+ * tools) and returns PI's event stream, which satisfies `ModelStream` at
+ * runtime. One cast names the port; nothing is mirrored or re-wrapped.
  */
 function piStream(models: Models): StreamPort {
-  return (model, request, options) =>
-    models.streamSimple(
-      model as unknown as Model<Api>,
-      request as unknown as Context,
-      options,
-    ) as unknown as ModelStream;
+  return models.streamSimple.bind(models) as unknown as StreamPort;
 }
 
 // provider registry — delegates to pi-ai provider factories.

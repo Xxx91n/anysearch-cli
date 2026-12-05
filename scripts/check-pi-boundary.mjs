@@ -47,11 +47,15 @@ const ALLOWED = new Set([
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
-// A statement that starts a line (or follows `;`) and reaches an
-// `@earendil-works/...` specifier. Multi-line imports are included: `[^;]`
-// crosses newlines, so `} from "@earendil-works/..."` is still part of the
-// statement that began with `import`/`export`.
-const STATIC_SPECIFIER = /(?:^|[;\n])\s*(?:import|export)\b[^;]*?["'`](@earendil-works\/[^"'`]*)["'`]/g;
+// A static import or re-export that names an `@earendil-works/...` specifier.
+// Three shapes, kept apart so a plain string literal (`export const URL =
+// "@earendil-works/pi-ai"`) is not mistaken for an import:
+//   import ... from "spec" · export ... from "spec" · import "spec"
+// `[^;"'`]` stops the gap at a quote or statement end, so a later `from "..."` on
+// another statement is never stitched onto this one; newlines are allowed for
+// multi-line brace lists.
+const FROM_SPECIFIER = /\b(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/g;
+const SIDE_EFFECT_SPECIFIER = /\bimport\s*["'`](@earendil-works\/[^"'`]*)["'`]/g;
 // `import("...")` — used by the lazy endpoint loaders, and by anything that
 // copies that pattern without going through the allowlisted loader.
 const DYNAMIC_SPECIFIER = /\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/g;
@@ -101,14 +105,12 @@ function argumentFiles(args) {
 /** Every PI specifier imported by `text`, with its 1-based line. */
 function piImports(text) {
   const found = [];
-  for (const pattern of [STATIC_SPECIFIER, DYNAMIC_SPECIFIER]) {
+  for (const pattern of [FROM_SPECIFIER, SIDE_EFFECT_SPECIFIER, DYNAMIC_SPECIFIER]) {
     pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(text)) !== null) {
-      // The static pattern also consumes the preceding `;`/newline; report the
-      // line the import itself starts on, not the separator before it.
-      const offset = match.index + match[0].search(/(?:import|export)\b/);
-      found.push({ specifier: match[1], line: text.slice(0, offset).split("\n").length });
+      // Every pattern starts at the `import`/`export` keyword itself.
+      found.push({ specifier: match[1], line: text.slice(0, match.index).split("\n").length });
     }
   }
   return found.sort((a, b) => a.line - b.line);

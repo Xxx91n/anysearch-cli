@@ -91,6 +91,30 @@ test("the reported line is the import's own line, not the one before it", () => 
   assert.match(run.stdout, /late\.ts:3: direct import of @earendil-works\/pi-ai/);
 });
 
+test("a string literal that merely names the package is not an import", () => {
+  const run = check({
+    "packages/kernel/src/const.ts": 'export const ORIGIN = "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("an export ... from is an import", () => {
+  const run = check({
+    "packages/kernel/src/reexport.ts": 'export { createModels } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /reexport\.ts:1: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a dynamic import after an export is reported once, on its own line", () => {
+  const run = check({
+    "packages/kernel/src/loader.ts": 'export const load = () =>\n  import("@earendil-works/pi-ai");\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, run.stdout);
+  assert.match(run.stdout, /loader\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
 test("a dynamic import() outside the list exits 1", () => {
   const run = check({
     "packages/kernel/src/lazy.ts": 'export async function load() { return import("@earendil-works/pi-ai"); }\n',
