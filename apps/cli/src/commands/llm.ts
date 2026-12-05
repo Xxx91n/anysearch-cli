@@ -16,6 +16,7 @@ import {
   type ResolvedLlmConfig,
   displayEndpoint,
   KEY_SOURCE_LABELS,
+  modelsCommand,
   readUserCredentials,
   resolveConfigHome,
   STORE_KEY_COMMAND,
@@ -170,28 +171,29 @@ export async function runLlm(args: string[]): Promise<number> {
       process.stderr.write("Providers: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    if (!PROVIDER_FACTORIES[provider]) return rejectUnknownProvider(provider);
+    if (!Object.hasOwn(PROVIDER_FACTORIES, provider)) return rejectUnknownProvider(provider);
     const model = args[2];
     if (!model) {
       process.stderr.write("ans llm set <provider> <model>\n");
-      process.stderr.write("Model is required for " + provider + "; run: ans llm models " + provider + "\n");
+      process.stderr.write("Model is required for " + provider + "; run: " + modelsCommand(provider) + "\n");
       return 2;
     }
 
-    // A custom endpoint is its own catalog: any id the operator's server serves
-    // is valid, so the PI directory cannot judge it. Only the official direct
-    // path is checked against the installed catalog.
+    // A complete custom endpoint (baseUrl + api) is its own catalog: any id the
+    // operator's server serves is valid, so the PI directory cannot judge it.
+    // A bare baseUrl is ignored by the runtime, so that config still runs the
+    // official path and is checked here.
     const cfg = resolveLlmConfig({
       home,
       cwd,
       env,
-      credentialsFile: { bindings: [] },
+      credentials: false,
       warn: () => {},
     });
-    if (!cfg.baseUrl) {
+    if (!(cfg.baseUrl && cfg.api)) {
       try {
         if (!(await findCatalogModel(provider, model))) {
-          process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: ans llm models " + provider + "\n");
+          process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: " + modelsCommand(provider) + "\n");
           return 2;
         }
       } catch (e) {
@@ -258,7 +260,7 @@ export async function runLlm(args: string[]): Promise<number> {
 
   if (subcommand === "models") {
     const provider = args[1];
-    if (provider && !PROVIDER_FACTORIES[provider]) return rejectUnknownProvider(provider);
+    if (provider && !Object.hasOwn(PROVIDER_FACTORIES, provider)) return rejectUnknownProvider(provider);
     try {
       const catalog = await listCatalogModels(provider);
       if (provider) {

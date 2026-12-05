@@ -24,6 +24,10 @@ let catalogThrew = false;
 try { await listCatalogModels("not-a-provider"); }
 catch (e) { catalogThrew = String(e).includes("not-a-provider"); }
 ok(catalogThrew, "unknown provider is rejected by the catalog reader");
+let protoCatalogThrew = false;
+try { await listCatalogModels("toString"); }
+catch (e) { protoCatalogThrew = String(e).includes("toString"); }
+ok(protoCatalogThrew, "an inherited prototype key is not a provider in the catalog reader");
 ok(PROVIDER_NAMES.every(n => typeof API_KEYS[n] === "string"), "every provider has an API key env name");
 
 // D3 env-key failure isolation: unknown provider throws, no state cached, retry clean.
@@ -31,6 +35,10 @@ let threw = false;
 try { await createLlmSession({ provider: "not-a-provider" as any, model: "x" }); }
 catch (e: any) { threw = true; ok(e.message.includes("not-a-provider"), "unknown provider error names the provider"); }
 ok(threw, "unknown provider throws");
+let protoThrew = false;
+try { await createLlmSession({ provider: "toString", model: "x" }); }
+catch (e: unknown) { protoThrew = String(e).includes("toString"); }
+ok(protoThrew, "an inherited prototype key is not a provider");
 
 let threw2 = false;
 try { await createLlmSession({ provider: "openai", model: "this-model-does-not-exist" }); }

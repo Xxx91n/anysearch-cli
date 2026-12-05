@@ -111,7 +111,7 @@ export interface CatalogModel {
  * window numbers `createLlmSession` resolves at runtime.
  */
 export async function listCatalogModels(provider?: string): Promise<CatalogModel[]> {
-  if (provider !== undefined && !PROVIDER_FACTORIES[provider]) {
+  if (provider !== undefined && !Object.hasOwn(PROVIDER_FACTORIES, provider)) {
     throw new Error(`Unknown LLM provider: "${provider}". Available: ${PROVIDER_NAMES.join(", ")}`);
   }
   const names = provider === undefined ? PROVIDER_NAMES : [provider];
@@ -191,7 +191,9 @@ export async function createLlmSession(opts: LlmSessionOptions): Promise<LlmSess
     };
   }
 
-  const factoryLoader = PROVIDER_FACTORIES[opts.provider];
+  const factoryLoader = Object.hasOwn(PROVIDER_FACTORIES, opts.provider)
+    ? PROVIDER_FACTORIES[opts.provider]
+    : undefined;
   if (!factoryLoader) {
     throw new Error(`Unknown LLM provider: "${opts.provider}". Available: ${Object.keys(PROVIDER_FACTORIES).join(", ")}`);
   }

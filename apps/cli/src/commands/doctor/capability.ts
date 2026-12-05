@@ -38,6 +38,7 @@ import {
   displayEndpoint,
   LLM_API_VALUES,
   llmKeyLabel,
+  modelsCommand,
   normalizeBindingEndpoint,
   providerLabel,
   PROJECT_LLM_KEYS,
@@ -577,14 +578,17 @@ async function produceModelRows(
   // Official direct connections use PI's catalog, so a configured id that is
   // not in the installed catalog cannot start. A custom baseUrl keeps its own
   // catalog and is not judged here (the endpoint itself is checked above).
-  if (!llm.baseUrl && llm.provider && llm.model && PROVIDER_FACTORIES[llm.provider]) {
+  if (!llm.baseUrl && llm.provider && llm.model && Object.hasOwn(PROVIDER_FACTORIES, llm.provider)) {
     try {
       if (!(await findCatalogModel(llm.provider, llm.model))) {
         modelState = "failed";
-        modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（ans llm models " + llm.provider + " 看可用）";
+        modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（" + modelsCommand(llm.provider) + " 看可用）";
       }
     } catch {
-      // Catalog unreadable is not evidence the configured model is gone.
+      // An unreadable catalog is not evidence the model is gone, but it is also
+      // not a pass: say the row was not checked instead of printing OK.
+      modelState = "unchecked";
+      modelDetail += "；模型清单读不了，这条没验";
     }
   }
   entries.push({
