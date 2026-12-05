@@ -13,8 +13,8 @@ import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
   type LlmConfigFileStatus,
-  type LlmLayer,
   type ResolvedLlmConfig,
+  BASE_URL_SOURCE,
   displayEndpoint,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,
@@ -93,15 +93,6 @@ function storedBindings(file: CredentialFileContents, provider: string): string[
 function envKeySet(provider: string): string | undefined {
   return modelEnvKeysFor(provider).find((name) => !!process.env[name]?.trim());
 }
-
-/** Where the custom endpoint layer came from, in words the user can act on. */
-const LLM_ENDPOINT_SOURCE_TEXT: Record<LlmLayer, string> = {
-  cli: "the command line",
-  env: "the environment",
-  project: "the project config file",
-  user: "the user config file",
-  credentials: "the credential file",
-};
 
 /** One refusal for the subcommands that take a provider, so the wording cannot drift. */
 function rejectUnknownProvider(provider: string): number {
@@ -203,18 +194,24 @@ export async function runLlm(args: string[]): Promise<number> {
     });
     if (cfg.baseUrl && !cfg.api) {
       const invalidApi = cfg.valueDiagnostics.some((diagnostic) => diagnostic.kind === "api-invalid");
-      const source = cfg.sources.baseUrl ? LLM_ENDPOINT_SOURCE_TEXT[cfg.sources.baseUrl] : "the config";
+      const sourceLayer = cfg.sources.baseUrl;
+      const source = sourceLayer === "cli" || sourceLayer === "env" || sourceLayer === "user"
+        ? BASE_URL_SOURCE[sourceLayer]
+        : "the config";
+      const fix = sourceLayer === "user"
+        ? "add api = \"chat\" (or messages / responses) in that file"
+        : "set ANS_LLM_API to " + LLM_API_VALUES.join(" / ");
       process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
-        "; set ANS_LLM_API to " + LLM_API_VALUES.join(" / ") + "\n");
+        "; " + fix + "\n");
       return 2;
     }
     if (cfg.baseUrl) {
-      // An env/CLI endpoint is not written to the config; the unchecked id only
-      // works while those variables are present. A persisted endpoint is judged
+      // An env endpoint is not written to the config; the unchecked id only
+      // works while that variable is present. A persisted endpoint is judged
       // by its own catalog and needs no warning.
-      if (cfg.sources.baseUrl === "env" || cfg.sources.baseUrl === "cli") {
+      if (cfg.sources.baseUrl === "env") {
         process.stderr.write("[WARN] Model \"" + model + "\" was not checked against the PI catalog; " +
-          "it is only valid for the custom endpoint from " + LLM_ENDPOINT_SOURCE_TEXT[cfg.sources.baseUrl] + ".\n");
+          "it is only valid for the custom endpoint from " + BASE_URL_SOURCE.env + ".\n");
       }
     } else {
       try {

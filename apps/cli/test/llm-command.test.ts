@@ -127,9 +127,25 @@ test("ans llm set 只有 baseUrl 没有 api 时当场拒绝（#914）", async ()
     process.env.ANS_LLM_BASE_URL = "http://127.0.0.1:9/v1";
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 2, out, "a bare baseUrl cannot start, so set must not write it");
-    assert.match(out, /Custom endpoint from the environment is missing api/);
+    assert.match(out, /Custom endpoint from ANS_LLM_BASE_URL is missing api/);
     assert.match(out, /chat \/ messages \/ responses/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
+  });
+});
+
+test("ans llm set 的用户级 baseUrl 缺 api 时让用户改文件（#914）", async () => {
+  await withCleanHome(async (home) => {
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(
+      join(home, ".ans", "config.toml"),
+      '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\n',
+      "utf8",
+    );
+    const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Custom endpoint from the user config file is missing api/);
+    assert.match(out, /add api = "chat"/);
+    assert.doesNotMatch(out, /set ANS_LLM_API/, "a file value is fixed in the file, not the environment");
   });
 });
 
@@ -139,7 +155,7 @@ test("ans llm set 的 api 值非法时说清是非法而不是没写（#914）",
     process.env.ANS_LLM_API = "grpc";
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 2, out);
-    assert.match(out, /Custom endpoint from the environment has an invalid api value/);
+    assert.match(out, /Custom endpoint from ANS_LLM_BASE_URL has an invalid api value/);
     assert.match(out, /chat \/ messages \/ responses/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
   });
