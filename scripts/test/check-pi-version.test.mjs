@@ -107,10 +107,10 @@ function lockfile(version) {
 }
 
 /** A clean checkout: catalog, overrides, four manifests, a converged lockfile. */
-function fixture(t, { version = VERSION, catalog = DEFAULT_CATALOG(version), overrides = DEFAULT_OVERRIDES, editManifest, editLockfile, raw = {} } = {}) {
+function fixture(t, { version = VERSION, catalog = DEFAULT_CATALOG(version), overrides = DEFAULT_OVERRIDES, workspaceYaml, editManifest, editLockfile, raw = {} } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-pi-version-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  write(root, "pnpm-workspace.yaml", [
+  write(root, "pnpm-workspace.yaml", workspaceYaml ?? [
     "packages:",
     '  - "apps/*"',
     '  - "packages/*"',
@@ -235,6 +235,7 @@ test("a tree with no PI declaration at all refuses to pass", (t) => {
     },
   }));
   assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: @earendil-works\/pi-agent-core is not declared/);
   assert.match(run.stderr, /refusing to pass with nothing checked/);
 });
 
@@ -286,4 +287,29 @@ test("a package with no name@version entry anywhere in the lockfile is drift", (
   }));
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: no @earendil-works\/pi-telemetry entry — the manifests declare it/);
+});
+
+test("a snapshot dependency edge at a second version is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "      '" + AI + "': " + VERSION,
+      "      '" + AI + "': 1.7.0",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: a snapshot depends on @earendil-works\/pi-ai@1\.7\.0 — catalog says 1\.8\.0/);
+});
+
+test("a workspace file without a catalog block exits 2", (t) => {
+  const run = check(fixture(t, { workspaceYaml: "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n" }));
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /check-pi-version: pnpm-workspace\.yaml has no catalog: block/);
+});
+
+test("a lockfile with no PI reference refuses to pass", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.slice(0, text.indexOf("packages:")),
+  }));
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /check-pi-version: no @earendil-works\/pi-\* entry in pnpm-lock\.yaml/);
 });

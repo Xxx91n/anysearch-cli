@@ -16,8 +16,8 @@
 // to check.
 //
 // `ANS_CHECK_PI_VERSION_ROOT` retargets the scan at another checkout; only the
-// tests use it. It is a tripwire, not a proof: a manifest that builds its
-// dependency value at runtime is not seen, and `pnpm install` is what actually
+// tests use it. It is a tripwire, not a proof: it reads the four names in two
+// dependency fields and one lockfile shape, and `pnpm install` is what actually
 // proves the tree installs.
 import fs from "node:fs";
 import path from "node:path";
@@ -80,7 +80,7 @@ function workspaceManifests() {
   return manifests.sort();
 }
 
-/** An unquoted scalar: `'catalog:'` → `catalog:`, `1.8.0 # note` → `1.8.0`. */
+/** An unquoted scalar: `'catalog:'` → `catalog:`, `<version> # note` → `<version>`. */
 function scalar(raw) {
   let value = raw.replace(/\s+#.*$/, "").trim();
   if ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"'))) {
@@ -113,7 +113,7 @@ function topLevelMap(text, key) {
   return entries;
 }
 
-/** `1.8.0(peer@x)` → `1.8.0`; the peer suffixes are the allowed variants. */
+/** `<version>(peer@x)` → `<version>`; the peer suffixes are the allowed variants. */
 function baseVersion(resolved) {
   return String(resolved ?? "").split("(")[0].trim();
 }
@@ -185,6 +185,44 @@ function lockfileImporters(text) {
 }
 
 /**
+ * Dependency edges inside the `snapshots:` section: package name → the versions
+ * the edges name. Peer ranges are not edges and are not read; a PI package
+ * listed here at a second version is drift even though no package key changed.
+ */
+function lockfileEdges(text) {
+  const edges = new Map();
+  let section = "";
+  let inDependencies = false;
+  for (const raw of text.split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    if (!/^\s/.test(raw)) {
+      section = raw.replace(/:.*$/, "");
+      inDependencies = false;
+      continue;
+    }
+    if (section !== "snapshots") continue;
+    const indent = raw.length - raw.trimStart().length;
+    const line = raw.trim();
+    if (indent === 2) {
+      inDependencies = false;
+      continue;
+    }
+    if (indent === 4) {
+      inDependencies = /^(?:dependencies|optionalDependencies):$/.test(line);
+      continue;
+    }
+    if (indent !== 6 || !inDependencies) continue;
+    const match = line.match(/^'?([^':]+)'?:\s*(.+)$/);
+    if (!match) continue;
+    const name = match[1].trim();
+    if (!PI_PACKAGES.includes(name)) continue;
+    if (!edges.has(name)) edges.set(name, new Set());
+    edges.get(name).add(baseVersion(scalar(match[2])));
+  }
+  return edges;
+}
+
+/**
  * PI declarations in one manifest: name → { field, value }, plus any name that
  * appears in both dependency fields. A duplicate is reported as drift: one
  * declaration is the shape the gate pins, and a second value would otherwise be
@@ -210,6 +248,11 @@ function declarationsOf(pkg) {
 }
 
 function run() {
+  const violations = [];
+  const report = () => {
+    for (const line of violations) process.stdout.write("[FAIL] " + line + "\n");
+  };
+
   let workspaceText;
   try {
     workspaceText = fs.readFileSync(path.join(ROOT, "pnpm-workspace.yaml"), "utf8");
@@ -259,8 +302,6 @@ function run() {
   }
   const approvedVersion = approved.values().next().value;
 
-  const violations = [];
-
   const overrides = topLevelMap(workspaceText, "overrides");
   for (const name of PI_PACKAGES) {
     const value = overrides?.get(name);
@@ -305,17 +346,19 @@ function run() {
       }
     }
   }
+  if (errors.length > 0) {
+    report();
+    for (const line of errors) process.stderr.write("check-pi-version: " + line + "\n");
+    return 2;
+  }
   for (const [file, names] of PINNED) {
     const declared = declaredByManifest.get(file) ?? new Map();
     for (const name of names) {
       if (!declared.has(name)) violations.push(file + ": " + name + " is not declared (expected \"catalog:\")");
     }
   }
-  if (errors.length > 0) {
-    for (const line of errors) process.stderr.write("check-pi-version: " + line + "\n");
-    return 2;
-  }
   if (declarationCount === 0) {
+    report();
     process.stderr.write("check-pi-version: no PI declaration found in any workspace manifest — refusing to pass with nothing checked\n");
     return 2;
   }
@@ -336,6 +379,7 @@ function run() {
     for (const count of counts.values()) referenceCount += count;
   }
   if (referenceCount === 0) {
+    report();
     process.stderr.write("check-pi-version: no @earendil-works/pi-* entry in pnpm-lock.yaml — refusing to pass with nothing checked\n");
     return 2;
   }
@@ -369,6 +413,15 @@ function run() {
     }
   }
 
+  const edges = lockfileEdges(lockText);
+  for (const name of PI_PACKAGES) {
+    for (const version of edges.get(name) ?? []) {
+      if (version !== approvedVersion) {
+        violations.push("pnpm-lock.yaml: a snapshot depends on " + name + "@" + version + " — catalog says " + approvedVersion);
+      }
+    }
+  }
+
   for (const name of PI_PACKAGES) {
     const counts = references.get(name);
     if (counts.size === 0) {
@@ -382,7 +435,7 @@ function run() {
     }
   }
 
-  for (const line of violations) process.stdout.write("[FAIL] " + line + "\n");
+  report();
   process.stdout.write(
     manifests.length + " workspace manifests, " + declarationCount + " PI declarations (" + PINNED_COUNT + " pinned), " +
     PI_PACKAGES.length + " catalog entries, " + PI_PACKAGES.length + " overrides, " +
