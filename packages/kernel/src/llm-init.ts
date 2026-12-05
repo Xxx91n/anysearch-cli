@@ -80,7 +80,7 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
   responses: "openai-responses",
 };
 
-/** Bind PI's streamSimple to the port; this cast covers the shape PI returns. */
+/** Bind PI's streamSimple as the port. The double assertion is unchecked: a PI signature change lands here silently. */
 function piStream(models: Models): StreamPort {
   return models.streamSimple.bind(models) as unknown as StreamPort;
 }

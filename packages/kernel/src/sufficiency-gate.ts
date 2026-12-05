@@ -108,7 +108,7 @@ export class SufficiencyEvaluator {
     // reround while running zero rounds (#493).
     const maxRerounds = domain.compaction?.sufficiencyMaxRerounds ?? 1;
     if (!isValidSufficiencyRerounds(maxRerounds)) {
-      process.stderr.write("[anysearch] compaction.sufficiencyMaxRerounds 不是 0.." + MAX_SUFFICIENCY_REROUNDS + " 的整数，本次跳过补搜。\n");
+      writeStderrDiagnostic("[anysearch] compaction.sufficiencyMaxRerounds 不是 0.." + MAX_SUFFICIENCY_REROUNDS + " 的整数，本次跳过补搜。\n");
       return empty;
     }
     if (maxRerounds === 0) return empty;

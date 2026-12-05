@@ -448,11 +448,9 @@ async function completeText(
 
   let text = "";
   let usage: RawUsage | undefined;
-  // A fragment (an error event, a token cut-off, a throw) is not a summary;
-  // `collectStream` folds all three into `accepted: false`. A legacy stream that
-  // only emits text and ends without a terminal event is still stored here: the
-  // live path has always accepted it, and hosts rely on it. `summary-rebuild` is
-  // stricter (`failed || truncated`) because a rebuilt summary must be complete.
+  // A fragment (error event, token cut-off, throw) is not a summary. A legacy
+  // no-terminal stream is still stored here (accepted, truncated); the rebuild
+  // path rejects it because a rebuilt summary must be complete.
   let streamFailed = false;
   try {
     const collected = await collectStream(() => session.streamFn(

@@ -101,11 +101,54 @@ async function run(value: unknown) {
     { role: "user", content: "question" },
     { role: "toolResult", content: [{ type: "text", text: envelopeText() }] },
   ];
-  const env = await gate.evaluate(messages as any);
+  const chunks: string[] = [];
+  const originalWrite = process.stderr.write;
+  (process.stderr as any).write = (chunk: any) => { chunks.push(String(chunk)); return true; };
+  let env;
+  try {
+    env = await gate.evaluate(messages as any);
+  } finally {
+    (process.stderr as any).write = originalWrite;
+  }
   assert(modelCalls === 1, "a cut-off gap query still made its one call (got " + modelCalls + ")");
   assert(searches === 0, "a cut-off gap query searches nothing (got " + searches + ")");
   assert(env.enrichedEnvelope === null && !env.hasRetrievalEvidence,
     "a cut-off gap query claims no retrieval evidence");
+  assert(chunks.join("").includes("答复被截断"), "the diagnostic says it was cut off, not that the request failed");
+}
+
+// 1c. A provider failure is named as a failure, and its text is redacted.
+{
+  let searches = 0;
+  const retriever = {
+    async search() {
+      searches++;
+      return { query: "gap", mode: "fast", results: [] };
+    },
+  };
+  const streamFn = (() => { throw new Error("Incorrect API key provided: sk-live-123456"); }) as any;
+  const gate = new SufficiencyEvaluator({
+    retriever: retriever as any,
+    domain: domainWith(),
+    streamFn,
+    model: { id: "test-model" } as any,
+  });
+  const messages = [
+    { role: "user", content: "question" },
+    { role: "toolResult", content: [{ type: "text", text: envelopeText() }] },
+  ];
+  const chunks: string[] = [];
+  const originalWrite = process.stderr.write;
+  (process.stderr as any).write = (chunk: any) => { chunks.push(String(chunk)); return true; };
+  try {
+    await gate.evaluate(messages as any);
+  } finally {
+    (process.stderr as any).write = originalWrite;
+  }
+  const log = chunks.join("");
+  assert(log.includes("请求失败"), "a throw is named as a request failure");
+  assert(!log.includes("sk-live-123456"), "the provider's key is redacted from the diagnostic");
+  assert(searches === 0, "a failed gap call buys no search");
 }
 
 // 2. 0 is the documented "gate off": no search, no model call, no evidence claim.

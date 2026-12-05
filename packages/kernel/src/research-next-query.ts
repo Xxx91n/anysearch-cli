@@ -11,7 +11,7 @@
 // already merged. `runResearchRounds` turns a throw into that stop;
 // `research_web` catches earlier only to keep a caller-initiated abort quiet.
 
-import { assertJudgmentInput } from "@anysearch-cli/retriever";
+import { assertJudgmentInput, redactSecrets } from "@anysearch-cli/retriever";
 import type { LlmSession } from "./llm-port";
 import { collectStream } from "./stream-collect";
 import type { NextQueryRound } from "./research-rounds";
@@ -156,7 +156,7 @@ export async function askNextQuery(
     // The provider's own text, when there is one, rides along for the log.
     if (!collected.accepted) {
       const what = collected.failed ? "model request failed" : "model reply was cut off";
-      const detail = collected.errorMessage ? ": " + collected.errorMessage : "";
+      const detail = collected.errorMessage ? ": " + redactSecrets(collected.errorMessage) : "";
       throw new Error("research next-question " + what + detail);
     }
     return collected.text;
