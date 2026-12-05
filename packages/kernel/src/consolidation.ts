@@ -36,6 +36,7 @@ import { classifyClaim } from "./attribution";
 import type { BudgetLedgerPort, SessionPort } from "./ports";
 import type { TaskBudgetWiring } from "./task-budget";
 import type { LlmSession } from "./llm-init";
+import { collectStream } from "./stream-collect";
 import type { AliasJudgeFn, AliasJudgeVerdict } from "@anysearch-cli/store";
 
 /**
@@ -388,18 +389,6 @@ function hasPriceTable(model: unknown): boolean {
     || (Array.isArray((cost as { tiers?: unknown }).tiers) && ((cost as { tiers: unknown[] }).tiers.length > 0));
 }
 
-function textOfMessage(message: unknown): string {
-  const blocks = (message as { content?: unknown } | undefined)?.content;
-  if (!Array.isArray(blocks)) return "";
-  let out = "";
-  for (const block of blocks) {
-    if (block && (block as { type?: string }).type === "text") {
-      out += String((block as { text?: unknown }).text ?? "");
-    }
-  }
-  return out;
-}
-
 /**
  * One direct completion plus its usage.
  *
@@ -464,26 +453,14 @@ async function completeText(
   // store would classify and persist them.
   let streamFailed = false;
   try {
-    const stream = session.streamFn(
-      session.model as never,
-      { messages: [{ role: "user", content: prompt }] } as never,
-      { ...(session.apiKey ? { apiKey: session.apiKey } : {}) } as never,
-    );
-    for await (const event of stream as AsyncIterable<{
-      type?: string;
-      delta?: string;
-      message?: unknown;
-    }>) {
-      if (event?.type === "text_delta" && typeof event.delta === "string") {
-        text += event.delta;
-      } else if (event?.type === "done" && event.message) {
-        usage = (event.message as { usage?: RawUsage }).usage;
-        if (!text) text = textOfMessage(event.message);
-      } else if (event?.type === "error") {
-        // pi-ai 1.5.x reports a failed stream here instead of throwing.
-        streamFailed = true;
-      }
-    }
+    const collected = await collectStream(session.streamFn(
+      session.model,
+      { messages: [{ role: "user", content: prompt }] },
+      session.apiKey ? { apiKey: session.apiKey } : {},
+    ));
+    text = collected.text;
+    usage = collected.usage as RawUsage | undefined;
+    streamFailed = collected.failed;
   } finally {
     if (budget) {
       // Design: a call that reported no usage still books its reservation as

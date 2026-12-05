@@ -1,0 +1,168 @@
+// scripts/check-pi-boundary.mjs: what the exit codes mean (0 the list holds /
+// 1 a new direct import or a stale entry / 2 the check could not run), and the
+// shapes it has to catch. The named-file path needs no Git; the discovery path
+// gets a throwaway repository.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { gitEnv } from "../preflight-git.mjs";
+
+const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
+
+/** The current allowlist, as the temp tree's clean skeleton. */
+const ALLOWED = [
+  "packages/kernel/src/pi-runtime.ts",
+  "packages/kernel/src/pi-sdk.ts",
+  "packages/kernel/src/llm-init.ts",
+  "packages/kernel/src/pi-session-recovery.ts",
+  "packages/kernel/src/chat-attempt.ts",
+  "packages/kernel/src/message-text.ts",
+  "packages/kernel/src/fetch-tool.ts",
+  "packages/store/src/observation.ts",
+];
+
+const PI_IMPORT = 'import type { Model } from "@earendil-works/pi-ai";\n';
+
+/** A throwaway tree with the clean skeleton; `files` overrides or adds paths. */
+function tree(files, { git = false, skip = [] } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ans-pi-boundary-"));
+  const all = { ...Object.fromEntries(ALLOWED.map((file) => [file, PI_IMPORT])), ...files };
+  for (const [name, body] of Object.entries(all)) {
+    if (skip.includes(name)) continue;
+    mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    writeFileSync(path.join(dir, name), body, "utf8");
+  }
+  if (git) {
+    const init = spawnSync("git", ["init", "--quiet"], { cwd: dir, encoding: "utf8", env: gitEnv() });
+    assert.equal(init.status, 0, init.stderr);
+    const add = spawnSync("git", ["add", "--", "."], { cwd: dir, encoding: "utf8", env: gitEnv() });
+    assert.equal(add.status, 0, add.stderr);
+  }
+  return dir;
+}
+
+/** Run the guard against one throwaway checkout. */
+function check(files, { args, git = false, skip = [], env = {} } = {}) {
+  const dir = tree(files, { git, skip });
+  try {
+    const run = spawnSync(process.execPath, [CLI, ...(args ?? [])], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, ANS_CHECK_PI_BOUNDARY_ROOT: dir, ...env },
+    });
+    return { status: run.status, stdout: String(run.stdout), stderr: String(run.stderr) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NAMED_FILE = "apps/mcp/test/contract.test.ts";
+
+test("the current allowlist, discovered through Git, passes", () => {
+  const run = check({}, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /8 source files checked, 0 violations, 8 allowlisted/);
+});
+
+test("a direct import outside the list exits 1 and names the line", () => {
+  const run = check({ "apps/mcp/src/chat.ts": 'import { createModels } from "@earendil-works/pi-ai";\n' }, { git: true });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stdout, /apps\/mcp\/src\/chat\.ts:1: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a multi-line import outside the list is still seen", () => {
+  const run = check({
+    "packages/kernel/src/local.ts": 'import {\n  streamSimple,\n} from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /direct import of @earendil-works\/pi-ai/);
+});
+
+test("the reported line is the import's own line, not the one before it", () => {
+  const run = check({
+    "packages/kernel/src/late.ts": 'const one = 1;\nconst two = 2;\nimport { createModels } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /late\.ts:3: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a dynamic import() outside the list exits 1", () => {
+  const run = check({
+    "packages/kernel/src/lazy.ts": 'export async function load() { return import("@earendil-works/pi-ai"); }\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /lazy\.ts:1: direct import of @earendil-works\/pi-ai/);
+});
+
+test("test/ files may import real PI", () => {
+  const run = check({ "apps/mcp/test/contract.test.ts": PI_IMPORT }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /8 source files checked, 0 violations/);
+});
+
+test("an allowlisted file that no longer imports is a stale entry", () => {
+  const run = check({ "packages/kernel/src/pi-sdk.ts": "export const nothing = 1;\n" }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /pi-sdk\.ts: allowlisted but no longer imports/);
+});
+
+test("a missing allowlisted file exits 2 instead of passing silently", () => {
+  const run = check({}, { git: true, skip: ["packages/kernel/src/chat-attempt.ts"] });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /chat-attempt\.ts: allowlisted file is missing/);
+});
+
+test("discovery with no Git cannot run, and says so instead of passing", () => {
+  const run = check({});
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /git ls-files failed/);
+});
+
+test("an inherited GIT_DIR does not decide which repository is scanned", (t) => {
+  // The push gate exports GIT_DIR/GIT_WORK_TREE; honouring them would list the
+  // decoy repository and never see the copy staged in this one.
+  const root = tree({ "apps/mcp/src/chat.ts": 'import "@earendil-works/pi-ai";\n' }, { git: true });
+  const decoy = tree({}, { git: true });
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(decoy, { recursive: true, force: true });
+  });
+  const run = spawnSync(process.execPath, [CLI], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...process.env,
+      ANS_CHECK_PI_BOUNDARY_ROOT: root,
+      GIT_DIR: path.join(decoy, ".git"),
+      GIT_WORK_TREE: decoy,
+    },
+  });
+  assert.equal(run.status, 1, String(run.stderr) + String(run.stdout));
+  assert.match(String(run.stdout), /apps\/mcp\/src\/chat\.ts:1: direct import/);
+});
+
+test("a named file outside the scanned roots is skipped, not judged", () => {
+  const run = check({ [NAMED_FILE]: PI_IMPORT }, { args: [NAMED_FILE] });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /nothing to check/);
+});
+
+test("a named allowlisted file is checked without the rest of the tree", () => {
+  const run = check({ "packages/kernel/src/chat-attempt.ts": "export const nothing = 1;\n" }, {
+    args: ["packages/kernel/src/chat-attempt.ts"],
+  });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /chat-attempt\.ts: allowlisted but no longer imports/);
+});
+
+test("a named file that is not there exits 2", () => {
+  const run = check({}, { args: ["packages/kernel/src/missing.ts"] });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /no such file/);
+});

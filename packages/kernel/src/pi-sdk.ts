@@ -8,6 +8,15 @@
 // CLI/MCP startup chunk (#258).
 type PiCodingAgent = typeof import("@earendil-works/pi-coding-agent");
 
+/**
+ * The official summarizer's signature, named once in the one allowlisted file
+ * that owns PI. The kernel's own port crosses back to PI here instead of every
+ * consumer re-encoding PI's parameter list.
+ */
+export type PiSummaryArgs = Parameters<PiCodingAgent["generateSummaryWithUsage"]>;
+export type PiSummaryModel = PiSummaryArgs[1];
+export type PiSummaryStreamFn = PiSummaryArgs[9];
+
 let loadPromise: Promise<PiCodingAgent> | null = null;
 
 export async function loadPiCodingAgent(): Promise<PiCodingAgent> {

@@ -58,7 +58,7 @@ export function makeStream() {
     };
     return {
       async *[Symbol.asyncIterator]() {
-        yield { type: "done", message, partial: message };
+        yield { type: "done" as const, message, partial: message };
       },
       result: async () => message,
     };
@@ -84,7 +84,11 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     domain: { ...domain, config: domain?.config ?? makeDomain() },
     // Merge the whole ModelWiring: dropping apiKey/getApiKey/models/contextWindow
     // here would silently change the path under test.
-    model: { ...model, model: model?.model ?? { id: "test", provider: "test" }, stream: model?.stream ?? makeStream() },
+    model: {
+      ...model,
+      model: model?.model ?? { id: "test", name: "test", provider: "test", api: "openai-completions" },
+      stream: model?.stream ?? makeStream(),
+    },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },
     session: session ?? { kind: "none" },
     // No budget means "not metered"; a session test that wants billing must pass

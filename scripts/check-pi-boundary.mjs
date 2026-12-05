@@ -1,0 +1,190 @@
+#!/usr/bin/env node
+// One gate decides who may import PI directly (#907, #902).
+//
+// The kernel talks to `@earendil-works/*` through `LlmSession` and the stream
+// port, not through its types spread across the tree. A new direct import is a
+// new seam nobody reviewed; a file that stops importing is a seam that moved,
+// and the allowlist must shrink with it (ratchet).
+//
+// Usage:
+//   node scripts/check-pi-boundary.mjs                    # this checkout
+//   node scripts/check-pi-boundary.mjs <file> [<file>...] # only these paths
+//
+// Exit codes: 0 clean · 1 a direct import outside the list, or a stale entry ·
+// 2 the check could not run (no Git, an unreadable file, a missing named path,
+// or nothing to scan).
+//
+// It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
+// "works/pi-ai"`) is not seen, and neither is a re-export that hides behind
+// another module. It catches the shape people actually write.
+import { spawnSync } from "node:child_process";
+import { gitEnv } from "./preflight-git.mjs";
+import fs from "node:fs";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+/** Which checkout to scan. Tests point this at a throwaway repo. */
+const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.ANS_CHECK_PI_BOUNDARY_ROOT) : SCRIPT_ROOT;
+
+/**
+ * The files allowed to import PI. `pi-session.ts` is not here: it has no import;
+ * it mirrors PI's on-disk format, a semantic boundary #900 decides.
+ */
+const ALLOWED = new Set([
+  "packages/kernel/src/pi-runtime.ts",
+  "packages/kernel/src/pi-sdk.ts",
+  "packages/kernel/src/llm-init.ts",
+  "packages/kernel/src/pi-session-recovery.ts",
+  "packages/kernel/src/chat-attempt.ts",
+  "packages/kernel/src/message-text.ts",
+  "packages/kernel/src/fetch-tool.ts",
+  "packages/store/src/observation.ts",
+]);
+
+/** Only product source is scanned; `test/` may import real PI (contract tests need it). */
+const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
+const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
+
+// A statement that starts a line (or follows `;`) and reaches an
+// `@earendil-works/...` specifier. Multi-line imports are included: `[^;]`
+// crosses newlines, so `} from "@earendil-works/..."` is still part of the
+// statement that began with `import`/`export`.
+const STATIC_SPECIFIER = /(?:^|[;\n])\s*(?:import|export)\b[^;]*?["'`](@earendil-works\/[^"'`]*)["'`]/g;
+// `import("...")` — used by the lazy endpoint loaders, and by anything that
+// copies that pattern without going through the allowlisted loader.
+const DYNAMIC_SPECIFIER = /\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/g;
+
+function gitListed() {
+  // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
+  // would then list another repository no matter what `cwd` says, so the check
+  // would pass while looking at someone else's tree.
+  const listed = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 60_000,
+    env: gitEnv(),
+  });
+  if (listed.error) throw new Error("cannot run git ls-files: " + listed.error.message);
+  if (listed.status !== 0) {
+    throw new Error("git ls-files failed in " + ROOT + " (exit " + listed.status + ")");
+  }
+  return String(listed.stdout).split("\0").filter(Boolean);
+}
+
+/** A file the discovery path would scan. */
+function isScanned(file) {
+  return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
+}
+
+/** Every scannable source file Git can see. */
+function sourceFiles() {
+  return gitListed()
+    .map((file) => file.split(path.sep).join("/"))
+    .filter(isScanned)
+    .sort();
+}
+
+/** Paths from the command line, as repo-relative names; the caller filters them like discovery. */
+function argumentFiles(args) {
+  return args.map((arg) => {
+    // ROOT, not the process cwd: tests point ROOT at a throwaway checkout while
+    // running from somewhere else, and a relative argument names a file in that checkout.
+    const absolute = path.resolve(ROOT, arg);
+    if (!fs.existsSync(absolute)) throw new Error("no such file: " + absolute);
+    return path.relative(ROOT, absolute).split(path.sep).join("/");
+  });
+}
+
+/** Every PI specifier imported by `text`, with its 1-based line. */
+function piImports(text) {
+  const found = [];
+  for (const pattern of [STATIC_SPECIFIER, DYNAMIC_SPECIFIER]) {
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      // The static pattern also consumes the preceding `;`/newline; report the
+      // line the import itself starts on, not the separator before it.
+      const offset = match.index + match[0].search(/(?:import|export)\b/);
+      found.push({ specifier: match[1], line: text.slice(0, offset).split("\n").length });
+    }
+  }
+  return found.sort((a, b) => a.line - b.line);
+}
+
+function run() {
+  const args = process.argv.slice(2);
+  let named = null;
+  let files;
+  try {
+    named = args.length > 0 ? argumentFiles(args) : null;
+    // A named file outside the scanned roots is skipped exactly as discovery
+    // would skip it; judging it here made the same file red or green depending
+    // on how it was invoked.
+    files = named ? named.filter(isScanned) : sourceFiles();
+  } catch (error) {
+    process.stderr.write("check-pi-boundary: " + error.message + "\n");
+    return 2;
+  }
+  if (files.length === 0) {
+    if (named) {
+      process.stdout.write("check-pi-boundary: no scannable source files among the named paths — nothing to check\n");
+      return 0;
+    }
+    process.stderr.write("check-pi-boundary: no source files found — refusing to pass with nothing checked\n");
+    return 2;
+  }
+
+  const scanned = new Set(files);
+  let violations = 0;
+  let unreadable = 0;
+  const withImports = new Set();
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(ROOT, file), "utf8");
+    } catch (error) {
+      unreadable += 1;
+      process.stdout.write("[ERROR] " + file + ": " + error.message + "\n");
+      continue;
+    }
+    const imports = piImports(text);
+    if (imports.length > 0) withImports.add(file);
+    if (ALLOWED.has(file)) continue;
+    for (const hit of imports) {
+      violations += 1;
+      process.stdout.write(
+        "[FAIL] " + file + ":" + hit.line + ": direct import of " + hit.specifier +
+        " belongs in the kernel's LLM port (see packages/kernel/src/llm-port.ts)\n",
+      );
+    }
+  }
+
+  // Ratchet: an allowlisted file that no longer imports PI means the seam moved
+  // (or the file was emptied). Leaving the entry behind is how the list grows
+  // back into a blanket permission.
+  for (const file of ALLOWED) {
+    if (!scanned.has(file) || withImports.has(file)) continue;
+    violations += 1;
+    process.stdout.write("[FAIL] " + file + ": allowlisted but no longer imports @earendil-works/*; drop the entry\n");
+  }
+  // A missing allowlisted file is not a pass: it means the scan and the tree
+  // disagree, so the list was never actually checked. Only a full-tree scan can
+  // say that; a named subset intentionally leaves the rest unread.
+  const missing = named ? [] : [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)));
+  for (const file of missing) {
+    process.stdout.write("[ERROR] " + file + ": allowlisted file is missing from the tree\n");
+  }
+
+  process.stdout.write(
+    (files.length - unreadable) + " source files checked, " + violations + " violation" +
+    (violations === 1 ? "" : "s") + ", " + ALLOWED.size + " allowlisted" +
+    (unreadable > 0 ? ", " + unreadable + " unreadable" : "") + "\n",
+  );
+  if (unreadable > 0 || missing.length > 0) return 2;
+  return violations === 0 ? 0 : 1;
+}
+
+process.exitCode = run();

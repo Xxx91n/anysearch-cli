@@ -12,8 +12,8 @@
 // `research_web` catches earlier only to keep a caller-initiated abort quiet.
 
 import { assertJudgmentInput } from "@anysearch-cli/retriever";
-import type { LlmSession } from "./llm-init";
-import { mapAssistantMessageEvent } from "./message-text";
+import type { LlmSession } from "./llm-port";
+import { collectStream } from "./stream-collect";
 import type { NextQueryRound } from "./research-rounds";
 
 /** The model gets this long to write one sentence. Past it the round stops:
@@ -143,28 +143,17 @@ export async function askNextQuery(
   });
 
   const read = (async (): Promise<string> => {
-    const stream = session.streamFn(
-      session.model as never,
-      { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] } as never,
-      { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal } as never,
-    );
-    let text = "";
-    // The repo's own event mapping, so a provider that sends its text only in
-    // text_end (or an older monolithic "text" event) is read too, not just the
-    // streaming text_delta.
-    const seen = { textSeen: false };
-    for await (const event of stream as AsyncIterable<{
-      type?: string;
-      delta?: unknown;
-      content?: unknown;
-      text?: unknown;
-    }>) {
-      // pi-ai 1.5.x reports a failed stream here instead of throwing.
-      if (event?.type === "error") throw new Error("research next-question model request failed");
-      const mapped = mapAssistantMessageEvent(event, seen);
-      if (mapped?.type === "text") text += mapped.content;
-    }
-    return text;
+    // collectStream reads text_delta, the text_end fallback and the legacy
+    // monolithic event, so a provider that changes shape keeps working.
+    const collected = await collectStream(session.streamFn(
+      session.model,
+      { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] },
+      { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal },
+    ));
+    // pi-ai 1.5.x reports a failed stream as an event instead of throwing; the
+    // round loop must still see a rejection, not an empty question.
+    if (collected.failed) throw new Error("research next-question model request failed");
+    return collected.text;
   })();
 
   return parseNextQuery(await Promise.race([read, stopped]));

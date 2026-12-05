@@ -65,7 +65,11 @@ function options(overrides: WireOverrides = {}): PiAgentRuntimeOptions {
   return {
     host: { env: process.env, cwd: process.cwd(), ...overrides.host },
     domain: { config: domain, ...overrides.domain },
-    model: { model: { id: "test" }, stream: () => {}, ...overrides.model },
+    model: {
+      model: { id: "test", name: "test", provider: "test", api: "openai-completions" },
+      stream: () => ({ async *[Symbol.asyncIterator]() {} }),
+      ...overrides.model,
+    },
     retrieval: { retriever: retriever(), ...overrides.retrieval },
     session: overrides.session ?? { kind: "none" },
     budget: overrides.budget ?? { kind: "unmetered" },

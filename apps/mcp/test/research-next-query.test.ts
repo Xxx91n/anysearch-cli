@@ -12,6 +12,7 @@
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { createMcpToolState, type McpToolState } from "../src/tool-state.js";
 import { resolvedConfig } from "./helpers/resolved-config.js";
+import { fakeLlmSession } from "./helpers/fake-llm-session.js";
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult, LlmSession, Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
@@ -73,18 +74,22 @@ interface Seen {
 
 /** A session whose stream answers with `replies` in order (the last repeats). */
 function stubSession(seen: Seen, replies: string[]): () => Promise<LlmSession> {
-  return async () => ({
-    model: { id: "stub" } as never,
+  return async () => fakeLlmSession({
+    model: { id: "stub" },
     apiKey: "sk-test",
-    streamFn: ((_model: unknown, context: { messages: Array<{ content: string }> }, options: any) => {
+    streamFn: (
+      _model: unknown,
+      context: { messages: Array<{ content: string }> },
+      options: Seen["calls"][number],
+    ) => {
       seen.prompts.push(context.messages[1]!.content);
       seen.calls.push(options);
       const reply = replies[Math.min(seen.prompts.length - 1, replies.length - 1)] ?? "";
       return (async function* () {
         if (reply.length > 0) yield { type: "text_delta", delta: reply };
       })();
-    }) as never,
-  }) as unknown as LlmSession;
+    },
+  });
 }
 
 interface Harness {
@@ -296,11 +301,11 @@ async function main() {
   }
 
   {
-    const throwing = async () => ({
-      model: { id: "stub" } as never,
+    const throwing = async () => fakeLlmSession({
+      model: { id: "stub" },
       apiKey: "sk-test",
-      streamFn: (() => { throw new Error("upstream refused"); }) as never,
-    }) as unknown as LlmSession;
+      streamFn: () => { throw new Error("upstream refused"); },
+    });
     const h = await runResearch({ createAnsChatSession: throwing });
     assert(h.searches.length === 1, "a model that throws stops the call after round 1 (got " + h.searches.length + ")");
     assert(h.doc.totalResults === 1, "and the call still returns what round 1 found");

@@ -20,7 +20,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult, LlmSession } from "@anysearch-cli/kernel";
+import type { CompositionResult } from "@anysearch-cli/kernel";
 import { credentialFileNotice } from "@anysearch-cli/kernel";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { resolveLlmConfig } from "@anysearch-cli/store";
@@ -32,6 +32,7 @@ import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
 import { createMcpToolState, type AnsChatSessionFactory } from "../src/tool-state.js";
 import { writeStderr } from "../src/stderr.js";
 import { buildAnsChatCancelledResult, withCredentialFileFault, type AnsChatToolResult } from "../src/ans-chat-session.js";
+import { fakeLlmSession } from "./helpers/fake-llm-session.js";
 
 const ENV_KEYS = [
   "ANS_LLM_PROVIDER", "ANS_LLM_MODEL", "ANS_LLM_BASE_URL", "ANS_LLM_API",
@@ -92,13 +93,17 @@ function harness(
   const factory: AnsChatSessionFactory = async (opts) => {
     const core = createFauxCore({ provider: opts.provider, models: [{ id: opts.model }] });
     core.setResponses(Array.from({ length: 8 }, () => () => fauxAssistantMessage(fauxText("pong"))));
-    // The faux core exposes runtime objects the kernel's LlmSession type does
-    // not declare (pi-ai builds them); the handler only drives streamFn/models.
-    return {
-      model: core.getModel(), streamFn: core.streamSimple, models: core,
-      providerName: opts.provider, modelName: opts.model, apiKey: opts.apiKey,
+    // The faux core supplies the model record and streams; the port is what the
+    // handler actually reads, so no cast is needed.
+    return fakeLlmSession({
+      model: core.getModel(),
+      streamFn: core.streamSimple,
+      models: core,
+      providerName: opts.provider,
+      modelName: opts.model,
+      apiKey: opts.apiKey,
       contextWindow: opts.contextWindow,
-    } as unknown as LlmSession;
+    });
   };
   const state = createMcpToolState({
     createAnsChatSession: factory,
