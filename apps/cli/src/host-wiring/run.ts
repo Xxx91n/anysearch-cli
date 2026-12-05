@@ -541,15 +541,14 @@ export function closeInterruptedRecord(
  * 一条 ans host 子命令的两种说法，一次算出来：
  * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
  * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
- * cwd 显式传入，库层调用方不用读进程当前目录。
  */
 function hostCommandParts(
   verb: string,
   hostId: string,
-  opts: { projectRoot: string; extra?: readonly string[]; cwd?: string },
+  opts: { projectRoot: string; extra?: readonly string[] },
 ): { command?: string; hint: string } {
   const base = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])].join(" ");
-  if (samePath(opts.projectRoot, opts.cwd ?? process.cwd())) return { command: base, hint: base };
+  if (samePath(opts.projectRoot, process.cwd())) return { command: base, hint: base };
   if (unsafeArgForShell(opts.projectRoot)) {
     return { hint: `${base}（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）` };
   }
