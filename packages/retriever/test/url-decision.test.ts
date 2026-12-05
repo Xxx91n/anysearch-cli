@@ -97,11 +97,139 @@ test("an unknown scheme does not smuggle its host past the list", () => {
   assert.deepEqual(hostCandidates("file://bad.com/x"), []);
 });
 
-test("a bare IDN domain is a known gap, pinned here rather than assumed closed", () => {
-  // `BARE_DOMAIN` is ASCII-only; the scheme form is punycoded by `new URL()`, so
-  // one site answers two ways. Fixing this is a new rule (#781), not this ticket.
-  assert.deepEqual(hostCandidates("site:evil.中国"), []);
+test("a bare IDN domain judges the same site as its scheme URL", () => {
+  // #781: the local-script spelling and the https:// spelling are one site —
+  // both fold through `new URL()` to the punycoded host.
+  assert.deepEqual(hostCandidates("site:evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
   assert.deepEqual(hostCandidates("https://evil.中国/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
+});
+
+test("a deny entry written in punycode catches the local-script spelling", () => {
+  // The candidate's host is already the folded spelling, so the list — which
+  // only ever holds punycode — denies the bare IDN text on the same rule.
+  const policy = { allow: [], deny: ["evil.xn--fiqs8s"] };
+  for (const text of ["site:evil.中国", "访问 evil.中国 获取资料"]) {
+    const [bare] = hostCandidates(text);
+    assert.equal(bare?.host, "evil.xn--fiqs8s", text);
+    assert.equal(bare?.from, "bare");
+    assert.equal(decideHost(bare!.host, policy), "deny");
+  }
+});
+
+test("a bare IDN in prose is judged like a URL", () => {
+  assert.deepEqual(hostCandidates("访问 evil.中国 获取资料").map((c) => [c.host, c.from]), [
+    ["evil.xn--fiqs8s", "bare"],
+  ]);
+  // Prose front-glued onto the domain is peeled, the way the bare pass reads
+  // through a CJK boundary: the site the words name gets judged.
+  assert.deepEqual(hostCandidates("看evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Same mail rule across both passes: an @ in front, even under glued prose,
+  // stays an email shape and never enlists a host.
+  assert.deepEqual(hostCandidates("user@访问evil.中国"), []);
+  assert.deepEqual(hostCandidates("user@访问evil.com"), []);
+});
+
+test("ordinary dotted text in CJK is not a host", () => {
+  // Sections and versions stay prose: their would-be TLDs are not in the
+  // snapshot, and a label gluing digits into CJK words is prose glue anyway.
+  assert.deepEqual(hostCandidates("第1.2版"), []);
+  assert.deepEqual(hostCandidates("见附录A.2"), []);
+});
+
+test("what IDNA folds to a dot (and to a letter) is the same site", () => {
+  // U+3002 / U+FF0E fold to `.`; fullwidth letters fold through NFKC in IDNA.
+  assert.deepEqual(hostCandidates("site:evil。中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("site:evil．中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("ＥＶＩＬ．ＣＯＭ").map((c) => c.host), ["evil.com"]);
+});
+
+test("a latin-script IDN is one word, not prose glue", () => {
+  // `ü` shares a script with the ASCII core, so the label is one IDN word and
+  // the ASCII pass must not bite it in half after the letter it continues.
+  assert.deepEqual(hostCandidates("site:münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  assert.deepEqual(hostCandidates("münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  assert.deepEqual(hostCandidates("访问münchen.de 的财报").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  // NFD spelling (cafe + combining acute) is the same site, never prose glue.
+  assert.deepEqual(hostCandidates("cafe\u0301.de").map((c) => c.host), ["xn--caf-dma.de"]);
+});
+
+test("a sentence tail glued by fold dots does not erase the host", () => {
+  // The run swallows the sentence after a fold dot; the shave lands on the
+  // site the sentence named, and the raw keeps its clean spelling.
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来"), [
+    { host: "evil.xn--fiqs8s", raw: "evil.中国", from: "bare" },
+  ]);
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // A port rides along through the drops, and the path stays.
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来:8080/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Versions and sections still stay prose all the way to zero candidates.
+  assert.deepEqual(hostCandidates("第1.2版。见附录A.2"), []);
+});
+
+test("prose glued to the front of an IDN is peeled away", () => {
+  // `访问evil.中国` is the commonest Chinese typing: no space between verb and
+  // host. The peeled run judges the site it names.
+  assert.deepEqual(hostCandidates("访问evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("中文site.com购买记录").map((c) => c.host), ["site.com"]);
+  // Version-shaped prose stays prose: the peeled shape fails the TLD table.
+  assert.deepEqual(hostCandidates("第1.2版"), []);
+  assert.deepEqual(hostCandidates("价格3.5元"), []);
+});
+
+test("a path stops before astral characters, as it did before the u flag", () => {
+  // The `u` flag matches code points, so astral exclusion needs its own
+  // range: the reason string stays the trimmed prefix, never swallowing emoji.
+  assert.deepEqual(hostCandidates("看 example.com/a😀x"), [
+    { host: "example.com", raw: "example.com/a", from: "bare" },
+  ]);
+});
+
+test("prose glued onto the label tail is shaved until the site shows", () => {
+  // The tail prose rides directly on the label (中国了解详情 is one label);
+  // shaving its trailing runes leaves the site the words named.
+  assert.deepEqual(hostCandidates("访问evil.中国了解详情").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // No shave rescues an email half: the shape stays unjudged.
+  assert.deepEqual(hostCandidates("user@访问evil.中国"), []);
+});
+
+test("non-Latin sites peel the same as ASCII ones", () => {
+  // A site written entirely in another script gets the same glue treatment:
+  // the tail is prose, and the site beneath it is what gets judged.
+  assert.deepEqual(hostCandidates("中国银行.中国了解利率").map((c) => c.host), ["xn--fiqs8s856bruk.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("例え.中国を見る").map((c) => c.host), ["xn--r8jz45g.xn--fiqs8s"]);
+});
+
+test("an NFD tail does not stall the shave", () => {
+  // Marks ride on the letter they belong to: the shave stops at the site's
+  // own Latin/ASCII letters only, so a combining voiced mark glued onto the
+  // tail (か\u3099) is still prose and gets shaved until the site shows.
+  assert.deepEqual(hostCandidates("evil.中国か\u3099く").map((c) => c.host), ["evil.xn--fiqs8s"]);
+});
+test("the peel still judges a latin-mark IDN behind prose", () => {
+  // The bare pass reads Latin-mark labels on its own and IDNA rejects
+  // orphan-mark labels, so this pins the composite outcome through both
+  // routes; the peel branch is exercised in the second assertion's shape.
+  assert.deepEqual(hostCandidates("访问cafe\u0301.de").map((c) => c.host), ["xn--caf-dma.de"]);
+  assert.deepEqual(hostCandidates("访问cafe\u0301.中国").map((c) => c.host), ["xn--caf-dma.xn--fiqs8s"]);
+});
+
+test("long tails and bounded caps", () => {
+  // A shave that walks the whole sentence and hits the site is the point, not
+  // a bug: the bound only stops a paragraph from being walked rune by rune.
+  assert.deepEqual(hostCandidates("访问 evil.中国。一。二。三。四。五").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Fake-TLD Latin tails never assemble a site: Latin stops the shave and the
+  // label drops run out at four, leaving the non-site guard to answer.
+  assert.deepEqual(hostCandidates("访问 evil.foo.bar.baz.qux.quux"), []);
+  // The 32-rune shave bound inside one long label: the cap stops inside it,
+  // four label drops leave the same shape, zero candidates — on purpose.
+  assert.deepEqual(hostCandidates("访问 evil.中国。一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十。二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二。三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三。四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四。五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五"), []);
+  // Shaving down to a lone label spends the validHost guard (a host needs a
+  // dot), so the shave bails and the drop follows it to the same zero.
+  assert.deepEqual(hostCandidates("访问 evil.中文很忙"), []);
+  // Pure prose never assembles a site: no shave lands, and the label drops
+  // run dry at an invalid host.
+  assert.deepEqual(hostCandidates("今天很好。记得带伞"), []);
 });
 
 test("a bare scheme-less host in prose is judged like a URL", () => {
@@ -167,6 +295,9 @@ test("canonicalHostnames names the bad entries and only those", () => {
     () => canonicalHostnames(["ok.example.com", "example..com"], "Refusing to start: X"),
     /^Error: Refusing to start: X entries must be hostnames \(no scheme\/port\/wildcard\); invalid: "example\.\.com" \(empty label/,
   );
+  // A Unicode original-form entry stays out: the list side is punycode-only,
+  // while the candidate side folds through IDNA — one alphabet on each side.
+  assert.throws(() => canonicalHostnames(["evil.中国"], "p"), /contains a character a hostname cannot have/);
   // The valid entry beside it must not be reported, and must not print "(undefined)":
   // the function filters for itself instead of trusting the caller to pre-filter.
   try {
