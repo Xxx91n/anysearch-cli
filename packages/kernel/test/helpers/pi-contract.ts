@@ -385,6 +385,8 @@ export function expectIncludes(label: string, haystack: string, needle: string):
 }
 
 export function expectMatch(label: string, actual: unknown, pattern: RegExp): void {
-  withVersions(() => assert.match(actual as string, pattern,
-    label + ": expected a value matching " + pattern));
+  withVersions(() => {
+    if (typeof actual !== "string") assert.fail(label + ": expected a string, actual " + typeof actual);
+    assert.match(actual, pattern, label + ": expected a value matching " + pattern);
+  });
 }
