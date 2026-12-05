@@ -43,7 +43,7 @@ export async function verifyInstalledProduct(prefix, check) {
       /^[0-9a-f]{40}$/.test(info?.commit) && info?.dirty === false,
     result.stderr || result.stdout);
   }
-  check("runtime floor matches PI 1.5.1", manifest.engines?.node === NODE_FLOOR);
+  check("runtime floor matches PI 1.8.0", manifest.engines?.node === NODE_FLOOR);
   for (const path of ["domains/docs.toml", "mcp/domains/docs.toml", "plugin/configs/claude/hooks.json",
     "plugin/configs/codebuddy/hooks.json", "plugin/configs/codex/hooks.json",
     "plugin/configs/antigravity/hooks.json", "plugin/hooks/hooks.json", "plugin/.mcp.json",

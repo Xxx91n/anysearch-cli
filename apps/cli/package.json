@@ -29,8 +29,8 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.5.1",
-    "@earendil-works/pi-ai": "1.5.1",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
     "@sinclair/typebox": "^0.34.52",
     "@tavily/core": "^0.7.7",
     "better-sqlite3": "^13.0.3",
@@ -39,7 +39,7 @@
     "express": "^4.21.0",
     "smol-toml": "^1.9.1",
     "yaml": "2.9.0",
-    "@earendil-works/pi-coding-agent": "1.5.1",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
     "zod": "^4.6.6"
