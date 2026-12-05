@@ -208,12 +208,8 @@ export async function generateRebuiltSummary(
     callOptions,
   ));
   const usage = collected.usage;
-  // `accepted` alone would keep a legacy no-terminal stream: it is accepted so
-  // other consumers can read its text, but a summary must not be built from a
-  // fragment. That is why both flags are read here, and `truncated` is then
-  // reported to the caller as `truncated`. A mid-read throw also carries it, so
-  // a throw and a cut-off share the "stopped before finishing" wording; only an
-  // `error` event comes back without `truncated`.
+  // `accepted` lets a legacy no-terminal stream through; a summary must not be
+  // a fragment, so `truncated` decides here (a mid-read throw carries it too).
   if (collected.failed || collected.truncated) {
     return {
       text: "",

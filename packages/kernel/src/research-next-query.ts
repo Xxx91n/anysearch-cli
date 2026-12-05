@@ -156,7 +156,9 @@ export async function askNextQuery(
     // The provider's own text, when there is one, rides along for the log.
     if (!collected.accepted) {
       const what = collected.failed ? "model request failed" : "model reply was cut off";
-      const detail = collected.errorMessage ? ": " + redactSecrets(collected.errorMessage) : "";
+      const detail = collected.errorMessage
+        ? ": " + redactSecrets(collected.errorMessage, { keepEnvNames: true })
+        : "";
       throw new Error("research next-question " + what + detail);
     }
     return collected.text;
