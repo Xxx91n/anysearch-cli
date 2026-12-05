@@ -97,7 +97,7 @@ export async function runSkill(args: string[], opts: SkillCommandOptions = {}): 
         const notes = skillNotes(join(installedDir, "SKILL.md"));
         out(`Installed ${entry.name} to ${installedDir}\n`
           + `Source: ${entry.source}\nCommit: ${entry.commit}${entry.tag ? ` (tag ${entry.tag})` : ""}${entry.dirty ? " [dirty source]" : ""}\n`
-          + `This is ${OWN_DIRECTORY}\n`
+          + `This is inside ${OWN_DIRECTORY}\n`
           + `${MANUAL_COPY}\n`
           + "Details: ans skill --help.\n");
         for (const note of notes) out(`note: ${note}\n`);

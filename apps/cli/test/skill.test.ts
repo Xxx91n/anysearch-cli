@@ -734,13 +734,16 @@ test("usage errors are nonzero and do not create an installation", async (t) => 
   assert.equal((await f.run(["--help"])).code, 0);
 });
 
-/** Where ans host writes, read off the registry: each file row's first path segment, plus its user-root fallback. */
+/**
+ * Where ans host writes, read off the registry: the top-level name each file row sits under —
+ * its user-root fallback when the row has one, else the first segment of its path.
+ */
 function hostPlaces(): string[] {
   const places = new Set<string>();
   for (const host of Object.values(HOSTS)) {
     for (const file of host.files) {
-      places.add(file.relPath.split("/")[0]);
       if (file.userRoot) places.add(file.userRoot.fallback.split("/")[0]);
+      else places.add(file.relPath.split("/")[0]);
     }
   }
   return [...places];
@@ -776,10 +779,10 @@ test("help tells the truth about skills/synced/: AnySearch's own directory, read
   for (const place of places) {
     assert.equal(plain.stdout.includes(place), false, `the help must not name ${place}:\n${plain.stdout}`);
   }
-  // The install output carries those same two sentences, not a second wording.
+  // The install output says the skill sits inside that directory, in the same words.
   const installed = await f.run(["install", f.source()]);
   assert.equal(installed.code, 0, installed.stderr);
-  assert.ok(installed.stdout.includes(`This is ${ownDirectory!.replace(/^That directory is /, "")}\n`), installed.stdout);
+  assert.ok(installed.stdout.includes(`This is inside ${ownDirectory!.replace(/^That directory is /, "")}\n`), installed.stdout);
   assert.ok(installed.stdout.includes(`${manualCopy}\n`), installed.stdout);
 });
 
