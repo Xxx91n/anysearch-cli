@@ -206,6 +206,13 @@ test("an NFD tail does not stall the shave", () => {
   // tail (か\u3099) is still prose and gets shaved until the site shows.
   assert.deepEqual(hostCandidates("evil.中国か\u3099く").map((c) => c.host), ["evil.xn--fiqs8s"]);
 });
+test("the peel still judges a latin-mark IDN behind prose", () => {
+  // The bare pass reads Latin-mark labels on its own and IDNA rejects
+  // orphan-mark labels, so this pins the composite outcome through both
+  // routes; the peel branch is exercised in the second assertion's shape.
+  assert.deepEqual(hostCandidates("访问cafe\u0301.de").map((c) => c.host), ["xn--caf-dma.de"]);
+  assert.deepEqual(hostCandidates("访问cafe\u0301.中国").map((c) => c.host), ["xn--caf-dma.xn--fiqs8s"]);
+});
 
 test("long tails and bounded caps", () => {
   // A shave that walks the whole sentence and hits the site is the point, not
