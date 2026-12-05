@@ -36,6 +36,7 @@ import {
   bindingCommand,
   bindingRetarget,
   displayEndpoint,
+  invalidApiValueLayers,
   LLM_API_VALUES,
   llmKeyLabel,
   MODELS_COMMAND,
@@ -514,7 +515,7 @@ async function produceModelRows(
   // 只有最终没有生效的 api 才值得说；某层写了非法值、下层又给了合法值时，
   // 配置本身是可用的，不能提示成「当前值坏了」。
   const invalidApiLayers = llm.api === undefined
-    ? llm.valueDiagnostics.filter((d) => d.kind === "api-invalid").map((d) => LLM_LAYER_TEXT[d.layer])
+    ? invalidApiValueLayers(llm).map((layer) => LLM_LAYER_TEXT[layer])
     : [];
   // 只有 provider/model 都在、base_url 也在、却没有合法 api 时，模型配置才失败。
   const endpointBlocked = configured && Boolean(llm.baseUrl && !llm.api);

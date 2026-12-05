@@ -761,6 +761,24 @@ test("ans doctor：base_url 缺合法 api，模型配置失败、退 1", async (
   assert.equal(payload.summary.failed, 1, "只有模型配置这一条失败");
 });
 
+test("ans doctor：api = \"\" 也算值非法，不说没写 api（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: [
+      "[llm]",
+      'provider = "openai"',
+      'model = "gpt-5"',
+      'base_url = "https://custom.example/v1"',
+      'api = ""',
+      "",
+    ].join("\n"),
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.equal(modelRow?.detail, "自定义地址的 api 值非法，模型起不来");
+  assert.equal(code, 1);
+});
+
 test("ans doctor：base_url 的 api 值非法时，失败句说 api 非法，不再说没写 api", async () => {
   const { entries } = await runInHome({
     configToml: [

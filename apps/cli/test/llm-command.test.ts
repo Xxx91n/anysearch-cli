@@ -193,6 +193,18 @@ test("ans llm set 的文件 baseUrl + 文件空 api 时也让人改这一行（#
   });
 });
 
+test("ans llm set 的用户配置文件坏时先说修文件（#914）", async () => {
+  await withCleanHome(async () => {
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(join(home, ".ans", "config.toml"), '[llm\nprovider = "openai"\n', "utf8");
+    process.env.ANS_LLM_BASE_URL = "https://custom.example/v1";
+    const { code, out } = await capture(() => runLlm(["set", "openai", "gpt-5"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /user config file cannot be parsed; fix it first/);
+    assert.doesNotMatch(out, /add a line api|change api =/, "a file that cannot parse needs fixing first");
+  });
+});
+
 test("ans llm set 的文件 baseUrl + env 坏 api 时让人改环境变量（#914）", async () => {
   await withCleanHome(async (home) => {
     mkdirSync(join(home, ".ans"), { recursive: true });

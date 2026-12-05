@@ -16,6 +16,7 @@ import {
   type ResolvedLlmConfig,
   BASE_URL_SOURCE,
   displayEndpoint,
+  invalidApiValueLayers,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,
   MODELS_COMMAND,
@@ -193,15 +194,14 @@ export async function runLlm(args: string[]): Promise<number> {
       warn: () => {},
     });
     if (cfg.baseUrl && !cfg.api) {
-      const apiDiagnostic = cfg.valueDiagnostics.find((diagnostic) => diagnostic.kind === "api-invalid");
-      // `api = ""` or a non-string is dropped as invalid-type and never reaches
-      // a value diagnostic; it is still a key that must be changed, not added.
-      const badFileApi = cfg.configFiles.user.diagnostics.some(
-        (diagnostic) => diagnostic.kind === "invalid-type" && diagnostic.key === "api",
-      );
-      const invalidApi = Boolean(apiDiagnostic || badFileApi);
+      if (cfg.configFiles.user.status === "broken") {
+        process.stderr.write("The user config file cannot be parsed; fix it first (ans doctor shows the line)\n");
+        return 2;
+      }
+      const invalidLayers = invalidApiValueLayers(cfg);
+      const invalidApi = invalidLayers.length > 0;
       const sourceLayer = cfg.sources.baseUrl;
-      const fixLayer = apiDiagnostic?.layer ?? (badFileApi ? "user" : sourceLayer);
+      const fixLayer = invalidLayers[0] ?? sourceLayer;
       const apiValues = LLM_API_VALUES.join(" / ");
       const apiList = "\"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ")";
       // TOML forbids defining the same key twice: an invalid value must be

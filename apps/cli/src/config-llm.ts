@@ -11,6 +11,7 @@ export {
   bindingRetarget,
   displayEndpoint,
   formatLlmConfigGap,
+  invalidApiValueLayers,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,
   llmKeyLabel,

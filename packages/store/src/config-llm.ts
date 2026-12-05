@@ -810,6 +810,20 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   return resolved;
 }
 
+/** Why no usable api value survived: an invalid enum value, or a user-file api
+ * dropped for type/emptiness before it could become a value diagnostic. */
+export function invalidApiValueLayers(cfg: ResolvedLlmConfig): LlmLayer[] {
+  const layers = cfg.valueDiagnostics
+    .filter((diagnostic) => diagnostic.kind === "api-invalid")
+    .map((diagnostic) => diagnostic.layer);
+  if (cfg.configFiles.user.diagnostics.some(
+    (diagnostic) => diagnostic.kind === "invalid-type" && diagnostic.key === "api",
+  )) {
+    layers.push("user");
+  }
+  return layers;
+}
+
 /** Where a base URL can be read back in full, for the sentence that tells a user
  * to go and copy it. */
 export const BASE_URL_SOURCE: Record<BaseUrlLayer, string> = {
