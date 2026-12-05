@@ -80,7 +80,7 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
   responses: "openai-responses",
 };
 
-/** Bind PI's streamSimple; this is the kernel's one stream-shape cast. */
+/** Bind PI's streamSimple to the port; this cast covers the shape PI returns. */
 function piStream(models: Models): StreamPort {
   return models.streamSimple.bind(models) as unknown as StreamPort;
 }

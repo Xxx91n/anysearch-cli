@@ -144,7 +144,8 @@ export async function askNextQuery(
 
   const read = (async (): Promise<string> => {
     // collectStream reads text_delta, the text_end fallback and the legacy
-    // monolithic event, and turns a synchronous refusal into a failure.
+    // monolithic event; a factory throw, a throw mid-read and an `error` event
+    // all come back as `failed`.
     const collected = await collectStream(() => session.streamFn(
       session.model,
       { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] },
@@ -154,8 +155,9 @@ export async function askNextQuery(
     // loop must still see a rejection. A `length` cut is no usable question.
     // The provider's own text, when there is one, rides along for the log.
     if (!collected.accepted) {
+      const what = collected.failed ? "model request failed" : "model reply was cut off";
       const detail = collected.errorMessage ? ": " + collected.errorMessage : "";
-      throw new Error("research next-question model request failed" + detail);
+      throw new Error("research next-question " + what + detail);
     }
     return collected.text;
   })();

@@ -1,0 +1,36 @@
+### packages/kernel/src/consolidation.ts:452
+<!-- ocr-1796469921268578-1-b05746bbc08d7324 -->
+![bug · medium](https://img.shields.io/badge/bug-medium-orange)
+`accepted` 不等于「答复完整」：流没给终态就断（host 传进来的 stub、连接被静默关掉）时是 `accepted: true`、`tru
+ncated: true`，第 462 行照样把 `text` 当摘要存进 store。同一个 PR 的 summary-rebuild.ts:215 对同一种输入判 `fa
+iled || truncated` 直接拒绝，注释还写明「摘要不能用半截」。两条总结路径对同一条流给出相反结论，读代码的人没法
+判断哪个对。要么这里也看 `truncated`，要么在这个注释里补一句「无终态的旧式流仍按完整答复算」，并补一条用例钉住
+这个选择。
+
+### packages/kernel/src/memory-pipeline.ts:35
+<!-- ocr-1796469921268578-1-62e672f9f638d595 -->
+![maintainability · medium](https://img.shields.io/badge/maintainability-medium-orange)
+这处重写没必要，还丢了对象身份。只有缺 `result()` 的宿主流才走到新分支，而那条路只有 PI 自己的 summarizer 用；
+老写法就地补一个方法，新写法每次调用多造一个对象，而且只搬了 `Symbol.asyncIterator` 和 `result`，流上别的成员
+全丢。注释给的理由是「PI's stream may be frozen or shared」，仓库里没人验证过——真返回冻结对象，`stream.result 
+= ...` 本来就会抛，那也该先确认再改。真要不动原对象，一行 `{ ...stream, result: async () => {...} }` 就够（对
+象展开连 symbol 键一起带过去），不用手写这个包装。另外 `!stream` 这半个判断在端口类型下永远不成立（`streamFn` 
+返回 `ModelStream`），留着只会让人以为存在「没有流」的路径。
+
+### packages/kernel/src/sufficiency-gate.ts:166
+<!-- ocr-1796469921268578-1-597fd905a1941bd2 -->
+![security · medium](https://img.shields.io/badge/security-medium-orange)
+供应商的报错原文直接打到 stderr，全仓就这一处不脱敏。`collected.errorMessage` 是 pi-ai 那边抛出的原话，可能是 
+`Incorrect API key provided: sk-...`（带 key 尾巴），也可能是带 `?key=` 的 URL。同一个 PR 里 research-rounds.t
+s:296 打同一条错误时先过 `redactSecrets` 再走 `writeStderrDiagnostic`，后者还顺手挡了 stderr 已关闭的情况（异
+步 EPIPE 会直接把进程带崩）。这两个函数从 `@anysearch-cli/retriever` 就能拿，把这行换成 `writeStderrDiagnostic
+("[anysearch] 补搜前的" + what + "，已跳过补搜" + (detail 先 redactSecrets) + "。\n")` 即可。
+
+### scripts/check-pi-boundary.mjs:195
+<!-- ocr-1796469921268578-1-44b7d4a974fe62c0 -->
+![maintainability · medium](https://img.shields.io/badge/maintainability-medium-orange)
+这个新增的 exit 2 分支现实中永远走不到，也没法测。`ALLOWED` 里 8 条全在 `packages/*/src/` 且都是 `.ts`，`isSca
+nned` 一定为真；要让它红只能有人手改导出常量，而自测是 spawn 子进程跑的，在父进程里改也传不进去。等于多 6 行没
+人能触发、没人能验的代码。要么删掉，要么把清单做成可注入的（环境变量或参数指定清单文件），再补一条「清单里有一
+条在扫描范围外 → 退出 2」的用例。
+

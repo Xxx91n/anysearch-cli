@@ -17,9 +17,9 @@ function ensureResult(streamFn: StreamPort): StreamPort {
   return (model, request, options) => {
     const stream = streamFn(model, request, options);
     if (!stream || typeof stream.result === "function") return stream;
-    // Do not write onto the object the provider returned: PI's stream may be
-    // frozen or shared, and `stream.result = ...` would throw inside the
-    // fire-and-forget summary path.
+    // Do not write onto the object the provider returned: it is the provider's,
+    // and a read-only or shared stream would throw inside the fire-and-forget
+    // summary path.
     return {
       [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
       result: async () => {
@@ -1457,9 +1457,10 @@ export class MemoryPipeline {
       const summaryModel = summaryModelId && provider ? models?.getModel(provider, summaryModelId) : undefined;
       if (summaryModelId && !summaryModel) {
         const label = provider ? provider + "/" + summaryModelId : summaryModelId;
-        const reason = !models
-          ? "no model registry was supplied"
-          : provider ? "not found in that provider" : "the main model has no provider";
+        let reason: string;
+        if (!models) reason = "no model registry was supplied";
+        else if (!provider) reason = "the main model has no provider";
+        else reason = "not found in that provider";
         warnSummaryModelOnce(label, reason);
       }
       const actualModel = summaryModel ?? model;

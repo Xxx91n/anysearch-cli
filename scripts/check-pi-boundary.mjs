@@ -79,6 +79,11 @@ function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
 }
 
+/** Allowlist entries the scan could never see; an entry there would escape both checks. */
+export function allowlistOutOfScope(list = ALLOWED) {
+  return [...list].filter((file) => !isScanned(file));
+}
+
 /**
  * Blank out comments (skipping string contents), keeping length and newlines so
  * reported line numbers stay. A block comment body can start a line with
@@ -188,7 +193,7 @@ function run() {
 
   // An allowlisted entry outside the scanned roots would silently escape both
   // the import check and the ratchet, so refuse instead of passing.
-  const outOfScope = [...ALLOWED].filter((file) => !isScanned(file));
+  const outOfScope = allowlistOutOfScope();
   if (outOfScope.length > 0) {
     process.stderr.write("check-pi-boundary: allowlist entries outside the scanned roots: " + outOfScope.join(", ") + "\n");
     return 2;

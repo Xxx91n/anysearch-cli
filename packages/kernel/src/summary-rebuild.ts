@@ -211,7 +211,8 @@ export async function generateRebuiltSummary(
   // `accepted` alone would keep a legacy no-terminal stream: it is accepted so
   // other consumers can read its text, but a summary must not be built from a
   // fragment. That is why both flags are read here, and `truncated` is then
-  // reported to the caller (K14 distinguishes a cut-off from an error).
+  // reported to the caller, whose wording separates a cut-off from a provider
+  // error.
   if (collected.failed || collected.truncated) {
     return {
       text: "",

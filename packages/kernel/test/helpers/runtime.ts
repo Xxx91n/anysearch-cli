@@ -87,6 +87,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     // here would silently change the path under test.
     model: {
       ...model,
+      // Copy so a test that edits the descriptor cannot leak into the next one.
       model: model?.model ?? { ...TEST_MODEL_DESCRIPTOR },
       stream: model?.stream ?? makeStream(),
     },

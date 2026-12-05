@@ -80,6 +80,14 @@ test("a done message wins over a streamed placeholder", async () => {
   assert.equal(out.text, "the whole answer");
 });
 
+test("a text_end after done does not repeat the terminal text", async () => {
+  const out = await collectStream(streamOf([
+    { type: "done", reason: "stop", message: { content: [{ type: "text", text: "whole" }] } },
+    { type: "text_end", content: "whole" },
+  ]));
+  assert.equal(out.text, "whole");
+});
+
 test("usage absent stays absent, not undefined-valued", async () => {
   const out = await collectStream(streamOf([{ type: "text_delta", delta: "x" }]));
   assert.equal("usage" in out, false);

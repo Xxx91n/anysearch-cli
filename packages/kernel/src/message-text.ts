@@ -178,11 +178,11 @@ export function mapAssistantMessageEvent(
   ame: { type?: string; delta?: unknown; content?: unknown; text?: unknown } | undefined,
   state: { textSeen: boolean },
 ): AgentEvent | null {
-  // An empty delta carries no text; a later `text_end` is still the fallback.
-  // Whitespace is a placeholder streamed before the reply: it is emitted (it
-  // may be part of a longer answer), but it must not suppress the fallback.
-  if (ame?.type === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) {
-    if (ame.delta.trim().length > 0) state.textSeen = true;
+  // An empty or whitespace-only delta carries no text; a later `text_end` is
+  // still the fallback. Emitting the placeholder would prepend a stray space to
+  // the real reply and suppress nothing useful.
+  if (ame?.type === "text_delta" && typeof ame.delta === "string" && ame.delta.trim().length > 0) {
+    state.textSeen = true;
     return { type: "text", content: ame.delta };
   }
   if (ame?.type === "text_end" && !state.textSeen && typeof ame.content === "string" && ame.content) {

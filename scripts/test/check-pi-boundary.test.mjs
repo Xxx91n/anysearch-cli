@@ -8,11 +8,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
-import { ALLOWED } from "../check-pi-boundary.mjs";
+import { ALLOWED, allowlistOutOfScope } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
-// The reviewed seams, pinned here on purpose: the guard's ratchet only works if
-/// removing an entry is a deliberate edit in two places, not one that follows.
+// The reviewed seams, pinned here on purpose: deleting an entry must be a
+// deliberate edit in two places, not something that follows the guard.
 const SCAFFOLD = [
   "packages/kernel/src/pi-runtime.ts",
   "packages/kernel/src/pi-sdk.ts",
@@ -64,6 +64,8 @@ const NAMED_FILE = "apps/mcp/test/contract.test.ts";
 
 test("the allowlist is exactly the reviewed seams", () => {
   assert.deepEqual([...ALLOWED].sort(), [...SCAFFOLD].sort());
+  assert.deepEqual(allowlistOutOfScope(), [], "every entry is inside the scanned roots");
+  assert.deepEqual(allowlistOutOfScope(["test/x.ts"]), ["test/x.ts"], "an entry the scan cannot see is rejected");
 });
 
 test("the current allowlist, discovered through Git, passes", () => {

@@ -139,9 +139,9 @@ test("text_end fills in only when no deltas arrived", () => {
   assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "mono reply" }, bare), { type: "text", content: "mono reply" });
 });
 
-test("a whitespace-only delta does not suppress the text_end fallback", () => {
+test("a whitespace-only placeholder is dropped and does not suppress text_end", () => {
   const state = { textSeen: false };
-  assert.deepEqual(mapAssistantMessageEvent({ type: "text_delta", delta: " " }, state), { type: "text", content: " " });
+  assert.equal(mapAssistantMessageEvent({ type: "text_delta", delta: " " }, state), null);
   assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "from text_end" }, state), { type: "text", content: "from text_end" });
 });
 

@@ -11,7 +11,7 @@ import { computeSufficiency } from "./engine";
 import type { RetrieverPort, DomainConfigPort } from "./ports";
 import type { ModelDescriptor, StreamPort } from "./llm-port";
 import { collectStream } from "./stream-collect";
-import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
+import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, redactSecrets, writeStderrDiagnostic, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import { MAX_SUFFICIENCY_REROUNDS, isValidSufficiencyRerounds } from "@anysearch-cli/store";
 
 export interface SufficiencyEvaluatorDeps {
@@ -162,8 +162,8 @@ export class SufficiencyEvaluator {
       if (!collected.accepted) {
         if (!scope?.aborted) {
           const what = collected.failed ? "模型请求失败" : "模型答复被截断";
-          const detail = collected.errorMessage ? "：" + collected.errorMessage : "";
-          process.stderr.write("[anysearch] 补搜前的" + what + "，已跳过补搜" + detail + "。\n");
+          const detail = collected.errorMessage ? "：" + redactSecrets(collected.errorMessage) : "";
+          writeStderrDiagnostic("[anysearch] 补搜前的" + what + "，已跳过补搜" + detail + "。\n");
         }
         return empty;
       }

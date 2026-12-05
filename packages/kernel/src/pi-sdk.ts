@@ -16,8 +16,8 @@ type PiCodingAgent = typeof import("@earendil-works/pi-coding-agent");
  *   10 env · 11 retry · 12 callbacks · 13 sessionId
  * A PI signature change still lands here, not in every consumer.
  */
-export type PiSummaryModel = Parameters<PiCodingAgent["generateSummaryWithUsage"]>[1]; // model
-export type PiSummaryStreamFn = Parameters<PiCodingAgent["generateSummaryWithUsage"]>[9]; // streamFn
+export type PiSummaryModel = Parameters<PiCodingAgent["generateSummaryWithUsage"]>[1];
+export type PiSummaryStreamFn = Parameters<PiCodingAgent["generateSummaryWithUsage"]>[9];
 
 let loadPromise: Promise<PiCodingAgent> | null = null;
 

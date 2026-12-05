@@ -187,7 +187,7 @@ test("a `length` cut rejects instead of returning half a question", async () => 
       yield { type: "done", reason: "length" };
     })()) as never,
   };
-  await assert.rejects(() => askNextQuery(cut, round()), /model request failed/);
+  await assert.rejects(() => askNextQuery(cut, round()), /model reply was cut off/);
 });
 
 test("text that arrives only at the end of the stream is still read", async () => {

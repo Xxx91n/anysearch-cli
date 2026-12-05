@@ -1,7 +1,7 @@
 // Read a model stream into one plain result: `text_delta` accumulates,
 // `text_end` / `done.message` fill in, `done` carries usage and the stop reason,
-// `error` marks the turn failed. Consumers read the result instead of walking
-// PI's event protocol each.
+// `error` marks the turn failed. Consumers read this result instead of walking
+// PI's event protocol themselves.
 
 import { mapAssistantMessageEvent, readMessageText } from "./message-text";
 import type { ModelStream } from "./llm-port";
@@ -69,7 +69,10 @@ export async function collectStream(source: ModelStream | (() => ModelStream)): 
         // deltas (which may only be a placeholder) when it has text.
         if (event.message) {
           const complete = readMessageText(event.message)?.text ?? "";
-          if (complete) text = complete;
+          if (complete) {
+            text = complete;
+            seen.textSeen = true; // a later `text_end` would repeat this text
+          }
         }
         continue;
       }
