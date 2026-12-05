@@ -36,7 +36,7 @@ allowBuilds:
 
 overrides:
   # 四个 PI 包同版；catalog 只管直接依赖，这四条把传递依赖也按到同一版。
-  # 升版只改下面 catalog 四行，再重生成锁文件；漂移由 scripts/check-pi-version.mjs 拦。
+  # 漂移由 scripts/check-pi-version.mjs 拦。
   '@earendil-works/pi-agent-core': 'catalog:'
   '@earendil-works/pi-ai': 'catalog:'
   '@earendil-works/pi-coding-agent': 'catalog:'

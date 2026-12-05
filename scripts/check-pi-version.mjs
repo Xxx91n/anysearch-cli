@@ -201,9 +201,9 @@ function lockfileEdges(text) {
 
 /**
  * PI declarations in one manifest: name → { field, value }, plus any name that
- * appears in both dependency fields. A duplicate is reported as drift: one
- * declaration is the shape the gate pins, and a second value would otherwise be
- * overwritten and never checked.
+ * appears in more than one dependency field with different values. The same
+ * value in two fields (peer + dev for local tests) is fine; two different values
+ * would otherwise be overwritten and never checked.
  */
 function declarationsOf(pkg) {
   const declared = new Map();
@@ -306,6 +306,11 @@ function run() {
   const workspace = readWorkspaceReport(ROOT);
   if (workspace.packages === null) {
     return bail("cannot read " + workspace.unreadableFile + " — fix it and rerun");
+  }
+  if (workspace.nameless.length > 0) {
+    return bail(workspace.nameless.map(
+      (dir) => "workspace manifest without a name: " + dir + "/package.json — fix it and rerun",
+    ));
   }
   const manifests = workspace.packages.map((pkg) => path.join(ROOT, pkg.dir, "package.json"));
 

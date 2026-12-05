@@ -420,9 +420,23 @@ test("a CRLF lockfile with a decoy first document still reads the last one", (t)
       "",
       "---",
       text,
-    ].join("\r\n"),
+    ].join("\n").replaceAll("\n", "\r\n"),
   }));
   assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a workspace manifest without a name stops the check", (t) => {
+  const root = fixture(t, {
+    raw: {
+      "packages/extra/package.json": JSON.stringify({
+        version: "0.0.0",
+        dependencies: { [AI]: "1.8.0" },
+      }, null, 2) + "\n",
+    },
+  });
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /workspace manifest without a name: packages\/extra\/package\.json/);
 });
 
 test("a top-level glob added to pnpm-workspace.yaml is scanned", (t) => {
