@@ -193,14 +193,13 @@ export async function runLlm(args: string[]): Promise<number> {
       warn: () => {},
     });
     if (cfg.baseUrl && !cfg.api) {
-      const invalidApi = cfg.valueDiagnostics.some((diagnostic) => diagnostic.kind === "api-invalid");
+      const invalidApi = cfg.valueDiagnostics.find((diagnostic) => diagnostic.kind === "api-invalid");
       const sourceLayer = cfg.sources.baseUrl;
-      const source = sourceLayer === "cli" || sourceLayer === "env" || sourceLayer === "user"
-        ? BASE_URL_SOURCE[sourceLayer]
-        : "the config";
-      const fix = sourceLayer === "user"
-        ? "add api = \"chat\" (or messages / responses) in that file"
+      const fixLayer = invalidApi?.layer ?? sourceLayer;
+      const fix = fixLayer === "user"
+        ? "add api = \"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ") in that file"
         : "set ANS_LLM_API to " + LLM_API_VALUES.join(" / ");
+      const source = sourceLayer === "user" ? BASE_URL_SOURCE.user : BASE_URL_SOURCE.env;
       process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
         "; " + fix + "\n");
       return 2;

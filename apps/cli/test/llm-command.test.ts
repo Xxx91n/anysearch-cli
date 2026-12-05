@@ -161,6 +161,23 @@ test("ans llm set 的 api 值非法时说清是非法而不是没写（#914）",
   });
 });
 
+test("ans llm set 的文件 baseUrl + env 坏 api 时让人改环境变量（#914）", async () => {
+  await withCleanHome(async (home) => {
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(
+      join(home, ".ans", "config.toml"),
+      '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\n',
+      "utf8",
+    );
+    process.env.ANS_LLM_API = "grpc";
+    const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Custom endpoint from the user config file has an invalid api value/);
+    assert.match(out, /set ANS_LLM_API to chat \/ messages \/ responses/);
+    assert.doesNotMatch(out, /add api =/, "the bad value came from the environment, not the file");
+  });
+});
+
 test("ans llm 拒绝原型键当 provider（#914）", async () => {
   await withCleanHome(async (home) => {
     for (const args of [["set", "toString", "gpt-5"], ["models", "toString"]]) {

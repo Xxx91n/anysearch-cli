@@ -1,10 +1,9 @@
 // Shared LLM config resolver — now lives in @anysearch-cli/store so CLI and
-// MCP use the same rules (issue #300). This module re-exports it for existing
-// CLI imports and tests, plus the model command text shared by `ans llm` and
-// `ans doctor`. The implementation, the project whitelist, the provider/secret
+// MCP use the same rules. This module re-exports it for existing CLI imports
+// and tests. The implementation, the project whitelist, the provider/secret
 // binding guard, the per-field source report and the source labels all live in
-// the store module — there is exactly one copy. #301: the user credential file
-// accessors are re-exported the same way.
+// the store module — there is exactly one copy. The model command text below is
+// shared by `ans llm` and `ans doctor`, so the hint cannot drift.
 
 export {
   BASE_URL_SOURCE,
@@ -47,7 +46,6 @@ export type {
   ResolvedLlmConfig,
 } from "@anysearch-cli/store";
 
-// Shared with ans doctor so the model hint cannot drift.
 export const MODELS_COMMAND = "ans llm models";
 
 export function modelsCommand(provider: string): string {
