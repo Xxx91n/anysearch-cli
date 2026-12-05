@@ -1,0 +1,106 @@
+{
+  "ticket": "#796",
+  "date": "2026-12-05",
+  "host": {
+    "name": "Claude Code",
+    "version": "2.1.251",
+    "os": "Windows 11"
+  },
+  "trees": {
+    "runs_a_to_c": "bfbbd899 (#796 base, connect writes mcp.json)",
+    "run_d": "fix/796-claude-project-mcp-file (after the relPath change)"
+  },
+  "command": "claude -p \"list the tools you have that start with ans_\" --output-format stream-json --verbose",
+  "registration": {
+    "mcpServers": {
+      "anysearch": { "command": "ans-mcp", "args": [], "env": {} }
+    }
+  },
+  "runs": [
+    {
+      "id": "A",
+      "project": "<tmp>/p1",
+      "file": "mcp.json",
+      "flag": null,
+      "setup": "pnpm -C apps/cli dev host connect claude --project <tmp>/p1",
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" }
+        ],
+        "derived": {
+          "tools_count": 33,
+          "tools_matching_ans": []
+        }
+      }
+    },
+    {
+      "id": "B",
+      "project": "<tmp>/p1",
+      "file": ".mcp.json",
+      "flag": null,
+      "setup": "renamed from mcp.json",
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
+      }
+    },
+    {
+      "id": "C",
+      "project": "<tmp>/p1",
+      "file": "mcp.json",
+      "flag": "--mcp-config mcp.json",
+      "setup": "renamed back from .mcp.json",
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
+      }
+    },
+    {
+      "id": "D",
+      "project": "<tmp>/p2",
+      "file": ".mcp.json",
+      "flag": null,
+      "setup": "pnpm -C apps/cli dev host connect claude --verify=config --project <tmp>/p2",
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
+      }
+    }
+  ]
+}

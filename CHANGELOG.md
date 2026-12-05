@@ -1,3 +1,17 @@
+## Unreleased — #796: Claude 项目级 MCP 改认 `.mcp.json`
+
+一句话说清：**`ans host connect claude` 以前把 MCP 注册写进项目根的 `mcp.json`，Claude Code 不会自动加载这个名字；现在改写 `.mcp.json`，2.1.251 会自动加载它（显式 `--mcp-config mcp.json` 照旧能读）。CodeBuddy 仍写 `mcp.json`，没动。**
+
+### Changed
+
+- **Claude 的项目 MCP 文件**（`apps/cli/src/host-wiring/hosts.ts`）：`relPath` 从 `mcp.json` 改成 `.mcp.json`，connect 后的待办改成「2.1.251 实测会自动加载；以前写下的 `mcp.json` 不会被自动加载，里面可能还有别的工具的条目，别整份删」。没加新字段，也没动钩子接线。
+- **专文与 README**（`docs/claude-integration.md`、两篇 README）：第 4 节改认 `.mcp.json`，写清 headless 不传参也能自动发现、交互式首次信任没在这次探针里验；旧版写下的 `mcp.json` 不会被自动加载，要清理只删 `anysearch` 条目，别整份删。
+
+### Tests
+
+- `host-wiring` 全套夹具从 `mcp.json` 改成 `.mcp.json`；`host-registry.test.ts` 钉住 Claude 的项目 MCP 文件是 `.mcp.json`；`host-manifest.test.ts` 的清单跟着改。
+- 真机探针记录：`docs/eval/claude-mcp-discovery-2026-12-05.md`（claude 2.1.251，A–D 四次 init 投影）。
+
 ## Unreleased — #893: 安装票收口
 
 一句话说清：**`ans host status` 离线读到上次实测失败也退 1；`ans host repair` 肯重写「自己写过、写后没验证」的条目（写前备份）；`remove` 撞上别人的同名条目、又有别的文件冲突时也点名保留；`remove` 内容等于候选时不再多给 `reason`；技能文件里的 consolidate 命令不再带 shell 管道。**

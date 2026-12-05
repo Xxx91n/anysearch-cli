@@ -15,7 +15,7 @@ import { fixture } from "./materials.js";
 const appsCli = fileURLToPath(new URL("../..", import.meta.url));
 
 const HOSTS_SECTION = [
-  "  claude                   Claude Code（项目级：mcp.json + .claude/settings.json）",
+  "  claude                   Claude Code（项目级：.mcp.json + .claude/settings.json）",
   "  codebuddy                CodeBuddy Code（项目级：mcp.json + .codebuddy/settings.json）",
   "  codex                    Codex CLI（用户级：~/.codex/config.toml）",
   "  antigravity              Antigravity CLI（用户级：~/.gemini/antigravity-cli/hooks.json）",
@@ -88,11 +88,11 @@ test("preview / status 的宿主标题只有一层括号", async () => {
   });
   assert.equal(preview.code, 0);
   const text = f.lines.join("\n");
-  assert.ok(text.includes("宿主 claude（Claude Code，项目级：mcp.json + .claude/settings.json）"), text);
+  assert.ok(text.includes("宿主 claude（Claude Code，项目级：.mcp.json + .claude/settings.json）"), text);
   assert.ok(!text.includes("（Claude Code（"), "标题套了两层括号");
   const lines: string[] = [];
   runHostStatus(["claude"], { stdout: (line) => lines.push(line), projectRoot: f.projectRoot, home: f.home });
-  assert.ok(lines.join("\n").includes("[接线] claude（Claude Code，项目级：mcp.json + .claude/settings.json）"));
+  assert.ok(lines.join("\n").includes("[接线] claude（Claude Code，项目级：.mcp.json + .claude/settings.json）"));
 });
 
 test("ans --help 顶层宿主清单同样派生", () => {

@@ -25,7 +25,7 @@ export function writeProjectFile(projectRoot: string, rel: string, content: stri
   writeFileSync(join(projectRoot, rel), content, "utf8");
 }
 
-// 带「别人家条目」的 mcp.json：注释 + context7（其他工具）都在。
+// 带「别人家条目」的 MCP 配置：注释 + context7（其他工具）都在。
 export const MCP_JSON_WITH_COMMENT = [
   "{",
   "  // Upstash context7",

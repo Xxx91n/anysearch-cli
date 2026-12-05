@@ -17,7 +17,7 @@ import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN
 import { shapeOf } from "../helpers/toml-shape.js";
 
 async function connectedClaude(f: ReturnType<typeof fixture>): Promise<void> {
-  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const r = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
   assert.equal(r.code, 0);
@@ -40,8 +40,8 @@ test("移除：只摘自家条目，别人家的东西、资料、对话、账�
   const text = lines2.join("\n");
   assert.ok(text.includes("移除只摘了本工具在宿主配置里的条目"), "removal scope stated");
   assert.ok(text.includes("资料、对话、账目和凭据都没动"), "data untouched stated");
-  // mcp.json：anysearch 没了，context7 和注释还在。
-  const mcp = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  // .mcp.json：anysearch 没了，context7 和注释还在。
+  const mcp = readFileSync(join(f.projectRoot, ".mcp.json"), "utf8");
   assert.ok(mcp.includes("// Upstash context7"), "comment survives");
   const mp = parseJsonc(mcp);
   assert.ok(mp.ok);
@@ -72,31 +72,31 @@ test("移除幂等：再移除一次无事可做", async () => {
   const f = fixture();
   await connectedClaude(f);
   await runHostOperation("remove", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  const before = readFileSync(join(f.projectRoot, "mcp.json"), "utf8");
+  const before = readFileSync(join(f.projectRoot, ".mcp.json"), "utf8");
   const lines2: string[] = [];
   const r2 = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r2.code, 0);
   assert.ok(lines2.join("\n").includes("幂等"));
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), before);
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), before);
 });
 
 test("移除时条目被用户改过 → 照样按接线证明删，输出里说清楚", async () => {
   const f = fixture();
   await connectedClaude(f);
   // 用户改了我们的条目（比如调了 timeout）。
-  const parsed = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  const parsed = parseJsonc(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"));
   assert.ok(parsed.ok);
   const mutated = structuredClone(parsed.value as Record<string, unknown>);
   (mutated.mcpServers as Record<string, unknown>).anysearch = {
     command: "ans-mcp", args: ["--user-added"], env: {},
   };
-  writeFileSync(join(f.projectRoot, "mcp.json"), JSON.stringify(mutated, null, 2), "utf8");
+  writeFileSync(join(f.projectRoot, ".mcp.json"), JSON.stringify(mutated, null, 2), "utf8");
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(result.code, 0);
   const text = lines2.join("\n");
   assert.ok(text.includes("你改过"), "modified state reported");
-  const after = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  const after = parseJsonc(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"));
   assert.ok(after.ok);
   assert.equal((after.value as any).mcpServers.anysearch, undefined, "removed by wiring proof");
 });
@@ -111,7 +111,7 @@ test("移除手写的本工具条目（认得出命令、没有写入记录）�
       anysearch: { command: "ans-mcp", args: ["--mine"], env: {} },
     },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", handwritten);
+  writeProjectFile(f.projectRoot, ".mcp.json", handwritten);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
@@ -119,7 +119,7 @@ test("移除手写的本工具条目（认得出命令、没有写入记录）�
   const text = lines2.join("\n");
   assert.ok(text.includes("没有写入记录"), "no-record removal explained");
   assert.ok(!text.includes("你改过"), "not misattributed as user-modified");
-  const after = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  const after = parseJsonc(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"));
   assert.ok(after.ok);
   assert.equal((after.value as any).mcpServers.anysearch, undefined, "removed by wiring proof");
   assert.deepEqual(shapeOf((after.value as any).mcpServers.context7), { command: "npx", args: ["-y", "@upstash/context7-mcp"] });
@@ -162,7 +162,7 @@ test("codex 移除（用户级 TOML）：我们的表和段没了，别的表原
 
 test("中断可诊断：journal 落了 planned 没写文件 → status 报中断，repair 续收完成", async () => {
   const f = fixture();
-  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   // 手工模拟「journal 已落 planned、文件还没写」的中断状态。
   const root = wiringRoot("project", f.projectRoot, f.home);
@@ -170,7 +170,7 @@ test("中断可诊断：journal 落了 planned 没写文件 → status 报中断
     id: "op-fake-interrupt", ts: new Date().toISOString(), op: "connect", host: "claude",
     status: "planned",
     files: [
-      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false },
+      { path: join(f.projectRoot, ".mcp.json"), scope: "project", written: false, verified: false },
       { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
     ],
     units: {},
@@ -187,10 +187,10 @@ test("中断可诊断：journal 落了 planned 没写文件 → status 报中断
   const r = await runHostOperation("repair", "claude", { stdout: (t) => linesRepair.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r.code, 0, linesRepair.join("\n"));
   assert.ok(linesRepair.join("\n").includes("没做完"), "interruption acknowledged");
-  const mp = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  const mp = parseJsonc(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"));
   assert.ok(mp.ok);
   assert.deepEqual(shapeOf((mp.value as any).mcpServers.anysearch), { command: "ans-mcp", args: [], env: {} });
-  assert.ok(readFileSync(join(f.projectRoot, "mcp.json"), "utf8").includes("// Upstash context7"), "other tool's comment survives the resumed repair");
+  assert.ok(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8").includes("// Upstash context7"), "other tool's comment survives the resumed repair");
   // journal 收尾为 done。
   const journal = readFileSync(join(root, "journal.jsonl"), "utf8");
   const last = JSON.parse(journal.trimEnd().split("\n").pop()!);
@@ -199,20 +199,20 @@ test("中断可诊断：journal 落了 planned 没写文件 → status 报中断
 
 test("中断在半个文件（partial）：repair 只补没写的，已写的不重写", async () => {
   const f = fixture();
-  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   // 模拟：第一个文件已按接入后状态写好、第二个没写；journal 记 partial。
   // 用编辑器写出「接入后」的第一文件（跟真实流程一致的形态）。
   const { writeJsoncPath } = await import("../../src/host-wiring/jsonc-edit.js");
   const seeded = writeJsoncPath(MCP_JSON_WITH_COMMENT, ["mcpServers", "anysearch"], { command: "ans-mcp", args: [], env: {} });
   assert.ok(seeded.ok);
-  writeProjectFile(f.projectRoot, "mcp.json", seeded.text);
+  writeProjectFile(f.projectRoot, ".mcp.json", seeded.text);
   const root = wiringRoot("project", f.projectRoot, f.home);
   appendEntry(root, {
     id: "op-fake-partial", ts: new Date().toISOString(), op: "connect", host: "claude",
     status: "partial",
     files: [
-      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: true,
+      { path: join(f.projectRoot, ".mcp.json"), scope: "project", written: true, verified: true,
         afterHash: "x" },
       { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
     ],
@@ -222,7 +222,7 @@ test("中断在半个文件（partial）：repair 只补没写的，已写的不
   const r = await runHostOperation("repair", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r.code, 0, lines2.join("\n"));
   // 已写的文件字节不变（repair 没重写它——unchanged）。
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), seeded.text);
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), seeded.text);
   // 没写的文件补齐。
   const sp = parseJsonc(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"));
   assert.ok(sp.ok);
@@ -242,7 +242,7 @@ test("中断在半个文件（partial）：repair 只补没写的，已写的不
   assert.ok(mutated.ok);
   const cloned = structuredClone(mutated.value as Record<string, unknown>);
   (cloned.mcpServers as Record<string, unknown>).anysearch = { command: "ans-mcp", args: ["--user-edit"], env: {} };
-  writeFileSync(join(f.projectRoot, "mcp.json"), JSON.stringify(cloned, null, 2), "utf8");
+  writeFileSync(join(f.projectRoot, ".mcp.json"), JSON.stringify(cloned, null, 2), "utf8");
   const lines3: string[] = [];
   const r3 = await runHostOperation("repair", "claude", { stdout: (t) => lines3.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r3.code, 1, "conflict stops the repair");
@@ -254,14 +254,14 @@ test("中断在半个文件（partial）：repair 只补没写的，已写的不
 test("中断的移除 + 空壳槽位：repair 能收尾，不会永远退 1", async () => {
   const f = fixture();
   const shell = JSON.stringify({ mcpServers: { anysearch: {} } }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", shell);
+  writeProjectFile(f.projectRoot, ".mcp.json", shell);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  // 上次 remove 中断、记录没收尾；mcp.json 里剩一个空壳槽位（没有任何人的内容）。
+  // 上次 remove 中断、记录没收尾；.mcp.json 里剩一个空壳槽位（没有任何人的内容）。
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-fake-remove", ts: new Date().toISOString(), op: "remove", host: "claude",
     status: "partial",
     files: [
-      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false },
+      { path: join(f.projectRoot, ".mcp.json"), scope: "project", written: true, verified: false },
       { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: false },
     ],
     units: {},
@@ -273,19 +273,19 @@ test("中断的移除 + 空壳槽位：repair 能收尾，不会永远退 1", as
   const journal = readFileSync(join(wiringRoot("project", f.projectRoot, f.home), "journal.jsonl"), "utf8");
   const last = JSON.parse(journal.trimEnd().split("\n").pop()!);
   assert.equal(last.status, "done");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), shell, "空壳不动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), shell, "空壳不动");
 });
 
 test("中断的移除 + 别人的同名槽位：repair 收尾时点名保留，不误删", async () => {
   const f = fixture();
   const foreign = JSON.stringify({ mcpServers: { anysearch: { command: "some-other-anysearch-server" } } }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreign);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-fake-remove-foreign", ts: new Date().toISOString(), op: "remove", host: "claude",
     status: "partial",
     files: [
-      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false },
+      { path: join(f.projectRoot, ".mcp.json"), scope: "project", written: true, verified: false },
       { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: false },
     ],
     units: {},
@@ -296,7 +296,7 @@ test("中断的移除 + 别人的同名槽位：repair 收尾时点名保留，�
   const text = lines2.join("\n");
   assert.ok(text.includes("已验证到位"), "收尾成功");
   assert.ok(text.includes("同名但不是本工具的条目，保留不动"), "foreign 点名");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "foreign 不动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreign, "foreign 不动");
 });
 
 test("journal.ts 的 wiringRoot 与 journal 文件路径一致（项目级/用户级）", () => {
@@ -315,7 +315,7 @@ test("移除撞上同名但不是本工具的条目：不删、退 0、单独点
       anysearch: { command: "npx", args: ["-y", "@anysearch-cli/mcp"] },
     },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreign);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
@@ -324,7 +324,7 @@ test("移除撞上同名但不是本工具的条目：不删、退 0、单独点
   assert.ok(text.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "foreign entry called out");
   assert.ok(!text.includes("没有需要改动的条目（幂等）"), "不拿幂等话术糊过去");
   // 别人的条目一个字节没动；context7 也还在。
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign);
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreign);
 });
 
 test("codex 移除撞上别人的同名表：不删、退 0、单独点名", async () => {
@@ -348,7 +348,7 @@ test("codex 移除撞上别人的同名表：不删、退 0、单独点名", asy
 test("移除撞上空壳槽位（anysearch: null）：不当成别人的条目，退 0 不说别人的条目", async () => {
   const f = fixture();
   const shell = JSON.stringify({ mcpServers: { anysearch: null } }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", shell);
+  writeProjectFile(f.projectRoot, ".mcp.json", shell);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
@@ -356,7 +356,7 @@ test("移除撞上空壳槽位（anysearch: null）：不当成别人的条目�
   const text = lines2.join("\n");
   assert.ok(!text.includes("同名但不是本工具的条目"), "空壳不当成别人的条目");
   assert.ok(text.includes("幂等"), "generic idempotent note");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), shell, "空壳不动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), shell, "空壳不动");
 });
 
 test("codex 移除撞上空表壳 [mcp_servers.anysearch]：走幂等，中断的 remove 也能收尾", async () => {
@@ -394,7 +394,7 @@ test("remove --dry-run 撞上别人的同名条目：退 0、单独点名、不�
   const foreign = JSON.stringify({
     mcpServers: { anysearch: { command: "bash run-ans-mcp.sh" } },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreign);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", {
@@ -406,7 +406,7 @@ test("remove --dry-run 撞上别人的同名条目：退 0、单独点名、不�
   assert.ok(text.includes("上面点名的是别人的，保留"), "结论单独说明保留别人的条目");
   assert.ok(text.includes("本次一个字节都没写"), "dry-run 保持不写文件的承诺口径");
   assert.ok(!text.includes("无需移除（幂等）"), "结论不拿幂等糊过去");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreign, "零字节改动");
 });
 
 test("remove 撞上 foreign 又撞上另一个文件语法坏：早退报告也点名保留", async () => {
@@ -414,7 +414,7 @@ test("remove 撞上 foreign 又撞上另一个文件语法坏：早退报告也�
   const foreign = JSON.stringify({
     mcpServers: { anysearch: { command: "bash run-ans-mcp.sh" } },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreign);
   writeProjectFile(f.projectRoot, ".claude/settings.json", "{ 这不是 JSON");
   const lines: string[] = [];
   const result = await runHostOperation("remove", "claude", {
@@ -424,7 +424,7 @@ test("remove 撞上 foreign 又撞上另一个文件语法坏：早退报告也�
   const text = lines.join("\n");
   assert.ok(text.includes("同名但不是本工具的条目，保留不动"), "早退也点名 foreign，不只列冲突");
   assert.ok(text.includes("语法解析失败"), "另一个文件的冲突照常列");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "一个字节都没动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreign, "一个字节都没动");
 });
 
 test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry-run 都退 1 且点名保留", async () => {
@@ -432,13 +432,13 @@ test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry
   const foreign = JSON.stringify({
     mcpServers: { anysearch: { command: "npm i -g @anysearch-cli/cli" } },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreign);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
     id: "op-pending-connect", ts: new Date().toISOString(), op: "connect", host: "claude",
     status: "partial",
     files: [
-      { path: join(f.projectRoot, "mcp.json"), scope: "project", written: false, verified: false },
+      { path: join(f.projectRoot, ".mcp.json"), scope: "project", written: false, verified: false },
       { path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: false, verified: false },
     ],
     units: {},
@@ -464,7 +464,7 @@ test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry
   assert.ok(realText.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "真跑点名保留");
   assert.ok(realText.includes("上面点名的是别人的，保留"), "真跑结论说明保留");
   assert.ok(realText.includes("中断没续上"), "真跑指出中断");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreign, "零字节改动");
 });
 
 test("移除写路径（删我们的钩子 + 留着别人同名的 MCP 条目）：只删我们的，别人的保留并点名", async () => {
@@ -477,14 +477,14 @@ test("移除写路径（删我们的钩子 + 留着别人同名的 MCP 条目）
       PreToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: "ans-hook-claude", timeout: 5 }] }],
     },
   }, null, 2);
-  writeProjectFile(f.projectRoot, "mcp.json", foreignMcp);
+  writeProjectFile(f.projectRoot, ".mcp.json", foreignMcp);
   writeProjectFile(f.projectRoot, ".claude/settings.json", settingsWithOurs);
   const lines2: string[] = [];
   const result = await runHostOperation("remove", "claude", { stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(result.code, 0, lines2.join("\n"));
   const text = lines2.join("\n");
   assert.ok(text.includes("同名但不是本工具的条目，保留不动；要清掉请手动编辑"), "写路径也要点名保留的条目");
-  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreignMcp, "别人同名 MCP 不动");
+  assert.equal(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), foreignMcp, "别人同名 MCP 不动");
   const afterSettings = parseJsonc(readFileSync(join(f.projectRoot, ".claude/settings.json"), "utf8"));
   assert.ok(afterSettings.ok);
   assert.equal((afterSettings.value as any).hooks.PreToolUse, undefined, "我们的钩子已删");

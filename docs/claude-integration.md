@@ -4,7 +4,8 @@ Verified host: **Claude Code 2.1.251** (Windows 11). We checked it with
 headless `-p` stream-json probes on **2026-09-17**. The probe transcripts were
 removed from the tree in 3f85fee8, when working notes stopped being tracked,
 and are not republished here; the conclusions below are kept as the known
-behavior of Claude Code 2.1.251 at that time.
+behavior of Claude Code 2.1.251 at that time. The project MCP file discovery
+was re-checked on 2026-12-05; see §4.
 
 These facts were checked on a real host. Do not guess them:
 
@@ -67,7 +68,7 @@ port and hooks follow the published address. Each request names its project
 (the workspace's Git root or `.ans/config.toml`), and the project index
 lives in one database under `~/.ans/project-index.db`.
 
-## 4. MCP registration — project `mcp.json`
+## 4. MCP registration — project `.mcp.json`
 
 ```json
 {
@@ -77,10 +78,26 @@ lives in one database under `~/.ans/project-index.db`.
 }
 ```
 
-An empty `env` is on purpose: the child inherits the host env. To drive it
-headless, run
-`claude -p "<prompt>" --output-format stream-json --verbose --mcp-config mcp.json --dangerously-skip-permissions`.
+An empty `env` is on purpose: the child inherits the host env.
+
+Claude Code loads `.mcp.json` from the project root by itself — no flag, no
+`--mcp-config`. Verified on 2.1.251 (2026-12-05): the same registration under
+the name `mcp.json` does not appear in the `init` event's `mcp_servers`;
+renamed to `.mcp.json`, the server connects and all five `mcp__anysearch__*`
+tools show up. The probe was headless; interactive first-use trust was not part
+of it. The commands and the raw `init` fields are in
+[eval/claude-mcp-discovery-2026-12-05.md](eval/claude-mcp-discovery-2026-12-05.md).
+
+`ans host connect claude` writes this file. Versions before this change wrote
+`mcp.json`. Claude Code 2.1.251 does not auto-load that name, though it still
+reads it when a script passes `--mcp-config mcp.json`. Leave the old file in
+place, or remove only the `anysearch` entry: it may also carry CodeBuddy's
+registration or another tool's entries.
+
+To drive it headless, run
+`claude -p "<prompt>" --output-format stream-json --verbose --dangerously-skip-permissions`.
 `--verbose` is required for stream-json to include init, hook, and tool detail.
+`--mcp-config <file>` still works when you keep the registration somewhere else.
 
 ## 5. Hooks — project `.claude/settings.json`
 

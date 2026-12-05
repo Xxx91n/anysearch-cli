@@ -70,7 +70,7 @@ export interface HostDef {
 // 候选条目：与各宿主专文/仓库模板一致的固定形态
 // ---------------------------------------------------------------------------
 
-/** Claude/CodeBuddy 项目 mcp.json 里的 MCP 注册（空 env 是故意的：子进程继承宿主环境，密钥不落文件）。 */
+/** Claude 项目 .mcp.json / CodeBuddy 项目 mcp.json 里的 MCP 注册（空 env 是故意的：子进程继承宿主环境，密钥不落文件）。 */
 const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 
 /** Claude Code 项目 .claude/settings.json 的三个 hook 事件（官方 schema；matcher 全量）。 */
@@ -181,14 +181,15 @@ export const HOSTS: Record<string, HostDef> = {
     title: "Claude Code",
     tier: "wired",
     todoAfterConnect: [
-      "仓库验证过的用法是 headless 显式传 --mcp-config mcp.json；交互式 Claude Code 是否自动发现这个文件没验过，别当成已生效。",
+      "项目根的 .mcp.json 会被 Claude Code 自动加载（2.1.251 实测）；以前版本写下的 mcp.json 不会被自动加载，里面可能还有别的工具的条目，别整份删。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
       "重启 Claude Code 会话后 hooks 才生效。",
       "钩子命令走 PATH 上的 ans-hook-claude / ans-hook-session-start（完整安装提供）。",
     ],
     files: [
       {
-        scope: "project", relPath: "mcp.json", format: "jsonc",
+        // Design: 项目级 MCP 文件用 .mcp.json — Claude Code 2.1.251 认这个名字。
+        scope: "project", relPath: ".mcp.json", format: "jsonc",
         units: [{ type: "json-key", id: "mcp:anysearch", path: ["mcpServers", "anysearch"], candidate: MCP_SERVER_CANDIDATE }],
       },
       {
