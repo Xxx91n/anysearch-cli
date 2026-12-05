@@ -59,13 +59,14 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 // A scheme prefix at the start of a value (`https://`, `x://`). The character
 // class is the RFC 3986 scheme grammar, so an unknown scheme still counts.
 const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-// Latin letters with their marks and ASCII are one word for the bare matcher
-// and the glue test; other scripts glued onto ASCII are prose. The peel and
-// shave stop at the site's own Latin/ASCII letters - a mark follows its
-// letter, so an NFD tail is prose there and gets shaved.
-const SITE_RUNE_SOURCE = "[\\p{Script=Latin}\\p{M}0-9-]";
+// Latin-script letters, combining marks of ANY script (a \p{M} mark rides the
+// letter before it) and ASCII are one word for the bare matcher and the glue
+// test; other scripts glued onto ASCII are prose. The peel and shave stop at
+// the site's own Latin/ASCII letters, so an NFD tail is prose and gets shaved.
+const SITE_RUNE_CORE = "\\p{Script=Latin}0-9-";
+const SITE_RUNE_SOURCE = "[\\p{M}" + SITE_RUNE_CORE + "]";
 const SITE_RUNE = new RegExp("^" + SITE_RUNE_SOURCE + "$", "u");
-const SITE_STOP = new RegExp("^" + SITE_RUNE_SOURCE.replace("\\p{M}", "") + "$", "u");
+const SITE_STOP = new RegExp("^[" + SITE_RUNE_CORE + "]$", "u");
 
 // Bare candidates: at least two dot-separated runs, optional port and path. The
 // path stops at any non-ASCII byte, so `看example.com/a这个` yields
