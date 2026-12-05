@@ -7,7 +7,7 @@
 //   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
@@ -537,51 +537,56 @@ export function closeInterruptedRecord(
   return verified;
 }
 
+/** 两个路径是不是同一个目录：先按真实路径比（macOS 的 tmpdir 是 /var 软链）。 */
+function sameDirectory(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
 /**
- * 能直接跑的 ans host 子命令：目标目录不等于当前目录时补 --project。
- * 项目路径含 cmd 会展开的 `%` 时返回 undefined——宁可少给一条命令，也不给人
- * 一条可能落到别的目录的复制品（和 --json 的 command 字段同一个边界）。
+ * 一条 ans host 子命令的两种说法，一次算出来：
+ * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
+ * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
  */
-function hostCommand(
+function hostCommandParts(
   verb: string,
   hostId: string,
   opts: { projectRoot: string; extra?: readonly string[] },
-): string | undefined {
-  const parts = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])];
-  if (resolve(opts.projectRoot) !== resolve(process.cwd())) {
-    if (unsafeArgForShell(opts.projectRoot)) return undefined;
-    parts.push(`--project ${quoteForTargetShell(opts.projectRoot)}`);
+): { command?: string; hint: string } {
+  const base = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])].join(" ");
+  if (sameDirectory(opts.projectRoot, process.cwd())) return { command: base, hint: base };
+  if (unsafeArgForShell(opts.projectRoot)) {
+    return { hint: `${base}（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）` };
   }
-  return parts.join(" ");
+  const command = `${base} --project ${quoteForTargetShell(opts.projectRoot)}`;
+  return { command, hint: command };
 }
 
-/** 命令拼不出来时的人话兜底：说清在哪儿跑、为什么不给可复制的命令。 */
 function hostCommandHint(
   verb: string,
   hostId: string,
   opts: { projectRoot: string; extra?: readonly string[] },
 ): string {
-  return hostCommand(verb, hostId, opts)
-    ?? `ans host ${verb} ${hostId}${opts.extra?.length ? " " + opts.extra.join(" ") : ""}`
-      + "（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）";
+  return hostCommandParts(verb, hostId, opts).hint;
 }
 
 /** status 的下一步：进程层失败时必须带 deep，否则重跑不到同一层。 */
-function repairCommand(
-  hostId: string,
-  opts: { projectRoot: string; deep?: boolean },
-): string | undefined {
-  return hostCommand("repair", hostId, {
+function repairParts(hostId: string, opts: { projectRoot: string; deep?: boolean }) {
+  return hostCommandParts("repair", hostId, {
     projectRoot: opts.projectRoot,
     extra: opts.deep ? ["--verify=deep"] : [],
   });
 }
 
+function repairCommand(hostId: string, opts: { projectRoot: string; deep?: boolean }): string | undefined {
+  return repairParts(hostId, opts).command;
+}
+
 function repairHint(hostId: string, opts: { projectRoot: string; deep?: boolean }): string {
-  return hostCommandHint("repair", hostId, {
-    projectRoot: opts.projectRoot,
-    extra: opts.deep ? ["--verify=deep"] : [],
-  });
+  return repairParts(hostId, opts).hint;
 }
 
 /** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。

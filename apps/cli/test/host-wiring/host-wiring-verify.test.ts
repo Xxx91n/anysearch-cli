@@ -2,7 +2,7 @@
 // 只看外部行为：退出码、stdout、磁盘字节、journal 行的形状。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -763,7 +763,8 @@ test("status 中断 + 上次实测失败：只保留中断的 repair，不再推
 });
 
 test("status 的下一步：目标就是当前目录时不补 --project", () => {
-  const root = mkdtempSync(join(tmpdir(), "ans-cwd-"));
+  // macOS 的 tmpdir 是 /var 软链，先取真实路径，chdir 后 cwd 才和 projectRoot 对得上。
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ans-cwd-")));
   const home = join(root, "home");
   const project = join(root, "project");
   mkdirSync(home, { recursive: true });
@@ -789,7 +790,11 @@ test("status 的下一步：目标就是当前目录时不补 --project", () => 
   }
 });
 
-test("status 的下一步：项目路径含 % 时不给拼不出来的命令", () => {
+test("status 的下一步：项目路径含 % 时不给拼不出来的命令", (t) => {
+  if (process.platform !== "win32") {
+    t.skip("cmd 只在 Windows 展开 %");
+    return;
+  }
   const root = mkdtempSync(join(tmpdir(), "ans-100%cfg-"));
   const home = join(root, "home");
   const project = join(root, "project");
