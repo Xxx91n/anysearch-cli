@@ -152,13 +152,18 @@ ans skill uninstall ans --project
 
 `ans skill` only copies a directory inside a local Git checkout (one that contains a `SKILL.md`) into `skills/synced/`,
 recording its source and commit. It is not a package manager and does not execute skill code. Locking, manifests, and cleanup live in `apps/cli/src/skill-store.ts`.
+`skills/synced/` is AnySearch's own managed directory: it is not any agent's skill directory, and we know of no agent that reads it.
 
 `install` and `validate` check the [Agent Skills spec](https://agentskills.io/specification) rules this repo enforces, plus a few house rules: the frontmatter is a YAML mapping, `name` is 1–64 lowercase letters/digits with single hyphens (not a Windows device name), `description` is 1–1024 characters, and the body stays under 500 lines. A description that never says when to use the skill is not rejected: all three print a `note` and carry on. A source folder may carry any name (a cloned repo usually does); `ans skill validate` and `node scripts/check-skills.mjs` — which checks every `SKILL.md` in this repository — also require `name` to equal its directory.
 
 **Installed does not mean active.** These commands never touch domain TOML files:
 - **What `[skills].active` names**: skill keys declared in the domain TOML (shipped domains list runtime tags like `search`, `doctor`, `research`), not an auto-loader for `skills/synced/` directories.
 - **What `[skills.toolRequires]` is**: a reserved optional skill-to-tool filter (`filterAgentTools` keeps `hooks.toolWhitelist ∩ (∪ toolRequires[active] ∪ {search})`). No shipped domain declares `toolRequires`; when omitted, `hooks.toolWhitelist` alone filters tools and `[skills].active` does not change runtime behavior.
-- **How an installed skill is actually used**: `ans skill install` copies the skill directory (with `SKILL.md`) into `skills/synced/` for a host agent (or human) to read (`PiAgentRuntime` runs with `noSkills: true` and never reads `skills/synced/`); to let `[skills].active` filter runtime tools for a skill, declare both `[skills].active` and `[skills.toolRequires]` in the domain TOML.
+- **What an install does and does not do**: `ans skill install` copies the skill directory (with `SKILL.md`) into `skills/synced/` and records it in `installed.json`; `PiAgentRuntime` runs with `noSkills: true` and never reads that directory. To let `[skills].active` filter runtime tools for a skill, declare both `[skills].active` and `[skills.toolRequires]` in the domain TOML. That filter decides which tools the runtime offers; it does not make any agent read `skills/synced/`.
+
+**To use an installed skill in an agent**, copy the skill's own folder — all of it, not only `SKILL.md`, and not the whole `skills/synced/` folder — to the place that agent's current official documentation names. `ans skill` does not do this copy for you.
+
+`ans skill` and `ans host` are two separate things. `ans skill` manages the skill folders you bring, under `skills/synced/`. `ans host connect` writes AnySearch's own wiring into a host; for the instruction hosts that is one read-only `SKILL.md` that teaches the agent the `ans` CLI (see the "Verified Agent Hosts" section below).
 
 ## Provider Connections & Capabilities
 

@@ -952,8 +952,14 @@ test("ans doctor：默认域（没配 toolRequires）不报 active 漏装，但�
     assert.equal(row!.state, "ready");
     assert.equal(
       row!.detail,
-      "search、doctor（装了但没在任何域里启用：ans，只供宿主直接读）",
+      "search、doctor（装了但没在任何域里启用：ans；要 agent 读，拷到 agent 的技能目录，见 ans skill --help）",
     );
+    // #917: the note claims nothing doctor cannot see — it reads installed.json and the domain
+    // TOMLs, not any agent's skill directory (the user may already have copied the skill there).
+    // So it must not say or suggest that a host can read the skill, or that it is enabled or
+    // loaded. Two separate notes, not one sentence: being in a domain's active list and being
+    // copied for an agent have nothing to do with each other.
+    assert.doesNotMatch(row!.detail ?? "", /宿主|已启用|已加载|只在|没放进|不代表|不等于|运行时工具筛选/, row!.detail);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
@@ -1041,7 +1047,12 @@ test("ans doctor：一边 skill 清单损坏时报出清单读不出，且不吞
     assert.ok(row, "能力层要有「领域 skills.active」");
     const detail = row!.detail ?? "";
     assert.match(detail, /项目级清单读不出/, "损坏的那一边要报出清单读不出：" + detail);
-    assert.match(detail, /装了但没在任何域里启用：ans，只供宿主直接读/, "完好的用户级已装 skill 仍要被报出：" + detail);
+    assert.match(
+      detail,
+      /装了但没在任何域里启用：ans；要 agent 读，拷到 agent 的技能目录，见 ans skill --help/,
+      "完好的用户级已装 skill 仍要被报出：" + detail,
+    );
+    assert.doesNotMatch(detail, /只供宿主直接读|只在|没放进|不代表|不等于/, "不能把它说成宿主能读，也不能替 agent 的目录下结论：" + detail);
     assert.equal(detail.includes("清单里没这几个名字"), false, "有一边清单读不出时不能断言另一侧没记：" + detail);
   } finally {
     process.chdir(prevCwd);

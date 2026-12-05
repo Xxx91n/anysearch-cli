@@ -14,6 +14,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { runSkill } from "../src/commands/skill.js";
+import { HOSTS } from "../src/host-wiring/hosts.js";
 import {
   __setStatusProbeForTest, LOCK_PENDING_ENTRY, MANIFEST_TEMP_ENTRY, machineId, managedSkillsRoot, pidIdentity,
   QUARANTINE_ENTRY, releaseOwnedLock, renameWithRetry, skillManifestPath, skillRenameIO, STAGING_ENTRY,
@@ -149,7 +150,13 @@ for (const project of [false, true]) {
 
     const installed = await f.run(["install", dir, ...flag]);
     assert.equal(installed.code, 0, installed.stderr);
-    assert.match(installed.stdout, /Installed only; activation remains in Active Domain TOML/);
+    // The landing line names the skill's own directory (#917), and the output says
+    // plainly that no agent got it: nothing suggests a host reads it, or that a
+    // domain TOML could make a host read it.
+    assert.ok(installed.stdout.startsWith(`Installed demo to ${join(managed, "demo")}\n`), installed.stdout);
+    assert.match(installed.stdout, /nothing here is placed into any agent's skill directory/);
+    assert.match(installed.stdout, /no agent that reads it/);
+    assert.doesNotMatch(installed.stdout, /Installed only|activation|host agent|was placed into/i, installed.stdout);
     assert.equal(readFileSync(join(managed, "demo", "templates", "report.txt"), "utf8"), " bundled template\n");
     assert.equal(existsSync(join(managed, "demo", ".git")), false);
     assert.equal(existsSync(join(managed, ".installed.lock")), false, "the manifest lock is released after install");
@@ -725,6 +732,58 @@ test("usage errors are nonzero and do not create an installation", async (t) => 
   }
   assert.equal(existsSync(skillManifestPath(f.opts)), false);
   assert.equal((await f.run(["--help"])).code, 0);
+});
+
+/**
+ * Where ans host writes, read off the registry: the top-level name each file row sits under —
+ * its user-root fallback when the row has one, else the first segment of its path.
+ */
+function hostPlaces(): string[] {
+  const places = new Set<string>();
+  for (const host of Object.values(HOSTS)) {
+    for (const file of host.files) {
+      if (file.userRoot) places.add(file.userRoot.fallback.split("/")[0]);
+      else places.add(file.relPath.split("/")[0]);
+    }
+  }
+  return [...places];
+}
+
+test("help tells the truth about skills/synced/: AnySearch's own directory, read by no agent", async (t) => {
+  const f = fixture(t);
+  const plain = await f.run(["--help"]);
+  for (const args of [["--help"], ["-h"], ["install", "--help"]]) {
+    const helped = await f.run(args);
+    assert.equal(helped.code, 0, args.join(" "));
+    assert.equal(helped.stdout, plain.stdout, `${args.join(" ")} prints the same help as --help`);
+  }
+  // #917: the old help said "a host agent reads the files directly". Those words must not come
+  // back, and the truth about the directory is spelled out.
+  assert.doesNotMatch(plain.stdout, /host agent/i, plain.stdout);
+  const ownDirectory = plain.stdout
+    .split("\n").find((line) => line.startsWith("That directory is AnySearch's own managed directory"));
+  assert.ok(ownDirectory, plain.stdout);
+  assert.match(ownDirectory!, /nothing here is placed into any agent's skill directory/);
+  assert.match(ownDirectory!, /no agent that reads it/);
+  assert.match(plain.stdout, /runtime never loads it/);
+  // Manual copy: the skill's own folder, whole. Where exactly is that agent's documentation's
+  // call: the help names none of the places ans host writes to, and that list is read off the
+  // registry so it cannot fall behind it.
+  const manualCopy = plain.stdout.split("\n").find((line) => line.startsWith("To use a skill in an agent"));
+  assert.ok(manualCopy, plain.stdout);
+  assert.match(manualCopy!, /not only SKILL\.md/);
+  assert.match(manualCopy!, /not the whole skills\/synced\/ folder/);
+  assert.match(manualCopy!, /official documentation/);
+  const places = hostPlaces();
+  assert.ok(places.length > 0, "the registry lists where ans host writes");
+  for (const place of places) {
+    assert.equal(plain.stdout.includes(place), false, `the help must not name ${place}:\n${plain.stdout}`);
+  }
+  // The install output says the skill sits inside that directory, in the same words.
+  const installed = await f.run(["install", f.source()]);
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.ok(installed.stdout.includes(`This is inside ${ownDirectory!.replace(/^That directory is /, "")}\n`), installed.stdout);
+  assert.ok(installed.stdout.includes(`${manualCopy}\n`), installed.stdout);
 });
 
 /** A pid above every supported OS pid limit; probing it reports ESRCH. */

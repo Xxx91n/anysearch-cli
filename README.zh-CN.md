@@ -161,6 +161,8 @@ ans skill uninstall ans --project
 `ans skill` 只把本地 Git 仓库里带 `SKILL.md` 的目录拷到 `skills/synced/`，
 并记下来源和 commit。它不是包管理器，也不会执行 skill 里的代码。锁、清单、
 残留清理这些细节看 `apps/cli/src/skill-store.ts`。
+`skills/synced/` 是 AnySearch 自己的管理目录：它不是任何 agent 的技能目录，
+据我们所知也没有 agent 读它。
 
 `install` 和 `validate` 查的是 [Agent Skills 规范](https://agentskills.io/specification) 里这个仓库认的几条，外加几条自己的规矩：
 frontmatter 是 YAML mapping，`name` 是 1–64 位小写字母数字加单连字符（不能是 Windows 保留设备名），
@@ -171,7 +173,16 @@ frontmatter 是 YAML mapping，`name` 是 1–64 位小写字母数字加单连�
 **装了不等于打开。** 这些命令不会改 domain TOML：
 - **`[skills].active` 里的名字是什么**：域 TOML 里声明的技能键名（出厂域写的是 `search`、`doctor`、`research` 这类运行时能力名），不是去 `skills/synced/` 自动加载目录的开关。
 - **`[skills.toolRequires]` 现在干什么**：保留的可选「技能 → 所需工具」过滤表（`filterAgentTools` 按 `hooks.toolWhitelist ∩ (∪ toolRequires[active] ∪ {search})` 筛工具）。出厂域一个都没写它；没写 `toolRequires` 时，只靠 `hooks.toolWhitelist` 筛工具，`[skills].active` 写什么都不影响运行时。
-- **装好的 skill 靠什么被用上**：`ans skill install` 只是把整个 skill 目录（含 `SKILL.md`）拷进 `skills/synced/` 供宿主 agent（或人）按文件读取（`PiAgentRuntime` 固定 `noSkills: true`，自己不读 `skills/synced/`）；要是想让某个名字在运行时参与筛工具，得在当前域的 TOML 里同时写上 `[skills].active` 和 `[skills.toolRequires]`。
+- **装了之后做了什么、没做什么**：`ans skill install` 把整个 skill 目录（含 `SKILL.md`）拷进 `skills/synced/`，在 `installed.json` 里记一笔；
+`PiAgentRuntime` 固定 `noSkills: true`，自己不读这个目录。想让某个名字在运行时参与筛工具，得在当前域的 TOML 里同时写上
+`[skills].active` 和 `[skills.toolRequires]`。筛工具只决定运行时给模型哪些工具，不会让任何 agent 去读 `skills/synced/`。
+
+**想让装好的 skill 在某个 agent 里用上**：把这个 skill 自己的文件夹整个拷过去——不是只拷 `SKILL.md`，也不是把整个 `skills/synced/` 文件夹
+拷过去——放在哪，看这个 agent 当前的官方文档。这一步 `ans skill` 不替你做。
+
+`ans skill` 和 `ans host` 是两回事。`ans skill` 是技能安装器，管的是你自己带来的 skill 目录，落在 `skills/synced/`。
+`ans host connect` 写的是 AnySearch 自己的接线；对 instruction 宿主，是一份只读的 `SKILL.md`，教 agent 跑 `ans` CLI
+（见下面的「已验证 Agent 宿主」一节）。
 
 ## 信息源怎么连、能干什么
 
