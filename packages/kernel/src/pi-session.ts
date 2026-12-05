@@ -186,7 +186,7 @@ export const PI_SESSION_FORMAT_VERSION = 3;
  * written by a newer version that added an event we would have to guess the
  * meaning of — the record is refused instead of half-understood.
  */
-const PI_SESSION_KNOWN_ENTRY_TYPES = new Set([
+export const PI_SESSION_KNOWN_ENTRY_TYPES: readonly string[] = [
   "message",
   "thinking_level_change",
   "model_change",
@@ -198,7 +198,9 @@ const PI_SESSION_KNOWN_ENTRY_TYPES = new Set([
   "context_edit",
   "label",
   "session_info",
-]);
+];
+
+const PI_SESSION_KNOWN_ENTRY_TYPE_SET = new Set(PI_SESSION_KNOWN_ENTRY_TYPES);
 
 /** Why a record cannot be used. Each one gets its own sentence for the user. */
 export type PiSessionRecordProblem =
@@ -348,7 +350,7 @@ export function judgePiSessionRecord(path: string, expectedKey: string): PiSessi
     try { entry = JSON.parse(line); }
     catch { return refuse("bad-line", "会话记录第 " + number + " 行坏了，读不出一条完整记录：" + path, number); }
     const type = entry && typeof entry === "object" ? (entry as { type?: unknown }).type : undefined;
-    if (typeof type !== "string" || !PI_SESSION_KNOWN_ENTRY_TYPES.has(type)) {
+    if (typeof type !== "string" || !PI_SESSION_KNOWN_ENTRY_TYPE_SET.has(type)) {
       return refuse("unknown-event",
         "会话记录第 " + number + " 行是一种本程序不认识的事件（" + String(type) +
         "），不猜它的意思，拒绝打开：" + path, number);
