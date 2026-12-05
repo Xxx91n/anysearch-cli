@@ -163,7 +163,7 @@ test("ans llm set 的 api 值非法时说清是非法而不是没写（#914）",
 
 test("ans llm set 的文件 baseUrl + 文件坏 api 时让人改这一行（#914）", async () => {
   await withCleanHome(async (home) => {
-    mkdirSync(join(home, ".ans"), recursive: true);
+    mkdirSync(join(home, ".ans"), { recursive: true });
     writeFileSync(
       join(home, ".ans", "config.toml"),
       '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\napi = "grpc"\n',
@@ -179,7 +179,7 @@ test("ans llm set 的文件 baseUrl + 文件坏 api 时让人改这一行（#914
 
 test("ans llm set 的文件 baseUrl + 文件空 api 时也让人改这一行（#914）", async () => {
   await withCleanHome(async (home) => {
-    mkdirSync(join(home, ".ans"), recursive: true);
+    mkdirSync(join(home, ".ans"), { recursive: true });
     writeFileSync(
       join(home, ".ans", "config.toml"),
       '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\napi = ""\n',
