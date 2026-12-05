@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **离线 `status` 退码与文档**（`run.ts`、`report.ts`）：上次实测 `failed` 和 `--live` 现跑失败一样算「证明不了」，退 1；`unchecked`（从没跑过或结论已失效）仍退 0。`--json` 离线也带 `verification` 的安全字段（state / detail / checkedAt），脚本能看到是哪家、为什么红；`checks` 原文照旧剥掉。
+- **离线 `status` 退码与文档**（`run.ts`、`report.ts`）：上次实测 `failed` 和 `--live` 现跑失败一样算「证明不了」，退 1；`unchecked`（从没跑过或结论已失效）仍退 0。`--json` 离线也带 `verification` 的安全字段（state / detail / checkedAt），脚本能看到是哪家、为什么红；`nextSteps` 同时给出 `ans host repair <宿主>`，`checks` 原文照旧剥掉。
 - **`repair` 的自家未验证写入**（`plan.ts`、`journal.ts`）：账本里最近一次写文件是 `written` 但 `verified` 为 false、内容认得出本工具、又没有基线时，`repair` 按候选重写并先备份原文。证据是文件级的：同一文件里认得出本工具、又没有基线的单元会一起重写；整文件单元（规则档）不自动覆盖。`connect` 仍保留现场。
 - **`remove` 的早退报告**（`run.ts`）：foreign 条目和别的冲突同时出现时也点名「同名但不是本工具的条目，保留不动」，不只列冲突。
 - **`remove` 的 `reason`**（`plan.ts`）：无基线但内容逐字等于候选时按规则表不给 `modified`。

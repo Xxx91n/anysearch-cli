@@ -92,6 +92,9 @@ interface ConnectDecisionOptions {
   ownUnverifiedWrite?: boolean;
 }
 
+/** 「自家写后没验证」的前提句：connect / repair 两个分支只拼各自的尾巴。 */
+const OWN_UNVERIFIED_WRITE_PREFIX = "这个文件上次我们写过但验证没通过——";
+
 /** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
 function connectDecision(
   state: DifferenceState,
@@ -110,17 +113,17 @@ function connectDecision(
         if (wholeFile) {
           return {
             action: "conflict", reason: "modified",
-            note: "整个文件上次是我们写的、但没通过验证——不自动覆盖，先备份再手动处理",
+            note: "整个文件上次是我们写的、但没通过验证——不自动覆盖；删掉文件或改成候选内容后再跑 ans host repair <宿主>",
           };
         }
         return mode === "repair"
           ? {
             action: "replace",
-            note: "这个文件上次我们写过但验证没通过——同文件里认得出本工具、又没有基线的内容会一起重写（原文件在备份里）",
+            note: `${OWN_UNVERIFIED_WRITE_PREFIX}同文件里认得出本工具、又没有基线的内容会一起重写（原文件在备份里）`,
           }
           : {
             action: "conflict", reason: "modified",
-            note: "这个文件上次我们写过但验证没通过——保留现场，不覆盖（跑 ans host repair <宿主> 重写）",
+            note: `${OWN_UNVERIFIED_WRITE_PREFIX}保留现场，不覆盖（跑 ans host repair <宿主> 重写）`,
           };
       }
       return {

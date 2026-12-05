@@ -672,10 +672,14 @@ test("status 离线读上次 checks 和时间，退 1，JSON 带安全字段但�
     projectRoot: f.projectRoot, home: f.home, json: true, env: {},
   });
   assert.equal(result.code, 1, "上次实测失败也是「证明不了」，离线不装绿");
-  const doc = JSON.parse(out.join("")) as { verification?: { state?: string; checkedAt?: string; checks?: unknown } };
+  const doc = JSON.parse(out.join("")) as {
+    verification?: { state?: string; checkedAt?: string; checks?: unknown };
+    nextSteps?: string[];
+  };
   assert.equal(doc.verification?.state, "failed", "退 1 的原因在文档里");
   assert.equal(doc.verification?.checkedAt, ts);
   assert.ok(!("checks" in (doc.verification ?? {})), "checks 原文（可能带 stderr）照旧不吐");
+  assert.ok(doc.nextSteps?.includes("ans host repair claude"), "退 1 时给一条能直接跑的下一步");
   assert.equal(result.report?.verification.state, "failed");
   assert.equal(result.report?.verification.checkedAt, ts);
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");

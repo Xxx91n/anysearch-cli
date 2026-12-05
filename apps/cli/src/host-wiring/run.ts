@@ -1510,7 +1510,11 @@ function renderHostStatus(
     }
     // Design: 离线 status 也用上次实测结论定退码 — 红绿要能当结论，而且「上次跑过且
     // 失败」不是「没查」；只有 unchecked（从没跑过/结论已失效）才保持 0。
-    if (verification.state === "failed") attention = true;
+    if (verification.state === "failed") {
+      attention = true;
+      // 退 1 就得给一条能直接跑的命令：repair 会按当前接线重跑验证。
+      nextSteps.push(`ans host repair ${host.id}`);
+    }
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
       host: host.id,
       // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
