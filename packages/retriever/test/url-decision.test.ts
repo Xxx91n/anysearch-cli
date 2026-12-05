@@ -123,6 +123,10 @@ test("a bare IDN in prose is judged like a URL", () => {
   // Prose front-glued onto the domain is peeled, the way the bare pass reads
   // through a CJK boundary: the site the words name gets judged.
   assert.deepEqual(hostCandidates("看evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Same mail rule across both passes: an @ in front, even under glued prose,
+  // stays an email shape and never enlists a host.
+  assert.deepEqual(hostCandidates("user@访问evil.中国"), []);
+  assert.deepEqual(hostCandidates("user@访问evil.com"), []);
 });
 
 test("ordinary dotted text in CJK is not a host", () => {
@@ -275,6 +279,9 @@ test("canonicalHostnames names the bad entries and only those", () => {
     () => canonicalHostnames(["ok.example.com", "example..com"], "Refusing to start: X"),
     /^Error: Refusing to start: X entries must be hostnames \(no scheme\/port\/wildcard\); invalid: "example\.\.com" \(empty label/,
   );
+  // A Unicode original-form entry stays out: the list side is punycode-only,
+  // while the candidate side folds through IDNA — one alphabet on each side.
+  assert.throws(() => canonicalHostnames(["evil.中国"], "p"), /contains a character a hostname cannot have/);
   // The valid entry beside it must not be reported, and must not print "(undefined)":
   // the function filters for itself instead of trusting the caller to pre-filter.
   try {

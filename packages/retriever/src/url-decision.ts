@@ -4,9 +4,8 @@
 // their own shape. A bare domain counts as a host, or `site:bad.com` walks
 // around the list.
 //
-// Design: a bare IDN is the same site as its scheme spelling — every path folds
-// through `new URL()`'s IDNA to one punycoded host. Prose glued around a domain
-// is peeled off both ends: the site the words name is what gets judged.
+// Design: bare IDN and scheme spellings fold to the same host; prose glued
+// around the domain peels off; the list side stays punycode-only.
 //
 // Design: no dependencies on purpose — this module is bundled into hook
 // processes, and the retriever barrel would drag typebox in.
@@ -62,9 +61,11 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 // Latin-script letters and marks are one word with their ASCII core
 // (`münchen`, `café`); any other script rammed against ASCII (`看example`) is
-// prose around the domain.
-const LATIN_LABEL = "[\\p{Script=Latin}\\p{M}A-Za-z0-9-]";
-const LATIN_ONLY = /^[\p{Script=Latin}\p{M}]+$/u;
+// prose around the domain. One site-rune predicate, four consumers: the bare
+// matcher, the Latin-only prose test, the peel and the shave.
+const SITE_RUNE = /^[\p{Script=Latin}A-Za-z0-9-]$/u;
+const LATIN_LABEL = SITE_RUNE.source.slice(1, -1);
+const LATIN_ONLY = new RegExp("^" + LATIN_LABEL + "+$", "u");
 
 // Bare candidates: at least two dot-separated runs, optional port and path. The
 // path stops at any non-ASCII byte, so `看example.com/a这个` yields
@@ -136,7 +137,7 @@ function emailFront(text: string, start: number): boolean {
 function stripProsePrefix(run: string): string {
   let at = 0;
   for (const ch of run) {
-    if (/^[\p{Script=Latin}A-Za-z0-9-]$/u.test(ch)) break;
+    if (SITE_RUNE.test(ch)) break;
     at += ch.length;
   }
   return at === 0 ? "" : run.slice(at);
@@ -284,7 +285,7 @@ function shaveToTld(authority: string): string | null {
   for (let cut = runes.length - 1; cut > lastDot + 1; cut--) {
     // Latin and ASCII runes are the site's own tail (config.toml stays a file):
     // shaving stops when the runes it would cut off stop being other-script prose.
-    if (/^[\p{Script=Latin}A-Za-z0-9-]$/u.test(runes[cut])) break;
+    if (SITE_RUNE.test(runes[cut])) break;
     candidates.push(runes.slice(0, cut).join(""));
   }
   let attempts = 0;
@@ -299,8 +300,19 @@ function shaveToTld(authority: string): string | null {
   return null;
 }
 
+/** The authority back to, and excluding, its last fold-dot separator — the
+ * label-drop step of the bare pass; null when no separator exists at all. */
+function stripLastLabel(authority: string): string | null {
+  const runes = [...authority];
+  for (let i = runes.length - 1; i > 0; i--) {
+    if (IDN_DOT.test(runes[i])) return runes.slice(0, i).join("");
+  }
+  return null;
+}
+
 function bareHost(candidate: string): HostCandidate | null {
-  let { head, rest } = splitAuthority(trimPunctuation(candidate));
+  const { head: firstHead, rest } = splitAuthority(trimPunctuation(candidate));
+  let head = firstHead;
   let shavedOnce = false;
   // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
   // label words, not a TLD. Dropping tail labels tries again; prose tails are
@@ -330,10 +342,9 @@ function bareHost(candidate: string): HostCandidate | null {
         const shaved = shaveToTld(authority);
         if (shaved !== null) { head = shaved + port; continue; }
       }
-      let sep = authority.length - 1;
-      while (sep > 0 && !IDN_DOT.test(authority[sep])) sep--;
-      if (sep <= 0) return null;
-      head = authority.slice(0, sep) + port;
+      const trimmed = stripLastLabel(authority);
+      if (trimmed === null) return null;
+      head = trimmed + port;
       continue;
     }
     if (!urlMarked && NON_SITE_TLDS[tld] === true) return null;
