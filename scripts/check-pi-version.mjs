@@ -7,7 +7,8 @@
 // `catalog:`, and pnpm-lock.yaml must resolve every reference to that same base
 // version. The ten manifest declarations are also part of the pin: removing one
 // is a change the gate should see, not a silent shrink of the surface it
-// watches.
+// watches. A workspace manifest without a name cannot be scanned at all, so it
+// stops the check (exit 2) instead of passing unseen.
 //
 // Usage:
 //   node scripts/check-pi-version.mjs
@@ -216,8 +217,6 @@ function declarationsOf(pkg) {
       const value = String(deps[name]);
       const first = declared.get(name);
       if (first) {
-        // The same value in two fields is the normal library shape (peer +
-        // dev for local tests); only two different values hide a literal.
         if (first.value !== value) {
           duplicates.push({
             name,
