@@ -177,6 +177,22 @@ test("ans llm set 的文件 baseUrl + 文件坏 api 时让人改这一行（#914
   });
 });
 
+test("ans llm set 的文件 baseUrl + 文件空 api 时也让人改这一行（#914）", async () => {
+  await withCleanHome(async (home) => {
+    mkdirSync(join(home, ".ans"), recursive: true);
+    writeFileSync(
+      join(home, ".ans", "config.toml"),
+      '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\napi = ""\n',
+      "utf8",
+    );
+    const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Custom endpoint from the user config file has an invalid api value/);
+    assert.match(out, /change api = "chat" \(or messages \/ responses\) under \[llm\]/);
+    assert.doesNotMatch(out, /add a line api/, "TOML cannot repeat the api key");
+  });
+});
+
 test("ans llm set 的文件 baseUrl + env 坏 api 时让人改环境变量（#914）", async () => {
   await withCleanHome(async (home) => {
     mkdirSync(join(home, ".ans"), { recursive: true });
