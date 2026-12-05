@@ -1,14 +1,14 @@
-// Shared scaffolding for the PI contract group (#910).
+// Shared scaffolding for the PI contract group.
 //
 // AgentSession, its JSONL record, extension payloads and the tool registry are
 // the real pi-coding-agent objects; only the network and model reply are
-// scripted. A mismatch reports the first drift with expected/actual and the PI
-// versions actually installed.
+// scripted. A mismatch reports expected/actual and the PI versions installed.
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { findPackageJSON } from "node:module";
+import assert from "node:assert/strict";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type {
   AgentSession,
@@ -31,20 +31,11 @@ const CONTRACT_MODEL_ID = "contract-model";
 /** The version actually installed, read from the resolved package rather than the manifest pin. */
 function installedVersion(pkg: string): string {
   try {
-    const url = (import.meta as any).resolve(pkg) as string;
-    let dir = dirname(fileURLToPath(url));
-    while (true) {
-      const candidate = join(dir, "package.json");
-      if (existsSync(candidate)) {
-        const manifest = JSON.parse(readFileSync(candidate, "utf8")) as { name?: string; version?: string };
-        if (manifest.name === pkg && typeof manifest.version === "string") return manifest.version;
-      }
-      const parent = dirname(dir);
-      if (parent === dir) break;
-      dir = parent;
-    }
-  } catch { /* not resolvable: the report says "unresolved" instead of a version */ }
-  return "unresolved";
+    const manifestPath = findPackageJSON(pkg, import.meta.url);
+    if (!manifestPath) return "unresolved";
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { version?: string };
+    return typeof manifest.version === "string" ? manifest.version : "unresolved";
+  } catch { return "unresolved"; }
 }
 
 /** `pi-coding-agent 1.8.0, pi-agent-core 1.8.0, pi-ai 1.8.0` — the three packages a drift must name. */
@@ -106,7 +97,6 @@ async function buildContractHarness(cwd: string, options: ContractHarnessOptions
     refreshOnCreate: false,
     allowModelNetwork: false,
   });
-  const modelId = CONTRACT_MODEL_ID;
   const api: any = "openai-completions";
   modelRuntime.registerProvider(CONTRACT_PROVIDER, {
     name: "AnySearch contract probe",
@@ -114,8 +104,8 @@ async function buildContractHarness(cwd: string, options: ContractHarnessOptions
     apiKey: "contract-provider-key",
     api,
     models: [{
-      id: modelId,
-      name: modelId,
+      id: CONTRACT_MODEL_ID,
+      name: CONTRACT_MODEL_ID,
       api,
       input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -128,8 +118,8 @@ async function buildContractHarness(cwd: string, options: ContractHarnessOptions
       return options.stream(model, context, streamOptions);
     },
   });
-  const model = modelRuntime.getModel(CONTRACT_PROVIDER, modelId);
-  if (!model) throw new Error("the synthetic provider did not expose " + modelId);
+  const model = modelRuntime.getModel(CONTRACT_PROVIDER, CONTRACT_MODEL_ID);
+  if (!model) throw new Error("the synthetic provider did not expose " + CONTRACT_MODEL_ID);
 
   const settingsManager = sdk.SettingsManager.inMemory(
     options.compaction ? { compaction: options.compaction } : {},
@@ -257,11 +247,11 @@ export function contractErrorStream(marker: string): any {
 }
 
 /** A retriever stub with one result; the network stays out of the contract. */
-export function contractRetriever(url = "https://probe.example/a"): RetrieverPort {
+export function contractRetriever(): RetrieverPort {
   return {
     async search(): Promise<FusedEnvelope> {
       return {
-        results: [{ url, title: "probe result", snippet: "probe snippet", source: "tavily" }],
+        results: [{ url: "https://probe.example/a", title: "probe result", snippet: "probe snippet", source: "tavily" }],
         answers: [],
         metadata: {
           providersQueried: ["tavily"],
@@ -343,7 +333,7 @@ export async function drainEvents(iterable: AsyncIterable<any>): Promise<any[]> 
 function normalizeContractValue(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
     if (key === "timestamp") return "<timestamp>";
-    if (key === "cwd" || key === "path" || key === "sessionFile") return "<temp-path>";
+    if (key === "cwd") return "<temp-path>";
     if (key === "id") {
       if (/^ans-[0-9a-f]{32}$/.test(value)) return "<session-handle>";
       if (/^[0-9a-f]{8}$/.test(value)) return "<entry-id>";
@@ -365,69 +355,36 @@ export function expectNormalized(label: string, actual: unknown, expected: unkno
   expectSame(label, normalizeContractValue(actual), normalizeContractValue(expected));
 }
 
-function formatValue(value: unknown): string {
-  if (typeof value === "string") return JSON.stringify(value);
-  if (value === undefined) return "undefined";
-  try { return JSON.stringify(value); } catch { return String(value); }
+/** Run one assertion and name the installed PI versions when it fails. */
+function withVersions(run: () => void): void {
+  try {
+    run();
+  } catch (error) {
+    if (error instanceof Error) error.message += " (" + CONTRACT_PI_VERSIONS + ")";
+    throw error;
+  }
 }
 
-/**
- * The first field that differs, with its path. It walks the projected shapes
- * the tests pass (never a whole PI event), so the report is one line instead of
- * a wall of unchanged data.
- */
-function firstDrift(actual: unknown, expected: unknown, path = "$"): string | undefined {
-  if (Object.is(actual, expected)) return undefined;
-  if (Array.isArray(actual) || Array.isArray(expected)) {
-    if (!Array.isArray(actual) || !Array.isArray(expected)) {
-      return path + ": expected " + formatValue(expected) + ", actual " + formatValue(actual);
-    }
-    if (actual.length !== expected.length) {
-      return path + ".length: expected " + expected.length + ", actual " + actual.length;
-    }
-    for (let index = 0; index < expected.length; index++) {
-      const drift = firstDrift(actual[index], expected[index], path + "[" + index + "]");
-      if (drift) return drift;
-    }
-    return undefined;
-  }
-  if (actual && expected && typeof actual === "object" && typeof expected === "object") {
-    const keys = new Set([...Object.keys(expected as object), ...Object.keys(actual as object)]);
-    for (const key of keys) {
-      const drift = firstDrift((actual as any)[key], (expected as any)[key], path + "." + key);
-      if (drift) return drift;
-    }
-    return undefined;
-  }
-  return path + ": expected " + formatValue(expected) + ", actual " + formatValue(actual);
-}
-
-/** Assert one contract field, reporting the first drift and the installed PI versions. */
+/** Assert one contract field; a mismatch shows expected/actual and the installed PI versions. */
 export function expectSame(label: string, actual: unknown, expected: unknown): void {
-  const drift = firstDrift(actual, expected);
-  if (drift) throw new Error(label + ": " + drift + " (" + CONTRACT_PI_VERSIONS + ")");
+  withVersions(() => assert.deepStrictEqual(actual, expected, label));
 }
 
 export function expectTrue(label: string, actual: boolean): void {
-  expectSame(label, actual, true);
+  withVersions(() => assert.equal(actual, true, label));
 }
 
 export function expectAtLeast(label: string, actual: number, minimum: number): void {
-  if (!(actual >= minimum)) {
-    throw new Error(label + ": expected >= " + minimum + ", actual " + actual + " (" + CONTRACT_PI_VERSIONS + ")");
-  }
+  withVersions(() => assert.ok(actual >= minimum, label + ": expected >= " + minimum + ", actual " + actual));
 }
 
 export function expectIncludes(label: string, haystack: string, needle: string): void {
-  if (!haystack.includes(needle)) {
-    throw new Error(label + ": expected a value containing " + JSON.stringify(needle) +
-      ", actual " + JSON.stringify(haystack.slice(0, 240)) + " (" + CONTRACT_PI_VERSIONS + ")");
-  }
+  withVersions(() => assert.ok(haystack.includes(needle),
+    label + ": expected a value containing " + JSON.stringify(needle) +
+    ", actual " + JSON.stringify(haystack.slice(0, 240))));
 }
 
 export function expectMatch(label: string, actual: unknown, pattern: RegExp): void {
-  if (typeof actual !== "string" || !pattern.test(actual)) {
-    throw new Error(label + ": expected a value matching " + pattern + ", actual " + formatValue(actual) +
-      " (" + CONTRACT_PI_VERSIONS + ")");
-  }
+  withVersions(() => assert.match(actual as string, pattern,
+    label + ": expected a value matching " + pattern));
 }
