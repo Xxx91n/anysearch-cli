@@ -173,7 +173,7 @@ export function findPiSessionRecord(dir: string, key: string): string | undefine
 /**
  * The newest session-record format this build understands.
  *
- * PI's own `CURRENT_SESSION_VERSION` is 3 for the 1.5.1 release we run. The
+ * PI's own `CURRENT_SESSION_VERSION` is 3 for the 1.8.0 release we run. The
  * constant is copied rather than imported because importing the SDK at module
  * load would pay its multi-second evaluation for every command; the
  * test suite pins the two values together so a PI bump shows up as a failure

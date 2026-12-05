@@ -21,10 +21,10 @@
   "dependencies": {
     "@anysearch-cli/retriever": "workspace:*",
     "@anysearch-cli/store": "workspace:*",
-    "@earendil-works/pi-agent-core": "1.5.1",
-    "@earendil-works/pi-ai": "1.5.1",
+    "@earendil-works/pi-agent-core": "1.8.0",
+    "@earendil-works/pi-ai": "1.8.0",
     "@sinclair/typebox": "^0.34.52",
-    "@earendil-works/pi-coding-agent": "1.5.1"
+    "@earendil-works/pi-coding-agent": "1.8.0"
   },
   "devDependencies": {
     "tsx": "^4.19.0",

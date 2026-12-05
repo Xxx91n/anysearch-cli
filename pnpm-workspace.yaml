@@ -39,17 +39,22 @@ overrides:
   # 别往下调，调回去等于把洞放回来。
   zod: ">=4.6.6"
   # c8 的 test-exclude 带进 minimatch 10.2.6（GHSA-g3hv-75wg-m249，<11.0.1 全中）。
-  # 全树钉而不是只钉 test-exclude：pi-coding-agent 自己钉了 11.0.3，那条链上有长通配符
-  # 二次编译的洞（GHSA-cf2h-pxjq-68xw），下限 11.0.7，所以要一起抬起来。
-  # 另有 GHSA-3924-r96c-gp9w：__proto__ 污染共享 matcher 缓存，>=11.0.6 且 <=11.0.9
-  # 都中，下限 11.0.10。
+  # 全树钉而不是只钉 test-exclude，因为有两处要躲：
+  # - GHSA-cf2h-pxjq-68xw：长通配符二次编译，下限 11.0.7；
+  # - GHSA-3924-r96c-gp9w：__proto__ 污染共享 matcher 缓存，>=11.0.6 且 <=11.0.9 都中，
+  #   下限 11.0.10。
   # glob 与 minimatch 必须同代（glob 13 读不了 minimatch 11 的 set 结构），两条都写死
   # 精确版本，升级时一起改，改完重生成锁文件。
   'test-exclude>glob': '14.0.6'
   minimatch: '11.0.10'
-  # cross-spawn 7.0.6 在 Windows 跑批处理有命令注入洞（GHSA-ghv9-86vm-4v8m），
-  # pi-coding-agent / pi-mcp 精确写死 7.0.6 单刷锁文件升不掉；钉 7.1.2 同时避开
-  # 7.1.0 漏修（GHSA-w3gc-668g-rf8f）、%~dp0 回归和纯 ESM 的 8.0.0。上游放开 >=7.1.2 后删除。
+  # cross-spawn 7.0.6 在 Windows 跑批处理有命令注入洞（GHSA-ghv9-86vm-4v8m）；
+  # 钉 7.1.2 同时避开 7.1.0 漏修（GHSA-w3gc-668g-rf8f）、%~dp0 回归和纯 ESM 的 8.0.0。
+  # pi-coding-agent / pi-mcp 自己声明的是写死的 7.1.2（核对要看上游 package.json：
+  # 锁文件里显示的是这条 override 改写后的值，看不出上游写了什么）。
+  # 所以这条只给声明成范围的依赖方兜底，现在是 @modelcontextprotocol/sdk（^7.0.5）
+  # 和 foreground-child（^7.0.6）；新引入 cross-spawn 的包也归它管。
+  # 退场条件：动到这些依赖方时顺手核一次——摘掉这条、重生成锁文件后 cross-spawn 仍全部
+  # 解析到 >=7.1.2，就可以删。
   cross-spawn: '7.1.2'
   '@deepseek-ai/cordis': 'catalog:'
   '@deepseek-ai/dsh-agent': 'catalog:'
