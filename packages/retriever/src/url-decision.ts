@@ -121,6 +121,15 @@ function isProseGlue(run: string): boolean {
     });
 }
 
+/** An `@` in front of the host shape, even under glued non-ASCII prose, makes
+ * the whole thing an email or userinfo, not a site to judge — one rule for
+ * the bare pass, the IDN pass and their peel. */
+function emailFront(text: string, start: number): boolean {
+  let front = start;
+  while (front > 0 && text.charCodeAt(front - 1) >= 0x80) front--;
+  return front > 0 && text[front - 1] === "@";
+}
+
 /** The front of a run that another script's prose glued on (访问evil.中国),
  * scrolled to where the IDN begins; empty when nothing usable remains. */
 function stripProsePrefix(run: string): string {
@@ -267,7 +276,9 @@ function shaveToTld(authority: string): string | null {
   const runes = [...authority];
   for (let cut = runes.length - 1; cut > 0 && runes.length - cut < 32; cut--) {
     if (/^[\p{Script=Latin}A-Za-z0-9.-]$/u.test(runes[cut])) break;
-    const candidate = normalizeHostname(runes.slice(0, cut).join(""));
+    const candidate = normalizeHostname(
+      runes.slice(0, cut).join("").replace(/^[.\u3002\uFF0E\uFF61]+|[.\u3002\uFF0E\uFF61]+$/g, ""),
+    );
     const host = toPunycodeHost(candidate);
     if (host === null || !validHost(host)) continue;
     const tld = host.slice(host.lastIndexOf(".") + 1);
@@ -278,6 +289,10 @@ function shaveToTld(authority: string): string | null {
 
 function bareHost(candidate: string): HostCandidate | null {
   let { head, rest } = splitAuthority(trimPunctuation(candidate));
+  // The shave is a privilege of runs that could name an ASCII site at all:
+  // pure prose with no ASCII letter (今天很好。记得带伞) pays one fold and stops.
+  const mayShave = /[A-Za-z0-9]/.test(candidate);
+  let shavedOnce = false;
   // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
   // label words, not a TLD. Dropping tail labels tries again; prose tails are
   // short, so five attempts bound a pathological run to the same no-candidate
@@ -300,10 +315,13 @@ function bareHost(candidate: string): HostCandidate | null {
     if (!TLD_SNAPSHOT.has(tld)) {
       if (drops >= 4) return null;
       // Prose glued straight onto the final label (`evil.中国了解详情` is one
-      // label): shave its trailing runes until the snapshot answers, then fall
-      // back to dropping the label whole.
-      const shaved = shaveToTld(authority);
-      if (shaved !== null) { head = shaved + port; continue; }
+      // label): one shave per run, only for runs that could name an ASCII
+      // site; the label drop follows whole.
+      if (!shavedOnce && mayShave) {
+        shavedOnce = true;
+        const shaved = shaveToTld(authority);
+        if (shaved !== null) { head = shaved + port; continue; }
+      }
       let sep = authority.length - 1;
       while (sep > 0 && !IDN_DOT.test(authority[sep])) sep--;
       if (sep <= 0) return null;
@@ -350,13 +368,11 @@ export function hostCandidates(text: string): HostCandidate[] {
     for (const match of text.matchAll(matcher)) {
       const start = match.index;
       let runText = match[0];
+      // An `@` shielding the run's front is an email/userinfo shape; the peel
+      // would step past the lookbehind, so both passes crawl back over the
+      // non-ASCII stretch and refuse to resurrect it.
+      if (emailFront(text, start)) continue;
       if (isIdnPass) {
-        // An `@` shielding this run's front is an email or userinfo shape the
-        // peel would step past: crawl back over the non-ASCII stretch and
-        // refuse to resurrect it.
-        let front = start;
-        while (front > 0 && text.charCodeAt(front - 1) >= 0x80) front--;
-        if (front > 0 && text[front - 1] === "@") continue;
         if (!NON_ASCII.test(runText) || isProseGlue(runText)) {
           // Prose in another script glued onto the front of the run
           // (`访问evil.中国`) names the domain all the same; peel it off, the

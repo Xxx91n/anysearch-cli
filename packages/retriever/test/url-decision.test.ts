@@ -192,6 +192,14 @@ test("long tails and bounded caps", () => {
   // Fake-TLD Latin tails never assemble a site: Latin stops the shave and the
   // label drops run out at four, leaving the non-site guard to answer.
   assert.deepEqual(hostCandidates("访问 evil.foo.bar.baz.qux.quux"), []);
+  // The 32-rune shave bound inside one long label: the cap stops inside it,
+  // four label drops leave the same shape, zero candidates — on purpose.
+  assert.deepEqual(hostCandidates("访问 evil.中国。一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十。二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二二。三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三三。四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四四。五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五五"), []);
+  // Shaving down to a lone label spends the validHost guard (a host needs a
+  // dot), so the shave bails and the drop follows it to the same zero.
+  assert.deepEqual(hostCandidates("访问 evil.中文很忙"), []);
+  // Pure prose with no ASCII letter never earns a shave: one fold and done.
+  assert.deepEqual(hostCandidates("今天很好。记得带伞"), []);
 });
 
 test("a bare scheme-less host in prose is judged like a URL", () => {
