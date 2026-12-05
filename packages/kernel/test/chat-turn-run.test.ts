@@ -36,7 +36,7 @@ import { makeHostEnv } from "../src/host-env";
 import type { TaskBudgetWiring } from "../src/task-budget";
 import type { CompositionResult } from "../src/composition";
 import type { DomainConfigPort, RetrieverPort, Query, BudgetLedgerPort } from "../src/ports";
-import type { LlmSession } from "../src/llm-init";
+import type { LlmSession } from "../src/llm-port";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 
 let passed = 0, failed = 0;

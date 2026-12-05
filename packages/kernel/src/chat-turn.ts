@@ -18,7 +18,7 @@ import type {
 import type { SummaryUsage } from "./usage";
 import type { RunContextUsage, RunUsage, RuntimeErrorReason, SummaryRebuildReport } from "./runtime";
 import type { CompositionResult } from "./composition";
-import type { LlmSession } from "./llm-init";
+import type { LlmSession } from "./llm-port";
 import type { HostEnv } from "./host-env";
 import { PiAgentRuntime, type AskHuman, type BudgetWiring, type SessionWiring } from "./pi-runtime";
 import { piSessionOptions } from "./pi-session";

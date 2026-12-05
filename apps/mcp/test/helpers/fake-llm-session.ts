@@ -1,0 +1,49 @@
+// A fake LLM session for tests that do not wire a real provider. PI's
+// `streamSimple` or a hand-written generator can be passed as `streamFn`; the
+// helper casts that slot once, and the model/registry slots use the port's own
+// types so callers stay free of PI imports.
+import type { LlmSession, ModelDescriptor, ModelsPort, StreamPort } from "@anysearch-cli/kernel";
+
+export interface FakeLlmSessionOptions {
+  /** Identity fields default to a harmless fake; callers usually pass a PI record. */
+  model?: Partial<ModelDescriptor> & { id: string };
+  /**
+   * Both shapes are accepted; this package's tests are not typechecked
+   * (`tsc` includes `src/**` only), so the slot stays loose on purpose.
+   */
+  streamFn?: unknown;
+  models?: ModelsPort;
+  apiKey?: string | undefined;
+  contextWindow?: number | undefined;
+  providerName?: string;
+  modelName?: string;
+}
+
+/** A session that answers nothing unless the test supplies a stream. */
+export function fakeLlmSession(options: FakeLlmSessionOptions = {}): LlmSession {
+  const model: ModelDescriptor = {
+    name: options.model?.id ?? "fake-model",
+    provider: "fake",
+    api: "openai-completions",
+    ...options.model,
+  };
+  return {
+    model,
+    streamFn: (options.streamFn ?? (() => emptyStream())) as unknown as StreamPort,
+    // The default lookup answers exactly the model this session carries, so a
+    // test that asks for an unknown summary model gets "not found" instead of
+    // the main model by accident.
+    models: options.models ?? {
+      getModel: (provider, id) => (provider === model.provider && id === model.id ? model : undefined),
+    },
+    providerName: options.providerName ?? model.provider,
+    modelName: options.modelName ?? model.id,
+    ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
+    ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
+  };
+}
+
+/** A stream that ends without an event. */
+async function* emptyStream(): AsyncGenerator<never> {
+  // no events
+}

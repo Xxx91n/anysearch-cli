@@ -5,8 +5,9 @@
 // Consumers: CLI chat command, MCP server ans_chat tool, plugin server.
 
 import { createModels, createProvider, lazyApi, envApiKeyAuth } from "@earendil-works/pi-ai";
-import type { Model } from "@earendil-works/pi-ai";
+import type { Model, Models } from "@earendil-works/pi-ai";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
+import type { LlmSession, StreamPort } from "./llm-port";
 
 export interface LlmSessionOptions {
   provider: string;
@@ -79,20 +80,9 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
   responses: "openai-responses",
 };
 
-export interface LlmSession {
-  model: Model<string>;
-  streamFn: ReturnType<typeof createModels>["streamSimple"];
-  models: ReturnType<typeof createModels>;
-  providerName: string;
-  modelName: string;
-  apiKey?: string;
-  /**
-   * #113: the REAL context window, or undefined when it is unknown (custom
-   * endpoint without LlmSessionOptions.contextWindow). `model.contextWindow`
-   * always carries a number for pi-ai request budgeting, so it cannot be used
-   * to distinguish "known 128000" from "unknown -> 128000 placeholder".
-   */
-  contextWindow?: number;
+/** Bind PI's streamSimple as the port. The double assertion is unchecked: a PI signature change lands here silently. */
+function piStream(models: Models): StreamPort {
+  return models.streamSimple.bind(models) as unknown as StreamPort;
 }
 
 // provider registry — delegates to pi-ai provider factories.
@@ -161,7 +151,15 @@ export async function createLlmSession(opts: LlmSessionOptions): Promise<LlmSess
     // no env reads in kernel — the caller (CLI chat/consolidate) passes ANS_LLM_API_KEY explicitly.
     const apiKey = opts.apiKey;
     const resolvedModel = (epModels.getModel(opts.provider, opts.model) ?? model) as Model<string>;
-    return { model: resolvedModel, streamFn: epModels.streamSimple.bind(epModels), models: epModels, providerName: opts.provider, modelName: opts.model, apiKey, contextWindow: customWindow } as LlmSession;
+    return {
+      model: resolvedModel,
+      streamFn: piStream(epModels),
+      models: epModels,
+      providerName: opts.provider,
+      modelName: opts.model,
+      apiKey,
+      contextWindow: customWindow,
+    };
   }
 
   const factoryLoader = PROVIDER_FACTORIES[opts.provider];
@@ -178,7 +176,7 @@ export async function createLlmSession(opts: LlmSessionOptions): Promise<LlmSess
     throw new Error(`Model not found: ${opts.provider}/${opts.model}`);
   }
 
-  const streamFn = models.streamSimple.bind(models);
+  const streamFn = piStream(models);
   // step 7 (chore): the kernel never reads provider env — opts.apiKey only.
   // Provider env fallback (OPENAI_/ANTHROPIC_/GOOGLE_API_KEY) lives inside pi-ai's ProviderAuth.
   const apiKey = opts.apiKey;

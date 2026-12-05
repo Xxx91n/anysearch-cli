@@ -13,6 +13,7 @@ import {
   type RunWiring,
 } from "../../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../../src/ports";
+import { TEST_MODEL_DESCRIPTOR } from "./model";
 
 const runtimeCwd = mkdtempSync(join(tmpdir(), "ans-runtime-cwd-"));
 const storeDirs: string[] = [];
@@ -58,7 +59,7 @@ export function makeStream() {
     };
     return {
       async *[Symbol.asyncIterator]() {
-        yield { type: "done", message, partial: message };
+        yield { type: "done" as const, message, partial: message };
       },
       result: async () => message,
     };
@@ -84,7 +85,12 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     domain: { ...domain, config: domain?.config ?? makeDomain() },
     // Merge the whole ModelWiring: dropping apiKey/getApiKey/models/contextWindow
     // here would silently change the path under test.
-    model: { ...model, model: model?.model ?? { id: "test", provider: "test" }, stream: model?.stream ?? makeStream() },
+    model: {
+      ...model,
+      // Shallow copy of the default: top-level edits cannot leak into the next test.
+      model: model?.model ?? { ...TEST_MODEL_DESCRIPTOR },
+      stream: model?.stream ?? makeStream(),
+    },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },
     session: session ?? { kind: "none" },
     // No budget means "not metered"; a session test that wants billing must pass

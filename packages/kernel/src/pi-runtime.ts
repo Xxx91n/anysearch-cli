@@ -23,6 +23,7 @@ import { loadPiCodingAgent } from "./pi-sdk";
 import type { ChatAttemptContext } from "./chat-attempt";
 import { PI_TOOL_STARTED, PI_TURN_STARTED, PI_TURN_COMPLETED } from "./pi-session-recovery";
 import { findPiSessionRecord, judgePiSessionRecord, repairPiSessionTornTail } from "./pi-session";
+import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 import {
   acquireSessionLock,
   ensurePrivateSessionDir,
@@ -444,9 +445,14 @@ export interface DomainWiring {
 
 /** The model client and the knobs that describe it. */
 export interface ModelWiring {
-  model: unknown; // pi-ai Model instance
-  stream: unknown; // models.streamSimple.bind(models)
-  models?: unknown; // Models object for summary generation
+  model: ModelDescriptor;
+  /**
+   * The {@link StreamPort}, opaque here on purpose: PI's session machinery also
+   * hands this slot a hanging promise in cancellation tests, and the only
+   * consumers (pipeline, gate) cast it at their own seam.
+   */
+  stream: unknown;
+  models?: ModelsPort; // catalog lookup for the independent summary model
   /** API key handed to the PI provider registration; never logged. */
   apiKey?: string;
   getApiKey?: () => Promise<string | undefined>;
@@ -959,8 +965,14 @@ export class PiAgentRuntime {
     this.opts = opts;
     this.wiring = resolveWiring(opts);
 
-    const taskStream = opts.budget.kind === "task" && opts.budget.enforcePerCall
-      ? this.budgetedModelStream(opts.model.stream as StreamFunction, opts.budget.scope)
+    // The wiring's stream slot stays opaque (PI's agent loop and tests hand it
+    // shapes that are not the port); this is the one place it is named.
+    const streamPort = opts.model.stream as StreamPort;
+    const taskStream: StreamPort | undefined = opts.budget.kind === "task" && opts.budget.enforcePerCall
+      // The budget wrapper speaks PI's stream shape; it is the one place a
+      // budgeted request is counted before dispatch. The pipeline and gate only
+      // call it, so the shape it hands back is our port's.
+      ? this.budgetedModelStream(streamPort as unknown as StreamFunction, opts.budget.scope) as unknown as StreamPort
       : undefined;
     // constructor internally creates pipeline + gate instances.
     // The caller supplies the wiring; caller opts unchanged.
@@ -975,11 +987,11 @@ export class PiAgentRuntime {
       const memory = this.wiring.memory;
       this.pipeline = new MemoryPipeline({
         store: memory.archive.store,
-        models: opts.model.models as any,
+        models: opts.model.models,
         retriever: this.scopedRetriever,
         domain: opts.domain.config,
-        model: opts.model.model as any,
-        streamFn: taskStream ?? opts.model.stream,
+        model: opts.model.model,
+        streamFn: taskStream ?? streamPort,
         sessionId: memory.archive.sessionId,
         getApiKey: opts.model.getApiKey,
         contextWindow: opts.model.contextWindow,
@@ -990,8 +1002,8 @@ export class PiAgentRuntime {
     this.gate = new SufficiencyEvaluator({
       retriever: this.scopedRetriever,
       domain: opts.domain.config,
-      streamFn: taskStream ?? opts.model.stream,
-      model: opts.model.model as any,
+      streamFn: taskStream ?? streamPort,
+      model: opts.model.model,
       getApiKey: opts.model.getApiKey,
       // #259: the reround indexes into the same archive as the search tool.
       // Same gate as the pipeline above (store + sessionId); a half-wired
@@ -1344,6 +1356,8 @@ export class PiAgentRuntime {
         writeSessionRecord(() => sessionManager.appendCustomEntry(PI_TURN_STARTED));
         turnStarted = true;
       }
+      // The kernel speaks our port; PI's agent loop speaks this shape. Crossing
+      // back here is the same seam `llm-init` owns on the way in.
       return (streamFn as StreamFunction)(providerModel, context, options);
     };
     const providerStream = perCallBudget

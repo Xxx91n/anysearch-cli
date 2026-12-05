@@ -9,14 +9,16 @@
 
 import { computeSufficiency } from "./engine";
 import type { RetrieverPort, DomainConfigPort } from "./ports";
-import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
+import type { ModelDescriptor, StreamPort } from "./llm-port";
+import { collectStream } from "./stream-collect";
+import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, redactSecrets, writeStderrDiagnostic, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import { MAX_SUFFICIENCY_REROUNDS, isValidSufficiencyRerounds } from "@anysearch-cli/store";
 
 export interface SufficiencyEvaluatorDeps {
   retriever: RetrieverPort;
   domain: DomainConfigPort;
-  streamFn: any;
-  model: any;
+  streamFn: StreamPort;
+  model: ModelDescriptor;
   getApiKey?: () => Promise<string | undefined>;
   // #259: the same archive writer the search tool uses. The gate's reround is a
   // real internal search whose results reach the next provider request, so they
@@ -106,7 +108,7 @@ export class SufficiencyEvaluator {
     // reround while running zero rounds (#493).
     const maxRerounds = domain.compaction?.sufficiencyMaxRerounds ?? 1;
     if (!isValidSufficiencyRerounds(maxRerounds)) {
-      process.stderr.write("[anysearch] compaction.sufficiencyMaxRerounds 不是 0.." + MAX_SUFFICIENCY_REROUNDS + " 的整数，本次跳过补搜。\n");
+      writeStderrDiagnostic("[anysearch] compaction.sufficiencyMaxRerounds 不是 0.." + MAX_SUFFICIENCY_REROUNDS + " 的整数，本次跳过补搜。\n");
       return empty;
     }
     if (maxRerounds === 0) return empty;
@@ -139,8 +141,6 @@ export class SufficiencyEvaluator {
         { role: "user" as const, content: "Original query: " + (envelope.query || envelope._query || "") + "\n\nResults: " + (envelope.results || []).slice(0, 5).map((r: any) => r.title + ": " + (r.snippet || "").slice(0, 200)).join("\n") + "\n\nSufficiency verdict: " + suff.verdict + "\n\nWhat is missing? Write a single search query to fill the gap:" },
       ];
 
-      if (!streamFn || !model) return empty;
-
       // judgment-input assertion boundary 4/5 — sufficiency judge pre-call.
       assertJudgmentInput(
         {
@@ -151,22 +151,25 @@ export class SufficiencyEvaluator {
         "sufficiency-judge",
       );
 
-      let gapQuery = "";
+      let gapQuery: string;
       const apiKey = await getApiKey?.();
-      // 1.5.1 stream contract: streamFn(model, context, options). The old
-      // 0.84.2 shape passed a single {model, messages} object.
-      try {
-        const stream = streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope });
-        for await (const chunk of stream) {
-          if (chunk?.type === "text_delta" && typeof chunk.delta === "string") gapQuery += chunk.delta;
-          else if (chunk?.type === "text" && chunk.text) gapQuery += chunk.text;
-          else if (chunk?.type === "error") throw new Error("Gap model request failed");
-          else if (chunk?.delta) gapQuery += chunk.delta;
+      // 1.5.1 stream contract: one call, one event stream. `collectStream`
+      // folds the factory's synchronous throw, a throw mid-read and an `error`
+      // event into one `accepted` verdict, so none of them escapes as an
+      // exception. A `length` cut also lands here: the question is unfinished,
+      // not the request failed, and the log below says which.
+      const collected = await collectStream(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
+      if (!collected.accepted) {
+        if (!scope?.aborted) {
+          const what = collected.failed ? "模型请求失败" : "模型答复被截断";
+          const detail = collected.errorMessage
+            ? "：" + redactSecrets(collected.errorMessage, { keepEnvNames: true })
+            : "";
+          writeStderrDiagnostic("[anysearch] 补搜前的" + what + "，已跳过补搜" + detail + "。\n");
         }
-      } catch {
-        if (!scope?.aborted) process.stderr.write("[anysearch] 补搜前的模型请求失败，已跳过补搜。\n");
         return empty;
       }
+      gapQuery = collected.text;
       gapQuery = gapQuery.trim().replace(/^["']|["']$/g, "");
       if (gapQuery.length <= 3) return empty;
 

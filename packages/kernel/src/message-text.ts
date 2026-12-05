@@ -178,8 +178,12 @@ export function mapAssistantMessageEvent(
   ame: { type?: string; delta?: unknown; content?: unknown; text?: unknown } | undefined,
   state: { textSeen: boolean },
 ): AgentEvent | null {
-  if (ame?.type === "text_delta" && typeof ame.delta === "string") {
-    state.textSeen = true;
+  // A leading whitespace chunk is a placeholder: drop it so the real reply does
+  // not start with a stray space, and leave `text_end` free to fill in. Once the
+  // answer has started, whitespace is part of it and is emitted.
+  if (ame?.type === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) {
+    if (ame.delta.trim().length > 0) state.textSeen = true;
+    else if (!state.textSeen) return null;
     return { type: "text", content: ame.delta };
   }
   if (ame?.type === "text_end" && !state.textSeen && typeof ame.content === "string" && ame.content) {

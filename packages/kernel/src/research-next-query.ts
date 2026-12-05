@@ -11,9 +11,9 @@
 // already merged. `runResearchRounds` turns a throw into that stop;
 // `research_web` catches earlier only to keep a caller-initiated abort quiet.
 
-import { assertJudgmentInput } from "@anysearch-cli/retriever";
-import type { LlmSession } from "./llm-init";
-import { mapAssistantMessageEvent } from "./message-text";
+import { assertJudgmentInput, redactSecrets } from "@anysearch-cli/retriever";
+import type { LlmSession } from "./llm-port";
+import { collectStream } from "./stream-collect";
 import type { NextQueryRound } from "./research-rounds";
 
 /** The model gets this long to write one sentence. Past it the round stops:
@@ -143,28 +143,25 @@ export async function askNextQuery(
   });
 
   const read = (async (): Promise<string> => {
-    const stream = session.streamFn(
-      session.model as never,
-      { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] } as never,
-      { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal } as never,
-    );
-    let text = "";
-    // The repo's own event mapping, so a provider that sends its text only in
-    // text_end (or an older monolithic "text" event) is read too, not just the
-    // streaming text_delta.
-    const seen = { textSeen: false };
-    for await (const event of stream as AsyncIterable<{
-      type?: string;
-      delta?: unknown;
-      content?: unknown;
-      text?: unknown;
-    }>) {
-      // pi-ai 1.5.x reports a failed stream here instead of throwing.
-      if (event?.type === "error") throw new Error("research next-question model request failed");
-      const mapped = mapAssistantMessageEvent(event, seen);
-      if (mapped?.type === "text") text += mapped.content;
+    // collectStream reads text_delta, the text_end fallback and the legacy
+    // monolithic event; a factory throw, a throw mid-read and an `error` event
+    // all come back as `failed`.
+    const collected = await collectStream(() => session.streamFn(
+      session.model,
+      { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] },
+      { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal },
+    ));
+    // pi-ai reports a failed stream as an event instead of throwing; the round
+    // loop must still see a rejection. A `length` cut is no usable question.
+    // The provider's own text, when there is one, rides along for the log.
+    if (!collected.accepted) {
+      const what = collected.failed ? "model request failed" : "model reply was cut off";
+      const detail = collected.errorMessage
+        ? ": " + redactSecrets(collected.errorMessage, { keepEnvNames: true })
+        : "";
+      throw new Error("research next-question " + what + detail);
     }
-    return text;
+    return collected.text;
   })();
 
   return parseNextQuery(await Promise.race([read, stopped]));

@@ -30,7 +30,7 @@ test("compression refuses an unresolved old recall block even with a sourced lat
       });
       let calls = 0;
       const pipeline = new MemoryPipeline({
-        store, models: {}, sessionId,
+        store, models: { getModel: () => undefined }, sessionId,
         retriever: { search: async () => ({ results: [] }) } as any,
         domain: { sources: { enabled: [] }, prompts: [], skills: { active: [] },
           hooks: { toolWhitelist: [] }, rag: { adapter: "none" }, compaction: { lowWatermark: 1 } },
@@ -40,7 +40,7 @@ test("compression refuses an unresolved old recall block even with a sourced lat
         getApiKey: async () => "test-key-not-real",
         streamFn: () => ({ async *[Symbol.asyncIterator]() {
           calls++;
-          yield { type: "done", reason: "stop", message: { role: "assistant",
+          yield { type: "done" as const, reason: "stop", message: { role: "assistant",
             content: [{ type: "text", text: OLD }], api: "openai-completions", provider: "openai", model: "probe-model",
             usage: { input: 60, output: 8, totalTokens: 68, cost: { total: 0 } }, stopReason: "stop", timestamp: 0 } };
         } }),
@@ -81,7 +81,7 @@ test("compression uses the checked snapshot when messages change during adjudica
     let calls = 0;
     let summaryInput: unknown;
     const pipeline = new MemoryPipeline({
-      store, models: {}, sessionId,
+      store, models: { getModel: () => undefined }, sessionId,
       retriever: { search: async () => ({ results: [] }) } as any,
       domain: { sources: { enabled: [] }, prompts: [], skills: { active: [] },
         hooks: { toolWhitelist: [] }, rag: { adapter: "none" }, compaction: { lowWatermark: 100000 } },
@@ -96,9 +96,9 @@ test("compression uses the checked snapshot when messages change during adjudica
           if (call === 1) {
             decisionStarted();
             await gate;
-            yield { type: "text_delta", delta: "compress" };
+            yield { type: "text_delta" as const, delta: "compress" };
           } else {
-            yield { type: "done", reason: "stop", message: { role: "assistant",
+            yield { type: "done" as const, reason: "stop", message: { role: "assistant",
               content: [{ type: "text", text: OLD }], api: "openai-completions", provider: "openai", model: "probe-model",
               usage: { input: 60, output: 8, totalTokens: 68, cost: { total: 0 } }, stopReason: "stop", timestamp: 0 } };
           }

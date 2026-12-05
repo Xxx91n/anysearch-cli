@@ -23,6 +23,8 @@ import type {
   SummaryRebuildWriteResult,
 } from "./ports";
 import type { SummaryRebuildReport } from "./runtime";
+import type { ModelDescriptor, StreamPort } from "./llm-port";
+import { collectStream } from "./stream-collect";
 // #286: the store owns the injection cap; see the re-export below.
 import { SUMMARY_INJECT_MAX_CHARS } from "@anysearch-cli/store";
 
@@ -167,39 +169,12 @@ export function buildSummaryRebuildPrompt(plan: SummaryRebuildPlanShape): string
  */
 export type SummaryRebuildAttempt = SummaryRebuildReport;
 
-/** Minimal provider-stream shape this module needs (the SDK's streaming seam). */
-interface RebuildStream {
-  (model: any, context: any, options?: any): AsyncIterable<{
-    type?: string;
-    delta?: string;
-    message?: unknown;
-    /**
-     * pi-ai 1.5.1 puts the stop reason on the `done` event:
-     * `"stop" | "length" | "toolUse" | "deferred"`. Only `stop` means the model
-     * finished its answer; `length` means the output was CUT OFF at the token
-     * limit, which is a truncated summary, not a short one.
-     */
-    reason?: string;
-    error?: unknown;
-  }>;
-}
-
-function textOfDone(message: unknown): string {
-  const msg = message as { content?: unknown } | undefined;
-  const content = msg?.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((b: any) => (typeof b?.text === "string" ? b.text : ""))
-    .join("");
-}
-
 /**
  * Generate the rebuilt summary text from one plan.
  *
- * A failed stream yields no text (a truncated answer is not a summary), and the
- * caller then leaves the suspension in place — the ticket's "failure must not
- * look like a recovery".
+ * A failed or cut-off stream yields no text (a truncated answer is not a
+ * summary), and the caller then leaves the suspension in place — the ticket's
+ * "failure must not look like a recovery".
  *
  * The api key travels the same way every peer call sends it (sufficiency-gate,
  * consolidation): a host that configured the key outside ANS_LLM_API_KEY only
@@ -210,64 +185,40 @@ function textOfDone(message: unknown): string {
  * no text. Reading only the `done` event would drop that spend (D4: nothing
  * hidden outside the main call).
  *
- * @returns The text plus the provider usage; `null` text when nothing usable
- *   came back, with the usage of the call that was nonetheless made.
+ * @returns The text plus the provider usage; empty text when nothing usable
+ *   came back (with `truncated: true` for a fragment), plus the usage of the
+ *   call that was nonetheless made.
  */
 export async function generateRebuiltSummary(
-  streamFn: RebuildStream,
-  model: any,
+  streamFn: StreamPort,
+  model: ModelDescriptor,
   plan: SummaryRebuildPlanShape,
   options?: { signal?: AbortSignal; apiKey?: string },
 ): Promise<{ text: string; usage?: unknown; truncated?: boolean }> {
   const prompt = buildSummaryRebuildPrompt(plan);
-  let text = "";
-  let usage: unknown;
-  let failed = false;
-  // Set when the provider reports the answer was cut off (`done.reason: "length"`)
-  // or the stream ended without any successful terminal event. Either way the
-  // accumulated text is a fragment, and a fragment must not clear a suspension.
-  let truncated = false;
-  // Did a terminal event arrive at all? A stream that just stops (a closed
-  // socket, a consumer that walked away) leaves partial text behind; committing
-  // it would present half an answer as a complete summary.
-  let sawTerminal = false;
-  const callOptions: Record<string, unknown> = {};
+  const callOptions: { apiKey?: string; signal?: AbortSignal } = {};
   if (options?.apiKey) callOptions.apiKey = options.apiKey;
   if (options?.signal) callOptions.signal = options.signal;
-  try {
-    const stream = streamFn(
-      model,
-      { messages: [{ role: "user", content: prompt }] },
-      callOptions,
-    );
-    for await (const event of stream) {
-      if (event?.type === "text_delta" && typeof event.delta === "string") text += event.delta;
-      else if (event?.type === "done" && event.message) {
-        sawTerminal = true;
-        usage = (event.message as { usage?: unknown }).usage;
-        if (!text) text = textOfDone(event.message);
-        // Only `stop` means the model finished. `length` is a cut-off answer;
-        // `toolUse`/`deferred` are not a finished summary either.
-        if (event.reason !== undefined && event.reason !== "stop") truncated = true;
-      } else if (event?.type === "error") {
-        sawTerminal = true;
-        // pi-ai 1.5.x reports a failed turn here instead of throwing. The call
-        // still happened, so its usage (when the provider sent one) is kept.
-        failed = true;
-        const errUsage = (event as { error?: { usage?: unknown } }).error?.usage;
-        if (errUsage) usage = errUsage;
-      }
-    }
-  } catch {
-    return { text: "", usage, truncated: true };
+  // The factory can only refuse synchronously here; a stream that throws
+  // mid-read or reports an `error` event is folded into `failed` by
+  // `collectStream`. All three land in the caller as the same failed result.
+  const collected = await collectStream(() => streamFn(
+    model,
+    { messages: [{ role: "user", content: prompt }] },
+    callOptions,
+  ));
+  const usage = collected.usage;
+  // A summary must not be built from a fragment: an `error` event, a cut-off, a
+  // throw and a no-terminal stream all land here. `truncated` says the answer is
+  // incomplete; a throw carries it too, so the caller cannot tell it from a cut-off.
+  if (collected.failed || collected.truncated) {
+    return {
+      text: "",
+      ...(usage === undefined ? {} : { usage }),
+      ...(collected.truncated ? { truncated: true } : {}),
+    };
   }
-  if (failed) return { text: "", usage };
-  // A stream with text but no terminal event is a fragment: report it as
-  // truncated so the caller keeps the suspension instead of committing half an
-  // answer.
-  if (!sawTerminal) return { text: "", usage, truncated: true };
-  if (truncated) return { text: "", usage, truncated: true };
-  return { text: text.trim(), usage };
+  return { text: collected.text.trim(), ...(usage === undefined ? {} : { usage }) };
 }
 
 /**
@@ -317,8 +268,8 @@ export async function rebuildSuspendedSummary(
   req: {
     sessionId: string;
     anchorId: number;
-    streamFn?: RebuildStream;
-    model?: any;
+    streamFn?: StreamPort;
+    model?: ModelDescriptor;
     apiKey?: string;
     signal?: AbortSignal;
     /** The user turn being handled now, when it is not stored yet. */

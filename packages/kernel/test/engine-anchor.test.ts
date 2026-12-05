@@ -230,7 +230,7 @@ async function main() {
       config: minimalDomain,
     },
     model: {
-      model: {},
+      model: { id: "anchor-model", name: "anchor-model", provider: "test", api: "openai-completions" },
       stream: (() => {}) as any,
     },
     retrieval: {
@@ -252,7 +252,7 @@ async function main() {
       config: minimalDomain,
     },
     model: {
-      model: {},
+      model: { id: "anchor-model", name: "anchor-model", provider: "test", api: "openai-completions" },
       stream: (() => {}) as any,
     },
     retrieval: {

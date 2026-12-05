@@ -17,7 +17,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLlmConfig } from "@anysearch-cli/store";
-import type { CompositionResult, LlmSession } from "@anysearch-cli/kernel";
+import type { CompositionResult } from "@anysearch-cli/kernel";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
@@ -28,6 +28,7 @@ import {
   type AnsChatSessionFactory,
   type McpToolStateOverrides,
 } from "../src/tool-state.js";
+import { fakeLlmSession } from "./helpers/fake-llm-session.js";
 
 /** Unique to this suite: no real key, provider or path shares these strings. */
 const KEY = "sk-live-REDACT-582-SENTINEL-0001";
@@ -112,11 +113,15 @@ function harness(
     createAnsChatSession: overrides.createAnsChatSession ?? (async (sessionOpts) => {
       const core = createFauxCore({ provider: sessionOpts.provider, models: [{ id: sessionOpts.model }] });
       core.setResponses(Array.from({ length: 8 }, () => () => fauxAssistantMessage(fauxText("pong"))));
-      return {
-        model: core.getModel(), streamFn: core.streamSimple, models: core,
-        providerName: sessionOpts.provider, modelName: sessionOpts.model,
-        apiKey: sessionOpts.apiKey, contextWindow: sessionOpts.contextWindow,
-      } as unknown as LlmSession;
+      return fakeLlmSession({
+        model: core.getModel(),
+        streamFn: core.streamSimple,
+        models: core,
+        providerName: sessionOpts.provider,
+        modelName: sessionOpts.model,
+        apiKey: sessionOpts.apiKey,
+        contextWindow: sessionOpts.contextWindow,
+      });
     }),
     resolveLlmConfig: (resolveOpts = {}) => {
       if (overrides.resolveLlmConfig) return overrides.resolveLlmConfig(resolveOpts);
@@ -207,11 +212,15 @@ test("a failed model request is classified and leaks nothing", async () => {
         core.setResponses([() => {
           throw new Error("HTTP 401 unauthorized for " + PROVIDER + " at " + SECRET_PATH + " key=" + KEY);
         }]);
-        return {
-          model: core.getModel(), streamFn: core.streamSimple, models: core,
-          providerName: sessionOpts.provider, modelName: sessionOpts.model,
-          apiKey: sessionOpts.apiKey, contextWindow: sessionOpts.contextWindow,
-        } as unknown as LlmSession;
+        return fakeLlmSession({
+          model: core.getModel(),
+          streamFn: core.streamSimple,
+          models: core,
+          providerName: sessionOpts.provider,
+          modelName: sessionOpts.model,
+          apiKey: sessionOpts.apiKey,
+          contextWindow: sessionOpts.contextWindow,
+        });
       },
     }).call();
 

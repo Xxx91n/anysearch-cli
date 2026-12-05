@@ -730,6 +730,33 @@ async function seedSuspended(
   });
   assert(frag.text === "" && frag.truncated === true,
     "K14: a stream with no terminal event is treated as truncated");
+
+  // An `error` event is a supplier failure, not a cut-off: no text and no
+  // `truncated` flag, but the failed call's spend is still reported.
+  const failed = (() => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: "text_delta" as const, delta: "partial" };
+      yield {
+        type: "error" as const,
+        reason: "error",
+        error: {
+          role: "assistant",
+          content: "",
+          errorMessage: "upstream refused",
+          usage: { totalTokens: 9 },
+        },
+      };
+    },
+  })) as any;
+  const err = await generateRebuiltSummary(failed, {} as any, {
+    sessionId: "s", anchorId: 1, anchorType: "rolling_summary", previousSummary: null,
+    taskRecords: [{ messageId: 1, text: "t", createdAt: "now" }],
+    facts: [{ kind: "knowledge", id: 1, text: "f" }], replaced: [], exclusions: [],
+    complete: true, reasons: [], recordedSources: 1,
+  });
+  assert(err.text === "" && err.truncated !== true,
+    "K14: an `error` event yields no summary and is not reported as truncated");
+  assert((err.usage as any)?.totalTokens === 9, "K14: the failed call's usage is still reported");
 }
 
 // --- K15: an answer longer than the injection slot is refused --------------

@@ -6,26 +6,31 @@
 // consolidate() is now a shell that calls pure consolidateState() then executes I/O.
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
-import { loadPiCodingAgent } from "./pi-sdk";
+import { loadPiCodingAgent, type PiSummaryModel, type PiSummaryStreamFn } from "./pi-sdk";
+import { collectStream } from "./stream-collect";
+import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
 // an async iterable. Filling in the missing method keeps the official summarizer
 // usable, instead of maintaining a second implementation of it.
-function ensureResult(streamFn: any): any {
-  if (typeof streamFn !== "function") return streamFn;
-  return (model: any, context: any, options?: any) => {
-    const stream = streamFn(model, context, options);
-    if (stream && typeof stream.result !== "function") {
-      stream.result = async () => {
-        let last: any;
+function ensureResult(streamFn: StreamPort): StreamPort {
+  return (model, request, options) => {
+    const stream = streamFn(model, request, options);
+    if (!stream || typeof stream.result === "function") return stream;
+    // Do not write onto the object the provider returned: it is the provider's,
+    // and a read-only or shared stream would throw inside the fire-and-forget
+    // summary path.
+    return {
+      [Symbol.asyncIterator]: () => stream[Symbol.asyncIterator](),
+      result: async () => {
+        let last: unknown;
         for await (const event of stream) {
           if (event?.type === "done" && event.message) last = event.message;
         }
         if (!last) throw new Error("summarization stream produced no final message");
         return last;
-      };
-    }
-    return stream;
+      },
+    };
   };
 }
 // reuse summary engine only, NOT compact window management.
@@ -115,11 +120,11 @@ export type MemoryPipelineStorePort =
 
 export interface MemoryPipelineDeps {
   store: MemoryPipelineStorePort;
-  models?: any; // Models object for generateSummaryWithUsage
+  models?: ModelsPort; // catalog lookup for the independent summary model
   retriever: RetrieverPort;
   domain: DomainConfigPort;
-  model: any;         // pi-ai Model instance
-  streamFn: any;      // models.streamSimple.bind(models)
+  model: ModelDescriptor;
+  streamFn: StreamPort;
   sessionId: string;
   getApiKey?: () => Promise<string | undefined> | undefined;
   /**
@@ -489,8 +494,8 @@ export function distillGap(messages: any[], fromIdx: number): TaggedGap {
 // rather than carried alongside the returned usage — two ways to book the same
 // call would double count it.
 export async function adjudicateReuseCompress(
-  streamFn: any,
-  model: any,
+  streamFn: StreamPort,
+  model: ModelDescriptor,
   gapDistillation: string,
   existingSummary: string | undefined,
   signal?: AbortSignal,
@@ -517,29 +522,18 @@ export async function adjudicateReuseCompress(
     messages: [{ role: "user", content: "Respond with exactly 'reuse' or 'compress'." }],
   };
 
-  let text = "";
-  let usage: unknown;
-  try {
-    const stream = streamFn(model, context, signal ? { signal } : {});
-    for await (const event of stream) {
-      // 1.5.1 streams text as text_delta.delta; the monolithic "text" event was
-      // the pre-upgrade shape.
-      if (event?.type === "text_delta" && typeof event.delta === "string") text += event.delta;
-      else if (event?.type === "text" && event.text) text += event.text;
-      // Both terminal shapes carry spend: `done` holds the successful turn's
-      // usage, and pi-ai 1.5.x reports a FAILED turn on an `error` event
-      // instead of throwing — reading only `done` would drop that spend from
-      // the adjudication book (D4: nothing hidden).
-      else if (event?.type === "done" && event.message) usage = event.message.usage;
-      else if (event?.type === "error" && event.error?.usage) usage = event.error.usage;
-    }
-  } catch {
-    return { decision: "compress", usage }; // D10: fail-open.
+  // A failed call is a COMPRESS, not a throw: the memory pipeline is
+  // fire-and-forget and must never unwind the agent loop. A `length` cut is
+  // treated the same way: a partial "reuse" must not switch compression off.
+  // The failed turn's usage still travels back (D4: nothing hidden).
+  const collected = await collectStream(() => streamFn(model, context, signal ? { signal } : {}));
+  if (!collected.accepted) {
+    return { decision: "compress", usage: collected.usage };
   }
 
-  const lower = text.toLowerCase().trim();
-  if (lower.includes("reuse")) return { decision: "reuse", usage };
-  return { decision: "compress", usage }; // D10: unparseable -> COMPRESS.
+  const lower = collected.text.toLowerCase().trim();
+  if (lower.includes("reuse")) return { decision: "reuse", usage: collected.usage };
+  return { decision: "compress", usage: collected.usage }; // D10: unparseable -> COMPRESS.
 }
 
 // PURE consolidateState function — zero I/O, zero side effects.
@@ -974,12 +968,12 @@ export class MemoryPipeline {
       // not the provider answers with usage. `called` is what lets the ledger
       // count it even then — the same rule #273 applied to adjudication: a sent
       // call that reports nothing is a call with UNKNOWN tokens, not a free one.
-      called = typeof this.deps.streamFn === "function" && !!this.deps.model;
+      called = !!this.deps.model;
       attempt = await rebuildSuspendedSummary(this.deps.store, {
         sessionId,
         anchorId,
         ...(legacy ? { legacyEvidenceKey: legacy.evidenceKey } : {}),
-        streamFn: this.deps.streamFn as any,
+        streamFn: this.deps.streamFn,
         model: this.deps.model,
         ...(currentUserTurn ? { currentUserTurn } : {}),
         // Same hand-off as every peer kernel call: without it, a host that
@@ -1460,22 +1454,16 @@ export class MemoryPipeline {
       // unknown, do not guess "openai" — keep the main model.
       const provider = typeof model?.provider === "string" ? model.provider : undefined;
       const summaryModelId = compactionCfg?.model;
-      const summaryModel = summaryModelId && provider && models?.getModel
-        ? models.getModel(provider, summaryModelId)
-        : undefined;
+      const summaryModel = summaryModelId && provider ? models?.getModel(provider, summaryModelId) : undefined;
       if (summaryModelId && !summaryModel) {
         const label = provider ? provider + "/" + summaryModelId : summaryModelId;
         let reason: string;
-        if (!models?.getModel) {
-          reason = "no model registry was supplied";
-        } else if (!provider) {
-          reason = "the main model has no provider";
-        } else {
-          reason = "not found in that provider";
-        }
+        if (!models) reason = "no model registry was supplied";
+        else if (!provider) reason = "the main model has no provider";
+        else reason = "not found in that provider";
         warnSummaryModelOnce(label, reason);
       }
-      const actualModel = summaryModel || (model as any);
+      const actualModel = summaryModel ?? model;
 
       // Get previous summary from anchor (shell I/O).
       const prevAnchors = await store.getAnchors(sessionId);
@@ -1608,6 +1596,11 @@ export class MemoryPipeline {
             (async () => {
               const apiKey = await getApiKey?.();
               const sdk = await loadPiCodingAgent();
+              // The official summarizer is PI's own code, so this is the one
+              // place the kernel hands its port back across the boundary. The
+              // cast is the seam, not a second vocabulary: both objects are
+              // still the PI model and stream `llm-init` resolved, and PI's
+              // parameter types live in `pi-sdk.ts` (the allowlisted owner).
               // 1.5.1 signature: (messages, model, reserveTokens, apiKey,
               // headers, signal, customInstructions, previousSummary,
               // thinkingLevel, streamFn, env, retry, callbacks, sessionId).
@@ -1618,7 +1611,7 @@ export class MemoryPipeline {
                 // later append to the caller's live array cannot add a fact the
                 // sources do not cover.
                 snapshot,
-                actualModel,
+                actualModel as unknown as PiSummaryModel,
                 COMPACTION_RESERVE_TOKENS,
                 apiKey,
                 undefined,
@@ -1626,7 +1619,7 @@ export class MemoryPipeline {
                 IR_CUSTOM_INSTRUCTIONS,
                 previousSummary,
                 undefined,
-                streamFn,
+                streamFn as unknown as PiSummaryStreamFn,
               );
               const u = result.usage;
               if (u) accumulateUsage(this.summaryUsage, { role: "assistant", usage: u });

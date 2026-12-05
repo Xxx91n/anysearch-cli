@@ -1,0 +1,108 @@
+// The PI model/stream fields the kernel actually reads. PI's `Model` / `Models` /
+// `streamSimple` stop at `llm-init.ts`; a host or a test can implement a session
+// on this seam without importing PI.
+
+/**
+ * One chat model as this product reads it: the fields budgeting, the
+ * summary-model lookup and price accounting use. Every PI `Model` satisfies it;
+ * PI's headers, thinking maps and sampling parameters stay in PI's record.
+ */
+export interface ModelDescriptor {
+  id: string;
+  name: string;
+  provider: string;
+  api: string;
+  baseUrl?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  cost?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    tiers?: readonly unknown[];
+  };
+  input?: readonly string[];
+  reasoning?: boolean;
+}
+
+/** The one catalog lookup the memory pipeline needs (an independent summary model). */
+export interface ModelsPort {
+  getModel(provider: string, id: string): ModelDescriptor | undefined;
+}
+
+/** What one model call carries. `messages` keeps the provider transcript shape untouched. */
+export interface StreamRequest {
+  messages: readonly unknown[];
+  systemPrompt?: string;
+}
+
+/** The knobs every call site actually passes. */
+export interface StreamOptions {
+  apiKey?: string;
+  signal?: AbortSignal;
+}
+
+/**
+ * One event of a model reply. Only the fields the consumers read: text as it
+ * streams, the terminal message (and its spend), and a failed turn with the
+ * provider's own text (`errorMessage`, which `research-next-query` puts in its
+ * thrown error). PI sends more (`partial`, `contentIndex`, tool-call events);
+ * those pass through untouched and are simply not part of this contract.
+ */
+export type ModelStreamEvent =
+  | { type: "text_delta"; delta: string }
+  | { type: "text_end"; content: string }
+  /** Defensive: some PI versions emitted the whole text as one event. */
+  | { type: "text"; text: string }
+  | {
+    type: "done";
+    reason?: string;
+    message?: { usage?: unknown; content?: unknown };
+  }
+  | {
+    type: "error";
+    reason?: string;
+    error?: { usage?: unknown; errorMessage?: string };
+  };
+
+/**
+ * A reply stream. `result?()` is PI's convenience seam: the coding agent's
+ * summarizer calls it instead of walking the events itself. PI's own streams
+ * carry it; when a host stream does not, `memory-pipeline`'s `ensureResult`
+ * fills it in. A fake stream may omit it; `collectStream` reads events, never
+ * `result()`.
+ */
+export interface ModelStream extends AsyncIterable<ModelStreamEvent> {
+  result?(): Promise<unknown>;
+}
+
+/** The stream seam: one call, one stream. */
+export type StreamPort = (
+  model: ModelDescriptor,
+  request: StreamRequest,
+  options?: StreamOptions,
+) => ModelStream;
+
+/**
+ * One configured LLM session.
+ *
+ * `model` and `models` deliberately stay separate: the pipeline may summarize
+ * with a different catalog model (`compaction.model`) while every other call
+ * uses the main one.
+ */
+export interface LlmSession {
+  model: ModelDescriptor;
+  models: ModelsPort;
+  streamFn: StreamPort;
+  providerName: string;
+  modelName: string;
+  apiKey?: string;
+  /**
+   * The REAL context window, or undefined when it is unknown (custom
+   * endpoint without LlmSessionOptions.contextWindow). `model.contextWindow`
+   * always carries a number for PI's request budgeting, so it cannot tell
+   * "known 128000" from "unknown -> 128000 placeholder".
+   */
+  contextWindow?: number;
+}

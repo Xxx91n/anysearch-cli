@@ -325,6 +325,26 @@ async function main() {
     assert(seams.usage.calls === 1, "the attempt is still counted");
   }
 
+  // --- 10b. a token-cut stream does not become a summary ---
+  {
+    // `done.reason: "length"` means the provider hit the output cap. The text
+    // that arrived is a fragment, not a summary, even though the turn did not
+    // fail with an `error`.
+    const cutOff = {
+      model: { id: "m", name: "m", api: "openai-completions", provider: "p", baseUrl: "http://x", reasoning: false,
+        input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 },
+      streamFn: () => (async function* () {
+        yield { type: "text_delta", delta: "half an answer" };
+        yield { type: "done", reason: "length", message: { role: "assistant", content: [] } };
+      })(),
+      apiKey: "k",
+    } as never;
+    const seams = createConsolidationSeams(cutOff);
+    const out = await seams.summarize([{ title: "t", snippet: "s", url: "https://ex.com/a" }]);
+    assert(typeof out === "object" && out !== null && out.text === null, "a cut-off stream yields no summary text (got " + JSON.stringify(out) + ")");
+    assert(seams.usage.calls === 1, "the cut-off attempt is still counted");
+  }
+
   // --- 11. a server-sent price reaches the USD ledger dimension ---
   {
     const ledger = recordingLedger();

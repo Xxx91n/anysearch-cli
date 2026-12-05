@@ -72,11 +72,9 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // Design: one `node --test` per group — a red group is named by the run that
 // failed, instead of parsed out of a reporter.
 //
-// Design: a full run covers every scripts/test guard — the gate is the only
-// mechanical stop before a push, so a broken URL policy guard, change policy,
-// workflow checker, backfill fixture check, dependabot directory check, skill
-// checker, probe helper, version lockstep, docs install or entry target walk
-// should not wait for CI to notice. Incremental pushes skip all of it.
+// Design: a full run covers the shared judgments listed in `gateGroups()` —
+// the gate is the only mechanical stop before a push, so a broken guard should
+// not wait for CI to notice. Incremental pushes skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.
@@ -86,6 +84,7 @@ function gateGroups() {
   return [
     { name: "push gate", files: ["scripts/test/preflight-*.test.mjs"] },
     { name: "URL policy guard", files: ["scripts/test/check-url-policy.test.mjs"], shared: true },
+    { name: "PI boundary guard", files: ["scripts/test/check-pi-boundary.test.mjs"], shared: true },
     { name: "CI change policy", files: ["scripts/test/ci-changes.test.mjs"], shared: true },
     { name: "workflow checks", files: ["scripts/test/check-workflows.test.mjs"], shared: true },
     { name: "backfill checks", files: ["scripts/test/badcase-backfill.test.mjs"], shared: true },

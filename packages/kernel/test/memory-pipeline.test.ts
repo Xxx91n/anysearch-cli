@@ -8,8 +8,18 @@ import { MemoryPipeline, distillGap, adjudicateReuseCompress, consolidateState, 
 import { accumulateUsage, emptyUsageTotals, toSummaryUsage } from "../src/usage";
 import { IR_CUSTOM_INSTRUCTIONS, IR_SUMMARY_SECTIONS } from "../src/ir-schema";
 import type { RetrieverPort, DomainConfigPort, Query } from "../src/ports";
+import type { StreamRequest } from "../src/llm-port";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { anchorRow, fakePipelineStore, memoryHit } from "./helpers/fake-store";
+import { TEST_MODEL_DESCRIPTOR } from "./helpers/model";
+
+/** The port keeps `messages` opaque; a test that inspects them reads the one field it needs. */
+function roleOf(message: unknown): string | undefined {
+  if (message && typeof message === "object" && "role" in message && typeof message.role === "string") {
+    return message.role;
+  }
+  return undefined;
+}
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -112,14 +122,14 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: REUSE path.
 {
   const streamFn = mockStreamFn("reuse");
-  const result = await adjudicateReuseCompress(streamFn, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "reuse", "adjudicate: returns 'reuse'");
 }
 
 // Test: COMPRESS path.
 {
   const streamFn = mockStreamFn("compress");
-  const result = await adjudicateReuseCompress(streamFn, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: returns 'compress'");
 }
 
@@ -128,14 +138,14 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
   const failingStreamFn = (_m: any, _c: any, _o?: any) => ({
     async *[Symbol.asyncIterator]() { throw new Error("LLM unavailable"); },
   });
-  const result = await adjudicateReuseCompress(failingStreamFn as any, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(failingStreamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: D10 failure -> COMPRESS");
 }
 
 // Test: unparseable -> COMPRESS (D10).
 {
   const streamFn = mockStreamFn("maybe perhaps...");
-  const result = await adjudicateReuseCompress(streamFn, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: D10 unparseable -> COMPRESS");
 }
 
@@ -149,7 +159,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
       yield { type: "done", message: { role: "assistant", usage } };
     },
   });
-  const result = await adjudicateReuseCompress(streamFn as any, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "reuse", "adjudicate: usage-bearing stream still decides");
   assert(result.usage === usage, "adjudicate: the provider usage travels back with the decision");
 }
@@ -164,8 +174,21 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
       yield { type: "error", error: { role: "assistant", usage } };
     },
   });
-  const result = await adjudicateReuseCompress(streamFn as any, { id: "test" }, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.usage === usage, "adjudicate: an error event's usage is not dropped");
+  assert(result.decision === "compress", "adjudicate: a failed turn never decides reuse");
+}
+
+// Test (#273): a token-cut answer is a fragment, not a reuse verdict.
+{
+  const streamFn = (_m: any, _c: any, _o?: any) => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: "text_delta", delta: "reuse" };
+      yield { type: "done", reason: "length" };
+    },
+  });
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
+  assert(result.decision === "compress", "adjudicate: a `length` cut defaults to COMPRESS");
 }
 
 // === MemoryPipeline inject Tests ===
@@ -358,16 +381,21 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // but ensure the half-finished answer cannot be copied into session memory.
 {
   const store = fakePipelineStore();
-  const requests: import("@earendil-works/pi-ai").TranscriptContext[] = [];
+  const requests: StreamRequest[] = [];
   const pipeline = new MemoryPipeline({
     store,
     models: { getModel: () => undefined },
     retriever: new MockRetriever(),
     domain: mockDomain,
-    model: { id: "test" },
-    streamFn: (_model: unknown, context: import("@earendil-works/pi-ai").TranscriptContext) => {
+    model: TEST_MODEL_DESCRIPTOR,
+    streamFn: (_model, context) => {
       requests.push(context);
-      return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "已完成内容的摘要" }] }) };
+      const message = { stopReason: "stop", content: [{ type: "text", text: "已完成内容的摘要" }] };
+      return {
+        async *[Symbol.asyncIterator]() {
+          yield { type: "done" as const, message };
+        },
+      };
     },
     sessionId: "s1",
   });
@@ -385,7 +413,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
     { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "后续的完整回答" }] },
   ], 200000, true);
   await pipeline.flush();
-  assert(requests.length === 1 && requests[0]?.messages.every((message) => message.role !== "assistant"),
+  assert(requests.length === 1 && requests[0]?.messages.every((message) => roleOf(message) !== "assistant"),
     "PI 把历史转成摘要提示，没有发送 assistant 消息");
   const prompt = JSON.stringify(requests[0]?.messages ?? []);
   assert(prompt.includes("后续的完整回答") && prompt.includes("前一轮的搜索") && prompt.includes("前一轮的结果"),
@@ -400,7 +428,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // #775: the summary model's provider comes from model.provider. An unknown
 // provider keeps the main model; it never guesses "openai".
 {
-  const mainModel = { id: "main-model" };
+  // Empty provider = the run could not name one (a custom endpoint); the
+  // pipeline must keep the main model instead of guessing a catalog provider.
+  const mainModel = { id: "main-model", name: "main-model", provider: "", api: "openai-completions" };
   const lookups: string[] = [];
   const seen: unknown[] = [];
   const summaryResult = {
@@ -411,7 +441,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
     models: {
       getModel: (provider: string, id: string) => {
         lookups.push(provider + "/" + id);
-        return { id: "summary-model" };
+        return { id: "summary-model", name: "summary-model", provider: "test", api: "openai-completions" };
       },
     },
     retriever: new MockRetriever(),
@@ -433,8 +463,8 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // #775: a known provider asks the model registry for the declared summary
 // model, and that model is what the summary call receives.
 {
-  const mainModel = { id: "main-model", provider: "probe" };
-  const summaryModel = { id: "summary-model" };
+  const mainModel = { id: "main-model", name: "main-model", provider: "probe", api: "openai-completions" };
+  const summaryModel = { id: "summary-model", name: "summary-model", provider: "probe", api: "openai-completions" };
   const lookups: string[] = [];
   const seen: unknown[] = [];
   const pipeline = new MemoryPipeline({
