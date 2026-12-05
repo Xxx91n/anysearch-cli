@@ -1468,6 +1468,8 @@ function renderHostStatus(
   };
   const rendered: RenderedHost[] = [];
   const nextSteps: string[] = [];
+  /** 只给人话另起一行的验证失败下一步；中断的提示已经印在接线段里。 */
+  const verificationSteps: string[] = [];
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
     if (registryProblem) {
@@ -1512,8 +1514,16 @@ function renderHostStatus(
     // 失败」不是「没查」；只有 unchecked（从没跑过/结论已失效）才保持 0。
     if (verification.state === "failed") {
       attention = true;
-      // 退 1 就得给一条能直接跑的命令：repair 会按当前接线重跑验证。
-      nextSteps.push(`ans host repair ${host.id}`);
+      // 退 1 就得给一条能直接跑的命令，而且要把失败的那层带上参数：repair 默认只验
+      // 会话层，拿裸命令重跑会把进程层的红洗成绿。计划本身有冲突 / 中断时 repair
+      // 也修不了，提示已经由冲突行或中断提示给出，这里不重复推。
+      if (!conflict && !interruption) {
+        const processFailed = verification.checks?.some((check) =>
+          check.layer === "process" && check.state === "failed") ?? false;
+        const step = `ans host repair ${host.id}${processFailed ? " --verify=deep" : ""}`;
+        nextSteps.push(step);
+        verificationSteps.push(step);
+      }
     }
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
       host: host.id,
@@ -1611,6 +1621,7 @@ function renderHostStatus(
   for (const { host, entry } of rendered) {
     lines.push(statusVerificationLine(host.id, entry.verification, live));
   }
+  for (const step of verificationSteps) lines.push(`下一步：${step}`);
 
   human(lines.join("\n") + "\n");
   if (opts.json) {

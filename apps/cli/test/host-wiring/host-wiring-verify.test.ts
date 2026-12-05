@@ -683,6 +683,29 @@ test("status 离线读上次 checks 和时间，退 1，JSON 带安全字段但�
   assert.equal(result.report?.verification.state, "failed");
   assert.equal(result.report?.verification.checkedAt, ts);
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
+  assert.match(err.join(""), /下一步：ans host repair claude/, "人话也给出下一步");
+});
+
+test("status 离线进程层失败：下一步 repair 带 --verify=deep，不被会话层的绿洗掉", () => {
+  const f = prepared();
+  const ts = "2026-12-03T10:00:00.000Z";
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "status-process-failed", ts, op: "connect", host: "claude", status: "done", files: [],
+    checks: [
+      { layer: "session", state: "ok", detail: "会话层过了", ms: 3 },
+      { layer: "process", state: "failed", detail: "MCP 起不来", ms: 60 },
+    ],
+  });
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = runHostStatus(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as { nextSteps?: string[] };
+  assert.deepEqual(doc.nextSteps, ["ans host repair claude --verify=deep"], "进程层失败要用 deep 才能重跑同一层");
+  assert.match(err.join(""), /下一步：ans host repair claude --verify=deep/);
 });
 
 test("status 更晚的无 checks 接线记录让旧结论失效", () => {
