@@ -188,8 +188,8 @@ export const HOSTS: Record<string, HostDef> = {
     ],
     files: [
       {
-        // Design: 项目级 MCP 写 .mcp.json — Claude Code 2.1.251 只自动加载这个名字；
-        // mcp.json 写完不报错但不会自动加载（#796，证据见 docs/eval/claude-mcp-discovery-2026-12-05.md）。
+        // Design: 项目级 MCP 写 .mcp.json — Claude Code 2.1.251 会自动加载 .mcp.json，
+        // 不会自动加载 mcp.json（#796，证据见 docs/eval/claude-mcp-discovery-2026-12-05.md）。
         scope: "project", relPath: ".mcp.json", format: "jsonc",
         units: [{ type: "json-key", id: "mcp:anysearch", path: ["mcpServers", "anysearch"], candidate: MCP_SERVER_CANDIDATE }],
       },

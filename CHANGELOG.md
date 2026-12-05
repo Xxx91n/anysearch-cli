@@ -1,11 +1,11 @@
 ## Unreleased — #796: Claude 项目级 MCP 改认 `.mcp.json`
 
-一句话说清：**`ans host connect claude` 以前把 MCP 注册写进项目根的 `mcp.json`，Claude Code 不读这个名字；现在改写 `.mcp.json`，2.1.251 会自动加载它。CodeBuddy 仍写 `mcp.json`，没动。**
+一句话说清：**`ans host connect claude` 以前把 MCP 注册写进项目根的 `mcp.json`，Claude Code 不会自动加载这个名字；现在改写 `.mcp.json`，2.1.251 会自动加载它（显式 `--mcp-config mcp.json` 照旧能读）。CodeBuddy 仍写 `mcp.json`，没动。**
 
 ### Changed
 
-- **Claude 的项目 MCP 文件**（`apps/cli/src/host-wiring/hosts.ts`）：`relPath` 从 `mcp.json` 改成 `.mcp.json`，connect 后的待办改成「2.1.251 实测会自动加载；以前写下的 `mcp.json` 它不读，没接 CodeBuddy 的话可以删」。没加新字段，也没动钩子接线。
-- **专文与 README**（`docs/claude-integration.md`、两篇 README）：第 4 节改认 `.mcp.json`，写清 headless 不传参也能自动发现，交互式首次仍要确认信任；旧版写下的 `mcp.json` 只在项目没接 CodeBuddy 时建议删。
+- **Claude 的项目 MCP 文件**（`apps/cli/src/host-wiring/hosts.ts`）：`relPath` 从 `mcp.json` 改成 `.mcp.json`，connect 后的待办改成「2.1.251 实测会自动加载；以前写下的 `mcp.json` 不会被自动加载，里面可能还有别的工具的条目，别整份删」。没加新字段，也没动钩子接线。
+- **专文与 README**（`docs/claude-integration.md`、两篇 README）：第 4 节改认 `.mcp.json`，写清 headless 不传参也能自动发现、交互式首次信任没在这次探针里验；旧版写下的 `mcp.json` 不会被自动加载，要清理只删 `anysearch` 条目，别整份删。
 
 ### Tests
 
