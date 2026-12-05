@@ -64,7 +64,7 @@ test("a real configured key is preserved", async () => {
     "the real key");
 });
 
-test("the placeholder is a distinct non-empty sentinel", () => {
+test("the placeholder is a non-empty sentinel", () => {
   expectTrue("the placeholder is a non-empty string",
     typeof PLACEHOLDER_API_KEY === "string" && PLACEHOLDER_API_KEY.length > 0);
 });

@@ -7,8 +7,8 @@
 // internals: every contract asserts the fields a consumer reads, and a mismatch
 // reports the FIRST drift with expected/actual.
 //
-// Upgrade rerun: point the PI pins at the candidate, install with the frozen
-// lockfile, then run the same files. The failure message names the versions
+// Upgrade rerun: update the PI pins and the lockfile together, install, then
+// run the same files unchanged. The failure message names the versions
 // actually installed, so a candidate run is distinguishable from a pinned run.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -57,9 +57,7 @@ export const CONTRACT_PI_VERSIONS = [
 ].map((pkg) => pkg.replace("@earendil-works/pi-", "pi-") + " " + installedVersion(pkg)).join(", ");
 
 export interface ContractProviderCall {
-  model: any;
   context: any;
-  options: any;
 }
 
 export interface ContractHarnessOptions {
@@ -118,7 +116,7 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
       maxTokens: 4096,
     }],
     streamSimple: (model: any, context: any, streamOptions: any) => {
-      calls.push({ model, context, options: streamOptions });
+      calls.push({ context });
       return options.stream(model, context, streamOptions);
     },
   });
@@ -333,6 +331,36 @@ export async function drainEvents(iterable: AsyncIterable<any>): Promise<any[]> 
   const events: any[] = [];
   for await (const event of iterable) events.push(event);
   return events;
+}
+
+/**
+ * Replace the volatile parts of a fixture before comparing: wall-clock
+ * timestamps, random entry ids, the temp record path, the session handle and
+ * key-shaped strings. The comparator then reports a real drift instead of a
+ * different temp directory.
+ */
+export function normalizeContractValue(value: unknown): unknown {
+  if (typeof value === "string") {
+    if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return "<timestamp>";
+    if (/^ans-[0-9a-f]{32}$/.test(value)) return "<session-handle>";
+    if (/^[0-9a-f]{8}$/.test(value)) return "<entry-id>";
+    if (value.includes("ans-pi-contract-")) return "<temp-path>";
+    if (/^sk-/.test(value)) return "<key>";
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(normalizeContractValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .map(([key, entry]) => [key, normalizeContractValue(entry)]),
+    );
+  }
+  return value;
+}
+
+/** Compare two fixtures after normalising the volatile values on both sides. */
+export function expectNormalized(label: string, actual: unknown, expected: unknown): void {
+  expectSame(label, normalizeContractValue(actual), normalizeContractValue(expected));
 }
 
 function formatValue(value: unknown): string {

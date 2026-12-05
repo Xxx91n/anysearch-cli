@@ -8,7 +8,7 @@
 //   - PI validates and executes it, then feeds the tool result back into the
 //     next request.
 //
-// Tool whitelisting, URL trust, saturation and result content stay in the
+// Tool allowlisting, URL trust, saturation and result content stay in the
 // business behaviour tests (C1-C8 etc.); this file only locks the shape PI
 // accepts and the fields it carries back.
 //
@@ -66,7 +66,7 @@ test("the real search AgentTool satisfies PI's ToolDefinition boundary", async (
     await harness.session.prompt("call the search tool", { expandPromptTemplates: false });
 
     expectSame("the model was offered the tool",
-      declaredToolNames(harness.calls[0]?.context).includes("search"), true);
+      declaredToolNames(harness.calls[0]?.context), ["search"]);
     expectSame("the tool executed once", searched, 1);
     const results = toolResults(harness.calls[1]?.context);
     expectSame("the next request carries one tool result", results.length, 1);

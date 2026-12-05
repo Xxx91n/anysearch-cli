@@ -33,7 +33,8 @@ import {
   sequenceStream,
   transcriptText,
 } from "./helpers/pi-contract";
-import { makeRuntime } from "./helpers/runtime";
+import { makeDomain, makeRuntime } from "./helpers/runtime";
+import { TEST_MODEL_DESCRIPTOR } from "./helpers/model";
 
 function eventOfType(events: any[], type: string): any {
   return events.find((event) => event?.type === type);
@@ -199,18 +200,11 @@ test("session_before_compact carries the arrays anysearch filters", async () => 
 });
 
 test("real session events map to the output event shapes the CLI reads", async () => {
-  const domain: any = {
+  const domain = makeDomain({
     sources: { enabled: ["tavily"] },
     prompts: [{ name: "system", content: "CONTRACT-OUTPUT-PROBE" }],
-    skills: { active: ["search"] },
-    hooks: { toolWhitelist: ["search"] },
-    rag: { adapter: "none" },
-  };
-  const model: any = {
-    id: "probe-model", name: "probe-model", api: "openai-completions", provider: "probe",
-    contextWindow: 200000, maxTokens: 4096, reasoning: false, input: ["text"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  };
+  });
+  const model: any = { ...TEST_MODEL_DESCRIPTOR, contextWindow: 200000, maxTokens: 4096 };
   const runtime = makeRuntime({
     domain: { config: domain },
     model: {

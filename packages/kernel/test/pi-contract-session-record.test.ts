@@ -29,7 +29,9 @@ import {
   createContractHarness,
   contractReply,
   contractStream,
+  expectIncludes,
   expectMatch,
+  expectNormalized,
   expectSame,
   expectTrue,
   type ContractHarness,
@@ -76,17 +78,28 @@ function copyAndMutate(mutate: (lines: string[]) => void): {
   dir: string;
   path: string;
   untouched: Buffer;
-  lines: string[];
 } {
   const { dir, path } = copyCase();
   const lines = fixtureRaw.split("\n");
   mutate(lines);
   writeFileSync(path, lines.join("\n"));
-  return { dir, path, untouched: readFileSync(path), lines };
+  return { dir, path, untouched: readFileSync(path) };
 }
 
 function removeCase(dir: string): void {
   rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+function expectRefused(
+  verdict: ReturnType<typeof judgePiSessionRecord>,
+  problem: string,
+  path: string,
+  untouched: Buffer,
+  line?: number,
+): void {
+  expectSame("problem", verdict.ok ? "ok" : verdict.problem, problem);
+  if (line !== undefined) expectSame("line", verdict.ok ? undefined : verdict.line, line);
+  expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
 }
 
 test("a real SessionManager record uses the format this build reads", () => {
@@ -104,8 +117,29 @@ test("a real SessionManager record uses the format this build reads", () => {
   expectMatch("record file name", basename(fixturePath), /^\d{4}-\d{2}-\d{2}T[\d-]+Z_ans-[0-9a-f]{32}\.jsonl$/);
   expectTrue("the file name ends with the handle", basename(fixturePath).endsWith("_" + SESSION_HANDLE + ".jsonl"));
   expectMatch("header timestamp", header.timestamp, /^\d{4}-\d{2}-\d{2}T/);
+  expectNormalized("normalised header", {
+    type: header.type,
+    version: header.version,
+    id: header.id,
+    timestamp: header.timestamp,
+    cwd: header.cwd,
+  }, {
+    type: "session",
+    version: PI_SESSION_FORMAT_VERSION,
+    id: "<session-handle>",
+    timestamp: "<timestamp>",
+    cwd: "<temp-path>",
+  });
 
   const entries = lines.slice(1).map((line) => JSON.parse(line));
+  const firstEntry = entries[0];
+  expectNormalized("normalised first entry", {
+    id: firstEntry.id,
+    timestamp: firstEntry.timestamp,
+  }, {
+    id: "<entry-id>",
+    timestamp: "<timestamp>",
+  });
   const kinds = entries.map((entry) => entry.type);
   for (const kind of kinds) {
     expectTrue("entry kind " + kind + " is a known type", PI_SESSION_KNOWN_ENTRY_TYPES.includes(kind));
@@ -131,7 +165,7 @@ test("a real SessionManager record uses the format this build reads", () => {
     looked.verdict.ok ? looked.verdict.tornTail : undefined, undefined);
 });
 
-test("the copied entry whitelist is the 11 kinds this build reads", () => {
+test("the copied known entry types are the 11 kinds this build reads", () => {
   expectSame("known entry types", [...PI_SESSION_KNOWN_ENTRY_TYPES], [
     "message",
     "thinking_level_change",
@@ -155,11 +189,9 @@ test("a broken line in the real record is refused with its line number", () => {
   });
   try {
     const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
-    expectSame("problem", verdict.ok ? "ok" : verdict.problem, "bad-line");
-    expectSame("line", verdict.ok ? undefined : verdict.line, index + 1);
-    expectTrue("the sentence names the line",
-      !verdict.ok && verdict.message.includes("第 " + (index + 1) + " 行"));
-    expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
+    expectRefused(verdict, "bad-line", path, untouched, index + 1);
+    expectIncludes("the sentence names the line", verdict.ok ? "" : verdict.message,
+      "第 " + (index + 1) + " 行");
   } finally {
     removeCase(dir);
   }
@@ -173,10 +205,9 @@ test("a newer format version in the real record is refused, not guessed", () => 
   });
   try {
     const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
-    expectSame("problem", verdict.ok ? "ok" : verdict.problem, "newer-format");
-    expectTrue("the sentence names the version it found",
-      !verdict.ok && verdict.message.includes(String(PI_SESSION_FORMAT_VERSION + 1)));
-    expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
+    expectRefused(verdict, "newer-format", path, untouched);
+    expectIncludes("the sentence names the version it found", verdict.ok ? "" : verdict.message,
+      String(PI_SESSION_FORMAT_VERSION + 1));
   } finally {
     removeCase(dir);
   }
@@ -192,11 +223,9 @@ test("an entry kind this build does not know is refused", () => {
   });
   try {
     const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
-    expectSame("problem", verdict.ok ? "ok" : verdict.problem, "unknown-event");
-    expectSame("line", verdict.ok ? undefined : verdict.line, index + 1);
-    expectTrue("the sentence names the unknown kind",
-      !verdict.ok && verdict.message.includes("contract-unknown-entry"));
-    expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
+    expectRefused(verdict, "unknown-event", path, untouched, index + 1);
+    expectIncludes("the sentence names the unknown kind", verdict.ok ? "" : verdict.message,
+      "contract-unknown-entry");
   } finally {
     removeCase(dir);
   }
@@ -210,8 +239,7 @@ test("a header id that disagrees with the handle is refused", () => {
   });
   try {
     const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
-    expectSame("problem", verdict.ok ? "ok" : verdict.problem, "identity-mismatch");
-    expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
+    expectRefused(verdict, "identity-mismatch", path, untouched);
   } finally {
     removeCase(dir);
   }
