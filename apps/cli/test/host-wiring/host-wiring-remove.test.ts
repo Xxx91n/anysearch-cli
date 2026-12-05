@@ -327,6 +327,29 @@ test("移除撞上同名但不是本工具的条目：不删、退 0、单独点
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign);
 });
 
+test("移除自家未验证写入：文案说「上次是我们写的」，不暗示手写", async () => {
+  const f = fixture();
+  const wrong = JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--wrong-after-write"], env: {} } },
+  }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", wrong);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "op-failed-write", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, "mcp.json"), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+  const lines: string[] = [];
+  const result = await runHostOperation("remove", "claude", {
+    stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home, dryRun: true,
+  });
+  assert.equal(result.code, 0, lines.join("\n"));
+  const text = lines.join("\n");
+  assert.ok(text.includes("上次是我们写的条目，写后没通过验证"), "按自家未验证写入归因");
+  assert.ok(!text.includes("可能是你手写的同名条目"), "不再暗示用户手写");
+});
+
 test("codex 移除撞上别人的同名表：不删、退 0、单独点名", async () => {
   const f = fixture();
   const config = [

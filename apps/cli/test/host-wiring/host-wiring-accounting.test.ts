@@ -150,7 +150,7 @@ test("自家未验证写入：connect 仍然保留现场，只有 repair 会重�
   assert.equal(r2.code, 1, "connect 不替用户决定覆盖");
   const text = lines2.join("\n");
   assert.ok(text.includes("上次是我们写的条目，写后没通过验证"), "说清证据");
-  assert.ok(text.includes("ans host repair 重写"), "点名下一步能跑的命令");
+  assert.ok(text.includes("ans host repair <宿主> 重写"), "点名下一步能跑的命令，参数位置给宿主");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), wrong, "现场保留");
 });
 
@@ -170,7 +170,7 @@ test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也�
   const merged = baselineEntryFor(root, "claude", target, ["mcp:anysearch", "hook:SessionStart"]);
   assert.ok(merged);
   assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
-  assert.equal(merged.id, "entry-partial", "其余字段仍取最近一条");
+  assert.equal(merged.entry.id, "entry-partial", "记录本身仍取最近一条");
 
   // remove 行按设计 units 为空；写后没验证也不能当成「全都没写对」抹掉旧基线。
   appendEntry(root, {

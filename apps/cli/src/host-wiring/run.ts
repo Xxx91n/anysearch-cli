@@ -642,12 +642,19 @@ function abandonedBlock(files: HostPlan["files"], hint: string): string[] {
   return [`这次一起放弃的改动（${hint}）：`, ...lines];
 }
 
-/** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
-function renderBlocked(plan: HostPlan, op: HostOp | "preview", mode: PlanMode): string[] {
+/**
+ * 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。
+ * foreignKept 由调用方算好：同一份移除名单既在这里点名，也用于后面的结论句。
+ */
+function renderBlocked(
+  plan: HostPlan,
+  op: HostOp | "preview",
+  foreignKept: readonly string[],
+): string[] {
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
-    ...(mode === "remove" ? foreignKeptLines(plan) : []),
+    ...foreignKept,
     ...abandonedBlock(plan.files, "冲突处理完再跑一次"),
   ];
 }
@@ -933,7 +940,7 @@ export async function runHostOperation(
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
-    for (const line of renderBlocked(plan, op, effectiveMode)) human(line + "\n");
+    for (const line of renderBlocked(plan, op, foreignKept)) human(line + "\n");
     return finish(1);
   }
 

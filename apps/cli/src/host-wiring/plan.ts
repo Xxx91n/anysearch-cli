@@ -112,7 +112,7 @@ function connectDecision(
           }
           : {
             action: "conflict", reason: "modified",
-            note: `上次是我们写的${what}，写后没通过验证——保留现场，不覆盖（跑 ans host repair 重写）`,
+            note: `上次是我们写的${what}，写后没通过验证——保留现场，不覆盖（跑 ans host repair <宿主> 重写）`,
           };
       }
       return {
@@ -488,6 +488,8 @@ export function computePlan(
           const modified = !sameAsCandidate
             && baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
           const noRecord = !sameAsCandidate && baselineCanonical === undefined;
+          // 账本已有「我们写过、写后没验证」的证据时，别再把自家条目说成可能手写。
+          const ownUnverifiedWrite = noRecord && last?.lastWriteUnverified === true;
           filePlan.units.push({
             unit, action: "remove", ownership: presence.ownership,
             reason: modified || noRecord ? "modified" : undefined,
@@ -495,9 +497,11 @@ export function computePlan(
               ? "条目就是候选内容，按接线证明移除，原内容在备份里"
               : modified
                 ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
-                : noRecord
-                  ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
-                  : "按接线证明移除本工具条目",
+                : ownUnverifiedWrite
+                  ? "上次是我们写的条目，写后没通过验证，仍按接线证明移除，原内容在备份里"
+                  : noRecord
+                    ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
+                    : "按接线证明移除本工具条目",
           });
         }
         continue;
@@ -506,7 +510,7 @@ export function computePlan(
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
       // Design: repair 只认账本证据（written 但 !verified），不再拿 afterHash 卡 —
-      // afterHash 记的是计划写进去的字节，验证失败时盘上可能已经被宿主改了；
+      // afterHash 记的是计划写进去的字节，验证失败时盘上可能已经被宿主改写或用户手改；
       // 卡 hash 会把「写后没验证」的现场永远留在死路里。重写前先备份原内容。
       const ownUnverifiedWrite = state === "unrecorded" && last?.lastWriteUnverified === true;
       const decision = connectDecision(state, {
