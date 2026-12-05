@@ -679,7 +679,10 @@ test("status 离线读上次 checks 和时间，退 1，JSON 带安全字段但�
   assert.equal(doc.verification?.state, "failed", "退 1 的原因在文档里");
   assert.equal(doc.verification?.checkedAt, ts);
   assert.ok(!("checks" in (doc.verification ?? {})), "checks 原文（可能带 stderr）照旧不吐");
-  assert.ok(doc.nextSteps?.includes("ans host repair claude"), "退 1 时给一条能直接跑的下一步");
+  assert.ok(
+    doc.nextSteps?.some((step) => step.startsWith("ans host repair claude") && step.includes("--project")),
+    "退 1 时给一条能直接跑的下一步，且带 --project",
+  );
   assert.equal(result.report?.verification.state, "failed");
   assert.equal(result.report?.verification.checkedAt, ts);
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");
@@ -704,8 +707,59 @@ test("status 离线进程层失败：下一步 repair 带 --verify=deep，不被
   });
   assert.equal(result.code, 1);
   const doc = JSON.parse(out.join("")) as { nextSteps?: string[] };
-  assert.deepEqual(doc.nextSteps, ["ans host repair claude --verify=deep"], "进程层失败要用 deep 才能重跑同一层");
-  assert.match(err.join(""), /下一步：ans host repair claude --verify=deep/);
+  assert.equal(doc.nextSteps?.length, 1, "只推一条");
+  assert.ok(doc.nextSteps?.[0].includes("--verify=deep"), "进程层失败要用 deep 才能重跑同一层");
+  assert.ok(doc.nextSteps?.[0].includes("--project"), "照抄要落在同一个项目");
+  assert.match(err.join(""), /下一步：ans host repair claude .*--verify=deep/);
+});
+
+test("status 冲突 + 上次实测失败：不推注定修不了的 repair", () => {
+  const f = prepared();
+  // 认得出本工具、没有基线 → 计划里是 conflict；repair 也会因冲突早退。
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--custom"], env: {} } },
+  }, null, 2));
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "failed-with-conflict", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude",
+    status: "done", files: [],
+    checks: [{ layer: "session", state: "failed", detail: "上次没通过", ms: 3 }],
+  });
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = runHostStatus(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as { nextSteps?: string[] };
+  assert.deepEqual(doc.nextSteps, [], "冲突没处理完，repair 也修不了");
+  assert.ok(!err.join("").includes("下一步："), "人话也别推");
+});
+
+test("status 中断 + 上次实测失败：只保留中断的 repair，不再推一条验证用的", async () => {
+  const f = prepared();
+  const connected = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, verify: "config",
+  });
+  assert.equal(connected.code, 0, "先接好，制造一个没有冲突的现场");
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "partial-with-checks", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude",
+    status: "partial",
+    files: [{ path: join(f.projectRoot, ".claude/settings.json"), scope: "project", written: true, verified: false }],
+    units: {},
+    checks: [{ layer: "process", state: "failed", detail: "MCP 起不来", ms: 60 }],
+  });
+  const out: string[] = [];
+  const err: string[] = [];
+  const result = runHostStatus(["claude"], {
+    stdout: (text) => out.push(text), stderr: (text) => err.push(text),
+    projectRoot: f.projectRoot, home: f.home, json: true, env: {},
+  });
+  assert.equal(result.code, 1);
+  const doc = JSON.parse(out.join("")) as { nextSteps?: string[] };
+  assert.equal(doc.nextSteps?.length, 1, "中断已经给了一条，不再叠验证那条");
+  assert.ok(!doc.nextSteps?.[0].includes("--verify=deep"), "中断的下一步是续收，不是重跑进程层");
+  assert.ok(!err.join("").includes("下一步："), "验证失败不再另起一行");
 });
 
 test("status 更晚的无 checks 接线记录让旧结论失效", () => {
