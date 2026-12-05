@@ -149,6 +149,8 @@ test("a latin-script IDN is one word, not prose glue", () => {
   assert.deepEqual(hostCandidates("site:münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
   assert.deepEqual(hostCandidates("münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
   assert.deepEqual(hostCandidates("访问münchen.de 的财报").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  // NFD spelling (cafe + combining acute) is the same site, never prose glue.
+  assert.deepEqual(hostCandidates("cafe\u0301.de").map((c) => c.host), ["xn--caf-dma.de"]);
 });
 
 test("a sentence tail glued by fold dots does not erase the host", () => {

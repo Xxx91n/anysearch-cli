@@ -96,6 +96,8 @@ test("a bare unicode domain punycodes to the same host as its scheme form", () =
 test("a latin-script IDN is one word, not prose glue", () => {
   assert.deepEqual(hosts("münchen.de"), ["xn--mnchen-3ya.de"]);
   assert.deepEqual(hosts("看 café.fr 资料"), ["xn--caf-dma.fr"]);
+  // NFD spelling (cafe + combining acute) is the same site, never prose glue.
+  assert.deepEqual(hosts("cafe\u0301.de"), ["xn--caf-dma.de"]);
   // The peel cannot step past the email guard.
   assert.deepEqual(hosts("user@访问evil.中国"), []);
 });

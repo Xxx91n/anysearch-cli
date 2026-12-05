@@ -60,12 +60,12 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 // class is the RFC 3986 scheme grammar, so an unknown scheme still counts.
 const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 // Latin-script letters and marks are one word with their ASCII core
-// (`münchen`, `café`); any other script rammed against ASCII (`看example`) is
-// prose around the domain. One site-rune predicate, four consumers: the bare
-// matcher, the Latin-only prose test, the peel and the shave.
-const SITE_RUNE = /^[\p{Script=Latin}A-Za-z0-9-]$/u;
-const LATIN_LABEL = SITE_RUNE.source.slice(1, -1);
-const LATIN_ONLY = new RegExp("^" + LATIN_LABEL + "+$", "u");
+// (`münchen`, `café`, and café spelled NFD); any other script rammed against
+// ASCII (`看example`) is prose around the domain. One site-rune character
+// class, four consumers: the bare matcher, the glue test, the peel, the shave.
+const SITE_RUNE_SOURCE = "[\\p{Script=Latin}\\p{M}A-Za-z0-9-]";
+const SITE_RUNE = new RegExp("^" + SITE_RUNE_SOURCE + "$", "u");
+const LATIN_LABEL = SITE_RUNE_SOURCE;
 
 // Bare candidates: at least two dot-separated runs, optional port and path. The
 // path stops at any non-ASCII byte, so `看example.com/a这个` yields
@@ -119,7 +119,7 @@ function isProseGlue(run: string): boolean {
     .some((label) => {
       if (!/[A-Za-z0-9]/.test(label)) return false;
       const nonAscii = label.replace(/[A-Za-z0-9-]/g, "");
-      return nonAscii !== "" && !LATIN_ONLY.test(nonAscii);
+      return nonAscii !== "" && ![...nonAscii].every((ch) => SITE_RUNE.test(ch));
     });
 }
 
