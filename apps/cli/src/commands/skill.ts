@@ -13,7 +13,10 @@ export interface SkillCommandOptions extends SkillOptions {
   stderr?: (text: string) => void;
 }
 
-/** The one wording for the manual copy, shared by the help and the install output (#917). */
+// Design: the help and the install output share one sentence each for what skills/synced/ is and
+// for the manual copy — each place used to keep its own wording, and they drifted into saying a
+// host agent reads this directory.
+const OWN_DIRECTORY = "AnySearch's own managed directory: nothing here is placed into any agent's skill directory, and we know of no agent that reads it.";
 const MANUAL_COPY = "To use a skill in an agent, copy the skill's own folder (all of it, not only SKILL.md, "
   + `and not the whole ${MANAGED_SKILLS_REL_PATH} folder) to the place that agent's current official documentation names.`;
 
@@ -40,7 +43,8 @@ install accepts any source folder name (a cloned repo usually has its own) and i
 under the name the frontmatter declares.
 Managed skills live in ${MANAGED_SKILLS_REL_PATH}; sibling directories under skills/ are user-authored.
 install copies the whole skill directory into ${MANAGED_SKILLS_REL_PATH} and records it in installed.json.
-That directory is AnySearch's own managed directory: the runtime never loads it, install places nothing in any agent's skill directory, and we know of no agent that reads it.
+That directory is ${OWN_DIRECTORY}
+The runtime never loads it.
 ${MANUAL_COPY}
 [skills].active is just a list of keys for [skills.toolRequires], unrelated to directories in ${MANAGED_SKILLS_REL_PATH}.
 Without [skills.toolRequires] (all shipped domains omit it), [skills].active changes nothing at runtime.
@@ -93,8 +97,7 @@ export async function runSkill(args: string[], opts: SkillCommandOptions = {}): 
         const notes = skillNotes(join(installedDir, "SKILL.md"));
         out(`Installed ${entry.name} to ${installedDir}\n`
           + `Source: ${entry.source}\nCommit: ${entry.commit}${entry.tag ? ` (tag ${entry.tag})` : ""}${entry.dirty ? " [dirty source]" : ""}\n`
-          + "This is AnySearch's own managed directory: the skill was not placed into any agent's skill "
-          + "directory, and we know of no agent that reads it.\n"
+          + `This is ${OWN_DIRECTORY}\n`
           + `${MANUAL_COPY}\n`
           + "Details: ans skill --help.\n");
         for (const note of notes) out(`note: ${note}\n`);
