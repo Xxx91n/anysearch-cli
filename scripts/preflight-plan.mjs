@@ -271,10 +271,11 @@ export function readWorkspace(root) {
   return readWorkspaceReport(root).packages;
 }
 
-// readWorkspace plus what the plan needs to name a fault: the directories a
-// nameless manifest left out, and the file it could not read. Private: the plan
-// is its only reader, and readWorkspace's doc owns the null contract.
-function readWorkspaceReport(root) {
+// readWorkspace plus what a caller needs to name a fault: the directories a
+// nameless manifest left out, and the file it could not read. Exported for the
+// PI version gate, which discovers packages the same way and has to name the
+// broken manifest instead of blaming pnpm-workspace.yaml.
+export function readWorkspaceReport(root) {
   const packages = [];
   const nameless = [];
   const patterns = workspacePatterns(root);

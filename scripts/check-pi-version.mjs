@@ -23,7 +23,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { readWorkspace } from "./preflight-plan.mjs";
+import { readWorkspaceReport } from "./preflight-plan.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.ANS_CHECK_PI_VERSION_ROOT
@@ -213,12 +213,23 @@ function declarationsOf(pkg) {
     if (!deps || typeof deps !== "object" || Array.isArray(deps)) continue;
     for (const name of PI_PACKAGES) {
       if (!(name in deps)) continue;
+      const value = String(deps[name]);
       const first = declared.get(name);
       if (first) {
-        duplicates.push({ name, first: first.field, second: field });
+        // The same value in two fields is the normal library shape (peer +
+        // dev for local tests); only two different values hide a literal.
+        if (first.value !== value) {
+          duplicates.push({
+            name,
+            first: first.field,
+            second: field,
+            firstValue: first.value,
+            secondValue: value,
+          });
+        }
         continue;
       }
-      declared.set(name, { field, value: String(deps[name]) });
+      declared.set(name, { field, value });
     }
   }
   return { declared, duplicates };
@@ -292,11 +303,11 @@ function run() {
     }
   }
 
-  const packages = readWorkspace(ROOT);
-  if (packages === null) {
-    return bail("cannot read the workspace packages named by pnpm-workspace.yaml");
+  const workspace = readWorkspaceReport(ROOT);
+  if (workspace.packages === null) {
+    return bail("cannot read " + workspace.unreadableFile + " — fix it and rerun");
   }
-  const manifests = packages.map((pkg) => path.join(ROOT, pkg.dir, "package.json"));
+  const manifests = workspace.packages.map((pkg) => path.join(ROOT, pkg.dir, "package.json"));
 
   let declarationCount = 0;
   const declaredByManifest = new Map();
@@ -312,7 +323,9 @@ function run() {
     for (const duplicate of duplicates) {
       violations.push(
         relative(file) + ": " + duplicate.name +
-        " is declared in both " + duplicate.first + " and " + duplicate.second + " — keep one declaration",
+        " is declared in both " + duplicate.first + " and " + duplicate.second +
+        " with different values (\"" + duplicate.firstValue + "\" vs \"" + duplicate.secondValue +
+        "\") — keep one declaration",
       );
     }
     if (declared.size === 0) continue;

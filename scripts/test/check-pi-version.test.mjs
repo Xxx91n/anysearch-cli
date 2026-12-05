@@ -220,7 +220,7 @@ test("a missing catalog entry cannot be checked, so it exits 2", (t) => {
 test("an unreadable manifest exits 2", (t) => {
   const run = check(fixture(t, { raw: { "apps/cli/package.json": "{ not json" } }));
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /cannot read the workspace packages named by pnpm-workspace\.yaml/);
+  assert.match(run.stderr, /check-pi-version: cannot read apps\/cli\/package\.json — fix it and rerun/);
 });
 
 test("a missing lockfile exits 2", (t) => {
@@ -280,7 +280,18 @@ test("the same package in both dependency fields is drift, not an overwrite", (t
     },
   }));
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: @earendil-works\/pi-ai is declared in both dependencies and devDependencies — keep one declaration/);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: @earendil-works\/pi-ai is declared in both dependencies and devDependencies with different values \("1\.8\.0" vs "catalog:"\) — keep one declaration/);
+});
+
+test("the same catalog: value in two dependency fields is not drift", (t) => {
+  const run = check(fixture(t, {
+    editManifest(rel, pkg) {
+      if (rel !== "apps/cli/package.json") return;
+      pkg.peerDependencies = { [AI]: "catalog:" };
+      pkg.optionalDependencies = { [AI]: "catalog:" };
+    },
+  }));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
 test("a declared package with no importer entry is drift", (t) => {
@@ -396,4 +407,56 @@ test("a decoy overrides block in the first lockfile document is ignored", (t) =>
     ].join("\n"),
   }));
   assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a CRLF lockfile with a decoy first document still reads the last one", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => [
+      "lockfileVersion: '9.0'",
+      "",
+      "overrides:",
+      "",
+      "  '" + AI + "': 1.7.0",
+      "",
+      "---",
+      text,
+    ].join("\r\n"),
+  }));
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a top-level glob added to pnpm-workspace.yaml is scanned", (t) => {
+  const root = fixture(t, {
+    workspaceYaml: [
+      "packages:",
+      '  - "apps/*"',
+      '  - "packages/*"',
+      '  - "tools/*"',
+      "",
+      yamlBlock("overrides", DEFAULT_OVERRIDES),
+      yamlBlock("catalog", DEFAULT_CATALOG()),
+    ].join("\n"),
+    raw: {
+      "tools/extra/package.json": JSON.stringify({
+        name: "@x/extra",
+        version: "0.0.0",
+        dependencies: { [AI]: VERSION },
+      }, null, 2) + "\n",
+    },
+  });
+  const run = check(root);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] tools\/extra\/package\.json: dependencies\.@earendil-works\/pi-ai is "1\.8\.0" — must be "catalog:"/);
+});
+
+test("a PI literal in optionalDependencies is drift", (t) => {
+  const run = check(fixture(t, {
+    editManifest(rel, pkg) {
+      if (rel !== "apps/cli/package.json") return;
+      delete pkg.dependencies[AI];
+      pkg.optionalDependencies = { [AI]: VERSION };
+    },
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] apps\/cli\/package\.json: optionalDependencies\.@earendil-works\/pi-ai is "1\.8\.0" — must be "catalog:"/);
 });
