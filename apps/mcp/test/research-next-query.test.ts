@@ -314,6 +314,22 @@ async function main() {
   }
 
   {
+    // A `length` cut is a fragment; spending a search round on it buys nothing.
+    const h = await runResearch({
+      createAnsChatSession: async () => fakeLlmSession({
+        model: { id: "stub" },
+        apiKey: "sk-test",
+        streamFn: () => (async function* () {
+          yield { type: "text_delta", delta: "second angle" };
+          yield { type: "done", reason: "length" };
+        })(),
+      }),
+    });
+    assert(h.searches.length === 1, "a cut-off next question stops the call after round 1 (got " + h.searches.length + ")");
+    assert(h.doc.outcome === "answer", "and the call still returns round 1 as an answer");
+  }
+
+  {
     // "q" is the question already asked; a repeat buys nothing and must stop.
     const h = await runResearch({ createAnsChatSession: stubSession({ prompts: [], calls: [] }, ["q"]) });
     assert(h.searches.length === 1, "a repeated question stops the call (got " + h.searches.length + " rounds)");

@@ -12,11 +12,14 @@
 //
 // Exit codes: 0 clean · 1 a direct import outside the list, or a stale entry ·
 // 2 the check could not run (no Git, an unreadable file, a missing named path,
-// or nothing to scan).
+// or a full-tree scan that found no source files at all). A named subset with
+// nothing scannable prints "nothing to check" and exits 0: it makes no claim
+// about a tree it was told to ignore.
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
-// "works/pi-ai"`) is not seen, and neither is a re-export that hides behind
-// another module. It catches the shape people actually write.
+// "works/pi-ai"`) is not seen, an `import x = require(...)` is not seen, and
+// neither is a re-export that hides behind another module. It catches the shape
+// people actually write.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -32,7 +35,7 @@ const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.A
  * The files allowed to import PI. `pi-session.ts` is not here: it has no import;
  * it mirrors PI's on-disk format, a semantic boundary #900 decides.
  */
-const ALLOWED = new Set([
+export const ALLOWED = new Set([
   "packages/kernel/src/pi-runtime.ts",
   "packages/kernel/src/pi-sdk.ts",
   "packages/kernel/src/llm-init.ts",
@@ -81,6 +84,44 @@ function gitListed() {
 /** A file the discovery path would scan. */
 function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
+}
+
+/**
+ * Blank out comments, keeping length and newlines so reported line numbers stay.
+ * A commented-out import does nothing at runtime, and counting it as a direct
+ * import would force an allowlist entry for prose.
+ */
+function stripComments(text) {
+  const out = text.split("");
+  let i = 0;
+  let quote = null;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; i++; continue; }
+    if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") { out[i] = " "; i++; }
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      out[i] = " ";
+      out[i + 1] = " ";
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        if (text[i] !== "\n") out[i] = " ";
+        i++;
+      }
+      if (i < text.length) { out[i] = " "; out[i + 1] = " "; i += 2; }
+      continue;
+    }
+    i++;
+  }
+  return out.join("");
 }
 
 /** Every scannable source file Git can see. */
@@ -149,10 +190,10 @@ function run() {
       text = fs.readFileSync(path.join(ROOT, file), "utf8");
     } catch (error) {
       unreadable += 1;
-      process.stdout.write("[ERROR] " + file + ": " + error.message + "\n");
+      process.stderr.write("[ERROR] " + file + ": " + error.message + "\n");
       continue;
     }
-    const imports = piImports(text);
+    const imports = piImports(stripComments(text));
     if (imports.length > 0) withImports.add(file);
     if (ALLOWED.has(file)) continue;
     for (const hit of imports) {
@@ -177,7 +218,7 @@ function run() {
   // say that; a named subset intentionally leaves the rest unread.
   const missing = named ? [] : [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)));
   for (const file of missing) {
-    process.stdout.write("[ERROR] " + file + ": allowlisted file is missing from the tree\n");
+    process.stderr.write("[ERROR] " + file + ": allowlisted file is missing from the tree\n");
   }
 
   process.stdout.write(
@@ -189,4 +230,7 @@ function run() {
   return violations === 0 ? 0 : 1;
 }
 
-process.exitCode = run();
+// Importable by the self-test (for the allowlist) without running the check.
+const invokedDirectly = process.argv[1] !== undefined
+  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (invokedDirectly) process.exitCode = run();

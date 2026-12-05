@@ -1,8 +1,9 @@
 // One reader for a model stream (#907).
 //
 // Design: `failed` and `truncated` stay separate because the existing callers
-// report an errored turn differently from a cut-off one; collapsing them would
-// make a `length` stop look like a provider fault.
+// report an errored turn differently from a cut-off one; `reason` is kept so a
+// caller can tell a normal `stop` from a `length` cut. Collapsing them would
+// make a cut-off answer look like a provider fault.
 //
 // Six consumers used to walk the same event protocol by hand: accumulate
 // `text_delta`, fall back to `text_end`, take usage off `done`, notice `error`.
@@ -10,6 +11,7 @@
 // event shape had to be learned six times. The protocol now lives here and the
 // consumers read a plain result.
 
+import { mapAssistantMessageEvent, readMessageText } from "./message-text";
 import type { ModelStream } from "./llm-port";
 
 export interface CollectedStream {
@@ -27,24 +29,19 @@ export interface CollectedStream {
    * The answer is a fragment: the stream threw, ended without a terminal event,
    * or a `done` said anything other than `stop`. Distinct from `failed` because
    * the existing callers report a cut-off answer differently from an error.
+   * A legacy stream that only emits text and then ends is `truncated` too; a
+   * caller that must accept those keeps reading `text` and ignores this flag.
    */
   truncated: boolean;
+  /** The `done`/`error` stop reason, when the stream named one. */
+  reason?: string;
+  /** The thrown error or the `error` event's message, kept for diagnosis. */
+  error?: unknown;
 }
 
-/** Text carried by a terminal message, in either PI content shape. */
+/** Text carried by a terminal message; one reader with `readMessageText`. */
 function textOfMessage(message: unknown): string {
-  if (!message || typeof message !== "object" || !("content" in message)) return "";
-  const content = message.content;
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  let out = "";
-  for (const block of content) {
-    if (!block || typeof block !== "object") continue;
-    if (!("type" in block) || block.type !== "text") continue;
-    if (!("text" in block)) continue;
-    out += String(block.text ?? "");
-  }
-  return out;
+  return readMessageText(message)?.text ?? "";
 }
 
 /**
@@ -53,40 +50,20 @@ function textOfMessage(message: unknown): string {
  * Never throws: a stream fault is part of the answer (`failed`), because every
  * caller here treats a failed provider call as a value it must report or skip,
  * not an exception that unwinds the run.
- *
- * Text follows the repo's one event mapping: `text_delta` chunks win, and a
- * `text_end` (or a legacy monolithic `text` event) is read only when no delta
- * arrived, so the non-streamed fallback cannot duplicate the answer.
  */
 export async function collectStream(stream: ModelStream): Promise<CollectedStream> {
   let text = "";
   let usage: unknown;
-  let failed = false;
-  let threw = false;
   let terminal = false;
   let reason: string | undefined;
-  let textSeen = false;
+  const seen = { textSeen: false };
 
   try {
     for await (const event of stream) {
       if (!event || typeof event !== "object") continue;
-      if (event.type === "text_delta" && typeof event.delta === "string") {
-        text += event.delta;
-        textSeen = true;
-        continue;
-      }
-      if (event.type === "text_end") {
-        if (!textSeen && typeof event.content === "string" && event.content) {
-          text = event.content;
-          textSeen = true;
-        }
-        continue;
-      }
-      if (event.type === "text") {
-        if (!textSeen && typeof event.text === "string" && event.text) {
-          text = event.text;
-          textSeen = true;
-        }
+      const mapped = mapAssistantMessageEvent(event, seen);
+      if (mapped?.type === "text") {
+        text += mapped.content;
         continue;
       }
       if (event.type === "done") {
@@ -95,32 +72,66 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
         usage = event.message?.usage;
         if (!text && event.message) {
           text = textOfMessage(event.message);
-          textSeen = text.length > 0;
+          seen.textSeen = text.length > 0;
         }
         continue;
       }
       if (event.type === "error") {
         terminal = true;
-        failed = true;
         reason = event.reason;
         const errorUsage = event.error?.usage;
-        if (errorUsage !== undefined) usage = errorUsage;
-        continue;
+        const collected = {
+          text,
+          failed: true,
+          truncated: false,
+          ...(reason === undefined ? {} : { reason }),
+          ...(errorUsage === undefined ? {} : { usage: errorUsage }),
+          ...(event.error === undefined ? {} : { error: event.error }),
+        };
+        return collected;
       }
       // Any other event (`thinking_delta`, `toolcall_delta`, `start`, ...) is
       // not answer text. Reading their `delta` would paste reasoning or tool
-      // JSON into a summary, which `message-text.ts` already pinned as wrong.
+      // JSON into a summary; `message-text.ts` already drops them.
     }
-  } catch {
-    threw = true;
-    failed = true;
+  } catch (error) {
+    return {
+      text,
+      failed: true,
+      truncated: true,
+      ...(reason === undefined ? {} : { reason }),
+      ...(usage === undefined ? {} : { usage }),
+      error,
+    };
   }
 
-  if (threw) return { text, failed, truncated: true, ...(usage === undefined ? {} : { usage }) };
-  if (failed) return { text, failed: true, truncated: false, ...(usage === undefined ? {} : { usage }) };
   if (!terminal) return { text, failed: false, truncated: true, ...(usage === undefined ? {} : { usage }) };
   // `done` without a reason is an old, still-successful shape. Only an explicit
   // non-`stop` terminal (a token cut-off, a deferred answer) is a fragment.
   const truncated = reason !== undefined && reason !== "stop";
-  return { text, failed: false, truncated, ...(usage === undefined ? {} : { usage }) };
+  return {
+    text,
+    failed: false,
+    truncated,
+    ...(reason === undefined ? {} : { reason }),
+    ...(usage === undefined ? {} : { usage }),
+  };
+}
+
+/**
+ * Call a stream factory, then read the stream it returns.
+ *
+ * The factory is the one thing that can throw *before* there is a stream (a
+ * host whose `streamFn` refuses synchronously). Folding it in here keeps every
+ * consumer's failure handling in one place instead of a try/catch around each
+ * call site.
+ */
+export async function collectStreamFrom(start: () => ModelStream): Promise<CollectedStream> {
+  let stream: ModelStream;
+  try {
+    stream = start();
+  } catch (error) {
+    return { text: "", failed: true, truncated: true, error };
+  }
+  return collectStream(stream);
 }

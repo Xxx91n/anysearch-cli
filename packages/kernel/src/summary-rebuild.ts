@@ -24,7 +24,7 @@ import type {
 } from "./ports";
 import type { SummaryRebuildReport } from "./runtime";
 import type { ModelDescriptor, StreamPort } from "./llm-port";
-import { collectStream } from "./stream-collect";
+import { collectStreamFrom } from "./stream-collect";
 // #286: the store owns the injection cap; see the re-export below.
 import { SUMMARY_INJECT_MAX_CHARS } from "@anysearch-cli/store";
 
@@ -200,18 +200,11 @@ export async function generateRebuiltSummary(
   if (options?.signal) callOptions.signal = options.signal;
   // A synchronous throw from the stream function is a fragment too; a stream
   // that breaks mid-read is already reported by `truncated`.
-  const collected = await (async () => {
-    try {
-      return await collectStream(streamFn(
-        model,
-        { messages: [{ role: "user", content: prompt }] },
-        callOptions,
-      ));
-    } catch {
-      return undefined;
-    }
-  })();
-  if (!collected) return { text: "", truncated: true };
+  const collected = await collectStreamFrom(() => streamFn(
+    model,
+    { messages: [{ role: "user", content: prompt }] },
+    callOptions,
+  ));
   const usage = collected.usage;
   // `truncated` covers both "cut off / no terminal event" and "the stream
   // threw"; `failed` alone (an `error` event) is a failure, not a fragment.

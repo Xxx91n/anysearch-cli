@@ -72,11 +72,10 @@ for (const stream of [process.stdout, process.stderr]) stream.on("error", () => 
 // Design: one `node --test` per group — a red group is named by the run that
 // failed, instead of parsed out of a reporter.
 //
-// Design: a full run covers every scripts/test guard — the gate is the only
-// mechanical stop before a push, so a broken URL policy guard, PI boundary
-// guard, change policy, workflow checker, backfill fixture check, dependabot
-// directory check, skill checker, probe helper, version lockstep, docs install
-// or entry target walk should not wait for CI to notice. Incremental pushes skip all of it.
+// Design: a full run covers every shared judgment under scripts/test — the
+// gate is the only mechanical stop before a push, so a broken guard should not
+// wait for CI to notice. The list lives in `gateGroups()` below; incremental
+// pushes skip all of it.
 //
 // PREFLIGHT_GATE_TESTS replaces the group list for the tests that drive this
 // script with a fake pnpm.

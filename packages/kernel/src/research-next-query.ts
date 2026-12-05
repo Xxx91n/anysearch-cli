@@ -13,7 +13,7 @@
 
 import { assertJudgmentInput } from "@anysearch-cli/retriever";
 import type { LlmSession } from "./llm-port";
-import { collectStream } from "./stream-collect";
+import { collectStreamFrom } from "./stream-collect";
 import type { NextQueryRound } from "./research-rounds";
 
 /** The model gets this long to write one sentence. Past it the round stops:
@@ -143,16 +143,18 @@ export async function askNextQuery(
   });
 
   const read = (async (): Promise<string> => {
-    // collectStream reads text_delta, the text_end fallback and the legacy
-    // monolithic event, so a provider that changes shape keeps working.
-    const collected = await collectStream(session.streamFn(
+    // collectStreamFrom reads text_delta, the text_end fallback and the legacy
+    // monolithic event, and turns a synchronous refusal into a failure.
+    const collected = await collectStreamFrom(() => session.streamFn(
       session.model,
       { messages: [{ role: "system", content: prompt.system }, { role: "user", content: prompt.user }] },
       { ...(session.apiKey ? { apiKey: session.apiKey } : {}), signal },
     ));
-    // pi-ai 1.5.x reports a failed stream as an event instead of throwing; the
-    // round loop must still see a rejection, not an empty question.
-    if (collected.failed) throw new Error("research next-question model request failed");
+    // pi-ai reports a failed stream as an event instead of throwing; the round
+    // loop must still see a rejection. A `length` cut is no usable question.
+    if (collected.failed || (collected.reason !== undefined && collected.reason !== "stop")) {
+      throw new Error("research next-question model request failed");
+    }
     return collected.text;
   })();
 

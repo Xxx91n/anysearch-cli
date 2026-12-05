@@ -3,7 +3,7 @@
 // nothing. The six consumers used to each guess at these; the tests pin them here.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectStream } from "../src/stream-collect";
+import { collectStream, collectStreamFrom } from "../src/stream-collect";
 import type { ModelStream, ModelStreamEvent } from "../src/llm-port";
 
 /** A stream over a fixed event list. */
@@ -98,22 +98,56 @@ test("a done with a non-stop reason is truncated, not failed", async () => {
   assert.deepEqual(out.usage, { totalTokens: 5 }, "the billed call is still reported");
 });
 
-test("an error event is failed, keeps its usage, and is not called truncated", async () => {
+test("an error event is failed, keeps its usage and message, and is not truncated", async () => {
+  const providerError = { usage: { totalTokens: 7 }, message: "upstream died" };
   const out = await collectStream(streamOf([
     { type: "text_delta", delta: "partial" },
-    { type: "error", reason: "error", error: { usage: { totalTokens: 7 } } },
+    { type: "error", reason: "error", error: providerError },
   ]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, false);
   assert.equal(out.text, "partial");
   assert.deepEqual(out.usage, { totalTokens: 7 });
+  assert.equal(out.error, providerError);
 });
 
-test("a stream that throws is failed and truncated", async () => {
+test("the terminal stop reason is reported", async () => {
+  const stopped = await collectStream(streamOf([
+    { type: "text_delta", delta: "done" },
+    { type: "done", reason: "stop" },
+  ]));
+  assert.equal(stopped.reason, "stop");
+  const unterminated = await collectStream(streamOf([{ type: "text_delta", delta: "half" }]));
+  assert.equal("reason" in unterminated, false);
+});
+
+test("a stream that throws is failed, truncated, and keeps the error", async () => {
   const out = await collectStream(throwingStream([{ type: "text_delta", delta: "partial" }]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, true);
   assert.equal(out.text, "partial");
+  const error = out.error;
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /socket closed/);
+});
+
+test("a factory that throws before returning a stream is failed and truncated", async () => {
+  const out = await collectStreamFrom(() => { throw new Error("no stream"); });
+  assert.equal(out.failed, true);
+  assert.equal(out.truncated, true);
+  assert.equal(out.text, "");
+  const error = out.error;
+  assert.ok(error instanceof Error);
+  assert.match(error.message, /no stream/);
+});
+
+test("collectStreamFrom reads the stream the factory returns", async () => {
+  const out = await collectStreamFrom(() => streamOf([
+    { type: "text_delta", delta: "ok" },
+    { type: "done", reason: "stop" },
+  ]));
+  assert.equal(out.text, "ok");
+  assert.equal(out.failed, false);
 });
 
 test("a stream that ends without a terminal event is truncated, not failed", async () => {

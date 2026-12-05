@@ -16,10 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync, utimesSync, mkdirSync } from "node:
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
-import { makeRuntime, makeStream } from "./helpers/runtime";
-
-/** The model argument is only forwarded to the stream; the port still wants a full descriptor. */
-const TEST_MODEL = { id: "test", name: "test", provider: "test", api: "openai-completions" };
+import { TEST_MODEL_DESCRIPTOR, makeRuntime, makeStream } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -336,14 +333,14 @@ function makeMockStreamFn(decision: string): any {
 // D1/D3: REUSE path — mock returns "reuse".
 {
   const streamFn = makeMockStreamFn("reuse");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "reuse", "D1/D3: adjudicator returns 'reuse' when LLM says reuse");
 }
 
 // D1/D3: COMPRESS path — mock returns "compress".
 {
   const streamFn = makeMockStreamFn("compress");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "D1/D3: adjudicator returns 'compress' when LLM says compress");
 }
 
@@ -355,14 +352,14 @@ function makeMockStreamFn(decision: string): any {
       throw new Error("LLM service unavailable");
     },
   });
-  const result = await adjudicateReuseCompress(failingStreamFn as any, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(failingStreamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "D10: adjudication failure -> default COMPRESS");
 }
 
 // D10: unparseable response → default COMPRESS.
 {
   const streamFn = makeMockStreamFn("I think the answer is maybe perhaps...");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "D10: unparseable response -> default COMPRESS");
 }
 
@@ -377,7 +374,7 @@ function makeMockStreamFn(decision: string): any {
       },
     };
   };
-  await adjudicateReuseCompress(captureStreamFn, TEST_MODEL, "gap data", "summary text");
+  await adjudicateReuseCompress(captureStreamFn, TEST_MODEL_DESCRIPTOR, "gap data", "summary text");
   const promptStr = (capturedContext?.systemPrompt || "") as string;
   assert(promptStr.includes("Verified Evidence"), "D6: prompt includes IR section 1");
   assert(promptStr.includes("Open Hypotheses"), "D6: prompt includes IR section 2");
@@ -447,7 +444,7 @@ function makeMockStreamFn(decision: string): any {
   // Verify the promise chain pattern: adjudicateReuseCompress returns Promise,
   // .then() branches, .catch() falls back to compress.
   const streamFn = makeMockStreamFn("compress");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "gap", "summary")
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "gap", "summary")
     .then((d: { decision: "reuse" | "compress" }) => d.decision)
     .catch(() => "compress"); // D10 fallback
   assert(result === "compress", "D5: two-level async chain works correctly");

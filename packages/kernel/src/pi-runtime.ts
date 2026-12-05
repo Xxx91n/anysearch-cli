@@ -965,11 +965,14 @@ export class PiAgentRuntime {
     this.opts = opts;
     this.wiring = resolveWiring(opts);
 
+    // The wiring's stream slot stays opaque (PI's agent loop and tests hand it
+    // shapes that are not the port); this is the one place it is named.
+    const streamPort = opts.model.stream as StreamPort;
     const taskStream: StreamPort | undefined = opts.budget.kind === "task" && opts.budget.enforcePerCall
       // The budget wrapper speaks PI's stream shape; it is the one place a
       // budgeted request is counted before dispatch. The pipeline and gate only
       // call it, so the shape it hands back is our port's.
-      ? this.budgetedModelStream(opts.model.stream as unknown as StreamFunction, opts.budget.scope) as unknown as StreamPort
+      ? this.budgetedModelStream(streamPort as unknown as StreamFunction, opts.budget.scope) as unknown as StreamPort
       : undefined;
     // constructor internally creates pipeline + gate instances.
     // The caller supplies the wiring; caller opts unchanged.
@@ -988,7 +991,7 @@ export class PiAgentRuntime {
         retriever: this.scopedRetriever,
         domain: opts.domain.config,
         model: opts.model.model,
-        streamFn: taskStream ?? (opts.model.stream as StreamPort),
+        streamFn: taskStream ?? streamPort,
         sessionId: memory.archive.sessionId,
         getApiKey: opts.model.getApiKey,
         contextWindow: opts.model.contextWindow,
@@ -999,7 +1002,7 @@ export class PiAgentRuntime {
     this.gate = new SufficiencyEvaluator({
       retriever: this.scopedRetriever,
       domain: opts.domain.config,
-      streamFn: taskStream ?? (opts.model.stream as StreamPort),
+      streamFn: taskStream ?? streamPort,
       model: opts.model.model,
       getApiKey: opts.model.getApiKey,
       // #259: the reround indexes into the same archive as the search tool.

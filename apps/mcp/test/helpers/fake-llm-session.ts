@@ -1,20 +1,21 @@
-// One fake LLM session for tests that drive a host, not the provider (#907).
+// A fake LLM session for tests that do not wire a real provider.
 //
-// Before the LlmSession port these tests had to spell PI's `Model` / `Models` /
-// `streamSimple` and then cast the whole object with `as unknown as LlmSession`.
-// The port is the shape a fake can honestly implement, so this helper does the
-// one cast that remains (a test stream is not PI's class) and every caller just
-// passes the parts it cares about.
-import type { LlmSession, ModelDescriptor, StreamPort } from "@anysearch-cli/kernel";
+// Pass PI's `streamSimple` or a hand-written async generator as `streamFn`;
+// the helper owns the one cast the port requires. `ModelDescriptor` and
+// `ModelsPort` are the port's own types, so callers stay free of PI imports.
+import type { LlmSession, ModelDescriptor, ModelsPort, StreamPort } from "@anysearch-cli/kernel";
 
-/** Loose on purpose: callers pass a PI `streamSimple` or a hand-written async generator. */
+/**
+ * Loose on purpose: PI's `streamSimple` and a hand-written async generator do
+ * not share a structural signature, so the helper takes either and casts once.
+ */
 export type FakeStreamFn = unknown;
 
 export interface FakeLlmSessionOptions {
   /** Identity fields default to a harmless fake; callers usually pass a PI record. */
   model?: Partial<ModelDescriptor> & { id: string };
   streamFn?: FakeStreamFn;
-  models?: unknown;
+  models?: ModelsPort;
   apiKey?: string | undefined;
   contextWindow?: number | undefined;
   providerName?: string;
@@ -31,10 +32,13 @@ export function fakeLlmSession(options: FakeLlmSessionOptions = {}): LlmSession 
   };
   return {
     model,
-    // The fake stream is an async iterable of our events; PI's class is not
-    // involved, and that is exactly what the port exists to allow.
     streamFn: (options.streamFn ?? (() => emptyStream())) as unknown as StreamPort,
-    models: (options.models ?? { getModel: () => model }) as LlmSession["models"],
+    // The default lookup answers exactly the model this session carries, so a
+    // test that asks for an unknown summary model gets "not found" instead of
+    // the main model by accident.
+    models: options.models ?? {
+      getModel: (provider, id) => (provider === model.provider && id === model.id ? model : undefined),
+    },
     providerName: options.providerName ?? model.provider,
     modelName: options.modelName ?? model.id,
     ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),

@@ -7,7 +7,7 @@
 // signalSearchTurn() DELETED — replaced by hasRetrievalEvidence parameter.
 
 import { loadPiCodingAgent, type PiSummaryModel, type PiSummaryStreamFn } from "./pi-sdk";
-import { collectStream } from "./stream-collect";
+import { collectStreamFrom } from "./stream-collect";
 import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 
 // PI's summarizer calls `stream.result()`; a host stream function only has to be
@@ -116,7 +116,7 @@ export type MemoryPipelineStorePort =
 
 export interface MemoryPipelineDeps {
   store: MemoryPipelineStorePort;
-  models?: ModelsPort; // Models object for generateSummaryWithUsage
+  models?: ModelsPort; // catalog lookup for the independent summary model
   retriever: RetrieverPort;
   domain: DomainConfigPort;
   model: ModelDescriptor;
@@ -519,17 +519,13 @@ export async function adjudicateReuseCompress(
   };
 
   // A failed call is a COMPRESS, not a throw: the memory pipeline is
-  // fire-and-forget and must never unwind the agent loop. The failed turn's
-  // usage still travels back (D4: nothing hidden).
-  const collected = await (async () => {
-    try {
-      return await collectStream(streamFn(model, context, signal ? { signal } : {}));
-    } catch {
-      return undefined; // a synchronous throw from the stream function
-    }
-  })();
-  if (!collected) return { decision: "compress" };
-  if (collected.failed) return { decision: "compress", usage: collected.usage };
+  // fire-and-forget and must never unwind the agent loop. A `length` cut is
+  // treated the same way: a partial "reuse" must not switch compression off.
+  // The failed turn's usage still travels back (D4: nothing hidden).
+  const collected = await collectStreamFrom(() => streamFn(model, context, signal ? { signal } : {}));
+  if (collected.failed || (collected.reason !== undefined && collected.reason !== "stop")) {
+    return { decision: "compress", usage: collected.usage };
+  }
 
   const lower = collected.text.toLowerCase().trim();
   if (lower.includes("reuse")) return { decision: "reuse", usage: collected.usage };

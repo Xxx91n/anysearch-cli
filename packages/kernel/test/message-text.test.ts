@@ -139,6 +139,12 @@ test("text_end fills in only when no deltas arrived", () => {
   assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "mono reply" }, bare), { type: "text", content: "mono reply" });
 });
 
+test("an empty delta does not suppress the text_end fallback", () => {
+  const state = { textSeen: false };
+  assert.equal(mapAssistantMessageEvent({ type: "text_delta", delta: "" }, state), null);
+  assert.deepEqual(mapAssistantMessageEvent({ type: "text_end", content: "from text_end" }, state), { type: "text", content: "from text_end" });
+});
+
 test("non-text events never surface as text", () => {
   const state = { textSeen: false };
   assert.equal(mapAssistantMessageEvent({ type: "thinking_delta", delta: "hmm" }, state), null);

@@ -9,17 +9,6 @@ import type { Model, Models } from "@earendil-works/pi-ai";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import type { LlmSession, StreamPort } from "./llm-port";
 
-export type {
-  LlmSession,
-  ModelDescriptor,
-  ModelsPort,
-  ModelStream,
-  ModelStreamEvent,
-  StreamOptions,
-  StreamPort,
-  StreamRequest,
-} from "./llm-port";
-
 export interface LlmSessionOptions {
   provider: string;
   model: string;
@@ -91,14 +80,7 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
   responses: "openai-responses",
 };
 
-/**
- * The PI-facing half of {@link StreamPort}.
- *
- * This function is the adapter's escape hatch. It is a straight bind: PI's
- * `streamSimple` already takes our request shape (messages / systemPrompt /
- * tools) and returns PI's event stream, which satisfies `ModelStream` at
- * runtime. One cast names the port; nothing is mirrored or re-wrapped.
- */
+/** Bind PI's streamSimple to the port. The only cast in the adapter. */
 function piStream(models: Models): StreamPort {
   return models.streamSimple.bind(models) as unknown as StreamPort;
 }

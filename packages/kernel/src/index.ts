@@ -54,6 +54,7 @@ export * from "@anysearch-cli/retriever";
 
 export * from "./composition";
 export * from "./llm-init";
+export * from "./llm-port";
 
 // One per-execution task-budget decision, shared by `ans chat` and `ans_chat`.
 export * from "./task-budget";

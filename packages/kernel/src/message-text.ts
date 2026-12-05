@@ -178,7 +178,8 @@ export function mapAssistantMessageEvent(
   ame: { type?: string; delta?: unknown; content?: unknown; text?: unknown } | undefined,
   state: { textSeen: boolean },
 ): AgentEvent | null {
-  if (ame?.type === "text_delta" && typeof ame.delta === "string") {
+  // An empty delta carries no text; a later `text_end` is still the fallback.
+  if (ame?.type === "text_delta" && typeof ame.delta === "string" && ame.delta.length > 0) {
     state.textSeen = true;
     return { type: "text", content: ame.delta };
   }

@@ -1,21 +1,16 @@
 // The kernel's own LLM vocabulary (#907).
 //
-// Design: the port describes only what the six consumers read, not all of PI's
-// record — a mirror would need upkeep on every PI release and buy nothing.
-//
-// Everything a consumer needs from a model session lives here, in types the
-// product owns. PI's `Model` / `Models` / `streamSimple` stop at `llm-init.ts`,
-// the one allowlisted file that turns our port back into a PI call; a host or a
-// test can now stand a fake session on this seam without importing PI at all.
-//
-// The shapes are deliberately narrow: only the fields the current consumers
-// read. `ModelDescriptor` is not a mirror of PI's `Model` — a mirror would need
-// upkeep on every PI release and would buy nothing.
+// Design: this describes the subset of PI's model/stream record the kernel's
+// consumers actually read — not a full mirror, which would need upkeep on every
+// PI release and buy nothing. PI's `Model` / `Models` / `streamSimple` stop at
+// `llm-init.ts`; a host or a test can stand a fake session on this seam without
+// importing PI at all.
 
 /**
  * One chat model as this product reads it. Every PI `Model` satisfies it, so
- * the real sessions need no cast; the optional fields are exactly the ones
- * consumers read, not the whole PI record.
+ * the real sessions need no cast. The fields are the ones the kernel reads
+ * (budgeting, the summary-model lookup, price accounting); PI's headers,
+ * thinking maps and sampling parameters stay in PI's own record.
  */
 export interface ModelDescriptor {
   id: string;
@@ -51,7 +46,6 @@ export interface ModelsPort {
 export interface StreamRequest {
   messages: readonly unknown[];
   systemPrompt?: string;
-  tools?: readonly unknown[];
 }
 
 /** The knobs every call site actually passes. */
@@ -84,9 +78,10 @@ export type ModelStreamEvent =
 
 /**
  * A reply stream. `result?()` is PI's convenience seam: the coding agent's
- * summarizer calls it instead of walking the events itself, and `llm-init`
- * keeps the real implementation. A fake stream may omit it; `collectStream`
- * reads events, never `result()`.
+ * summarizer calls it instead of walking the events itself. PI's own streams
+ * carry it; when a host stream does not, `memory-pipeline`'s `ensureResult`
+ * fills it in. A fake stream may omit it; `collectStream` reads events, never
+ * `result()`.
  */
 export interface ModelStream extends AsyncIterable<ModelStreamEvent> {
   result?(): Promise<unknown>;

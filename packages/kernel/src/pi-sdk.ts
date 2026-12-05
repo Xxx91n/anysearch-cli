@@ -9,11 +9,14 @@
 type PiCodingAgent = typeof import("@earendil-works/pi-coding-agent");
 
 /**
- * The official summarizer's signature, named once in the one allowlisted file
- * that owns PI. The kernel's own port crosses back to PI here instead of every
- * consumer re-encoding PI's parameter list.
+ * The official summarizer's parameter list, named once in the one allowlisted
+ * file that owns PI. PI's signature (1.5.1) is:
+ *   0 messages · 1 model · 2 reserveTokens · 3 apiKey · 4 headers · 5 signal
+ *   6 customInstructions · 7 previousSummary · 8 thinkingLevel · 9 streamFn
+ *   10 env · 11 retry · 12 callbacks · 13 sessionId
+ * A PI signature change still lands here, not in every consumer.
  */
-export type PiSummaryArgs = Parameters<PiCodingAgent["generateSummaryWithUsage"]>;
+type PiSummaryArgs = Parameters<PiCodingAgent["generateSummaryWithUsage"]>;
 export type PiSummaryModel = PiSummaryArgs[1];
 export type PiSummaryStreamFn = PiSummaryArgs[9];
 

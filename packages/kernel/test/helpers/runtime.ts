@@ -65,6 +65,14 @@ export function makeStream() {
   };
 }
 
+/** The default model descriptor for runtimes built here; a test overrides it only when it must. */
+export const TEST_MODEL_DESCRIPTOR = {
+  id: "test",
+  name: "test",
+  provider: "test",
+  api: "openai-completions",
+};
+
 export type RuntimeOverrides =
   & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human">>
   & {
@@ -86,7 +94,7 @@ export function makeRuntime(overrides: RuntimeOverrides = {}): PiAgentRuntime {
     // here would silently change the path under test.
     model: {
       ...model,
-      model: model?.model ?? { id: "test", name: "test", provider: "test", api: "openai-completions" },
+      model: model?.model ?? TEST_MODEL_DESCRIPTOR,
       stream: model?.stream ?? makeStream(),
     },
     retrieval: { ...retrieval, retriever: retrieval?.retriever ?? noopRetriever },

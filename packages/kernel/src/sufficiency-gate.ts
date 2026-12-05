@@ -10,7 +10,7 @@
 import { computeSufficiency } from "./engine";
 import type { RetrieverPort, DomainConfigPort } from "./ports";
 import type { ModelDescriptor, StreamPort } from "./llm-port";
-import { collectStream } from "./stream-collect";
+import { collectStreamFrom } from "./stream-collect";
 import { assertJudgmentInput, unwrapRetrieved, normalizeUrlIdentity, pickUnseenUrlResults, type SufficiencySignal, type GapRequest, type SourceTraceLabel } from "@anysearch-cli/retriever";
 import { MAX_SUFFICIENCY_REROUNDS, isValidSufficiencyRerounds } from "@anysearch-cli/store";
 
@@ -141,8 +141,6 @@ export class SufficiencyEvaluator {
         { role: "user" as const, content: "Original query: " + (envelope.query || envelope._query || "") + "\n\nResults: " + (envelope.results || []).slice(0, 5).map((r: any) => r.title + ": " + (r.snippet || "").slice(0, 200)).join("\n") + "\n\nSufficiency verdict: " + suff.verdict + "\n\nWhat is missing? Write a single search query to fill the gap:" },
       ];
 
-      if (!streamFn || !model) return empty;
-
       // judgment-input assertion boundary 4/5 — sufficiency judge pre-call.
       assertJudgmentInput(
         {
@@ -159,7 +157,7 @@ export class SufficiencyEvaluator {
       // the text_delta chunks and the text_end / legacy `text` fallbacks, and
       // reports an `error` event instead of throwing from inside the loop.
       try {
-        const collected = await collectStream(streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
+        const collected = await collectStreamFrom(() => streamFn(model, { messages: gapPrompt }, { apiKey, signal: scope }));
         if (collected.failed) throw new Error("Gap model request failed");
         gapQuery = collected.text;
       } catch {

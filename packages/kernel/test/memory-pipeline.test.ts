@@ -11,9 +11,7 @@ import type { RetrieverPort, DomainConfigPort, Query } from "../src/ports";
 import type { StreamRequest } from "../src/llm-port";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { anchorRow, fakePipelineStore, memoryHit } from "./helpers/fake-store";
-
-/** The model argument is only forwarded to the stream; the port still wants a full descriptor. */
-const TEST_MODEL = { id: "test", name: "test", provider: "test", api: "openai-completions" };
+import { TEST_MODEL_DESCRIPTOR } from "./helpers/runtime";
 
 /** The port keeps `messages` opaque; a test that inspects them reads the one field it needs. */
 function roleOf(message: unknown): string | undefined {
@@ -124,14 +122,14 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // Test: REUSE path.
 {
   const streamFn = mockStreamFn("reuse");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "reuse", "adjudicate: returns 'reuse'");
 }
 
 // Test: COMPRESS path.
 {
   const streamFn = mockStreamFn("compress");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: returns 'compress'");
 }
 
@@ -140,14 +138,14 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
   const failingStreamFn = (_m: any, _c: any, _o?: any) => ({
     async *[Symbol.asyncIterator]() { throw new Error("LLM unavailable"); },
   });
-  const result = await adjudicateReuseCompress(failingStreamFn as any, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(failingStreamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: D10 failure -> COMPRESS");
 }
 
 // Test: unparseable -> COMPRESS (D10).
 {
   const streamFn = mockStreamFn("maybe perhaps...");
-  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "compress", "adjudicate: D10 unparseable -> COMPRESS");
 }
 
@@ -161,7 +159,7 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
       yield { type: "done", message: { role: "assistant", usage } };
     },
   });
-  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.decision === "reuse", "adjudicate: usage-bearing stream still decides");
   assert(result.usage === usage, "adjudicate: the provider usage travels back with the decision");
 }
@@ -176,8 +174,21 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
       yield { type: "error", error: { role: "assistant", usage } };
     },
   });
-  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL, "new data", "existing summary");
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
   assert(result.usage === usage, "adjudicate: an error event's usage is not dropped");
+  assert(result.decision === "compress", "adjudicate: a failed turn never decides reuse");
+}
+
+// Test (#273): a token-cut answer is a fragment, not a reuse verdict.
+{
+  const streamFn = (_m: any, _c: any, _o?: any) => ({
+    async *[Symbol.asyncIterator]() {
+      yield { type: "text_delta", delta: "reuse" };
+      yield { type: "done", reason: "length" };
+    },
+  });
+  const result = await adjudicateReuseCompress(streamFn as any, TEST_MODEL_DESCRIPTOR, "new data", "existing summary");
+  assert(result.decision === "compress", "adjudicate: a `length` cut defaults to COMPRESS");
 }
 
 // === MemoryPipeline inject Tests ===
