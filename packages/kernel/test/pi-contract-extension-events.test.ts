@@ -1,8 +1,8 @@
 // PI contract group, boundary 3 of 6 (#910; decision #899).
 //
-// Locks the extension event payloads anysearch reads, and the mapping of PI's
-// session events to this product's `text` / `tool_call` / `tool_result` /
-// `search` / `search_result` output:
+// Locks the extension event payloads anysearch reads, and the separate output
+// mapping #899 asks for (PI session events -> this product's `text` /
+// `tool_call` / `tool_result` / `search` / `search_result`):
 //   - `context`: `messages` is the conversation without system messages; a
 //     returned `{ messages }` is what the next request carries;
 //   - `context_with_system`: the full transcript, system messages included;
@@ -19,25 +19,21 @@
 
 import { test } from "node:test";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
-import { Type } from "@sinclair/typebox";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import {
   createContractHarness,
   contractReply,
-  contractStream,
+  contractRetriever,
+  contractTool,
+  drainEvents,
+  expectAtLeast,
+  expectIncludes,
   expectSame,
   expectTrue,
+  sequenceStream,
   transcriptText,
 } from "./helpers/pi-contract";
 import { makeRuntime } from "./helpers/runtime";
-
-const probeTool: AgentTool = {
-  name: "probe_tool",
-  label: "Probe",
-  description: "PI contract probe tool",
-  parameters: Type.Object({ query: Type.String() }),
-  execute: async () => ({ content: [{ type: "text", text: "PROBE-TOOL-RESULT" }], details: {} }),
-} as any;
 
 function eventOfType(events: any[], type: string): any {
   return events.find((event) => event?.type === type);
@@ -64,21 +60,23 @@ test("context carries messages without system, and its return reaches the reques
 
   const harness = await createContractHarness({
     extension,
-    stream: () => contractStream(contractReply("context answer")),
+    stream: sequenceStream(contractReply("context answer")),
   });
   try {
     await harness.session.prompt("ask the context probe", { expandPromptTemplates: false });
 
-    expectTrue("the context event ran", contextEvents.length >= 1);
+    expectSame("the context event ran once", contextEvents.length, 1);
     const context = contextEvents[0];
     expectSame("context event type", context?.type, "context");
     expectSame("context messages is an array", Array.isArray(context?.messages), true);
     expectTrue("context messages carry roles",
       (context?.messages ?? []).every((message: any) => typeof message?.role === "string"));
-    expectTrue("the injected message reached the request",
-      transcriptText(harness.calls[0]?.context).includes("CONTRACT-CONTEXT-INJECTION"));
+    expectTrue("context messages exclude system transcripts",
+      !(context?.messages ?? []).some((message: any) => message?.role === "system"));
+    expectIncludes("the injected message reached the request",
+      transcriptText(harness.calls[0]?.context), "CONTRACT-CONTEXT-INJECTION");
 
-    expectTrue("the context_with_system event ran", systemEvents.length >= 1);
+    expectSame("the context_with_system event ran once", systemEvents.length, 1);
     const withSystem = systemEvents[0];
     expectSame("context_with_system event type", withSystem?.type, "context_with_system");
     expectSame("context_with_system messages is an array", Array.isArray(withSystem?.messages), true);
@@ -93,7 +91,7 @@ test("tool_call carries the call shape and a block reaches the model as the erro
   const toolEvents: any[] = [];
   let executed = 0;
   const tool: AgentTool = {
-    ...probeTool,
+    ...contractTool("probe_tool", "PROBE-TOOL-RESULT"),
     execute: async () => {
       executed++;
       return { content: [{ type: "text", text: "PROBE-TOOL-RESULT" }], details: {} };
@@ -106,19 +104,16 @@ test("tool_call carries the call shape and a block reaches the model as the erro
     });
   };
 
-  let providerCalls = 0;
   const harness = await createContractHarness({
     tools: [tool],
     toolNames: ["probe_tool"],
     extension,
-    stream: () => {
-      providerCalls++;
-      return providerCalls === 1
-        ? contractStream(contractReply("", {
-          toolCalls: [{ id: "contract-tool-call", name: "probe_tool", arguments: { query: "contract" } }],
-        }))
-        : contractStream(contractReply("after the blocked tool"));
-    },
+    stream: sequenceStream(
+      contractReply("", {
+        toolCalls: [{ id: "contract-tool-call", name: "probe_tool", arguments: { query: "contract" } }],
+      }),
+      contractReply("after the blocked tool"),
+    ),
   });
   try {
     await harness.session.prompt("call the probe tool", { expandPromptTemplates: false });
@@ -136,8 +131,8 @@ test("tool_call carries the call shape and a block reaches the model as the erro
       input: { query: "contract" },
     });
     expectSame("a blocked tool never executed", executed, 0);
-    expectTrue("the block reason reached the next request as the tool error",
-      transcriptText(harness.calls[1]?.context).includes("CONTRACT-TOOL-BLOCK"));
+    expectIncludes("the block reason reached the next request as the tool error",
+      transcriptText(harness.calls[1]?.context), "CONTRACT-TOOL-BLOCK");
   } finally {
     harness.cleanup();
   }
@@ -153,7 +148,7 @@ test("message_end carries the finalized role and usage", async () => {
   };
   const harness = await createContractHarness({
     extension,
-    stream: () => contractStream(contractReply("message end answer")),
+    stream: sequenceStream(contractReply("message end answer")),
   });
   try {
     await harness.session.prompt("read message_end", { expandPromptTemplates: false });
@@ -182,14 +177,14 @@ test("session_before_compact carries the arrays anysearch filters", async () => 
   const harness = await createContractHarness({
     extension,
     compaction: { enabled: true, reserveTokens: 1, keepRecentTokens: 1 },
-    stream: () => contractStream(contractReply("compact probe answer")),
+    stream: sequenceStream(contractReply("compact probe answer")),
   });
   try {
     await harness.session.prompt("first compact probe question", { expandPromptTemplates: false });
     await harness.session.prompt("second compact probe question", { expandPromptTemplates: false });
     await harness.session.compact();
 
-    expectTrue("the session_before_compact event ran", compactEvents.length >= 1);
+    expectAtLeast("the session_before_compact event ran", compactEvents.length, 1);
     const event = compactEvents[0];
     expectSame("session_before_compact event type", event?.type, "session_before_compact");
     expectSame("preparation is an object", typeof event?.preparation, "object");
@@ -216,48 +211,21 @@ test("real session events map to the output event shapes the CLI reads", async (
     contextWindow: 200000, maxTokens: 4096, reasoning: false, input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
-  const retriever = {
-    async search(query: any) {
-      return {
-        query: String(query.query),
-        mode: "fast",
-        results: [{
-          url: "https://probe.example/a",
-          title: "probe result",
-          snippet: "probe snippet",
-          source: "tavily",
-          score: 1,
-        }],
-        answers: [],
-        metadata: {
-          providersQueried: ["tavily"],
-          providersFailed: [],
-          providersCancelled: [],
-          elapsedMs: 1,
-          outcome: "ok",
-        },
-      } as any;
-    },
-  };
-  let turn = 0;
   const runtime = makeRuntime({
     domain: { config: domain },
     model: {
       model,
-      stream: (() => {
-        turn++;
-        return turn === 1
-          ? contractStream(contractReply("", {
-            toolCalls: [{ id: "mapping-search-1", name: "search", arguments: { query: "contract mapping probe" } }],
-          }))
-          : contractStream(contractReply("mapped answer text"));
-      }) as any,
+      stream: sequenceStream(
+        contractReply("", {
+          toolCalls: [{ id: "mapping-search-1", name: "search", arguments: { query: "contract mapping probe" } }],
+        }),
+        contractReply("mapped answer text"),
+      ) as any,
     },
-    retrieval: { retriever: retriever as any },
+    retrieval: { retriever: contractRetriever() as any },
   });
 
-  const events: any[] = [];
-  for await (const event of runtime.run("map the real session events")) events.push(event);
+  const events = await drainEvents(runtime.run("map the real session events"));
 
   const toolCall = eventOfType(events, "tool_call");
   expectSame("mapped tool_call", { name: toolCall?.name, query: toolCall?.args?.query },
@@ -269,7 +237,7 @@ test("real session events map to the output event shapes the CLI reads", async (
   expectSame("mapped tool_result carries a result", typeof toolResult?.result, "object");
   const searchResult = eventOfType(events, "search_result");
   expectSame("mapped search_result carries an envelope", typeof searchResult?.envelope, "object");
-  expectTrue("mapped text carries the answer", events.some((event) =>
-    event?.type === "text" && String(event?.content ?? "").includes("mapped answer text")));
+  const text = events.find((event) => event?.type === "text" && String(event?.content ?? "").includes("mapped answer text"));
+  expectTrue("mapped text carries the answer (events: " + events.map((event) => event?.type).join(",") + ")", !!text);
   expectTrue("the run reports done", events.some((event) => event?.type === "done"));
 });

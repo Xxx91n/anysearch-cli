@@ -186,7 +186,7 @@ export const PI_SESSION_FORMAT_VERSION = 3;
  * written by a newer version that added an event we would have to guess the
  * meaning of — the record is refused instead of half-understood.
  */
-export const PI_SESSION_KNOWN_ENTRY_TYPES: readonly string[] = [
+export const PI_SESSION_KNOWN_ENTRY_TYPES = [
   "message",
   "thinking_level_change",
   "model_change",
@@ -198,9 +198,9 @@ export const PI_SESSION_KNOWN_ENTRY_TYPES: readonly string[] = [
   "context_edit",
   "label",
   "session_info",
-];
+] as const;
 
-const PI_SESSION_KNOWN_ENTRY_TYPE_SET = new Set(PI_SESSION_KNOWN_ENTRY_TYPES);
+const PI_SESSION_KNOWN_ENTRY_TYPE_SET = new Set<string>(PI_SESSION_KNOWN_ENTRY_TYPES);
 
 /** Why a record cannot be used. Each one gets its own sentence for the user. */
 export type PiSessionRecordProblem =

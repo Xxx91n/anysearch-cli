@@ -35,8 +35,8 @@ import {
   type ContractHarness,
 } from "./helpers/pi-contract";
 
-const KEY = "ans-" + "ab".repeat(16);
-const OTHER_KEY = "ans-" + "cd".repeat(16);
+const SESSION_HANDLE = "ans-" + "ab".repeat(16);
+const OTHER_HANDLE = "ans-" + "cd".repeat(16);
 
 let harness: ContractHarness;
 let fixturePath: string;
@@ -45,7 +45,7 @@ let fixtureRaw: string;
 before(async () => {
   harness = await createContractHarness({
     persist: true,
-    sessionId: KEY,
+    sessionId: SESSION_HANDLE,
     stream: () => contractStream(contractReply("record fixture answer")),
   });
   // A custom entry is part of the format anysearch itself writes; the real
@@ -60,6 +60,10 @@ before(async () => {
 
 after(() => harness?.cleanup());
 
+function nonBlankLines(raw: string): string[] {
+  return raw.split("\n").filter((line) => line.trim().length > 0);
+}
+
 function copyCase(): { dir: string; path: string } {
   const dir = mkdtempSync(join(tmpdir(), "ans-pi-contract-case-"));
   const path = join(dir, basename(fixturePath));
@@ -67,30 +71,44 @@ function copyCase(): { dir: string; path: string } {
   return { dir, path };
 }
 
-function completeLines(raw: string): string[] {
-  return raw.split("\n").filter((line) => line.trim().length > 0);
+/** Copy the real record, apply one mutation, and return the bytes as written. */
+function copyAndMutate(mutate: (lines: string[]) => void): {
+  dir: string;
+  path: string;
+  untouched: Buffer;
+  lines: string[];
+} {
+  const { dir, path } = copyCase();
+  const lines = fixtureRaw.split("\n");
+  mutate(lines);
+  writeFileSync(path, lines.join("\n"));
+  return { dir, path, untouched: readFileSync(path), lines };
+}
+
+function removeCase(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 test("a real SessionManager record uses the format this build reads", () => {
-  const lines = completeLines(fixtureRaw);
+  const lines = nonBlankLines(fixtureRaw);
   const header = JSON.parse(lines[0]);
 
   expectSame("header type", header.type, "session");
   expectSame("header version", header.version, PI_SESSION_FORMAT_VERSION);
-  expectSame("header id", header.id, KEY);
+  expectSame("header id", header.id, SESSION_HANDLE);
   expectSame("the copied format version still matches the installed SDK",
     PI_SESSION_FORMAT_VERSION, harness.sdk.CURRENT_SESSION_VERSION);
 
   // Paths and timestamps are normalised: assert the shape, not the temp path
   // or the wall-clock value.
   expectMatch("record file name", basename(fixturePath), /^\d{4}-\d{2}-\d{2}T[\d-]+Z_ans-[0-9a-f]{32}\.jsonl$/);
-  expectTrue("the file name ends with the handle", basename(fixturePath).endsWith("_" + KEY + ".jsonl"));
+  expectTrue("the file name ends with the handle", basename(fixturePath).endsWith("_" + SESSION_HANDLE + ".jsonl"));
   expectMatch("header timestamp", header.timestamp, /^\d{4}-\d{2}-\d{2}T/);
 
   const entries = lines.slice(1).map((line) => JSON.parse(line));
   const kinds = entries.map((entry) => entry.type);
   for (const kind of kinds) {
-    expectTrue("entry kind " + kind + " is in the copied whitelist", PI_SESSION_KNOWN_ENTRY_TYPES.includes(kind));
+    expectTrue("entry kind " + kind + " is a known type", PI_SESSION_KNOWN_ENTRY_TYPES.includes(kind));
   }
   expectTrue("the real record carries model setup", kinds.includes("model_change"));
   expectTrue("the real record carries a thinking level", kinds.includes("thinking_level_change"));
@@ -102,14 +120,19 @@ test("a real SessionManager record uses the format this build reads", () => {
   const message = entries.find((entry) => entry.type === "message");
   expectSame("message role is carried", typeof message?.message?.role, "string");
 
-  expectSame("the real record is accepted", judgePiSessionRecord(fixturePath, KEY), { ok: true });
-  const looked = lookupPiSessionRecord(dirname(fixturePath), KEY);
+  const verdict = judgePiSessionRecord(fixturePath, SESSION_HANDLE);
+  expectSame("the real record is accepted", verdict.ok, true);
+  expectSame("the real record has no torn tail", verdict.ok ? verdict.tornTail : undefined, undefined);
+
+  const looked = lookupPiSessionRecord(dirname(fixturePath), SESSION_HANDLE);
   expectSame("the lookup finds the record", looked.path, fixturePath);
-  expectSame("the lookup agrees with the judgment", looked.verdict, { ok: true });
+  expectSame("the lookup accepts the record", looked.verdict.ok, true);
+  expectSame("the lookup reports no torn tail",
+    looked.verdict.ok ? looked.verdict.tornTail : undefined, undefined);
 });
 
 test("the copied entry whitelist is the 11 kinds this build reads", () => {
-  expectSame("entry whitelist", [...PI_SESSION_KNOWN_ENTRY_TYPES], [
+  expectSame("known entry types", [...PI_SESSION_KNOWN_ENTRY_TYPES], [
     "message",
     "thinking_level_change",
     "model_change",
@@ -125,82 +148,72 @@ test("the copied entry whitelist is the 11 kinds this build reads", () => {
 });
 
 test("a broken line in the real record is refused with its line number", () => {
-  const { dir, path } = copyCase();
-  try {
-    const lines = fixtureRaw.split("\n");
-    const index = lines.findIndex((line, at) => at > 0 && line.trim().length > 0);
+  let index = -1;
+  const { dir, path, untouched } = copyAndMutate((lines) => {
+    index = lines.findIndex((line, at) => at > 0 && line.trim().length > 0);
     lines[index] = "{not json";
-    writeFileSync(path, lines.join("\n"));
-    const untouched = readFileSync(path);
-
-    const verdict = judgePiSessionRecord(path, KEY);
+  });
+  try {
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
     expectSame("problem", verdict.ok ? "ok" : verdict.problem, "bad-line");
     expectSame("line", verdict.ok ? undefined : verdict.line, index + 1);
     expectTrue("the sentence names the line",
       !verdict.ok && verdict.message.includes("第 " + (index + 1) + " 行"));
     expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeCase(dir);
   }
 });
 
 test("a newer format version in the real record is refused, not guessed", () => {
-  const { dir, path } = copyCase();
-  try {
-    const lines = fixtureRaw.split("\n");
+  const { dir, path, untouched } = copyAndMutate((lines) => {
     const header = JSON.parse(lines[0]);
     header.version = PI_SESSION_FORMAT_VERSION + 1;
     lines[0] = JSON.stringify(header);
-    writeFileSync(path, lines.join("\n"));
-    const untouched = readFileSync(path);
-
-    const verdict = judgePiSessionRecord(path, KEY);
+  });
+  try {
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
     expectSame("problem", verdict.ok ? "ok" : verdict.problem, "newer-format");
     expectTrue("the sentence names the version it found",
       !verdict.ok && verdict.message.includes(String(PI_SESSION_FORMAT_VERSION + 1)));
     expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeCase(dir);
   }
 });
 
 test("an entry kind this build does not know is refused", () => {
-  const { dir, path } = copyCase();
-  try {
-    const lines = fixtureRaw.split("\n");
-    const index = lines.findIndex((line, at) => at > 0 && line.trim().length > 0);
+  let index = -1;
+  const { dir, path, untouched } = copyAndMutate((lines) => {
+    index = lines.findIndex((line, at) => at > 0 && line.trim().length > 0);
     const entry = JSON.parse(lines[index]);
     entry.type = "contract-unknown-entry";
     lines[index] = JSON.stringify(entry);
-    writeFileSync(path, lines.join("\n"));
-    const untouched = readFileSync(path);
-
-    const verdict = judgePiSessionRecord(path, KEY);
+  });
+  try {
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
     expectSame("problem", verdict.ok ? "ok" : verdict.problem, "unknown-event");
     expectSame("line", verdict.ok ? undefined : verdict.line, index + 1);
     expectTrue("the sentence names the unknown kind",
       !verdict.ok && verdict.message.includes("contract-unknown-entry"));
     expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeCase(dir);
   }
 });
 
 test("a header id that disagrees with the handle is refused", () => {
-  const { dir, path } = copyCase();
-  try {
-    const lines = fixtureRaw.split("\n");
+  const { dir, path, untouched } = copyAndMutate((lines) => {
     const header = JSON.parse(lines[0]);
-    header.id = OTHER_KEY;
+    header.id = OTHER_HANDLE;
     lines[0] = JSON.stringify(header);
-    writeFileSync(path, lines.join("\n"));
-    const untouched = readFileSync(path);
-
-    const verdict = judgePiSessionRecord(path, KEY);
+  });
+  try {
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
     expectSame("problem", verdict.ok ? "ok" : verdict.problem, "identity-mismatch");
     expectTrue("judging leaves the file byte-for-byte unchanged", readFileSync(path).equals(untouched));
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeCase(dir);
   }
 });
 
@@ -211,7 +224,7 @@ test("a torn tail on the real record is reported, then cut exactly", () => {
     writeFileSync(path, fixtureRaw + fragment);
     const beforeRepair = readFileSync(path);
 
-    const verdict = judgePiSessionRecord(path, KEY);
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
     expectSame("a half-written last line is not a failure", verdict.ok, true);
     expectSame("torn tail line", verdict.ok ? verdict.tornTail?.line : undefined,
       fixtureRaw.split("\n").length);
@@ -221,11 +234,11 @@ test("a torn tail on the real record is reported, then cut exactly", () => {
 
     expectTrue("repair cuts the fragment", repairPiSessionTornTail(path, verdict));
     expectSame("repair leaves exactly the real record", readFileSync(path, "utf8"), fixtureRaw);
-    expectSame("re-judging the repaired record", judgePiSessionRecord(path, KEY), { ok: true });
+    expectSame("re-judging the repaired record", judgePiSessionRecord(path, SESSION_HANDLE).ok, true);
   } finally {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeCase(dir);
   }
 });
 
 // A candidate-version run reuses this file unchanged; the failure report names
-// the first mismatched field and the PI pin the run declared.
+// the first mismatched field and the versions it ran under.

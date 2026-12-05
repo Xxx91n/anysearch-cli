@@ -19,10 +19,11 @@ import { createSearchTool } from "../src/pi-runtime";
 import {
   createContractHarness,
   contractReply,
-  contractStream,
+  contractRetriever,
   declaredToolNames,
   expectSame,
   expectTrue,
+  sequenceStream,
 } from "./helpers/pi-contract";
 
 function toolResults(context: any): any[] {
@@ -32,43 +33,22 @@ function toolResults(context: any): any[] {
 
 test("the real search AgentTool satisfies PI's ToolDefinition boundary", async () => {
   let searched = 0;
-  const retriever = {
-    async search(query: any) {
-      searched++;
-      return {
-        query: String(query.query),
-        mode: query.mode ?? "fast",
-        results: [{
-          url: "https://probe.example/a",
-          title: "probe result",
-          snippet: "probe snippet",
-          source: "tavily",
-          score: 1,
-        }],
-        answers: [],
-        metadata: {
-          providersQueried: ["tavily"],
-          providersFailed: [],
-          providersCancelled: [],
-          elapsedMs: 1,
-          outcome: "ok",
-        },
-      } as any;
-    },
+  const retriever = contractRetriever();
+  const originalSearch = retriever.search.bind(retriever);
+  retriever.search = (query: any) => {
+    searched++;
+    return originalSearch(query);
   };
   const tool = createSearchTool(retriever as any);
-  let providerCalls = 0;
   const harness = await createContractHarness({
     tools: [tool],
     toolNames: ["search"],
-    stream: () => {
-      providerCalls++;
-      return providerCalls === 1
-        ? contractStream(contractReply("", {
-          toolCalls: [{ id: "tool-boundary-1", name: "search", arguments: { query: "tool boundary probe" } }],
-        }))
-        : contractStream(contractReply("tool boundary answer"));
-    },
+    stream: sequenceStream(
+      contractReply("", {
+        toolCalls: [{ id: "tool-boundary-1", name: "search", arguments: { query: "tool boundary probe" } }],
+      }),
+      contractReply("tool boundary answer"),
+    ),
   });
 
   try {

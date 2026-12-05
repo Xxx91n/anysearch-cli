@@ -8,15 +8,21 @@
 //   - a real configured key must be preserved unchanged.
 //
 // This is the auth boundary, not a general chat behaviour: the only assertion
-// is what the caller's streamFn receives. Keys are never printed; failures say
-// "preserved" / "stripped", not the value.
+// is what the caller's streamFn receives. Keys are never printed; a failure
+// says "the real key" / "the placeholder" / "undefined".
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { test } from "node:test";
 import { PLACEHOLDER_API_KEY } from "../src/pi-runtime";
 import { makeRuntime } from "./helpers/runtime";
-import { contractReply, contractStream, expectSame, expectTrue } from "./helpers/pi-contract";
+import {
+  contractReply,
+  contractStream,
+  drainEvents,
+  expectSame,
+  expectTrue,
+} from "./helpers/pi-contract";
 
 function capturingStream() {
   const calls: any[] = [];
@@ -29,19 +35,19 @@ function capturingStream() {
   };
 }
 
-async function drain(iterable: AsyncIterable<any>): Promise<void> {
-  for await (const _event of iterable) { /* drain */ }
+function describeKey(value: unknown): string {
+  if (value === undefined) return "undefined";
+  if (value === PLACEHOLDER_API_KEY) return "the placeholder";
+  return "another key";
 }
 
 test("the placeholder key is stripped when no real key is configured", async () => {
   const captured = capturingStream();
   const runtime = makeRuntime({ model: { stream: captured.stream as any } });
-  await drain(runtime.run("placeholder auth probe"));
+  await drainEvents(runtime.run("placeholder auth probe"));
 
   expectSame("the provider was called once", captured.calls.length, 1);
-  expectSame("the streamFn received no API key", captured.calls[0]?.apiKey, undefined);
-  expectTrue("the placeholder never reached the streamFn",
-    captured.calls[0]?.apiKey !== PLACEHOLDER_API_KEY);
+  expectSame("the streamFn received no API key", describeKey(captured.calls[0]?.apiKey), "undefined");
 });
 
 test("a real configured key is preserved", async () => {
@@ -50,13 +56,12 @@ test("a real configured key is preserved", async () => {
   const runtime = makeRuntime({
     model: { stream: captured.stream as any, apiKey: realKey },
   });
-  await drain(runtime.run("real key auth probe"));
+  await drainEvents(runtime.run("real key auth probe"));
 
   expectSame("the provider was called once", captured.calls.length, 1);
-  expectSame("the streamFn received the real key unchanged",
-    captured.calls[0]?.apiKey === realKey, true);
-  expectTrue("the placeholder was not substituted for the real key",
-    captured.calls[0]?.apiKey !== PLACEHOLDER_API_KEY);
+  expectSame("the streamFn received the real key",
+    captured.calls[0]?.apiKey === realKey ? "the real key" : describeKey(captured.calls[0]?.apiKey),
+    "the real key");
 });
 
 test("the placeholder is a distinct non-empty sentinel", () => {

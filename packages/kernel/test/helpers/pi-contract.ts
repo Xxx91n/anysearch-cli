@@ -8,12 +8,13 @@
 // reports the FIRST drift with expected/actual.
 //
 // Upgrade rerun: point the PI pins at the candidate, install with the frozen
-// lockfile, then run the same files. The failure message names the pin this
-// tree declares, so a candidate run is distinguishable from a pinned run.
+// lockfile, then run the same files. The failure message names the versions
+// actually installed, so a candidate run is distinguishable from a pinned run.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type {
   AgentSession,
@@ -22,19 +23,38 @@ import type {
   SessionManager,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import { Type } from "@sinclair/typebox";
 import { loadPiCodingAgent } from "../../src/pi-sdk";
 
 type Sdk = Awaited<ReturnType<typeof loadPiCodingAgent>>;
 
 export const CONTRACT_PROVIDER = "anysearch-contract";
 
-/** The pin this tree declares. A candidate branch changes the manifest, and a failure says which pin produced it. */
-export const CONTRACT_PI_PIN: string = (() => {
-  const manifest = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
-    dependencies?: Record<string, string>;
-  };
-  return manifest.dependencies?.["@earendil-works/pi-coding-agent"] ?? "unpinned";
-})();
+/** The version actually installed, read from the resolved package rather than the manifest pin. */
+function installedVersion(pkg: string): string {
+  try {
+    const url = (import.meta as any).resolve(pkg) as string;
+    let dir = dirname(fileURLToPath(url));
+    while (true) {
+      const candidate = join(dir, "package.json");
+      if (existsSync(candidate)) {
+        const manifest = JSON.parse(readFileSync(candidate, "utf8")) as { name?: string; version?: string };
+        if (manifest.name === pkg && typeof manifest.version === "string") return manifest.version;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  } catch { /* not resolvable: the test cannot run anyway */ }
+  return "unresolved";
+}
+
+/** `pi-coding-agent 1.8.0, pi-agent-core 1.8.0, pi-ai 1.8.0` — the three packages a drift must name. */
+export const CONTRACT_PI_VERSIONS = [
+  "@earendil-works/pi-coding-agent",
+  "@earendil-works/pi-agent-core",
+  "@earendil-works/pi-ai",
+].map((pkg) => pkg.replace("@earendil-works/pi-", "pi-") + " " + installedVersion(pkg)).join(", ");
 
 export interface ContractProviderCall {
   model: any;
@@ -43,23 +63,14 @@ export interface ContractProviderCall {
 }
 
 export interface ContractHarnessOptions {
-  /** The anysearch session key. Persistent fixtures use it as the PI session id. */
+  /** The anysearch session handle. Persistent fixtures use it as the PI session id. */
   sessionId?: string;
   /** Write a real JSONL record. The record test is the only caller that needs one. */
   persist?: boolean;
-  /** Directory for the record. Defaults to `<cwd>/pi-sessions` when persistent. */
-  sessionDir?: string;
-  modelId?: string;
-  api?: string;
-  /** The key PI resolves for the synthetic provider. Only the auth bridge reads it. */
-  apiKey?: string;
-  contextWindow?: number;
-  maxTokens?: number;
   tools?: AgentTool[];
   toolNames?: string[];
   extension?: ExtensionFactory;
   compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
-  systemPrompt?: string;
   /** Scripted provider. Receives exactly the arguments PI passed to streamSimple. */
   stream: (model: any, context: any, options: any) => any;
 }
@@ -69,8 +80,6 @@ export interface ContractHarness {
   session: AgentSession;
   sessionManager: SessionManager;
   calls: ContractProviderCall[];
-  modelRuntime: any;
-  cwd: string;
   cleanup: () => void;
 }
 
@@ -91,12 +100,12 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
     refreshOnCreate: false,
     allowModelNetwork: false,
   });
-  const modelId = options.modelId ?? "contract-model";
-  const api: any = options.api ?? "openai-completions";
+  const modelId = "contract-model";
+  const api: any = "openai-completions";
   modelRuntime.registerProvider(CONTRACT_PROVIDER, {
     name: "AnySearch contract probe",
     baseUrl: "http://127.0.0.1:1/v1",
-    apiKey: options.apiKey ?? "contract-provider-key",
+    apiKey: "contract-provider-key",
     api,
     models: [{
       id: modelId,
@@ -105,8 +114,8 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
       input: ["text"],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       reasoning: false,
-      contextWindow: options.contextWindow ?? 200_000,
-      maxTokens: options.maxTokens ?? 4096,
+      contextWindow: 200_000,
+      maxTokens: 4096,
     }],
     streamSimple: (model: any, context: any, streamOptions: any) => {
       calls.push({ model, context, options: streamOptions });
@@ -123,10 +132,9 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
       keepRecentTokens: options.compaction?.keepRecentTokens ?? 20000,
     },
   });
-  const sessionDir = options.persist ? (options.sessionDir ?? join(cwd, "pi-sessions")) : undefined;
   const sessionOptions = options.sessionId ? { id: options.sessionId } : undefined;
   const sessionManager = options.persist
-    ? sdk.SessionManager.create(cwd, sessionDir, sessionOptions)
+    ? sdk.SessionManager.create(cwd, join(cwd, "pi-sessions"), sessionOptions)
     : sdk.SessionManager.inMemory(cwd, sessionOptions);
 
   const extensionFactories: InlineExtension[] = options.extension
@@ -136,7 +144,7 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
     cwd,
     agentDir,
     settingsManager,
-    systemPrompt: options.systemPrompt ?? "PI contract probe: answer briefly.",
+    systemPrompt: "PI contract probe: answer briefly.",
     // Zero host discovery: the operator's AGENTS.md, skills and prompt
     // templates must not change what this contract sees.
     noExtensions: true,
@@ -166,8 +174,6 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
     session: created.session,
     sessionManager,
     calls,
-    modelRuntime,
-    cwd,
     cleanup: () => {
       try { created.session.dispose(); } catch { /* already disposed */ }
       try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
@@ -225,6 +231,12 @@ export function contractStream(message: any): any {
   };
 }
 
+/** A stream function that hands out the replies in order; the last reply repeats. */
+export function sequenceStream(...replies: any[]): (model: any, context: any, options: any) => any {
+  let index = 0;
+  return () => contractStream(replies[Math.min(index++, replies.length - 1)]);
+}
+
 /** The `error` terminal shape PI reads: a failed turn that must not look like an answer. */
 export function contractErrorStream(marker: string, usage?: any): any {
   const error = {
@@ -242,13 +254,65 @@ export function contractErrorStream(marker: string, usage?: any): any {
   };
 }
 
+/** A retriever stub with one result; the network stays out of the contract. */
+export function contractRetriever(url = "https://probe.example/a"): any {
+  return {
+    async search(query: any) {
+      return {
+        query: String(query.query),
+        mode: query.mode ?? "fast",
+        results: [{ url, title: "probe result", snippet: "probe snippet", source: "tavily", score: 1 }],
+        answers: [],
+        metadata: {
+          providersQueried: ["tavily"],
+          providersFailed: [],
+          providersCancelled: [],
+          elapsedMs: 1,
+          outcome: "ok",
+        },
+      };
+    },
+  };
+}
+
+/** One tool definition with the four fields PI requires, mirroring an AgentTool. */
+export function contractTool(name: string, text: string): AgentTool {
+  return {
+    name,
+    label: name,
+    description: "PI contract probe tool",
+    parameters: Type.Object({ query: Type.String() }),
+    execute: async () => ({ content: [{ type: "text", text }], details: {} }),
+  } as any;
+}
+
+/** A no-op budget ledger for the per-call settlement path. */
+export function contractLedger(): any {
+  return {
+    reserveCalls: () => true,
+    settleCalls: () => {},
+    reserveTokens: () => true,
+    settleTokens: () => {},
+    reserveUsd: () => true,
+    settleUsd: () => {},
+  };
+}
+
 /** Tool names as PI declares them in the request's leading system message. */
 export function declaredToolNames(context: any): string[] {
   const messages = Array.isArray(context?.messages) ? context.messages : [];
   const system = messages.find((message: any) => message?.role === "system");
   const added = system?.toolsAdded;
-  if (Array.isArray(added)) return added.map((tool: any) => tool?.name).filter(Boolean);
-  return Array.isArray(context?.tools) ? context.tools.map((tool: any) => tool?.name) : [];
+  return Array.isArray(added) ? added.map((tool: any) => tool?.name).filter(Boolean) : [];
+}
+
+/** The plain text of one message, whatever block shape it carries. */
+export function messageText(message: any): string {
+  if (typeof message?.content === "string") return message.content;
+  if (Array.isArray(message?.content)) {
+    return message.content.map((block: any) => (typeof block?.text === "string" ? block.text : "")).join("");
+  }
+  return "";
 }
 
 /** One readable transcript for "did the model see it" assertions. */
@@ -262,6 +326,13 @@ export function transcriptText(context: any): string {
         ? message.content.map((block: any) => block?.text ?? block?.type ?? "").join("")
         : message?.content,
   })));
+}
+
+/** Drain one run into an array, for tests that assert on the event order. */
+export async function drainEvents(iterable: AsyncIterable<any>): Promise<any[]> {
+  const events: any[] = [];
+  for await (const event of iterable) events.push(event);
+  return events;
 }
 
 function formatValue(value: unknown): string {
@@ -301,19 +372,32 @@ export function firstDrift(actual: unknown, expected: unknown, path = "$"): stri
   return path + ": expected " + formatValue(expected) + ", actual " + formatValue(actual);
 }
 
-/** Assert one contract field, reporting the first drift and the pin it ran under. */
+/** Assert one contract field, reporting the first drift and the installed PI versions. */
 export function expectSame(label: string, actual: unknown, expected: unknown): void {
   const drift = firstDrift(actual, expected);
-  if (drift) throw new Error(label + ": " + drift + " (PI " + CONTRACT_PI_PIN + ")");
+  if (drift) throw new Error(label + ": " + drift + " (" + CONTRACT_PI_VERSIONS + ")");
 }
 
 export function expectTrue(label: string, actual: boolean, expected = true): void {
   expectSame(label, actual, expected);
 }
 
+export function expectAtLeast(label: string, actual: number, minimum: number): void {
+  if (!(actual >= minimum)) {
+    throw new Error(label + ": expected >= " + minimum + ", actual " + actual + " (" + CONTRACT_PI_VERSIONS + ")");
+  }
+}
+
+export function expectIncludes(label: string, haystack: string, needle: string): void {
+  if (!haystack.includes(needle)) {
+    throw new Error(label + ": expected a value containing " + JSON.stringify(needle) +
+      ", actual " + JSON.stringify(haystack.slice(0, 240)) + " (" + CONTRACT_PI_VERSIONS + ")");
+  }
+}
+
 export function expectMatch(label: string, actual: unknown, pattern: RegExp): void {
   if (typeof actual !== "string" || !pattern.test(actual)) {
     throw new Error(label + ": expected a value matching " + pattern + ", actual " + formatValue(actual) +
-      " (PI " + CONTRACT_PI_PIN + ")");
+      " (" + CONTRACT_PI_VERSIONS + ")");
   }
 }
