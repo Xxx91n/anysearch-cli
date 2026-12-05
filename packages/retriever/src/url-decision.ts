@@ -129,7 +129,7 @@ function stripProsePrefix(run: string): string {
     if (/^[\p{Script=Latin}A-Za-z0-9-]$/u.test(ch)) break;
     at += ch.length;
   }
-  return run.slice(at);
+  return at === 0 ? "" : run.slice(at);
 }
 
 /** Index where the `scheme:` prefix of the match at `start` begins (or `start` itself). */
@@ -260,6 +260,22 @@ function authorityHost(raw: string): string | null {
   return validHost(host) ? host : null;
 }
 
+/** Shave runes of another script off the final label while the snapshot still
+ * answers (`evil.中国了解详情` shaves to `evil.中国`); null when nothing hits.
+ * A bound of 32 keeps a whole paragraph from being walked one rune at a time. */
+function shaveToTld(authority: string): string | null {
+  const runes = [...authority];
+  for (let cut = runes.length - 1; cut > 0 && runes.length - cut < 32; cut--) {
+    if (/^[\p{Script=Latin}A-Za-z0-9.-]$/u.test(runes[cut])) break;
+    const candidate = normalizeHostname(runes.slice(0, cut).join(""));
+    const host = toPunycodeHost(candidate);
+    if (host === null || !validHost(host)) continue;
+    const tld = host.slice(host.lastIndexOf(".") + 1);
+    if (TLD_SNAPSHOT.has(tld)) return candidate;
+  }
+  return null;
+}
+
 function bareHost(candidate: string): HostCandidate | null {
   let { head, rest } = splitAuthority(trimPunctuation(candidate));
   // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
@@ -283,6 +299,11 @@ function bareHost(candidate: string): HostCandidate | null {
     const tld = host.slice(host.lastIndexOf(".") + 1);
     if (!TLD_SNAPSHOT.has(tld)) {
       if (drops >= 4) return null;
+      // Prose glued straight onto the final label (`evil.中国了解详情` is one
+      // label): shave its trailing runes until the snapshot answers, then fall
+      // back to dropping the label whole.
+      const shaved = shaveToTld(authority);
+      if (shaved !== null) { head = shaved + port; continue; }
       let sep = authority.length - 1;
       while (sep > 0 && !IDN_DOT.test(authority[sep])) sep--;
       if (sep <= 0) return null;
@@ -327,16 +348,24 @@ export function hostCandidates(text: string): HostCandidate[] {
   }
   for (const [matcher, isIdnPass] of [[BARE_DOMAIN, false], [BARE_IDN_DOMAIN, true]] as const) {
     for (const match of text.matchAll(matcher)) {
-      let runText = match[0];
-      if (isIdnPass && (!NON_ASCII.test(runText) || isProseGlue(runText))) {
-        // Prose in another script glued onto the front of the run
-        // (`访问evil.中国`) names the domain all the same; peel it off, the
-        // way the bare pass already reads through a CJK boundary.
-        const stripped = stripProsePrefix(runText);
-        if (!stripped || !NON_ASCII.test(stripped) || isProseGlue(stripped)) continue;
-        runText = stripped;
-      }
       const start = match.index;
+      let runText = match[0];
+      if (isIdnPass) {
+        // An `@` shielding this run's front is an email or userinfo shape the
+        // peel would step past: crawl back over the non-ASCII stretch and
+        // refuse to resurrect it.
+        let front = start;
+        while (front > 0 && text.charCodeAt(front - 1) >= 0x80) front--;
+        if (front > 0 && text[front - 1] === "@") continue;
+        if (!NON_ASCII.test(runText) || isProseGlue(runText)) {
+          // Prose in another script glued onto the front of the run
+          // (`访问evil.中国`) names the domain all the same; peel it off, the
+          // way the bare pass already reads through a CJK boundary.
+          const stripped = stripProsePrefix(runText);
+          if (!NON_ASCII.test(stripped) || isProseGlue(stripped)) continue;
+          runText = stripped;
+        }
+      }
       const end = start + match[0].length;
       if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
       // `ftp://example.com`, `mailto:example.com` and friends are out of scope: the

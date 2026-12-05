@@ -176,10 +176,22 @@ test("a path stops before astral characters, as it did before the u flag", () =>
   ]);
 });
 
-test("tail drops cap at four prose labels", () => {
-  // Six tail labels overshoot the five-attempt bound: zero candidates, the
-  // same answer the plain rule would have given.
-  assert.deepEqual(hostCandidates("访问 evil.中国。一。二。三。四。五"), []);
+test("prose glued onto the label tail is shaved until the site shows", () => {
+  // The tail prose rides directly on the label (中国了解详情 is one label);
+  // shaving its trailing runes leaves the site the words named.
+  assert.deepEqual(hostCandidates("访问evil.中国了解详情").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // No shave rescues an email half: the shape stays unjudged.
+  assert.deepEqual(hostCandidates("user@访问evil.中国"), []);
+});
+
+test("long tails and bounded caps", () => {
+  // A shave that walks the whole sentence and hits the site is the point, not
+  // a bug: the bound only stops a paragraph from being walked rune by rune.
+  assert.deepEqual(hostCandidates("访问 evil.中国。一。二。三。四。五").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Fake-TLD Latin tails never assemble a site: Latin stops the shave and the
+  // label drops run out at four, leaving the non-site guard to answer.
+  assert.deepEqual(hostCandidates("访问 evil.foo.bar.baz.qux.quux"), []);
 });
 
 test("a bare scheme-less host in prose is judged like a URL", () => {
