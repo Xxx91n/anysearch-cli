@@ -128,6 +128,11 @@ export async function listCatalogModels(provider?: string): Promise<CatalogModel
   );
 }
 
+/** One catalog lookup, so the CLI and doctor judge a configured model the same way. */
+export async function findCatalogModel(provider: string, id: string): Promise<CatalogModel | undefined> {
+  return (await listCatalogModels(provider)).find((model) => model.id === id);
+}
+
 // API_KEYS stays as CLI display hint (auth lives in pi-ai ProviderAuth, env name is consumer config).
 export const API_KEYS: Record<string, string> = {
   openai: "OPENAI_API_KEY",

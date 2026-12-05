@@ -8,7 +8,7 @@
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
 
 import { errorText } from "../error-text.js";
-import { PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels } from "@anysearch-cli/kernel";
+import { findCatalogModel, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels } from "@anysearch-cli/kernel";
 import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
@@ -187,8 +187,7 @@ export async function runLlm(args: string[]): Promise<number> {
     });
     if (!cfg.baseUrl) {
       try {
-        const catalog = await listCatalogModels(provider);
-        if (!catalog.some((entry) => entry.id === model)) {
+        if (!(await findCatalogModel(provider, model))) {
           process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: ans llm models " + provider + "\n");
           return 2;
         }

@@ -23,7 +23,7 @@ import {
 } from "@anysearch-cli/store";
 import {
   classifyProviderBuildError,
-  listCatalogModels,
+  findCatalogModel,
   PROVIDER_CONSTRUCTORS,
   PROVIDER_FACTORIES,
   resolveDomainConstraint,
@@ -579,10 +579,9 @@ async function produceModelRows(
   // catalog and is not judged here (the endpoint itself is checked above).
   if (!llm.baseUrl && llm.provider && llm.model && PROVIDER_FACTORIES[llm.provider]) {
     try {
-      const catalog = await listCatalogModels(llm.provider);
-      if (!catalog.some((entry) => entry.id === llm.model)) {
+      if (!(await findCatalogModel(llm.provider, llm.model))) {
         modelState = "failed";
-        modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 目录（ans llm models " + llm.provider + " 看可用）";
+        modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（ans llm models " + llm.provider + " 看可用）";
       }
     } catch {
       // Catalog unreadable is not evidence the configured model is gone.

@@ -668,7 +668,10 @@ test("ans doctor：env_key 没导出、绑错 provider 只挂模型密钥行，�
 
   const wrongProvider = await runInHome({
     configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nenv_key = "MY_MODEL_KEY"\n',
-    env: { ...LLM_ENV_CLEAR, ANS_LLM_PROVIDER: "anthropic" },
+    // The env provider override must pair with a model that provider really has;
+    // otherwise the (correctly) invalid pair fails the model row and masks the
+    // binding fact this test is about.
+    env: { ...LLM_ENV_CLEAR, ANS_LLM_PROVIDER: "anthropic", ANS_LLM_MODEL: "claude-sonnet-4-6" },
   });
   const keyRow = wrongProvider.entries.find((entry) => entry.name === "模型密钥");
   assert.equal(keyRow?.state, "unconfigured");
@@ -687,14 +690,14 @@ test("ans doctor：api 值非法只说明，模型配置仍可用、退 0", asyn
   assert.equal(code, 0);
 });
 
-test("ans doctor：官方直连的已配模型不在 PI 目录时，模型配置失败（#914）", async () => {
+test("ans doctor：官方直连的已配模型不在 PI 模型清单时，模型配置失败（#914）", async () => {
   const { entries, code } = await runInHome({
     configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5-codex"\n',
     env: LLM_ENV_CLEAR,
   });
   const modelRow = entries.find((entry) => entry.name === "模型配置");
   assert.equal(modelRow?.state, "failed");
-  assert.match(modelRow?.detail ?? "", /不在当前 PI 目录/);
+  assert.match(modelRow?.detail ?? "", /不在当前 PI 模型清单/);
   assert.match(modelRow?.detail ?? "", /ans llm models openai/);
   assert.equal(code, 1);
 });
