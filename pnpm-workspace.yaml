@@ -35,6 +35,12 @@ allowBuilds:
   sharp: false #: transitive via transformers.js; prebuilt @img/* optional deps used
 
 overrides:
+  # 四个 PI 包同版；catalog 只管直接依赖，这四条把传递依赖也按到同一版。
+  # 漂移由 scripts/check-pi-version.mjs 拦。
+  '@earendil-works/pi-agent-core': 'catalog:'
+  '@earendil-works/pi-ai': 'catalog:'
+  '@earendil-works/pi-coding-agent': 'catalog:'
+  '@earendil-works/pi-telemetry': 'catalog:'
   # 下限 4.6.6：MCP SDK 要 >=4.2，而 4.6.6 才修掉超大数组撑爆内存那个洞。
   # 别往下调，调回去等于把洞放回来。
   zod: ">=4.6.6"
@@ -103,3 +109,8 @@ catalog:
   '@deepseek-ai/dsh-user-approval': 0.2.2-rc.1
   '@deepseek-ai/dsh-util-values': 0.2.2-rc.1
   '@deepseek-ai/dsh-workspace': 0.2.2-rc.1
+  # PI 族：同一版、同一真源。升版只动这四行，再重生成锁文件（脚本不存版本字面量）。
+  '@earendil-works/pi-agent-core': 1.8.0
+  '@earendil-works/pi-ai': 1.8.0
+  '@earendil-works/pi-coding-agent': 1.8.0
+  '@earendil-works/pi-telemetry': 1.8.0

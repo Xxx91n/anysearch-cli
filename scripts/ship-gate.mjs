@@ -28,6 +28,7 @@
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
+import { protocolLeaks } from "./packed-manifest.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
@@ -1266,6 +1267,11 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     if (!pkg.name.startsWith("@anysearch-cli/")) {
       fail(`${file}: unexpected pkg name ${pkg.name}`);
     }
+    // pnpm pack rewrites workspace: and catalog: in every dependency field.
+    // A tarball that still carries either one is not a manifest npm can
+    // install; every packed manifest must be canonical, no matter which of
+    // them this step later installs.
+    for (const problem of protocolLeaks(pkg)) fail(file + ": " + problem);
     // follow-up: only packages whose manifest points at dist/ are
     // expected to ship one. The four source-only workspace packages
     // (kernel / retriever / store / embedding) declare `exports: "./src/*.ts"`
@@ -1300,13 +1306,6 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
           const peerOk = pkg.peerDependencies && "@anysearch-cli/embedding" in pkg.peerDependencies &&
             pkg.peerDependenciesMeta && pkg.peerDependenciesMeta["@anysearch-cli/embedding"] && pkg.peerDependenciesMeta["@anysearch-cli/embedding"].optional === true;
           if (!peerOk) fail(`${file}: @anysearch-cli/embedding missing peerDependencies+peerDependenciesMeta.optional (peer-optional contract)`);
-          // publish incident: npm publish <dir> bypasses pnpm workspace:* rewrite —
-          // packed manifest must carry NO workspace: protocol in any dep field.
-          for (const [depField, depSet] of Object.entries(pkg).filter(([k]) => /[Dd]ependencies$/.test(k))) {
-            for (const [dn, dv] of Object.entries(depSet ?? {})) {
-              if (String(dv).startsWith("workspace:")) fail(file + ": " + depField + "." + dn + " still workspace: (" + dv + ") — publish via pnpm pack tarball, not npm publish dir");
-            }
-          }
         }
         if (pkg.license !== "Apache-2.0") fail(`${file}: license must be Apache-2.0`);
         if (!pkg.repository || !String(pkg.repository.url ?? "").includes("Xxx91n/anysearch-cli")) fail(`${file}: repository field missing/wrong`);

@@ -61,13 +61,17 @@ jobs:
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
         run: node scripts/check-pi-boundary.mjs
-      # Design: neither step takes a lane `if` — a docs-only PR is exactly where
-      # a documented install command changes, and the version lockstep rides
-      # along so the pair never depends on how the PR was classified.
+      # Design: these three steps take no lane `if` — a docs-only PR is exactly
+      # where a documented install command changes, and the version pins ride
+      # along so they never depend on how the PR was classified. Setup's frozen
+      # install already fails on a lockfile that disagrees with the catalog;
+      # these steps name the drift and check the declarations themselves.
       - name: Version lockstep check — one version across every manifest and inline constant
         run: node scripts/check-version-lockstep.mjs
       - name: Docs install check — every documented install is the single package
         run: node scripts/check-docs-install.mjs
+      - name: PI version check — catalog, ten declarations and lockfile converge
+        run: node scripts/check-pi-version.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"
