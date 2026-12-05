@@ -90,6 +90,13 @@ function envKeySet(provider: string): string | undefined {
   return modelEnvKeysFor(provider).find((name) => !!process.env[name]?.trim());
 }
 
+/** One refusal for the subcommands that take a provider, so the wording cannot drift. */
+function rejectUnknownProvider(provider: string): number {
+  process.stderr.write("Unknown provider: " + provider + "\n");
+  process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
+  return 2;
+}
+
 export async function runLlm(args: string[]): Promise<number> {
   // ONE root for the whole command, resolved from the process env - the same
   // input `ans auth` resolves it from - and passed explicitly to the resolver and
@@ -163,11 +170,7 @@ export async function runLlm(args: string[]): Promise<number> {
       process.stderr.write("Providers: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    if (!PROVIDER_FACTORIES[provider]) {
-      process.stderr.write("Unknown provider: " + provider + "\n");
-      process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
-      return 2;
-    }
+    if (!PROVIDER_FACTORIES[provider]) return rejectUnknownProvider(provider);
     const model = args[2];
     if (!model) {
       process.stderr.write("ans llm set <provider> <model>\n");
@@ -255,11 +258,7 @@ export async function runLlm(args: string[]): Promise<number> {
 
   if (subcommand === "models") {
     const provider = args[1];
-    if (provider && !PROVIDER_FACTORIES[provider]) {
-      process.stderr.write("Unknown provider: " + provider + "\n");
-      process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
-      return 2;
-    }
+    if (provider && !PROVIDER_FACTORIES[provider]) return rejectUnknownProvider(provider);
     try {
       const catalog = await listCatalogModels(provider);
       if (provider) {
