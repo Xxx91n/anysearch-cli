@@ -118,6 +118,7 @@ test("ans llm set 自定义端点跳过目录校验（#914）", async () => {
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 0, out);
     assert.match(out, /Setting LLM provider: openai\/custom-model/);
+    assert.match(out, /not checked against the PI catalog/, "an env-only endpoint must say the id was not checked");
   });
 });
 
@@ -126,7 +127,20 @@ test("ans llm set 只有 baseUrl 没有 api 时当场拒绝（#914）", async ()
     process.env.ANS_LLM_BASE_URL = "http://127.0.0.1:9/v1";
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 2, out, "a bare baseUrl cannot start, so set must not write it");
-    assert.match(out, /Custom endpoint is missing api/);
+    assert.match(out, /Custom endpoint from the environment is missing api/);
+    assert.match(out, /chat \/ messages \/ responses/);
+    assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
+  });
+});
+
+test("ans llm set 的 api 值非法时说清是非法而不是没写（#914）", async () => {
+  await withCleanHome(async (home) => {
+    process.env.ANS_LLM_BASE_URL = "http://127.0.0.1:9/v1";
+    process.env.ANS_LLM_API = "grpc";
+    const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Custom endpoint from the environment has an invalid api value/);
+    assert.match(out, /chat \/ messages \/ responses/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
   });
 });

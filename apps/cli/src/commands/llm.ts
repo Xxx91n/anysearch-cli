@@ -13,9 +13,12 @@ import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
   type LlmConfigFileStatus,
+  type LlmLayer,
   type ResolvedLlmConfig,
   displayEndpoint,
   KEY_SOURCE_LABELS,
+  LLM_API_VALUES,
+  MODELS_COMMAND,
   modelsCommand,
   readUserCredentials,
   resolveConfigHome,
@@ -91,6 +94,15 @@ function envKeySet(provider: string): string | undefined {
   return modelEnvKeysFor(provider).find((name) => !!process.env[name]?.trim());
 }
 
+/** Where the custom endpoint layer came from, in words the user can act on. */
+const LLM_ENDPOINT_SOURCE_TEXT: Record<LlmLayer, string> = {
+  cli: "the command line",
+  env: "the environment",
+  project: "the project config file",
+  user: "the user config file",
+  credentials: "the credential file",
+};
+
 /** One refusal for the subcommands that take a provider, so the wording cannot drift. */
 function rejectUnknownProvider(provider: string): number {
   process.stderr.write(unknownProviderText(provider) + "\n");
@@ -155,7 +167,7 @@ export async function runLlm(args: string[]): Promise<number> {
     console.log("  ans llm set <provider> <model>  Set default LLM provider + model (model required)");
     console.log("  " + STORE_KEY_COMMAND + "         Store the key once (plain text, owner-only)");
     console.log("  ans llm check                   Check auth status for all providers");
-    console.log("  ans llm models [provider]       List available models");
+    console.log("  " + MODELS_COMMAND + " [provider]       List PI models and context windows");
     // Design: the listing always exits 0 — it reports state, not health; only a
     // usage error exits 2. A broken credential file still prints its BROKEN line.
     return 0;
@@ -191,11 +203,20 @@ export async function runLlm(args: string[]): Promise<number> {
     });
     if (cfg.baseUrl && !cfg.api) {
       const invalidApi = cfg.valueDiagnostics.some((diagnostic) => diagnostic.kind === "api-invalid");
-      process.stderr.write("Custom endpoint " + (invalidApi ? "api is invalid" : "is missing api") +
-        "; set ANS_LLM_API to chat, messages, or responses\n");
+      const source = cfg.sources.baseUrl ? LLM_ENDPOINT_SOURCE_TEXT[cfg.sources.baseUrl] : "the config";
+      process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
+        "; set ANS_LLM_API to " + LLM_API_VALUES.join(" / ") + "\n");
       return 2;
     }
-    if (!cfg.baseUrl) {
+    if (cfg.baseUrl) {
+      // An env/CLI endpoint is not written to the config; the unchecked id only
+      // works while those variables are present. A persisted endpoint is judged
+      // by its own catalog and needs no warning.
+      if (cfg.sources.baseUrl === "env" || cfg.sources.baseUrl === "cli") {
+        process.stderr.write("[WARN] Model \"" + model + "\" was not checked against the PI catalog; " +
+          "it is only valid for the custom endpoint from " + LLM_ENDPOINT_SOURCE_TEXT[cfg.sources.baseUrl] + ".\n");
+      }
+    } else {
       try {
         if (!(await findCatalogModel(provider, model))) {
           process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: " + modelsCommand(provider) + "\n");
@@ -290,6 +311,6 @@ export async function runLlm(args: string[]): Promise<number> {
   }
 
   process.stderr.write("Unknown subcommand: " + subcommand + "\n");
-  process.stderr.write("Use: ans llm (list), ans llm set <provider> <model>, ans llm check, ans llm models\n");
+  process.stderr.write("Use: ans llm (list), ans llm set <provider> <model>, ans llm check, " + MODELS_COMMAND + "\n");
   return 2;
 }

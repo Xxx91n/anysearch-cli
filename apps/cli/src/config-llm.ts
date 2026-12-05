@@ -46,6 +46,9 @@ export type {
   ResolvedLlmConfig,
 } from "@anysearch-cli/store";
 
+// Shared with ans doctor so the model hint cannot drift.
+export const MODELS_COMMAND = "ans llm models";
+
 export function modelsCommand(provider: string): string {
-  return "ans llm models " + provider;
+  return MODELS_COMMAND + " " + provider;
 }

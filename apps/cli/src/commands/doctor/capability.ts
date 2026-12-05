@@ -38,6 +38,7 @@ import {
   displayEndpoint,
   LLM_API_VALUES,
   llmKeyLabel,
+  MODELS_COMMAND,
   modelsCommand,
   normalizeBindingEndpoint,
   providerLabel,
@@ -581,7 +582,7 @@ async function produceModelRows(
   if (!llm.baseUrl && llm.provider && llm.model) {
     if (!isProviderName(llm.provider)) {
       modelState = "failed";
-      modelDetail += "；厂商 " + providerLabel(llm.provider) + " 不在支持列表（ans llm models 看有哪些）";
+      modelDetail += "；厂商 " + providerLabel(llm.provider) + " 不在支持列表（" + MODELS_COMMAND + " 看有哪些）";
     } else {
       try {
         if (!(await findCatalogModel(llm.provider, llm.model))) {
