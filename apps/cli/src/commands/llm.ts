@@ -197,9 +197,13 @@ export async function runLlm(args: string[]): Promise<number> {
       const sourceLayer = cfg.sources.baseUrl;
       const fixLayer = invalidApi?.layer ?? sourceLayer;
       const apiValues = LLM_API_VALUES.join(" / ");
-      const userFix = "add a line api = \"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ") " +
-        (sourceLayer === "user" ? "to the [llm] section" : "to the user config file's [llm] section");
-      const fix = fixLayer === "env" ? "set ANS_LLM_API=" + apiValues : userFix;
+      const apiList = "\"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ")";
+      // TOML forbids defining the same key twice: an invalid value must be
+      // changed, only a missing one can be added.
+      const fileFix = (invalidApi ? "change api = " : "add a line api = ") + apiList +
+        (sourceLayer === "user" ? " under [llm]" : " in " + BASE_URL_SOURCE.user + " under [llm]");
+      const envFix = invalidApi ? "change ANS_LLM_API to " + apiValues : "set ANS_LLM_API=" + apiValues;
+      const fix = fixLayer === "env" ? envFix : fileFix;
       // `set` takes no --llm.* flags, so the endpoint can only be env or user.
       const source = sourceLayer === "user" ? BASE_URL_SOURCE.user : BASE_URL_SOURCE.env;
       process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
