@@ -109,7 +109,7 @@ test("写后验证没过：不把候选写进基线；repair 认得出是自己�
   assert.ok(statusText.includes("上次是我们写的条目，写后没通过验证"), "归因是自家未验证写入：" + statusText);
   assert.ok(!statusText.includes("可能是你手写的同名条目"), "不诬告用户手写");
 
-  // repair：盘上还是那次写下的原文（hash 对得上）→ 按当前候选重写。
+  // repair：账本证明这个文件上次是我们写的、写后没验证，内容也认得出是本工具 → 按候选重写。
   const lines2: string[] = [];
   const r2 = await runHostOperation("repair", "claude", {
     stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home,
