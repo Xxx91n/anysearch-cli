@@ -128,7 +128,7 @@ test("ans llm set 只有 baseUrl 没有 api 时当场拒绝（#914）", async ()
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 2, out, "a bare baseUrl cannot start, so set must not write it");
     assert.match(out, /Custom endpoint from ANS_LLM_BASE_URL is missing api/);
-    assert.match(out, /chat \/ messages \/ responses/);
+    assert.match(out, /set ANS_LLM_API=chat \/ messages \/ responses/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
   });
 });
@@ -144,7 +144,7 @@ test("ans llm set 的用户级 baseUrl 缺 api 时让用户改文件（#914）",
     const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
     assert.equal(code, 2, out);
     assert.match(out, /Custom endpoint from the user config file is missing api/);
-    assert.match(out, /add api = "chat" \(or messages \/ responses\) in the user config file/);
+    assert.match(out, /add a line api = "chat" \(or messages \/ responses\) to the \[llm\] section/);
     assert.doesNotMatch(out, /set ANS_LLM_API/, "a file value is fixed in the file, not the environment");
   });
 });
@@ -156,7 +156,7 @@ test("ans llm set 的 api 值非法时说清是非法而不是没写（#914）",
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
     assert.equal(code, 2, out);
     assert.match(out, /Custom endpoint from ANS_LLM_BASE_URL has an invalid api value/);
-    assert.match(out, /chat \/ messages \/ responses/);
+    assert.match(out, /set ANS_LLM_API=chat \/ messages \/ responses/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
   });
 });
@@ -173,8 +173,8 @@ test("ans llm set 的文件 baseUrl + env 坏 api 时让人改环境变量（#91
     const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
     assert.equal(code, 2, out);
     assert.match(out, /Custom endpoint from the user config file has an invalid api value/);
-    assert.match(out, /set ANS_LLM_API to chat \/ messages \/ responses/);
-    assert.doesNotMatch(out, /add api =/, "the bad value came from the environment, not the file");
+    assert.match(out, /set ANS_LLM_API=chat \/ messages \/ responses/);
+    assert.doesNotMatch(out, /add a line api/, "the bad value came from the environment, not the file");
   });
 });
 
@@ -190,7 +190,7 @@ test("ans llm set 的 env baseUrl + 文件坏 api 时指到文件（#914）", as
     const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
     assert.equal(code, 2, out);
     assert.match(out, /Custom endpoint from ANS_LLM_BASE_URL has an invalid api value/);
-    assert.match(out, /add api = "chat" \(or messages \/ responses\) in the user config file/);
+    assert.match(out, /add a line api = "chat" \(or messages \/ responses\) to the user config file's \[llm\] section/);
     assert.doesNotMatch(out, /set ANS_LLM_API/, "the bad value came from the file, not the environment");
   });
 });
