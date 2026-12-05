@@ -149,7 +149,13 @@ for (const project of [false, true]) {
 
     const installed = await f.run(["install", dir, ...flag]);
     assert.equal(installed.code, 0, installed.stderr);
-    assert.match(installed.stdout, /Installed only; activation remains in Active Domain TOML/);
+    // The landing line names the skill's own directory (#917), and the output says
+    // plainly that no agent got it: nothing suggests a host reads it, or that a
+    // domain TOML could make a host read it.
+    assert.ok(installed.stdout.startsWith(`Installed demo to ${join(managed, "demo")}\n`), installed.stdout);
+    assert.match(installed.stdout, /not placed into any agent's skill directory/);
+    assert.match(installed.stdout, /no agent that reads it/);
+    assert.doesNotMatch(installed.stdout, /Installed only|activation|host agent/i, installed.stdout);
     assert.equal(readFileSync(join(managed, "demo", "templates", "report.txt"), "utf8"), " bundled template\n");
     assert.equal(existsSync(join(managed, "demo", ".git")), false);
     assert.equal(existsSync(join(managed, ".installed.lock")), false, "the manifest lock is released after install");
@@ -725,6 +731,34 @@ test("usage errors are nonzero and do not create an installation", async (t) => 
   }
   assert.equal(existsSync(skillManifestPath(f.opts)), false);
   assert.equal((await f.run(["--help"])).code, 0);
+});
+
+test("help tells the truth about skills/synced/: AnySearch's own directory, read by no agent", async (t) => {
+  const f = fixture(t);
+  const plain = await f.run(["--help"]);
+  for (const args of [["--help"], ["-h"], ["install", "--help"]]) {
+    const helped = await f.run(args);
+    assert.equal(helped.code, 0, args.join(" "));
+    assert.equal(helped.stdout, plain.stdout, `${args.join(" ")} prints the same help as --help`);
+  }
+  // #917: install only copies into skills/synced/. The old help said "a host agent reads the files
+  // directly"; these words must not come back.
+  assert.doesNotMatch(plain.stdout, /host agent/i, plain.stdout);
+  assert.match(plain.stdout, /AnySearch's own managed directory/);
+  assert.match(plain.stdout, /places nothing in any agent's skill directory/);
+  assert.match(plain.stdout, /no agent that reads it/);
+  // Manual copy: the skill's own folder, whole. Where exactly is that agent's documentation's
+  // call, so the help names no host directory of its own.
+  const manualCopy = plain.stdout.split("\n").find((line) => line.startsWith("To use a skill in an agent"));
+  assert.ok(manualCopy, plain.stdout);
+  assert.match(manualCopy!, /not only SKILL\.md/);
+  assert.match(manualCopy!, /not the whole skills\/synced\/ folder/);
+  assert.match(manualCopy!, /official documentation/);
+  assert.doesNotMatch(plain.stdout, /\.claude|\.codex|\.agents|\.windsurf|\.kiro|\.codebuddy/i, plain.stdout);
+  // The install output gives that same sentence, not a second wording.
+  const installed = await f.run(["install", f.source()]);
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.ok(installed.stdout.includes(`${manualCopy}\n`), installed.stdout);
 });
 
 /** A pid above every supported OS pid limit; probing it reports ESRCH. */

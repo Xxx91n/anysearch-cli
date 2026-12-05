@@ -13,6 +13,10 @@ export interface SkillCommandOptions extends SkillOptions {
   stderr?: (text: string) => void;
 }
 
+/** The one wording for the manual copy, shared by the help and the install output (#917). */
+const MANUAL_COPY = "To use a skill in an agent, copy the skill's own folder (all of it, not only SKILL.md, "
+  + `and not the whole ${MANAGED_SKILLS_REL_PATH} folder) to the place that agent's current official documentation names.`;
+
 const HELP = `Usage: ans skill <command> [options]
 
 Commands:
@@ -35,7 +39,9 @@ that never says when to use the skill gets a note (keyword match: when / 什么�
 install accepts any source folder name (a cloned repo usually has its own) and installs
 under the name the frontmatter declares.
 Managed skills live in ${MANAGED_SKILLS_REL_PATH}; sibling directories under skills/ are user-authored.
-install copies the whole skill directory into ${MANAGED_SKILLS_REL_PATH}; the runtime never loads it (a host agent reads the files directly).
+install copies the whole skill directory into ${MANAGED_SKILLS_REL_PATH} and records it in installed.json.
+That directory is AnySearch's own managed directory: the runtime never loads it, install places nothing in any agent's skill directory, and we know of no agent that reads it.
+${MANUAL_COPY}
 [skills].active is just a list of keys for [skills.toolRequires], unrelated to directories in ${MANAGED_SKILLS_REL_PATH}.
 Without [skills.toolRequires] (all shipped domains omit it), [skills].active changes nothing at runtime.
 Exit codes: 0 success · 1 validation/filesystem/manifest failure · 2 usage error
@@ -82,11 +88,15 @@ export async function runSkill(args: string[], opts: SkillCommandOptions = {}): 
     switch (command) {
       case "install": {
         const entry = await installSkill(positional[0], scopeOpts);
+        const installedDir = join(managedSkillsRoot(scopeOpts), entry.name);
         // The note reads what was installed, like validate does: the source may have moved on.
-        const notes = skillNotes(join(managedSkillsRoot(scopeOpts), entry.name, "SKILL.md"));
-        out(`Installed ${entry.name} to ${managedSkillsRoot(scopeOpts)}\n`
+        const notes = skillNotes(join(installedDir, "SKILL.md"));
+        out(`Installed ${entry.name} to ${installedDir}\n`
           + `Source: ${entry.source}\nCommit: ${entry.commit}${entry.tag ? ` (tag ${entry.tag})` : ""}${entry.dirty ? " [dirty source]" : ""}\n`
-          + "Installed only; activation remains in Active Domain TOML ([skills].active).\n");
+          + "This is AnySearch's own managed directory: the skill was not placed into any agent's skill "
+          + "directory, and we know of no agent that reads it.\n"
+          + `${MANUAL_COPY}\n`
+          + "Details: ans skill --help.\n");
         for (const note of notes) out(`note: ${note}\n`);
         return 0;
       }
