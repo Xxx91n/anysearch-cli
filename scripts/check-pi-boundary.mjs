@@ -86,10 +86,33 @@ function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
 }
 
+const REGEX_PREFIX_WORDS = new Set([
+  "return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "yield", "await", "instanceof",
+]);
+
 /**
- * Blank out comments, keeping length and newlines so reported line numbers stay.
- * A commented-out import does nothing at runtime, and counting it as a direct
- * import would force an allowlist entry for prose.
+ * Whether a `/` at `index` starts a regex literal rather than a division.
+ * Read backwards: a value was expected after an opening bracket, a keyword, or
+ * the start of a line; after a value it is division. Heuristic, but it keeps a
+ * regex's quotes from leaving the scanner in string state.
+ */
+function regexAllowed(text, index) {
+  let i = index - 1;
+  while (i >= 0 && /\s/.test(text[i])) i--;
+  if (i < 0) return true;
+  const ch = text[i];
+  if ("([{=,:;!&|?+-*%~^<>".includes(ch)) return true;
+  if (!/[A-Za-z_$]/.test(ch)) return false;
+  let start = i;
+  while (start >= 0 && /[\w$]/.test(text[start])) start--;
+  return REGEX_PREFIX_WORDS.has(text.slice(start + 1, i + 1));
+}
+
+/**
+ * Blank out comments and regex literals, keeping length and newlines so
+ * reported line numbers stay. A commented-out import does nothing at runtime,
+ * and a regex is the other place a quote is not a string delimiter
+ * (`/^"[^"]*"$/`); either one would otherwise hide or invent imports.
  */
 function stripComments(text) {
   const out = text.split("");
@@ -117,6 +140,20 @@ function stripComments(text) {
         i++;
       }
       if (i < text.length) { out[i] = " "; out[i + 1] = " "; i += 2; }
+      continue;
+    }
+    if (ch === "/" && regexAllowed(text, i)) {
+      i++;
+      let inClass = false;
+      while (i < text.length) {
+        const c = text[i];
+        if (c === "\\") { i += 2; continue; }
+        if (c === "\n") break; // not a regex after all; resume as code
+        if (c === "[") inClass = true;
+        else if (c === "]") inClass = false;
+        else if (c === "/" && !inClass) { i++; break; }
+        i++;
+      }
       continue;
     }
     i++;
@@ -184,12 +221,14 @@ function run() {
   let violations = 0;
   let unreadable = 0;
   const withImports = new Set();
+  const unreadableFiles = new Set();
   for (const file of files) {
     let text;
     try {
       text = fs.readFileSync(path.join(ROOT, file), "utf8");
     } catch (error) {
       unreadable += 1;
+      unreadableFiles.add(file);
       process.stderr.write("[ERROR] " + file + ": " + error.message + "\n");
       continue;
     }
@@ -209,7 +248,10 @@ function run() {
   // (or the file was emptied). Leaving the entry behind is how the list grows
   // back into a blanket permission.
   for (const file of ALLOWED) {
-    if (!scanned.has(file) || withImports.has(file)) continue;
+    // An unreadable file proves nothing either way; the exit-2 above already
+    // says the check could not run, and calling it stale would send someone to
+    // delete a live entry.
+    if (!scanned.has(file) || withImports.has(file) || unreadableFiles.has(file)) continue;
     violations += 1;
     process.stdout.write("[FAIL] " + file + ": allowlisted but no longer imports @earendil-works/*; drop the entry\n");
   }

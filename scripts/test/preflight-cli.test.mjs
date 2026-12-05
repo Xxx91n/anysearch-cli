@@ -481,9 +481,9 @@ test("a full run runs the gate's own tests first", () => {
   });
 });
 
-// The shared judgments are the ones the gate and CI both read. A broken one
-// used to pass every local push and show up only in the CI run the gate exists
-// to spare. The group list is `gateGroups()` in preflight-test.mjs.
+// The names the gate must print. This is the assertion's expectation; the
+// gate's own list is `gateGroups()` in preflight-test.mjs, and pinning the
+// whole sentence here is what fails when one of them is renamed.
 test("a full run also runs the shared judgments and reports how many tests ran", async () => {
   const files = gateTestFiles();
   await withWorkspace({ pnpm: passingPnpm, files }, ({ root, bin }) => {

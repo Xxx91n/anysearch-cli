@@ -462,8 +462,7 @@ async function completeText(
     ));
     text = collected.text;
     usage = collected.usage as RawUsage | undefined;
-    streamFailed = collected.failed
-      || (collected.reason !== undefined && collected.reason !== "stop");
+    streamFailed = !collected.usable;
   } finally {
     if (budget) {
       // Design: a call that reported no usage still books its reservation as

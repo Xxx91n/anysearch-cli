@@ -80,7 +80,7 @@ const ENDPOINT_API_IDS: Record<LlmEndpointKind, string> = {
   responses: "openai-responses",
 };
 
-/** Bind PI's streamSimple to the port. The only cast in the adapter. */
+/** Bind PI's streamSimple to the port; this cast is where the shapes meet. */
 function piStream(models: Models): StreamPort {
   return models.streamSimple.bind(models) as unknown as StreamPort;
 }

@@ -152,8 +152,10 @@ export async function askNextQuery(
     ));
     // pi-ai reports a failed stream as an event instead of throwing; the round
     // loop must still see a rejection. A `length` cut is no usable question.
-    if (collected.failed || (collected.reason !== undefined && collected.reason !== "stop")) {
-      throw new Error("research next-question model request failed");
+    // The provider's own text, when there is one, rides along for the log.
+    if (!collected.usable) {
+      const detail = collected.errorMessage ? ": " + collected.errorMessage : "";
+      throw new Error("research next-question model request failed" + detail);
     }
     return collected.text;
   })();

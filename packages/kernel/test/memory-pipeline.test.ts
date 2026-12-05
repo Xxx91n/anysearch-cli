@@ -11,7 +11,7 @@ import type { RetrieverPort, DomainConfigPort, Query } from "../src/ports";
 import type { StreamRequest } from "../src/llm-port";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { anchorRow, fakePipelineStore, memoryHit } from "./helpers/fake-store";
-import { TEST_MODEL_DESCRIPTOR } from "./helpers/runtime";
+import { TEST_MODEL_DESCRIPTOR } from "./helpers/model";
 
 /** The port keeps `messages` opaque; a test that inspects them reads the one field it needs. */
 function roleOf(message: unknown): string | undefined {
@@ -428,7 +428,9 @@ function trackingStreamFn(decision: string, callLog: { count: number }): any {
 // #775: the summary model's provider comes from model.provider. An unknown
 // provider keeps the main model; it never guesses "openai".
 {
-  const mainModel = { id: "main-model", name: "main-model", provider: "test", api: "openai-completions" };
+  // Empty provider = the run could not name one (a custom endpoint); the
+  // pipeline must keep the main model instead of guessing a catalog provider.
+  const mainModel = { id: "main-model", name: "main-model", provider: "", api: "openai-completions" };
   const lookups: string[] = [];
   const seen: unknown[] = [];
   const summaryResult = {

@@ -4,7 +4,7 @@
 // gets a throwaway repository.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -143,6 +143,52 @@ test("a commented-out import is not a direct import", () => {
     "packages/kernel/src/note.ts": '// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a block comment is stripped without moving the next import", () => {
+  const run = check({
+    "packages/kernel/src/block.ts": '/*\nimport { Model } from "@earendil-works/pi-ai";\n*/\nimport { createModels } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /block\.ts:4: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a // inside a string does not start a comment", () => {
+  const run = check({
+    "packages/kernel/src/inline.ts": 'export const NOTE = "see // then import { Model } from \\"@earendil-works/pi-ai\\"";\nexport const x = 1;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a regex literal's quotes do not leave the scanner in string state", () => {
+  // `/^"[^"]*"$/` has an odd number of quotes; a scanner that only knows
+  // strings counts them and then treats the next comment as code.
+  const run = check({
+    "packages/kernel/src/quote.ts": 'export const unquote = (value: string) => value.replace(/^"[^"]*"$/g, "");\n// import { Model } from "@earendil-works/pi-ai";\nimport { createModels } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /quote\.ts:3: direct import of @earendil-works\/pi-ai/);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "the commented import stays out");
+});
+
+test("an unreadable allowlisted file exits 2, not as a stale entry", { skip: process.platform === "win32" }, () => {
+  const dir = tree({});
+  const file = path.join(dir, "packages/kernel/src/pi-sdk.ts");
+  try {
+    chmodSync(file, 0o000);
+    const run = spawnSync(process.execPath, [CLI], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env, ANS_CHECK_PI_BOUNDARY_ROOT: dir },
+    });
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stderr, /pi-sdk\.ts: /);
+    assert.equal(run.stdout.includes("allowlisted but no longer imports"), false, "a read failure is not staleness");
+  } finally {
+    chmodSync(file, 0o644);
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("discovery with no Git cannot run, and says so instead of passing", () => {

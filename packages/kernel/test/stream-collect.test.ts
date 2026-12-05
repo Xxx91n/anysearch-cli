@@ -95,20 +95,33 @@ test("a done with a non-stop reason is truncated, not failed", async () => {
   ]));
   assert.equal(out.failed, false);
   assert.equal(out.truncated, true);
+  assert.equal(out.usable, false, "a cut-off answer is not usable");
   assert.deepEqual(out.usage, { totalTokens: 5 }, "the billed call is still reported");
 });
 
 test("an error event is failed, keeps its usage and message, and is not truncated", async () => {
-  const providerError = { usage: { totalTokens: 7 }, message: "upstream died" };
   const out = await collectStream(streamOf([
     { type: "text_delta", delta: "partial" },
-    { type: "error", reason: "error", error: providerError },
+    { type: "error", reason: "error", error: { usage: { totalTokens: 7 }, errorMessage: "upstream died" } },
   ]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, false);
+  assert.equal(out.usable, false);
   assert.equal(out.text, "partial");
   assert.deepEqual(out.usage, { totalTokens: 7 });
-  assert.equal(out.error, providerError);
+  assert.equal(out.errorMessage, "upstream died");
+});
+
+test("an error after a done keeps the spend the done reported", async () => {
+  // PI can close a turn with `done` and still fail while flushing; the billed
+  // call from the earlier terminal must not vanish from the result.
+  const out = await collectStream(streamOf([
+    { type: "done", reason: "stop", message: { usage: { totalTokens: 5 } } },
+    { type: "error", reason: "error" },
+  ]));
+  assert.equal(out.failed, true);
+  assert.deepEqual(out.usage, { totalTokens: 5 }, "the earlier terminal's spend survives");
+  assert.equal("errorMessage" in out, false, "an error event with no text adds no message");
 });
 
 test("the terminal stop reason is reported", async () => {
@@ -117,6 +130,7 @@ test("the terminal stop reason is reported", async () => {
     { type: "done", reason: "stop" },
   ]));
   assert.equal(stopped.reason, "stop");
+  assert.equal(stopped.usable, true);
   const unterminated = await collectStream(streamOf([{ type: "text_delta", delta: "half" }]));
   assert.equal("reason" in unterminated, false);
 });
@@ -126,9 +140,7 @@ test("a stream that throws is failed, truncated, and keeps the error", async () 
   assert.equal(out.failed, true);
   assert.equal(out.truncated, true);
   assert.equal(out.text, "partial");
-  const error = out.error;
-  assert.ok(error instanceof Error);
-  assert.match(error.message, /socket closed/);
+  assert.match(out.errorMessage ?? "", /socket closed/);
 });
 
 test("a factory that throws before returning a stream is failed and truncated", async () => {
@@ -136,9 +148,7 @@ test("a factory that throws before returning a stream is failed and truncated", 
   assert.equal(out.failed, true);
   assert.equal(out.truncated, true);
   assert.equal(out.text, "");
-  const error = out.error;
-  assert.ok(error instanceof Error);
-  assert.match(error.message, /no stream/);
+  assert.match(out.errorMessage ?? "", /no stream/);
 });
 
 test("collectStreamFrom reads the stream the factory returns", async () => {
@@ -148,6 +158,7 @@ test("collectStreamFrom reads the stream the factory returns", async () => {
   ]));
   assert.equal(out.text, "ok");
   assert.equal(out.failed, false);
+  assert.equal(out.usable, true);
 });
 
 test("a stream that ends without a terminal event is truncated, not failed", async () => {
@@ -156,6 +167,7 @@ test("a stream that ends without a terminal event is truncated, not failed", asy
   assert.equal(out.text, "half");
   assert.equal(out.failed, false);
   assert.equal(out.truncated, true);
+  assert.equal(out.usable, true, "the legacy text-only shape stays usable");
 });
 
 test("an aborted terminal is a failure, never a finished answer", async () => {
@@ -164,5 +176,6 @@ test("an aborted terminal is a failure, never a finished answer", async () => {
   ]));
   assert.equal(out.failed, true);
   assert.equal(out.truncated, false);
+  assert.equal(out.usable, false);
   assert.equal(out.text, "");
 });

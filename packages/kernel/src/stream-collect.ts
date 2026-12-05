@@ -35,8 +35,14 @@ export interface CollectedStream {
   truncated: boolean;
   /** The `done`/`error` stop reason, when the stream named one. */
   reason?: string;
-  /** The thrown error or the `error` event's message, kept for diagnosis. */
-  error?: unknown;
+  /** The thrown error's message, or the `error` event's `errorMessage`. */
+  errorMessage?: string;
+  /**
+   * `text` is a complete answer: no failure, and no explicit non-`stop`
+   * terminal. A stream with no terminal event stays usable (the legacy
+   * text-only shape), so callers that must reject those read `truncated`.
+   */
+  usable: boolean;
 }
 
 /** Text carried by a terminal message; one reader with `readMessageText`. */
@@ -79,16 +85,19 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
       if (event.type === "error") {
         terminal = true;
         reason = event.reason;
-        const errorUsage = event.error?.usage;
-        const collected = {
+        // A `done` that arrived before this error already reported the spend;
+        // only overwrite it when the error carries its own usage.
+        if (event.error?.usage !== undefined) usage = event.error.usage;
+        const errorMessage = event.error?.errorMessage;
+        return {
           text,
           failed: true,
           truncated: false,
+          usable: false,
           ...(reason === undefined ? {} : { reason }),
-          ...(errorUsage === undefined ? {} : { usage: errorUsage }),
-          ...(event.error === undefined ? {} : { error: event.error }),
+          ...(usage === undefined ? {} : { usage }),
+          ...(errorMessage === undefined ? {} : { errorMessage }),
         };
-        return collected;
       }
       // Any other event (`thinking_delta`, `toolcall_delta`, `start`, ...) is
       // not answer text. Reading their `delta` would paste reasoning or tool
@@ -99,13 +108,16 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
       text,
       failed: true,
       truncated: true,
+      usable: false,
       ...(reason === undefined ? {} : { reason }),
       ...(usage === undefined ? {} : { usage }),
-      error,
+      errorMessage: error instanceof Error ? error.message : String(error),
     };
   }
 
-  if (!terminal) return { text, failed: false, truncated: true, ...(usage === undefined ? {} : { usage }) };
+  // No terminal event: the text is still what the provider sent, so consumers
+  // that accept the legacy text-only shape keep it; `truncated` says why.
+  if (!terminal) return { text, failed: false, truncated: true, usable: true, ...(usage === undefined ? {} : { usage }) };
   // `done` without a reason is an old, still-successful shape. Only an explicit
   // non-`stop` terminal (a token cut-off, a deferred answer) is a fragment.
   const truncated = reason !== undefined && reason !== "stop";
@@ -113,6 +125,7 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
     text,
     failed: false,
     truncated,
+    usable: !truncated,
     ...(reason === undefined ? {} : { reason }),
     ...(usage === undefined ? {} : { usage }),
   };
@@ -132,6 +145,12 @@ export async function collectStreamFrom(start: () => ModelStream): Promise<Colle
   } catch (error) {
     // `collectStream` never throws, so this is the factory refusing before a
     // stream exists.
-    return { text: "", failed: true, truncated: true, error };
+    return {
+      text: "",
+      failed: true,
+      truncated: true,
+      usable: false,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    };
   }
 }

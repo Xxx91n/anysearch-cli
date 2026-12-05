@@ -29,13 +29,6 @@ export interface ModelDescriptor {
   };
   input?: readonly string[];
   reasoning?: boolean;
-  /**
-   * PI's wire-compatibility overrides. Typed `unknown` on purpose: the shape
-   * differs per API, and only PI's own budget wrapper reads a field from it
-   * (`supportsMidConvoSystemMessages`) through PI's model type. Mirroring those
-   * records here would be the copy this port exists to avoid.
-   */
-  compat?: unknown;
 }
 
 /** The one catalog lookup the memory pipeline needs (an independent summary model). */
@@ -74,7 +67,7 @@ export type ModelStreamEvent =
   | {
     type: "error";
     reason?: string;
-    error?: { usage?: unknown };
+    error?: { usage?: unknown; errorMessage?: string };
   };
 
 /**

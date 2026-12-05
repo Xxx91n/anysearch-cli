@@ -6,10 +6,12 @@
 import type { LlmSession, ModelDescriptor, ModelsPort, StreamPort } from "@anysearch-cli/kernel";
 
 /**
- * Loose on purpose: PI's `streamSimple` and a hand-written async generator do
- * not share a structural signature, so the helper takes either and casts once.
+ * PI's `streamSimple` and a hand-written async generator do not share one
+ * structural signature; both shapes are named here, and the helper casts once.
  */
-export type FakeStreamFn = unknown;
+export type FakeStreamFn =
+  | StreamPort
+  | ((model: unknown, request: unknown, options?: unknown) => AsyncIterable<unknown>);
 
 export interface FakeLlmSessionOptions {
   /** Identity fields default to a harmless fake; callers usually pass a PI record. */

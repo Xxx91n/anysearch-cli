@@ -13,6 +13,7 @@ import {
   type RunWiring,
 } from "../../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort } from "../../src/ports";
+import { TEST_MODEL_DESCRIPTOR } from "./model";
 
 const runtimeCwd = mkdtempSync(join(tmpdir(), "ans-runtime-cwd-"));
 const storeDirs: string[] = [];
@@ -64,14 +65,6 @@ export function makeStream() {
     };
   };
 }
-
-/** The default model descriptor for runtimes built here; a test overrides it only when it must. */
-export const TEST_MODEL_DESCRIPTOR = {
-  id: "test",
-  name: "test",
-  provider: "test",
-  api: "openai-completions",
-};
 
 export type RuntimeOverrides =
   & Partial<Pick<PiAgentRuntimeOptions, "session" | "budget" | "human">>
