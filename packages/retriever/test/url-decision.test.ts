@@ -139,6 +139,23 @@ test("what IDNA folds to a dot (and to a letter) is the same site", () => {
   assert.deepEqual(hostCandidates("ＥＶＩＬ．ＣＯＭ").map((c) => c.host), ["evil.com"]);
 });
 
+test("a latin-script IDN is one word, not prose glue", () => {
+  // `ü` shares a script with the ASCII core, so the label is one IDN word and
+  // the ASCII pass must not bite it in half after the letter it continues.
+  assert.deepEqual(hostCandidates("site:münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  assert.deepEqual(hostCandidates("münchen.de").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+  assert.deepEqual(hostCandidates("访问münchen.de 的财报").map((c) => c.host), ["xn--mnchen-3ya.de"]);
+});
+
+test("a sentence tail glued by fold dots does not erase the host", () => {
+  // The run swallows the sentence after a fold dot; dropping tail labels until
+  // a TLD shows up recovers the site the sentence named.
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // Versions and sections still stay prose all the way to zero candidates.
+  assert.deepEqual(hostCandidates("第1.2版。见附录A.2"), []);
+});
+
 test("a bare scheme-less host in prose is judged like a URL", () => {
   // `site:` is a search operator, not a scheme; skipping it would hide the host.
   assert.deepEqual(hostCandidates("site:bad.com 财报").map((c) => c.host), ["bad.com"]);

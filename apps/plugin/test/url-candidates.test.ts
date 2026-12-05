@@ -93,6 +93,11 @@ test("a bare unicode domain punycodes to the same host as its scheme form", () =
   assert.deepEqual(hosts("例え.中国"), ["xn--r8jz45g.xn--fiqs8s"]);
 });
 
+test("a latin-script IDN is one word, not prose glue", () => {
+  assert.deepEqual(hosts("münchen.de"), ["xn--mnchen-3ya.de"]);
+  assert.deepEqual(hosts("看 café.fr 资料"), ["xn--caf-dma.fr"]);
+});
+
 test("file names, versions, IPs, emails, localhost and placeholders are not hosts", () => {
   for (const text of [
     "main.py", "README.md", "config.toml", "src/main.py",
@@ -192,6 +197,11 @@ test("a vertical id is not a host; a URL written in that field is", () => {
   const [idnParam] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "例え.中国" } });
   assert.equal(idnParam?.host, "xn--r8jz45g.xn--fiqs8s");
   assert.equal(idnParam?.from, "field");
+  // An email-shaped field value is not a site, the same rule the bare pass holds.
+  assert.deepEqual(
+    toolInputCandidates("search_web", { query: "x", verticalParams: { site: "a@evil.中国" } }),
+    [],
+  );
   // verticalParams is a tool parameter, so its text is reported as a field too.
   const [param] = toolInputCandidates("search_web", { query: "x", verticalParams: { site: "example.com/a" } });
   assert.equal(param?.from, "field");

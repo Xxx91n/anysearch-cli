@@ -4,11 +4,9 @@
 // their own shape. A bare domain counts as a host, or `site:bad.com` walks
 // around the list.
 //
-// Design: a bare IDN judges the same site as its scheme spelling — every path
-// folds through `new URL()`'s IDNA, so `site:evil.中国` lands on
-// `evil.xn--fiqs8s` like `https://evil.中国` does (#781). Prose glued onto the
-// domain without a separator (`看evil.中国`) is a different string, not the
-// site, and stays unjudged.
+// Design: a bare IDN is the same site as its scheme spelling — every path folds
+// through `new URL()`'s IDNA to one punycoded host. Prose glued onto the domain
+// without a separator (`看evil.中国`) is a different string, not the site.
 //
 // Design: no dependencies on purpose — this module is bundled into hook
 // processes, and the retriever barrel would drag typebox in.
@@ -62,28 +60,31 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 // A scheme prefix at the start of a value (`https://`, `x://`). The character
 // class is the RFC 3986 scheme grammar, so an unknown scheme still counts.
 const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-// Bare candidates: at least two dot-separated runs, ASCII only, optional port and
-// path. The path stops at any non-ASCII byte, so `看example.com/a这个` yields
-// `example.com/a` rather than swallowing the CJK that follows it. The lookbehinds
-// are load-bearing: they keep the match from starting mid-host and from reading
-// the domain half of an email address. Labels are only shape-matched here;
-// `bareHost` is what decides whether the shape is a host.
-const BARE_DOMAIN =
-  /(?<![A-Za-z0-9@._-])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?::\d+)?(?:\/[^\s<>"'`\u0080-\uffff]*)?/g;
+// Latin-script letters and marks are one word with their ASCII core
+// (`münchen`, `café`); any other script rammed against ASCII (`看example`) is
+// prose around the domain.
+const LATIN_LABEL = "[\\p{Script=Latin}\\p{M}A-Za-z0-9-]";
+const LATIN_ONLY = /^[\p{Script=Latin}\p{M}]+$/u;
 
-// The sister pass for runs the ASCII class cannot see: an IDN spelled in the
-// local script. `u` + property classes carry the shape; separators are the
-// characters IDNA folds into a dot (U+3002, U+FF0E, U+FF61), and combining
-// marks ride inside a label because NFC composition happens at the parser.
-// The ASCII pass stays byte-identical: a pure-ASCII span is not re-read here,
-// and a label that glues ASCII into a non-ASCII word (`看example`) is prose
-// around the domain the ASCII pass already owns — see `isProseGlue`.
+// Bare candidates: at least two dot-separated runs, optional port and path. The
+// path stops at any non-ASCII byte, so `看example.com/a这个` yields
+// `example.com/a` rather than swallowing the CJK that follows it. The
+// lookbehinds are load-bearing: they keep the match from starting mid-host and
+// from reading the domain half of an email address. Labels are only
+// shape-matched here; `bareHost` decides whether the shape is a host.
+const BARE_DOMAIN = new RegExp(
+  "(?<![A-Za-z0-9@._-])" + LATIN_LABEL + "+(?:\\." + LATIN_LABEL + "+)+(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff]*)?",
+  "gu",
+);
+
+// Sister pass for runs with a label the ASCII class cannot see: an IDN in a
+// non-Latin script. Separators are what IDNA folds into a dot; pure-ASCII
+// spans already belong to `BARE_DOMAIN`, and a mixed-script label that is
+// prose around a domain is `isProseGlue`'s call to drop.
 const NON_ASCII = /[^\u0000-\u007f]/;
 
-// What IDNA folds into a dot before host parsing (WHATWG URL): the ASCII dot
-// plus the three stops written as text (`中。国`, `中．国`, `中｡国`). The
-// matcher and the prose-glue splitter must fold exactly the same set, so both
-// are built from this one class.
+// The dot plus what IDNA folds into a dot: the matcher and the prose-glue
+// splitter must fold exactly the same set, so both build on this one class.
 const IDN_DOT = /[.\u3002\uFF0E\uFF61]/;
 
 const BARE_IDN_DOMAIN = new RegExp(
@@ -99,13 +100,14 @@ function authorityOf(value: string): string {
   return value.split(/[/?#]/)[0].replace(/:\d+$/, "");
 }
 
-/** True when a run's own label holds both ASCII word characters and non-ASCII
- * letters (`看example.com`): prose that swallowed a domain, not a host — the
- * ASCII pass reads the domain it contains. */
 function isProseGlue(run: string): boolean {
   return authorityOf(run)
     .split(IDN_DOT)
-    .some((label) => /[A-Za-z0-9]/.test(label) && /[\p{L}\p{N}]/u.test(label.replace(/[A-Za-z0-9]/g, "")));
+    .some((label) => {
+      if (!/[A-Za-z0-9]/.test(label)) return false;
+      const nonAscii = label.replace(/[A-Za-z0-9-]/g, "");
+      return nonAscii !== "" && !LATIN_ONLY.test(nonAscii);
+    });
 }
 
 /** Index where the `scheme:` prefix of the match at `start` begins (or `start` itself). */
@@ -237,22 +239,41 @@ function authorityHost(raw: string): string | null {
 }
 
 function bareHost(candidate: string): HostCandidate | null {
-  const raw = trimPunctuation(candidate);
-  const authority = authorityOf(raw);
-  // An `@` means email or userinfo; neither is a host we gate here.
-  if (authority.includes("@")) return null;
-  // A port, a path or a `www.` prefix is the text saying "this is a URL", which
-  // is what lets `main.py/a` through while `main.py` stays a file.
-  const urlMarked = urlShaped(raw);
-  const host = toPunycodeHost(normalizeHostname(authority));
-  if (host === null || !validHost(host)) return null;
-  // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
-  // far more often a version than an address.
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
-  const tld = host.slice(host.lastIndexOf(".") + 1);
-  if (!TLD_SNAPSHOT.has(tld)) return null;
-  if (!urlMarked && NON_SITE_TLDS[tld] === true) return null;
-  return { host, raw, from: "bare" };
+  let raw = trimPunctuation(candidate);
+  const cut = raw.search(/[/?#]/);
+  let head = cut === -1 ? raw : raw.slice(0, cut);
+  const rest = cut === -1 ? "" : raw.slice(cut);
+  // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
+  // label words, not a TLD. Dropping tail labels tries again; prose tails are
+  // short, so five attempts bound a pathological run to the same no-candidate
+  // the plain rule gives it.
+  for (let drops = 0; ; drops++) {
+    const authority = authorityOf(head);
+    // An `@` means email or userinfo; neither is a host we gate here.
+    if (authority.includes("@")) return null;
+    // A port, a path or a `www.` prefix is the text saying "this is a URL",
+    // which is what lets `main.py/a` through while `main.py` stays a file.
+    const urlMarked = urlShaped(raw);
+    const host = toPunycodeHost(normalizeHostname(authority));
+    if (host === null || !validHost(host)) return null;
+    // Bare IPs are only gated when they carry a scheme: `1.2.3.4` on its own is
+    // far more often a version than an address.
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null;
+    const tld = host.slice(host.lastIndexOf(".") + 1);
+    if (!TLD_SNAPSHOT.has(tld)) {
+      if (drops >= 4) return null;
+      const port = /:\d+$/.exec(head)?.[0] ?? "";
+      const core = head.slice(0, head.length - port.length);
+      let sep = core.length - 1;
+      while (sep > 0 && !IDN_DOT.test(core[sep])) sep--;
+      if (sep <= 0) return null;
+      head = core.slice(0, sep) + port;
+      raw = head + rest;
+      continue;
+    }
+    if (!urlMarked && NON_SITE_TLDS[tld] === true) return null;
+    return { host, raw, from: "bare" };
+  }
 }
 
 /** Hosts mentioned in one piece of text, one entry per host: explicit URLs first,
@@ -327,7 +348,10 @@ function hostFieldCandidates(value: string): HostCandidate[] {
       if (host) hosts.push(host);
     }
   } else {
-    hosts.push(authorityOf(raw));
+    const bare = authorityOf(raw);
+    // Same rule the bare pass holds: an `@` names an email or userinfo, not a
+    // site, and the fold would swallow it as a userinfo prefix.
+    if (!bare.includes("@")) hosts.push(bare);
   }
   return hosts
     .map((value) => toPunycodeHost(normalizeHostname(value)))
