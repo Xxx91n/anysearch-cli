@@ -283,7 +283,7 @@ importers:
         version: 4.1.3
       exa-js:
         specifier: ^2.26.0
-        version: 2.29.0
+        version: 2.30.0
       express:
         specifier: ^4.21.0
         version: 4.22.3(supports-color@7.2.0)
@@ -395,7 +395,7 @@ importers:
         version: 4.1.3
       exa-js:
         specifier: ^2.26.0
-        version: 2.29.0
+        version: 2.30.0
       express:
         specifier: ^4.21.0
         version: 4.22.3(supports-color@7.2.0)
@@ -537,7 +537,7 @@ importers:
         version: 4.1.3
       exa-js:
         specifier: ^2.26.0
-        version: 2.29.0
+        version: 2.30.0
     devDependencies:
       '@types/node':
         specifier: ^22.20.1
@@ -1893,8 +1893,8 @@ packages:
     resolution: {integrity: sha512-YolzkJNxsTL3tCJMWFxpxtG2sCjbZ4LQUBUrkdaJK0ub0p6lmJt+2+1SwhKjLc652lpH9L/79Ptez972H9tphw==}
     engines: {node: '>=18.0.0'}
 
-  exa-js@2.29.0:
-    resolution: {integrity: sha512-pTPJnvlrpiG+kQyIq5HMRJIyE7D5g9x3mpifCjdP+8XMgflHEzp+MFfnofiRIVgxEOQTwQ8VOF4tDZ6xX982zQ==}
+  exa-js@2.30.0:
+    resolution: {integrity: sha512-nugq70/0bzFoVtDBomueHrlB8ZrT7mWUf1ZtgqjvmnQPoXvR1NIrV5kGZLBgKJvkVejnl1wDxPY1cG7ZINENmg==}
 
   express-rate-limit@8.6.2:
     resolution: {integrity: sha512-YH4ru+eOJxQABscKFfRCy9R7x9QFGdezclVMwwgFFndzS2Xnm0uo6B0ABZsLhcpeptGv2qvuJVWlQr9gQZoC3A==}
@@ -4252,7 +4252,7 @@ snapshots:
     dependencies:
       eventsource-parser: 3.1.1
 
-  exa-js@2.29.0:
+  exa-js@2.30.0:
     dependencies:
       cross-fetch: 4.1.0
       zod: 4.6.7
