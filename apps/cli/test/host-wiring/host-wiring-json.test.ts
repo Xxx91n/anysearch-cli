@@ -487,12 +487,11 @@ test("status 查全部：hosts 按宿主分组，顶层 host 为 null", async ()
   assert.equal(doc.hosts?.length, listHostIds().length);
   assert.deepEqual(doc.hosts?.map((entry) => entry.host), listHostIds());
   // claude 写 .mcp.json、codebuddy 写 mcp.json：两条都在，拍平后靠 host 字段区分，不是无名重复。
-  const mcpFiles = doc.files.filter((file) => file.path.endsWith("mcp.json"));
-  assert.equal(mcpFiles.length, 2);
-  assert.deepEqual(
-    [...new Set(mcpFiles.map((file) => file.host))].sort(),
-    ["claude", "codebuddy"],
-  );
+  const claudeMcp = doc.files.find((file) => file.host === "claude" && file.path.endsWith(".mcp.json"));
+  const codebuddyMcp = doc.files.find((file) => file.host === "codebuddy" && file.path.endsWith("mcp.json"));
+  assert.ok(claudeMcp, "文档里没有 claude 的 MCP 文件");
+  assert.ok(codebuddyMcp, "文档里没有 codebuddy 的 MCP 文件");
+  assert.notEqual(claudeMcp.path, codebuddyMcp.path, "两个宿主不再共用同一个 MCP 文件");
 });
 
 test("--json 下用法错退 2、不产出文档；list 不提供 --json", async () => {

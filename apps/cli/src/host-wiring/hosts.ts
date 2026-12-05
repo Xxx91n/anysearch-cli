@@ -181,7 +181,7 @@ export const HOSTS: Record<string, HostDef> = {
     title: "Claude Code",
     tier: "wired",
     todoAfterConnect: [
-      "项目根的 .mcp.json 会被 Claude Code 自动加载（2.1.251 实测）；它不读以前版本写下的 mcp.json，确认没别的用途后可以删。",
+      "项目根的 .mcp.json 会被 Claude Code 自动加载（2.1.251 实测）；以前版本写下的 mcp.json 它不读，没接 CodeBuddy 的话可以删。",
       "在 Claude Code 里对项目配置确认信任（首次会弹确认）。",
       "重启 Claude Code 会话后 hooks 才生效。",
       "钩子命令走 PATH 上的 ans-hook-claude / ans-hook-session-start（完整安装提供）。",

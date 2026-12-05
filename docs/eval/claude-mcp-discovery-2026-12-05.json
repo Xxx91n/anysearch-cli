@@ -27,8 +27,10 @@
         "mcp_servers": [
           { "name": "plugin:context-mode:context-mode", "status": "connected" }
         ],
-        "tools_count": 33,
-        "tools_matching_ans": []
+        "derived": {
+          "tools_count": 33,
+          "tools_matching_ans": []
+        }
       }
     },
     {
@@ -42,14 +44,16 @@
           { "name": "plugin:context-mode:context-mode", "status": "connected" },
           { "name": "anysearch", "status": "connected" }
         ],
-        "tools_count": 38,
-        "tools_matching_ans": [
-          "mcp__anysearch__ans_chat",
-          "mcp__anysearch__query_knowledge",
-          "mcp__anysearch__recall_memory",
-          "mcp__anysearch__research_web",
-          "mcp__anysearch__search_web"
-        ]
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
       }
     },
     {
@@ -63,14 +67,16 @@
           { "name": "plugin:context-mode:context-mode", "status": "connected" },
           { "name": "anysearch", "status": "connected" }
         ],
-        "tools_count": 38,
-        "tools_matching_ans": [
-          "mcp__anysearch__ans_chat",
-          "mcp__anysearch__query_knowledge",
-          "mcp__anysearch__recall_memory",
-          "mcp__anysearch__research_web",
-          "mcp__anysearch__search_web"
-        ]
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
       }
     },
     {
@@ -84,14 +90,16 @@
           { "name": "plugin:context-mode:context-mode", "status": "connected" },
           { "name": "anysearch", "status": "connected" }
         ],
-        "tools_count": 38,
-        "tools_matching_ans": [
-          "mcp__anysearch__ans_chat",
-          "mcp__anysearch__query_knowledge",
-          "mcp__anysearch__recall_memory",
-          "mcp__anysearch__research_web",
-          "mcp__anysearch__search_web"
-        ]
+        "derived": {
+          "tools_count": 38,
+          "tools_matching_ans": [
+            "mcp__anysearch__ans_chat",
+            "mcp__anysearch__query_knowledge",
+            "mcp__anysearch__recall_memory",
+            "mcp__anysearch__research_web",
+            "mcp__anysearch__search_web"
+          ]
+        }
       }
     }
   ]

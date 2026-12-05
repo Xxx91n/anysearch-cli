@@ -80,15 +80,18 @@ lives in one database under `~/.ans/project-index.db`.
 An empty `env` is on purpose: the child inherits the host env.
 
 Claude Code loads `.mcp.json` from the project root by itself — no flag, no
-`--mcp-config`. Verified on 2.1.251 (2026-12-05): the same registration under
+`--mcp-config`. This is headless behavior; an interactive session still asks
+you to approve the project's MCP servers on first use. Verified on 2.1.251
+(2026-12-05): the same registration under
 the name `mcp.json` does not appear in the `init` event's `mcp_servers`;
 renamed to `.mcp.json`, the server connects and all five `mcp__anysearch__*`
 tools show up. The probe commands and the raw `init` projection are in
 [eval/claude-mcp-discovery-2026-12-05.md](eval/claude-mcp-discovery-2026-12-05.md).
 
 `ans host connect claude` writes this file. Versions before this change wrote
-`mcp.json`; 2.1.251 does not read that name, so re-run connect and delete
-the old file if it only holds our entry.
+`mcp.json`; 2.1.251 does not read that name. Re-run connect, then delete the
+old `mcp.json` only if this project does not also use CodeBuddy — before this
+change both hosts shared that file, and CodeBuddy still reads it.
 
 To drive it headless, run
 `claude -p "<prompt>" --output-format stream-json --verbose --dangerously-skip-permissions`.

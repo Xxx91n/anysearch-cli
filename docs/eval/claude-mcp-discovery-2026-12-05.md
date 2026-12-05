@@ -27,6 +27,11 @@ shape as #792 (`CODEX_HOME`).
   the source tree; nothing was built.
 - The MCP registration body in every run was
   `{"mcpServers":{"anysearch":{"command":"ans-mcp","args":[],"env":{}}}}`.
+- A–C connect output: `写后验证通过` for `mcp.json` and
+  `.claude/settings.json`, then exit 1 on the session probe (`ans-hook-claude`
+  needs `apps/cli/dist/build-info.json`, and nothing was built here). The file
+  is written before that probe. Run D passed `--verify=config` to skip the
+  build-dependent layer, so it exits 0.
 - Three headless runs in `<tmp>/p1` (A–C), same prompt and flags:
 
   ```
@@ -40,7 +45,10 @@ shape as #792 (`CODEX_HOME`).
   model call; the runs themselves ended with `Not logged in · Please run
   /login`, so no model was called and no key was used.
 
-## Raw init projection
+## Raw init fields
+
+The `mcp_servers` arrays and tool names below are copied verbatim from the
+`init` line; the rest of that line (model, cwd, slash_commands, …) is omitted.
 
 Run A — file named `mcp.json`, no flag:
 
