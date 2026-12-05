@@ -1,15 +1,9 @@
 // Shared scaffolding for the PI contract group (#910).
 //
-// The tests in this group lock the PI behaviour and data shapes anysearch
-// really consumes. The AgentSession, its JSONL record, the extension event
-// payloads and the tool registry are the REAL pi-coding-agent objects; only the
-// network and the model reply are scripted. Nothing here snapshots PI
-// internals: every contract asserts the fields a consumer reads, and a mismatch
-// reports the FIRST drift with expected/actual.
-//
-// Upgrade rerun: update the PI pins and the lockfile together, install, then
-// run the same files unchanged. The failure message names the versions
-// actually installed, so a candidate run is distinguishable from a pinned run.
+// AgentSession, its JSONL record, extension payloads and the tool registry are
+// the real pi-coding-agent objects; only the network and model reply are
+// scripted. A mismatch reports the first drift with expected/actual and the PI
+// versions actually installed.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,11 +18,15 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { loadPiCodingAgent } from "../../src/pi-sdk";
+import { readMessageText } from "../../src/message-text";
+import type { RetrieverPort } from "../../src/ports";
 
 type Sdk = Awaited<ReturnType<typeof loadPiCodingAgent>>;
 
-export const CONTRACT_PROVIDER = "anysearch-contract";
+const CONTRACT_PROVIDER = "anysearch-contract";
+const CONTRACT_MODEL_ID = "contract-model";
 
 /** The version actually installed, read from the resolved package rather than the manifest pin. */
 function installedVersion(pkg: string): string {
@@ -45,22 +43,22 @@ function installedVersion(pkg: string): string {
       if (parent === dir) break;
       dir = parent;
     }
-  } catch { /* not resolvable: the test cannot run anyway */ }
+  } catch { /* not resolvable: the report says "unresolved" instead of a version */ }
   return "unresolved";
 }
 
 /** `pi-coding-agent 1.8.0, pi-agent-core 1.8.0, pi-ai 1.8.0` — the three packages a drift must name. */
-export const CONTRACT_PI_VERSIONS = [
+const CONTRACT_PI_VERSIONS = [
   "@earendil-works/pi-coding-agent",
   "@earendil-works/pi-agent-core",
   "@earendil-works/pi-ai",
 ].map((pkg) => pkg.replace("@earendil-works/pi-", "pi-") + " " + installedVersion(pkg)).join(", ");
 
-export interface ContractProviderCall {
+interface ContractProviderCall {
   context: any;
 }
 
-export interface ContractHarnessOptions {
+interface ContractHarnessOptions {
   /** The anysearch session handle. Persistent fixtures use it as the PI session id. */
   sessionId?: string;
   /** Write a real JSONL record. The record test is the only caller that needs one. */
@@ -88,6 +86,16 @@ export interface ContractHarness {
  */
 export async function createContractHarness(options: ContractHarnessOptions): Promise<ContractHarness> {
   const cwd = mkdtempSync(join(tmpdir(), "ans-pi-contract-"));
+  try {
+    return await buildContractHarness(cwd, options);
+  } catch (error) {
+    try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+    catch { /* OS temp */ }
+    throw error;
+  }
+}
+
+async function buildContractHarness(cwd: string, options: ContractHarnessOptions): Promise<ContractHarness> {
   const agentDir = join(cwd, "agent");
   mkdirSync(agentDir, { recursive: true });
 
@@ -98,7 +106,7 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
     refreshOnCreate: false,
     allowModelNetwork: false,
   });
-  const modelId = "contract-model";
+  const modelId = CONTRACT_MODEL_ID;
   const api: any = "openai-completions";
   modelRuntime.registerProvider(CONTRACT_PROVIDER, {
     name: "AnySearch contract probe",
@@ -123,13 +131,9 @@ export async function createContractHarness(options: ContractHarnessOptions): Pr
   const model = modelRuntime.getModel(CONTRACT_PROVIDER, modelId);
   if (!model) throw new Error("the synthetic provider did not expose " + modelId);
 
-  const settingsManager = sdk.SettingsManager.inMemory({
-    compaction: {
-      enabled: options.compaction?.enabled ?? true,
-      reserveTokens: options.compaction?.reserveTokens ?? 16384,
-      keepRecentTokens: options.compaction?.keepRecentTokens ?? 20000,
-    },
-  });
+  const settingsManager = sdk.SettingsManager.inMemory(
+    options.compaction ? { compaction: options.compaction } : {},
+  );
   const sessionOptions = options.sessionId ? { id: options.sessionId } : undefined;
   const sessionManager = options.persist
     ? sdk.SessionManager.create(cwd, join(cwd, "pi-sessions"), sessionOptions)
@@ -199,7 +203,7 @@ export function contractReply(
     content,
     api: "openai-completions",
     provider: CONTRACT_PROVIDER,
-    model: "contract-model",
+    model: CONTRACT_MODEL_ID,
     usage: overrides.usage ?? {
       input: 10,
       output: 5,
@@ -236,9 +240,9 @@ export function sequenceStream(...replies: any[]): (model: any, context: any, op
 }
 
 /** The `error` terminal shape PI reads: a failed turn that must not look like an answer. */
-export function contractErrorStream(marker: string, usage?: any): any {
+export function contractErrorStream(marker: string): any {
   const error = {
-    ...contractReply("", { usage }),
+    ...contractReply(""),
     stopReason: "error",
     errorMessage: marker,
     content: [],
@@ -253,20 +257,18 @@ export function contractErrorStream(marker: string, usage?: any): any {
 }
 
 /** A retriever stub with one result; the network stays out of the contract. */
-export function contractRetriever(url = "https://probe.example/a"): any {
+export function contractRetriever(url = "https://probe.example/a"): RetrieverPort {
   return {
-    async search(query: any) {
+    async search(): Promise<FusedEnvelope> {
       return {
-        query: String(query.query),
-        mode: query.mode ?? "fast",
-        results: [{ url, title: "probe result", snippet: "probe snippet", source: "tavily", score: 1 }],
+        results: [{ url, title: "probe result", snippet: "probe snippet", source: "tavily" }],
         answers: [],
         metadata: {
           providersQueried: ["tavily"],
           providersFailed: [],
           providersCancelled: [],
           elapsedMs: 1,
-          outcome: "ok",
+          outcome: "answer",
         },
       };
     },
@@ -296,7 +298,11 @@ export function contractLedger(): any {
   };
 }
 
-/** Tool names as PI declares them in the request's leading system message. */
+/**
+ * Tool names as PI declares them in the request's leading system message.
+ * Deliberately reads `toolsAdded` only: falling back to `context.tools` would
+ * hide a PI change that stops declaring the tool where this contract expects.
+ */
 export function declaredToolNames(context: any): string[] {
   const messages = Array.isArray(context?.messages) ? context.messages : [];
   const system = messages.find((message: any) => message?.role === "system");
@@ -306,11 +312,7 @@ export function declaredToolNames(context: any): string[] {
 
 /** The plain text of one message, whatever block shape it carries. */
 export function messageText(message: any): string {
-  if (typeof message?.content === "string") return message.content;
-  if (Array.isArray(message?.content)) {
-    return message.content.map((block: any) => (typeof block?.text === "string" ? block.text : "")).join("");
-  }
-  return "";
+  return readMessageText(message)?.text ?? "";
 }
 
 /** One readable transcript for "did the model see it" assertions. */
@@ -334,25 +336,25 @@ export async function drainEvents(iterable: AsyncIterable<any>): Promise<any[]> 
 }
 
 /**
- * Replace the volatile parts of a fixture before comparing: wall-clock
- * timestamps, random entry ids, the temp record path, the session handle and
- * key-shaped strings. The comparator then reports a real drift instead of a
- * different temp directory.
+ * Replace the volatile parts of a fixture before comparing, by field name:
+ * timestamps, entry ids, the session handle and the temp record path. The
+ * comparator then reports a real drift instead of a different temp directory.
  */
-export function normalizeContractValue(value: unknown): unknown {
+function normalizeContractValue(value: unknown, key?: string): unknown {
   if (typeof value === "string") {
-    if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return "<timestamp>";
-    if (/^ans-[0-9a-f]{32}$/.test(value)) return "<session-handle>";
-    if (/^[0-9a-f]{8}$/.test(value)) return "<entry-id>";
-    if (value.includes("ans-pi-contract-")) return "<temp-path>";
-    if (/^sk-/.test(value)) return "<key>";
+    if (key === "timestamp") return "<timestamp>";
+    if (key === "cwd" || key === "path" || key === "sessionFile") return "<temp-path>";
+    if (key === "id") {
+      if (/^ans-[0-9a-f]{32}$/.test(value)) return "<session-handle>";
+      if (/^[0-9a-f]{8}$/.test(value)) return "<entry-id>";
+    }
     return value;
   }
-  if (Array.isArray(value)) return value.map(normalizeContractValue);
+  if (Array.isArray(value)) return value.map((entry) => normalizeContractValue(entry));
   if (value && typeof value === "object") {
     return Object.fromEntries(
       Object.entries(value as Record<string, unknown>)
-        .map(([key, entry]) => [key, normalizeContractValue(entry)]),
+        .map(([entryKey, entry]) => [entryKey, normalizeContractValue(entry, entryKey)]),
     );
   }
   return value;
@@ -374,7 +376,7 @@ function formatValue(value: unknown): string {
  * the tests pass (never a whole PI event), so the report is one line instead of
  * a wall of unchanged data.
  */
-export function firstDrift(actual: unknown, expected: unknown, path = "$"): string | undefined {
+function firstDrift(actual: unknown, expected: unknown, path = "$"): string | undefined {
   if (Object.is(actual, expected)) return undefined;
   if (Array.isArray(actual) || Array.isArray(expected)) {
     if (!Array.isArray(actual) || !Array.isArray(expected)) {
@@ -406,8 +408,8 @@ export function expectSame(label: string, actual: unknown, expected: unknown): v
   if (drift) throw new Error(label + ": " + drift + " (" + CONTRACT_PI_VERSIONS + ")");
 }
 
-export function expectTrue(label: string, actual: boolean, expected = true): void {
-  expectSame(label, actual, expected);
+export function expectTrue(label: string, actual: boolean): void {
+  expectSame(label, actual, true);
 }
 
 export function expectAtLeast(label: string, actual: number, minimum: number): void {
