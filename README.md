@@ -152,7 +152,7 @@ ans skill uninstall ans --project
 
 `ans skill` only copies a directory inside a local Git checkout (one that contains a `SKILL.md`) into `skills/synced/`,
 recording its source and commit. It is not a package manager and does not execute skill code. Locking, manifests, and cleanup live in `apps/cli/src/skill-store.ts`.
-`skills/synced/` is AnySearch's own managed directory: it is not an agent's skill directory, `ans skill install` does not place a skill into any agent's skill directory, and we know of no agent that reads it.
+`skills/synced/` is AnySearch's own managed directory: it is not any agent's skill directory, and we know of no agent that reads it.
 
 `install` and `validate` check the [Agent Skills spec](https://agentskills.io/specification) rules this repo enforces, plus a few house rules: the frontmatter is a YAML mapping, `name` is 1–64 lowercase letters/digits with single hyphens (not a Windows device name), `description` is 1–1024 characters, and the body stays under 500 lines. A description that never says when to use the skill is not rejected: all three print a `note` and carry on. A source folder may carry any name (a cloned repo usually does); `ans skill validate` and `node scripts/check-skills.mjs` — which checks every `SKILL.md` in this repository — also require `name` to equal its directory.
 

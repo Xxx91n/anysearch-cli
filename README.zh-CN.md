@@ -161,7 +161,7 @@ ans skill uninstall ans --project
 `ans skill` 只把本地 Git 仓库里带 `SKILL.md` 的目录拷到 `skills/synced/`，
 并记下来源和 commit。它不是包管理器，也不会执行 skill 里的代码。锁、清单、
 残留清理这些细节看 `apps/cli/src/skill-store.ts`。
-`skills/synced/` 是 AnySearch 自己的管理目录：它不是哪个 agent 的技能目录，`ans skill install` 不会把 skill 放进任何 agent 的技能目录，
+`skills/synced/` 是 AnySearch 自己的管理目录：它不是任何 agent 的技能目录，
 据我们所知也没有 agent 读它。
 
 `install` 和 `validate` 查的是 [Agent Skills 规范](https://agentskills.io/specification) 里这个仓库认的几条，外加几条自己的规矩：
