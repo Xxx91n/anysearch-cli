@@ -121,12 +121,12 @@ test("ans llm set 自定义端点跳过目录校验（#914）", async () => {
   });
 });
 
-test("ans llm set 只有 baseUrl 没有 api 时仍按官方目录校验（#914）", async () => {
+test("ans llm set 只有 baseUrl 没有 api 时当场拒绝（#914）", async () => {
   await withCleanHome(async (home) => {
     process.env.ANS_LLM_BASE_URL = "http://127.0.0.1:9/v1";
     const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
-    assert.equal(code, 2, out, "bare baseUrl is ignored by the runtime, so the id must still be checked");
-    assert.match(out, /Unknown model for openai/);
+    assert.equal(code, 2, out, "a bare baseUrl cannot start, so set must not write it");
+    assert.match(out, /Custom endpoint is missing api/);
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false);
   });
 });
@@ -136,7 +136,7 @@ test("ans llm 拒绝原型键当 provider（#914）", async () => {
     for (const args of [["set", "toString", "gpt-5"], ["models", "toString"]]) {
       const { code, out } = await capture(() => runLlm(args));
       assert.equal(code, 2, out);
-      assert.match(out, /Unknown provider: toString/);
+      assert.match(out, /Unknown LLM provider: "toString"/);
     }
     assert.equal(existsSync(join(home, ".ans", "config.toml")), false, "原型键不能被写进配置");
   });

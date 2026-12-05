@@ -24,8 +24,8 @@ import {
 import {
   classifyProviderBuildError,
   findCatalogModel,
+  isProviderName,
   PROVIDER_CONSTRUCTORS,
-  PROVIDER_FACTORIES,
   resolveDomainConstraint,
 } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
@@ -575,20 +575,25 @@ async function produceModelRows(
     ? modelNotes.filter((note) => note.kind !== "base-url-without-api" && note.kind !== "api-invalid")
     : modelNotes;
   if (notes.length > 0) modelDetail += "；" + notes.map((note) => note.text).join("；");
-  // Official direct connections use PI's catalog, so a configured id that is
-  // not in the installed catalog cannot start. A custom baseUrl keeps its own
-  // catalog and is not judged here (the endpoint itself is checked above).
-  if (!llm.baseUrl && llm.provider && llm.model && Object.hasOwn(PROVIDER_FACTORIES, llm.provider)) {
-    try {
-      if (!(await findCatalogModel(llm.provider, llm.model))) {
-        modelState = "failed";
-        modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（" + modelsCommand(llm.provider) + " 看可用）";
+  // A paired custom endpoint (baseUrl + api) owns its own catalog and is not
+  // judged here (the endpoint itself is checked above). Without one, an
+  // unknown provider or a model absent from PI's catalog cannot start.
+  if (!llm.baseUrl && llm.provider && llm.model) {
+    if (!isProviderName(llm.provider)) {
+      modelState = "failed";
+      modelDetail += "；厂商 " + providerLabel(llm.provider) + " 不在支持列表（ans llm models 看有哪些）";
+    } else {
+      try {
+        if (!(await findCatalogModel(llm.provider, llm.model))) {
+          modelState = "failed";
+          modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（" + modelsCommand(llm.provider) + " 看可用）";
+        }
+      } catch {
+        // An unreadable catalog is not evidence the model is gone, but it is also
+        // not a pass: say the row was not checked instead of printing OK.
+        modelState = "unchecked";
+        modelDetail += "；模型清单读不了，这条没验";
       }
-    } catch {
-      // An unreadable catalog is not evidence the model is gone, but it is also
-      // not a pass: say the row was not checked instead of printing OK.
-      modelState = "unchecked";
-      modelDetail += "；模型清单读不了，这条没验";
     }
   }
   entries.push({

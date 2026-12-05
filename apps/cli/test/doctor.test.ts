@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DiagReport, type DiagJson } from "../src/diagnostics.js";
+import { PROVIDER_FACTORIES } from "@anysearch-cli/kernel";
 import { embeddingModelId, openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
 import { runDoctor } from "../src/commands/doctor.js";
 
@@ -700,6 +701,34 @@ test("ans doctor：官方直连的已配模型不在 PI 模型清单时，模型
   assert.match(modelRow?.detail ?? "", /不在当前 PI 模型清单/);
   assert.match(modelRow?.detail ?? "", /ans llm models openai/);
   assert.equal(code, 1);
+});
+
+test("ans doctor：配置了不认识的厂商时，模型配置失败（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: '[llm]\nprovider = "openaii"\nmodel = "gpt-5"\n',
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.match(modelRow?.detail ?? "", /厂商 openaii 不在支持列表/);
+  assert.equal(code, 1);
+});
+
+test("ans doctor：模型清单读不了时记未检查，--strict 退 5（#914）", async () => {
+  const original = PROVIDER_FACTORIES.openai;
+  PROVIDER_FACTORIES.openai = () => Promise.reject(new Error("catalog unavailable"));
+  try {
+    const { entries, code } = await doctorInHome(
+      { configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n', env: LLM_ENV_CLEAR },
+      ["--json", "--strict"],
+    );
+    const modelRow = entries.find((entry) => entry.name === "模型配置");
+    assert.equal(modelRow?.state, "unchecked");
+    assert.match(modelRow?.detail ?? "", /模型清单读不了/);
+    assert.equal(code, 5);
+  } finally {
+    PROVIDER_FACTORIES.openai = original;
+  }
 });
 
 test("ans doctor：自定义 base_url 不按 PI 目录校验模型（#914）", async () => {

@@ -96,6 +96,16 @@ export const PROVIDER_FACTORIES: Record<string, () => Promise<any>> = {
 // Derived from PROVIDER_FACTORIES keys — single source of truth, no drift.
 export const PROVIDER_NAMES = Object.keys(PROVIDER_FACTORIES);
 
+/** Own keys only: a prototype name such as "toString" is not a provider. */
+export function isProviderName(name: string): boolean {
+  return Object.hasOwn(PROVIDER_FACTORIES, name);
+}
+
+/** One unknown-provider sentence, so hosts do not grow their own wording. */
+export function unknownProviderText(name: string): string {
+  return `Unknown LLM provider: "${name}". Available: ${PROVIDER_NAMES.join(", ")}`;
+}
+
 // Model catalog: pi-ai owns it; this product only reads it. The CLI renders
 // what the installed provider packages actually carry, so no hand-pinned list
 // can drift or name a model the runtime does not know (#914).
@@ -111,8 +121,8 @@ export interface CatalogModel {
  * window numbers `createLlmSession` resolves at runtime.
  */
 export async function listCatalogModels(provider?: string): Promise<CatalogModel[]> {
-  if (provider !== undefined && !Object.hasOwn(PROVIDER_FACTORIES, provider)) {
-    throw new Error(`Unknown LLM provider: "${provider}". Available: ${PROVIDER_NAMES.join(", ")}`);
+  if (provider !== undefined && !isProviderName(provider)) {
+    throw new Error(unknownProviderText(provider));
   }
   const names = provider === undefined ? PROVIDER_NAMES : [provider];
   const models = createModels();
@@ -191,15 +201,12 @@ export async function createLlmSession(opts: LlmSessionOptions): Promise<LlmSess
     };
   }
 
-  const factoryLoader = Object.hasOwn(PROVIDER_FACTORIES, opts.provider)
-    ? PROVIDER_FACTORIES[opts.provider]
-    : undefined;
-  if (!factoryLoader) {
-    throw new Error(`Unknown LLM provider: "${opts.provider}". Available: ${Object.keys(PROVIDER_FACTORIES).join(", ")}`);
+  if (!isProviderName(opts.provider)) {
+    throw new Error(unknownProviderText(opts.provider));
   }
 
   const models = createModels();
-  const providerFactory = await factoryLoader();
+  const providerFactory = await PROVIDER_FACTORIES[opts.provider]();
   models.setProvider(providerFactory);
 
   const model = models.getModel(opts.provider, opts.model);

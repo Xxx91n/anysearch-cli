@@ -8,7 +8,7 @@
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
 
 import { errorText } from "../error-text.js";
-import { findCatalogModel, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels } from "@anysearch-cli/kernel";
+import { findCatalogModel, isProviderName, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels, unknownProviderText } from "@anysearch-cli/kernel";
 import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
@@ -93,8 +93,7 @@ function envKeySet(provider: string): string | undefined {
 
 /** One refusal for the subcommands that take a provider, so the wording cannot drift. */
 function rejectUnknownProvider(provider: string): number {
-  process.stderr.write("Unknown provider: " + provider + "\n");
-  process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
+  process.stderr.write(unknownProviderText(provider) + "\n");
   return 2;
 }
 
@@ -171,7 +170,7 @@ export async function runLlm(args: string[]): Promise<number> {
       process.stderr.write("Providers: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    if (!Object.hasOwn(PROVIDER_FACTORIES, provider)) return rejectUnknownProvider(provider);
+    if (!isProviderName(provider)) return rejectUnknownProvider(provider);
     const model = args[2];
     if (!model) {
       process.stderr.write("ans llm set <provider> <model>\n");
@@ -179,10 +178,10 @@ export async function runLlm(args: string[]): Promise<number> {
       return 2;
     }
 
-    // A complete custom endpoint (baseUrl + api) is its own catalog: any id the
+    // A paired custom endpoint (baseUrl + api) is its own catalog: any id the
     // operator's server serves is valid, so the PI directory cannot judge it.
-    // A bare baseUrl is ignored by the runtime, so that config still runs the
-    // official path and is checked here.
+    // A bare baseUrl cannot start at all; refuse it here instead of writing a
+    // config that fails on the next chat.
     const cfg = resolveLlmConfig({
       home,
       cwd,
@@ -190,7 +189,13 @@ export async function runLlm(args: string[]): Promise<number> {
       credentials: false,
       warn: () => {},
     });
-    if (!(cfg.baseUrl && cfg.api)) {
+    if (cfg.baseUrl && !cfg.api) {
+      const invalidApi = cfg.valueDiagnostics.some((diagnostic) => diagnostic.kind === "api-invalid");
+      process.stderr.write("Custom endpoint " + (invalidApi ? "api is invalid" : "is missing api") +
+        "; set ANS_LLM_API to chat, messages, or responses\n");
+      return 2;
+    }
+    if (!cfg.baseUrl) {
       try {
         if (!(await findCatalogModel(provider, model))) {
           process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: " + modelsCommand(provider) + "\n");
@@ -260,7 +265,7 @@ export async function runLlm(args: string[]): Promise<number> {
 
   if (subcommand === "models") {
     const provider = args[1];
-    if (provider && !Object.hasOwn(PROVIDER_FACTORIES, provider)) return rejectUnknownProvider(provider);
+    if (provider && !isProviderName(provider)) return rejectUnknownProvider(provider);
     try {
       const catalog = await listCatalogModels(provider);
       if (provider) {
