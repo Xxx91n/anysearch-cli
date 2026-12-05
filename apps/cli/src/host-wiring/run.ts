@@ -1501,7 +1501,8 @@ function renderHostStatus(
     } else {
       verification = verificationFromHistory(host, projectRoot, home);
     }
-    // 红绿就是结论：上次实测失败和这次现跑失败一样算「证明不了」，离线也不装绿。
+    // Design: 离线 status 也用上次实测结论定退码 — 红绿要能当结论，而且「上次跑过且
+    // 失败」不是「没查」；只有 unchecked（从没跑过/结论已失效）才保持 0。
     if (verification.state === "failed") attention = true;
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
       host: host.id,

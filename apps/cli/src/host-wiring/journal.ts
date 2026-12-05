@@ -207,6 +207,8 @@ export function currentChecksForHost(
  * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。某次写盘后验证
  * 失败的行（written 且 !verified）是反向证据：这行没记的单元这次没写对，
  * 不能从更早的账本里借一条旧基线回来。
+ * lastWriteUnverified 是给 repair 的另一条证据：最近一次真写这个文件的行
+ * 没验证过，内容认得出本工具又没有基线时，允许重写（见 plan.ts）。
  */
 export function baselineEntryFor(
   root: string,
@@ -215,32 +217,26 @@ export function baselineEntryFor(
   unitIds: readonly string[],
 ): (JournalEntry & { units: Record<string, string>; lastWriteUnverified?: boolean }) | null {
   const { entries } = readJournal(root);
-  const ours = entries.filter((e) =>
-    e.host === host
-    && e.units !== undefined
-    && e.files.some((file) => file.path === targetPath));
-  if (ours.length === 0) return null;
   const units: Record<string, string> = {};
-  for (const entry of ours) {
-    // remove 行按设计就不带 units（条目删光了），不能把它的空表当成「全都没写对」；
-    // 只有写入方向且写后没验证过的行才是反向证据。
-    const unverifiedWrite = entry.op !== "remove" && entry.files.some((file) =>
-      file.path === targetPath && file.written && !file.verified);
-    if (unverifiedWrite) {
-      for (const id of unitIds) delete units[id];
-    }
-    Object.assign(units, entry.units ?? {});
-  }
-  // 最近一次真正写这个文件的行没验证过：这是「我们自己写的、但不知道写成了什么」
-  // 的证据，repair 只凭这条才肯重写认得出本工具、又没有基线的内容。
+  let latest: JournalEntry | undefined;
   let lastWriteUnverified = false;
   for (const entry of entries) {
-    if (entry.host !== host || entry.op === "remove") continue;
+    if (entry.host !== host) continue;
     const file = entry.files.find((record) => record.path === targetPath);
-    if (file?.written) lastWriteUnverified = !file.verified;
+    if (!file) continue;
+    if (entry.op !== "remove" && file.written) lastWriteUnverified = !file.verified;
+    if (entry.units === undefined) continue;
+    latest = entry;
+    // remove 行按设计就不带 units（条目删光了），不能把它的空表当成「全都没写对」；
+    // 只有写入方向且写后没验证过的行才是反向证据。
+    if (entry.op !== "remove" && file.written && !file.verified) {
+      for (const id of unitIds) delete units[id];
+    }
+    Object.assign(units, entry.units);
   }
+  if (!latest) return null;
   return {
-    ...ours[ours.length - 1]!, units,
+    ...latest, units,
     ...(lastWriteUnverified ? { lastWriteUnverified: true } : {}),
   };
 }

@@ -41,11 +41,6 @@ export interface UnitPlan {
   reason?: HostReason;
   /** 人话说明（预览/报告直接用）。 */
   note: string;
-  /**
-   * 内部证据：这行冲突是我们自己上次写的、写后没通过验证（账本 written 但
-   * verified 为 false），repair 可以重写。不进 --json，也不参与其它方向的判定。
-   */
-  ownUnverifiedWrite?: boolean;
 }
 
 export interface FilePlan {
@@ -88,12 +83,16 @@ function classifyDifference(
   return "modified";
 }
 
+interface ConnectDecisionOptions {
+  wholeFile?: boolean;
+  mode?: PlanMode;
+  ownUnverifiedWrite?: boolean;
+}
+
 /** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
 function connectDecision(
   state: DifferenceState,
-  wholeFile = false,
-  mode: PlanMode = "connect",
-  ownUnverifiedWrite = false,
+  { wholeFile = false, mode = "connect", ownUnverifiedWrite = false }: ConnectDecisionOptions = {},
 ): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
@@ -506,16 +505,21 @@ export function computePlan(
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
-      // 账本里最近一次写这个文件的行没验证过，且当前内容认得出是我们、又没有基线。
+      // Design: repair 只认账本证据（written 但 !verified），不再拿 afterHash 卡 —
+      // afterHash 记的是计划写进去的字节，验证失败时盘上可能已经被宿主改了；
+      // 卡 hash 会把「写后没验证」的现场永远留在死路里。重写前先备份原内容。
       const ownUnverifiedWrite = state === "unrecorded" && last?.lastWriteUnverified === true;
-      const decision = connectDecision(state, unit.type === "whole-file", decisionMode, ownUnverifiedWrite);
+      const decision = connectDecision(state, {
+        wholeFile: unit.type === "whole-file",
+        mode: decisionMode,
+        ownUnverifiedWrite,
+      });
       filePlan.units.push({
         unit,
         action: decision.action,
         ownership: presence.ownership,
         reason: decision.reason,
         note: decision.note,
-        ...(ownUnverifiedWrite ? { ownUnverifiedWrite: true } : {}),
       });
     }
     plan.files.push(filePlan);
