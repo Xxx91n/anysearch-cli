@@ -78,6 +78,15 @@ test("每个宿主行内 unit.id 跨文件不重复", () => {
   }
 });
 
+// Claude Code 只自动加载项目根的 .mcp.json（#796，真机 2.1.251 的 init 事件里，
+// 同样内容叫 mcp.json 时 anysearch 不在 mcp_servers，改名 .mcp.json 后就出现了）。
+// 改回 mcp.json 就等于写进没人读的文件还说成功。
+test("claude 的项目 MCP 档是 .mcp.json", () => {
+  const file = HOSTS.claude.files.find((entry) => entry.units.some((unit) => unit.id === "mcp:anysearch"));
+  assert.ok(file, "claude 没有 MCP 写入单元");
+  assert.equal(file.relPath, ".mcp.json");
+});
+
 test("没有写入单元的宿主：connect 退 1，说清原因，不写文件", async (t) => {
   const f = fixture();
   HOSTS[NO_UNIT_ROW.id] = NO_UNIT_ROW;

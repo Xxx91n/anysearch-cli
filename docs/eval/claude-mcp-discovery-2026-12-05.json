@@ -1,0 +1,84 @@
+{
+  "ticket": "#796",
+  "date": "2026-12-05",
+  "host": {
+    "name": "Claude Code",
+    "version": "2.1.251",
+    "os": "Windows 11"
+  },
+  "project": "<tmp>/p1",
+  "registration": {
+    "mcpServers": {
+      "anysearch": { "command": "ans-mcp", "args": [], "env": {} }
+    }
+  },
+  "command": "claude -p \"list the tools you have that start with ans_\" --output-format stream-json --verbose",
+  "runs": [
+    {
+      "id": "A",
+      "file": "mcp.json",
+      "flag": null,
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" }
+        ],
+        "tools_count": 33,
+        "tools_matching_ans": []
+      }
+    },
+    {
+      "id": "B",
+      "file": ".mcp.json",
+      "flag": null,
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "tools_matching_ans": [
+          "mcp__anysearch__ans_chat",
+          "mcp__anysearch__query_knowledge",
+          "mcp__anysearch__recall_memory",
+          "mcp__anysearch__research_web",
+          "mcp__anysearch__search_web"
+        ]
+      }
+    },
+    {
+      "id": "C",
+      "file": "mcp.json",
+      "flag": "--mcp-config mcp.json",
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "tools_matching_ans": [
+          "mcp__anysearch__ans_chat",
+          "mcp__anysearch__query_knowledge",
+          "mcp__anysearch__recall_memory",
+          "mcp__anysearch__research_web",
+          "mcp__anysearch__search_web"
+        ]
+      }
+    },
+    {
+      "id": "D",
+      "file": ".mcp.json (written by ans host connect claude)",
+      "flag": null,
+      "init": {
+        "mcp_servers": [
+          { "name": "plugin:context-mode:context-mode", "status": "connected" },
+          { "name": "anysearch", "status": "connected" }
+        ],
+        "tools_matching_ans": [
+          "mcp__anysearch__ans_chat",
+          "mcp__anysearch__query_knowledge",
+          "mcp__anysearch__recall_memory",
+          "mcp__anysearch__research_web",
+          "mcp__anysearch__search_web"
+        ]
+      }
+    }
+  ]
+}

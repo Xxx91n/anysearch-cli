@@ -221,7 +221,7 @@ test("不碰目录外的东西：别的工具、用户手放的文件、账本�
 test("repair 收尾补 done 也清老代：窗口外的清掉，这次收尾的那代留着", async () => {
   const f = fixture();
   const root = wiringRoot("project", f.projectRoot, f.home);
-  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
   const connected = await runHostOperation("connect", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home,
@@ -267,7 +267,7 @@ test("接一次线就顺手清老代：最近 20 代和这次的备份都在，�
   const root = wiringRoot("project", f.projectRoot, f.home);
   // 先造 21 代旧备份：接完这次就是 22 代，超出 20 代的两个最老的应该被收走。
   const { dirs } = generations(root, 1);
-  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
 
   const result = await runHostOperation("connect", "claude", {
