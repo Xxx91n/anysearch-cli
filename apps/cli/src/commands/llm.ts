@@ -197,14 +197,11 @@ export async function runLlm(args: string[]): Promise<number> {
       const sourceLayer = cfg.sources.baseUrl;
       const fixLayer = invalidApi?.layer ?? sourceLayer;
       const apiValues = LLM_API_VALUES.join(" / ");
-      const fix = fixLayer === "cli"
-        ? "set --llm.api to " + apiValues + " on the command line"
-        : fixLayer === "env"
-          ? "set ANS_LLM_API to " + apiValues
-          : "add api = \"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ") in the user config file";
-      const source = sourceLayer === "cli" || sourceLayer === "env" || sourceLayer === "user"
-        ? BASE_URL_SOURCE[sourceLayer]
-        : "the config";
+      const fix = fixLayer === "env"
+        ? "set ANS_LLM_API to " + apiValues
+        : "add api = \"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ") in the user config file";
+      // `set` takes no --llm.* flags, so the endpoint can only be env or user.
+      const source = sourceLayer === "user" ? BASE_URL_SOURCE.user : BASE_URL_SOURCE.env;
       process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
         "; " + fix + "\n");
       return 2;
