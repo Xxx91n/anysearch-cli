@@ -695,11 +695,10 @@ function produceDomainRows(
       );
     }
     if (installedNotInAnyDomain.length > 0) {
-      // Design: 这句只写查得到的事实 —— 以前写的是「只供宿主直接读」，可 skills/synced/ 不是任何
-      // agent 的技能目录，也没有 agent 读它；这里不说也不暗示宿主能读、已启用、已加载。
+      // Design: 这句只说 doctor 查得到的事 — 它看不见 agent 的技能目录，所以不替宿主下结论。
       skillNotes.push(
         `装了但没在任何域里启用：${installedNotInAnyDomain.join("、")}，`
-        + `只在 ${MANAGED_SKILLS_REL_PATH} 里，没进当前域的运行时工具筛选，也没放进任何 agent 的技能目录`,
+        + `装进 ${MANAGED_SKILLS_REL_PATH} 不代表任何 agent 能用上`,
       );
     }
     const baseSkillsDetail = schema.skills.active.join("、") || "这个域没有启用技能";

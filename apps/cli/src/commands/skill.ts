@@ -13,9 +13,7 @@ export interface SkillCommandOptions extends SkillOptions {
   stderr?: (text: string) => void;
 }
 
-// Design: the help and the install output share one sentence each for what skills/synced/ is and
-// for the manual copy — each place used to keep its own wording, and they drifted into saying a
-// host agent reads this directory.
+// Design: the help and the install output share these two sentences — written twice, they drift apart.
 const OWN_DIRECTORY = "AnySearch's own managed directory: nothing here is placed into any agent's skill directory, and we know of no agent that reads it.";
 const MANUAL_COPY = "To use a skill in an agent, copy the skill's own folder (all of it, not only SKILL.md, "
   + `and not the whole ${MANAGED_SKILLS_REL_PATH} folder) to the place that agent's current official documentation names.`;

@@ -7,13 +7,13 @@
 - **安装成功输出**（`apps/cli/src/commands/skill.ts`）：落点打到技能自己的目录（`skills/synced/<name>`），不再只打到 `synced` 根；明说它在 AnySearch 自己的管理目录里、没放进任何 agent 的技能目录、没有 agent 读它。「activation 留给 Active Domain TOML」那句拿掉了，它让人以为改域 TOML 就能让宿主用上。
 - **帮助**（`ans skill --help`，`ans skill install --help` 用的是同一份）：`a host agent reads the files directly` 换成真话——`skills/synced/` 是 AnySearch 自己的管理目录，`install` 只拷贝和登记，不投放任何 agent。「AnySearch 自己的管理目录…」那句和手工拷贝那句各只有一份，帮助和安装输出共用。
 - **手工拷贝的说法**（帮助、安装输出、两份 README 同一个说法）：把每个技能自己的文件夹整个拷过去，不是只拷 `SKILL.md`，也不是把整个 `skills/synced/` 文件夹拷过去；放在哪，看所用 agent 当前的官方文档。没写任何具体宿主路径。
-- **`ans doctor` 的 `领域 skills.active` 行**（`apps/cli/src/commands/doctor/capability.ts`）：「只供宿主直接读」换成「只在 `skills/synced/` 里，没进当前域的运行时工具筛选，也没放进任何 agent 的技能目录」。这一行的 `state` 和出现条件都没变；同一行里「筛工具只看域 TOML，不读 skills/synced/」是准确的，留着。
+- **`ans doctor` 的 `领域 skills.active` 行**（`apps/cli/src/commands/doctor/capability.ts`）：「只供宿主直接读」换成「装进 `skills/synced/` 不代表任何 agent 能用上」。只说 doctor 查得到的事：它只读 `installed.json` 和域 TOML，看不见 agent 的技能目录，所以不说「只在 `skills/synced/` 里」，也不说「没放进任何 agent」（用户可能已经手工拷过去了）；「运行时工具筛选」也不提，没配 `[skills.toolRequires]` 的域不跑这层筛选。这一行的 `state` 和出现条件都没变；同一行里「筛工具只看域 TOML，不读 skills/synced/」是准确的，留着。
 - **两份 README 的 `ans skill` 小节**（`README.md`、`README.zh-CN.md`）：写明 `skills/synced/` 不是任何 agent 的技能目录；补了手工拷贝的说法；补了一句和 `ans host` 的关系——`ans skill` 是技能安装器，管用户带来的技能目录；`ans host connect` 写的是 AnySearch 自己的接线，instruction 宿主拿到的是一份只读 `SKILL.md`。
 
 ### Tests
 
 - `apps/cli/test/skill.test.ts`：安装输出钉住完整落点（带技能名）和「没放进任何 agent」那句，并断言不再出现 `Installed only` / `activation` / `host agent`。新增一条帮助测试：不再出现 `host agent`；说清是 AnySearch 自己的目录、没有 agent 读；这两句和安装输出逐字相同；帮助里没有出现宿主注册表（`ans host`）里的任何落点，名单从注册表现算，不手抄；`--help` / `-h` / `install --help` 输出相同。
-- `apps/cli/test/doctor.test.ts`：`领域 skills.active` 行的说明换成新文案，并钉住不再出现「宿主」「已启用」「已加载」。
+- `apps/cli/test/doctor.test.ts`：`领域 skills.active` 行的说明换成新文案，并钉住不再出现「宿主」「已启用」「已加载」「只在」「没放进」「运行时工具筛选」。
 
 ## Unreleased — #796: Claude 项目级 MCP 改认 `.mcp.json`
 
