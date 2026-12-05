@@ -7,7 +7,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runLlm } from "../src/commands/llm";
@@ -43,6 +43,27 @@ async function capture(fn: () => Promise<number>): Promise<{ code: number; out: 
   }
 }
 
+/** A temp home with every LLM env var cleared, so the catalog check sees no custom endpoint. */
+async function withCleanHome(run: (home: string) => Promise<void>): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), "ans-llm-914-"));
+  const saved: Record<string, string | undefined> = {};
+  for (const key of ENV_KEYS) {
+    saved[key] = process.env[key];
+    delete process.env[key];
+  }
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    await run(home);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 test("ans llm set 打出的命令名来自常量，占位符不会漏到输出里（#573）", async () => {
   const home = mkdtempSync(join(tmpdir(), "ans-llm-573-"));
   const saved: Record<string, string | undefined> = {};
@@ -53,7 +74,7 @@ test("ans llm set 打出的命令名来自常量，占位符不会漏到输出�
   process.env.HOME = home;
   process.env.USERPROFILE = home;
   try {
-    const { code, out } = await capture(() => runLlm(["set", "openai"]));
+    const { code, out } = await capture(() => runLlm(["set", "openai", "gpt-5"]));
     assert.equal(code, 0, out);
     assert.match(out, /ans auth set openai/, "the command is named for this provider：" + out);
     assert.doesNotMatch(out, /<provider>/, "the placeholder never reaches the user：" + out);
@@ -64,6 +85,53 @@ test("ans llm set 打出的命令名来自常量，占位符不会漏到输出�
     }
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("ans llm 首页只列厂商和凭据状态（#914）", async () => {
+  await withCleanHome(async () => {
+    const { code, out } = await capture(() => runLlm([]));
+    assert.equal(code, 0, out);
+    const providerLines = out.split("\n").filter((line) => /^  (openai|anthropic|google) \[/.test(line));
+    assert.equal(providerLines.length, 3, out);
+    assert.ok(providerLines.every((line) => !/gpt|claude|gemini/i.test(line)), "首页不再列模型：\n" + out);
+  });
+});
+
+test("ans llm set 省略模型名时退 2 并提示补填（#914）", async () => {
+  await withCleanHome(async () => {
+    const { code, out } = await capture(() => runLlm(["set", "openai"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Model is required for openai/);
+    assert.match(out, /ans llm models openai/);
+  });
+});
+
+test("ans llm models 读 PI 目录并显示上下文窗口（#914）", async () => {
+  await withCleanHome(async () => {
+    const { code, out } = await capture(() => runLlm(["models", "openai"]));
+    assert.equal(code, 0, out);
+    assert.match(out, /gpt-5\s+\d+ tokens/);
+    assert.doesNotMatch(out, /gpt-5-codex/, "死条目不再出现：\n" + out);
+  });
+});
+
+test("ans llm set 官方直连拒绝目录外的模型（#914）", async () => {
+  await withCleanHome(async (home) => {
+    const { code, out } = await capture(() => runLlm(["set", "openai", "gpt-5-codex"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /Unknown model for openai: "gpt-5-codex"/);
+    assert.match(out, /ans llm models openai/);
+    assert.equal(existsSync(join(home, ".ans", "config.toml")), false, "拒绝时不写配置");
+  });
+});
+
+test("ans llm set 自定义端点跳过目录校验（#914）", async () => {
+  await withCleanHome(async () => {
+    process.env.ANS_LLM_BASE_URL = "http://127.0.0.1:9/v1";
+    const { code, out } = await capture(() => runLlm(["set", "openai", "custom-model"]));
+    assert.equal(code, 0, out);
+    assert.match(out, /Setting LLM provider: openai\/custom-model/);
+  });
 });
 
 test("ans llm：坏凭据文件只说一句；清单退 0，check 仍退 1", async () => {

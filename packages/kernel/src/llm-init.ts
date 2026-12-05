@@ -96,13 +96,37 @@ export const PROVIDER_FACTORIES: Record<string, () => Promise<any>> = {
 // Derived from PROVIDER_FACTORIES keys — single source of truth, no drift.
 export const PROVIDER_NAMES = Object.keys(PROVIDER_FACTORIES);
 
-// Model catalog (pi-ai precedent: library owns the catalog, CLI renders it — generate-models).
-// ponytail: hand-pinned subset of the pi-ai generated catalog; upgrade when pi ships a public catalog export.
-export const MODELS: Record<string, string[]> = {
-  openai: ["gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex"],
-  anthropic: ["claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5"],
-  google: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
-};
+// Model catalog: pi-ai owns it; this product only reads it. The CLI renders
+// what the installed provider packages actually carry, so no hand-pinned list
+// can drift or name a model the runtime does not know (#914).
+export interface CatalogModel {
+  provider: string;
+  id: string;
+  contextWindow: number;
+}
+
+/**
+ * Read the installed PI catalog for one provider or all of them. Provider
+ * catalog data is local metadata (no network, no auth): the same ids and
+ * window numbers `createLlmSession` resolves at runtime.
+ */
+export async function listCatalogModels(provider?: string): Promise<CatalogModel[]> {
+  if (provider !== undefined && !PROVIDER_FACTORIES[provider]) {
+    throw new Error(`Unknown LLM provider: "${provider}". Available: ${PROVIDER_NAMES.join(", ")}`);
+  }
+  const names = provider === undefined ? PROVIDER_NAMES : [provider];
+  const models = createModels();
+  for (const name of names) {
+    models.setProvider(await PROVIDER_FACTORIES[name]());
+  }
+  return names.flatMap((name) =>
+    models.getModels(name).map((model) => ({
+      provider: name,
+      id: model.id,
+      contextWindow: model.contextWindow,
+    })),
+  );
+}
 
 // API_KEYS stays as CLI display hint (auth lives in pi-ai ProviderAuth, env name is consumer config).
 export const API_KEYS: Record<string, string> = {

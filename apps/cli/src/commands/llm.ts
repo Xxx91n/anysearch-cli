@@ -8,7 +8,7 @@
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
 
 import { errorText } from "../error-text.js";
-import { PROVIDER_FACTORIES, MODELS, API_KEYS } from "@anysearch-cli/kernel";
+import { PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels } from "@anysearch-cli/kernel";
 import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
@@ -117,7 +117,7 @@ export async function runLlm(args: string[]): Promise<number> {
     console.log("");
     console.log("Available providers:");
     printCredentialFault(credentialFile);
-    for (const [name, models] of Object.entries(MODELS)) {
+    for (const name of PROVIDER_NAMES) {
       const stored = storedBindings(credentialFile, name);
       // Three facts, three outcomes: the provider's own env var is set, its key
       // is the one in effect (possibly from another source), or only a stored
@@ -131,7 +131,7 @@ export async function runLlm(args: string[]): Promise<number> {
       else if (stored.length > 0) label = "NO KEY (stored, not in effect)";
       else if (credentialFile.error) label = brokenLabel(credentialFile);
       else label = "NO KEY";
-      console.log("  " + name + " [" + label + "] - " + models.join(", "));
+      console.log("  " + name + " [" + label + "]");
       if (envName && !effective) {
         // Name the variable, not a guess: which name carries the key is the
         // usable fact.
@@ -145,7 +145,7 @@ export async function runLlm(args: string[]): Promise<number> {
     }
     console.log("");
     console.log("Commands:");
-    console.log("  ans llm set [provider] [model]  Set default LLM provider + model");
+    console.log("  ans llm set <provider> <model>  Set default LLM provider + model (model required)");
     console.log("  " + STORE_KEY_COMMAND + "         Store the key once (plain text, owner-only)");
     console.log("  ans llm check                   Check auth status for all providers");
     console.log("  ans llm models [provider]       List available models");
@@ -157,21 +157,46 @@ export async function runLlm(args: string[]): Promise<number> {
   const subcommand = args[0];
 
   if (subcommand === "set") {
-    if (args.length < 2) {
-      process.stderr.write("ans llm set [provider] [model]\n");
-      process.stderr.write("Providers: openai, anthropic, google\n");
+    const provider = args[1];
+    if (!provider) {
+      process.stderr.write("ans llm set <provider> <model>\n");
+      process.stderr.write("Providers: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    const provider = args[1];
     if (!PROVIDER_FACTORIES[provider]) {
       process.stderr.write("Unknown provider: " + provider + "\n");
-      process.stderr.write("Available: openai, anthropic, google\n");
+      process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    const model = args[2] || (MODELS[provider] ? MODELS[provider][0] : undefined);
+    const model = args[2];
     if (!model) {
-      process.stderr.write("No model specified and no default available for " + provider + "\n");
+      process.stderr.write("ans llm set <provider> <model>\n");
+      process.stderr.write("Model is required for " + provider + "; run: ans llm models " + provider + "\n");
       return 2;
+    }
+
+    // A custom endpoint is its own catalog: any id the operator's server serves
+    // is valid, so the PI directory cannot judge it. Only the official direct
+    // path is checked against the installed catalog.
+    const cfg = resolveLlmConfig({
+      home,
+      cwd,
+      env,
+      credentialsFile: { bindings: [] },
+      warn: () => {},
+    });
+    if (!cfg.baseUrl) {
+      try {
+        const catalog = await listCatalogModels(provider);
+        if (!catalog.some((entry) => entry.id === model)) {
+          process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: ans llm models " + provider + "\n");
+          return 2;
+        }
+      } catch (e) {
+        // The catalog is local metadata, but a broken install must not block
+        // writing the choice; the provider probe below reports the real fault.
+        process.stderr.write("[WARN] Could not read the model catalog: " + errorText(e) + "\n");
+      }
     }
 
     console.log("Setting LLM provider: " + provider + "/" + model);
@@ -231,25 +256,35 @@ export async function runLlm(args: string[]): Promise<number> {
 
   if (subcommand === "models") {
     const provider = args[1];
-    if (provider) {
-      if (!MODELS[provider]) {
-        process.stderr.write("Unknown provider: " + provider + "\n");
-        return 2;
+    if (provider && !PROVIDER_FACTORIES[provider]) {
+      process.stderr.write("Unknown provider: " + provider + "\n");
+      process.stderr.write("Available: " + PROVIDER_NAMES.join(", ") + "\n");
+      return 2;
+    }
+    try {
+      const catalog = await listCatalogModels(provider);
+      if (provider) {
+        console.log("Models for " + provider + " (id and context window):");
+        for (const model of catalog) {
+          console.log("  " + model.id + "  " + model.contextWindow + " tokens");
+        }
+      } else {
+        console.log("Available models:");
+        for (const name of PROVIDER_NAMES) {
+          console.log("  " + name + ":");
+          for (const model of catalog.filter((entry) => entry.provider === name)) {
+            console.log("    " + model.id + "  " + model.contextWindow + " tokens");
+          }
+        }
       }
-      console.log("Models for " + provider + ":");
-      for (const m of MODELS[provider]) {
-        console.log("  " + m);
-      }
-    } else {
-      console.log("Available models:");
-      for (const [p, models] of Object.entries(MODELS)) {
-        console.log("  " + p + ": " + models.join(", "));
-      }
+    } catch (e) {
+      process.stderr.write(errorText(e) + "\n");
+      return 1;
     }
     return 0;
   }
 
   process.stderr.write("Unknown subcommand: " + subcommand + "\n");
-  process.stderr.write("Use: ans llm (list), ans llm set [provider] [model], ans llm check, ans llm models\n");
+  process.stderr.write("Use: ans llm (list), ans llm set <provider> <model>, ans llm check, ans llm models\n");
   return 2;
 }

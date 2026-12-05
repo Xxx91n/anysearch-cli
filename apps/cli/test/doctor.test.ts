@@ -687,6 +687,35 @@ test("ans doctor：api 值非法只说明，模型配置仍可用、退 0", asyn
   assert.equal(code, 0);
 });
 
+test("ans doctor：官方直连的已配模型不在 PI 目录时，模型配置失败（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5-codex"\n',
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.match(modelRow?.detail ?? "", /不在当前 PI 目录/);
+  assert.match(modelRow?.detail ?? "", /ans llm models openai/);
+  assert.equal(code, 1);
+});
+
+test("ans doctor：自定义 base_url 不按 PI 目录校验模型（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: [
+      "[llm]",
+      'provider = "openai"',
+      'model = "custom-model"',
+      'base_url = "https://custom.example/v1"',
+      'api = "chat"',
+      "",
+    ].join("\n"),
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "ready");
+  assert.equal(code, 0);
+});
+
 test("ans doctor：base_url 缺合法 api，模型配置失败、退 1", async () => {
   const { entries, code, payload } = await runInHome({
     configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://endpoint-SENTINEL.example/v1"\n',

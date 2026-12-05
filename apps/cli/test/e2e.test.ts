@@ -159,10 +159,11 @@ async function t(name: string, fn: () => Promise<void>) {
     assert.equal(r.code, 2);
   });
 
-  await t("llm models openai lists models", async () => {
+  await t("llm models openai lists models with context windows", async () => {
     const r = await run(["llm", "models", "openai"]);
     assert.equal(r.code, 0);
     assert.ok(r.out.includes("gpt-5"));
+    assert.match(r.out, /gpt-5\s+\d+ tokens/);
   });
 
   await t("chat without LLM env exits 3", async () => {

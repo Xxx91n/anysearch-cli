@@ -2,7 +2,7 @@
 // Covers the branch logic introduced in c0f4a42c: unknown provider, missing model,
 // env-key failure contamination (D3 spec: no cache poisoning on failure).
 import { strict as assert } from "node:assert";
-import { createLlmSession, parseContextWindow, PROVIDER_FACTORIES, PROVIDER_NAMES, MODELS, API_KEYS } from "../src/llm-init";
+import { createLlmSession, listCatalogModels, parseContextWindow, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS } from "../src/llm-init";
 
 let passed = 0;
 function ok(cond: boolean, msg: string) { if (!cond) { console.error("FAIL: " + msg); process.exit(1); } passed++; }
@@ -12,8 +12,18 @@ ok(PROVIDER_NAMES.length === 3, "PROVIDER_NAMES has 3 providers");
 ok(PROVIDER_NAMES.includes("openai") && PROVIDER_NAMES.includes("anthropic") && PROVIDER_NAMES.includes("google"), "PROVIDER_NAMES covers all PROVIDER_FACTORIES keys");
 ok(Object.keys(PROVIDER_FACTORIES).length === PROVIDER_NAMES.length, "factories/names same cardinality");
 ok(PROVIDER_NAMES.every(n => typeof PROVIDER_FACTORIES[n] === "function"), "every name has a factory");
-// Catalog aligned: every PROVIDER_NAMES entry has a MODELS list and an API_KEYS entry.
-ok(PROVIDER_NAMES.every(n => Array.isArray(MODELS[n]) && MODELS[n].length > 0), "every provider has a model list");
+// Catalog aligned: every provider reads models from the installed PI catalog, and has an API_KEYS entry.
+const piCatalog = await listCatalogModels();
+ok(PROVIDER_NAMES.every(n => piCatalog.some(m => m.provider === n)), "every provider has catalog models");
+ok(piCatalog.every(m => typeof m.contextWindow === "number" && m.contextWindow > 0), "every catalog model carries a positive context window");
+const openaiCatalog = await listCatalogModels("openai");
+ok(openaiCatalog.length > 0 && openaiCatalog.every(m => m.provider === "openai"), "provider filter returns only that provider");
+ok(openaiCatalog.some(m => m.id === "gpt-5"), "current PI catalog contains gpt-5");
+ok(!openaiCatalog.some(m => m.id === "gpt-5-codex"), "the hand-pinned dead gpt-5-codex entry is gone");
+let catalogThrew = false;
+try { await listCatalogModels("not-a-provider"); }
+catch (e) { catalogThrew = String(e).includes("not-a-provider"); }
+ok(catalogThrew, "unknown provider is rejected by the catalog reader");
 ok(PROVIDER_NAMES.every(n => typeof API_KEYS[n] === "string"), "every provider has an API key env name");
 
 // D3 env-key failure isolation: unknown provider throws, no state cached, retry clean.
