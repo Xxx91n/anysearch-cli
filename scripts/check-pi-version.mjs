@@ -17,8 +17,8 @@
 //
 // `ANS_CHECK_PI_VERSION_ROOT` retargets the scan at another checkout; only the
 // tests use it. It is a tripwire, not a proof: it reads the four names in two
-// dependency fields and one lockfile shape, and `pnpm install` is what actually
-// proves the tree installs.
+// dependency fields and the lockfile's overrides, importer and snapshot shapes,
+// and `pnpm install` is what actually proves the tree installs.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -252,19 +252,24 @@ function run() {
   const report = () => {
     for (const line of violations) process.stdout.write("[FAIL] " + line + "\n");
   };
+  // Design: every cannot-run path reports what it already found. Five hand-rolled
+  // copies of "report, stderr, return 2" is how two of them lost the report.
+  const bail = (lines) => {
+    report();
+    for (const line of [].concat(lines)) process.stderr.write("check-pi-version: " + line + "\n");
+    return 2;
+  };
 
   let workspaceText;
   try {
     workspaceText = fs.readFileSync(path.join(ROOT, "pnpm-workspace.yaml"), "utf8");
   } catch (error) {
-    process.stderr.write("check-pi-version: cannot read pnpm-workspace.yaml: " + error.message + "\n");
-    return 2;
+    return bail("cannot read pnpm-workspace.yaml: " + error.message);
   }
 
   const catalog = topLevelMap(workspaceText, "catalog");
   if (catalog === null) {
-    process.stderr.write("check-pi-version: pnpm-workspace.yaml has no catalog: block — nothing approves a PI version\n");
-    return 2;
+    return bail("pnpm-workspace.yaml has no catalog: block — nothing approves a PI version");
   }
 
   const approved = new Map();
@@ -282,10 +287,8 @@ function run() {
     approved.set(name, version);
   }
   if (errors.length > 0) {
-    for (const line of errors) process.stderr.write("check-pi-version: " + line + "\n");
-    return 2;
+    return bail(errors);
   }
-
   const versions = new Set(approved.values());
   if (versions.size !== 1) {
     const [first, firstVersion] = approved.entries().next().value;
@@ -316,8 +319,7 @@ function run() {
   try {
     manifests = workspaceManifests();
   } catch (error) {
-    process.stderr.write("check-pi-version: cannot list the workspace packages: " + error.message + "\n");
-    return 2;
+    return bail("cannot list the workspace packages: " + error.message);
   }
 
   let declarationCount = 0;
@@ -347,9 +349,7 @@ function run() {
     }
   }
   if (errors.length > 0) {
-    report();
-    for (const line of errors) process.stderr.write("check-pi-version: " + line + "\n");
-    return 2;
+    return bail(errors);
   }
   for (const [file, names] of PINNED) {
     const declared = declaredByManifest.get(file) ?? new Map();
@@ -358,17 +358,14 @@ function run() {
     }
   }
   if (declarationCount === 0) {
-    report();
-    process.stderr.write("check-pi-version: no PI declaration found in any workspace manifest — refusing to pass with nothing checked\n");
-    return 2;
+    return bail("no PI declaration found in any workspace manifest — refusing to pass with nothing checked");
   }
 
   let lockText;
   try {
     lockText = fs.readFileSync(path.join(ROOT, "pnpm-lock.yaml"), "utf8");
   } catch (error) {
-    process.stderr.write("check-pi-version: cannot read pnpm-lock.yaml: " + error.message + "\n");
-    return 2;
+    return bail("cannot read pnpm-lock.yaml: " + error.message);
   }
 
   const references = new Map();
@@ -379,9 +376,17 @@ function run() {
     for (const count of counts.values()) referenceCount += count;
   }
   if (referenceCount === 0) {
-    report();
-    process.stderr.write("check-pi-version: no @earendil-works/pi-* entry in pnpm-lock.yaml — refusing to pass with nothing checked\n");
-    return 2;
+    return bail("no @earendil-works/pi-* entry in pnpm-lock.yaml — refusing to pass with nothing checked");
+  }
+
+  const lockfileOverrides = topLevelMap(lockText, "overrides");
+  for (const name of PI_PACKAGES) {
+    const value = lockfileOverrides?.get(name);
+    if (value === undefined) {
+      violations.push("pnpm-lock.yaml: overrides has no " + name + " entry — pnpm must record the workspace override");
+    } else if (value !== approvedVersion) {
+      violations.push("pnpm-lock.yaml: overrides." + name + " is " + value + " — catalog says " + approvedVersion);
+    }
   }
 
   const importers = lockfileImporters(lockText);

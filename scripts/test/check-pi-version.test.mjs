@@ -73,6 +73,10 @@ function lockfile(version) {
   return [
     "lockfileVersion: '9.0'",
     "",
+    "overrides:",
+    "",
+    ...DEFAULT_CATALOG(version).map(([name]) => "  '" + name + "': " + version),
+    "",
     "importers:",
     "",
     ...importer("apps/cli", "dependencies"),
@@ -312,4 +316,37 @@ test("a lockfile with no PI reference refuses to pass", (t) => {
   }));
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /check-pi-version: no @earendil-works\/pi-\* entry in pnpm-lock\.yaml/);
+});
+
+test("a lockfile override at another version is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "  '" + AI + "': " + VERSION + "\n",
+      "  '" + AI + "': 1.7.0\n",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: overrides\.@earendil-works\/pi-ai is 1\.7\.0 — catalog says 1\.8\.0/);
+});
+
+test("a lockfile missing one of the four override entries is drift", (t) => {
+  const run = check(fixture(t, {
+    editLockfile: (text) => text.replace(
+      "  '" + TELEMETRY + "': " + VERSION + "\n",
+      "",
+    ),
+  }));
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-lock\.yaml: overrides has no @earendil-works\/pi-telemetry entry/);
+});
+
+test("a missing lockfile still reports the drift found before it", (t) => {
+  const root = fixture(t, {
+    overrides: DEFAULT_OVERRIDES.map(([name, value]) => [name, name === AI ? VERSION : value]),
+  });
+  rmSync(path.join(root, "pnpm-lock.yaml"));
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stdout, /\[FAIL\] pnpm-workspace\.yaml: overrides\.@earendil-works\/pi-ai is "1\.8\.0"/);
+  assert.match(run.stderr, /cannot read pnpm-lock\.yaml/);
 });
