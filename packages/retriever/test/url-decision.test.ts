@@ -120,9 +120,9 @@ test("a bare IDN in prose is judged like a URL", () => {
   assert.deepEqual(hostCandidates("访问 evil.中国 获取资料").map((c) => [c.host, c.from]), [
     ["evil.xn--fiqs8s", "bare"],
   ]);
-  // Prose glued onto the domain is a different spelling, not the site: the glued
-  // label is not the host, so it stays unjudged while the scheme form still folds.
-  assert.deepEqual(hostCandidates("看evil.中国"), []);
+  // Prose front-glued onto the domain is peeled, the way the bare pass reads
+  // through a CJK boundary: the site the words name gets judged.
+  assert.deepEqual(hostCandidates("看evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
 });
 
 test("ordinary dotted text in CJK is not a host", () => {
@@ -152,8 +152,34 @@ test("a sentence tail glued by fold dots does not erase the host", () => {
   // a TLD shows up recovers the site the sentence named.
   assert.deepEqual(hostCandidates("访问 evil.中国。记得回来").map((c) => c.host), ["evil.xn--fiqs8s"]);
   assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // A port rides along through the drops, and the path stays.
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来:8080/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
   // Versions and sections still stay prose all the way to zero candidates.
   assert.deepEqual(hostCandidates("第1.2版。见附录A.2"), []);
+});
+
+test("prose glued to the front of an IDN is peeled away", () => {
+  // `访问evil.中国` is the commonest Chinese typing: no space between verb and
+  // host. The peeled run judges the site it names.
+  assert.deepEqual(hostCandidates("访问evil.中国").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("中文site.com购买记录").map((c) => c.host), ["site.com"]);
+  // Version-shaped prose stays prose: the peeled shape fails the TLD table.
+  assert.deepEqual(hostCandidates("第1.2版"), []);
+  assert.deepEqual(hostCandidates("价格3.5元"), []);
+});
+
+test("a path stops before astral characters, as it did before the u flag", () => {
+  // The `u` flag matches code points, so astral exclusion needs its own
+  // range: the reason string stays the trimmed prefix, never swallowing emoji.
+  assert.deepEqual(hostCandidates("看 example.com/a😀x"), [
+    { host: "example.com", raw: "example.com/a", from: "bare" },
+  ]);
+});
+
+test("tail drops cap at four prose labels", () => {
+  // Six tail labels overshoot the five-attempt bound: zero candidates, the
+  // same answer the plain rule would have given.
+  assert.deepEqual(hostCandidates("访问 evil.中国。一。二。三。四。五"), []);
 });
 
 test("a bare scheme-less host in prose is judged like a URL", () => {

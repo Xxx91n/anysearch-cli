@@ -5,8 +5,8 @@
 // around the list.
 //
 // Design: a bare IDN is the same site as its scheme spelling — every path folds
-// through `new URL()`'s IDNA to one punycoded host. Prose glued onto the domain
-// without a separator (`看evil.中国`) is a different string, not the site.
+// through `new URL()`'s IDNA to one punycoded host. Prose glued around a domain
+// is peeled off both ends: the site the words name is what gets judged.
 //
 // Design: no dependencies on purpose — this module is bundled into hook
 // processes, and the retriever barrel would drag typebox in.
@@ -73,7 +73,7 @@ const LATIN_ONLY = /^[\p{Script=Latin}\p{M}]+$/u;
 // from reading the domain half of an email address. Labels are only
 // shape-matched here; `bareHost` decides whether the shape is a host.
 const BARE_DOMAIN = new RegExp(
-  "(?<![A-Za-z0-9@._-])" + LATIN_LABEL + "+(?:\\." + LATIN_LABEL + "+)+(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff]*)?",
+  "(?<![A-Za-z0-9@._-])" + LATIN_LABEL + "+(?:\\." + LATIN_LABEL + "+)+(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff\\u{10000}-\\u{10FFFF}]*)?",
   "gu",
 );
 
@@ -90,14 +90,25 @@ const IDN_DOT = /[.\u3002\uFF0E\uFF61]/;
 const BARE_IDN_DOMAIN = new RegExp(
   "(?<![A-Za-z0-9@._-])[\\p{L}\\p{N}\\p{M}-]+" +
   "(?:" + IDN_DOT.source + "[\\p{L}\\p{N}\\p{M}-]+)+" +
-  "(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff]*)?",
+  "(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff\\u{10000}-\\u{10FFFF}]*)?",
   "gu",
 );
 
-/** The authority a bare run or a field value names, port stripped: the slice a
- * host decision can be taken on. */
+/** Split a value at its first path marker: `head` is the authority part,
+ * `rest` the untouched path/query tail. */
+function splitAuthority(value: string): { head: string; rest: string } {
+  const cut = value.search(/[/?#]/);
+  return cut === -1 ? { head: value, rest: "" } : { head: value.slice(0, cut), rest: value.slice(cut) };
+}
+
+/** A plain-text port peeled off the authority (the reason string keeps it). */
+function withoutPort(value: string): string {
+  return value.replace(/:\d+$/, "");
+}
+
+/** The authority slice a host decision can be taken on. */
 function authorityOf(value: string): string {
-  return value.split(/[/?#]/)[0].replace(/:\d+$/, "");
+  return withoutPort(splitAuthority(value).head);
 }
 
 function isProseGlue(run: string): boolean {
@@ -108,6 +119,17 @@ function isProseGlue(run: string): boolean {
       const nonAscii = label.replace(/[A-Za-z0-9-]/g, "");
       return nonAscii !== "" && !LATIN_ONLY.test(nonAscii);
     });
+}
+
+/** The front of a run that another script's prose glued on (访问evil.中国),
+ * scrolled to where the IDN begins; empty when nothing usable remains. */
+function stripProsePrefix(run: string): string {
+  let at = 0;
+  for (const ch of run) {
+    if (/^[\p{Script=Latin}A-Za-z0-9-]$/u.test(ch)) break;
+    at += ch.length;
+  }
+  return run.slice(at);
 }
 
 /** Index where the `scheme:` prefix of the match at `start` begins (or `start` itself). */
@@ -239,16 +261,15 @@ function authorityHost(raw: string): string | null {
 }
 
 function bareHost(candidate: string): HostCandidate | null {
-  let raw = trimPunctuation(candidate);
-  const cut = raw.search(/[/?#]/);
-  let head = cut === -1 ? raw : raw.slice(0, cut);
-  const rest = cut === -1 ? "" : raw.slice(cut);
+  let { head, rest } = splitAuthority(trimPunctuation(candidate));
   // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
   // label words, not a TLD. Dropping tail labels tries again; prose tails are
   // short, so five attempts bound a pathological run to the same no-candidate
   // the plain rule gives it.
   for (let drops = 0; ; drops++) {
-    const authority = authorityOf(head);
+    const port = /:\d+$/.exec(head)?.[0] ?? "";
+    const authority = withoutPort(head);
+    const raw = head + rest;
     // An `@` means email or userinfo; neither is a host we gate here.
     if (authority.includes("@")) return null;
     // A port, a path or a `www.` prefix is the text saying "this is a URL",
@@ -262,13 +283,10 @@ function bareHost(candidate: string): HostCandidate | null {
     const tld = host.slice(host.lastIndexOf(".") + 1);
     if (!TLD_SNAPSHOT.has(tld)) {
       if (drops >= 4) return null;
-      const port = /:\d+$/.exec(head)?.[0] ?? "";
-      const core = head.slice(0, head.length - port.length);
-      let sep = core.length - 1;
-      while (sep > 0 && !IDN_DOT.test(core[sep])) sep--;
+      let sep = authority.length - 1;
+      while (sep > 0 && !IDN_DOT.test(authority[sep])) sep--;
       if (sep <= 0) return null;
-      head = core.slice(0, sep) + port;
-      raw = head + rest;
+      head = authority.slice(0, sep) + port;
       continue;
     }
     if (!urlMarked && NON_SITE_TLDS[tld] === true) return null;
@@ -309,9 +327,15 @@ export function hostCandidates(text: string): HostCandidate[] {
   }
   for (const [matcher, isIdnPass] of [[BARE_DOMAIN, false], [BARE_IDN_DOMAIN, true]] as const) {
     for (const match of text.matchAll(matcher)) {
-      // The sister pass re-reads only what the ASCII class cannot see, and even
-      // then only runs that are a host rather than prose around one.
-      if (isIdnPass && (!NON_ASCII.test(match[0]) || isProseGlue(match[0]))) continue;
+      let runText = match[0];
+      if (isIdnPass && (!NON_ASCII.test(runText) || isProseGlue(runText))) {
+        // Prose in another script glued onto the front of the run
+        // (`访问evil.中国`) names the domain all the same; peel it off, the
+        // way the bare pass already reads through a CJK boundary.
+        const stripped = stripProsePrefix(runText);
+        if (!stripped || !NON_ASCII.test(stripped) || isProseGlue(stripped)) continue;
+        runText = stripped;
+      }
       const start = match.index;
       const end = start + match[0].length;
       if (schemeRanges.some(([from, to]) => start < to && end > from)) continue;
@@ -325,7 +349,7 @@ export function hostCandidates(text: string): HostCandidate[] {
       // the text once per host.
       const scheme = /([A-Za-z][A-Za-z0-9+.-]*):(?:\/\/)?$/.exec(text.slice(schemePrefixStart(text, start), start));
       if (scheme && NON_HTTP_SCHEMES[scheme[1].toLowerCase()] === true) continue;
-      add(bareHost(match[0]));
+      add(bareHost(runText));
     }
   }
   return out;
