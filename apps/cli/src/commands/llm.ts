@@ -8,14 +8,17 @@
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
 
 import { errorText } from "../error-text.js";
-import { PROVIDER_FACTORIES, MODELS, API_KEYS } from "@anysearch-cli/kernel";
+import { findCatalogModel, isProviderName, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels, unknownProviderText } from "@anysearch-cli/kernel";
 import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
   type LlmConfigFileStatus,
   type ResolvedLlmConfig,
+  apiValueProblems,
+  BASE_URL_SOURCE,
   displayEndpoint,
   KEY_SOURCE_LABELS,
+  LLM_API_VALUES,
   readUserCredentials,
   resolveConfigHome,
   STORE_KEY_COMMAND,
@@ -26,6 +29,7 @@ import {
   projectConfigPath,
   writeUserLlmConfig,
 } from "../config-llm";
+import { MODELS_COMMAND, modelsCommand } from "./llm-text.js";
 
 /** The six file states, spelled exactly as the listing prints them (#579). */
 const LLM_FILE_STATUS_LABELS: Record<LlmConfigFileStatus, string> = {
@@ -90,6 +94,12 @@ function envKeySet(provider: string): string | undefined {
   return modelEnvKeysFor(provider).find((name) => !!process.env[name]?.trim());
 }
 
+/** One refusal for the subcommands that take a provider, so the wording cannot drift. */
+function rejectUnknownProvider(provider: string): number {
+  process.stderr.write(unknownProviderText(provider) + "\n");
+  return 2;
+}
+
 export async function runLlm(args: string[]): Promise<number> {
   // ONE root for the whole command, resolved from the process env - the same
   // input `ans auth` resolves it from - and passed explicitly to the resolver and
@@ -117,7 +127,7 @@ export async function runLlm(args: string[]): Promise<number> {
     console.log("");
     console.log("Available providers:");
     printCredentialFault(credentialFile);
-    for (const [name, models] of Object.entries(MODELS)) {
+    for (const name of PROVIDER_NAMES) {
       const stored = storedBindings(credentialFile, name);
       // Three facts, three outcomes: the provider's own env var is set, its key
       // is the one in effect (possibly from another source), or only a stored
@@ -131,7 +141,7 @@ export async function runLlm(args: string[]): Promise<number> {
       else if (stored.length > 0) label = "NO KEY (stored, not in effect)";
       else if (credentialFile.error) label = brokenLabel(credentialFile);
       else label = "NO KEY";
-      console.log("  " + name + " [" + label + "] - " + models.join(", "));
+      console.log("  " + name + " [" + label + "]");
       if (envName && !effective) {
         // Name the variable, not a guess: which name carries the key is the
         // usable fact.
@@ -145,10 +155,10 @@ export async function runLlm(args: string[]): Promise<number> {
     }
     console.log("");
     console.log("Commands:");
-    console.log("  ans llm set [provider] [model]  Set default LLM provider + model");
+    console.log("  ans llm set <provider> <model>  Set default LLM provider + model (model required)");
     console.log("  " + STORE_KEY_COMMAND + "         Store the key once (plain text, owner-only)");
     console.log("  ans llm check                   Check auth status for all providers");
-    console.log("  ans llm models [provider]       List available models");
+    console.log("  " + MODELS_COMMAND + " [provider]       List PI models and context windows");
     // Design: the listing always exits 0 — it reports state, not health; only a
     // usage error exits 2. A broken credential file still prints its BROKEN line.
     return 0;
@@ -157,21 +167,80 @@ export async function runLlm(args: string[]): Promise<number> {
   const subcommand = args[0];
 
   if (subcommand === "set") {
-    if (args.length < 2) {
-      process.stderr.write("ans llm set [provider] [model]\n");
-      process.stderr.write("Providers: openai, anthropic, google\n");
-      return 2;
-    }
     const provider = args[1];
-    if (!PROVIDER_FACTORIES[provider]) {
-      process.stderr.write("Unknown provider: " + provider + "\n");
-      process.stderr.write("Available: openai, anthropic, google\n");
+    if (!provider) {
+      process.stderr.write("ans llm set <provider> <model>\n");
+      process.stderr.write("Providers: " + PROVIDER_NAMES.join(", ") + "\n");
       return 2;
     }
-    const model = args[2] || (MODELS[provider] ? MODELS[provider][0] : undefined);
+    if (!isProviderName(provider)) return rejectUnknownProvider(provider);
+    const model = args[2];
     if (!model) {
-      process.stderr.write("No model specified and no default available for " + provider + "\n");
+      process.stderr.write("ans llm set <provider> <model>\n");
+      process.stderr.write("Model is required for " + provider + "; run: " + modelsCommand(provider) + "\n");
       return 2;
+    }
+
+    // A paired custom endpoint (baseUrl + api) is its own catalog: any id the
+    // operator's server serves is valid, so the PI directory cannot judge it.
+    // A bare baseUrl cannot start at all; refuse it here instead of writing a
+    // config that fails on the next chat.
+    const cfg = resolveLlmConfig({
+      home,
+      cwd,
+      env,
+      credentials: false,
+      warn: () => {},
+    });
+    if (cfg.baseUrl && !cfg.api) {
+      if (cfg.configFiles.user.status === "broken") {
+        const unreadable = cfg.configFiles.user.diagnostics.some(
+          (diagnostic) => diagnostic.kind === "unreadable",
+        );
+        process.stderr.write(unreadable
+          ? "The user config file cannot be read; check its permissions or path\n"
+          : "The user config file cannot be parsed; fix it first (ans doctor shows the line)\n");
+        return 2;
+      }
+      const problems = apiValueProblems(cfg);
+      const invalidApi = problems.length > 0;
+      const sourceLayer = cfg.sources.baseUrl;
+      let fixLayer = sourceLayer;
+      if (problems.some((problem) => problem.layer === "env")) fixLayer = "env";
+      else if (problems.some((problem) => problem.layer === "user")) fixLayer = "user";
+      const apiValues = LLM_API_VALUES.join(" / ");
+      // TOML forbids defining the same key twice: an invalid value must be
+      // changed, only a missing one can be added.
+      const fileFix = (invalidApi ? "change api = " : "add a line api = ") +
+        JSON.stringify(LLM_API_VALUES[0]) + " (or " + LLM_API_VALUES.slice(1).join(" / ") + ")" +
+        (sourceLayer === "user" ? " under [llm]" : " in " + BASE_URL_SOURCE.user + " under [llm]");
+      const envFix = invalidApi ? "change ANS_LLM_API to " + apiValues : "set ANS_LLM_API=" + apiValues;
+      const fix = fixLayer === "user" ? fileFix : envFix;
+      // `set` takes no --llm.* flags, so the endpoint can only be env or user.
+      const source = sourceLayer === "user" ? BASE_URL_SOURCE.user : BASE_URL_SOURCE.env;
+      process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
+        "; " + fix + "\n");
+      return 2;
+    }
+    if (cfg.baseUrl) {
+      // An env endpoint is not written to the config; the unchecked id only
+      // works while that variable is present. A persisted endpoint is judged
+      // by its own catalog and needs no warning.
+      if (cfg.sources.baseUrl === "env") {
+        process.stderr.write("[WARN] Model \"" + model + "\" was not checked against the PI catalog; " +
+          "it is only valid for the custom endpoint from " + BASE_URL_SOURCE.env + ".\n");
+      }
+    } else {
+      try {
+        if (!(await findCatalogModel(provider, model))) {
+          process.stderr.write("Unknown model for " + provider + ": \"" + model + "\". Run: " + modelsCommand(provider) + "\n");
+          return 2;
+        }
+      } catch (e) {
+        // The catalog is local metadata, but a broken install must not block
+        // writing the choice; the provider probe below reports the real fault.
+        process.stderr.write("[WARN] Could not read the model catalog: " + errorText(e) + "\n");
+      }
     }
 
     console.log("Setting LLM provider: " + provider + "/" + model);
@@ -231,25 +300,31 @@ export async function runLlm(args: string[]): Promise<number> {
 
   if (subcommand === "models") {
     const provider = args[1];
-    if (provider) {
-      if (!MODELS[provider]) {
-        process.stderr.write("Unknown provider: " + provider + "\n");
-        return 2;
+    if (provider && !isProviderName(provider)) return rejectUnknownProvider(provider);
+    try {
+      const catalog = await listCatalogModels(provider);
+      if (provider) {
+        console.log("Models for " + provider + " (id and context window):");
+        for (const model of catalog) {
+          console.log("  " + model.id + "  " + model.contextWindow + " tokens");
+        }
+      } else {
+        console.log("Available models:");
+        for (const name of PROVIDER_NAMES) {
+          console.log("  " + name + ":");
+          for (const model of catalog.filter((entry) => entry.provider === name)) {
+            console.log("    " + model.id + "  " + model.contextWindow + " tokens");
+          }
+        }
       }
-      console.log("Models for " + provider + ":");
-      for (const m of MODELS[provider]) {
-        console.log("  " + m);
-      }
-    } else {
-      console.log("Available models:");
-      for (const [p, models] of Object.entries(MODELS)) {
-        console.log("  " + p + ": " + models.join(", "));
-      }
+    } catch (e) {
+      process.stderr.write(errorText(e) + "\n");
+      return 1;
     }
     return 0;
   }
 
   process.stderr.write("Unknown subcommand: " + subcommand + "\n");
-  process.stderr.write("Use: ans llm (list), ans llm set [provider] [model], ans llm check, ans llm models\n");
+  process.stderr.write("Use: ans llm (list), ans llm set <provider> <model>, ans llm check, " + MODELS_COMMAND + "\n");
   return 2;
 }

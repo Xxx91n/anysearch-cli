@@ -928,7 +928,17 @@ async function main() {
         "用户级文件坏了、项目级给了 provider/model，ans chat 照常跑", ubChat.out);
       check(requestLog.slice(ubBefore).some((r) => r.role === "chat" && r.body.includes("CFG-USER-BROKEN-QUESTION")),
         "这一轮真的到了模型端点");
-      const ubDoctor = runAns(["doctor"], { cwd: goodProject, env: doctorEnv(ubHome, "cfg-ub-doctor.db") });
+      // The chat above reaches the local fake endpoint through ANS_LLM_BASE_URL;
+      // doctor must judge the same setup. Without it, the official openai catalog
+      // would reject the fake `probe-model` and this row would fail for a reason
+      // the scenario does not test.
+      const ubDoctor = runAns(["doctor"], {
+        cwd: goodProject,
+        env: doctorEnv(ubHome, "cfg-ub-doctor.db", {
+          ANS_LLM_BASE_URL: llmEnv.ANS_LLM_BASE_URL,
+          ANS_LLM_API: "chat",
+        }),
+      });
       check(ubDoctor.code === 1 && ubDoctor.out.includes("[失败] 配置文件（用户级）") &&
         ubDoctor.out.includes("[OK] 模型配置"),
         "文件行失败，模型配置仍然可用", ubDoctor.out.slice(0, 900));
