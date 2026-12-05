@@ -30,11 +30,12 @@ export interface ModelDescriptor {
   input?: readonly string[];
   reasoning?: boolean;
   /**
-   * Wire-compatibility overrides. `pi-runtime` reads
-   * `supportsMidConvoSystemMessages` when it budgets a request; the rest stays
-   * in PI's own record (the runtime reads the real model there).
+   * PI's wire-compatibility overrides. Typed `unknown` on purpose: the shape
+   * differs per API, and only PI's own budget wrapper reads a field from it
+   * (`supportsMidConvoSystemMessages`) through PI's model type. Mirroring those
+   * records here would be the copy this port exists to avoid.
    */
-  compat?: { supportsMidConvoSystemMessages?: boolean };
+  compat?: unknown;
 }
 
 /** The one catalog lookup the memory pipeline needs (an independent summary model). */

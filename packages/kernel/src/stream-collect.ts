@@ -127,11 +127,11 @@ export async function collectStream(stream: ModelStream): Promise<CollectedStrea
  * call site.
  */
 export async function collectStreamFrom(start: () => ModelStream): Promise<CollectedStream> {
-  let stream: ModelStream;
   try {
-    stream = start();
+    return await collectStream(start());
   } catch (error) {
+    // `collectStream` never throws, so this is the factory refusing before a
+    // stream exists.
     return { text: "", failed: true, truncated: true, error };
   }
-  return collectStream(stream);
 }
