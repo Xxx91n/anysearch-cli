@@ -194,7 +194,7 @@ test("ans llm set 的文件 baseUrl + 文件空 api 时也让人改这一行（#
 });
 
 test("ans llm set 的用户配置文件坏时先说修文件（#914）", async () => {
-  await withCleanHome(async () => {
+  await withCleanHome(async (home) => {
     mkdirSync(join(home, ".ans"), { recursive: true });
     writeFileSync(join(home, ".ans", "config.toml"), '[llm\nprovider = "openai"\n', "utf8");
     process.env.ANS_LLM_BASE_URL = "https://custom.example/v1";
