@@ -86,6 +86,7 @@ const NON_ASCII = /[^\u0000-\u007f]/;
 // The dot plus what IDNA folds into a dot: the matcher and the prose-glue
 // splitter must fold exactly the same set, so both build on this one class.
 const IDN_DOT = /[.\u3002\uFF0E\uFF61]/;
+const TRAILING_FOLD_DOTS = new RegExp(IDN_DOT.source + "+$");
 
 const BARE_IDN_DOMAIN = new RegExp(
   "(?<![A-Za-z0-9@._-])[\\p{L}\\p{N}\\p{M}-]+" +
@@ -269,16 +270,27 @@ function authorityHost(raw: string): string | null {
   return validHost(host) ? host : null;
 }
 
-/** Shave runes of another script off the final label while the snapshot still
- * answers (`evil.中国了解详情` shaves to `evil.中国`); null when nothing hits.
- * A bound of 32 keeps a whole paragraph from being walked one rune at a time. */
+/** Shave a glued prose tail until the snapshot answers, in cheap order: whole
+ * label cut-backs at each fold-dot boundary first, then the final label rune
+ * by rune — one fold per candidate, 32 at most, so a paragraph is never
+ * walked rune by rune. Null when nothing lands. */
 function shaveToTld(authority: string): string | null {
   const runes = [...authority];
-  for (let cut = runes.length - 1; cut > 0 && runes.length - cut < 32; cut--) {
-    if (/^[\p{Script=Latin}A-Za-z0-9.-]$/u.test(runes[cut])) break;
-    const candidate = normalizeHostname(
-      runes.slice(0, cut).join("").replace(/^[.\u3002\uFF0E\uFF61]+|[.\u3002\uFF0E\uFF61]+$/g, ""),
-    );
+  const dots: number[] = [];
+  for (let i = 0; i < runes.length; i++) if (IDN_DOT.test(runes[i])) dots.push(i);
+  const lastDot = dots.length > 0 ? dots[dots.length - 1] : -1;
+  const candidates: string[] = [];
+  for (let d = dots.length - 1; d >= 0; d--) candidates.push(runes.slice(0, dots[d]).join(""));
+  for (let cut = runes.length - 1; cut > lastDot + 1; cut--) {
+    // Latin and ASCII runes are the site's own tail (config.toml stays a file):
+    // shaving stops when the runes it would cut off stop being other-script prose.
+    if (/^[\p{Script=Latin}A-Za-z0-9-]$/u.test(runes[cut])) break;
+    candidates.push(runes.slice(0, cut).join(""));
+  }
+  let attempts = 0;
+  for (const raw of candidates) {
+    if (++attempts > 32) return null;
+    const candidate = normalizeHostname(raw.replace(TRAILING_FOLD_DOTS, ""));
     const host = toPunycodeHost(candidate);
     if (host === null || !validHost(host)) continue;
     const tld = host.slice(host.lastIndexOf(".") + 1);
@@ -289,9 +301,6 @@ function shaveToTld(authority: string): string | null {
 
 function bareHost(candidate: string): HostCandidate | null {
   let { head, rest } = splitAuthority(trimPunctuation(candidate));
-  // The shave is a privilege of runs that could name an ASCII site at all:
-  // pure prose with no ASCII letter (今天很好。记得带伞) pays one fold and stops.
-  const mayShave = /[A-Za-z0-9]/.test(candidate);
   let shavedOnce = false;
   // A prose tail glued on by fold dots (`evil.中国。记得回来`) makes the final
   // label words, not a TLD. Dropping tail labels tries again; prose tails are
@@ -315,9 +324,8 @@ function bareHost(candidate: string): HostCandidate | null {
     if (!TLD_SNAPSHOT.has(tld)) {
       if (drops >= 4) return null;
       // Prose glued straight onto the final label (`evil.中国了解详情` is one
-      // label): one shave per run, only for runs that could name an ASCII
-      // site; the label drop follows whole.
-      if (!shavedOnce && mayShave) {
+      // label): one shave per run, then the label drop follows whole.
+      if (!shavedOnce) {
         shavedOnce = true;
         const shaved = shaveToTld(authority);
         if (shaved !== null) { head = shaved + port; continue; }

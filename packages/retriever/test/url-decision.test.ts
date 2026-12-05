@@ -148,9 +148,11 @@ test("a latin-script IDN is one word, not prose glue", () => {
 });
 
 test("a sentence tail glued by fold dots does not erase the host", () => {
-  // The run swallows the sentence after a fold dot; dropping tail labels until
-  // a TLD shows up recovers the site the sentence named.
-  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来").map((c) => c.host), ["evil.xn--fiqs8s"]);
+  // The run swallows the sentence after a fold dot; the shave lands on the
+  // site the sentence named, and the raw keeps its clean spelling.
+  assert.deepEqual(hostCandidates("访问 evil.中国。记得回来"), [
+    { host: "evil.xn--fiqs8s", raw: "evil.中国", from: "bare" },
+  ]);
   assert.deepEqual(hostCandidates("访问 evil.中国。记得回来。好吗").map((c) => c.host), ["evil.xn--fiqs8s"]);
   // A port rides along through the drops, and the path stays.
   assert.deepEqual(hostCandidates("访问 evil.中国。记得回来:8080/x").map((c) => c.host), ["evil.xn--fiqs8s"]);
@@ -185,6 +187,13 @@ test("prose glued onto the label tail is shaved until the site shows", () => {
   assert.deepEqual(hostCandidates("user@访问evil.中国"), []);
 });
 
+test("non-Latin sites peel the same as ASCII ones", () => {
+  // A site written entirely in another script gets the same glue treatment:
+  // the tail is prose, and the site beneath it is what gets judged.
+  assert.deepEqual(hostCandidates("中国银行.中国了解利率").map((c) => c.host), ["xn--fiqs8s856bruk.xn--fiqs8s"]);
+  assert.deepEqual(hostCandidates("例え.中国を見る").map((c) => c.host), ["xn--r8jz45g.xn--fiqs8s"]);
+});
+
 test("long tails and bounded caps", () => {
   // A shave that walks the whole sentence and hits the site is the point, not
   // a bug: the bound only stops a paragraph from being walked rune by rune.
@@ -198,7 +207,8 @@ test("long tails and bounded caps", () => {
   // Shaving down to a lone label spends the validHost guard (a host needs a
   // dot), so the shave bails and the drop follows it to the same zero.
   assert.deepEqual(hostCandidates("访问 evil.中文很忙"), []);
-  // Pure prose with no ASCII letter never earns a shave: one fold and done.
+  // Pure prose never assembles a site: no shave lands, and the label drops
+  // run dry at an invalid host.
   assert.deepEqual(hostCandidates("今天很好。记得带伞"), []);
 });
 
