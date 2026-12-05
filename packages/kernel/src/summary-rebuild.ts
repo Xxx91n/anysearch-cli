@@ -208,8 +208,9 @@ export async function generateRebuiltSummary(
     callOptions,
   ));
   const usage = collected.usage;
-  // `accepted` lets a legacy no-terminal stream through; a summary must not be
-  // a fragment, so `truncated` decides here (a mid-read throw carries it too).
+  // A summary must not be built from a fragment: an `error` event, a cut-off, a
+  // throw and a no-terminal stream all land here. `truncated` is then reported
+  // so the caller can separate "cut off" from "provider failed".
   if (collected.failed || collected.truncated) {
     return {
       text: "",

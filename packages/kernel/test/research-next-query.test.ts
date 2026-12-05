@@ -178,6 +178,25 @@ test("a failed stream rejects: the loop turns that into a stop, keeping its resu
   await assert.rejects(() => askNextQuery(throwing, round()), /upstream refused/);
 });
 
+test("the thrown provider text keeps env names and drops keys", async () => {
+  const leaking = {
+    model: { id: "test-model" } as never,
+    apiKey: "sk-test",
+    streamFn: (() => {
+      throw new Error("upstream refused for ANS_LLM_CONTEXT_WINDOW with sk-live-123456");
+    }) as never,
+  };
+  await assert.rejects(
+    () => askNextQuery(leaking, round()),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      assert.match(message, /ANS_LLM_CONTEXT_WINDOW/, "the env name stays readable");
+      assert.doesNotMatch(message, /sk-live-123456/, "the key is redacted");
+      return true;
+    },
+  );
+});
+
 test("a `length` cut rejects instead of returning half a question", async () => {
   const cut = {
     model: { id: "test-model" } as never,

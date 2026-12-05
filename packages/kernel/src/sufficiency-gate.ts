@@ -162,7 +162,9 @@ export class SufficiencyEvaluator {
       if (!collected.accepted) {
         if (!scope?.aborted) {
           const what = collected.failed ? "模型请求失败" : "模型答复被截断";
-          const detail = collected.errorMessage ? "：" + redactSecrets(collected.errorMessage) : "";
+          const detail = collected.errorMessage
+            ? "：" + redactSecrets(collected.errorMessage, { keepEnvNames: true })
+            : "";
           writeStderrDiagnostic("[anysearch] 补搜前的" + what + "，已跳过补搜" + detail + "。\n");
         }
         return empty;
