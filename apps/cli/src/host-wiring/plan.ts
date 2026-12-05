@@ -84,15 +84,18 @@ function classifyDifference(
 }
 
 interface ConnectDecisionOptions {
+  /** 整文件单元（规则档）：证据也是文件级的，不自动重写。 */
   wholeFile?: boolean;
-  mode?: PlanMode;
+  /** 当前命令的方向：只有 repair 放行自家未验证写入的重写。必填，别让它藏进默认值。 */
+  mode: PlanMode;
+  /** 账本里最近一次写这个文件是 written 但 !verified，且当前内容认得出本工具、没有基线。 */
   ownUnverifiedWrite?: boolean;
 }
 
 /** connect / repair 对一个单元的决定：动作 + 原因 + 给人看的一句话。 */
 function connectDecision(
   state: DifferenceState,
-  { wholeFile = false, mode = "connect", ownUnverifiedWrite = false }: ConnectDecisionOptions = {},
+  { wholeFile = false, mode, ownUnverifiedWrite = false }: ConnectDecisionOptions,
 ): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
@@ -101,18 +104,23 @@ function connectDecision(
     // 认得本工具但没基线，和「基线对不上」是同一类事实：都不是我们上次写的那份。
     // 整文件没有 command 可认，说「认得出命令」就是假话，按「文件已存在」说。
     case "unrecorded": {
-      // 账本能证明这行是我们写的（written 但没验证过）且内容认得出本工具、没有基线：
-      // repair 按日志证据重写；connect 仍保留现场，但别再把我们自己的写说成用户手写。
       if (ownUnverifiedWrite) {
-        const what = wholeFile ? "文件" : "条目";
+        // 账本证据是文件级的：只能证明「这个文件上次我们写过、没验证通过」，
+        // 不能证明同一文件里每个认得出本工具的单元都是自己写的。
+        if (wholeFile) {
+          return {
+            action: "conflict", reason: "modified",
+            note: "整个文件上次是我们写的、但没通过验证——不自动覆盖，先备份再手动处理",
+          };
+        }
         return mode === "repair"
           ? {
             action: "replace",
-            note: `上次是我们写的${what}，写后没通过验证——按当前候选重写（原内容在备份里）`,
+            note: "这个文件上次我们写过但验证没通过——同文件里认得出本工具、又没有基线的内容会一起重写（原文件在备份里）",
           }
           : {
             action: "conflict", reason: "modified",
-            note: `上次是我们写的${what}，写后没通过验证——保留现场，不覆盖（跑 ans host repair <宿主> 重写）`,
+            note: "这个文件上次我们写过但验证没通过——保留现场，不覆盖（跑 ans host repair <宿主> 重写）",
           };
       }
       return {
@@ -488,8 +496,6 @@ export function computePlan(
           const modified = !sameAsCandidate
             && baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
           const noRecord = !sameAsCandidate && baselineCanonical === undefined;
-          // 账本已有「我们写过、写后没验证」的证据时，别再把自家条目说成可能手写。
-          const ownUnverifiedWrite = noRecord && last?.lastWriteUnverified === true;
           filePlan.units.push({
             unit, action: "remove", ownership: presence.ownership,
             reason: modified || noRecord ? "modified" : undefined,
@@ -497,11 +503,9 @@ export function computePlan(
               ? "条目就是候选内容，按接线证明移除，原内容在备份里"
               : modified
                 ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
-                : ownUnverifiedWrite
-                  ? "上次是我们写的条目，写后没通过验证，仍按接线证明移除，原内容在备份里"
-                  : noRecord
-                    ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
-                    : "按接线证明移除本工具条目",
+                : noRecord
+                  ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
+                  : "按接线证明移除本工具条目",
           });
         }
         continue;

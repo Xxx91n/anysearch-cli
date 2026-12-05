@@ -45,7 +45,11 @@ test("the CLI column lists the CLI entry points", () => {
   const withCli = CAPABILITIES.flatMap((capability) => capability.cliCommands ?? []);
   assert.deepEqual(
     withCli,
-    ["ans search --json", "ans chat -p", "ans consolidate --session <id>", "ans consolidate --memory <id>"],
+    ["ans search --json", "ans chat -p \"<question>\"", "ans consolidate --session <id>", "ans consolidate --memory <id>"],
+  );
+  assert.ok(
+    !withCli.some((command) => /[|&;]/.test(command)),
+    "cliCommands 每条都是能直接跑的单条命令，不是 shell 片段",
   );
   const without = CAPABILITIES.filter((capability) => !capability.cliCommands?.length).map((capability) => capability.mcpTool);
   assert.deepEqual(without, ["research_web", "recall_memory", "query_knowledge"], "the CLI has no deep-research, recall or knowledge-base command");

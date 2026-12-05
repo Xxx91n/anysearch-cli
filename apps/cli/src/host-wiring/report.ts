@@ -150,7 +150,10 @@ export interface HostJsonBase {
 }
 
 export interface HostJson extends HostJsonBase {
-  /** status 才有的四块与按宿主分组；离线时省略 verification（不是 null）。 */
+  /**
+   * status 才有的四块与按宿主分组。verification 离线也在：退码会跟着上次实测
+   * 结论走，脚本得能看到是哪家、什么原因；checks 原文照旧剥掉。
+   */
   install?: HostStatusInstallBlock;
   wiring?: HostStatusWiringBlock;
   capability?: HostStatusCapabilityBlock;
@@ -267,14 +270,12 @@ export function statusJson(input: {
   files: HostJsonFile[];
   nextSteps: string[];
   report: HostStatusReport;
-  /** 只有 --live 把本次实测结论写进 JSON；默认离线仍省略。 */
-  includeVerification?: boolean;
 }): HostJson {
   const hosts: HostJsonStatusHostEntry[] = input.report.hosts.map((entry) => {
     const { verification, ...rest } = entry;
     return {
       ...rest,
-      ...(input.includeVerification && verification ? { verification: verificationJson(verification) } : {}),
+      ...(verification ? { verification: verificationJson(verification) } : {}),
     };
   });
   return {
@@ -291,7 +292,7 @@ export function statusJson(input: {
     install: input.report.install,
     wiring: input.report.wiring,
     capability: input.report.capability,
-    ...(input.includeVerification ? { verification: verificationJson(input.report.verification) } : {}),
+    verification: verificationJson(input.report.verification),
     ...(input.report.registryProblem ? { registryProblem: input.report.registryProblem } : {}),
     hosts,
   };

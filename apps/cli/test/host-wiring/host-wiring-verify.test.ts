@@ -658,7 +658,7 @@ test("写后验证失败：退 1、partial 写 verified:false、不回滚，repa
   assert.equal(repaired.code, 0, f.lines.join("\n"));
 });
 
-test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification", () => {
+test("status 离线读上次 checks 和时间，退 1，JSON 带安全字段但不带 checks 原文", () => {
   const f = prepared();
   const ts = "2026-12-03T10:00:00.000Z";
   appendEntry(wiringRoot("project", f.projectRoot, f.home), {
@@ -672,8 +672,10 @@ test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification"
     projectRoot: f.projectRoot, home: f.home, json: true, env: {},
   });
   assert.equal(result.code, 1, "上次实测失败也是「证明不了」，离线不装绿");
-  const doc = JSON.parse(out.join("")) as { verification?: unknown };
-  assert.ok(!("verification" in doc), "默认离线的 JSON 不吐 verification");
+  const doc = JSON.parse(out.join("")) as { verification?: { state?: string; checkedAt?: string; checks?: unknown } };
+  assert.equal(doc.verification?.state, "failed", "退 1 的原因在文档里");
+  assert.equal(doc.verification?.checkedAt, ts);
+  assert.ok(!("checks" in (doc.verification ?? {})), "checks 原文（可能带 stderr）照旧不吐");
   assert.equal(result.report?.verification.state, "failed");
   assert.equal(result.report?.verification.checkedAt, ts);
   assert.match(err.join(""), /上次实测.*2026-12-03T10:00:00\.000Z/, "人话带上次结论和时间");

@@ -198,8 +198,6 @@ export function currentChecksForHost(
 }
 
 export interface BaselineLookup {
-  /** 最近一条带 units 的记录（其余字段照旧）。 */
-  entry: JournalEntry;
   /** 按 unit 跨 entry 合并后的基线。 */
   units: Record<string, string>;
   /** 最近一次真写这个文件的行没验证过（账本 written 但 verified 为 false）。 */
@@ -227,7 +225,7 @@ export function baselineEntryFor(
 ): BaselineLookup | null {
   const { entries } = readJournal(root);
   const units: Record<string, string> = {};
-  let latest: JournalEntry | undefined;
+  let sawUnits = false;
   let lastWriteUnverified = false;
   for (const entry of entries) {
     if (entry.host !== host) continue;
@@ -235,7 +233,7 @@ export function baselineEntryFor(
     if (!file) continue;
     if (entry.op !== "remove" && file.written) lastWriteUnverified = !file.verified;
     if (entry.units === undefined) continue;
-    latest = entry;
+    sawUnits = true;
     // remove 行按设计就不带 units（条目删光了），不能把它的空表当成「全都没写对」；
     // 只有写入方向且写后没验证过的行才是反向证据。
     if (entry.op !== "remove" && file.written && !file.verified) {
@@ -243,8 +241,8 @@ export function baselineEntryFor(
     }
     Object.assign(units, entry.units);
   }
-  if (!latest) return null;
-  return { entry: latest, units, lastWriteUnverified };
+  if (!sawUnits) return null;
+  return { units, lastWriteUnverified };
 }
 
 /** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */

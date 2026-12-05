@@ -106,7 +106,7 @@ test("写后验证没过：不把候选写进基线；repair 认得出是自己�
   });
   assert.equal(status.code, 1);
   const statusText = f.lines.join("\n");
-  assert.ok(statusText.includes("上次是我们写的条目，写后没通过验证"), "归因是自家未验证写入：" + statusText);
+  assert.ok(statusText.includes("这个文件上次我们写过但验证没通过"), "归因是自家未验证写入：" + statusText);
   assert.ok(!statusText.includes("可能是你手写的同名条目"), "不诬告用户手写");
 
   // repair：账本证明这个文件上次是我们写的、写后没验证，内容也认得出是本工具 → 按候选重写。
@@ -116,7 +116,7 @@ test("写后验证没过：不把候选写进基线；repair 认得出是自己�
   });
   assert.equal(r2.code, 0, lines2.join("\n"));
   const text = lines2.join("\n");
-  assert.ok(text.includes("上次是我们写的条目，写后没通过验证"), "repair 说清依据");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "repair 说清依据");
   assert.ok(!text.includes("没有写入记录"), "不再走「没有写入记录」那条死路");
   const rewritten = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
   assert.ok(rewritten.ok);
@@ -149,7 +149,7 @@ test("自家未验证写入：connect 仍然保留现场，只有 repair 会重�
   });
   assert.equal(r2.code, 1, "connect 不替用户决定覆盖");
   const text = lines2.join("\n");
-  assert.ok(text.includes("上次是我们写的条目，写后没通过验证"), "说清证据");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "说清证据");
   assert.ok(text.includes("ans host repair <宿主> 重写"), "点名下一步能跑的命令，参数位置给宿主");
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), wrong, "现场保留");
 });
@@ -170,7 +170,6 @@ test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也�
   const merged = baselineEntryFor(root, "claude", target, ["mcp:anysearch", "hook:SessionStart"]);
   assert.ok(merged);
   assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
-  assert.equal(merged.entry.id, "entry-partial", "记录本身仍取最近一条");
 
   // remove 行按设计 units 为空；写后没验证也不能当成「全都没写对」抹掉旧基线。
   appendEntry(root, {
@@ -210,7 +209,7 @@ test("写盘后验证失败的行是反向证据：不从更早账本借回旧�
   const r = await runHostOperation("connect", "claude", { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r.code, 1, lines.join("\n"));
   const text = lines.join("\n");
-  assert.ok(text.includes("上次是我们写的条目，写后没通过验证"), "按「自家未验证写入」归因，不借旧基线");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "按「自家未验证写入」归因，不借旧基线");
   assert.ok(!text.includes("你改过"), "旧基线不能把我们的写错判成用户改动");
 });
 

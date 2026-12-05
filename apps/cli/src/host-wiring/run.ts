@@ -1618,7 +1618,6 @@ function renderHostStatus(
       files: report.hosts.flatMap((entry) => entry.files),
       nextSteps: [...new Set(nextSteps)],
       report,
-      includeVerification: live,
     }), null, 2) + "\n");
   }
   return { code, report };

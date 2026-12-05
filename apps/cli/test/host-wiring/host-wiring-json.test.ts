@@ -463,8 +463,9 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   assert.equal(doc.hosts?.length, 1);
   assert.equal(doc.hosts?.[0].host, "claude");
   assert.ok(Array.isArray(doc.hosts?.[0].files));
-  assert.ok(!("verification" in (doc.hosts?.[0] ?? {})), "离线时省略 per-host verification，不是 null");
-  assert.ok(!("verification" in doc), "离线时 status --json 省略 verification，不是 null");
+  assert.equal(doc.hosts?.[0].verification?.state, "unchecked", "离线也给安全字段，脚本能按宿主分支");
+  assert.equal(doc.verification?.state, "unchecked", "顶层聚合结论离线也给");
+  assert.ok(!("checks" in (doc.verification ?? {})), "checks 原文照旧不进 JSON");
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "status 是只读快照，不给 afterHash");
     assert.ok(!("backup" in file), "status 没写过盘，不给 backup");
