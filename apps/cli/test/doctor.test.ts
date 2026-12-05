@@ -952,8 +952,11 @@ test("ans doctor：默认域（没配 toolRequires）不报 active 漏装，但�
     assert.equal(row!.state, "ready");
     assert.equal(
       row!.detail,
-      "search、doctor（装了但没在任何域里启用：ans，只供宿主直接读）",
+      "search、doctor（装了但没在任何域里启用：ans，只在 skills/synced/ 里，没进当前域的运行时工具筛选，也没放进任何 agent 的技能目录）",
     );
+    // #917: the note states only what is known. It must not say or suggest that a host can read
+    // the skill, or that it is enabled or loaded.
+    assert.doesNotMatch(row!.detail ?? "", /宿主|已启用|已加载/, row!.detail);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
@@ -1041,7 +1044,12 @@ test("ans doctor：一边 skill 清单损坏时报出清单读不出，且不吞
     assert.ok(row, "能力层要有「领域 skills.active」");
     const detail = row!.detail ?? "";
     assert.match(detail, /项目级清单读不出/, "损坏的那一边要报出清单读不出：" + detail);
-    assert.match(detail, /装了但没在任何域里启用：ans，只供宿主直接读/, "完好的用户级已装 skill 仍要被报出：" + detail);
+    assert.match(
+      detail,
+      /装了但没在任何域里启用：ans，只在 skills\/synced\/ 里，没进当前域的运行时工具筛选，也没放进任何 agent 的技能目录/,
+      "完好的用户级已装 skill 仍要被报出：" + detail,
+    );
+    assert.doesNotMatch(detail, /只供宿主直接读/, "不能把它说成宿主能读：" + detail);
     assert.equal(detail.includes("清单里没这几个名字"), false, "有一边清单读不出时不能断言另一侧没记：" + detail);
   } finally {
     process.chdir(prevCwd);

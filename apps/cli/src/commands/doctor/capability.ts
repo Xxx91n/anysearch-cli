@@ -695,8 +695,11 @@ function produceDomainRows(
       );
     }
     if (installedNotInAnyDomain.length > 0) {
+      // #917: say only what is known. skills/synced/ is AnySearch's own directory: nothing here
+      // says a host can read the skill, or that it is enabled or loaded.
       skillNotes.push(
-        `装了但没在任何域里启用：${installedNotInAnyDomain.join("、")}，只供宿主直接读`,
+        `装了但没在任何域里启用：${installedNotInAnyDomain.join("、")}，`
+        + `只在 ${MANAGED_SKILLS_REL_PATH} 里，没进当前域的运行时工具筛选，也没放进任何 agent 的技能目录`,
       );
     }
     const baseSkillsDetail = schema.skills.active.join("、") || "这个域没有启用技能";
