@@ -197,6 +197,13 @@ export function currentChecksForHost(
   return { entry, stale: latest !== null && latest.id !== entry.id };
 }
 
+export interface BaselineLookup {
+  /** 按 unit 跨 entry 合并后的基线。 */
+  units: Record<string, string>;
+  /** 最近一次真写这个文件的行没验证过（账本 written 但 verified 为 false）。 */
+  lastWriteUnverified: boolean;
+}
+
 /**
  * 冲突基线用：该宿主在该目标文件上、按 unit 合并后的写入记录。
  * remove 的 done 行故意不带 units（条目删光了，没有「我们写的内容」可言），
@@ -207,31 +214,35 @@ export function currentChecksForHost(
  * entry 合并，没写到的单元才不会丢基线、被误判成别人写的。某次写盘后验证
  * 失败的行（written 且 !verified）是反向证据：这行没记的单元这次没写对，
  * 不能从更早的账本里借一条旧基线回来。
+ * lastWriteUnverified 是给 repair 的另一条证据：最近一次真写这个文件的行
+ * 没验证过，内容认得出本工具又没有基线时，允许重写（见 plan.ts）。
  */
 export function baselineEntryFor(
   root: string,
   host: string,
   targetPath: string,
   unitIds: readonly string[],
-): JournalEntry | null {
+): BaselineLookup | null {
   const { entries } = readJournal(root);
-  const ours = entries.filter((e) =>
-    e.host === host
-    && e.units !== undefined
-    && e.files.some((file) => file.path === targetPath));
-  if (ours.length === 0) return null;
   const units: Record<string, string> = {};
-  for (const entry of ours) {
+  let sawUnits = false;
+  let lastWriteUnverified = false;
+  for (const entry of entries) {
+    if (entry.host !== host) continue;
+    const file = entry.files.find((record) => record.path === targetPath);
+    if (!file) continue;
+    if (entry.op !== "remove" && file.written) lastWriteUnverified = !file.verified;
+    if (entry.units === undefined) continue;
+    sawUnits = true;
     // remove 行按设计就不带 units（条目删光了），不能把它的空表当成「全都没写对」；
     // 只有写入方向且写后没验证过的行才是反向证据。
-    const unverifiedWrite = entry.op !== "remove" && entry.files.some((file) =>
-      file.path === targetPath && file.written && !file.verified);
-    if (unverifiedWrite) {
+    if (entry.op !== "remove" && file.written && !file.verified) {
       for (const id of unitIds) delete units[id];
     }
-    Object.assign(units, entry.units ?? {});
+    Object.assign(units, entry.units);
   }
-  return { ...ours[ours.length - 1]!, units };
+  if (!sawUnits) return null;
+  return { units, lastWriteUnverified };
 }
 
 /** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */

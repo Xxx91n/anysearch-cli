@@ -22,7 +22,7 @@ Research and fetch information from many sources, with persistent memory.
 - **research_web** — Deep research: returns merged results, with the citations in its text output, and an evidence check.
 - **recall_memory** — Look through research results already kept in local memory, using FTS5 keyword search; when they already answer the question, skip the repeat search.
 - **query_knowledge** — Search the organization's own knowledge base through the active domain's retrieval adapter.
-- **ans_chat** — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; it can also save selected stored materials as long-term knowledge (name a session or memory ids; there is no whole-archive mode). Without MCP: `ans chat -p` or `ans consolidate --session <id> | --memory <id>`.
+- **ans_chat** — Agent loop with retrieval augmentation: a conversation that can call several tools in a row; it can also save selected stored materials as long-term knowledge (name a session or memory ids; there is no whole-archive mode). Without MCP: `ans chat -p "<question>"` or `ans consolidate --session <id>` or `ans consolidate --memory <id>`.
 
 ## Decision tree
 

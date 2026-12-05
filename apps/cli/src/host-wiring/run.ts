@@ -9,7 +9,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
+import { resolveConfigHome, resolveLlmConfig, samePath } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
@@ -17,7 +17,7 @@ import {
   type HostStatusInstallBlock, type HostStatusInterruption, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
-import { PRODUCT_COMMANDS } from "../install-layout.js";
+import { PRODUCT_COMMANDS, quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -537,12 +537,45 @@ export function closeInterruptedRecord(
   return verified;
 }
 
+/**
+ * 一条 ans host 子命令的两种说法，一次算出来：
+ * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
+ * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
+ * shortcut: 只认 process.cwd() 判断要不要补 --project；doctor 传的是 ctx.cwd，真要把它的提示接进来，得沿调用链把 cwd 传下来。
+ */
+function hostCommandParts(
+  verb: string,
+  hostId: string,
+  opts: { projectRoot: string; extra?: readonly string[] },
+): { command?: string; hint: string } {
+  const base = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])].join(" ");
+  if (samePath(opts.projectRoot, process.cwd())) return { command: base, hint: base };
+  if (unsafeArgForShell(opts.projectRoot)) {
+    return { hint: `${base}（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）` };
+  }
+  const command = `${base} --project ${quoteForTargetShell(opts.projectRoot)}`;
+  return { command, hint: command };
+}
+
+/** status 的下一步：进程层失败时必须带 deep，否则重跑不到同一层。 */
+function repairParts(hostId: string, opts: { projectRoot: string; deep?: boolean }) {
+  return hostCommandParts("repair", hostId, {
+    projectRoot: opts.projectRoot,
+    extra: opts.deep ? ["--verify=deep"] : [],
+  });
+}
+
 /** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
  *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
-function interruptionNotice(pending: JournalEntry, hostId: string, writes: boolean): string {
+function interruptionNotice(
+  pending: JournalEntry,
+  hostId: string,
+  writes: boolean,
+  projectRoot: string,
+): string {
   return writes
     ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
-    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ans host repair ${hostId} 收尾。\n`;
+    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ${repairParts(hostId, { projectRoot }).hint} 收尾。\n`;
 }
 
 /** 该文件这次该动却没动：既没写，也没达到目标。 */
@@ -642,11 +675,19 @@ function abandonedBlock(files: HostPlan["files"], hint: string): string[] {
   return [`这次一起放弃的改动（${hint}）：`, ...lines];
 }
 
-/** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
-function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+/**
+ * 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。
+ * foreignKept 由调用方算好：同一份移除名单既在这里点名，也用于后面的结论句。
+ */
+function renderBlocked(
+  plan: HostPlan,
+  op: HostOp | "preview",
+  foreignKept: readonly string[],
+): string[] {
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
+    ...foreignKept,
     ...abandonedBlock(plan.files, "冲突处理完再跑一次"),
   ];
 }
@@ -806,7 +847,7 @@ export async function runHostOperation(
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
   const plan: HostPlan = registryProblem === null
-    ? computePlan(host, effectiveMode, { projectRoot, home, env })
+    ? computePlan(host, effectiveMode, { projectRoot, home, env, repairOwnWrites: op === "repair" })
     : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
@@ -868,7 +909,8 @@ export async function runHostOperation(
     return { code, plan };
   };
   // nextSteps 只放能直接跑的命令；散文待办留在人话（stderr）。
-  const repairStep = `ans host repair ${host.id}`;
+  const repairStep = repairParts(host.id, { projectRoot }).command;
+  const repairSteps = repairStep ? [repairStep] : [];
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
   // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态。
@@ -888,13 +930,13 @@ export async function runHostOperation(
       for (const file of broken) {
         human(`  ! ${file.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
       }
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host, env)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
       human(`发现上次 ${interruptedBefore.op} 没做完（${interruptedBefore.ts} 开始的那次）；本次按当前文件现状续收。\n`);
     } else if (pendingInterruption) {
-      human(interruptionNotice(pendingInterruption, host.id, writes));
+      human(interruptionNotice(pendingInterruption, host.id, writes, projectRoot));
     }
     for (const line of renderPlan(plan, effectiveMode)) human(line + "\n");
     if (blocked) {
@@ -907,7 +949,7 @@ export async function runHostOperation(
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
       if (!verifyInterruptedRecord(plan, interruptedBefore, human).ok) {
         human(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-        return finish(1, [repairStep]);
+        return finish(1, repairSteps);
       }
       human("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
       return finish(0);
@@ -916,7 +958,7 @@ export async function runHostOperation(
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       const lead = foreignKept.length > 0 ? FOREIGN_KEPT_PHRASE : "没有要改的条目";
       human(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     if (writes) {
       human(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
@@ -932,7 +974,7 @@ export async function runHostOperation(
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
-    for (const line of renderBlocked(plan, op)) human(line + "\n");
+    for (const line of renderBlocked(plan, op, foreignKept)) human(line + "\n");
     return finish(1);
   }
 
@@ -978,17 +1020,17 @@ export async function runHostOperation(
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
       human(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
     // 移除撞上别人的同名条目时照样点名保留，不让用户只看到「文件没动」以为清干净了。
     if (pendingInterruption) {
       for (const line of foreignKept) human(line + "\n");
-      human(interruptionNotice(pendingInterruption, host.id, false));
+      human(interruptionNotice(pendingInterruption, host.id, false, projectRoot));
       human(foreignKept.length > 0
         ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}，${INTERRUPTION_PHRASE.real}；${UNTOUCHED_PHRASE.real}。\n`
         : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；${INTERRUPTION_PHRASE.real}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
     // 不能只说「幂等」让人以为清干净了。
@@ -1038,7 +1080,7 @@ export async function runHostOperation(
   };
 
   if (pendingInterruption) {
-    human(interruptionNotice(pendingInterruption, host.id, true));
+    human(interruptionNotice(pendingInterruption, host.id, true, projectRoot));
   }
 
   human(`${opLabel} ${host.id}——改动如下（每个文件写前先备份原文）：\n`);
@@ -1185,12 +1227,12 @@ export async function runHostOperation(
       line = `${opLabel} 停在写前重读：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (stop?.kind === "post-rename") {
       for (const one of abandonedBlock(stop.remaining, "查完上面这个错再跑一次")) human(one + "\n");
-      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错。查完这个错再跑一次本命令（或 ans host repair ${host.id}）就能续上。\n`;
+      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错。查完这个错再跑一次本命令（或 ${repairParts(host.id, { projectRoot }).hint}）就能续上。\n`;
     } else {
-      line = `${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
+      line = `${opLabel} 中途失败：有文件没写完。运行 ${hostCommandParts("status", host.id, { projectRoot }).hint} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
     }
     human(line);
-    return finish(1, [repairStep]);
+    return finish(1, repairSteps);
   }
 
   // ---- 写后验证 ----
@@ -1255,9 +1297,9 @@ export async function runHostOperation(
     human(removedPaths.size > 0
       ? `${opLabel}删完但验证没全过：文件还在或删没删不确认，看上面 ! 的行；备份在，可修复。\n`
       : `${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
-    return finish(1, [repairStep]);
+    return finish(1, repairSteps);
   }
-  human(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ans host ${op} ${host.id} --verify=${verifyLevel}。\n`);
+  human(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ${hostCommandParts(op, host.id, { projectRoot, extra: [`--verify=${verifyLevel}`] }).hint}。\n`);
   return finish(1);
 }
 
@@ -1460,6 +1502,8 @@ function renderHostStatus(
   };
   const rendered: RenderedHost[] = [];
   const nextSteps: string[] = [];
+  /** 只给人话另起一行的验证失败下一步；中断的提示已经印在接线段里。 */
+  const verificationSteps: string[] = [];
   for (const host of hosts) {
     const registryProblem = registryProblems.get(host.id);
     if (registryProblem) {
@@ -1490,7 +1534,8 @@ function renderHostStatus(
         reason: interruptionReason(interrupted.op, files),
       };
       attention = true;
-      nextSteps.push(`ans host repair ${host.id}`);
+      const interruptStep = repairParts(host.id, { projectRoot }).command;
+      if (interruptStep) nextSteps.push(interruptStep);
     }
     let verification: HostStatusVerificationBlock;
     if (live) {
@@ -1500,7 +1545,21 @@ function renderHostStatus(
     } else {
       verification = verificationFromHistory(host, projectRoot, home);
     }
-    if (live && verification.state === "failed") attention = true;
+    // Design: 离线 status 也用上次实测结论定退码 — 红绿要能当结论，而且「上次跑过且
+    // 失败」不是「没查」；只有 unchecked（从没跑过/结论已失效）才保持 0。
+    if (verification.state === "failed") {
+      attention = true;
+      // 退 1 就得给一条能直接跑的命令，而且要把失败的那层带上参数：repair 默认只验
+      // 会话层，拿裸命令重跑会把进程层的红洗成绿。计划本身有冲突 / 中断时 repair
+      // 也修不了，提示已经由冲突行或中断提示给出，这里不重复推。
+      if (!conflict && !interruption) {
+        const processFailed = verification.checks?.some((check) =>
+          check.layer === "process" && check.state === "failed") ?? false;
+        const parts = repairParts(host.id, { projectRoot, deep: processFailed });
+        if (parts.command) nextSteps.push(parts.command);
+        verificationSteps.push(parts.hint);
+      }
+    }
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
       host: host.id,
       // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。
@@ -1570,7 +1629,7 @@ function renderHostStatus(
     }
     if (item.interruption) {
       const view = item.interruption.view;
-      lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ans host repair ${host.id} 续上`);
+      lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ${repairParts(host.id, { projectRoot }).hint} 续上`);
     }
     for (const file of entry.files) {
       for (const unit of file.units) {
@@ -1597,6 +1656,7 @@ function renderHostStatus(
   for (const { host, entry } of rendered) {
     lines.push(statusVerificationLine(host.id, entry.verification, live));
   }
+  for (const step of verificationSteps) lines.push(`下一步：${step}`);
 
   human(lines.join("\n") + "\n");
   if (opts.json) {
@@ -1608,7 +1668,6 @@ function renderHostStatus(
       files: report.hosts.flatMap((entry) => entry.files),
       nextSteps: [...new Set(nextSteps)],
       report,
-      includeVerification: live,
     }), null, 2) + "\n");
   }
   return { code, report };

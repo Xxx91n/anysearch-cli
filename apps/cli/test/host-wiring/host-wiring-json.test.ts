@@ -302,6 +302,20 @@ test("remove 的原因：基线一致不给，改过才给 modified", async () =
   assert.equal(modifiedUnit?.reason, "modified");
 });
 
+test("remove 无基线但内容等于候选：按规则表同样不给 reason", async () => {
+  const f = fixture();
+  // 手写但逐字等于候选：没有写入记录，也没有「为什么不是候选」可说。
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: [], env: {} } },
+  }, null, 2));
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const run = await runJson(f, "remove", "claude", { dryRun: true });
+  assert.ok(run.doc);
+  const unit = unitsOf(run.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
+  assert.equal(unit?.action, "remove");
+  assert.ok(!("reason" in (unit ?? {})), "等于候选时 reason 为空");
+});
+
 test("Windows 含 % 的参数不写可复现 command（cmd 会展开）", async (t) => {
   if (process.platform !== "win32") {
     t.skip("只有 Windows 的 cmd 会展开 %");
@@ -449,8 +463,9 @@ test("status：先有结构再渲染；单宿主 hosts 长度 1 且顶层 host �
   assert.equal(doc.hosts?.length, 1);
   assert.equal(doc.hosts?.[0].host, "claude");
   assert.ok(Array.isArray(doc.hosts?.[0].files));
-  assert.ok(!("verification" in (doc.hosts?.[0] ?? {})), "离线时省略 per-host verification，不是 null");
-  assert.ok(!("verification" in doc), "离线时 status --json 省略 verification，不是 null");
+  assert.equal(doc.hosts?.[0].verification?.state, "unchecked", "离线也给安全字段，脚本能按宿主分支");
+  assert.equal(doc.verification?.state, "unchecked", "顶层聚合结论离线也给");
+  assert.ok(!("checks" in (doc.verification ?? {})), "checks 原文照旧不进 JSON");
   for (const file of doc.files) {
     assert.ok(!("afterHash" in file), "status 是只读快照，不给 afterHash");
     assert.ok(!("backup" in file), "status 没写过盘，不给 backup");

@@ -12,7 +12,7 @@ import { computePlan } from "../../src/host-wiring/plan.js";
 import { runHostOperation } from "./run-without-probes.js";
 import { runHostStatus, runHostStatusLive } from "../../src/host-wiring/run.js";
 import { verifyHost } from "../../src/host-wiring/verify/index.js";
-import { readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
+import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/journal.js";
 import { fixture } from "./materials.js";
 
 const ROW_ID = "whole-file-fixture";
@@ -107,6 +107,26 @@ test("整文件 conflict：内容既不是候选也没基线 → 保留现场，
   });
   assert.equal(result.code, 1);
   assert.equal(readFileSync(targetPath(f), "utf8"), "# 用户手写的\n");
+});
+
+test("整文件：自家写后没验证也不自动重写（账本证据是文件级的）", (t) => {
+  const f = fixture();
+  register(t, row());
+  writeTarget(f, "# 写坏了的规则档\n");
+  appendEntry(wiringRoot("project", f.projectRoot, f.home), {
+    id: "unverified-whole-file", ts: new Date().toISOString(), op: "connect", host: ROW_ID,
+    status: "partial",
+    files: [{ path: targetPath(f), scope: "project", written: true, verified: false }],
+    units: {},
+  });
+
+  const repaired = computePlan(row(), "repair", {
+    projectRoot: f.projectRoot, home: f.home, env: {}, repairOwnWrites: true,
+  });
+  const unit = repaired.files[0].units[0];
+  assert.equal(unit.action, "conflict", "整文件不凭文件级证据覆盖");
+  assert.match(unit.note, /不自动覆盖/);
+  assert.equal(readFileSync(targetPath(f), "utf8"), "# 写坏了的规则档\n");
 });
 
 test("整文件：同内容不同行尾（CRLF）不算 modified，也不重写", async (t) => {

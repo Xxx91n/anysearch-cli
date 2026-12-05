@@ -334,7 +334,7 @@ test("preview / connect --dry-run 有没续上的中断：退 1，不打印绿�
   const preview = await runHostOperation("preview", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
   assert.equal(preview.code, 1, "同一份现场，preview 不能说无需改动");
   const text = f.lines.join("\n");
-  assert.match(text, /先跑 ans host repair claude 收尾/, "点名先收尾");
+  assert.match(text, /先跑 ans host repair claude .*收尾/, "点名先收尾");
   assert.ok(!text.includes("无需改动"), "不打印幂等绿句");
   const dry = await runHostOperation("connect", "claude", {
     stdout: f.out, projectRoot: f.projectRoot, home: f.home, dryRun: true,
@@ -390,7 +390,7 @@ test("connect 真跑有中断、又没活干：退 1 并让人先跑 repair（�
   const real = await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
   assert.equal(real.code, 1, f.lines.join("\n"));
   const text = f.lines.join("\n");
-  assert.match(text, /先跑 ans host repair claude 收尾/, "点名先收尾");
+  assert.match(text, /先跑 ans host repair claude .*收尾/, "点名先收尾");
   assert.ok(!text.includes("没有需要改动的条目（幂等）"), "不拿幂等话术冒充完成");
 });
 

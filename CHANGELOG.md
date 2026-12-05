@@ -1,3 +1,21 @@
+## Unreleased — #893: 安装票收口
+
+一句话说清：**`ans host status` 离线读到上次实测失败也退 1；`ans host repair` 肯重写「自己写过、写后没验证」的条目（写前备份）；`remove` 撞上别人的同名条目、又有别的文件冲突时也点名保留；`remove` 内容等于候选时不再多给 `reason`；技能文件里的 consolidate 命令不再带 shell 管道。**
+
+### Changed
+
+- **离线 `status` 退码与文档**（`run.ts`、`report.ts`）：上次实测 `failed` 和 `--live` 现跑失败一样算「证明不了」，退 1；`unchecked`（从没跑过或结论已失效）仍退 0。`--json` 离线也带 `verification` 的安全字段（state / detail / checkedAt），脚本能看到是哪家、为什么红；`nextSteps` 给出 `ans host repair <宿主>`（进程层失败带 `--verify=deep`，不被会话层的绿洗掉；计划有冲突或中断时不重复推），人话也另起一行 `下一步：…`，`checks` 原文照旧剥掉。提示里的命令统一补 `--project`（目标目录不等于当前目录时）；项目路径含 cmd 会展开的 `%` 时只留人话说明，不给拼不出来的命令。
+- **`repair` 的自家未验证写入**（`plan.ts`、`journal.ts`）：账本里最近一次写文件是 `written` 但 `verified` 为 false、内容认得出本工具、又没有基线时，`repair` 按候选重写并先备份原文。证据是文件级的：同一文件里认得出本工具、又没有基线的单元会一起重写；整文件单元（规则档）不自动覆盖。`connect` 仍保留现场。
+- **`remove` 的早退报告**（`run.ts`）：foreign 条目和别的冲突同时出现时也点名「同名但不是本工具的条目，保留不动」，不只列冲突。
+- **`remove` 的 `reason`**（`plan.ts`）：无基线但内容逐字等于候选时按规则表不给 `modified`。
+- **能力表**（`apps/plugin/src/capabilities.ts` 与生成的 `skills/ans/SKILL.md`）：`ans consolidate --session <id>` 和 `--memory <id>` 拆成两条，`ans chat -p` 补上 `"<question>"` 占位；渲染出的每条 `cliCommands` 都是能直接跑的单条命令，不再带 shell 管道。
+- **测试隔离**（`apps/cli/test/doctor-host.test.ts`）：两条 codex 夹具显式注入 `env: {}`，不再读进程环境、写用户真实的 `CODEX_HOME`。
+
+### Tests
+
+- `apps/cli/test/host-wiring/host-wiring-accounting.test.ts`：自家未验证写入由 repair 重写、connect 保留现场；文件级证据的文案说清范围。
+- `host-wiring-remove.test.ts`：foreign + 语法坏的早退点名；`host-wiring-json.test.ts`：等于候选时没有 `reason`，离线 `status --json` 带安全字段；`host-wiring-verify.test.ts`：离线失败退 1 且文档给出原因。
+
 ## Unreleased — #864: 深研换题接上宿主模型
 
 一句话说清：**配了 `ANS_LLM_*` 的机器，`research_web` 每跑完一轮就问一次模型：「看着这一轮的结果，下一句该搜什么」。模型只回一句检索词，这句话就是下一轮的问句。没配模型、模型 3 秒没回、回了空、回了已经问过的话——就停，已经拿到的结果照常返回。换题出任何岔子都只让深研少跑一轮，不会让这次检索报错。**

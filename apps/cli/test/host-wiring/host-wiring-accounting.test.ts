@@ -18,6 +18,14 @@ function journalLines(root: string): JournalEntry[] {
     .trimEnd().split("\n").filter(Boolean).map((line) => JSON.parse(line) as JournalEntry);
 }
 
+/** 测试读 mcp.json：只取 mcpServers.anysearch，顺便验证形状存在。 */
+function anysearchEntry(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || !("mcpServers" in value)) return undefined;
+  const servers = value.mcpServers;
+  if (servers === null || typeof servers !== "object" || !("anysearch" in servers)) return undefined;
+  return servers.anysearch;
+}
+
 test("repair 续收中断的 remove：新记的 op 仍是 remove，下一次 repair 不会接回去", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
@@ -68,7 +76,7 @@ test("repair 续收中断的 remove：新记的 op 仍是 remove，下一次 rep
   assert.equal(settingsValue.hooks?.PostToolUse, undefined, "resumed remove finished");
 });
 
-test("写后验证没过：不把候选写进基线，下一轮按「没有写入记录」归因而不是「你改过」", async () => {
+test("写后验证没过：不把候选写进基线；repair 认得出是自己写的那份并重写", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
   writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
@@ -92,15 +100,58 @@ test("写后验证没过：不把候选写进基线，下一轮按「没有写�
   assert.equal(failedEntry.units?.["mcp:anysearch"], undefined, "验证失败的候选不能入基线");
   assert.ok(failedEntry.units?.["hook:PreToolUse"], "验证通过的单元照常入基线");
 
-  // 下一轮：mcp 的内容是我们写的但没验证通过、又没有更早基线 → 诚实说「没有写入记录」。
+  // status 不能把这份「我们自己写的、写后没验证」的内容说成用户手写的。
+  const status = runHostStatus(["claude"], {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home, env: {},
+  });
+  assert.equal(status.code, 1);
+  const statusText = f.lines.join("\n");
+  assert.ok(statusText.includes("这个文件上次我们写过但验证没通过"), "归因是自家未验证写入：" + statusText);
+  assert.ok(!statusText.includes("可能是你手写的同名条目"), "不诬告用户手写");
+
+  // repair：账本证明这个文件上次是我们写的、写后没验证，内容也认得出是本工具 → 按候选重写。
   const lines2: string[] = [];
   const r2 = await runHostOperation("repair", "claude", {
     stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home,
   });
-  assert.equal(r2.code, 1, lines2.join("\n"));
+  assert.equal(r2.code, 0, lines2.join("\n"));
   const text = lines2.join("\n");
-  assert.ok(text.includes("没有写入记录"), "归因是没有写入记录");
-  assert.ok(!text.includes("你改过"), "不诬告用户改过");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "repair 说清依据");
+  assert.ok(!text.includes("没有写入记录"), "不再走「没有写入记录」那条死路");
+  const rewritten = parseJsonc(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"));
+  assert.ok(rewritten.ok);
+  assert.deepEqual(
+    anysearchEntry(rewritten.value),
+    { command: "ans-mcp", args: [], env: {} },
+  );
+});
+
+test("自家未验证写入：connect 仍然保留现场，只有 repair 会重写", async () => {
+  const f = fixture();
+  writeProjectFile(f.projectRoot, "mcp.json", MCP_JSON_WITH_COMMENT);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const wrong = JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: ["--not-the-candidate"], env: {} } },
+  }, null, 2);
+  const r1 = await runHostOperation("connect", "claude", {
+    stdout: f.out, projectRoot: f.projectRoot, home: f.home,
+    write: {
+      writeFile: (path, text) => {
+        writeFileSync(path, path.includes("mcp.json") ? wrong : text, "utf8");
+      },
+    },
+  });
+  assert.equal(r1.code, 1);
+
+  const lines2: string[] = [];
+  const r2 = await runHostOperation("connect", "claude", {
+    stdout: (t) => lines2.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(r2.code, 1, "connect 不替用户决定覆盖");
+  const text = lines2.join("\n");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "说清证据");
+  assert.ok(text.includes("ans host repair <宿主> 重写"), "点名下一步能跑的命令，参数位置给宿主");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), wrong, "现场保留");
 });
 
 test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也不丢旧基线", () => {
@@ -119,7 +170,6 @@ test("baselineEntryFor 按 unit 跨 entry 合并：中断行只带一部分也�
   const merged = baselineEntryFor(root, "claude", target, ["mcp:anysearch", "hook:SessionStart"]);
   assert.ok(merged);
   assert.deepEqual(merged.units, { "mcp:anysearch": "A2", "hook:SessionStart": "B" });
-  assert.equal(merged.id, "entry-partial", "其余字段仍取最近一条");
 
   // remove 行按设计 units 为空；写后没验证也不能当成「全都没写对」抹掉旧基线。
   appendEntry(root, {
@@ -159,7 +209,7 @@ test("写盘后验证失败的行是反向证据：不从更早账本借回旧�
   const r = await runHostOperation("connect", "claude", { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
   assert.equal(r.code, 1, lines.join("\n"));
   const text = lines.join("\n");
-  assert.ok(text.includes("没有写入记录"), "按「没有写入记录」归因");
+  assert.ok(text.includes("这个文件上次我们写过但验证没通过"), "按「自家未验证写入」归因，不借旧基线");
   assert.ok(!text.includes("你改过"), "旧基线不能把我们的写错判成用户改动");
 });
 

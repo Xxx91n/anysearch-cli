@@ -6,6 +6,9 @@
 // 永不进文档——可能带着别的工具的键和用户手写的值；要前后差异只给
 // beforeHash / afterHash / backup。dry-run 不给 backup，afterHash 按计划后的
 // 文本算；status 是只读快照，只给 beforeHash。
+// command 是可省略字段：拿不到可复现命令时（Windows 参数含 %、直接调库没传
+// argv）整个字段不给，不拿占位命令冒充。退出码只表达「做到 / 证明不了 / 用法」：
+// status 离线读到的上次实测 failed 也退 1，不因为没现跑就装绿。
 
 import type { HostOp, JournalCheck } from "./journal.js";
 import { shortHash } from "./journal.js";
@@ -147,7 +150,10 @@ export interface HostJsonBase {
 }
 
 export interface HostJson extends HostJsonBase {
-  /** status 才有的四块与按宿主分组；离线时省略 verification（不是 null）。 */
+  /**
+   * status 才有的四块与按宿主分组。verification 离线也在：退码会跟着上次实测
+   * 结论走，脚本得能看到是哪家、什么原因；checks 原文照旧剥掉。
+   */
   install?: HostStatusInstallBlock;
   wiring?: HostStatusWiringBlock;
   capability?: HostStatusCapabilityBlock;
@@ -264,14 +270,12 @@ export function statusJson(input: {
   files: HostJsonFile[];
   nextSteps: string[];
   report: HostStatusReport;
-  /** 只有 --live 把本次实测结论写进 JSON；默认离线仍省略。 */
-  includeVerification?: boolean;
 }): HostJson {
   const hosts: HostJsonStatusHostEntry[] = input.report.hosts.map((entry) => {
     const { verification, ...rest } = entry;
     return {
       ...rest,
-      ...(input.includeVerification && verification ? { verification: verificationJson(verification) } : {}),
+      ...(verification ? { verification: verificationJson(verification) } : {}),
     };
   });
   return {
@@ -288,7 +292,7 @@ export function statusJson(input: {
     install: input.report.install,
     wiring: input.report.wiring,
     capability: input.report.capability,
-    ...(input.includeVerification ? { verification: verificationJson(input.report.verification) } : {}),
+    verification: verificationJson(input.report.verification),
     ...(input.report.registryProblem ? { registryProblem: input.report.registryProblem } : {}),
     hosts,
   };

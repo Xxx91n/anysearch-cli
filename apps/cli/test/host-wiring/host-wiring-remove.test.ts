@@ -409,6 +409,24 @@ test("remove --dry-run 撞上别人的同名条目：退 0、单独点名、不�
   assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "零字节改动");
 });
 
+test("remove 撞上 foreign 又撞上另一个文件语法坏：早退报告也点名保留", async () => {
+  const f = fixture();
+  const foreign = JSON.stringify({
+    mcpServers: { anysearch: { command: "bash run-ans-mcp.sh" } },
+  }, null, 2);
+  writeProjectFile(f.projectRoot, "mcp.json", foreign);
+  writeProjectFile(f.projectRoot, ".claude/settings.json", "{ 这不是 JSON");
+  const lines: string[] = [];
+  const result = await runHostOperation("remove", "claude", {
+    stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home,
+  });
+  assert.equal(result.code, 1, "语法坏仍然是阻塞，退 1");
+  const text = lines.join("\n");
+  assert.ok(text.includes("同名但不是本工具的条目，保留不动"), "早退也点名 foreign，不只列冲突");
+  assert.ok(text.includes("语法解析失败"), "另一个文件的冲突照常列");
+  assert.equal(readFileSync(join(f.projectRoot, "mcp.json"), "utf8"), foreign, "一个字节都没动");
+});
+
 test("remove 撞上别人的同名条目且存在未收尾中断：真跑和 dry-run 都退 1 且点名保留", async () => {
   const f = fixture();
   const foreign = JSON.stringify({
