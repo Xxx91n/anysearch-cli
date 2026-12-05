@@ -6,6 +6,9 @@
 // 永不进文档——可能带着别的工具的键和用户手写的值；要前后差异只给
 // beforeHash / afterHash / backup。dry-run 不给 backup，afterHash 按计划后的
 // 文本算；status 是只读快照，只给 beforeHash。
+// command 是可省略字段：拿不到可复现命令时（Windows 参数含 %、直接调库没传
+// argv）整个字段不给，不拿占位命令冒充。退出码只表达「做到 / 证明不了 / 用法」：
+// status 离线读到的上次实测 failed 也退 1，不因为没现跑就装绿。
 
 import type { HostOp, JournalCheck } from "./journal.js";
 import { shortHash } from "./journal.js";

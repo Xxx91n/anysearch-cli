@@ -102,6 +102,7 @@ test("produceHost: 离线时翻上次验证结论，ok 翻 ready、failed 翻 fa
     const connected = await runHostOperation("connect", "codex", {
       projectRoot: project,
       home,
+      env: {},
       stdout: () => {},
       verifyIo: false,
     });
@@ -231,6 +232,7 @@ test("produceHost: 账本里查不到证据时仍是未检查，不报失败", a
     const connected = await runHostOperation("connect", "codex", {
       projectRoot: project,
       home,
+      env: {},
       stdout: () => {},
       verifyIo: false,
     });

@@ -49,7 +49,7 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     mcpTool: "ans_chat",
-    cliCommands: ["ans chat -p", "ans consolidate --session <id> | --memory <id>"],
+    cliCommands: ["ans chat -p", "ans consolidate --session <id>", "ans consolidate --memory <id>"],
     purpose: "Agent loop with retrieval augmentation: a conversation that can call several tools in a row; it can also save selected stored materials as long-term knowledge (name a session or memory ids; there is no whole-archive mode).",
     trigger: "The work needs several tools in a row, or the results are worth keeping and you can name the scope: a session or memory ids",
   },

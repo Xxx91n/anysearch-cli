@@ -643,10 +643,11 @@ function abandonedBlock(files: HostPlan["files"], hint: string): string[] {
 }
 
 /** 冲突/阻塞的早退报告（非 dry-run：计划没打印过，冲突要在这里列）。 */
-function renderBlocked(plan: HostPlan, op: HostOp | "preview"): string[] {
+function renderBlocked(plan: HostPlan, op: HostOp | "preview", mode: PlanMode): string[] {
   return [
     `发现问题，这次${opLabelOf(op)}没有动任何文件（先处理下面这些再来）：`,
     ...conflictLines(plan),
+    ...(mode === "remove" ? foreignKeptLines(plan) : []),
     ...abandonedBlock(plan.files, "冲突处理完再跑一次"),
   ];
 }
@@ -806,7 +807,7 @@ export async function runHostOperation(
   const effectiveMode: PlanMode = op === "repair" && interruptedBefore ? interruptedBefore.op : mode;
   // 坏行给一份空计划：--json 不能把注定不写的单元当成要做的改动吐出去。
   const plan: HostPlan = registryProblem === null
-    ? computePlan(host, effectiveMode, { projectRoot, home, env })
+    ? computePlan(host, effectiveMode, { projectRoot, home, env, repairOwnWrites: op === "repair" })
     : { host, projectRoot, home, files: [] };
   // 先算结论，再定退出码：拦住的东西、要做的改动、移除时保留的别人条目都从同一份计划来。
   const blocked = planHasConflicts(plan);
@@ -932,7 +933,7 @@ export async function runHostOperation(
 
   // ---- 冲突/不安全：先报告，整体退出，一个字节不写 ----
   if (blocked) {
-    for (const line of renderBlocked(plan, op)) human(line + "\n");
+    for (const line of renderBlocked(plan, op, effectiveMode)) human(line + "\n");
     return finish(1);
   }
 
@@ -1500,7 +1501,8 @@ function renderHostStatus(
     } else {
       verification = verificationFromHistory(host, projectRoot, home);
     }
-    if (live && verification.state === "failed") attention = true;
+    // 红绿就是结论：上次实测失败和这次现跑失败一样算「证明不了」，离线也不装绿。
+    if (verification.state === "failed") attention = true;
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
       host: host.id,
       // status 是只读快照：只给 beforeHash，不给 afterHash / backup（没有发生过写入）。

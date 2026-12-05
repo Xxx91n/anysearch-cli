@@ -41,6 +41,11 @@ export interface UnitPlan {
   reason?: HostReason;
   /** 人话说明（预览/报告直接用）。 */
   note: string;
+  /**
+   * 内部证据：这行冲突是我们自己上次写的、写后没通过验证（账本 written 但
+   * verified 为 false），repair 可以重写。不进 --json，也不参与其它方向的判定。
+   */
+  ownUnverifiedWrite?: boolean;
 }
 
 export interface FilePlan {
@@ -87,6 +92,8 @@ function classifyDifference(
 function connectDecision(
   state: DifferenceState,
   wholeFile = false,
+  mode: PlanMode = "connect",
+  ownUnverifiedWrite = false,
 ): { action: UnitActionKind; reason?: HostReason; note: string } {
   switch (state) {
     case "missing": return { action: "add", note: "还没有我们的条目，准备新增" };
@@ -94,12 +101,28 @@ function connectDecision(
     case "stale-ours": return { action: "replace", note: "是我们上次写的老版本，准备更新为新候选" };
     // 认得本工具但没基线，和「基线对不上」是同一类事实：都不是我们上次写的那份。
     // 整文件没有 command 可认，说「认得出命令」就是假话，按「文件已存在」说。
-    case "unrecorded": return {
-      action: "conflict", reason: "modified",
-      note: wholeFile
-        ? "文件已存在，内容既不是候选也没有写入记录——保留现场，不覆盖"
-        : "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
-    };
+    case "unrecorded": {
+      // 账本能证明这行是我们写的（written 但没验证过）且内容认得出本工具、没有基线：
+      // repair 按日志证据重写；connect 仍保留现场，但别再把我们自己的写说成用户手写。
+      if (ownUnverifiedWrite) {
+        const what = wholeFile ? "文件" : "条目";
+        return mode === "repair"
+          ? {
+            action: "replace",
+            note: `上次是我们写的${what}，写后没通过验证——按当前候选重写（原内容在备份里）`,
+          }
+          : {
+            action: "conflict", reason: "modified",
+            note: `上次是我们写的${what}，写后没通过验证——保留现场，不覆盖（跑 ans host repair 重写）`,
+          };
+      }
+      return {
+        action: "conflict", reason: "modified",
+        note: wholeFile
+          ? "文件已存在，内容既不是候选也没有写入记录——保留现场，不覆盖"
+          : "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目）——保留现场，不覆盖",
+      };
+    }
     case "modified": return {
       action: "conflict", reason: "modified",
       note: wholeFile
@@ -339,13 +362,18 @@ function hostsSharingPath(
   return [...sharing];
 }
 
-/** 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。 */
+/**
+ * 计算（预览用）计划。mode 决定 remove 语义；connect/repair 差异语义一致。
+ * repairOwnWrites：当前命令是 repair 时传 true——中断续收会按原操作方向传 mode，
+ * 但「自家写后没验证」的重写仍然只在 repair 里放行。
+ */
 export function computePlan(
   host: HostDef,
   mode: PlanMode,
-  opts: { projectRoot: string; home: string; env: NodeJS.ProcessEnv },
+  opts: { projectRoot: string; home: string; env: NodeJS.ProcessEnv; repairOwnWrites?: boolean },
 ): HostPlan {
   const { projectRoot, home, env } = opts;
+  const decisionMode: PlanMode = opts.repairOwnWrites ? "repair" : mode;
   const plan: HostPlan = { host, projectRoot, home, files: [] };
   for (const file of host.files) {
     const absPath = hostFilePath(file, projectRoot, home, env);
@@ -456,16 +484,21 @@ export function computePlan(
         if (presence.oursCanonical === undefined) {
           filePlan.units.push({ unit, action: "n/a", note: "没有我们的条目，无事可做（幂等）" });
         } else {
-          const modified = baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
-          const noRecord = baselineCanonical === undefined;
+          // 规则表：内容等于候选就按 remove 走、reason 不给——没有「为什么不是候选」可解释。
+          const sameAsCandidate = presence.oursCanonical === candidateCanonical;
+          const modified = !sameAsCandidate
+            && baselineCanonical !== undefined && presence.oursCanonical !== baselineCanonical;
+          const noRecord = !sameAsCandidate && baselineCanonical === undefined;
           filePlan.units.push({
             unit, action: "remove", ownership: presence.ownership,
             reason: modified || noRecord ? "modified" : undefined,
-            note: modified
-              ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
-              : noRecord
-                ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
-                : "按接线证明移除本工具条目",
+            note: sameAsCandidate
+              ? "条目就是候选内容，按接线证明移除，原内容在备份里"
+              : modified
+                ? "条目跟上次我们写的不一样（你改过），仍按接线证明移除，原内容在备份里"
+                : noRecord
+                  ? "认得出本工具的命令，但没有写入记录（可能是你手写的同名条目），仍按接线证明移除，原内容在备份里"
+                  : "按接线证明移除本工具条目",
           });
         }
         continue;
@@ -473,13 +506,16 @@ export function computePlan(
       // connect / repair：差异语义一致（这条分支上 repair 只补「缺」和更新「老」；冲突只报不修。
       // 中断的 remove 会让 run.ts 传 remove 进来，于是走上面 mode === "remove" 那条分支）。
       const state = classifyDifference(presence.oursCanonical, candidateCanonical, baselineCanonical);
-      const decision = connectDecision(state, unit.type === "whole-file");
+      // 账本里最近一次写这个文件的行没验证过，且当前内容认得出是我们、又没有基线。
+      const ownUnverifiedWrite = state === "unrecorded" && last?.lastWriteUnverified === true;
+      const decision = connectDecision(state, unit.type === "whole-file", decisionMode, ownUnverifiedWrite);
       filePlan.units.push({
         unit,
         action: decision.action,
         ownership: presence.ownership,
         reason: decision.reason,
         note: decision.note,
+        ...(ownUnverifiedWrite ? { ownUnverifiedWrite: true } : {}),
       });
     }
     plan.files.push(filePlan);

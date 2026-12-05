@@ -213,7 +213,7 @@ export function baselineEntryFor(
   host: string,
   targetPath: string,
   unitIds: readonly string[],
-): JournalEntry | null {
+): (JournalEntry & { units: Record<string, string>; lastWriteUnverified?: boolean }) | null {
   const { entries } = readJournal(root);
   const ours = entries.filter((e) =>
     e.host === host
@@ -231,7 +231,18 @@ export function baselineEntryFor(
     }
     Object.assign(units, entry.units ?? {});
   }
-  return { ...ours[ours.length - 1]!, units };
+  // 最近一次真正写这个文件的行没验证过：这是「我们自己写的、但不知道写成了什么」
+  // 的证据，repair 只凭这条才肯重写认得出本工具、又没有基线的内容。
+  let lastWriteUnverified = false;
+  for (const entry of entries) {
+    if (entry.host !== host || entry.op === "remove") continue;
+    const file = entry.files.find((record) => record.path === targetPath);
+    if (file?.written) lastWriteUnverified = !file.verified;
+  }
+  return {
+    ...ours[ours.length - 1]!, units,
+    ...(lastWriteUnverified ? { lastWriteUnverified: true } : {}),
+  };
 }
 
 /** 从已读的 entry 里找最后一条没做完的操作（status != done）。 */

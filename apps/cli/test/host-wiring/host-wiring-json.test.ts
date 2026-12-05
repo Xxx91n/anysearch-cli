@@ -302,6 +302,20 @@ test("remove 的原因：基线一致不给，改过才给 modified", async () =
   assert.equal(modifiedUnit?.reason, "modified");
 });
 
+test("remove 无基线但内容等于候选：按规则表同样不给 reason", async () => {
+  const f = fixture();
+  // 手写但逐字等于候选：没有写入记录，也没有「为什么不是候选」可说。
+  writeProjectFile(f.projectRoot, "mcp.json", JSON.stringify({
+    mcpServers: { anysearch: { command: "ans-mcp", args: [], env: {} } },
+  }, null, 2));
+  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
+  const run = await runJson(f, "remove", "claude", { dryRun: true });
+  assert.ok(run.doc);
+  const unit = unitsOf(run.doc, "mcp.json").find((u) => u.id === "mcp:anysearch");
+  assert.equal(unit?.action, "remove");
+  assert.ok(!("reason" in (unit ?? {})), "等于候选时 reason 为空");
+});
+
 test("Windows 含 % 的参数不写可复现 command（cmd 会展开）", async (t) => {
   if (process.platform !== "win32") {
     t.skip("只有 Windows 的 cmd 会展开 %");

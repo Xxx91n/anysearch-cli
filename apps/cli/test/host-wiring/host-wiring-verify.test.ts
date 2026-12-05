@@ -671,7 +671,7 @@ test("status 离线读上次 checks 和时间，但 JSON 仍省略 verification"
     stdout: (text) => out.push(text), stderr: (text) => err.push(text),
     projectRoot: f.projectRoot, home: f.home, json: true, env: {},
   });
-  assert.equal(result.code, 0, "上次失败只展示，不改默认离线的退码");
+  assert.equal(result.code, 1, "上次实测失败也是「证明不了」，离线不装绿");
   const doc = JSON.parse(out.join("")) as { verification?: unknown };
   assert.ok(!("verification" in doc), "默认离线的 JSON 不吐 verification");
   assert.equal(result.report?.verification.state, "failed");
