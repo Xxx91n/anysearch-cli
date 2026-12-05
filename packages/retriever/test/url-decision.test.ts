@@ -200,6 +200,13 @@ test("non-Latin sites peel the same as ASCII ones", () => {
   assert.deepEqual(hostCandidates("例え.中国を見る").map((c) => c.host), ["xn--r8jz45g.xn--fiqs8s"]);
 });
 
+test("an NFD tail does not stall the shave", () => {
+  // Marks ride on the letter they belong to: the shave stops at the site's
+  // own Latin/ASCII letters only, so a combining voiced mark glued onto the
+  // tail (か\u3099) is still prose and gets shaved until the site shows.
+  assert.deepEqual(hostCandidates("evil.中国か\u3099く").map((c) => c.host), ["evil.xn--fiqs8s"]);
+});
+
 test("long tails and bounded caps", () => {
   // A shave that walks the whole sentence and hits the site is the point, not
   // a bug: the bound only stops a paragraph from being walked rune by rune.

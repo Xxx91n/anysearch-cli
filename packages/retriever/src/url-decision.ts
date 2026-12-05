@@ -61,11 +61,14 @@ const SCHEME_URL = /(?<![\w+.-])https?:\/\/[^\s<>"'`]+/gi;
 const SCHEME_PREFIX = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//;
 // Latin-script letters and marks are one word with their ASCII core
 // (`münchen`, `café`, and café spelled NFD); any other script rammed against
-// ASCII (`看example`) is prose around the domain. One site-rune character
-// class, four consumers: the bare matcher, the glue test, the peel, the shave.
+// ASCII (`看example`) is prose around the domain. The word class answers the
+// bare matcher and the glue test. The peel and shave stop where the Latin or
+// ASCII front of a site begins, which is its own predicate: a mark rides on
+// the letter it belongs to and never ends the prose side alone, so an NFD
+// tail (か\u3099) is prose there while the word class still accepts the letter.
 const SITE_RUNE_SOURCE = "[\\p{Script=Latin}\\p{M}A-Za-z0-9-]";
 const SITE_RUNE = new RegExp("^" + SITE_RUNE_SOURCE + "$", "u");
-const LATIN_LABEL = SITE_RUNE_SOURCE;
+const SITE_STOP = new RegExp("^[\\p{Script=Latin}A-Za-z0-9-]$", "u");
 
 // Bare candidates: at least two dot-separated runs, optional port and path. The
 // path stops at any non-ASCII byte, so `看example.com/a这个` yields
@@ -74,7 +77,7 @@ const LATIN_LABEL = SITE_RUNE_SOURCE;
 // from reading the domain half of an email address. Labels are only
 // shape-matched here; `bareHost` decides whether the shape is a host.
 const BARE_DOMAIN = new RegExp(
-  "(?<![A-Za-z0-9@._-])" + LATIN_LABEL + "+(?:\\." + LATIN_LABEL + "+)+(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff\\u{10000}-\\u{10FFFF}]*)?",
+  "(?<![A-Za-z0-9@._-])" + SITE_RUNE_SOURCE + "+(?:\\." + SITE_RUNE_SOURCE + "+)+(?::\\d+)?(?:/[^\\s<>\"'`\\u0080-\\uffff\\u{10000}-\\u{10FFFF}]*)?",
   "gu",
 );
 
@@ -137,7 +140,7 @@ function emailFront(text: string, start: number): boolean {
 function stripProsePrefix(run: string): string {
   let at = 0;
   for (const ch of run) {
-    if (SITE_RUNE.test(ch)) break;
+    if (SITE_STOP.test(ch)) break;
     at += ch.length;
   }
   return at === 0 ? "" : run.slice(at);
@@ -283,9 +286,10 @@ function shaveToTld(authority: string): string | null {
   const candidates: string[] = [];
   for (let d = dots.length - 1; d >= 0; d--) candidates.push(runes.slice(0, dots[d]).join(""));
   for (let cut = runes.length - 1; cut > lastDot + 1; cut--) {
-    // Latin and ASCII runes are the site's own tail (config.toml stays a file):
-    // shaving stops when the runes it would cut off stop being other-script prose.
-    if (SITE_RUNE.test(runes[cut])) break;
+    // The site's own tail begins at its first Latin/ASCII letter or digit
+    // (config.toml stays a file). Marks ride on the letter they belong to, so
+    // a combining tail (か\u3099) is still prose here and gets shaved off.
+    if (SITE_STOP.test(runes[cut])) break;
     candidates.push(runes.slice(0, cut).join(""));
   }
   let attempts = 0;
