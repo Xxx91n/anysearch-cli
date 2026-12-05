@@ -181,7 +181,7 @@ frontmatter 是 YAML mapping，`name` 是 1–64 位小写字母数字加单连�
 拷过去——放在哪，看这个 agent 当前的官方文档。这一步 `ans skill` 不替你做。
 
 `ans skill` 和 `ans host` 是两回事。`ans skill` 是技能安装器，管的是你自己带来的 skill 目录，落在 `skills/synced/`。
-`ans host connect` 写的是 AnySearch 自己的接线：MCP 注册和钩子；对 instruction 宿主，是一份只读的 `SKILL.md`，教 agent 跑 `ans` CLI
+`ans host connect` 写的是 AnySearch 自己的接线；对 instruction 宿主，是一份只读的 `SKILL.md`，教 agent 跑 `ans` CLI
 （见下面的「已验证 Agent 宿主」一节）。
 
 ## 信息源怎么连、能干什么

@@ -163,7 +163,7 @@ recording its source and commit. It is not a package manager and does not execut
 
 **To use an installed skill in an agent**, copy the skill's own folder — all of it, not only `SKILL.md`, and not the whole `skills/synced/` folder — to the place that agent's current official documentation names. `ans skill` does not do this copy for you.
 
-`ans skill` and `ans host` are two separate things. `ans skill` is the skill installer: it manages the skill folders you bring, under `skills/synced/`. `ans host connect` writes AnySearch's own wiring into a host — MCP registration and hooks, and for the instruction hosts one read-only `SKILL.md` that teaches the agent the `ans` CLI (see the "Verified Agent Hosts" section below).
+`ans skill` and `ans host` are two separate things. `ans skill` manages the skill folders you bring, under `skills/synced/`. `ans host connect` writes AnySearch's own wiring into a host; for the instruction hosts that is one read-only `SKILL.md` that teaches the agent the `ans` CLI (see the "Verified Agent Hosts" section below).
 
 ## Provider Connections & Capabilities
 
