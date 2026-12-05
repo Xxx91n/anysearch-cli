@@ -76,6 +76,13 @@ overrides:
   '@deepseek-ai/dsh-user-approval': 'catalog:'
   '@deepseek-ai/dsh-util-values': 'catalog:'
   '@deepseek-ai/dsh-workspace': 'catalog:'
+  # PI 是 agent 内核，四个包必须同版。catalog 记已批准版本，overrides 把这四名
+  # 连直接带传递一起按到 catalog 值；升版只改 catalog 四行加重生成锁文件。
+  # 漂移由 scripts/check-pi-version.mjs 在 CI 的 check-build 里拦（#909）。
+  '@earendil-works/pi-agent-core': 'catalog:'
+  '@earendil-works/pi-ai': 'catalog:'
+  '@earendil-works/pi-coding-agent': 'catalog:'
+  '@earendil-works/pi-telemetry': 'catalog:'
 
 # /: dsh 上游依赖族钉版——catalog 单点承载版本号，overrides 逐名枚举
 # 把全树（直接+传递）强制收敛到 catalog 值。直接依赖在 apps/dsh-plugin 用 catalog: 引用。
@@ -103,3 +110,8 @@ catalog:
   '@deepseek-ai/dsh-user-approval': 0.2.2-rc.1
   '@deepseek-ai/dsh-util-values': 0.2.2-rc.1
   '@deepseek-ai/dsh-workspace': 0.2.2-rc.1
+  # PI 族：同一版、同一真源。升版只动这四行（脚本不存版本字面量）。
+  '@earendil-works/pi-agent-core': 1.8.0
+  '@earendil-works/pi-ai': 1.8.0
+  '@earendil-works/pi-coding-agent': 1.8.0
+  '@earendil-works/pi-telemetry': 1.8.0

@@ -68,6 +68,10 @@ jobs:
         run: node scripts/check-version-lockstep.mjs
       - name: Docs install check — every documented install is the single package
         run: node scripts/check-docs-install.mjs
+      # Design: like the lockstep pair, no lane `if` — a docs-only PR can still
+      # touch the catalog, and this step only reads files (no node_modules).
+      - name: PI version check — catalog, ten declarations and lockfile converge
+        run: node scripts/check-pi-version.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         run: pnpm -w turbo check
       - name: "Test — all packages (node:test discovery, full truth)"
