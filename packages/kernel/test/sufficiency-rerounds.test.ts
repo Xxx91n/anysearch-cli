@@ -126,7 +126,9 @@ async function run(value: unknown) {
       return { query: "gap", mode: "fast", results: [] };
     },
   };
-  const streamFn = (() => { throw new Error("Incorrect API key provided: sk-live-123456"); }) as any;
+  const streamFn = (() => {
+    throw new Error("Incorrect API key provided: sk-live-123456 for ANS_LLM_CONTEXT_WINDOW");
+  }) as any;
   const gate = new SufficiencyEvaluator({
     retriever: retriever as any,
     domain: domainWith(),
@@ -148,6 +150,7 @@ async function run(value: unknown) {
   const log = chunks.join("");
   assert(log.includes("请求失败"), "a throw is named as a request failure");
   assert(!log.includes("sk-live-123456"), "the provider's key is redacted from the diagnostic");
+  assert(log.includes("ANS_LLM_CONTEXT_WINDOW"), "the setting name stays readable");
   assert(searches === 0, "a failed gap call buys no search");
 }
 

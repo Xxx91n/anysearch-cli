@@ -209,8 +209,8 @@ export async function generateRebuiltSummary(
   ));
   const usage = collected.usage;
   // A summary must not be built from a fragment: an `error` event, a cut-off, a
-  // throw and a no-terminal stream all land here. `truncated` is then reported
-  // so the caller can separate "cut off" from "provider failed".
+  // throw and a no-terminal stream all land here. `truncated` says the answer is
+  // incomplete; a throw carries it too, so the caller cannot tell it from a cut-off.
   if (collected.failed || collected.truncated) {
     return {
       text: "",
