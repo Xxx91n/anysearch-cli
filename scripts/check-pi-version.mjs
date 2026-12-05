@@ -7,8 +7,9 @@
 // `catalog:`, and pnpm-lock.yaml must resolve every reference to that same base
 // version. The ten manifest declarations are also part of the pin: removing one
 // is a change the gate should see, not a silent shrink of the surface it
-// watches. A workspace manifest without a name cannot be scanned at all, so it
-// stops the check (exit 2) instead of passing unseen.
+// watches. A nameless package.json never reaches the manifest list, so a PI
+// declaration in it would pass unseen; the gate stops (exit 2) instead, even
+// when that directory declares no PI package.
 //
 // Usage:
 //   node scripts/check-pi-version.mjs
