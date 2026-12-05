@@ -907,8 +907,8 @@ Search keys and the `ans_chat` LLM key resolve the same way: environment first,
 then the user credential file — the plaintext, owner-only
 `~/.ans/credentials.json` that `ans auth set <provider>` writes. This server
 rereads that file before every search and never writes it (#301, #715), so
-hosts that inherit their environment (the usual `mcp.json` / `config.toml`
-registration) need no `env` block, and an edited file needs no server restart.
+hosts that inherit their environment (the usual `mcp.json` / `.mcp.json` /
+`config.toml` registration) need no `env` block, and an edited file needs no server restart.
 `ans auth` reports which source supplies each key; `GLOSSARY.md` carries the
 file's definition and protection, `docs/ans-layout.md` its position.
 
