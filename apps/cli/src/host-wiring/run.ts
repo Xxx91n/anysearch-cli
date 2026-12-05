@@ -17,7 +17,7 @@ import {
   type HostStatusInstallBlock, type HostStatusInterruption, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
-import { PRODUCT_COMMANDS, quoteForTargetShell } from "../install-layout.js";
+import { PRODUCT_COMMANDS, quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -538,16 +538,50 @@ export function closeInterruptedRecord(
 }
 
 /**
- * 能直接跑的 repair 命令：写给人照抄，所以目标目录不等于当前目录时补 --project，
- * 可选带 --verify=deep（进程层失败时必须带，否则重跑不到同一层）。
+ * 能直接跑的 ans host 子命令：目标目录不等于当前目录时补 --project。
+ * 项目路径含 cmd 会展开的 `%` 时返回 undefined——宁可少给一条命令，也不给人
+ * 一条可能落到别的目录的复制品（和 --json 的 command 字段同一个边界）。
  */
-function repairCommand(hostId: string, opts: { projectRoot: string; deep?: boolean }): string {
-  const parts = [`ans host repair ${hostId}`];
-  if (opts.deep) parts.push("--verify=deep");
+function hostCommand(
+  verb: string,
+  hostId: string,
+  opts: { projectRoot: string; extra?: readonly string[] },
+): string | undefined {
+  const parts = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])];
   if (resolve(opts.projectRoot) !== resolve(process.cwd())) {
+    if (unsafeArgForShell(opts.projectRoot)) return undefined;
     parts.push(`--project ${quoteForTargetShell(opts.projectRoot)}`);
   }
   return parts.join(" ");
+}
+
+/** 命令拼不出来时的人话兜底：说清在哪儿跑、为什么不给可复制的命令。 */
+function hostCommandHint(
+  verb: string,
+  hostId: string,
+  opts: { projectRoot: string; extra?: readonly string[] },
+): string {
+  return hostCommand(verb, hostId, opts)
+    ?? `ans host ${verb} ${hostId}${opts.extra?.length ? " " + opts.extra.join(" ") : ""}`
+      + "（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）";
+}
+
+/** status 的下一步：进程层失败时必须带 deep，否则重跑不到同一层。 */
+function repairCommand(
+  hostId: string,
+  opts: { projectRoot: string; deep?: boolean },
+): string | undefined {
+  return hostCommand("repair", hostId, {
+    projectRoot: opts.projectRoot,
+    extra: opts.deep ? ["--verify=deep"] : [],
+  });
+}
+
+function repairHint(hostId: string, opts: { projectRoot: string; deep?: boolean }): string {
+  return hostCommandHint("repair", hostId, {
+    projectRoot: opts.projectRoot,
+    extra: opts.deep ? ["--verify=deep"] : [],
+  });
 }
 
 /** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
@@ -560,7 +594,7 @@ function interruptionNotice(
 ): string {
   return writes
     ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
-    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ${repairCommand(hostId, { projectRoot })} 收尾。\n`;
+    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ${repairHint(hostId, { projectRoot })} 收尾。\n`;
 }
 
 /** 该文件这次该动却没动：既没写，也没达到目标。 */
@@ -895,6 +929,7 @@ export async function runHostOperation(
   };
   // nextSteps 只放能直接跑的命令；散文待办留在人话（stderr）。
   const repairStep = repairCommand(host.id, { projectRoot });
+  const repairSteps = repairStep ? [repairStep] : [];
 
   // ---- 注册表坏数据：先拦下，别把「根本没写」算成「无需改动」 ----
   // Design: 坏行退 1（不是 2）——用法没错，只是证明不了目标状态。
@@ -914,7 +949,7 @@ export async function runHostOperation(
       for (const file of broken) {
         human(`  ! ${file.absPath}：计划后的内容算不出来（内部编辑失败）——这次不算预览成功\n`);
       }
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     human(`预览（${opLabelOf(op)}）——宿主 ${host.id}（${host.title}，${hostLocation(host, env)}），项目 ${projectRoot}，本次不会写任何文件：\n`);
     if (interruptedBefore) {
@@ -933,7 +968,7 @@ export async function runHostOperation(
       // 结论得跟真跑一致，不能同一份现场一边说「会收尾」一边说「无需改动」。
       if (!verifyInterruptedRecord(plan, interruptedBefore, human).ok) {
         human(`${closeoutFailedLine("结论：")}${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-        return finish(1, [repairStep]);
+        return finish(1, repairSteps);
       }
       human("结论：上次没做完的操作已验证到位；文件不用改，真跑只会补一条收尾日志（dry-run 不写）。\n");
       return finish(0);
@@ -942,7 +977,7 @@ export async function runHostOperation(
       // renderPlan 上面已经逐单元把别人条目点名了；结论句同步说明保留，不重复刷列表行。
       const lead = foreignKept.length > 0 ? FOREIGN_KEPT_PHRASE : "没有要改的条目";
       human(`结论：${lead}，${INTERRUPTION_PHRASE["dry-run"]}；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     if (writes) {
       human(`结论：会改上面这些；${UNTOUCHED_PHRASE["dry-run"]}。\n`);
@@ -1004,7 +1039,7 @@ export async function runHostOperation(
       }
       // 收尾没验过就是证明不了：不退 0，也不掉进「幂等」话术（那是假绿）。
       human(`${closeoutFailedLine(`修复 ${host.id}：`)}${UNTOUCHED_PHRASE.real}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     // 接线本身没活干，但上次的操作没收尾：这也不是「结束了」，跟 dry-run 一样退 1。
     // 移除撞上别人的同名条目时照样点名保留，不让用户只看到「文件没动」以为清干净了。
@@ -1014,7 +1049,7 @@ export async function runHostOperation(
       human(foreignKept.length > 0
         ? `${opLabelOf(op)} ${host.id}：${FOREIGN_KEPT_PHRASE}，${INTERRUPTION_PHRASE.real}；${UNTOUCHED_PHRASE.real}。\n`
         : `${opLabelOf(op)} ${host.id}：没有需要改动的条目，${UNTOUCHED_PHRASE.real}；${INTERRUPTION_PHRASE.real}。\n`);
-      return finish(1, [repairStep]);
+      return finish(1, repairSteps);
     }
     // 移除撞上别人的同名条目：foreign 本来就不是我们的，退 0，但必须单独点名，
     // 不能只说「幂等」让人以为清干净了。
@@ -1211,12 +1246,12 @@ export async function runHostOperation(
       line = `${opLabel} 停在写前重读：${stop.path} 没动，这次不再往下写；重新跑一次本命令会按当前磁盘重新算。\n`;
     } else if (stop?.kind === "post-rename") {
       for (const one of abandonedBlock(stop.remaining, "查完上面这个错再跑一次")) human(one + "\n");
-      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错。查完这个错再跑一次本命令（或 ${repairCommand(host.id, { projectRoot })}）就能续上。\n`;
+      line = `${opLabel} 写到一半停了：${stop.path} 已经写成新内容，收尾时报错。查完这个错再跑一次本命令（或 ${repairHint(host.id, { projectRoot })}）就能续上。\n`;
     } else {
-      line = `${opLabel} 中途失败：有文件没写完。运行 ans host status ${host.id} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
+      line = `${opLabel} 中途失败：有文件没写完。运行 ${hostCommandHint("status", host.id, { projectRoot })} 查看中断位置；备份和已写文件都有记录，修复可以继续。\n`;
     }
     human(line);
-    return finish(1, [repairStep]);
+    return finish(1, repairSteps);
   }
 
   // ---- 写后验证 ----
@@ -1281,9 +1316,9 @@ export async function runHostOperation(
     human(removedPaths.size > 0
       ? `${opLabel}删完但验证没全过：文件还在或删没删不确认，看上面 ! 的行；备份在，可修复。\n`
       : `${opLabel}写完但验证没全过：条目内容跟预期对不上，看上面 ! 的行；备份在，可修复。\n`);
-    return finish(1, [repairStep]);
+    return finish(1, repairSteps);
   }
-  human(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ans host ${op} ${host.id} --verify=${verifyLevel}。\n`);
+  human(`${opLabel}写完，但装完验证没全过：配置已经落盘，看上面 ! 的行；修好后再跑 ${hostCommandHint(op, host.id, { projectRoot, extra: [`--verify=${verifyLevel}`] })}。\n`);
   return finish(1);
 }
 
@@ -1518,7 +1553,8 @@ function renderHostStatus(
         reason: interruptionReason(interrupted.op, files),
       };
       attention = true;
-      nextSteps.push(repairCommand(host.id, { projectRoot }));
+      const interruptStep = repairCommand(host.id, { projectRoot });
+      if (interruptStep) nextSteps.push(interruptStep);
     }
     let verification: HostStatusVerificationBlock;
     if (live) {
@@ -1539,8 +1575,8 @@ function renderHostStatus(
         const processFailed = verification.checks?.some((check) =>
           check.layer === "process" && check.state === "failed") ?? false;
         const step = repairCommand(host.id, { projectRoot, deep: processFailed });
-        nextSteps.push(step);
-        verificationSteps.push(step);
+        if (step) nextSteps.push(step);
+        verificationSteps.push(step ?? repairHint(host.id, { projectRoot, deep: processFailed }));
       }
     }
     const entry: HostStatusHostEntry & { verification: HostStatusVerificationBlock } = {
@@ -1612,7 +1648,7 @@ function renderHostStatus(
     }
     if (item.interruption) {
       const view = item.interruption.view;
-      lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ${repairCommand(host.id, { projectRoot })} 续上`);
+      lines.push(`  ! 上次 ${view.op} 中断（${view.ts}）：${item.interruption.reason}——先跑 ${repairHint(host.id, { projectRoot })} 续上`);
     }
     for (const file of entry.files) {
       for (const unit of file.units) {
