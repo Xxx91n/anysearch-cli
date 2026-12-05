@@ -205,6 +205,34 @@ test("ans llm set 的用户配置文件坏时先说修文件（#914）", async (
   });
 });
 
+test("ans llm set 的用户配置文件读不出来时先说检查权限（#914）", async () => {
+  await withCleanHome(async (home) => {
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    mkdirSync(join(home, ".ans", "config.toml"), { recursive: true });
+    process.env.ANS_LLM_BASE_URL = "https://custom.example/v1";
+    const { code, out } = await capture(() => runLlm(["set", "openai", "gpt-5"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /user config file cannot be read; check its permissions or path/);
+    assert.doesNotMatch(out, /cannot be parsed/, "a directory is not a TOML parse failure");
+  });
+});
+
+test("ans llm set 两层 api 都坏时先修生效的环境变量（#914）", async () => {
+  await withCleanHome(async (home) => {
+    mkdirSync(join(home, ".ans"), { recursive: true });
+    writeFileSync(
+      join(home, ".ans", "config.toml"),
+      '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://custom.example/v1"\napi = ""\n',
+      "utf8",
+    );
+    process.env.ANS_LLM_API = "grpc";
+    const { code, out } = await capture(() => runLlm(["set", "anthropic", "claude-sonnet-4-6"]));
+    assert.equal(code, 2, out);
+    assert.match(out, /change ANS_LLM_API to chat \/ messages \/ responses/);
+    assert.doesNotMatch(out, /add a line api|change api =/, "env wins, so fixing env is enough to start now");
+  });
+});
+
 test("ans llm set 的文件 baseUrl + env 坏 api 时让人改环境变量（#914）", async () => {
   await withCleanHome(async (home) => {
     mkdirSync(join(home, ".ans"), { recursive: true });

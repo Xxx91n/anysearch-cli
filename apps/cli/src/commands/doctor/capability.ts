@@ -32,15 +32,13 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { existsSync } from "node:fs";
 import { domainSearchDirs } from "../../db";
 import {
+  apiValueProblems,
   BASE_URL_SOURCE,
   bindingCommand,
   bindingRetarget,
   displayEndpoint,
-  invalidApiValueLayers,
   LLM_API_VALUES,
   llmKeyLabel,
-  MODELS_COMMAND,
-  modelsCommand,
   normalizeBindingEndpoint,
   providerLabel,
   PROJECT_LLM_KEYS,
@@ -56,6 +54,7 @@ import {
   type LlmValueDiagnosticKind,
   type ResolvedLlmConfig,
 } from "../../config-llm";
+import { MODELS_COMMAND, modelsCommand } from "../llm-text.js";
 import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";
 import { probeDetail, probeState } from "../../probe-report";
@@ -515,7 +514,7 @@ async function produceModelRows(
   // 只有最终没有生效的 api 才值得说；某层写了非法值、下层又给了合法值时，
   // 配置本身是可用的，不能提示成「当前值坏了」。
   const invalidApiLayers = llm.api === undefined
-    ? invalidApiValueLayers(llm).map((layer) => LLM_LAYER_TEXT[layer])
+    ? apiValueProblems(llm).map((problem) => LLM_LAYER_TEXT[problem.layer])
     : [];
   // 只有 provider/model 都在、base_url 也在、却没有合法 api 时，模型配置才失败。
   const endpointBlocked = configured && Boolean(llm.baseUrl && !llm.api);

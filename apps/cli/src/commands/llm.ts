@@ -14,13 +14,11 @@ import {
   type CredentialFileContents,
   type LlmConfigFileStatus,
   type ResolvedLlmConfig,
+  apiValueProblems,
   BASE_URL_SOURCE,
   displayEndpoint,
-  invalidApiValueLayers,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,
-  MODELS_COMMAND,
-  modelsCommand,
   readUserCredentials,
   resolveConfigHome,
   STORE_KEY_COMMAND,
@@ -31,6 +29,7 @@ import {
   projectConfigPath,
   writeUserLlmConfig,
 } from "../config-llm";
+import { MODELS_COMMAND, modelsCommand } from "./llm-text.js";
 
 /** The six file states, spelled exactly as the listing prints them (#579). */
 const LLM_FILE_STATUS_LABELS: Record<LlmConfigFileStatus, string> = {
@@ -195,21 +194,28 @@ export async function runLlm(args: string[]): Promise<number> {
     });
     if (cfg.baseUrl && !cfg.api) {
       if (cfg.configFiles.user.status === "broken") {
-        process.stderr.write("The user config file cannot be parsed; fix it first (ans doctor shows the line)\n");
+        const unreadable = cfg.configFiles.user.diagnostics.some(
+          (diagnostic) => diagnostic.kind === "unreadable",
+        );
+        process.stderr.write(unreadable
+          ? "The user config file cannot be read; check its permissions or path\n"
+          : "The user config file cannot be parsed; fix it first (ans doctor shows the line)\n");
         return 2;
       }
-      const invalidLayers = invalidApiValueLayers(cfg);
-      const invalidApi = invalidLayers.length > 0;
+      const problems = apiValueProblems(cfg);
+      const invalidApi = problems.length > 0;
       const sourceLayer = cfg.sources.baseUrl;
-      const fixLayer = invalidLayers[0] ?? sourceLayer;
+      let fixLayer = sourceLayer;
+      if (problems.some((problem) => problem.layer === "env")) fixLayer = "env";
+      else if (problems.some((problem) => problem.layer === "user")) fixLayer = "user";
       const apiValues = LLM_API_VALUES.join(" / ");
-      const apiList = "\"" + LLM_API_VALUES[0] + "\" (or " + LLM_API_VALUES.slice(1).join(" / ") + ")";
       // TOML forbids defining the same key twice: an invalid value must be
       // changed, only a missing one can be added.
-      const fileFix = (invalidApi ? "change api = " : "add a line api = ") + apiList +
+      const fileFix = (invalidApi ? "change api = " : "add a line api = ") +
+        JSON.stringify(LLM_API_VALUES[0]) + " (or " + LLM_API_VALUES.slice(1).join(" / ") + ")" +
         (sourceLayer === "user" ? " under [llm]" : " in " + BASE_URL_SOURCE.user + " under [llm]");
       const envFix = invalidApi ? "change ANS_LLM_API to " + apiValues : "set ANS_LLM_API=" + apiValues;
-      const fix = fixLayer === "env" ? envFix : fileFix;
+      const fix = fixLayer === "user" ? fileFix : envFix;
       // `set` takes no --llm.* flags, so the endpoint can only be env or user.
       const source = sourceLayer === "user" ? BASE_URL_SOURCE.user : BASE_URL_SOURCE.env;
       process.stderr.write("Custom endpoint from " + source + (invalidApi ? " has an invalid api value" : " is missing api") +
