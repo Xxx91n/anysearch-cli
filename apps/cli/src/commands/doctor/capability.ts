@@ -695,9 +695,10 @@ function produceDomainRows(
       );
     }
     if (installedNotInAnyDomain.length > 0) {
-      // Design: doctor 看不见 agent 的技能目录，所以这句不替宿主下结论，只指路到 ans skill --help。
+      // Design: doctor 看不见 agent 的技能目录：一条只报查得到的，一条只指路到 ans skill --help，两件事不拼成一句。
       skillNotes.push(
-        `装了但没在任何域里启用：${installedNotInAnyDomain.join("、")}，想让 agent 用上得自己拷过去，见 ans skill --help`,
+        `装了但没在任何域里启用：${installedNotInAnyDomain.join("、")}`,
+        "要 agent 读，拷到 agent 的技能目录，见 ans skill --help",
       );
     }
     const baseSkillsDetail = schema.skills.active.join("、") || "这个域没有启用技能";
