@@ -237,29 +237,30 @@ function step1TaskParity() {
   report("pass", "task parity: check/test implemented in all packages");
 }
 
+// Version lockstep has exactly one implementation (scripts/check-version-lockstep.mjs,
+// also run in CI's check-build). Spawn it instead of re-deriving the comparison here.
+function stepVersionLockstep() {
+  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-version-lockstep.mjs")], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
+  if (res.error) fail("check-version-lockstep spawn error: " + res.error.message);
+  if (res.status !== 0) {
+    fail("version lockstep gate red (exit " + res.status + ")" + (res.stderr ? ":\n" + String(res.stderr).trim() : "; see the [FAIL] lines above"));
+  }
+  report("pass", "version lockstep: workspace + inline versions match the root package.json");
+}
+
 function stepStaticAssertions() {
   // task-parity gate runs first — turbo skip-if-absent masks missing check/test scripts, so parity is asserted here before anything else.
   step1TaskParity();
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. workspace package versions must match the root package.json version, the single source of truth.
-  const releaseVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
-  if (typeof releaseVersion !== "string" || releaseVersion.length === 0) {
-    fail("root package.json has no version — cannot check the workspace version lockstep");
-  }
+  // 1a. version lockstep: every workspace manifest, MCP_CLIENT_VERSION and the dsh inline
+  // version must match the root package.json version. One implementation, shared with CI.
+  stepVersionLockstep();
   const published = [];
   for (const rel of PKG_DIRS) {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
-    if (pkg.version !== releaseVersion) {
-      fail(`${rel}/package.json version ${pkg.version} != root ${releaseVersion} — every workspace package must match the root package.json version`);
-    }
-    if (pkg.private === true) continue;
-    published.push(rel);
-    if (pkg.engines?.node !== NODE_FLOOR) {
-      fail(`${rel}/package.json engines.node != ${JSON.stringify(NODE_FLOOR)} (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
-    }
+    if (pkg.private !== true) published.push(rel);
   }
-  report("pass", `all ${PKG_DIRS.length} packages match root version ${releaseVersion}`);
   report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
 
   // 1b. dual-era: kernel and retriever must both export
