@@ -317,10 +317,26 @@ test("a regex class containing /* does not swallow the rest of the file", () => 
   assert.match(run.stdout, /regex-class\.ts:2: direct import of @earendil-works\/pi-ai/);
 });
 
+test("a regex class with characters before /* does not swallow the rest of the file", () => {
+  const run = check({
+    "packages/kernel/src/regex-class-prefix.ts": 'const RE = /x[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /regex-class-prefix\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
 test("a string's slash and unclosed bracket do not stop a block comment", () => {
   const run = check({
     "packages/kernel/src/string-comment.ts":
       'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a string ending in a slash and bracket does not stop a block comment", () => {
+  const run = check({
+    "packages/kernel/src/string-bracket.ts":
+      'const m = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });

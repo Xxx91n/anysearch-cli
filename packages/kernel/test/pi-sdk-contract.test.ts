@@ -30,8 +30,10 @@ test("the installed SDK satisfies the first-load contract", async () => {
 });
 
 test("a cached load is re-checked for the next purpose", async () => {
-  await loadPiCodingAgent("summary");
-  await loadPiCodingAgent("agent");
+  const summarySdk = await loadPiCodingAgent("summary");
+  assert.equal(summarySdk.CURRENT_SESSION_VERSION, PI_SESSION_FORMAT_VERSION);
+  const agentSdk = await loadPiCodingAgent("agent");
+  assert.equal(agentSdk, summarySdk, "the second purpose reuses the cached module");
 });
 
 test("a format version mismatch is reported as a dependency mismatch", () => {

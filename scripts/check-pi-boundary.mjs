@@ -134,10 +134,23 @@ function isTypeOnlyImport(clause) {
  */
 function inRegexClass(text, index) {
   const lineStart = text.lastIndexOf("\n", index - 1) + 1;
-  const before = text.slice(lineStart, index);
-  const open = before.lastIndexOf("[");
-  if (open === -1 || before.indexOf("]", open + 1) !== -1) return false;
-  return before[open - 1] === "/";
+  let quote = null;
+  let slash = -1;
+  let open = -1;
+  let openSlash = -1;
+  for (let i = lineStart; i < index; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
+    if (ch === "/") slash = i;
+    else if (ch === "[") { open = i; openSlash = slash; }
+    else if (ch === "]") { open = -1; openSlash = -1; }
+  }
+  return open !== -1 && openSlash !== -1;
 }
 
 /**

@@ -516,8 +516,8 @@ export function registerAnsChat(
           const sessionStore: ChatSessionPort = eng.store;
           // One validation, five readers: the chat-row lookup, the PI record
           // lookup, the warning below, and the two request fields the kernel
-          // reads. Five separate calls could drift apart and warn about a handle
-          // the turn then threads anyway.
+          // reads. Reading it once keeps the warning and the turn from
+          // disagreeing about the same handle.
           const handleId = isValidSessionHandle(requestedSessionId) ? requestedSessionId : undefined;
           const previousChat = handleId !== undefined
             ? sessionStore.getChatSession?.(handleId) : undefined;

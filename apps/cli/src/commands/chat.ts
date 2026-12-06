@@ -9,7 +9,7 @@
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { createPersistentEngine, searchCredentialSeam } from "../db";
@@ -214,10 +214,9 @@ export async function runChat(argv: string[]): Promise<number> {
       }
       return 0;
     }
-    // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。reader 构造出来
-    // 不扫目录，真到续聊才扫，普通提问不会为这次检查付磁盘 IO。
+    // Design: reader 只在真正续聊时才被调用；普通提问不碰记录目录。
     requestedSessionId = selectChatSession(store, options, project.root,
-      printOnly ? undefined : sessionVerdictsForDir(resolvePiSessionDir(host.env)));
+      printOnly ? undefined : (id) => lookupPiSessionRecord(resolvePiSessionDir(host.env), id).verdict);
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
   } catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 1; }
 
