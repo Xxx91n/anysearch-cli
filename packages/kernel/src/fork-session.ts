@@ -1,3 +1,2 @@
-// The fork copy belongs to PiSessionRecord with the rest of the on-disk shape.
-// This entry stays so existing callers keep importing from `./fork-session`.
+// Old import path for forkChatSession.
 export { forkChatSession } from "./pi-session-record";

@@ -805,8 +805,7 @@ export const PLACEHOLDER_API_KEY = "anysearch-local-stream";
 // the creating process, so record discovery uses the handle across directories.
 export const SESSION_RECORD_CWD = "anysearch-session";
 
-// The handle-to-file key belongs to the record module; keep this entry for the
-// callers that already import it from the runtime.
+// piSessionKey moved to the record module; kept here for existing imports.
 export { piSessionKey };
 
 function mapSessionEvent(event: any, buffer: AgentEvent[], state: { textSeen: boolean }): string | undefined {

@@ -1,6 +1,5 @@
-// PI session-record location, compaction thresholds, and the cross-process
-// session lock windows. The on-disk record shape itself lives in
-// ./pi-session-record; the exports below re-export it for existing callers.
+// PI session location, compaction thresholds, and the cross-process session
+// lock windows.
 //
 // The kernel reads no env, so each host (CLI, MCP) passes its own env in. The
 // contract lives here once instead of being copied into both roots.
@@ -25,8 +24,7 @@ export function resolvePiSessionDir(env: NodeJS.ProcessEnv): string {
   return ansPiSessionsDir(env);
 }
 
-// PiSessionRecord owns the on-disk record shape. These re-exports keep the old
-// entry point working, so every existing import from `./pi-session` is unchanged.
+// The on-disk record shape lives in PiSessionRecord; the old names stay here.
 export {
   AmbiguousSessionRecordError,
   PI_SESSION_FORMAT_VERSION,

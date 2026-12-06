@@ -1,15 +1,9 @@
-// PiSessionRecord: one place that owns the on-disk shape of a session record.
+// Owns the on-disk shape of a session record: file name and key, directory
+// scan, format and entry checks, torn-tail repair, and the fork copy.
 //
-// PI's SessionManager writes and replays the JSONL; the rules that decide
-// whether anysearch may hand a file to it are ours. Which files claim a handle,
-// which format version and entry kinds this build understands, where a torn
-// tail ends, and how a fork copies a complete prefix all live here so resume,
-// fork and the session list cannot answer differently.
-//
-// Nothing here imports PI at runtime: the format constant is copied (the
-// contract test pins it to the SDK) and the entry list is data, so a command
-// that never opens a session does not pay for the SDK's multi-second
-// evaluation (#258, #911).
+// No PI import at runtime: the format constant is copied (the contract test
+// pins it to the SDK) and the entry list is data, so a command that never opens
+// a session does not load PI.
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -68,12 +62,10 @@ function readPiSessionId(file: string): string {
 }
 
 /**
- * What the directory says about one handle, before the file itself is judged.
+ * What the directory says about one handle.
  *
- * Three outcomes, kept apart because they need three different answers. The old
- * shape threw from the index and made every caller re-derive which case it was,
- * and those re-derivations disagreed — a list could say "fine" while a resume
- * refused. One structured answer is what keeps them identical.
+ * Absent, unreadable and duplicate stay separate: each needs a different
+ * answer, and one structured verdict keeps the list and the resume agreed.
  */
 type PiSessionRecordClaim =
   /** No file claims this handle. */
@@ -141,17 +133,17 @@ export function scanPiSessionRecords(dir: string): (key: string) => PiSessionRec
   };
 }
 
+/** The one sentence every "several files claim this handle" refusal uses. */
+const AMBIGUOUS_RECORD_MESSAGE = "同一个会话有多份对话记录，要人工核对是哪一份";
+
 /**
- * More than one file claims the same session handle.
- *
- * A distinct type because this is not "one file could not be read": no amount of
- * retrying settles which record is the real one, and the user has to look.
+ * More than one file claims the session handle. Retrying cannot pick the real
+ * record, so the user has to.
  */
 export class AmbiguousSessionRecordError extends Error {
   constructor(readonly key: string, readonly paths: string[]) {
-    // The paths are the useful part: they are what a person has to compare. The
-    // hashed handle is not, so it stays on the field and out of the sentence.
-    super("同一个会话有多份对话记录，要人工核对是哪一份：" + paths.join("、"));
+    // The paths are what a person compares; the hashed handle stays out.
+    super(AMBIGUOUS_RECORD_MESSAGE + "：" + paths.join("、"));
     this.name = "AmbiguousSessionRecordError";
   }
 }
@@ -368,27 +360,17 @@ export function describePiSessionVerdict(verdict: PiSessionRecordVerdict): strin
     case "newer-format": return "对话记录比本程序新，不能打开";
     case "unknown-event": return "对话记录里有本程序不认识的内容（第 " + (verdict.line ?? 0) + " 行）";
     case "identity-mismatch": return "对话记录的身份对不上";
-    case "ambiguous": return "同一个会话有多份对话记录，要人工核对";
+    case "ambiguous": return AMBIGUOUS_RECORD_MESSAGE;
   }
 }
 
 /**
  * Cut off the unfinished last line, and nothing else.
  *
- * Called only after `judgePiSessionRecord` returned a torn tail, and only while
- * holding the session's write lock. That lock is the whole reason this is safe:
- * it is what guarantees no entry was appended between the judgment and this cut.
- * Without it, cutting "the bytes after the last newline" would delete whatever a
- * writer just added. Repair is a separate step on purpose — judging must stay a
- * pure function that never modifies the file.
- *
- * The cut point is measured again here instead of trusting the verdict's byte
- * count: the count describes the file at judgment time, and re-measuring keeps
- * the cut on the last real newline. It is the same rule the judgment uses, so the
- * two cannot disagree about where the fragment ends. The verdict's number stays
- * for diagnostics and for the list, which shows the line the tail broke on.
- *
- * Returns whether bytes were removed.
+ * The caller holds the session write lock; without it, an append that landed
+ * after the judgment would be deleted. Re-measure the newline instead of using
+ * the verdict's byte count, which described the file at judgment time. Returns
+ * whether bytes were removed.
  */
 export function repairPiSessionTornTail(path: string, verdict: PiSessionRecordVerdict): boolean {
   if (!verdict.ok || !verdict.tornTail) return false;
@@ -410,7 +392,7 @@ function verdictFromClaim(claim: PiSessionRecordClaim, key: string): PiSessionRe
     return { verdict: refuse("missing", "没有这段会话的对话记录") };
   }
   if (claim.kind === "many") {
-    return { verdict: refuse("ambiguous", "同一个会话有多份对话记录，要人工核对是哪一份") };
+    return { verdict: refuse("ambiguous", AMBIGUOUS_RECORD_MESSAGE) };
   }
   // The name claims this handle but the header could not be read. The path is
   // still reported: a caller asking "does this session have a transcript?" must
