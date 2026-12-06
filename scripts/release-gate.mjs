@@ -8,8 +8,12 @@
 //
 // --pre-tag run the decision-grade eval (spends exactly one OF look and appends one row to the
 // git-committed eval-looks.json ledger) and fail unless the verdict is green.
-// --post-tag assert the most recent pre-tag verdict for the current fingerprint pair is
-// unexpired; never runs the eval, never spends a look (no OF double-spend).
+// --post-tag assert the tag names the root package.json version, then that the most recent
+// pre-tag verdict for the current fingerprint pair is unexpired; never runs the eval, never
+// spends a look (no OF double-spend).
+//
+// Exit codes: 0 green · 1 a release assertion failed · 2 could not check (no
+// GITHUB_REF_TYPE, an unreadable root manifest) or bad usage.
 //
 // Node stdlib only.
 import { spawnSync } from "node:child_process";
@@ -160,21 +164,25 @@ function preTag() {
 
 // The tag names the release; the root package.json names the version. publish only runs on
 // a tag push, so this is the one place that can make the two agree before npm is called.
-// Not a tag push (a post-tag dispatch on a branch) has nothing to compare: say so instead
-// of passing quietly.
+// Deciding whether this run is a tag push happens here and only here (release-tag.mjs only
+// compares names). A dispatch on a branch has nothing to compare: say so instead of passing
+// quietly. No GITHUB_REF_TYPE at all is "could not check", never a pass.
 function assertTagNamesRootVersion() {
   const refType = process.env.GITHUB_REF_TYPE || "";
   const refName = process.env.GITHUB_REF_NAME || "";
+  if (!refType) {
+    cannotCheck("GITHUB_REF_TYPE is empty — cannot tell whether this run is a tag push (run it under GitHub Actions)");
+  }
   if (refType !== "tag") {
     ok(
-      "tag/version identity not checked: this run is on a " + (refType || "unknown") + " ref (" +
-      (refName || "<empty>") + "), not a tag push — tag push is the only path to publish and is where this is enforced"
+      "tag/version identity not checked: this run is on a " + refType + " ref (" + (refName || "<empty>") +
+      "), not a tag push — a tag push is the release workflow's only automated path to publish, and that is where this is enforced"
     );
     return;
   }
   const root = readRootVersion(ROOT);
   if (root.error) cannotCheck(root.error);
-  const problem = tagVersionProblem({ refType, refName, rootVersion: root.version });
+  const problem = tagVersionProblem({ refName, rootVersion: root.version });
   if (problem) fail(problem);
   ok("tag " + refName + " names root package.json version " + root.version);
 }

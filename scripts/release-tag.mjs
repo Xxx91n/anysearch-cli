@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // scripts/release-tag.mjs
 // The one place the release tag's version is compared with the root package.json version.
 //
@@ -13,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** The root manifest's version, or the reason it cannot be read. */
+/** The root manifest's version exactly as written, or the reason it cannot be read. */
 export function readRootVersion(root) {
   const file = path.join(root, "package.json");
   let manifest;
@@ -22,30 +21,52 @@ export function readRootVersion(root) {
   } catch (error) {
     return { error: "cannot read the root package.json (" + file + "): " + error.message };
   }
-  const version = typeof manifest.version === "string" ? manifest.version.trim() : "";
-  if (!version) return { error: "the root package.json (" + file + ") has no version" };
-  return { version };
+  if (typeof manifest.version !== "string" || manifest.version.length === 0) {
+    return { error: "the root package.json (" + file + ") has no version" };
+  }
+  return { version: manifest.version };
+}
+
+function quoted(value) {
+  return value ? value : "<empty>";
 }
 
 /**
- * null when the tag names the root version (or when this run is not a tag push, in which
- * case nothing is compared); otherwise one line naming the tag, the tag's version and the
- * root version, plus both fixes.
+ * null when the tag names the root version, otherwise one line naming the tag, the tag's
+ * version and the root version, plus the two ways out that actually fit the direction of
+ * the mismatch.
  *
- * The comparison is plain string equality against "v" + rootVersion. No semver parsing:
- * a second version grammar is exactly what #767/#797 removed.
+ * Plain string equality against "v" + rootVersion. No semver parsing: a version grammar
+ * here would be a second rule for the same numbers, and #767/#797 were about not keeping a
+ * second copy of the version value.
  */
-export function tagVersionProblem({ refType, refName, rootVersion }) {
-  if (refType !== "tag") return null;
-  const tag = typeof refName === "string" ? refName.trim() : "";
-  const tagVersion = tag.startsWith("v") ? tag.slice(1) : "";
+export function tagVersionProblem({ refName, rootVersion }) {
+  const tag = typeof refName === "string" ? refName : "";
+  const expected = "v" + rootVersion;
+  // A tag with no v prefix names no version at all; it cannot match even when the digits do.
+  const tagVersion = tag.startsWith("v") ? tag.slice(1) : null;
+
   if (tagVersion && tagVersion === rootVersion) return null;
-  const shown = tag || "<empty>";
-  const shownVersion = tagVersion || "none — no v prefix";
+
+  if (tagVersion === null) {
+    return (
+      "tag " + quoted(tag) + " names no version (it does not start with v) — the root package.json says " +
+      rootVersion + "; push " + expected + " for that version, or v<the version you meant> once the root version says it"
+    );
+  }
+
+  if (!tagVersion) {
+    return (
+      "tag v names no version — the root package.json says " + rootVersion +
+      "; push " + expected + ", or retag with the version you meant"
+    );
+  }
+
   return (
-    "tag " + shown + " (tag version " + shownVersion + ") != root package.json version " + rootVersion +
-    " — refusing to publish a divergent release; tag v" + rootVersion +
-    " instead (bump the root version first), or move the tag onto the commit whose version is " +
-    (tagVersion || rootVersion)
+    "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
+    " — refusing to publish a divergent release; if " + tagVersion +
+    " is the version you meant to ship, bump the root version to " + tagVersion +
+    " (the workspace copies follow it) and re-tag; if " + rootVersion +
+    " is right, move the tag onto that commit as " + expected
   );
 }

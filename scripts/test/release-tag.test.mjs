@@ -1,7 +1,7 @@
 // #930: the release tag names the root package.json version.
 // Two layers: the comparison itself (scripts/release-tag.mjs, pure) and the wiring in
 // scripts/release-gate.mjs --post-tag (spawned against a throwaway checkout), where the
-// exit codes are 0 consistent / 1 divergent / 2 could not read the root manifest.
+// exit codes are 0 consistent / 1 divergent / 2 could not check.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -49,38 +49,44 @@ function postTag(root, refType, refName) {
 }
 
 test("a tag naming the root version has no problem to report", () => {
-  assert.equal(tagVersionProblem({ refType: "tag", refName: "v1.2.3", rootVersion: "1.2.3" }), null);
+  assert.equal(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3" }), null);
 });
 
-test("a tag behind the root version is a problem naming tag, tag version and root version", () => {
-  const problem = tagVersionProblem({ refType: "tag", refName: "v1.2.3", rootVersion: "1.2.4" });
+test("a tag behind the root version names the tag, its version and the root version", () => {
+  const problem = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
   assert.match(problem, /tag v1\.2\.3/);
   assert.match(problem, /tag version 1\.2\.3/);
   assert.match(problem, /root package\.json version 1\.2\.4/);
   assert.match(problem, /refusing to publish a divergent release/);
 });
 
-test("a tag ahead of the root version is a problem too — both directions are wrong", () => {
-  const problem = tagVersionProblem({ refType: "tag", refName: "v1.2.3", rootVersion: "1.2.2" });
-  assert.match(problem, /tag v1\.2\.3/);
-  assert.match(problem, /root package\.json version 1\.2\.2/);
+test("the fixes follow the direction: ship the tag's version, or move the tag to the root's", () => {
+  const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
+  assert.match(tagAhead, /bump the root version to 1\.2\.3/);
+  assert.match(tagAhead, /move the tag onto that commit as v1\.2\.2/);
+
+  const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
+  assert.match(tagBehind, /bump the root version to 1\.2\.3/);
+  assert.match(tagBehind, /move the tag onto that commit as v1\.2\.4/);
 });
 
-test("a tag with no v prefix is not a version match", () => {
-  const problem = tagVersionProblem({ refType: "tag", refName: "1.2.3", rootVersion: "1.2.3" });
-  assert.match(problem, /tag 1\.2\.3/);
-  assert.match(problem, /no v prefix/);
+test("a tag with no v prefix names no version, even when the digits match", () => {
+  const problem = tagVersionProblem({ refName: "1.2.3", rootVersion: "1.2.3" });
+  assert.match(problem, /tag 1\.2\.3 names no version/);
+  assert.match(problem, /push v1\.2\.3 for that version/);
+});
+
+test("a bare v names no version rather than claiming a missing prefix", () => {
+  const problem = tagVersionProblem({ refName: "v", rootVersion: "1.2.3" });
+  assert.match(problem, /tag v names no version/);
+  assert.doesNotMatch(problem, /does not start with v/);
 });
 
 test("an empty tag name on a tag ref is a problem, not a pass", () => {
-  assert.match(tagVersionProblem({ refType: "tag", refName: "", rootVersion: "1.2.3" }), /<empty>/);
+  assert.match(tagVersionProblem({ refName: "", rootVersion: "1.2.3" }), /tag <empty> names no version/);
 });
 
-test("a branch ref has nothing to compare", () => {
-  assert.equal(tagVersionProblem({ refType: "branch", refName: "main", rootVersion: "1.2.3" }), null);
-});
-
-test("readRootVersion reads the version, and says why when it cannot", (t) => {
+test("readRootVersion reads the version exactly, and says why when it cannot", (t) => {
   const root = fixture(t);
   assert.deepEqual(readRootVersion(root), { version: "1.2.3" });
 
@@ -101,6 +107,7 @@ test("post-tag fails before publishing when the tag and the root version disagre
   const run = postTag(fixture(t, { version: "1.2.2" }), "tag", "v1.2.3");
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
+  assert.match(run.stderr, /bump the root version to 1\.2\.3/);
 });
 
 test("the version check runs before the verdict check, so a bad tag fails without a ledger", (t) => {
@@ -115,6 +122,12 @@ test("a post-tag dispatch on a branch says it did not check, and still checks th
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /tag\/version identity not checked: this run is on a branch ref \(main\)/);
   assert.match(run.stdout, /post-tag verdict unexpired/);
+});
+
+test("no GITHUB_REF_TYPE at all exits 2 — could not tell is not a pass", (t) => {
+  const run = postTag(fixture(t), "", "v1.2.3");
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: CANNOT CHECK: GITHUB_REF_TYPE is empty/);
 });
 
 test("an unreadable root manifest exits 2 — could not check is not a pass", (t) => {
