@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
-import { ALLOWED, TYPE_ONLY, allowlistOutOfScope } from "../check-pi-boundary.mjs";
+import { ALLOWED, allowlistOutOfScope } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
 // The reviewed seams, pinned here on purpose: deleting an entry must be a
@@ -64,12 +64,11 @@ function check(files, { args, git = false, skip = [] } = {}) {
 const NAMED_FILE = "apps/mcp/test/contract.test.ts";
 
 test("the allowlist is exactly the reviewed seams", () => {
-  assert.deepEqual([...ALLOWED].sort(), [...SCAFFOLD].sort());
+  assert.deepEqual([...ALLOWED.keys()].sort(), [...SCAFFOLD].sort());
+  assert.equal(ALLOWED.get("packages/kernel/src/pi-session-record.ts"), "type",
+    "the record module may only type-import PI");
   assert.deepEqual(allowlistOutOfScope(), [], "every entry is inside the scanned roots");
   assert.deepEqual(allowlistOutOfScope(["test/x.ts"]), ["test/x.ts"], "an entry the scan cannot see is rejected");
-  assert.deepEqual([...TYPE_ONLY], ["packages/kernel/src/pi-session-record.ts"]);
-  assert.deepEqual([...TYPE_ONLY].filter((file) => !ALLOWED.has(file)), [],
-    "a type-only entry outside the allowlist would never be checked");
 });
 
 test("the current allowlist, discovered through Git, passes", () => {
@@ -99,6 +98,33 @@ test("a multi-line import type in a type-only allowlisted file passes", () => {
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, new RegExp(`${ALLOWED.size} source files checked, 0 violations`));
+});
+
+test("an inline type specifier in a type-only allowlisted file passes", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, new RegExp(`${ALLOWED.size} source files checked, 0 violations`));
+});
+
+test("a mixed inline type/value import in a type-only allowlisted file exits 1", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a type import does not hide a dynamic value import on the same line", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import type { SessionEntry } from "@earendil-works/pi-coding-agent"; export const load = () => import("@earendil-works/pi-coding-agent");\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
 });
 
 test("a multi-line import outside the list is still seen", () => {
@@ -268,7 +294,7 @@ test("a named directory exits 2 instead of reporting nothing to check", () => {
 
 test("a static and a dynamic import of the same specifier on one line count once", () => {
   const run = check({
-    "packages/kernel/src/twice.ts": 'import type { Model } from "@earendil-works/pi-ai"; const lazy = () => import("@earendil-works/pi-ai");\n',
+    "packages/kernel/src/twice.ts": 'import { Model } from "@earendil-works/pi-ai"; const lazy = () => import("@earendil-works/pi-ai");\n',
   }, { git: true });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "one seam, one report");

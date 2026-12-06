@@ -29,28 +29,20 @@ const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.A
 
 /**
  * Files allowed to import PI. Adding or removing an entry is a deliberate edit
- * here and in the boundary test (ratchet).
+ * here and in the boundary test (ratchet). `"type"` means only `import type` /
+ * `export type` (including inline `type` specifiers) is allowed: those erase at
+ * build time, so a command that never opens a session does not load the SDK.
  */
-export const ALLOWED = new Set([
-  "packages/kernel/src/pi-runtime.ts",
-  "packages/kernel/src/pi-sdk.ts",
-  "packages/kernel/src/pi-session-record.ts",
-  "packages/kernel/src/llm-init.ts",
-  "packages/kernel/src/pi-session-recovery.ts",
-  "packages/kernel/src/chat-attempt.ts",
-  "packages/kernel/src/message-text.ts",
-  "packages/kernel/src/fetch-tool.ts",
-  "packages/store/src/observation.ts",
-]);
-
-/**
- * Allowlisted files that may only `import type`. The record module is in the
- * list for its compile-time `SessionEntry` map; a value import there would put
- * PI's multi-second module evaluation behind every `ans chat --list` and every
- * record judgment, which is exactly what that file promises never to do.
- */
-export const TYPE_ONLY = new Set([
-  "packages/kernel/src/pi-session-record.ts",
+export const ALLOWED = new Map([
+  ["packages/kernel/src/pi-runtime.ts", "value"],
+  ["packages/kernel/src/pi-sdk.ts", "value"],
+  ["packages/kernel/src/pi-session-record.ts", "type"],
+  ["packages/kernel/src/llm-init.ts", "value"],
+  ["packages/kernel/src/pi-session-recovery.ts", "value"],
+  ["packages/kernel/src/chat-attempt.ts", "value"],
+  ["packages/kernel/src/message-text.ts", "value"],
+  ["packages/kernel/src/fetch-tool.ts", "value"],
+  ["packages/store/src/observation.ts", "value"],
 ]);
 
 /** Only product source is scanned; `test/` may import real PI (contract tests need it). */
@@ -91,7 +83,7 @@ function isScanned(file) {
 }
 
 /** Allowlist entries the scan could never see; an entry there would escape both checks. */
-export function allowlistOutOfScope(list = ALLOWED) {
+export function allowlistOutOfScope(list = ALLOWED.keys()) {
   return [...list].filter((file) => !isScanned(file));
 }
 
@@ -157,6 +149,23 @@ function argumentFiles(args) {
   });
 }
 
+/**
+ * True when an import/export clause leaves no runtime binding. Covers
+ * `import type`, `export type`, and inline `type` specifiers
+ * (`import { type SessionEntry } from ...`, which TypeScript erases too).
+ */
+function isTypeOnlyImport(clause) {
+  if (/^[ \t]*(?:import|export)\s+type\b/.test(clause)) return true;
+  const open = clause.indexOf("{");
+  const close = clause.lastIndexOf("}");
+  if (open === -1 || close < open) return false;
+  // A default or namespace binding before the brace is a value.
+  const head = clause.slice(0, open).replace(/^[ \t]*(?:import|export)\s*/, "").trim();
+  if (head.length > 0) return false;
+  const specifiers = clause.slice(open + 1, close).split(",").map((part) => part.trim()).filter(Boolean);
+  return specifiers.length > 0 && specifiers.every((part) => /^type\s+/.test(part));
+}
+
 /** Every PI specifier imported by `text`, with its 1-based line and type-only flag. */
 function piImports(text) {
   const found = [];
@@ -171,12 +180,13 @@ function piImports(text) {
     while ((match = pattern.exec(text)) !== null) {
       // Every pattern starts at the `import`/`export` keyword itself.
       const line = text.slice(0, match.index).split("\n").length;
-      // A static import and a dynamic one can share a line; report the
-      // specifier once per line instead of counting the same seam twice.
-      const key = line + ":" + match[1];
+      const typeOnly = canBeTypeOnly && isTypeOnlyImport(match[0]);
+      // A static import and a dynamic one can share a line; report each seam
+      // once. `typeOnly` is part of the key: a type import must not hide a
+      // value import of the same specifier on the same line.
+      const key = line + ":" + match[1] + ":" + typeOnly;
       if (seen.has(key)) continue;
       seen.add(key);
-      const typeOnly = canBeTypeOnly && /^[ \t]*(?:import|export)\s+type\b/.test(match[0]);
       found.push({ specifier: match[1], line, typeOnly });
     }
   }
@@ -214,11 +224,6 @@ function run() {
     process.stderr.write("check-pi-boundary: allowlist entries outside the scanned roots: " + outOfScope.join(", ") + "\n");
     return 2;
   }
-  const typeOnlyOutside = [...TYPE_ONLY].filter((file) => !ALLOWED.has(file));
-  if (typeOnlyOutside.length > 0) {
-    process.stderr.write("check-pi-boundary: type-only entries are not in the allowlist: " + typeOnlyOutside.join(", ") + "\n");
-    return 2;
-  }
 
   const scanned = new Set(files);
   let violations = 0;
@@ -237,8 +242,9 @@ function run() {
     }
     const imports = piImports(stripComments(text));
     if (imports.length > 0) withImports.add(file);
-    if (ALLOWED.has(file)) {
-      if (!TYPE_ONLY.has(file)) continue;
+    const allowed = ALLOWED.get(file);
+    if (allowed !== undefined) {
+      if (allowed !== "type") continue;
       for (const hit of imports) {
         if (hit.typeOnly) continue;
         violations += 1;
@@ -261,7 +267,7 @@ function run() {
   // Ratchet: an allowlisted file that no longer imports PI means the seam moved
   // (or the file was emptied). Leaving the entry behind is how the list grows
   // back into a blanket permission.
-  for (const file of ALLOWED) {
+  for (const file of ALLOWED.keys()) {
     // An unreadable file proves nothing either way; the exit-2 above already
     // says the check could not run, and calling it stale would send someone to
     // delete a live entry.
@@ -272,7 +278,7 @@ function run() {
   // A missing allowlisted file is not a pass: it means the scan and the tree
   // disagree, so the list was never actually checked. Only a full-tree scan can
   // say that; a named subset intentionally leaves the rest unread.
-  const missing = named ? [] : [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)));
+  const missing = named ? [] : [...ALLOWED.keys()].filter((file) => !fs.existsSync(path.join(ROOT, file)));
   for (const file of missing) {
     process.stderr.write("[ERROR] " + file + ": allowlisted file is missing from the tree\n");
   }

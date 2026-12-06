@@ -74,8 +74,6 @@ export {
   sessionVerdictsForDir,
 } from "./pi-session-record";
 export type {
-  PiSessionRecordLookup,
-  PiSessionRecordProblem,
   PiSessionRecordVerdict,
 } from "./pi-session-record";
 // Cross-process session lock: one PI record, one writer.
