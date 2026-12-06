@@ -228,12 +228,14 @@ function stepAccessChainVerify() {
 // ---------------------------------------------------------------------------
 // Step 1 — static rg assertions
 // ---------------------------------------------------------------------------
-// Spawn a sibling gate script and map its exit code onto this gate. The script owns
-// its own checks and output; this only reports the verdict.
 function runGateScript(scriptRel, label, passMessage) {
-  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
+  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
   if (res.error) fail(label + " spawn error: " + res.error.message);
-  if (res.status !== 0) fail(label + " gate red (exit " + res.status + ")" + (res.stderr ? ":\n" + String(res.stderr).trim() : "; see the [FAIL] lines above"));
+  const detail = [String(res.stdout ?? "").trim(), String(res.stderr ?? "").trim()].filter(Boolean).join("\n");
+  const tail = detail ? ":\n" + detail : "";
+  if (res.status === null) fail(label + " was killed by " + (res.signal ?? "a signal") + tail);
+  if (res.status === 2) failUnverifiable(label + " could not run (exit 2)" + tail);
+  if (res.status !== 0) fail(label + " gate red (exit " + res.status + ")" + tail);
   report("pass", passMessage);
 }
 
