@@ -20,7 +20,7 @@ import type {
   SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
-import { isPartialPool, pickUnseenUrlResults, redactSecrets, writeStderrDiagnostic } from "@anysearch-cli/retriever";
+import { isPartialPool, pickUnseenUrlResults, redactedErrorText, writeStderrDiagnostic } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
 import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
@@ -293,7 +293,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // sentence means no next round, the same as an empty answer. The note
       // goes through the guarded writer: a closed stderr must not crash either.
       next = null;
-      writeStderrDiagnostic("[anysearch] research next-question source failed: " + redactSecrets(e instanceof Error ? e.message : String(e)) + "\n");
+      writeStderrDiagnostic("[anysearch] research next-question source failed: " + redactedErrorText(e) + "\n");
     }
     // #209 still holds across the host await: a caller who left while the
     // source was writing gets no further round.

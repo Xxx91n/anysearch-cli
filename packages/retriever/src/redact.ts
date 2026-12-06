@@ -43,6 +43,16 @@ export function redactSecrets(
   return restoreEnv(paths.reduce((out, path, i) => out.split(token(i)).join(path), redact(body)));
 }
 
+/**
+ * Error text for a diagnostic line: one shape, secrets masked.
+ *
+ * Diagnostics read an unknown thrown value, and a raw message can carry the key
+ * or token that made the call fail.
+ */
+export function redactedErrorText(error: unknown): string {
+  return redactSecrets(error instanceof Error ? error.message : String(error));
+}
+
 const KEY_PREFIX_AT_END = /(?:sk|pk|rk|tvly|exa|key|api|tok)[-_]$/i;
 
 /**

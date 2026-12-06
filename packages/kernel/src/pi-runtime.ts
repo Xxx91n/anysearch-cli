@@ -42,7 +42,7 @@ import {
   CONTENT_TRUST_SCHEMA_VERSION,
   RETRIEVAL_CONTENT_SCHEMA_URL,
   isPositiveWholeInt,
-  redactSecrets,
+  redactedErrorText,
   wrapRetrieved,
   writeStderrDiagnostic,
   type NormalizedResult,
@@ -126,11 +126,6 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
   };
 }
 
-/** Error text for a diagnostic line: one shape, secrets masked. */
-function errorText(error: unknown): string {
-  return redactSecrets(error instanceof Error ? error.message : String(error));
-}
-
 /**
  * One failure line for a PI upgrade that broke the hook slot: it names the
  * property and what stops running.
@@ -199,7 +194,7 @@ export function attachPiAgentFinishTurn(
         // different reason, so its message goes to the log before the named
         // failure below replaces it.
         writeStderrDiagnostic("[anysearch] PI's own finishTurn threw on a malformed turn: " +
-          errorText(error) + "\n");
+          redactedErrorText(error) + "\n");
       }
       throw piHookBroken("was called without the turn shape (" + fault + ").");
     })();
@@ -333,7 +328,7 @@ async function writeSearchTickets(
     return true;
   } catch (e) {
     writeStderrDiagnostic(
-      "[anysearch] fetch ticket write failed: " + errorText(e) + "\n",
+      "[anysearch] fetch ticket write failed: " + redactedErrorText(e) + "\n",
     );
     return false;
   }
@@ -356,7 +351,7 @@ async function indexSearchResults(
     return undefined;
   } catch (e) {
     writeStderrDiagnostic(
-      "[anysearch] search result indexing failed: " + errorText(e) + "\n",
+      "[anysearch] search result indexing failed: " + redactedErrorText(e) + "\n",
     );
     return undefined;
   }
@@ -1615,7 +1610,7 @@ export class PiAgentRuntime {
         }
       } catch (e) {
         writeStderrDiagnostic(
-          "[anysearch] user fetch tickets not written: " + errorText(e) + "\n",
+          "[anysearch] user fetch tickets not written: " + redactedErrorText(e) + "\n",
         );
       }
     }
@@ -2254,7 +2249,7 @@ export class PiAgentRuntime {
           } catch (e) {
             // ponytail: FTS5 sync is best-effort, don't block agent on store failure.
             // But log the error so it's not silently swallowed (debt fix).
-            writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + errorText(e) + "\n");
+            writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + redactedErrorText(e) + "\n");
           }
         }
       }
