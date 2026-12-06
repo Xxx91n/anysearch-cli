@@ -54,11 +54,12 @@ test("spawn error is unverifiable, not gate red", () => {
   assert.match(v.message, /ENOENT/);
 });
 
-test("ENOBUFS is unverifiable and says the output was truncated", () => {
+test("ENOBUFS is unverifiable, says truncated, and keeps the partial output", () => {
   const err = Object.assign(new Error("spawnSync ENOBUFS"), { code: "ENOBUFS" });
-  const v = classifyGateResult({ error: err, status: null, stdout: "", stderr: "" }, "version lockstep", "ok");
+  const v = classifyGateResult({ error: err, status: null, stdout: "partial-out", stderr: "" }, "version lockstep", "ok");
   assert.equal(v.kind, "unverifiable");
   assert.match(v.message, /truncated/);
+  assert.match(v.message, /partial-out/, "the partial output that survived is kept");
 });
 
 test("a non-integer status is unverifiable, never 'exit undefined'", () => {
@@ -81,56 +82,52 @@ test("a very long stdout keeps the head [FAIL] line and the tail summary", () =>
 
 // runGateScript itself: a real fake script per exit code, so the three routes
 // (report / fail / failUnverifiable) are exercised end to end.
-function fakeRoot(scripts) {
+function withFakeRoot(scripts, fn) {
   const root = mkdtempSync(path.join(os.tmpdir(), "gate-script-test-"));
-  for (const [name, body] of Object.entries(scripts)) writeFileSync(path.join(root, name), body);
-  return root;
+  try {
+    for (const [name, body] of Object.entries(scripts)) writeFileSync(path.join(root, name), body);
+    return fn(root);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 function runWith(root, scriptRel) {
-  const calls = { report: [], fail: [], unverifiable: [] };
+  const calls = { report: [], fail: [], unverifiable: [], stderr: [] };
   runGateScript(scriptRel, "s", "s: ok", {
     root,
     fail: (m) => calls.fail.push(m),
     failUnverifiable: (m) => calls.unverifiable.push(m),
     report: (kind, m) => calls.report.push([kind, m]),
-    stderr: { write() {} },
+    stderr: { write: (s) => calls.stderr.push(s) },
   });
   return calls;
 }
 
 test("runGateScript: exit 0 -> report pass", () => {
-  const root = fakeRoot({ "ok.js": "process.exit(0);\n" });
-  try {
+  withFakeRoot({ "ok.js": "process.exit(0);\n" }, (root) => {
     const calls = runWith(root, "ok.js");
     assert.equal(calls.report.length, 1);
     assert.equal(calls.fail.length, 0);
     assert.equal(calls.unverifiable.length, 0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
 
-test("runGateScript: exit 1 -> fail", () => {
-  const root = fakeRoot({ "red.js": 'process.stdout.write("[FAIL] a drift\\n"); process.exit(1);\n' });
-  try {
+test("runGateScript: exit 1 -> fail and echoes the full output to stderr", () => {
+  withFakeRoot({ "red.js": 'process.stdout.write("[FAIL] a drift\\n"); process.exit(1);\n' }, (root) => {
     const calls = runWith(root, "red.js");
     assert.equal(calls.fail.length, 1);
     assert.equal(calls.report.length, 0);
     assert.equal(calls.unverifiable.length, 0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+    assert.ok(calls.stderr.some((s) => s.includes("[FAIL] a drift")), "stderr carries the full failure output");
+  });
 });
 
 test("runGateScript: exit 2 -> failUnverifiable", () => {
-  const root = fakeRoot({ "cantrun.js": 'process.stderr.write("boom\\n"); process.exit(2);\n' });
-  try {
+  withFakeRoot({ "cantrun.js": 'process.stderr.write("boom\\n"); process.exit(2);\n' }, (root) => {
     const calls = runWith(root, "cantrun.js");
     assert.equal(calls.unverifiable.length, 1);
     assert.equal(calls.report.length, 0);
     assert.equal(calls.fail.length, 0);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  });
 });
