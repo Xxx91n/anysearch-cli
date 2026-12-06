@@ -49,16 +49,12 @@ export const ALLOWED = new Map([
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
-// Static imports and re-exports start a statement: at line start or after a
-// semicolon. The semicolon form catches a second import written on the same
-// line; comments are blanked before this runs, so a commented-out import is
-// still ignored.
-const FROM_SPECIFIER = /(?:^|;)[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-const SIDE_EFFECT_SPECIFIER = /(?:^|;)[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-// `import("...")` — the lazy endpoint loaders use it. It can sit anywhere in an
-// expression, so only a line that *starts* as a comment is excluded; a trailing
-// `// import(...)` on a code line is a known false positive.
-const DYNAMIC_SPECIFIER = /^(?![\t ]*(?:\/\/|\*|\/\*))[^\n]*?\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/gm;
+// Sticky matchers for the import forms the guard cares about. They run from a
+// keyword the scanner has already proved sits in code, not in a string or
+// comment, so no line-start anchor is needed.
+const STATIC_FROM = /(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
+const SIDE_EFFECT = /import\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
+const DYNAMIC = /import\s*\(\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
 
 function gitListed() {
   // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
@@ -170,31 +166,74 @@ function isTypeOnlyImport(clause) {
   return specifiers.length > 0 && specifiers.every((part) => /^type\s+(?!as\b)/.test(part));
 }
 
-/** Every PI specifier imported by `text`, with its 1-based line and type-only flag. */
+/**
+ * Every PI specifier imported by `text`, with its 1-based line and type-only
+ * flag. A small scanner walks code, skipping strings and any comments the
+ * comment stripper missed, so `"; import ..."` inside a string is not an import.
+ */
 function piImports(text) {
   const found = [];
   const seen = new Set();
-  for (const [pattern, canBeTypeOnly] of [
-    [FROM_SPECIFIER, true],
-    [SIDE_EFFECT_SPECIFIER, false],
-    [DYNAMIC_SPECIFIER, false],
-  ]) {
-    pattern.lastIndex = 0;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-      // Every pattern starts at the `import`/`export` keyword itself.
-      const line = text.slice(0, match.index).split("\n").length;
-      const typeOnly = canBeTypeOnly && isTypeOnlyImport(match[0]);
-      // A static import and a dynamic one can share a line; report each seam
-      // once. `typeOnly` is part of the key: a type import must not hide a
-      // value import of the same specifier on the same line.
-      const key = line + ":" + match[1] + ":" + typeOnly;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      found.push({ specifier: match[1], line, typeOnly });
+  const isWordChar = (ch) => ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+  let i = 0;
+  let quote = null;
+  while (i < text.length) {
+    const ch = text[i];
+    // A quoted string cannot continue past an unescaped newline; a template can.
+    // Resetting here keeps an odd quote in a regex literal from hiding later
+    // lines, which the old line-anchored matcher got for free.
+    if (ch === "\n") {
+      if (quote !== "`") quote = null;
+      i++;
+      continue;
     }
+    if (quote) {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; i++; continue; }
+    if (ch === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      i = end === -1 ? text.length : end + 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    const keyword = text.startsWith("import", i) ? "import" : text.startsWith("export", i) ? "export" : null;
+    if (keyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + keyword.length])) {
+      const line = text.slice(0, i).split("\n").length;
+      let matched = false;
+      for (const [pattern, canBeTypeOnly] of [
+        [STATIC_FROM, true],
+        [SIDE_EFFECT, false],
+        [DYNAMIC, false],
+      ]) {
+        pattern.lastIndex = i;
+        const match = pattern.exec(text);
+        if (!match) continue;
+        const typeOnly = canBeTypeOnly && isTypeOnlyImport(match[0]);
+        // The same seam on one line is reported once; `typeOnly` is part of the
+        // key so a type import cannot hide a value import of the same specifier.
+        const key = line + ":" + match[1] + ":" + typeOnly;
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push({ specifier: match[1], line, typeOnly });
+        }
+        i += match[0].length;
+        quote = null;
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+    }
+    i++;
   }
-  return found.sort((a, b) => a.line - b.line);
+  return found;
 }
 
 function run() {
