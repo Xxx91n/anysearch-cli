@@ -42,6 +42,7 @@ import {
   CONTENT_TRUST_SCHEMA_VERSION,
   RETRIEVAL_CONTENT_SCHEMA_URL,
   isPositiveWholeInt,
+  redactSecrets,
   wrapRetrieved,
   writeStderrDiagnostic,
   type NormalizedResult,
@@ -184,13 +185,17 @@ export function attachPiAgentFinishTurn(
     if (!fault) return wrapped(turn, signal);
     // PI's own hook runs first, so a malformed turn cannot swallow turn_end;
     // then this fails with a name instead of a TypeError from deeper in the
-    // wrapper. A rejected promise keeps the return type the hook contract allows.
+    // wrapper, which can therefore read context.messages without checking.
+    // A rejected promise keeps the return type the hook contract allows.
     return (async () => {
       try {
         await sessionFinishTurn(turn, signal);
-      } catch {
-        // PI's hook choked on the same shape. The cause is already known from
-        // the fault above, so its TypeError would only hide the name.
+      } catch (error) {
+        // The shape is the known cause, but PI's hook may have failed for a
+        // different reason, so its message goes to the log before the named
+        // failure below replaces it.
+        writeStderrDiagnostic("[anysearch] PI's own finishTurn threw on a malformed turn: " +
+          redactSecrets(error instanceof Error ? error.message : String(error)) + "\n");
       }
       throw piHookBroken("was called without the turn shape (" + fault + ").");
     })();
@@ -278,7 +283,7 @@ export function resetWiringWarnings(): void {
 function warnOnce(key: string, message: string): void {
   if (warnedWiring.has(key)) return;
   warnedWiring.add(key);
-  try { process.stderr.write(message); } catch { /* stderr unavailable */ }
+  writeStderrDiagnostic(message);
 }
 
 /**
@@ -293,12 +298,10 @@ function warnMissingMemoryWiring(memory: MemoryWiring): void {
   if (warnedWiring.has(missing)) return;
   warnedWiring.add(missing);
   // stdout stays protocol-pure for MCP; a dead stderr must not break construction.
-  try {
-    process.stderr.write(
-      "[anysearch] PiAgentRuntime: " + missing + " not supplied — MemoryPipeline NOT constructed; " +
-      "RAG and L1/L2 memory injection are disabled for this runtime\n",
-    );
-  } catch { /* fail-open */ }
+  writeStderrDiagnostic(
+    "[anysearch] PiAgentRuntime: " + missing + " not supplied — MemoryPipeline NOT constructed; " +
+    "RAG and L1/L2 memory injection are disabled for this runtime\n",
+  );
 }
 
 // #259: index one internal search into the shared research archive.
@@ -325,11 +328,9 @@ async function writeSearchTickets(
     await store.saveFetchTickets(sessionId, "search", values.map(String));
     return true;
   } catch (e) {
-    try {
-      process.stderr.write(
-        "[anysearch] fetch ticket write failed: " + (e instanceof Error ? e.message : String(e)) + "\n",
-      );
-    } catch { /* stderr unavailable */ }
+    writeStderrDiagnostic(
+      "[anysearch] fetch ticket write failed: " + (e instanceof Error ? e.message : String(e)) + "\n",
+    );
     return false;
   }
 }
@@ -350,12 +351,10 @@ async function indexSearchResults(
     await writer.store.saveResults(writer.sessionId, results as any);
     return undefined;
   } catch (e) {
-    try {
-      process.stderr.write(
-        "[anysearch] search result indexing failed: " +
-        (e instanceof Error ? e.message : String(e)) + "\n",
-      );
-    } catch { /* stderr unavailable */ }
+    writeStderrDiagnostic(
+      "[anysearch] search result indexing failed: " +
+      (e instanceof Error ? e.message : String(e)) + "\n",
+    );
     return undefined;
   }
 }
@@ -1243,7 +1242,7 @@ export class PiAgentRuntime {
     if (domainFailure && this.legalAbsence(domainFailure)) {
       if (!this.warnedDomainAbsent) {
         this.warnedDomainAbsent = true;
-        process.stderr.write(
+        writeStderrDiagnostic(
           "[anysearch] 没指定领域，" + domainFailure.reason + "，这次沿用上次读到的配置继续。\n",
         );
       }
@@ -1612,11 +1611,9 @@ export class PiAgentRuntime {
           await this.archive.store.saveFetchTickets?.(this.archive.sessionId, "user", tickets);
         }
       } catch (e) {
-        try {
-          process.stderr.write(
-            "[anysearch] user fetch tickets not written: " + (e instanceof Error ? e.message : String(e)) + "\n",
-          );
-        } catch { /* stderr unavailable */ }
+        writeStderrDiagnostic(
+          "[anysearch] user fetch tickets not written: " + (e instanceof Error ? e.message : String(e)) + "\n",
+        );
       }
     }
     const piCompaction = this.opts.model.piCompaction ?? {};
@@ -1688,7 +1685,7 @@ export class PiAgentRuntime {
         const policy = resolveDomainPolicy(this.opts.domain.config, this.env);
         if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
           this.warnedEnvIgnored = true;
-          process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
+          writeStderrDiagnostic("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
         }
         // Deny is decided across every host before any ask or user-label
         // shortcut: stopping at the first host that needs a question would let a
@@ -1783,8 +1780,6 @@ export class PiAgentRuntime {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
       if (signal?.aborted) return { action: "end" as const };
-      // The wrapper rejected any turn missing these two arrays, so reading them
-      // here cannot throw.
       const messages = turn.context.messages;
       const conversation = messages.filter((message) => message.role !== "system");
       // #113: current context occupancy, not cumulative run spend.
@@ -2257,7 +2252,7 @@ export class PiAgentRuntime {
             // ponytail: FTS5 sync is best-effort, don't block agent on store failure.
             // But log the error so it's not silently swallowed (debt fix).
             if (typeof process !== "undefined" && process.stderr) {
-              process.stderr.write("[anysearch] FTS5 sync warning: " + (e instanceof Error ? e.message : String(e)) + "\n");
+              writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + (e instanceof Error ? e.message : String(e)) + "\n");
             }
           }
         }
