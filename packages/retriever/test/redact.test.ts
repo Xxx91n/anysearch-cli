@@ -1,7 +1,8 @@
 // redactSecrets: key shapes go; paths stay readable by default, and reply text
 // can opt out of keeping them.
 // redactPaths: a host-facing line may name a relative file, never a machine's.
-import { redactPaths, redactSecrets } from "../src/redact";
+// redactedErrorText: the same mask, for a diagnostic's unknown thrown value.
+import { redactPaths, redactSecrets, redactedErrorText } from "../src/redact";
 
 let passed = 0, failed = 0;
 function expect(got: string, cond: boolean, msg: string) {
@@ -58,9 +59,18 @@ expect(envFile, envFile === "read [path] failed", "an .env file ends the path");
 
 const envKept = redactSecrets("ANS_LLM_CONTEXT_WINDOW must be a positive integer", { keepEnvNames: true });
 expect(envKept, envKept.includes("ANS_LLM_CONTEXT_WINDOW"), "keepEnvNames: an actionable setting survives");
+const anysearchKept = redactSecrets("ANYSEARCH_MODEL_CACHE is not writable", { keepEnvNames: true });
+expect(anysearchKept, anysearchKept.includes("ANYSEARCH_MODEL_CACHE"), "keepEnvNames: ANYSEARCH_* names survive too");
 const envDefault = redactSecrets("ANS_LLM_CONTEXT_WINDOW must be a positive integer");
 expect(envDefault, !envDefault.includes("ANS_LLM_CONTEXT_WINDOW"),
   "the default still treats a 20+ run as key-shaped");
+
+const fromError = redactedErrorText(new Error("fetch failed for sk-proj-abcdefghijklmn"));
+expect(fromError, fromError === "fetch failed for [redacted]", "redactedErrorText masks a key in an Error message");
+const keptName = redactedErrorText(new Error("ANS_LLM_CONTEXT_WINDOW must be a positive integer"));
+expect(keptName, keptName.includes("ANS_LLM_CONTEXT_WINDOW"), "redactedErrorText keeps the setting name a reader has to change");
+const fromString = redactedErrorText("plain failure");
+expect(fromString, fromString === "plain failure", "redactedErrorText accepts a thrown non-Error");
 
 console.log("--- redact tests: " + passed + " passed, " + failed + " failed ---");
 if (failed > 0) process.exit(1);

@@ -20,7 +20,7 @@ import type {
   SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
-import { isPartialPool, pickUnseenUrlResults, redactSecrets, writeStderrDiagnostic } from "@anysearch-cli/retriever";
+import { isPartialPool, pickUnseenUrlResults, redactPaths, redactSecrets, redactedErrorText, writeStderrDiagnostic } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
 import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
@@ -229,7 +229,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // One round's arm lists are unreadable. Merge what that round did
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
-      armStateUnknown = { round: roundNo, message: e instanceof Error ? e.message : String(e) };
+      // Host-facing: this text reaches toolError and structuredContent, so it
+      // gets the pair llm-failure.ts uses — paths go, setting names stay.
+      armStateUnknown = {
+        round: roundNo,
+        message: redactSecrets(redactPaths(e instanceof Error ? e.message : String(e)), { keepEnvNames: true }),
+      };
       mergeNewResults(envelope);
       break;
     }
@@ -293,7 +298,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // sentence means no next round, the same as an empty answer. The note
       // goes through the guarded writer: a closed stderr must not crash either.
       next = null;
-      writeStderrDiagnostic("[anysearch] research next-question source failed: " + redactSecrets(e instanceof Error ? e.message : String(e)) + "\n");
+      writeStderrDiagnostic("[anysearch] research next-question source failed: " + redactedErrorText(e) + "\n");
     }
     // #209 still holds across the host await: a caller who left while the
     // source was writing gets no further round.

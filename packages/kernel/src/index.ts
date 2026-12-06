@@ -21,7 +21,47 @@ export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
-export * from "./pi-runtime";
+// The runtime's surface is listed by name: the two hook helpers
+// (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`) are test seams and
+// stay out of the package API (#901).
+export {
+  BUILTIN_SEARCH_TOOL,
+  PLACEHOLDER_API_KEY,
+  PiAgentRuntime,
+  SEARCH_SATURATION_DEFAULTS,
+  SESSION_RECORD_CWD,
+  SearchSaturation,
+  createSearchTool,
+  enqueueHitl,
+  fetchTrustPrompt,
+  filterAgentTools,
+  humanRequestPrompt,
+  piSessionKey,
+  resetWiringWarnings,
+  resolveContextOccupancy,
+  resolveReserveInputTokens,
+  resolveTokenReserve,
+  resolveWiring,
+} from "./pi-runtime";
+export type {
+  ArchiveStorePort,
+  ArchiveWiring,
+  AskHuman,
+  BudgetWiring,
+  DomainWiring,
+  FetchWiring,
+  HostWiring,
+  HumanRequest,
+  MemoryWiring,
+  ModelWiring,
+  PiAgentRuntimeOptions,
+  RetrievalWiring,
+  RunRecordPort,
+  RunWiring,
+  RuntimeStorePort,
+  RuntimeWiring,
+  SessionWiring,
+} from "./pi-runtime";
 // Token/cache/cost accounting shared by the agent run and the memory pipeline.
 export * from "./usage";
 // PI session-record location + compaction thresholds, shared by both hosts.

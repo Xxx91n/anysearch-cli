@@ -13,7 +13,7 @@
 // anysearch side keeps only the research store and its anchors.
 // MemoryPipeline + SufficiencyEvaluator extracted as sibling deep modules.
 
-import type { AgentMessage, AgentTool } from "@earendil-works/pi-agent-core";
+import type { Agent, AgentMessage, AgentTool, FinishTurn } from "@earendil-works/pi-agent-core";
 import { normalizeContext, resolveTranscript, type AssistantMessage, type StreamFunction } from "@earendil-works/pi-ai";
 // The full PI session runtime. pi-coding-agent publishes only an ESM entry, so
 // every host that links the kernel (CLI, MCP) builds as ESM; it is loaded
@@ -41,7 +41,9 @@ import {
   CONTENT_TRUST_SCHEMA_VERSION,
   RETRIEVAL_CONTENT_SCHEMA_URL,
   isPositiveWholeInt,
+  redactedErrorText,
   wrapRetrieved,
+  writeStderrDiagnostic,
   type NormalizedResult,
   type RetrievalContent,
   type FetchProvider,
@@ -123,6 +125,107 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
   };
 }
 
+/**
+ * One failure line for a PI upgrade that broke the hook slot: it names the
+ * property and what stops running.
+ */
+function piHookBroken(reason: string): Error {
+  return new Error("agent.finishTurn " + reason +
+    " The evidence check and consolidation ride this hook, so the run stops instead of answering without them.");
+}
+
+function findPropertyDescriptor(target: object, key: string): PropertyDescriptor | undefined {
+  for (let cursor: object | null = target; cursor; cursor = Object.getPrototypeOf(cursor)) {
+    const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
+    if (descriptor) return descriptor;
+  }
+  return undefined;
+}
+
+/** Which half of the turn shape PI failed to provide, if any. */
+function piTurnShapeFault(turn: unknown): "context.messages" | "toolResults" | undefined {
+  const shape = turn as { context?: { messages?: unknown }; toolResults?: unknown } | undefined;
+  if (!Array.isArray(shape?.context?.messages)) return "context.messages";
+  if (!Array.isArray(shape?.toolResults)) return "toolResults";
+  return undefined;
+}
+
+/**
+ * Install the one post-construction hook anysearch keeps: `agent.finishTurn`.
+ *
+ * `createAgentSession` takes no parameter for it, so the session's own hook is
+ * wrapped by assignment. A PI upgrade that freezes the agent, renames the field
+ * or keeps it private would turn that assignment into a silent no-op — the
+ * evidence check and consolidation would simply stop running. These checks make
+ * that an error at install time instead.
+ *
+ * Returns a counter of how many turns the hook actually ran for; a normal run
+ * with zero means PI bypassed it and the run is not a normal answer.
+ *
+ * Exported for the hook contract test; `run()` is the only production caller.
+ */
+export function attachPiAgentFinishTurn(
+  agent: Agent,
+  install: (sessionFinishTurn: FinishTurn) => FinishTurn,
+): () => number {
+  const descriptor = findPropertyDescriptor(agent, "finishTurn");
+  if (!descriptor) throw piHookBroken("is gone: PI renamed it or made it private.");
+  const writable = "value" in descriptor ? descriptor.writable === true : typeof descriptor.set === "function";
+  if (!writable) throw piHookBroken("is not writable (frozen or read-only).");
+  const sessionFinishTurn = agent.finishTurn;
+  if (typeof sessionFinishTurn !== "function") {
+    throw piHookBroken("is not a function: the AgentSession no longer installs its own hook.");
+  }
+  let calls = 0;
+  const wrapped = install(sessionFinishTurn);
+  agent.finishTurn = (turn, signal) => {
+    calls++;
+    const fault = piTurnShapeFault(turn);
+    if (!fault) return wrapped(turn, signal);
+    // PI's own hook runs first, so a malformed turn cannot swallow turn_end;
+    // then this fails with a name instead of a TypeError from deeper in the
+    // wrapper. A rejected promise keeps the return type the hook contract allows.
+    return (async () => {
+      try {
+        await sessionFinishTurn(turn, signal);
+      } catch (error) {
+        // The shape is the known cause, but PI's hook may have failed for a
+        // different reason, so its message goes to the log before the named
+        // failure below replaces it.
+        writeStderrDiagnostic("[anysearch] PI's own finishTurn threw on a malformed turn: " +
+          redactedErrorText(error) + "\n");
+      }
+      throw piHookBroken("was called without the turn shape (" + fault + ").");
+    })();
+  };
+  return () => calls;
+}
+
+/**
+ * Put the gate's rewritten tool result into ONE request.
+ *
+ * Returns undefined when the target tool result is gone: compaction may have
+ * dropped it, and then there is nothing to rewrite and no new source the model
+ * actually read. Exported for the hook contract test.
+ */
+export function applyToolResultEnrichment(
+  messages: AgentMessage[],
+  pending: { toolCallId: string; text: string; urls: string[] },
+  addSource: (url: string) => void,
+): AgentMessage[] | undefined {
+  let applied = false;
+  const patched = messages.map((message): AgentMessage => {
+    if (message.role !== "toolResult" || message.toolCallId !== pending.toolCallId) return message;
+    applied = true;
+    for (const url of pending.urls) addSource(url);
+    const content = Array.isArray(message.content)
+      ? message.content.map((block) => (block.type === "text" ? { ...block, text: pending.text } : block))
+      : message.content;
+    return { ...message, content };
+  });
+  return applied ? patched : undefined;
+}
+
 // r19 T2 (r18 seal-0 finding): a stop condition other than the wall-clock budget.
 // On adversarial questions the model kept re-searching (46–62 calls per question in
 // r18) until timeout. Track the URLs each search returns; once `maxNoNewStreak`
@@ -178,7 +281,7 @@ export function resetWiringWarnings(): void {
 function warnOnce(key: string, message: string): void {
   if (warnedWiring.has(key)) return;
   warnedWiring.add(key);
-  try { process.stderr.write(message); } catch { /* stderr unavailable */ }
+  writeStderrDiagnostic(message);
 }
 
 /**
@@ -193,12 +296,10 @@ function warnMissingMemoryWiring(memory: MemoryWiring): void {
   if (warnedWiring.has(missing)) return;
   warnedWiring.add(missing);
   // stdout stays protocol-pure for MCP; a dead stderr must not break construction.
-  try {
-    process.stderr.write(
-      "[anysearch] PiAgentRuntime: " + missing + " not supplied — MemoryPipeline NOT constructed; " +
-      "RAG and L1/L2 memory injection are disabled for this runtime\n",
-    );
-  } catch { /* fail-open */ }
+  writeStderrDiagnostic(
+    "[anysearch] PiAgentRuntime: " + missing + " not supplied — MemoryPipeline NOT constructed; " +
+    "RAG and L1/L2 memory injection are disabled for this runtime\n",
+  );
 }
 
 // #259: index one internal search into the shared research archive.
@@ -225,11 +326,9 @@ async function writeSearchTickets(
     await store.saveFetchTickets(sessionId, "search", values.map(String));
     return true;
   } catch (e) {
-    try {
-      process.stderr.write(
-        "[anysearch] fetch ticket write failed: " + (e instanceof Error ? e.message : String(e)) + "\n",
-      );
-    } catch { /* stderr unavailable */ }
+    writeStderrDiagnostic(
+      "[anysearch] fetch ticket write failed: " + redactedErrorText(e) + "\n",
+    );
     return false;
   }
 }
@@ -250,12 +349,9 @@ async function indexSearchResults(
     await writer.store.saveResults(writer.sessionId, results as any);
     return undefined;
   } catch (e) {
-    try {
-      process.stderr.write(
-        "[anysearch] search result indexing failed: " +
-        (e instanceof Error ? e.message : String(e)) + "\n",
-      );
-    } catch { /* stderr unavailable */ }
+    writeStderrDiagnostic(
+      "[anysearch] search result indexing failed: " + redactedErrorText(e) + "\n",
+    );
     return undefined;
   }
 }
@@ -1140,7 +1236,7 @@ export class PiAgentRuntime {
     if (domainFailure && this.legalAbsence(domainFailure)) {
       if (!this.warnedDomainAbsent) {
         this.warnedDomainAbsent = true;
-        process.stderr.write(
+        writeStderrDiagnostic(
           "[anysearch] 没指定领域，" + domainFailure.reason + "，这次沿用上次读到的配置继续。\n",
         );
       }
@@ -1281,12 +1377,21 @@ export class PiAgentRuntime {
     };
 
     // What the sufficiency gate wants to change for the NEXT request, scoped to
-    // this run. PI rebuilds the request from the session record in
-    // prepareRequest — and may compact there — so handing it a whole message
-    // array would resurrect history compaction just removed. This carries only
-    // the rewritten tool-result text, keyed by tool call, and prepareRequest
-    // applies it on top of whatever PI projected.
+    // this run: only the rewritten tool-result text, keyed by tool call. PI
+    // rebuilds the request from the session record and may compact there, so
+    // handing it a whole message array would resurrect history compaction just
+    // removed; the `context` handler below applies this on top of the projection.
     let pendingToolResultEnrichment: { toolCallId: string; text: string; urls: string[] } | null = null;
+
+    // #913: the gate's rewritten tool result, applied to ONE request. The
+    // pending value describes the turn that just ended, so it is consumed on
+    // the next request either way.
+    const applyPendingToolResultEnrichment = (messages: AgentMessage[]): AgentMessage[] | undefined => {
+      const pending = pendingToolResultEnrichment;
+      if (!pending) return undefined;
+      pendingToolResultEnrichment = null;
+      return applyToolResultEnrichment(messages, pending, (url) => sources.add(url));
+    };
 
     // Full PI SDK session. The provider registration below routes every model
     // call back through the caller's streamFn, so auth/baseUrl stay owned by
@@ -1500,11 +1605,9 @@ export class PiAgentRuntime {
           await this.archive.store.saveFetchTickets?.(this.archive.sessionId, "user", tickets);
         }
       } catch (e) {
-        try {
-          process.stderr.write(
-            "[anysearch] user fetch tickets not written: " + (e instanceof Error ? e.message : String(e)) + "\n",
-          );
-        } catch { /* stderr unavailable */ }
+        writeStderrDiagnostic(
+          "[anysearch] user fetch tickets not written: " + redactedErrorText(e) + "\n",
+        );
       }
     }
     const piCompaction = this.opts.model.piCompaction ?? {};
@@ -1530,10 +1633,14 @@ export class PiAgentRuntime {
     // boundary handling from PI intact.
     const controlFactory: import("@earendil-works/pi-coding-agent").ExtensionFactory = (pi) => {
       // Called before every provider request; PI restores system messages
-      // afterwards, so the injected block never accumulates in the record.
+      // afterwards, so the injected block never accumulates in the record. The
+      // reround's rewritten tool result goes in first, so memory injection sees
+      // the same transcript the model will.
       pi.on("context", async (event) => {
-        if (!this.pipeline) return undefined;
-        const injected = await this.pipeline.inject(event.messages as any);
+        const enriched = applyPendingToolResultEnrichment(event.messages);
+        const messages = enriched ?? event.messages;
+        if (!this.pipeline) return enriched ? { messages: enriched } : undefined;
+        const injected = await this.pipeline.inject(messages as any);
         return { messages: injected as any };
       });
       pi.on("context_with_system", (event) => ({ messages: event.messages.map(markPartialAnswer) }));
@@ -1572,7 +1679,7 @@ export class PiAgentRuntime {
         const policy = resolveDomainPolicy(this.opts.domain.config, this.env);
         if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
           this.warnedEnvIgnored = true;
-          process.stderr.write("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
+          writeStderrDiagnostic("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
         }
         // Deny is decided across every host before any ask or user-label
         // shortcut: stopping at the first host that needs a question would let a
@@ -1659,21 +1766,19 @@ export class PiAgentRuntime {
     const session = created.session;
     const agent = session.agent;
 
-    // finishTurn and prepareNextTurnWithContext chain their predecessors, so the
-    // sufficiency gate wraps the session's own hooks without losing compaction,
-    // boundary, or tool-loadout handling.
-    const sessionFinishTurn = agent.finishTurn;
-    (agent as any).finishTurn = async (turn: any, signal?: AbortSignal) => {
+    // Design: `finishTurn` is the only post-construction hook — a request
+    // snapshot taken in another hook is replaced by PI's own rebuild, so the
+    // gate's rewritten tool result rides the official `context` event instead.
+    // The install checks make a PI upgrade that breaks this slot fail loudly.
+    const finishTurnCalls = attachPiAgentFinishTurn(agent, (sessionFinishTurn): FinishTurn => async (turn, signal) => {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
       if (signal?.aborted) return { action: "end" as const };
-      const messages = turn?.context?.messages ?? agent.state?.messages ?? [];
-      const conversation = messages.filter((m: any) => m?.role !== "system");
+      const messages = turn.context.messages;
+      const conversation = messages.filter((message) => message.role !== "system");
       // #113: current context occupancy, not cumulative run spend.
       const totalTokens = resolveContextOccupancy(usageTotals.lastTotalTokens, conversation);
-      const toolResults: any[] = Array.isArray(turn?.toolResults) ? turn.toolResults : [];
-      const hasSearchTurn = toolResults.some((r: any) => String(r?.toolName ?? "").includes("search"))
-        || (typeof turn?.lastToolName === "string" && turn.lastToolName.includes("search"));
+      const hasSearchTurn = turn.toolResults.some((result) => String(result.toolName ?? "").includes("search"));
       // 3-line sequential call — evaluate -> applyTo -> consolidate.
       if (this.gate && this.pipeline) {
         try {
@@ -1708,41 +1813,12 @@ export class PiAgentRuntime {
       } else if (this.pipeline) {
         try { await this.pipeline.consolidate(messages, totalTokens, hasSearchTurn); } catch { /* fail-open */ }
       }
-      return sessionFinishTurn?.(turn, signal);
-    };
-    // PI rebuilds the request context from the session record in prepareRequest
-    // (and may compact there), so the enriched transcript cannot replace the
-    // message array: that would resurrect history compaction just dropped.
-    // Only the gate's rewritten tool-result text is applied, on top of whatever
-    // PI projected.
-    const sessionPrepareRequest = agent.prepareRequest;
-    (agent as any).prepareRequest = async (request: any, signal?: AbortSignal) => {
-      const prepared = await sessionPrepareRequest?.(request, signal);
-      const pending = pendingToolResultEnrichment;
-      if (!pending) return prepared;
-      pendingToolResultEnrichment = null;
-      const base = prepared?.context ?? request?.context ?? {};
-      const messages: any[] = Array.isArray(base.messages) ? base.messages : [];
-      // A compacted transcript may no longer contain the target tool result;
-      // then there is nothing to rewrite and PI's projection stands.
-      const patched = messages.map((message: any) => {
-        if (message?.role !== "toolResult" || String(message?.toolCallId ?? "") !== pending.toolCallId) return message;
-        for (const url of pending.urls) sources.add(url);
-        const content = Array.isArray(message.content)
-          ? message.content.map((c: any) => (c?.type === "text" ? { ...c, text: pending.text } : c))
-          : message.content;
-        return { ...message, content };
-      });
-      return { ...(prepared ?? {}), context: { ...base, messages: patched } };
-    };
-
-    const sessionPrepareNextTurn = agent.prepareNextTurnWithContext;
-    // The finishTurn/prepareRequest chain is enough: PI owns the turn loop, and
-    // the enriched transcript is applied at prepareRequest (see above). Keeping
-    // a second injection point here would race that rebuild and, worse, suggest
-    // the snapshot survives a projection that actually replaces it.
-    (agent as any).prepareNextTurnWithContext = async (turn: any, signal?: AbortSignal) =>
-      sessionPrepareNextTurn?.(turn, signal);
+      // FinishTurn may resolve to void; the loop only reads a decision, so
+      // normalize it to `undefined` before handing it back.
+      const decision = await sessionFinishTurn(turn, signal);
+      if (decision === undefined) return undefined;
+      return decision;
+    });
 
     // session events -> our AgentEvent types.
     // text mapping delegated to mapAssistantMessageEvent (pure, tested).
@@ -2169,9 +2245,7 @@ export class PiAgentRuntime {
           } catch (e) {
             // ponytail: FTS5 sync is best-effort, don't block agent on store failure.
             // But log the error so it's not silently swallowed (debt fix).
-            if (typeof process !== "undefined" && process.stderr) {
-              process.stderr.write("[anysearch] FTS5 sync warning: " + (e instanceof Error ? e.message : String(e)) + "\n");
-            }
+            writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + redactedErrorText(e) + "\n");
           }
         }
       }
@@ -2184,6 +2258,16 @@ export class PiAgentRuntime {
       const failure = agentError || modelError;
       if (failure) {
         yield { type: "error", message: failure };
+      } else if (finishTurnCalls() === 0) {
+        // #901/#913: a run that reached a normal answer while the hook never
+        // ran means PI bypassed it (frozen, renamed, private). The evidence
+        // check and consolidation did not run, so this is not a normal answer.
+        writeStderrDiagnostic("[anysearch] finishTurn ran 0 times in this run: PI bypassed the hook, " +
+          "so the evidence check and consolidation did not run.\n");
+        yield {
+          type: "error",
+          message: "这次运行正常拿到了回答，但结果没经过证据检查和整理，按失败处理。",
+        };
       } else {
         if (turnStarted && agentDone && finalAnswer) {
           writeSessionRecord(() => sessionManager.appendCustomEntry(PI_TURN_COMPLETED));
