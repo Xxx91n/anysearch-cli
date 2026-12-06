@@ -2,8 +2,8 @@
 #
 # Regular CI (ci.yml, ship-gate.yml) runs observational and never spends a preregistered OF look.
 # The decision-grade peek happens here, exactly once per release, via a pre-tag dispatch. A tag
-# push only asserts the recorded verdict is still fresh — it never spends a new look (no OF
-# double-spend). The updated eval-looks.json ledger is committed back by the pre-tag job.
+# push asserts the tag names the root package.json version and that the recorded verdict is
+# still fresh — it never spends a new look (no OF double-spend). The updated eval-looks.json ledger is committed back by the pre-tag job.
 name: Release
 
 on:

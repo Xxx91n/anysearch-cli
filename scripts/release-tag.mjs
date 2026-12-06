@@ -65,8 +65,8 @@ export function tagVersionProblem({ refName, rootVersion }) {
   return (
     "tag " + tag + " (tag version " + tagVersion + ") != root package.json version " + rootVersion +
     " — refusing to publish a divergent release; if " + tagVersion +
-    " is the version you meant to ship, bump the root version to " + tagVersion +
-    " (the workspace copies follow it) and re-tag; if " + rootVersion +
+    " is the version you meant to ship, set the root version to " + tagVersion +
+    " (check-version-lockstep keeps the workspace copies on it) and re-tag; if " + rootVersion +
     " is right, move the tag onto that commit as " + expected
   );
 }

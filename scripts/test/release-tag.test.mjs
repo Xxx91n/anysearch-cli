@@ -62,11 +62,11 @@ test("a tag behind the root version names the tag, its version and the root vers
 
 test("the fixes follow the direction: ship the tag's version, or move the tag to the root's", () => {
   const tagAhead = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.2" });
-  assert.match(tagAhead, /bump the root version to 1\.2\.3/);
+  assert.match(tagAhead, /set the root version to 1\.2\.3/);
   assert.match(tagAhead, /move the tag onto that commit as v1\.2\.2/);
 
   const tagBehind = tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.4" });
-  assert.match(tagBehind, /bump the root version to 1\.2\.3/);
+  assert.match(tagBehind, /set the root version to 1\.2\.3/);
   assert.match(tagBehind, /move the tag onto that commit as v1\.2\.4/);
 });
 
@@ -74,6 +74,10 @@ test("a tag with no v prefix names no version, even when the digits match", () =
   const problem = tagVersionProblem({ refName: "1.2.3", rootVersion: "1.2.3" });
   assert.match(problem, /tag 1\.2\.3 names no version/);
   assert.match(problem, /push v1\.2\.3 for that version/);
+});
+
+test("a padded root version does not match — the comparison reads the field as written", () => {
+  assert.match(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3 " }), /root package\.json version 1\.2\.3 /);
 });
 
 test("a bare v names no version rather than claiming a missing prefix", () => {
@@ -107,7 +111,7 @@ test("post-tag fails before publishing when the tag and the root version disagre
   const run = postTag(fixture(t, { version: "1.2.2" }), "tag", "v1.2.3");
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
-  assert.match(run.stderr, /bump the root version to 1\.2\.3/);
+  assert.match(run.stderr, /set the root version to 1\.2\.3/);
 });
 
 test("the version check runs before the verdict check, so a bad tag fails without a ledger", (t) => {
