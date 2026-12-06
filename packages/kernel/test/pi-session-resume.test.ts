@@ -17,9 +17,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeRuntimeStore } from "./helpers/fake-store";
 import { parseContextWindow } from "../src/llm-init";
-import { piSessionKey, PiAgentRuntime } from "../src/pi-runtime";
-import { forkChatSession } from "../src/fork-session";
-import { findPiSessionRecord } from "../src/pi-session";
+import { findPiSessionRecord, forkChatSession, piSessionKey } from "../src/pi-session-record";
+import { PiAgentRuntime } from "../src/pi-runtime";
 import { accumulateUsage, emptyUsageTotals, toRunUsage } from "../src/usage";
 import { makeRuntime } from "./helpers/runtime";
 
@@ -246,7 +245,7 @@ async function main() {
       // #317: a copy must actually resume through PI, not merely parse as JSON.
       // Reuse this test's recorded turns and fake endpoint response.
       const fork = await store.createSession("chat");
-      const originalFile = findPiSessionRecord(piDir, piSessionKey(session.id))!;
+      const originalFile = findPiSessionRecord(piDir, session.id)!;
       const originalBytes = readFileSync(originalFile);
       forkChatSession(piDir, session.id, fork.id);
       const forkProvider = provider("SECOND-ANSWER");
@@ -275,7 +274,7 @@ async function main() {
       assert(textOf(forkProvider.calls[0]?.context).includes("FIRST-QUESTION-MARKER"),
         "R1/#317: the fork restores the source's question in the actual provider request");
       assert(readFileSync(originalFile).equals(originalBytes), "R1/#317: running the fork leaves the original byte-for-byte unchanged");
-      assert(findPiSessionRecord(piDir, piSessionKey(fork.id)) !== originalFile,
+      assert(findPiSessionRecord(piDir, fork.id) !== originalFile,
         "R1/#317: the fork appends to its own record");
     }
 

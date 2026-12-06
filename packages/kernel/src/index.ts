@@ -36,7 +36,6 @@ export {
   fetchTrustPrompt,
   filterAgentTools,
   humanRequestPrompt,
-  piSessionKey,
   resetWiringWarnings,
   resolveContextOccupancy,
   resolveReserveInputTokens,
@@ -66,6 +65,9 @@ export type {
 export * from "./usage";
 // PI session-record location + compaction thresholds, shared by both hosts.
 export * from "./pi-session";
+// The one owner of the on-disk session record: scan, judge, torn-tail repair,
+// and the fork copy. Hosts pass their session handle; key derivation stays here.
+export * from "./pi-session-record";
 // Cross-process session lock: one PI record, one writer.
 export * from "./session-lock";
 // One chat attempt = lease -> record start -> run -> record result. Both

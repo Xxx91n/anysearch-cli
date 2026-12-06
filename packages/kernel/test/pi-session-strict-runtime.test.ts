@@ -18,8 +18,8 @@ import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fakeRuntimeStore } from "./helpers/fake-store";
-import { PI_SESSION_FORMAT_VERSION } from "../src/pi-session";
-import { PiAgentRuntime, piSessionKey } from "../src/pi-runtime";
+import { PI_SESSION_FORMAT_VERSION, piSessionKey } from "../src/pi-session-record";
+import { PiAgentRuntime } from "../src/pi-runtime";
 import { makeRuntime } from "./helpers/runtime";
 
 let passed = 0, failed = 0;
@@ -190,6 +190,17 @@ async function main() {
           const lines = readFileSync(path, "utf8").split("\n");
           const header = JSON.parse(lines[0]!);
           header.version = PI_SESSION_FORMAT_VERSION + 1;
+          lines[0] = JSON.stringify(header);
+          writeFileSync(path, lines.join("\n"));
+        },
+        expect: /格式版本/,
+      },
+      {
+        name: "R3 older format",
+        damage: (path) => {
+          const lines = readFileSync(path, "utf8").split("\n");
+          const header = JSON.parse(lines[0]!);
+          header.version = PI_SESSION_FORMAT_VERSION - 1;
           lines[0] = JSON.stringify(header);
           writeFileSync(path, lines.join("\n"));
         },

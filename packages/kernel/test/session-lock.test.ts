@@ -24,7 +24,8 @@ import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiAgentRuntime, piSessionKey } from "../src/pi-runtime";
+import { PiAgentRuntime } from "../src/pi-runtime";
+import { piSessionKey } from "../src/pi-session-record";
 import {
   acquireSessionLock,
   heartbeatIntervalMs,

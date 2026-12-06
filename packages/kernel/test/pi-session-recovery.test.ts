@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { TranscriptContext } from "@earendil-works/pi-ai";
 import { runChatAttempt, sessionLeasePath } from "../src/chat-attempt";
-import { piSessionKey, type ModelWiring } from "../src/pi-runtime";
+import { piSessionKey, judgePiSessionRecord, PI_SESSION_FORMAT_VERSION } from "../src/pi-session-record";
+import type { ModelWiring } from "../src/pi-runtime";
 import { makeRuntime } from "./helpers/runtime";
 import { loadPiCodingAgent } from "../src/pi-sdk";
-import { judgePiSessionRecord, PI_SESSION_FORMAT_VERSION } from "../src/pi-session";
 
 const model = {
   id: "recovery-test", name: "Recovery test", api: "openai-completions", provider: "probe",
@@ -99,7 +99,7 @@ async function recoversOnlyToolsWithoutResults() {
       },
     ]);
     const before = readFileSync(path, "utf8");
-    assert.equal(judgePiSessionRecord(path, piSessionKey(sessionId)).ok, true);
+    assert.equal(judgePiSessionRecord(path, sessionId).ok, true);
     assert.equal(readFileSync(path, "utf8"), before);
 
     let providerCalls = 0;
@@ -375,7 +375,7 @@ async function leavesTheRecordReadableWhenCompletionWriteTears() {
       return { completed: false };
     });
     assert.deepEqual(errors, ["收尾标记写到一半失败"]);
-    assert.deepEqual(judgePiSessionRecord(path, piSessionKey(sessionId)), { ok: true });
+    assert.deepEqual(judgePiSessionRecord(path, sessionId), { ok: true });
   } finally {
     SessionManager.prototype.appendCustomEntry = appendCustomEntry;
     rmSync(dir, { recursive: true, force: true });

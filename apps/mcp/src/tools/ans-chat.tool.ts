@@ -11,7 +11,6 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import {
-  piSessionKey,
   lookupPiSessionRecord,
   resolvePiSessionDir,
   chatAttemptBusyText,
@@ -527,7 +526,7 @@ export function registerAnsChat(
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
           const recordLookup = handleOk
-            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), piSessionKey(requestedSessionId))
+            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), requestedSessionId)
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);
           if (continuation.block) return toolFailure(hostFailure(continuation.block));

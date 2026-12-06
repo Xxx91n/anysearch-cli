@@ -1,7 +1,7 @@
 // 列表和续聊必须对同一行会话给出同样的判决。
 //
-// 存储用自己的会话 id，记录目录用 PI 句柄。测试直接调产品里的 chatRecordReader，
-// 不在测试里自己拼映射——自己拼的话，产品坏了测试还是绿的。
+// 存储用自己的会话 id，记录目录用 PI 句柄。测试直接调产品的
+// sessionVerdictsForDir，不在测试里自己拼映射——自己拼的话，产品坏了测试还是绿的。
 //
 // Run: pnpm --filter @anysearch-cli/cli run test
 
@@ -10,8 +10,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { piSessionKey } from "@anysearch-cli/kernel";
-import { chatRecordReader, formatChatList, formatChatListLine } from "../src/commands/chat-session";
+import { piSessionKey, sessionVerdictsForDir } from "@anysearch-cli/kernel";
+import { formatChatList, formatChatListLine } from "../src/commands/chat-session";
 
 const STORE_ID = "chat-session-abc";
 const HANDLE = piSessionKey(STORE_ID);
@@ -30,7 +30,7 @@ function writeRecord(name: string, content: string): void {
 
 test("the production reader finds a record by store id, not by its raw text", () => {
   writeRecord(`2026-01-01T00-00-00_${HANDLE}.jsonl`, [headerFor(HANDLE), TURN].join("\n") + "\n");
-  const readRecord = chatRecordReader(dir);
+  const readRecord = sessionVerdictsForDir(dir);
 
   // This is the exact mapping under test: the store id goes in, the record is
   // found. A reader that skipped piSessionKey would answer "missing" here.
@@ -51,7 +51,7 @@ test("a listed row uses that same reader and shows no complaint for a healthy re
   writeRecord(`2026-01-01T00-00-00b_${healthyHandle}.jsonl`, [headerFor(healthyHandle), TURN].join("\n") + "\n");
   const row = formatChatListLine(
     { id: healthyId, updatedAt: "2026-01-01T00:00:00Z", isCompleted: 1 },
-    chatRecordReader(dir),
+    sessionVerdictsForDir(dir),
   );
   assert.equal(row, `${healthyId}\t2026-01-01T00:00:00Z`,
     "a healthy conversation is listed with no note (got " + JSON.stringify(row) + ")");
@@ -62,7 +62,7 @@ test("a damaged record is marked on its listed row with the same reason a resume
   const brokenId = "chat-session-broken";
   const brokenHandle = piSessionKey(brokenId);
   writeRecord(`2026-01-01T00-00-01_${brokenHandle}.jsonl`, [headerFor(brokenHandle), "{oops"].join("\n") + "\n");
-  const readRecord = chatRecordReader(dir);
+  const readRecord = sessionVerdictsForDir(dir);
 
   const resumeVerdict = readRecord(brokenId);
   const row = formatChatListLine(
@@ -79,7 +79,7 @@ test("a torn tail is shown on the row, because that write really was lost", () =
   const tornHandle = piSessionKey(tornId);
   writeRecord(`2026-01-01T00-00-02_${tornHandle}.jsonl`,
     [headerFor(tornHandle), TURN].join("\n") + "\n" + '{"type":"message","id":"m2","timest');
-  const readRecord = chatRecordReader(dir);
+  const readRecord = sessionVerdictsForDir(dir);
 
   assert.equal(readRecord(tornId).ok, true, "a torn tail is not a refusal");
 
@@ -96,7 +96,7 @@ test("two records for one row are marked ambiguous on the list and refused at re
   const dupHandle = piSessionKey(dupId);
   writeRecord(`2026-01-01T00-00-03_${dupHandle}.jsonl`, [headerFor(dupHandle), TURN].join("\n") + "\n");
   writeRecord(`2026-01-01T00-00-04_${dupHandle}.jsonl`, [headerFor(dupHandle), TURN].join("\n") + "\n");
-  const readRecord = chatRecordReader(dir);
+  const readRecord = sessionVerdictsForDir(dir);
 
   assert.equal(readRecord(dupId).ok, false, "the resume refuses an ambiguous handle");
   const row = formatChatListLine(
@@ -117,7 +117,7 @@ test("the whole --list rendering agrees with what a resume would decide", () => 
     { id: "chat-session-dup", updatedAt: "2026-01-05T00:00:00Z", isCompleted: 1 },
     { id: "chat-session-never-ran", updatedAt: "2026-01-06T00:00:00Z", isCompleted: 0 },
   ];
-  const lines = formatChatList(chatRecordReader(dir), rows);
+  const lines = formatChatList(sessionVerdictsForDir(dir), rows);
   assert.equal(lines.length, rows.length, "one line per conversation, none dropped");
 
   const [healthy, broken, torn, dup, neverRan] = lines as [string, string, string, string, string];
@@ -134,7 +134,7 @@ test("the whole --list rendering agrees with what a resume would decide", () => 
   assert.match(neverRan, /没有对话记录/, "an id with no record says so");
 
   // And every row's verdict is the one a resume of the same id would act on.
-  const readRecord = chatRecordReader(dir);
+  const readRecord = sessionVerdictsForDir(dir);
   for (const row of rows) {
     const verdict = readRecord(row.id);
     const listed = lines[rows.indexOf(row)]!;

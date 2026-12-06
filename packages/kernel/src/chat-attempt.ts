@@ -27,8 +27,7 @@
 
 import { basename, join } from "node:path";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
-import { piSessionKey } from "./pi-runtime";
-import { forkChatSession } from "./fork-session";
+import { forkChatSession, piSessionKey } from "./pi-session-record";
 import { recoverPiSessionRecord } from "./pi-session-recovery";
 import type { ChatSessionPort } from "./ports";
 import {

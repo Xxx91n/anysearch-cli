@@ -16,6 +16,7 @@ const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
 const SCAFFOLD = [
   "packages/kernel/src/pi-runtime.ts",
   "packages/kernel/src/pi-sdk.ts",
+  "packages/kernel/src/pi-session-record.ts",
   "packages/kernel/src/llm-init.ts",
   "packages/kernel/src/pi-session-recovery.ts",
   "packages/kernel/src/chat-attempt.ts",

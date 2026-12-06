@@ -30,7 +30,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChatTurn, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type ChatTurnTask } from "../src/chat-turn";
 import { runChatAttempt, type ChatCollisionChoice } from "../src/chat-attempt";
-import { piSessionKey } from "../src/pi-runtime";
+import { piSessionKey } from "../src/pi-session-record";
 import type { SessionBudgetFault } from "../src/session-budget";
 import { makeHostEnv } from "../src/host-env";
 import type { TaskBudgetWiring } from "../src/task-budget";

@@ -1,5 +1,5 @@
 import type { ChatSessionPort, PiSessionRecordVerdict } from "@anysearch-cli/kernel";
-import { describePiSessionVerdict, piSessionKey, sessionVerdictsForDir } from "@anysearch-cli/kernel";
+import { describePiSessionVerdict } from "@anysearch-cli/kernel";
 import { parseLlmFlags } from "../config-llm";
 
 export interface ChatOptions {
@@ -98,16 +98,8 @@ export function formatChatListLine(
 }
 
 /**
- * 列表和续聊共用的读记录函数。
- *
- * 存储用的是自己的会话 id，记录目录用的是 PI 句柄。id 在这里转一次，两条路才在说同一份文件。
+ * `ans chat --list` 的全部行，每行一个会话。
  */
-export function chatRecordReader(sessionDir: string): (storeSessionId: string) => PiSessionRecordVerdict {
-  const verdictsByHandle = sessionVerdictsForDir(sessionDir);
-  return (storeSessionId: string) => verdictsByHandle(piSessionKey(storeSessionId));
-}
-
-/** `ans chat --list` 的全部行，每行一个会话。 */
 export function formatChatList(
   readRecord: (storeSessionId: string) => PiSessionRecordVerdict,
   entries: ReadonlyArray<{ id: string; updatedAt?: string; isCompleted?: number | boolean | null }>,

@@ -34,6 +34,7 @@ const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.A
 export const ALLOWED = new Set([
   "packages/kernel/src/pi-runtime.ts",
   "packages/kernel/src/pi-sdk.ts",
+  "packages/kernel/src/pi-session-record.ts",
   "packages/kernel/src/llm-init.ts",
   "packages/kernel/src/pi-session-recovery.ts",
   "packages/kernel/src/chat-attempt.ts",
