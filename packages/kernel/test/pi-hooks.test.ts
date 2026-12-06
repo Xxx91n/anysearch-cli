@@ -23,8 +23,8 @@ import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { applyToolResultEnrichment, attachPiAgentFinishTurn, piSessionKey } from "../src/pi-runtime";
-import { findPiSessionRecord } from "../src/pi-session";
+import { applyToolResultEnrichment, attachPiAgentFinishTurn } from "../src/pi-runtime";
+import { findPiSessionRecord } from "../src/pi-session-record";
 import type { RetrieverPort } from "../src/ports";
 import {
   createContractHarness,
@@ -311,7 +311,7 @@ test("a sufficiency reround reaches the next request and done.sources", async ()
     assert.ok(second.includes(REROUND_URL), "the reround reached the second request");
     assert.ok(second.includes(OUTER_URL), "the rewritten envelope kept the outer result");
 
-    const recordPath = findPiSessionRecord(piSessionDir, piSessionKey(session.id));
+    const recordPath = findPiSessionRecord(piSessionDir, session.id);
     assert.ok(recordPath, "the PI session record exists");
     const record = readFileSync(recordPath, "utf8");
     assert.ok(record.includes("outer snippet"), "the record kept the original tool result");

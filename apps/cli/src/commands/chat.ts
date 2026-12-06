@@ -9,14 +9,14 @@
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { createPersistentEngine, searchCredentialSeam } from "../db";
 import { createEngine } from "../composition";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
 import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
-import { parseChatArgv, selectChatSession, formatChatList, chatRecordReader } from "./chat-session";
+import { parseChatArgv, selectChatSession, formatChatList } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";
 import { canAskTerminal, terminalAskHuman } from "./ask-human";
@@ -208,15 +208,15 @@ export async function runChat(argv: string[]): Promise<number> {
       console.log(root ? "项目：" + root : "未归属会话（没有可靠的项目记录）");
       // A damaged row is still listed, with what is wrong with it: the user may
       // want to inspect or repair that file by hand.
-      const readRecord = chatRecordReader(resolvePiSessionDir(host.env));
+      const readRecord = sessionVerdictsForDir(resolvePiSessionDir(host.env));
       for (const line of formatChatList(readRecord, store.listChatSessions(root))) {
         console.log(line);
       }
       return 0;
     }
-    // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。
+    // Design: reader 只在真正续聊时才被调用；普通提问不碰记录目录。
     requestedSessionId = selectChatSession(store, options, project.root,
-      printOnly ? undefined : chatRecordReader(resolvePiSessionDir(host.env)));
+      printOnly ? undefined : (id) => lookupPiSessionRecord(resolvePiSessionDir(host.env), id).verdict);
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
   } catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 1; }
 

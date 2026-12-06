@@ -1,9 +1,12 @@
 // Owns the on-disk shape of a session record: file name and key, directory
 // scan, format and entry checks, torn-tail repair, and the fork copy.
 //
-// No PI import at runtime: the format constant is copied (the contract test
-// pins it to the SDK) and the entry list is data, so a command that never opens
-// a session does not load PI.
+// Only a type import comes from PI, and it is erased at build time: a command
+// that never opens a session does not load the SDK. The format constant is
+// compared with the installed SDK the first time the SDK is loaded; list and
+// judgment paths deliberately do not pay that load. The entry map is checked at
+// compile time by its mapped type.
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -87,8 +90,11 @@ type PiSessionRecordClaim =
  * reported as unreadable for that handle: it could be this session's record, and
  * answering "absent" would let the caller start a fresh conversation under a
  * handle that already has one.
+ *
+ * The public functions below take the host's session handle and hash it here;
+ * callers do not build record keys of their own.
  */
-export function scanPiSessionRecords(dir: string): (key: string) => PiSessionRecordClaim {
+function scanPiSessionRecords(dir: string): (key: string) => PiSessionRecordClaim {
   let files: string[];
   try { files = readdirSync(dir); }
   catch (error: any) {
@@ -148,8 +154,12 @@ export class AmbiguousSessionRecordError extends Error {
   }
 }
 
-/** Find one PI record; check again under the caller's session lock before use. */
-export function findPiSessionRecord(dir: string, key: string): string | undefined {
+/**
+ * Find one PI record for a host session handle. Check again under the caller's
+ * session lock before use.
+ */
+export function findPiSessionRecord(dir: string, sessionId: string): string | undefined {
+  const key = piSessionKey(sessionId);
   const claim = scanPiSessionRecords(dir)(key);
   if (claim.kind === "many") throw new AmbiguousSessionRecordError(key, claim.paths);
   if (claim.kind === "absent") return undefined;
@@ -158,35 +168,40 @@ export function findPiSessionRecord(dir: string, key: string): string | undefine
 }
 
 /**
- * The newest session-record format this build understands.
+ * The one session-record format this build reads.
  *
  * PI's own `CURRENT_SESSION_VERSION` is 3 for the 1.8.0 release we run. The
  * constant is copied rather than imported because importing the SDK at module
- * load would pay its multi-second evaluation for every command; the
- * test suite pins the two values together so a PI bump shows up as a failure
- * instead of a silently wrong answer.
+ * load would pay its multi-second evaluation for every command. A version above
+ * OR below this one is refused; the first-load check in pi-sdk and the contract
+ * test pin the copy to the installed SDK. The check runs when the SDK is first
+ * loaded, not when `ans chat --list` or a record judgment runs.
  */
 export const PI_SESSION_FORMAT_VERSION = 3;
 
 /**
- * Entry kinds this build knows how to read. Anything else means the file was
- * written by a newer version that added an event we would have to guess the
- * meaning of — the record is refused instead of half-understood. The PI
- * contract test reads this list; it is a data-shape lock, not a policy surface.
+ * Entry kinds this build reads, as a map keyed by PI's own
+ * `SessionEntry["type"]`. A new upstream kind makes this literal fail to
+ * satisfy its mapped type, so `pnpm -r check` reds before a record carrying it
+ * could be half-understood.
  */
-export const PI_SESSION_KNOWN_ENTRY_TYPES = [
-  "message",
-  "thinking_level_change",
-  "model_change",
-  "usage",
-  "compaction",
-  "branch_summary",
-  "custom",
-  "custom_message",
-  "context_edit",
-  "label",
-  "session_info",
-] as const;
+const PI_SESSION_ENTRY_TYPES: { readonly [K in SessionEntry["type"]]: true } = {
+  message: true,
+  thinking_level_change: true,
+  model_change: true,
+  usage: true,
+  compaction: true,
+  branch_summary: true,
+  custom: true,
+  custom_message: true,
+  context_edit: true,
+  label: true,
+  session_info: true,
+};
+
+/** Sorted so the exported order does not depend on the literal's key order. */
+export const PI_SESSION_KNOWN_ENTRY_TYPES: readonly SessionEntry["type"][] =
+  (Object.keys(PI_SESSION_ENTRY_TYPES) as SessionEntry["type"][]).sort();
 
 /** Why a record cannot be used. Each one gets its own sentence for the user. */
 export type PiSessionRecordProblem =
@@ -194,7 +209,7 @@ export type PiSessionRecordProblem =
   | "unreadable"
   | "empty"
   | "bad-line"
-  | "newer-format"
+  | "format-mismatch"
   | "unknown-event"
   | "identity-mismatch"
   /** Several files claim this handle; a person has to decide which is real. */
@@ -267,7 +282,8 @@ function tornTailBytes(raw: Buffer): number | undefined {
  * append: it is dropped from the judgment and reported for repair, never
  * treated as a fact.
  */
-export function judgePiSessionRecord(path: string, expectedKey: string): PiSessionRecordVerdict {
+export function judgePiSessionRecord(path: string, sessionId: string): PiSessionRecordVerdict {
+  const expectedKey = piSessionKey(sessionId);
   let raw: Buffer;
   try { raw = readFileSync(path); }
   catch (e: any) { return refuse("unreadable", "会话记录读不出来：" + (e?.message || String(e))); }
@@ -315,13 +331,18 @@ export function judgePiSessionRecord(path: string, expectedKey: string): PiSessi
     return refuse("unreadable", "会话记录的开头不是有效的会话信息：" + path);
   }
 
-  // PI treats a missing version as 1; anything above ours was written by a
-  // newer program whose events we would have to guess.
+  // Design: a version that differs in either direction is refused, not
+  // migrated — PI would migrate an older record into a shape nobody judged,
+  // and a newer event kind would have to be guessed. A missing version is
+  // PI's format 1, which is also not this build's.
   const version = typeof header.version === "number" ? header.version : 1;
-  if (version > PI_SESSION_FORMAT_VERSION) {
-    return refuse("newer-format",
-      "会话记录的格式版本是 " + version + "，本程序只认到 " + PI_SESSION_FORMAT_VERSION +
-      "。旧程序不猜新格式的内容，拒绝打开：" + path);
+  if (version !== PI_SESSION_FORMAT_VERSION) {
+    const nextStep = version < PI_SESSION_FORMAT_VERSION
+      ? "这份记录更旧，请用写下它的那个版本打开；本程序不迁移。"
+      : "这份记录更新，请升级本程序后再打开。";
+    return refuse("format-mismatch",
+      "会话记录的格式版本是 " + version + "，本程序只认 " + PI_SESSION_FORMAT_VERSION +
+      "。" + nextStep + "：" + path);
   }
 
   const namedId = idFromFileName(path);
@@ -357,7 +378,7 @@ export function describePiSessionVerdict(verdict: PiSessionRecordVerdict): strin
     case "unreadable": return "对话记录读不出来";
     case "empty": return "对话记录是空的";
     case "bad-line": return "对话记录坏了（第 " + (verdict.line ?? 0) + " 行）";
-    case "newer-format": return "对话记录比本程序新，不能打开";
+    case "format-mismatch": return "对话记录的格式版本与本程序不一致，不能打开";
     case "unknown-event": return "对话记录里有本程序不认识的内容（第 " + (verdict.line ?? 0) + " 行）";
     case "identity-mismatch": return "对话记录的身份对不上";
     case "ambiguous": return AMBIGUOUS_RECORD_MESSAGE;
@@ -386,7 +407,7 @@ export function repairPiSessionTornTail(path: string, verdict: PiSessionRecordVe
 }
 
 /** 把扫描结论变成判决。判决只在这里拼，列表和续聊说的是同一句话。 */
-function verdictFromClaim(claim: PiSessionRecordClaim, key: string): PiSessionRecordLookup {
+function verdictFromClaim(claim: PiSessionRecordClaim, sessionId: string): PiSessionRecordLookup {
   // 句子里不带 key：那是哈希出来的句柄，人看不懂也用不上，调用方已经显示了会话 id。
   if (claim.kind === "absent") {
     return { verdict: refuse("missing", "没有这段会话的对话记录") };
@@ -399,10 +420,10 @@ function verdictFromClaim(claim: PiSessionRecordClaim, key: string): PiSessionRe
   // see "yes, and it is damaged", or it would start a fresh empty conversation
   // under a handle that already has one.
   if (claim.unreadable !== undefined) {
-    const message = (claim.unreadable as any)?.message || String(claim.unreadable);
+    const message = claim.unreadable instanceof Error ? claim.unreadable.message : String(claim.unreadable);
     return { path: claim.path, verdict: refuse("unreadable", message) };
   }
-  return { path: claim.path, verdict: judgePiSessionRecord(claim.path, key) };
+  return { path: claim.path, verdict: judgePiSessionRecord(claim.path, sessionId) };
 }
 
 /**
@@ -413,7 +434,8 @@ function verdictFromClaim(claim: PiSessionRecordClaim, key: string): PiSessionRe
  * would leave each caller to re-derive the case, which is how a list ends up
  * saying "fine" about a record a resume refuses.
  */
-export function lookupPiSessionRecord(dir: string, key: string): PiSessionRecordLookup {
+export function lookupPiSessionRecord(dir: string, sessionId: string): PiSessionRecordLookup {
+  const key = piSessionKey(sessionId);
   let claim: PiSessionRecordClaim;
   try { claim = scanPiSessionRecords(dir)(key); }
   catch (error: any) {
@@ -421,7 +443,7 @@ export function lookupPiSessionRecord(dir: string, key: string): PiSessionRecord
     // claimed either way, so say so rather than "missing".
     return { verdict: refuse("unreadable", "会话记录目录读不出来：" + (error?.message || String(error))) };
   }
-  return verdictFromClaim(claim, key);
+  return verdictFromClaim(claim, sessionId);
 }
 
 /**
@@ -433,16 +455,18 @@ export function lookupPiSessionRecord(dir: string, key: string): PiSessionRecord
  * row and a resume can never disagree — including the refusals for a duplicate
  * record or an unreadable one.
  */
-export function sessionVerdictsForDir(dir: string): (key: string) => PiSessionRecordVerdict {
+export function sessionVerdictsForDir(dir: string): (sessionId: string) => PiSessionRecordVerdict {
   let scan: ((key: string) => PiSessionRecordClaim) | undefined;
   let scanError: unknown;
   try { scan = scanPiSessionRecords(dir); }
   catch (error) { scanError = error; }
-  return (key: string) => {
+  return (sessionId: string) => {
     if (!scan) {
-      return refuse("unreadable", "会话记录目录读不出来：" + ((scanError as any)?.message || String(scanError)));
+      const message = scanError instanceof Error ? scanError.message : String(scanError);
+      return refuse("unreadable", "会话记录目录读不出来：" + message);
     }
-    return verdictFromClaim(scan(key), key).verdict;
+    const key = piSessionKey(sessionId);
+    return verdictFromClaim(scan(key), sessionId).verdict;
   };
 }
 
@@ -450,9 +474,14 @@ export function sessionVerdictsForDir(dir: string): (key: string) => PiSessionRe
 export function forkChatSession(dir: string, sourceId: string, newId: string): void {
   if (!newId || newId === sourceId) throw new Error("fork 必须使用新的显式会话句柄。");
   const sourceKey = piSessionKey(sourceId), newKey = piSessionKey(newId);
-  if (findPiSessionRecord(dir, newKey)) throw new Error("新句柄已有对话记录，不能覆盖。");
-  const source = findPiSessionRecord(dir, sourceKey);
+  if (findPiSessionRecord(dir, newId)) throw new Error("新句柄已有对话记录，不能覆盖。");
+  const source = findPiSessionRecord(dir, sourceId);
   if (!source) throw new Error("找不到原会话的对话记录，无法 fork。");
+  // Design: the fork copy runs the resume judgment first — copying a record
+  // this build would refuse would hand the user a second conversation built
+  // from a history nobody can read.
+  const verdict = judgePiSessionRecord(source, sourceId);
+  if (!verdict.ok) throw new Error(verdict.message + "。本次没有 fork，原文件未改动。");
   const fd = openSync(source, "r");
   let snapshot: Buffer;
   try {

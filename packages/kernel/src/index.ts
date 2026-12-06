@@ -36,7 +36,6 @@ export {
   fetchTrustPrompt,
   filterAgentTools,
   humanRequestPrompt,
-  piSessionKey,
   resetWiringWarnings,
   resolveContextOccupancy,
   resolveReserveInputTokens,
@@ -66,6 +65,17 @@ export type {
 export * from "./usage";
 // PI session-record location + compaction thresholds, shared by both hosts.
 export * from "./pi-session";
+// The record module stays mostly internal; hosts get the reader, the verdict
+// type they store, and the key helper their tests use to build fixtures.
+export {
+  describePiSessionVerdict,
+  lookupPiSessionRecord,
+  piSessionKey,
+  sessionVerdictsForDir,
+} from "./pi-session-record";
+export type {
+  PiSessionRecordVerdict,
+} from "./pi-session-record";
 // Cross-process session lock: one PI record, one writer.
 export * from "./session-lock";
 // One chat attempt = lease -> record start -> run -> record result. Both

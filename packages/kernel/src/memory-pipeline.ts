@@ -1595,7 +1595,7 @@ export class MemoryPipeline {
           this.track(
             (async () => {
               const apiKey = await getApiKey?.();
-              const sdk = await loadPiCodingAgent();
+              const sdk = await loadPiCodingAgent("summary");
               // The official summarizer is PI's own code, so this is the one
               // place the kernel hands its port back across the boundary. The
               // cast is the seam, not a second vocabulary: both objects are

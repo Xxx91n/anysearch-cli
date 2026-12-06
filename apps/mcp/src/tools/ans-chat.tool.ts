@@ -11,7 +11,6 @@ import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
 import {
-  piSessionKey,
   lookupPiSessionRecord,
   resolvePiSessionDir,
   chatAttemptBusyText,
@@ -515,19 +514,19 @@ export function registerAnsChat(
           // so the row is read before the turn starts.
           // 会话查询走 ChatSessionPort；具体 store 满足它，所以这是普通赋值。
           const sessionStore: ChatSessionPort = eng.store;
-          // One verdict, five readers: the chat-row lookup, the PI record lookup,
-          // the warning below, and the two request fields the kernel reads. Five
-          // separate calls could drift apart and warn about a handle the turn
-          // then threads anyway.
-          const handleOk = isValidSessionHandle(requestedSessionId);
-          const previousChat = handleOk
-            ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
+          // One validation, five readers: the chat-row lookup, the PI record
+          // lookup, the warning below, and the two request fields the kernel
+          // reads. Reading it once keeps the warning and the turn from
+          // disagreeing about the same handle.
+          const handleId = isValidSessionHandle(requestedSessionId) ? requestedSessionId : undefined;
+          const previousChat = handleId !== undefined
+            ? sessionStore.getChatSession?.(handleId) : undefined;
           // "This handle has no record" and "I cannot tell what it has" are
           // different answers. Treating the second as the first would let an
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
-          const recordLookup = handleOk
-            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), piSessionKey(requestedSessionId))
+          const recordLookup = handleId !== undefined
+            ? lookupPiSessionRecord(resolvePiSessionDir(host.env), handleId)
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);
           if (continuation.block) return toolFailure(hostFailure(continuation.block));
@@ -537,7 +536,7 @@ export function registerAnsChat(
           // #265's recovery path answers it — `summary-rebuild-mcp.test.ts`
           // seeds exactly that shape and requires it to work.
           const mustResume = continuation.mustResume;
-          if (requestedSessionId !== undefined && !handleOk) {
+          if (requestedSessionId !== undefined && handleId === undefined) {
             warnOnce("invalid-handle", "sessionId must be 1..128 visible ASCII characters — continuing without memory");
           }
 
@@ -555,8 +554,8 @@ export function registerAnsChat(
               // A malformed handle fails open (single-shot), never a rejected
               // call and never a fake resume — and never a session row minted
               // for a handle the caller mistyped.
-              ...(handleOk ? { sessionId: requestedSessionId } : {}),
-              failOpenSession: requestedSessionId !== undefined && !handleOk,
+              ...(handleId !== undefined ? { sessionId: handleId } : {}),
+              failOpenSession: requestedSessionId !== undefined && handleId === undefined,
               mustResume,
               attemptProject: previousChat?.projectRoot ?? null,
               drainFailure: "ignore",

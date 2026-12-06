@@ -11,13 +11,13 @@
 //   R3 a torn tail is not a fact: it is dropped and reported for repair, then a
 //      repair cuts exactly those bytes so the next append is not stranded;
 //   R4 a blank line is not a failure; an empty record has nothing to resume;
-//   R5 the format version is checked against this build, not guessed;
+//   R5 the format version must be exactly this build's; higher or lower is refused;
 //   R6 identity is checked three ways: header id, file-name id, requested handle;
 //   R7 an event kind this build does not know is refused.
 //
 // The four damaged samples below each say a DIFFERENT sentence on purpose: a
-// user must be able to tell "line 3 is broken" from "this file is newer than my
-// program", and every one of them must leave the file byte-for-byte unchanged.
+// user must be able to tell "line 3 is broken" from "this file has another
+// format version", and every one of them must leave the file byte-for-byte unchanged.
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
@@ -31,13 +31,16 @@ import {
   findPiSessionRecord,
   judgePiSessionRecord,
   lookupPiSessionRecord,
+  piSessionKey,
   repairPiSessionTornTail,
   sessionVerdictsForDir,
   type PiSessionRecordVerdict,
-} from "../src/pi-session";
+} from "../src/pi-session-record";
 
-const KEY = "ans-" + "0123456789abcdef".repeat(2);
-const OTHER_KEY = "ans-" + "fedcba9876543210".repeat(2);
+const SESSION_ID = "chat-session-strict";
+const KEY = piSessionKey(SESSION_ID);
+const OTHER_SESSION_ID = "chat-session-other";
+const OTHER_KEY = piSessionKey(OTHER_SESSION_ID);
 const HEADER = (id = KEY, version = 3) =>
   JSON.stringify({ type: "session", id, version, timestamp: 1, cwd: "anysearch-session" });
 const USER = JSON.stringify({ type: "message", id: "m1", parentId: null, timestamp: 2, message: { role: "user", content: "hello" } });
@@ -80,10 +83,10 @@ try {
   // ---------- R1: a healthy record ----------
   {
     const healthy = record(dir, `2026-01-01T00-00-00_${KEY}.jsonl`, [HEADER(), USER, ASSISTANT]);
-    const verdict = judgmentIsReadOnly(healthy, KEY);
+    const verdict = judgmentIsReadOnly(healthy, SESSION_ID);
     assert.deepEqual(verdict, { ok: true }, "R1: a well-formed record is accepted with no torn tail");
-    assert.equal(findPiSessionRecord(dir, KEY), healthy, "R1: the healthy record is found by its handle");
-    assert.deepEqual(lookupPiSessionRecord(dir, KEY), { path: healthy, verdict: { ok: true } },
+    assert.equal(findPiSessionRecord(dir, SESSION_ID), healthy, "R1: the healthy record is found by its handle");
+    assert.deepEqual(lookupPiSessionRecord(dir, SESSION_ID), { path: healthy, verdict: { ok: true } },
       "R1: the lookup the resume path uses agrees");
   }
 
@@ -91,7 +94,7 @@ try {
   const brokenDir = join(dir, "broken-middle");
   const broken = record(brokenDir, `2026-01-01T00-00-01_${KEY}.jsonl`, [HEADER(), USER, "{not json at all", ASSISTANT]);
   {
-    const verdict = judgmentIsReadOnly(broken, KEY);
+    const verdict = judgmentIsReadOnly(broken, SESSION_ID);
     const refused = refusal(verdict);
     assert.equal(refused.problem, "bad-line", "R2: the problem is a broken line");
     assert.equal(refused.line, 3, "R2: the broken line is number 3");
@@ -110,7 +113,7 @@ try {
     writeFileSync(torn, full + tornLine);
     const sizeWithTorn = statSync(torn).size;
 
-    const verdict = judgmentIsReadOnly(torn, KEY);
+    const verdict = judgmentIsReadOnly(torn, SESSION_ID);
     assert.equal(verdict.ok, true, "R3: a half-written last line is not a failure — it is not a fact");
     assert.equal(verdict.ok && verdict.tornTail?.line, 3, "R3: the torn tail is reported as line 3");
     assert.equal(verdict.ok && verdict.tornTail?.bytes, Buffer.byteLength(tornLine, "utf8"),
@@ -121,7 +124,7 @@ try {
     assert.equal(readFileSync(torn, "utf8"), full, "R3: after repair the file is exactly its complete lines");
     assert.equal(statSync(torn).size, sizeWithTorn - Buffer.byteLength(tornLine, "utf8"),
       "R3: only the fragment was removed");
-    assert.deepEqual(judgePiSessionRecord(torn, KEY), { ok: true }, "R3: the repaired record is whole");
+    assert.deepEqual(judgePiSessionRecord(torn, SESSION_ID), { ok: true }, "R3: the repaired record is whole");
 
     // A repair on a healthy record is a no-op, not a truncation.
     const untouched = record(join(dir, "torn-noop"), `2026-01-01T00-00-02_${OTHER_KEY}.jsonl`, [HEADER(OTHER_KEY), USER]);
@@ -146,7 +149,7 @@ try {
     const midChar = record(join(dir, "torn-midchar"), `2026-01-01T00-00-20_${KEY}.jsonl`, [""], false);
     writeFileSync(midChar, Buffer.concat([Buffer.from(prefix, "utf8"), fragment]));
 
-    const verdict = judgmentIsReadOnly(midChar, KEY);
+    const verdict = judgmentIsReadOnly(midChar, SESSION_ID);
     assert.equal(verdict.ok, true, "R3b: a fragment cut mid-character is still just an unfinished tail");
     assert.equal(verdict.ok && verdict.tornTail?.bytes, fragment.length,
       "R3b: the fragment is measured in REAL bytes, not decoded-string bytes (got " +
@@ -158,56 +161,65 @@ try {
     assert.deepEqual(after, completeBefore,
       "R3b: the cut leaves exactly the complete lines — the line before is not eaten");
     // The real proof: re-judging finds a whole record, not a new torn tail.
-    assert.deepEqual(judgePiSessionRecord(midChar, KEY), { ok: true },
+    assert.deepEqual(judgePiSessionRecord(midChar, SESSION_ID), { ok: true },
       "R3b: after repair the earlier complete lines are all still there");
   }
 
   // ---------- R4: blank lines are fine; an empty record is not ----------
   {
     const blank = record(join(dir, "blank"), `2026-01-01T00-00-03_${KEY}.jsonl`, [HEADER(), "", USER]);
-    assert.deepEqual(judgmentIsReadOnly(blank, KEY), { ok: true }, "R4: a blank line does not break the read");
+    assert.deepEqual(judgmentIsReadOnly(blank, SESSION_ID), { ok: true }, "R4: a blank line does not break the read");
 
     const empty = record(join(dir, "empty"), `2026-01-01T00-00-06_${KEY}.jsonl`, [""]);
-    const refused = refusal(judgmentIsReadOnly(empty, KEY));
+    const refused = refusal(judgmentIsReadOnly(empty, SESSION_ID));
     assert.equal(refused.problem, "empty", "R4: an empty record has nothing to resume");
     assert.match(refused.message, /空/, "R4: the sentence says the record is empty");
   }
 
-  // ---------- R5: a newer format is refused, not guessed ----------
+  // ---------- R5: a format version other than this build's is refused ----------
   {
     const newer = record(join(dir, "newer"), `2026-01-01T00-00-07_${KEY}.jsonl`,
       [HEADER(KEY, PI_SESSION_FORMAT_VERSION + 1), USER]);
-    const refused = refusal(judgmentIsReadOnly(newer, KEY));
-    assert.equal(refused.problem, "newer-format", "R5: a higher version is refused");
-    assert.match(refused.message, /格式版本/, "R5: the sentence says the format is newer");
+    const refused = refusal(judgmentIsReadOnly(newer, SESSION_ID));
+    assert.equal(refused.problem, "format-mismatch", "R5: a higher version is refused");
+    assert.match(refused.message, /格式版本/, "R5: the sentence says the format differs");
     assert.match(refused.message, new RegExp(String(PI_SESSION_FORMAT_VERSION + 1)), "R5: it names the version it found");
+    assert.match(refused.message, /升级本程序/, "R5: a newer record tells the user to upgrade");
 
-    // An older version is readable: PI itself migrates those forward.
-    const older = record(join(dir, "older"), `2026-01-01T00-00-08_${KEY}.jsonl`, [HEADER(KEY, 2), USER]);
-    assert.equal(judgmentIsReadOnly(older, KEY).ok, true, "R5: an older version is accepted");
+    // Older versions used to be accepted because PI itself migrated them. That
+    // migration is what this build no longer trusts, so an older record is
+    // refused untouched as well.
+    const older = record(join(dir, "older"), `2026-01-01T00-00-08_${KEY}.jsonl`,
+      [HEADER(KEY, PI_SESSION_FORMAT_VERSION - 1), USER]);
+    const refusedOlder = refusal(judgmentIsReadOnly(older, SESSION_ID));
+    assert.equal(refusedOlder.problem, "format-mismatch", "R5: an older version is refused");
+    assert.match(refusedOlder.message, new RegExp(String(PI_SESSION_FORMAT_VERSION - 1)),
+      "R5: the older refusal names the version it found");
+    assert.match(refusedOlder.message, /更旧/, "R5: an older record tells the user which side it is on");
 
-    // A header with no version at all is PI's version 1.
+    // A header with no version is PI's format 1, which is also not ours.
     const v1Header = JSON.stringify({ type: "session", id: KEY, timestamp: 1, cwd: "anysearch-session" });
     const v1 = record(join(dir, "v1"), `2026-01-01T00-00-09_${KEY}.jsonl`, [v1Header, USER]);
-    assert.equal(judgmentIsReadOnly(v1, KEY).ok, true, "R5: a header without a version is version 1");
+    assert.equal(refusal(judgmentIsReadOnly(v1, SESSION_ID)).problem, "format-mismatch",
+      "R5: a header without a version is refused as format 1");
   }
 
   // ---------- R6: identity is three-way ----------
   {
     // Header id disagrees with the file name and the requested handle.
     const headerOther = record(join(dir, "id-header"), `2026-01-01T00-00-10_${KEY}.jsonl`, [HEADER(OTHER_KEY), USER]);
-    const refusedHeader = refusal(judgmentIsReadOnly(headerOther, KEY));
+    const refusedHeader = refusal(judgmentIsReadOnly(headerOther, SESSION_ID));
     assert.equal(refusedHeader.problem, "identity-mismatch", "R6: a header id that disagrees is refused");
     assert.match(refusedHeader.message, /身份对不上/, "R6: the sentence says identity does not match");
 
     // The file name disagrees while header and handle agree.
     const renamed = record(join(dir, "id-name"), `2026-01-01T00-00-11_${OTHER_KEY}.jsonl`, [HEADER(KEY), USER]);
-    assert.equal(refusal(judgmentIsReadOnly(renamed, KEY)).problem, "identity-mismatch",
+    assert.equal(refusal(judgmentIsReadOnly(renamed, SESSION_ID)).problem, "identity-mismatch",
       "R6: a renamed file is refused, not silently accepted under its old handle");
 
     // The requested handle disagrees: the caller asked for a different chat.
     const healthyPath = record(join(dir, "id-request"), `2026-01-01T00-00-12_${KEY}.jsonl`, [HEADER(), USER]);
-    assert.equal(refusal(judgmentIsReadOnly(healthyPath, OTHER_KEY)).problem, "identity-mismatch",
+    assert.equal(refusal(judgmentIsReadOnly(healthyPath, OTHER_SESSION_ID)).problem, "identity-mismatch",
       "R6: asking for another handle is refused");
   }
 
@@ -215,7 +227,7 @@ try {
   {
     const unknown = record(join(dir, "unknown-event"), `2026-01-01T00-00-13_${KEY}.jsonl`,
       [HEADER(), USER, JSON.stringify({ type: "quantum_branch", id: "x1", parentId: "m1", timestamp: 4 })]);
-    const refused = refusal(judgmentIsReadOnly(unknown, KEY));
+    const refused = refusal(judgmentIsReadOnly(unknown, SESSION_ID));
     assert.equal(refused.problem, "unknown-event", "R7: an unknown event kind is refused");
     assert.equal(refused.line, 3, "R7: the sentence names the line");
     assert.match(refused.message, /不认识/, "R7: the sentence says the event is unknown");
@@ -233,7 +245,7 @@ try {
       [HEADER(KEY, PI_SESSION_FORMAT_VERSION + 1), USER]);
     const mismatch = record(join(dir, "sentence-mismatch"), `2026-01-01T00-00-16_${OTHER_KEY}.jsonl`, [HEADER(KEY), USER]);
     const sentences = [broken, freshTorn, newer, mismatch].map((path) =>
-      describePiSessionVerdict(judgePiSessionRecord(path, KEY)));
+      describePiSessionVerdict(judgePiSessionRecord(path, SESSION_ID)));
     // The torn record's one-liner names the repair rather than refusing.
     assert.match(sentences[1]!, /尾行断在第 3 行/, "the list line says where the tail broke (got " + sentences[1] + ")");
     assert.equal(new Set(sentences).size, sentences.length,
@@ -249,18 +261,18 @@ try {
     // it cannot be any session's record, so it must not fail every lookup — the
     // runtime asks this question for brand-new chats too.
     writeFileSync(join(mixedDir, "stray.jsonl"), "{ this is not json\n");
-    assert.equal(findPiSessionRecord(mixedDir, KEY), healthy,
+    assert.equal(findPiSessionRecord(mixedDir, SESSION_ID), healthy,
       "R8: a stray unreadable file does not hide a healthy record");
-    assert.equal(findPiSessionRecord(mixedDir, OTHER_KEY), undefined,
+    assert.equal(findPiSessionRecord(mixedDir, OTHER_SESSION_ID), undefined,
       "R8: an unrelated handle still resolves to nothing");
 
     // A broken file that DOES name this handle is reported as this session's
     // problem, in words, rather than thrown at the caller.
     const namedBroken = join(dir, "named-broken");
     const namedBrokenPath = record(namedBroken, `2026-01-01T00-00-18_${KEY}.jsonl`, ["{ not json"]);
-    assert.throws(() => findPiSessionRecord(namedBroken, KEY),
+    assert.throws(() => findPiSessionRecord(namedBroken, SESSION_ID),
       "R8: asking for a path still refuses a record naming this handle");
-    const found = lookupPiSessionRecord(namedBroken, KEY);
+    const found = lookupPiSessionRecord(namedBroken, SESSION_ID);
     // The path is kept on purpose: a caller asking "does this session have a
     // transcript?" must answer yes-and-damaged, not "no". Answering "no" is what
     // would mint a fresh empty conversation under a handle that already has one.
@@ -268,7 +280,7 @@ try {
     assert.equal(refusal(found.verdict).problem, "unreadable", "R8: it is a stated problem, not a thrown error");
 
     // No record at all is its own answer, not an exception.
-    const missing = lookupPiSessionRecord(join(dir, "nowhere"), KEY);
+    const missing = lookupPiSessionRecord(join(dir, "nowhere"), SESSION_ID);
     assert.equal(refusal(missing.verdict).problem, "missing", "R8: a missing record is a verdict");
     assert.equal(missing.path, undefined, "R8: an absent record has no path");
   }
@@ -282,16 +294,16 @@ try {
     record(dupDir, `2026-01-01T00-00-21_${KEY}.jsonl`, [HEADER(), USER]);
     record(dupDir, `2026-01-01T00-00-22_${KEY}.jsonl`, [HEADER(), ASSISTANT]);
 
-    assert.throws(() => findPiSessionRecord(dupDir, KEY), /有多份对话记录/,
+    assert.throws(() => findPiSessionRecord(dupDir, SESSION_ID), /有多份对话记录/,
       "R9: asking for a path refuses two records for one handle");
 
-    const looked = lookupPiSessionRecord(dupDir, KEY);
+    const looked = lookupPiSessionRecord(dupDir, SESSION_ID);
     assert.equal(refusal(looked.verdict).problem, "ambiguous",
       "R9: the single-record lookup reports the ambiguity (got " + JSON.stringify(looked.verdict) + ")");
     assert.equal(looked.path, undefined, "R9: it does not pick a file");
 
     // The list is the SAME answer, from one scan.
-    const listVerdict = sessionVerdictsForDir(dupDir)(KEY);
+    const listVerdict = sessionVerdictsForDir(dupDir)(SESSION_ID);
     assert.deepEqual(listVerdict, looked.verdict,
       "R9: the list verdict is byte-for-byte the resume verdict");
 
@@ -309,16 +321,16 @@ try {
     const healthy = record(mixedDup, `2026-01-01T00-00-23_${KEY}.jsonl`, [HEADER(), USER]);
     record(mixedDup, `2026-01-01T00-00-24_${KEY}.jsonl`, ["{ this header is not json"]);
 
-    const looked = lookupPiSessionRecord(mixedDup, KEY);
+    const looked = lookupPiSessionRecord(mixedDup, SESSION_ID);
     assert.equal(refusal(looked.verdict).problem, "ambiguous",
       "R10: one readable + one unreadable record is still ambiguous, not a pick (got " +
       JSON.stringify(looked.verdict) + ")");
     assert.equal(looked.path, undefined,
       "R10: it does not quietly fall back to the readable file (" + healthy + ")");
 
-    assert.deepEqual(sessionVerdictsForDir(mixedDup)(KEY), looked.verdict,
+    assert.deepEqual(sessionVerdictsForDir(mixedDup)(SESSION_ID), looked.verdict,
       "R10: the list agrees with the resume about the mixed case");
-    assert.throws(() => findPiSessionRecord(mixedDup, KEY), /有多份对话记录/,
+    assert.throws(() => findPiSessionRecord(mixedDup, SESSION_ID), /有多份对话记录/,
       "R10: asking for a path refuses it too");
   }
 
@@ -332,8 +344,8 @@ try {
       join(dir, "nowhere"),
     ];
     for (const sampleDir of dirs) {
-      const fromList = sessionVerdictsForDir(sampleDir)(KEY);
-      const fromResume = lookupPiSessionRecord(sampleDir, KEY).verdict;
+      const fromList = sessionVerdictsForDir(sampleDir)(SESSION_ID);
+      const fromResume = lookupPiSessionRecord(sampleDir, SESSION_ID).verdict;
       assert.deepEqual(fromList, fromResume,
         "R11: list and resume must agree for " + sampleDir + " (list=" +
         JSON.stringify(fromList) + ", resume=" + JSON.stringify(fromResume) + ")");

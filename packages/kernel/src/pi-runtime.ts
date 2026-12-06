@@ -901,9 +901,6 @@ export const PLACEHOLDER_API_KEY = "anysearch-local-stream";
 // the creating process, so record discovery uses the handle across directories.
 export const SESSION_RECORD_CWD = "anysearch-session";
 
-// piSessionKey moved to the record module; kept here for existing imports.
-export { piSessionKey };
-
 function mapSessionEvent(event: any, buffer: AgentEvent[], state: { textSeen: boolean }): string | undefined {
   switch (event.type) {
     case "message_start":
@@ -1438,7 +1435,7 @@ export class PiAgentRuntime {
           if (path && sessionId) {
             // PI can catch the error and append its own error message. Remove
             // an unfinished entry first so that append starts on a new line.
-            const verdict = judgePiSessionRecord(path, piSessionKey(sessionId));
+            const verdict = judgePiSessionRecord(path, sessionId);
             if (!verdict.ok) throw new Error(verdict.message);
             if (verdict.tornTail && !repairPiSessionTornTail(path, verdict)) throw recordWriteError;
           }
@@ -1471,7 +1468,7 @@ export class PiAgentRuntime {
       })
       : openProviderStream;
     // The one place the PI SDK is loaded: a run is the only thing that needs it.
-    const sdk = await loadPiCodingAgent();
+    const sdk = await loadPiCodingAgent("agent");
     const modelRuntime = await sdk.ModelRuntime.create({ modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
     // Design: register a synthetic provider whose streamSimple is a thin bridge
     // back to the caller's streamFn — auth, base URL and wire format stay owned
@@ -1538,7 +1535,7 @@ export class PiAgentRuntime {
       const piKey = piSessionKey(sessionId!);
       // PI resolves the old relative header cwd against the creating process.
       // Search the record directory by key so another process can resume it.
-      const found = findPiSessionRecord(persistentDir, piKey);
+      const found = findPiSessionRecord(persistentDir, sessionId!);
       if (!found && this.requireSessionRecord) {
         throw new Error("找不到这段会话的对话记录，本次没有发送问题。");
       }
@@ -1549,7 +1546,7 @@ export class PiAgentRuntime {
       // event kind this build does not know. The run lock is already held here,
       // so the torn-tail repair below cannot race another writer.
       if (found) {
-        const verdict = judgePiSessionRecord(found, piKey);
+        const verdict = judgePiSessionRecord(found, sessionId!);
         if (!verdict.ok) throw new Error(verdict.message + "。本次没有发送问题，原文件未改动。");
         // A last line with no newline is the tail of an append that died. It
         // carries no fact, so it is cut off before PI appends behind it —

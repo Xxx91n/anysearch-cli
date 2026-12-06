@@ -15,7 +15,15 @@
 // and say so: they make no claim about a tree they were told to ignore.
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
-// "works/pi-ai"`) and an `import x = require(...)` are not seen.
+// "works/pi-ai"`), an `import x = require(...)`, and an `import()` inside a
+// template's `${...}` are not seen. A quote in a regex literal hides only that
+// line, while a regex character class containing `/*` (for example `/[/*`]/`)
+// is read as a block comment opener and can hide the rest of the file until the
+// next `*/`. Multi-line template text is scanned, so an import-looking line
+// inside one can be a false positive.
+//
+// shortcut: every `/` is code, never a regex literal. Replace this scanner with
+// a real tokenizer before relying on it as a security boundary.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -29,32 +37,32 @@ const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.A
 
 /**
  * Files allowed to import PI. Adding or removing an entry is a deliberate edit
- * here and in the boundary test (ratchet).
+ * here and in the boundary test (ratchet). `"type"` means only `import type` /
+ * `export type` (including inline `type` specifiers) is allowed: those erase at
+ * build time, so a command that never opens a session does not load the SDK.
  */
-export const ALLOWED = new Set([
-  "packages/kernel/src/pi-runtime.ts",
-  "packages/kernel/src/pi-sdk.ts",
-  "packages/kernel/src/llm-init.ts",
-  "packages/kernel/src/pi-session-recovery.ts",
-  "packages/kernel/src/chat-attempt.ts",
-  "packages/kernel/src/message-text.ts",
-  "packages/kernel/src/fetch-tool.ts",
-  "packages/store/src/observation.ts",
+export const ALLOWED = new Map([
+  ["packages/kernel/src/pi-runtime.ts", "value"],
+  ["packages/kernel/src/pi-sdk.ts", "value"],
+  ["packages/kernel/src/pi-session-record.ts", "type"],
+  ["packages/kernel/src/llm-init.ts", "value"],
+  ["packages/kernel/src/pi-session-recovery.ts", "value"],
+  ["packages/kernel/src/chat-attempt.ts", "value"],
+  ["packages/kernel/src/message-text.ts", "value"],
+  ["packages/kernel/src/fetch-tool.ts", "value"],
+  ["packages/store/src/observation.ts", "value"],
 ]);
 
 /** Only product source is scanned; `test/` may import real PI (contract tests need it). */
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
-// Static imports and re-exports start a line (indentation allowed), so anchoring
-// them there keeps every `// ...` / `* ...` comment out even when the comment
-// stripper below was left in string state by a regex literal.
-const FROM_SPECIFIER = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-const SIDE_EFFECT_SPECIFIER = /^[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-// `import("...")` — the lazy endpoint loaders use it. It can sit anywhere in an
-// expression, so only a line that *starts* as a comment is excluded; a trailing
-// `// import(...)` on a code line is a known false positive.
-const DYNAMIC_SPECIFIER = /^(?![\t ]*(?:\/\/|\*|\/\*))[^\n]*?\bimport\s*\(\s*["'`](@earendil-works\/[^"'`]*)/gm;
+// Sticky matchers for the import forms the guard cares about. They run from a
+// keyword the scanner has already proved sits in code, not in a string or
+// comment, so no line-start anchor is needed.
+const STATIC_FROM = /(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
+const SIDE_EFFECT = /import\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
+const DYNAMIC = /import\s*\(\s*["'`](@earendil-works\/[^"'`]*)["'`]/y;
 
 function gitListed() {
   // Design: `gitEnv()` clears GIT_DIR and friends — a hook exports them, and git
@@ -75,55 +83,13 @@ function gitListed() {
 }
 
 /** A file the discovery path would scan. */
-function isScanned(file) {
+export function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
 }
 
 /** Allowlist entries the scan could never see; an entry there would escape both checks. */
-export function allowlistOutOfScope(list = ALLOWED) {
+export function allowlistOutOfScope(list = ALLOWED.keys()) {
   return [...list].filter((file) => !isScanned(file));
-}
-
-/**
- * Blank out comments (skipping string contents), keeping length and newlines so
- * reported line numbers stay. A block comment body can start a line with
- * `import ...`, which the static patterns would otherwise take for a real one.
- *
- * A quote inside a regex literal is the one blind spot: it can hold the scanner
- * in string state, so a later block comment is not stripped. Ordinary `//`
- * comments are unaffected by the line anchoring either way.
- */
-function stripComments(text) {
-  const out = text.split("");
-  let i = 0;
-  let quote = null;
-  while (i < text.length) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === "\\") { i += 2; continue; }
-      if (ch === quote) quote = null;
-      i++;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; i++; continue; }
-    if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") { out[i] = " "; i++; }
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "*") {
-      out[i] = " ";
-      out[i + 1] = " ";
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-        if (text[i] !== "\n") out[i] = " ";
-        i++;
-      }
-      if (i < text.length) { out[i] = " "; out[i + 1] = " "; i += 2; }
-      continue;
-    }
-    i++;
-  }
-  return out.join("");
 }
 
 /** Every scannable source file Git can see. */
@@ -146,25 +112,93 @@ function argumentFiles(args) {
   });
 }
 
-/** Every PI specifier imported by `text`, with its 1-based line. */
+/**
+ * True when an import/export clause leaves no runtime binding. Covers
+ * `import type`, `export type`, and inline `type` specifiers
+ * (`import { type SessionEntry } from ...`, which TypeScript erases too).
+ */
+function isTypeOnlyImport(clause) {
+  const text = clause.replace(/^[;\s]+/, "");
+  if (/^(?:import|export)\s+type\b/.test(text)) return true;
+  const open = text.indexOf("{");
+  const close = text.lastIndexOf("}");
+  if (open === -1 || close < open) return false;
+  // A default or namespace binding before the brace is a value.
+  const head = text.slice(0, open).replace(/^(?:import|export)\s*/, "").trim();
+  if (head.length > 0) return false;
+  const specifiers = text.slice(open + 1, close).split(",").map((part) => part.trim()).filter(Boolean);
+  // `{ type X }` is erased; `{ type as T }` imports a value literally named
+  // `type`, so the token after `type` must not be the alias keyword.
+  return specifiers.length > 0 && specifiers.every((part) => /^type\s+(?!as\b)/.test(part));
+}
+
+/**
+ * Every PI specifier imported by `text`, with its 1-based line and type-only
+ * flag. A small scanner walks code, skipping strings and comments, so
+ * `"; import ..."` inside either is not an import.
+ */
 function piImports(text) {
   const found = [];
   const seen = new Set();
-  for (const pattern of [FROM_SPECIFIER, SIDE_EFFECT_SPECIFIER, DYNAMIC_SPECIFIER]) {
-    pattern.lastIndex = 0;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-      // Every pattern starts at the `import`/`export` keyword itself.
-      const line = text.slice(0, match.index).split("\n").length;
-      // A static import and a dynamic one can share a line; report the
-      // specifier once per line instead of counting the same seam twice.
-      const key = line + ":" + match[1];
-      if (seen.has(key)) continue;
-      seen.add(key);
-      found.push({ specifier: match[1], line });
+  const isWordChar = (ch) => ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
+  let i = 0;
+  let quote = null;
+  while (i < text.length) {
+    const ch = text[i];
+    // Reset string state at a newline. A quoted string cannot span one; a
+    // template can, but keeping it across lines would let an unmatched quote in
+    // a regex literal hide every later import. Multi-line template text is
+    // therefore scanned and can be a false positive.
+    if (ch === "\n") {
+      quote = null;
+      i++;
+      continue;
     }
+    if (quote) {
+      if (ch === "\\") { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i++;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; i++; continue; }
+    if (ch === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      i = end === -1 ? text.length : end + 1;
+      continue;
+    }
+    if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end === -1 ? text.length : end + 2;
+      continue;
+    }
+    // Both keywords are six letters; a word char on either side means this is
+    // part of a longer identifier, not a static import/export.
+    const isKeyword = text.startsWith("import", i) || text.startsWith("export", i);
+    if (isKeyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + 6])) {
+      const line = text.slice(0, i).split("\n").length;
+      let matched = false;
+      for (const pattern of [STATIC_FROM, SIDE_EFFECT, DYNAMIC]) {
+        pattern.lastIndex = i;
+        const match = pattern.exec(text);
+        if (!match) continue;
+        const typeOnly = pattern === STATIC_FROM && isTypeOnlyImport(match[0]);
+        // The same seam on one line is reported once; `typeOnly` is part of the
+        // key so a type import cannot hide a value import of the same specifier.
+        const key = line + ":" + match[1] + ":" + typeOnly;
+        if (!seen.has(key)) {
+          seen.add(key);
+          found.push({ specifier: match[1], line, typeOnly });
+        }
+        i += match[0].length;
+        quote = null;
+        matched = true;
+        break;
+      }
+      if (matched) continue;
+    }
+    i++;
   }
-  return found.sort((a, b) => a.line - b.line);
+  return found;
 }
 
 function run() {
@@ -214,9 +248,21 @@ function run() {
       process.stderr.write("[ERROR] " + file + ": " + error.message + "\n");
       continue;
     }
-    const imports = piImports(stripComments(text));
+    const imports = piImports(text);
     if (imports.length > 0) withImports.add(file);
-    if (ALLOWED.has(file)) continue;
+    const allowed = ALLOWED.get(file);
+    if (allowed !== undefined) {
+      if (allowed !== "type") continue;
+      for (const hit of imports) {
+        if (hit.typeOnly) continue;
+        violations += 1;
+        process.stdout.write(
+          "[FAIL] " + file + ":" + hit.line + ": value import of " + hit.specifier +
+          " is not allowed in a type-only entry; use `import type` (the guard treats every `import()` as a runtime load)\n",
+        );
+      }
+      continue;
+    }
     for (const hit of imports) {
       violations += 1;
       process.stdout.write(
@@ -229,7 +275,7 @@ function run() {
   // Ratchet: an allowlisted file that no longer imports PI means the seam moved
   // (or the file was emptied). Leaving the entry behind is how the list grows
   // back into a blanket permission.
-  for (const file of ALLOWED) {
+  for (const file of ALLOWED.keys()) {
     // An unreadable file proves nothing either way; the exit-2 above already
     // says the check could not run, and calling it stale would send someone to
     // delete a live entry.
@@ -240,7 +286,7 @@ function run() {
   // A missing allowlisted file is not a pass: it means the scan and the tree
   // disagree, so the list was never actually checked. Only a full-tree scan can
   // say that; a named subset intentionally leaves the rest unread.
-  const missing = named ? [] : [...ALLOWED].filter((file) => !fs.existsSync(path.join(ROOT, file)));
+  const missing = named ? [] : [...ALLOWED.keys()].filter((file) => !fs.existsSync(path.join(ROOT, file)));
   for (const file of missing) {
     process.stderr.write("[ERROR] " + file + ": allowlisted file is missing from the tree\n");
   }

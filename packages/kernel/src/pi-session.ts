@@ -24,24 +24,8 @@ export function resolvePiSessionDir(env: NodeJS.ProcessEnv): string {
   return ansPiSessionsDir(env);
 }
 
-// The on-disk record shape lives in PiSessionRecord; the old names stay here.
-export {
-  AmbiguousSessionRecordError,
-  PI_SESSION_FORMAT_VERSION,
-  PI_SESSION_KNOWN_ENTRY_TYPES,
-  describePiSessionVerdict,
-  findPiSessionRecord,
-  judgePiSessionRecord,
-  lookupPiSessionRecord,
-  repairPiSessionTornTail,
-  scanPiSessionRecords,
-  sessionVerdictsForDir,
-} from "./pi-session-record";
-export type {
-  PiSessionRecordLookup,
-  PiSessionRecordProblem,
-  PiSessionRecordVerdict,
-} from "./pi-session-record";
+// The on-disk record shape lives in pi-session-record.ts; this file only owns
+// the env-derived location and thresholds.
 
 /**
  * Positive-integer env value, or undefined. An unparsable, zero, or negative

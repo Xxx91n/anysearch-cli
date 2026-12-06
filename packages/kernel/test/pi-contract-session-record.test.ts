@@ -6,7 +6,8 @@
 //   - the legal fixture is written by the REAL SessionManager of the installed
 //     PI, never hand-built;
 //   - every damaged sample is that real file with exactly one thing changed,
-//     and every refusal names its own problem.
+//     and every refusal names its own problem, including a format version one
+//     step above or below this build's.
 //
 // The full resume/fork/repair behaviour belongs to the record module
 // (`pi-session-*.test.ts`, #911/#912). This file only locks PI's data shape and
@@ -21,10 +22,13 @@ import { basename, dirname, join } from "node:path";
 import {
   PI_SESSION_FORMAT_VERSION,
   PI_SESSION_KNOWN_ENTRY_TYPES,
+  forkChatSession,
   judgePiSessionRecord,
+  findPiSessionRecord,
   lookupPiSessionRecord,
+  piSessionKey,
   repairPiSessionTornTail,
-} from "../src/pi-session";
+} from "../src/pi-session-record";
 import {
   createContractHarness,
   contractReply,
@@ -39,6 +43,7 @@ import {
 
 const SESSION_HANDLE = "ans-" + "ab".repeat(16);
 const OTHER_HANDLE = "ans-" + "cd".repeat(16);
+const RECORD_ID = piSessionKey(SESSION_HANDLE);
 
 let harness: ContractHarness;
 let fixturePath: string;
@@ -47,7 +52,7 @@ let fixtureRaw: string;
 before(async () => {
   harness = await createContractHarness({
     persist: true,
-    sessionId: SESSION_HANDLE,
+    sessionId: RECORD_ID,
     stream: () => contractStream(contractReply("record fixture answer")),
   });
   // A custom entry is part of the format anysearch itself writes; the real
@@ -108,14 +113,14 @@ test("a real SessionManager record uses the format this build reads", () => {
 
   expectSame("header type", header.type, "session");
   expectSame("header version", header.version, PI_SESSION_FORMAT_VERSION);
-  expectSame("header id", header.id, SESSION_HANDLE);
+  expectSame("header id", header.id, RECORD_ID);
   expectSame("the copied format version still matches the installed SDK",
     PI_SESSION_FORMAT_VERSION, harness.sdk.CURRENT_SESSION_VERSION);
 
   // Paths and timestamps are normalised: assert the shape, not the temp path
   // or the wall-clock value.
   expectMatch("record file name", basename(fixturePath), /^\d{4}-\d{2}-\d{2}T[\d-]+Z_ans-[0-9a-f]{32}\.jsonl$/);
-  expectTrue("the file name ends with the handle", basename(fixturePath).endsWith("_" + SESSION_HANDLE + ".jsonl"));
+  expectTrue("the file name ends with the handle", basename(fixturePath).endsWith("_" + RECORD_ID + ".jsonl"));
   expectMatch("header timestamp", header.timestamp, /^\d{4}-\d{2}-\d{2}T/);
   expectNormalized("normalised header", {
     type: header.type,
@@ -167,17 +172,17 @@ test("a real SessionManager record uses the format this build reads", () => {
 
 test("the copied known entry types are the 11 kinds this build reads", () => {
   expectSame("known entry types", [...PI_SESSION_KNOWN_ENTRY_TYPES], [
-    "message",
-    "thinking_level_change",
-    "model_change",
-    "usage",
-    "compaction",
     "branch_summary",
+    "compaction",
+    "context_edit",
     "custom",
     "custom_message",
-    "context_edit",
     "label",
+    "message",
+    "model_change",
     "session_info",
+    "thinking_level_change",
+    "usage",
   ]);
 });
 
@@ -205,9 +210,27 @@ test("a newer format version in the real record is refused, not guessed", () => 
   });
   try {
     const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
-    expectRefused(verdict, "newer-format", path, untouched);
+    expectRefused(verdict, "format-mismatch", path, untouched);
     expectIncludes("the sentence names the version it found", verdict.ok ? "" : verdict.message,
       String(PI_SESSION_FORMAT_VERSION + 1));
+    expectIncludes("the sentence says to upgrade", verdict.ok ? "" : verdict.message, "升级本程序");
+  } finally {
+    removeCase(dir);
+  }
+});
+
+test("an older format version in the real record is refused, not migrated", () => {
+  const { dir, path, untouched } = copyAndMutate((lines) => {
+    const header = JSON.parse(lines[0]);
+    header.version = PI_SESSION_FORMAT_VERSION - 1;
+    lines[0] = JSON.stringify(header);
+  });
+  try {
+    const verdict = judgePiSessionRecord(path, SESSION_HANDLE);
+    expectRefused(verdict, "format-mismatch", path, untouched);
+    expectIncludes("the sentence names the older version", verdict.ok ? "" : verdict.message,
+      String(PI_SESSION_FORMAT_VERSION - 1));
+    expectIncludes("the sentence says which version can open it", verdict.ok ? "" : verdict.message, "更旧");
   } finally {
     removeCase(dir);
   }
@@ -234,7 +257,7 @@ test("an entry kind this build does not know is refused", () => {
 test("a header id that disagrees with the handle is refused", () => {
   const { dir, path, untouched } = copyAndMutate((lines) => {
     const header = JSON.parse(lines[0]);
-    header.id = OTHER_HANDLE;
+    header.id = piSessionKey(OTHER_HANDLE);
     lines[0] = JSON.stringify(header);
   });
   try {
@@ -270,3 +293,43 @@ test("a torn tail on the real record is reported, then cut exactly", () => {
 
 // A candidate-version run reuses this file unchanged; the failure report names
 // the first mismatched field and the versions it ran under.
+
+test("fork copies a healthy real record and leaves the original untouched", () => {
+  const { dir, path } = copyCase();
+  try {
+    const before = readFileSync(path);
+    const forkId = "chat-session-fork-healthy";
+    forkChatSession(dir, SESSION_HANDLE, forkId);
+
+    const forkPath = findPiSessionRecord(dir, forkId);
+    expectTrue("the fork names its own record", forkPath !== undefined);
+    const forkRaw = readFileSync(forkPath!, "utf8");
+    const forkLines = nonBlankLines(forkRaw);
+    const forkHeader = JSON.parse(forkLines[0]);
+    expectSame("the fork header points at the new handle", forkHeader.id, piSessionKey(forkId));
+    expectSame("the fork keeps every entry", forkLines.slice(1).join("\n"), nonBlankLines(fixtureRaw).slice(1).join("\n"));
+    expectTrue("the source record is byte-for-byte unchanged", readFileSync(path).equals(before));
+    expectSame("the fork itself is accepted", judgePiSessionRecord(forkPath!, forkId).ok, true);
+  } finally {
+    removeCase(dir);
+  }
+});
+
+test("fork refuses a source record the judge refuses", () => {
+  const { dir, path, untouched } = copyAndMutate((lines) => {
+    lines[1] = "{not json";
+  });
+  try {
+    let refusal = "";
+    try {
+      forkChatSession(dir, SESSION_HANDLE, "chat-session-fork-refused");
+    } catch (error) {
+      refusal = error instanceof Error ? error.message : String(error);
+    }
+    expectIncludes("the refusal carries the judge's sentence", refusal, "第 2 行");
+    expectTrue("the source is byte-for-byte unchanged", readFileSync(path).equals(untouched));
+    expectSame("no fork record was created", findPiSessionRecord(dir, "chat-session-fork-refused"), undefined);
+  } finally {
+    removeCase(dir);
+  }
+});

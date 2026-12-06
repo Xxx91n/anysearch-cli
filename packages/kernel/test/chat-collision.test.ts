@@ -4,8 +4,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runChatAttempt, ChatAttemptBusyError } from "../src/chat-attempt";
-import { piSessionKey } from "../src/pi-runtime";
-import { findPiSessionRecord } from "../src/pi-session";
+import { findPiSessionRecord, piSessionKey } from "../src/pi-session-record";
 import { acquireSessionLock, resolveSessionLockWindows } from "../src/session-lock";
 
 async function main() {
@@ -27,7 +26,7 @@ async function main() {
       const before = readFileSync(source);
       await runChatAttempt({ ...options, onBusy: async () => ({ fork: "new-handle" }) }, async ctx => {
         assert.equal(ctx.sessionId, "new-handle");
-        const fork = findPiSessionRecord(dir, piSessionKey("new-handle"));
+        const fork = findPiSessionRecord(dir, "new-handle");
         assert.ok(fork);
         const lines = readFileSync(fork, "utf8").trimEnd().split("\n").map(l => JSON.parse(l));
         assert.equal(lines[0].id, piSessionKey("new-handle"));
@@ -77,7 +76,7 @@ async function main() {
       assert.ok(Date.now() - start < 1_000, "跨进程同样立即拒绝");
       await runChatAttempt({ ...options, onBusy: async () => ({ fork: "cross-process-fork" }) }, async ctx => {
         assert.equal(ctx.sessionId, "cross-process-fork");
-        assert.ok(findPiSessionRecord(dir, piSessionKey(ctx.sessionId)));
+        assert.ok(findPiSessionRecord(dir, ctx.sessionId));
         return { completed: true };
       });
       const waiting = runChatAttempt({ ...options, onBusy: async () => "wait" }, async () => ({ completed: true }));

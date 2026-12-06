@@ -37,7 +37,8 @@ test("a damaged record is refused with its own reason, never as a fresh conversa
   } as any;
   const cases: Array<[PiSessionRecordVerdict, RegExp]> = [
     [{ ok: false, problem: "bad-line", message: "会话记录第 3 行坏了", line: 3 }, /第 3 行/],
-    [{ ok: false, problem: "newer-format", message: "格式版本是 9" }, /格式版本/],
+    [{ ok: false, problem: "format-mismatch", message: "格式版本是 9" }, /格式版本/],
+    [{ ok: false, problem: "format-mismatch", message: "格式版本是 1" }, /格式版本/],
     [{ ok: false, problem: "identity-mismatch", message: "身份对不上" }, /身份对不上/],
   ];
   for (const [verdict, expected] of cases) {

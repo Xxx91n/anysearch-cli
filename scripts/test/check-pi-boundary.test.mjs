@@ -8,28 +8,43 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
-import { ALLOWED, allowlistOutOfScope } from "../check-pi-boundary.mjs";
+import { ALLOWED, allowlistOutOfScope, isScanned } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
-// The reviewed seams, pinned here on purpose: deleting an entry must be a
-// deliberate edit in two places, not something that follows the guard.
-const SCAFFOLD = [
-  "packages/kernel/src/pi-runtime.ts",
-  "packages/kernel/src/pi-sdk.ts",
-  "packages/kernel/src/llm-init.ts",
-  "packages/kernel/src/pi-session-recovery.ts",
-  "packages/kernel/src/chat-attempt.ts",
-  "packages/kernel/src/message-text.ts",
-  "packages/kernel/src/fetch-tool.ts",
-  "packages/store/src/observation.ts",
-];
+// The reviewed seams and their level, pinned here on purpose: deleting an entry
+// or loosening it to type-only must be a deliberate edit in two places.
+const SCAFFOLD = new Map([
+  ["packages/kernel/src/pi-runtime.ts", "value"],
+  ["packages/kernel/src/pi-sdk.ts", "value"],
+  ["packages/kernel/src/pi-session-record.ts", "type"],
+  ["packages/kernel/src/llm-init.ts", "value"],
+  ["packages/kernel/src/pi-session-recovery.ts", "value"],
+  ["packages/kernel/src/chat-attempt.ts", "value"],
+  ["packages/kernel/src/message-text.ts", "value"],
+  ["packages/kernel/src/fetch-tool.ts", "value"],
+  ["packages/store/src/observation.ts", "value"],
+]);
 
-const PI_IMPORT = 'import type { Model } from "@earendil-works/pi-ai";\n';
+const VALUE_IMPORT = 'import { SessionManager } from "@earendil-works/pi-coding-agent";\n';
+const TYPE_IMPORT = 'import type { SessionEntry } from "@earendil-works/pi-coding-agent";\n';
+
+/** The clean skeleton plus any overrides, before any are skipped. */
+function fixture(files) {
+  return {
+    ...Object.fromEntries([...SCAFFOLD].map(([file, level]) => [file, level === "type" ? TYPE_IMPORT : VALUE_IMPORT])),
+    ...files,
+  };
+}
+
+/** How many files in the fixture the guard's discovery should find. */
+function expectedSources(files, skip) {
+  return Object.keys(fixture(files)).filter((name) => !skip.includes(name) && isScanned(name)).length;
+}
 
 /** A throwaway tree with the clean skeleton; `files` overrides or adds paths. */
 function tree(files, { git = false, skip = [] } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "ans-pi-boundary-"));
-  const all = { ...Object.fromEntries(SCAFFOLD.map((file) => [file, PI_IMPORT])), ...files };
+  const all = fixture(files);
   for (const [name, body] of Object.entries(all)) {
     if (skip.includes(name)) continue;
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
@@ -47,6 +62,7 @@ function tree(files, { git = false, skip = [] } = {}) {
 /** Run the guard against one throwaway checkout. */
 function check(files, { args, git = false, skip = [] } = {}) {
   const dir = tree(files, { git, skip });
+  const expected = expectedSources(files, skip);
   try {
     const run = spawnSync(process.execPath, [CLI, ...(args ?? [])], {
       cwd: dir,
@@ -54,7 +70,13 @@ function check(files, { args, git = false, skip = [] } = {}) {
       timeout: 60_000,
       env: { ...process.env, ANS_CHECK_PI_BOUNDARY_ROOT: dir },
     });
-    return { status: run.status, stdout: String(run.stdout), stderr: String(run.stderr) };
+    const result = { status: run.status, stdout: String(run.stdout), stderr: String(run.stderr) };
+    // Every full-tree case confirms its fixtures were discovered, so a typo in
+    // a path cannot pass as "clean". Named-path cases judge a subset instead.
+    if (git && !args && expected > 0) {
+      assert.match(result.stdout, new RegExp(`^${expected} source files checked`, "m"), result.stdout + result.stderr);
+    }
+    return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -62,8 +84,10 @@ function check(files, { args, git = false, skip = [] } = {}) {
 
 const NAMED_FILE = "apps/mcp/test/contract.test.ts";
 
-test("the allowlist is exactly the reviewed seams", () => {
-  assert.deepEqual([...ALLOWED].sort(), [...SCAFFOLD].sort());
+test("the allowlist is exactly the reviewed seams and levels", () => {
+  assert.deepEqual([...ALLOWED.entries()].sort(), [...SCAFFOLD.entries()].sort());
+  assert.deepEqual([...new Set(ALLOWED.values())].sort(), ["type", "value"],
+    "a typoed level would silently behave like value");
   assert.deepEqual(allowlistOutOfScope(), [], "every entry is inside the scanned roots");
   assert.deepEqual(allowlistOutOfScope(["test/x.ts"]), ["test/x.ts"], "an entry the scan cannot see is rejected");
 });
@@ -71,13 +95,100 @@ test("the allowlist is exactly the reviewed seams", () => {
 test("the current allowlist, discovered through Git, passes", () => {
   const run = check({}, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, new RegExp(`${ALLOWED.size} source files checked, 0 violations, ${ALLOWED.size} allowlisted`));
 });
 
 test("a direct import outside the list exits 1 and names the line", () => {
   const run = check({ "apps/mcp/src/chat.ts": 'import { createModels } from "@earendil-works/pi-ai";\n' }, { git: true });
   assert.equal(run.status, 1, run.stderr);
   assert.match(run.stdout, /apps\/mcp\/src\/chat\.ts:1: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a type-only allowlisted file that value-imports PI exits 1", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a multi-line import type in a type-only allowlisted file passes", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import type {\n  SessionEntry,\n} from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a namespace type import in a type-only allowlisted file passes", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import type * as PiCodingAgentModule from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a multi-line value import names its first line", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import {\n  SessionManager,\n} from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("an inline type specifier in a type-only allowlisted file passes", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a mixed inline type/value import in a type-only allowlisted file exits 1", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a value import literally named type is not mistaken for a type import", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type as T } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a second static import on the same line is still checked", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import type { SessionEntry } from "@earendil-works/pi-coding-agent"; import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a type import does not hide a dynamic value import on the same line", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import type { SessionEntry } from "@earendil-works/pi-coding-agent"; export const load = () => import("@earendil-works/pi-coding-agent");\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a dynamic import in a type-only file stays a value import", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'const m = { type: "chat", load: () => import("@earendil-works/pi-coding-agent") };\nconst load = () => import("@earendil-works/pi-coding-agent");\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 2, "both value imports are reported");
 });
 
 test("a multi-line import outside the list is still seen", () => {
@@ -129,9 +240,8 @@ test("a dynamic import() outside the list exits 1", () => {
 });
 
 test("test/ files may import real PI", () => {
-  const run = check({ "apps/mcp/test/contract.test.ts": PI_IMPORT }, { git: true });
+  const run = check({ "apps/mcp/test/contract.test.ts": TYPE_IMPORT }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, new RegExp(`${ALLOWED.size} source files checked, 0 violations`));
 });
 
 test("an allowlisted file that no longer imports is a stale entry", () => {
@@ -147,7 +257,7 @@ test("a missing allowlisted file exits 2 instead of passing silently", () => {
 });
 
 test("a Git tree with no source files refuses to pass", () => {
-  const run = check({ "README.md": "# nothing here\n" }, { git: true, skip: SCAFFOLD });
+  const run = check({ "README.md": "# nothing here\n" }, { git: true, skip: [...SCAFFOLD.keys()] });
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /no source files found/);
 });
@@ -177,9 +287,9 @@ test("a // inside a string does not hide what follows it", () => {
 });
 
 test("a regex literal's quotes do not turn a commented import into an import", () => {
-  // `/^"[^"]*"$/` has an odd number of quotes. The static patterns are
-  // line-anchored, so even if the comment stripper is left in string state the
-  // `//` line cannot match; the real import on line 3 still does.
+  // `/^"[^"]*"$/` has an odd number of quotes. The tokenizer resets string
+  // state at a newline, so the commented import on line 2 stays out and the
+  // real import on line 3 still matches.
   const run = check({
     "packages/kernel/src/quote.ts": 'export const unquote = (value: string) => value.replace(/^"[^"]*"$/g, "");\n// import { Model } from "@earendil-works/pi-ai";\nimport { createModels } from "@earendil-works/pi-ai";\n',
   }, { git: true });
@@ -188,16 +298,40 @@ test("a regex literal's quotes do not turn a commented import into an import", (
   assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "the commented import stays out");
 });
 
-test("a regex after `return` does not hide the comment that follows", () => {
+test("a backtick in a regex literal does not hide a later import", () => {
+  const run = check({
+    "packages/kernel/src/backtick.ts": 'const RE = /`/;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /backtick\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a semicolon-import inside a string is not an import", () => {
+  const run = check({
+    "packages/kernel/src/string.ts":
+      'export const NOTE = "see below; import { Model } from \\"@earendil-works/pi-ai\\"";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a line-start comment after a quote in a regex literal stays a comment", () => {
   const run = check({
     "packages/kernel/src/keyword.ts": 'export function ok(value: string) {\n  return /^"[^"]*"$/.test(value);\n}\n// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test("division is not mistaken for a regex and cannot hide a comment", () => {
+test("a string before a block comment does not stop the comment", () => {
   const run = check({
-    "packages/kernel/src/divide.ts": "export const half = (a + b) / 2;\n// import { Model } from \"@earendil-works/pi-ai\";\nexport const x = 1;\n",
+    "packages/kernel/src/string-comment.ts":
+      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a regex class containing /* is a known false negative, not the guard working", () => {
+  const run = check({
+    "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
@@ -233,7 +367,7 @@ test("an inherited GIT_DIR does not decide which repository is scanned", (t) => 
 });
 
 test("a named file outside the scanned roots is skipped and says nothing was judged", () => {
-  const run = check({ [NAMED_FILE]: PI_IMPORT }, { args: [NAMED_FILE] });
+  const run = check({ [NAMED_FILE]: TYPE_IMPORT }, { args: [NAMED_FILE] });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /nothing to check/);
   assert.match(run.stderr, /nothing was judged/);
@@ -247,7 +381,7 @@ test("a named directory exits 2 instead of reporting nothing to check", () => {
 
 test("a static and a dynamic import of the same specifier on one line count once", () => {
   const run = check({
-    "packages/kernel/src/twice.ts": 'import type { Model } from "@earendil-works/pi-ai"; const lazy = () => import("@earendil-works/pi-ai");\n',
+    "packages/kernel/src/twice.ts": 'import { Model } from "@earendil-works/pi-ai"; const lazy = () => import("@earendil-works/pi-ai");\n',
   }, { git: true });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "one seam, one report");
