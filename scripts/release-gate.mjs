@@ -23,6 +23,10 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "./release-tag.mjs";
 
+// One argv read for the whole file: the test-only redirect guard below and the
+// dispatch at the end both ask the same question of the same list.
+const args = process.argv.slice(2);
+
 // ANS_RELEASE_GATE_ROOT (tests only) retargets the checkout behind ROOT.
 const ROOT = process.env.ANS_RELEASE_GATE_ROOT
   ? path.resolve(process.env.ANS_RELEASE_GATE_ROOT)
@@ -42,7 +46,7 @@ function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 // The redirect is tests-only (see ROOT above). It is refused under GitHub Actions and for
 // --pre-tag: both would read another checkout's numbers, and --pre-tag would spend the OF
 // look there too.
-if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || process.argv.includes("--pre-tag"))) {
+if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || args.includes("--pre-tag"))) {
   cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect — unset it for a real release");
 }
 
@@ -201,7 +205,6 @@ function postTag() {
   ok("post-tag verdict unexpired: look " + row.look + " at " + row.at + " (" + ageDays.toFixed(1) + "d <= TTL " + VERDICT_TTL_DAYS + "d), no look spent");
 }
 
-const args = process.argv.slice(2);
 if (args.includes("--pre-tag")) preTag();
 else if (args.includes("--post-tag")) postTag();
 else { process.stderr.write("release-gate: usage: node scripts/release-gate.mjs --pre-tag | --post-tag\n"); process.exit(2); }
