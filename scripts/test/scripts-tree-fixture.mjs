@@ -24,10 +24,10 @@ export function copyScriptsInto(root, { extra = [] } = {}) {
     copyFileSync(join(repoRoot, rel), file);
   }
   const copied = readdirSync(target).filter((name) => name.endsWith(".mjs"));
-  assert.equal(
-    copied.length,
-    modules.length,
-    `copyScriptsInto: ${target} holds ${copied.length} modules, not ${modules.length}`,
+  assert.deepEqual(
+    copied.sort(),
+    [...modules].sort(),
+    `copyScriptsInto: ${target} does not hold the same modules as ${scripts}`,
   );
   return target;
 }
