@@ -315,6 +315,7 @@ test("a string before a block comment does not stop the comment", () => {
       'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, new RegExp(`${ALLOWED.size + 1} source files checked`));
 });
 
 test("a regex class containing /* is a known false negative, not the guard working", () => {
@@ -322,6 +323,7 @@ test("a regex class containing /* is a known false negative, not the guard worki
     "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, new RegExp(`${ALLOWED.size + 1} source files checked`));
 });
 
 test("discovery with no Git cannot run, and says so instead of passing", () => {
