@@ -126,6 +126,11 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
   };
 }
 
+/** Error text for a diagnostic line: one shape, secrets masked. */
+function errorText(error: unknown): string {
+  return redactSecrets(error instanceof Error ? error.message : String(error));
+}
+
 /**
  * One failure line for a PI upgrade that broke the hook slot: it names the
  * property and what stops running.
@@ -185,8 +190,7 @@ export function attachPiAgentFinishTurn(
     if (!fault) return wrapped(turn, signal);
     // PI's own hook runs first, so a malformed turn cannot swallow turn_end;
     // then this fails with a name instead of a TypeError from deeper in the
-    // wrapper, which can therefore read context.messages without checking.
-    // A rejected promise keeps the return type the hook contract allows.
+    // wrapper. A rejected promise keeps the return type the hook contract allows.
     return (async () => {
       try {
         await sessionFinishTurn(turn, signal);
@@ -195,7 +199,7 @@ export function attachPiAgentFinishTurn(
         // different reason, so its message goes to the log before the named
         // failure below replaces it.
         writeStderrDiagnostic("[anysearch] PI's own finishTurn threw on a malformed turn: " +
-          redactSecrets(error instanceof Error ? error.message : String(error)) + "\n");
+          errorText(error) + "\n");
       }
       throw piHookBroken("was called without the turn shape (" + fault + ").");
     })();
@@ -329,7 +333,7 @@ async function writeSearchTickets(
     return true;
   } catch (e) {
     writeStderrDiagnostic(
-      "[anysearch] fetch ticket write failed: " + (e instanceof Error ? e.message : String(e)) + "\n",
+      "[anysearch] fetch ticket write failed: " + errorText(e) + "\n",
     );
     return false;
   }
@@ -352,8 +356,7 @@ async function indexSearchResults(
     return undefined;
   } catch (e) {
     writeStderrDiagnostic(
-      "[anysearch] search result indexing failed: " +
-      (e instanceof Error ? e.message : String(e)) + "\n",
+      "[anysearch] search result indexing failed: " + errorText(e) + "\n",
     );
     return undefined;
   }
@@ -1612,7 +1615,7 @@ export class PiAgentRuntime {
         }
       } catch (e) {
         writeStderrDiagnostic(
-          "[anysearch] user fetch tickets not written: " + (e instanceof Error ? e.message : String(e)) + "\n",
+          "[anysearch] user fetch tickets not written: " + errorText(e) + "\n",
         );
       }
     }
@@ -2251,9 +2254,7 @@ export class PiAgentRuntime {
           } catch (e) {
             // ponytail: FTS5 sync is best-effort, don't block agent on store failure.
             // But log the error so it's not silently swallowed (debt fix).
-            if (typeof process !== "undefined" && process.stderr) {
-              writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + (e instanceof Error ? e.message : String(e)) + "\n");
-            }
+            writeStderrDiagnostic("[anysearch] FTS5 sync warning: " + errorText(e) + "\n");
           }
         }
       }
