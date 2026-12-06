@@ -4,7 +4,7 @@
 // exit codes are 0 consistent / 1 divergent / 2 could not check.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,7 +12,6 @@ import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "../release-tag.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
-const REPO_ROOT = path.dirname(path.dirname(GATE));
 const KEY = "aaaa:bbbb";
 
 function write(root, rel, content) {
@@ -61,8 +60,9 @@ function runGate(root, args, env = {}) {
  * Every top-level .mjs is copied, so a new import between them cannot break this by omission. */
 function copyGate(root) {
   const scripts = path.dirname(GATE);
+  mkdirSync(path.join(root, "scripts"), { recursive: true });
   for (const entry of readdirSync(scripts)) {
-    if (entry.endsWith(".mjs")) write(root, path.join("scripts", entry), readFileSync(path.join(scripts, entry), "utf8"));
+    if (entry.endsWith(".mjs")) copyFileSync(path.join(scripts, entry), path.join(root, "scripts", entry));
   }
   return path.join(root, "scripts", "release-gate.mjs");
 }
@@ -184,17 +184,21 @@ test("the default root is the checkout the gate sits in, and a tag naming its ve
   assert.match(run.stdout, /post-tag verdict unexpired/);
 });
 
-test("the default root against this repository: a tag naming another version fails", (t) => {
-  const root = readRootVersion(REPO_ROOT);
-  assert.equal(root.error, undefined, root.error);
-  if (root.version === "9.9.9") {
-    t.skip("this checkout's version is 9.9.9 — the tag this test uses would name it");
-    return;
-  }
-  const run = runDefaultRoot(GATE, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v9.9.9" });
+test("the default root against a checkout whose version the tag does not name fails", (t) => {
+  const gate = copyGate(fixture(t, { version: "1.2.2" }));
+  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.ok(
-    run.stderr.includes("release-gate: FAIL: tag v9.9.9 (tag version 9.9.9) != root package.json version " + root.version),
+    run.stderr.includes("release-gate: FAIL: tag v1.2.3 (tag version 1.2.3) != root package.json version 1.2.2"),
     run.stderr,
   );
+});
+
+test("a root manifest that is JSON null exits 2 instead of crashing", (t) => {
+  const root = fixture(t);
+  write(root, "package.json", "null\n");
+  assert.match(readRootVersion(root).error, /has no version/);
+  const run = postTag(root, "tag", "v1.2.3");
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: CANNOT CHECK: the root package\.json .*has no version/);
 });

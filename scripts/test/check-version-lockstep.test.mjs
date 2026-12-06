@@ -197,4 +197,13 @@ test("a root manifest with no version exits 2", (t) => {
   const run = check(root);
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /the root package\.json .*has no version/);
+  assert.ok(run.stderr.includes(path.join(root, "package.json")), run.stderr);
+});
+
+test("a root manifest that is JSON null exits 2 instead of crashing", (t) => {
+  const root = fixture(t);
+  write(root, "package.json", "null\n");
+  const run = check(root);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /the root package\.json .*has no version/);
 });

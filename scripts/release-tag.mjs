@@ -21,7 +21,7 @@ export function readRootVersion(root) {
   } catch (error) {
     return { error: "cannot read the root package.json (" + file + "): " + error.message };
   }
-  if (typeof manifest.version !== "string" || manifest.version.length === 0) {
+  if (typeof manifest?.version !== "string" || manifest.version.length === 0) {
     return { error: "the root package.json (" + file + ") has no version" };
   }
   return { version: manifest.version };
