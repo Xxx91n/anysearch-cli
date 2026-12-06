@@ -1,3 +1,21 @@
+## Unreleased — #798: 删掉从没接上的路由卡覆盖
+
+一句话说清：**`.ans/routing-card.json` 里的 `routingCard` 从来没生效过——`loadRoutingCard` 从引入那天起就零调用点，四个读者都直接用默认卡片。现在把这层删掉，只留真生效的 `{"mdc": false}`，并把它写进文档。**
+
+### Removed
+
+- **`loadRoutingCard`**（`apps/plugin/src/hooks/routing-card.ts`）：从发布包的 `@anysearch-cli/plugin/hooks/routing-card` 子路径里删掉这个导出。它从引入起就没有调用方，`.ans/routing-card.json` 的 `routingCard` 键因此从来没被读过。同一子路径的 `DEFAULT_ROUTING_CARD`、`ensureMdc`、`MDC_CONTENT` 都还在，其它入口没动。
+
+### Changed
+
+- **`routing-card.ts` 的读文件那段**：`readRoutingCardOverride` 并进 `mdcOptOut`——删掉死代码以后它只剩一个调用方，中间夹一层没有意义。行为一字不变：只有显式 `{"mdc": false}` 才关，缺文件 / 缺键 / 坏 JSON 照写，坏 JSON 仍打一行 stderr。
+- **`docs/ans-layout.md`**：项目级 `.ans/` 表里 `routing-card.json` 那一行改成真话——`{"mdc": false}` 关掉 Antigravity 的 `.mdc` 兜底写入，其它键不读。
+- **`docs/antigravity-integration.md`**：rules fallback 一节补上怎么关：写 `{"mdc": false}` 到项目 `.ans/routing-card.json`；只认显式 `false`，缺文件、缺键、坏 JSON 都照写（fail-open），坏 JSON 在 stderr 打一行 `routing-card.json parse error`。
+
+### Tests
+
+- 没动测试。删的是没有调用方的导出，现有五条 `ensureMdc` 测试（`{"mdc": false}` 不写、不动已有文件、缺键 / `{"mdc": true}` / `{}` 照写、坏 JSON 照写并告警、没有覆盖文件照写）仍然是这层行为的钉子。
+
 ## Unreleased — #917: `ans skill install` 的「宿主直接读」提示改成真话
 
 一句话说清：**`ans skill install` 只把技能拷进 AnySearch 自己的 `skills/synced/`，没放进任何 agent 的技能目录，也没有 agent 读它。安装输出、帮助、两份 README 和 `ans doctor` 以前把它说成「宿主直接读」，现在都说真话，并教人怎么手工拷给 agent。只改文案，行为没动。**
