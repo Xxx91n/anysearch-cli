@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "../release-tag.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const REPO_ROOT = path.dirname(path.dirname(GATE));
 const KEY = "aaaa:bbbb";
 
 function write(root, rel, content) {
@@ -39,27 +39,28 @@ function fixture(t, { version = "1.2.3", row = true } = {}) {
   return root;
 }
 
-/** Run the gate against a throwaway checkout. GITHUB_ACTIONS is cleared by default (this
- * file also runs in CI); a test that wants the guard passes its own value to override. */
-function runGate(root, args, env = {}) {
-  const result = spawnSync(process.execPath, [GATE, ...args], {
-    cwd: root,
+/** One spawn shape for every gate run: same binary, encoding, timeout and base env. */
+function runNode(script, { cwd, args, env = {} }) {
+  const result = spawnSync(process.execPath, [script, ...args], {
+    cwd,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "", ...env },
+    env: { ...process.env, GITHUB_ACTIONS: "", ...env },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
-function postTag(root, refType, refName) {
-  return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName });
+/** Run the gate against a throwaway checkout. GITHUB_ACTIONS is cleared by default (this
+ * file also runs in CI); a test that wants the guard passes its own value to override. */
+function runGate(root, args, env = {}) {
+  return runNode(GATE, { cwd: root, args, env: { ANS_RELEASE_GATE_ROOT: root, ...env } });
 }
 
 /** The gate as it ships, with no ANS_RELEASE_GATE_ROOT: ROOT comes from the script's own
  * location, so copying scripts/ into a throwaway checkout is what puts that branch under test.
- * Every sibling is copied so a new import in the gate cannot break this by omission. */
+ * Every top-level sibling is copied, so a new import between them cannot break this by omission. */
 function copyGate(root) {
-  const scripts = fileURLToPath(new URL("..", import.meta.url));
+  const scripts = path.dirname(GATE);
   for (const entry of readdirSync(scripts)) {
     if (entry.endsWith(".mjs")) write(root, path.join("scripts", entry), readFileSync(path.join(scripts, entry), "utf8"));
   }
@@ -68,13 +69,11 @@ function copyGate(root) {
 
 /** Run a script with no root redirect, the way the release workflow does. */
 function runDefaultRoot(script, args, env = {}) {
-  const result = spawnSync(process.execPath, [script, ...args], {
-    cwd: path.dirname(path.dirname(script)),
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: "", GITHUB_ACTIONS: "", ...env },
-  });
-  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
+  return runNode(script, { cwd: path.dirname(path.dirname(script)), args, env: { ANS_RELEASE_GATE_ROOT: "", ...env } });
+}
+
+function postTag(root, refType, refName) {
+  return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName });
 }
 
 test("a tag naming the root version has no problem to report", () => {
