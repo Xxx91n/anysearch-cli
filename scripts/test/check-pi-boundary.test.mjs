@@ -309,6 +309,21 @@ test("a line-start comment after a quote in a regex literal stays a comment", ()
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
+test("a string before a block comment does not stop the comment", () => {
+  const run = check({
+    "packages/kernel/src/string-comment.ts":
+      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a regex class containing /* is a known false negative, not the guard working", () => {
+  const run = check({
+    "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("discovery with no Git cannot run, and says so instead of passing", () => {
   const run = check({});
   assert.equal(run.status, 2, run.stdout + run.stderr);

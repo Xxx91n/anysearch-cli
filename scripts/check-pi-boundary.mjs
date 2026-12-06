@@ -16,14 +16,14 @@
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
 // "works/pi-ai"`), an `import x = require(...)`, and an `import()` inside a
-// template's `${...}` are not seen. A quote in a regex literal can hide the rest
-// of that line; later lines are still scanned. Multi-line template text is
-// scanned, so an import-looking line inside one can be a false positive.
+// template's `${...}` are not seen. A quote in a regex literal hides only that
+// line, while a regex character class containing `/*` (for example `/[/*`]/`)
+// is read as a block comment opener and can hide the rest of the file until the
+// next `*/`. Multi-line template text is scanned, so an import-looking line
+// inside one can be a false positive.
 //
-// shortcut: every `/` is code, never a regex literal. A regex character class
-// containing `/*` (for example `/[/*`]/`) is read as a block comment opener and
-// can hide the rest of the file until the next `*/`; replace this scanner with a
-// real tokenizer before relying on it as a security boundary.
+// shortcut: every `/` is code, never a regex literal. Replace this scanner with
+// a real tokenizer before relying on it as a security boundary.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
