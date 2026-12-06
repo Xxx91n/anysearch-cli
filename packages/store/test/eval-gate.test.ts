@@ -172,6 +172,8 @@ const evalCliSrc = readFileSync(join(__dirname, "..", "src", "eval", "cli.ts"), 
 assert(!evalCliSrc.includes("recordSkips") && !evalCliSrc.includes("skipMustFail") && !evalCliSrc.includes("OBSERVATIONAL skip streak"), "#591: eval cli.ts drops retired D7 skip-streak accounting and escalation output");
 // task-parity gate wired at step 1.
 assert(sg.includes("task-parity"), "ship-gate wires task parity check");
+// version lockstep gate wired at step 1 (one implementation, shared with CI).
+assert(sg.includes("check-version-lockstep"), "ship-gate wires the version lockstep check");
 
 console.log("eval-gate.test.ts: " + passed + " passed, " + failed + " failed");
 if (failed > 0) process.exit(1);

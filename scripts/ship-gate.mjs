@@ -3,11 +3,11 @@
 //
 // — Release smoke gate (blocking).
 // — Node stdlib plus the product's better-sqlite3 (resolved from packages/store) for schema checks.
-// — asserts all published package versions != "0.0.0".
+// — asserts version lockstep against the root package.json version, plus the published engines.node floor.
 // — Ponytail floor: no execa / chalk; no new external packages.
 //
 // Steps:
-// 1. task parity + rg static assertions (workspace + version pin + registry)
+// 1. task parity + version lockstep + static rg assertions
 // 2. domain schema validation
 // 3. turbo check / test / build (fails fast)
 // 4. pnpm pack into a temp dir
@@ -27,10 +27,10 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
+import { runGateScript } from "./gate-script.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
-import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
 import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity-contract.mjs";
@@ -229,37 +229,15 @@ function stepAccessChainVerify() {
 // ---------------------------------------------------------------------------
 // Step 1 — static rg assertions
 // ---------------------------------------------------------------------------
-// synchronous stdio-piped invocation of the zero-dep parity gate.
-function step1TaskParity() {
-  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "task-parity.mjs")], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
-  if (res.error) fail("task-parity spawn error: " + res.error.message);
-  if (res.status !== 0) fail("task-parity gate red:\n" + String(res.stderr ?? "").trim());
-  report("pass", "task parity: check/test implemented in all packages");
-}
+const gateDeps = { root: ROOT, fail, failUnverifiable, report, stderr: process.stderr };
 
 function stepStaticAssertions() {
-  // task-parity gate runs first — turbo skip-if-absent masks missing check/test scripts, so parity is asserted here before anything else.
-  step1TaskParity();
-  report("info", "step 1: task parity + static rg assertions (version pin)");
+  report("info", "step 1: task parity + version lockstep + static assertions");
+  // task-parity runs first — turbo skip-if-absent masks missing check/test scripts.
+  runGateScript("scripts/task-parity.mjs", "task parity", "task parity: check/test implemented in all packages", gateDeps);
 
-  // 1a. workspace package versions pinned; published packages share the floor.
-  const published = [];
-  for (const rel of PKG_DIRS) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
-    // due-chore: hard pin — every workspace package must be exactly the
-    // release version (the release candidate), not merely "not 0.0.0".
-    // Bump this pin in the same commit as the package version bump.
-    if (pkg.version !== "0.2.0") {
-      fail(`${rel}/package.json not pinned at 0.2.0 (got ${pkg.version}) — release pin`);
-    }
-    if (pkg.private === true) continue;
-    published.push(rel);
-    if (pkg.engines?.node !== NODE_FLOOR) {
-      fail(`${rel}/package.json engines.node != ${JSON.stringify(NODE_FLOOR)} (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
-    }
-  }
-  report("pass", `all ${PKG_DIRS.length} packages pinned at 0.2.0`);
-  report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
+  // 1a. version lockstep: scripts/check-version-lockstep.mjs is the only implementation (also run in CI).
+  runGateScript("scripts/check-version-lockstep.mjs", "version lockstep", "version lockstep: workspace + inline versions match the root package.json", gateDeps);
 
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")
