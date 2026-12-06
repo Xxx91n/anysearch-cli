@@ -52,7 +52,7 @@ function mdcOptOut(cwd: string): boolean {
   const overridePath = ansProjectRoutingCardPath(cwd);
   try {
     if (existsSync(overridePath)) {
-      const parsed = JSON.parse(readFileSync(overridePath, "utf8"));
+      const parsed = JSON.parse(readFileSync(overridePath, "utf8")) as { mdc?: unknown } | null;
       return parsed?.mdc === false;
     }
   } catch (e) {
