@@ -17,8 +17,13 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { readRootVersion, tagVersionProblem } from "./release-tag.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// ANS_RELEASE_GATE_ROOT retargets the ledger, baseline and root manifest at another
+// checkout; only the tests use it.
+const ROOT = process.env.ANS_RELEASE_GATE_ROOT
+  ? path.resolve(process.env.ANS_RELEASE_GATE_ROOT)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER = path.join(ROOT, "eval-looks.json");
 const LEDGER_LABEL = path.relative(ROOT, LEDGER);
 const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
@@ -26,6 +31,8 @@ const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
 const VERDICT_TTL_DAYS = 30;
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
+// Could not look, which is not the same answer as a red check.
+function cannotCheck(msg) { process.stderr.write("release-gate: CANNOT CHECK: " + msg + "\n"); process.exit(2); }
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 
@@ -151,7 +158,29 @@ function preTag() {
   logRow(written);
 }
 
+// The tag names the release; the root package.json names the version. publish only runs on
+// a tag push, so this is the one place that can make the two agree before npm is called.
+// Not a tag push (a post-tag dispatch on a branch) has nothing to compare: say so instead
+// of passing quietly.
+function assertTagNamesRootVersion() {
+  const refType = process.env.GITHUB_REF_TYPE || "";
+  const refName = process.env.GITHUB_REF_NAME || "";
+  if (refType !== "tag") {
+    ok(
+      "tag/version identity not checked: this run is on a " + (refType || "unknown") + " ref (" +
+      (refName || "<empty>") + "), not a tag push — tag push is the only path to publish and is where this is enforced"
+    );
+    return;
+  }
+  const root = readRootVersion(ROOT);
+  if (root.error) cannotCheck(root.error);
+  const problem = tagVersionProblem({ refType, refName, rootVersion: root.version });
+  if (problem) fail(problem);
+  ok("tag " + refName + " names root package.json version " + root.version);
+}
+
 function postTag() {
+  assertTagNamesRootVersion();
   const key = fingerprintPair();
   const row = latestRow(key);
   if (!row) fail("no pre-tag verdict for " + key + " — run the release workflow with runPurpose=pre-tag first ");

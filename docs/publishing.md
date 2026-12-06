@@ -105,7 +105,9 @@ dsh-plugin@0.0.8:
    an explicit allowed-actions selection. Tick `npm publish`** or the OIDC
    exchange is rejected. (Trusted Publisher slots: up to 10 per package.)
 3. **Tag the version.** Run `git tag v0.0.8 && git push origin v0.0.8` (user
-   action) once steps 1 and 2 are confirmed. The publish job then ships all
+   action) once steps 1 and 2 are confirmed. The tag must name the root
+   `package.json` version exactly (`v<version>`); anything else reds
+   `release-gate` before `npm publish` runs. The publish job then ships all
    five packages through OIDC + sigstore provenance. dsh-plugin's provenance
    coverage starts at 0.0.8; the manual 0.0.7 has none.
 4. **Verify.** Run `npm view @anysearch-cli/dsh-plugin dist.attestations`,

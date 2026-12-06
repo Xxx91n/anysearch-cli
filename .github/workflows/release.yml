@@ -49,7 +49,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         run: node scripts/release-gate.mjs --pre-tag
 
-      - name: post-tag — assert the recorded verdict is unexpired (no look spent)
+      - name: post-tag — assert the tag names the root version, then the recorded verdict is unexpired (no look spent)
         if: ${{ github.event_name == 'push' || inputs.runPurpose == 'post-tag' }}
         run: node scripts/release-gate.mjs --post-tag
 
@@ -185,11 +185,11 @@ jobs:
           # repo; retry bare rather than lose the alert. Non-blocking either way.
           gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
-            --body "ci+ship-gate assertion failed. Run: $RUN_URL" \
+            --body "a release assertion failed (tag/version, eval verdict, or the ci+ship-gate legs). Run: $RUN_URL" \
             --label release-gate \
           || gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
-            --body "ci+ship-gate assertion failed. Run: $RUN_URL" \
+            --body "a release assertion failed (tag/version, eval verdict, or the ci+ship-gate legs). Run: $RUN_URL" \
           || echo "issue create failed (non-blocking)"
           if [ -n "${LEDGER_SHA:-}" ]; then
             gh api "repos/${{ github.repository }}/statuses/$LEDGER_SHA" \
