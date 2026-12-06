@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
-import { ALLOWED, allowlistOutOfScope } from "../check-pi-boundary.mjs";
+import { ALLOWED, allowlistOutOfScope, isScanned } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
 // The reviewed seams and their level, pinned here on purpose: deleting an entry
@@ -38,11 +38,7 @@ function fixture(files) {
 
 /** How many files in the fixture the guard's discovery should find. */
 function expectedSources(files, skip) {
-  return Object.keys(fixture(files)).filter((name) =>
-    !skip.includes(name) &&
-    /^(?:apps|packages)\/[^/]+\/src\//.test(name) &&
-    [".ts", ".mts", ".cts", ".tsx"].includes(path.posix.extname(name))
-  ).length;
+  return Object.keys(fixture(files)).filter((name) => !skip.includes(name) && isScanned(name)).length;
 }
 
 /** A throwaway tree with the clean skeleton; `files` overrides or adds paths. */

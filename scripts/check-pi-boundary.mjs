@@ -83,7 +83,7 @@ function gitListed() {
 }
 
 /** A file the discovery path would scan. */
-function isScanned(file) {
+export function isScanned(file) {
   return SCANNED_ROOT.test(file) && SCANNED_EXTENSIONS.has(path.posix.extname(file));
 }
 
