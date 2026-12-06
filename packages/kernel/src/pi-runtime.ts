@@ -124,8 +124,12 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
   };
 }
 
-/** The one post-construction hook anysearch keeps (#901, #913). */
-const PI_FINISH_TURN = "agent.finishTurn";
+/** One failure line for a PI upgrade that broke the hook slot. */
+function piHookBroken(reason: string): Error {
+  return new Error("agent.finishTurn " + reason +
+    " The evidence check and consolidation ride this hook, so the run stops here instead of answering " +
+    "without them. Check the PI version pinned in the workspace catalog.");
+}
 
 function findPropertyDescriptor(target: object, key: string): PropertyDescriptor | undefined {
   for (let cursor: object | null = target; cursor; cursor = Object.getPrototypeOf(cursor)) {
@@ -133,13 +137,6 @@ function findPropertyDescriptor(target: object, key: string): PropertyDescriptor
     if (descriptor) return descriptor;
   }
   return undefined;
-}
-
-/** One failure line for a PI upgrade that broke the hook slot. */
-function piHookBroken(reason: string): Error {
-  return new Error(PI_FINISH_TURN + " " + reason +
-    " The evidence check and consolidation ride this hook, so the run stops here instead of answering " +
-    "without them. Check the PI pin in pnpm-workspace.yaml (catalog).");
 }
 
 /**
@@ -1363,11 +1360,10 @@ export class PiAgentRuntime {
     };
 
     // What the sufficiency gate wants to change for the NEXT request, scoped to
-    // this run. PI rebuilds the request from the session record — and may
-    // compact there — so handing it a whole message array would resurrect
-    // history compaction just removed. This carries only the rewritten
-    // tool-result text, keyed by tool call; the `context` handler below applies
-    // it on top of whatever PI projected.
+    // this run: only the rewritten tool-result text, keyed by tool call. PI
+    // rebuilds the request from the session record and may compact there, so
+    // handing it a whole message array would resurrect history compaction just
+    // removed; the `context` handler below applies this on top of the projection.
     let pendingToolResultEnrichment: { toolCallId: string; text: string; urls: string[] } | null = null;
 
     // #913: the gate's rewritten tool result, applied to ONE request. The
@@ -1622,12 +1618,9 @@ export class PiAgentRuntime {
     // boundary handling from PI intact.
     const controlFactory: import("@earendil-works/pi-coding-agent").ExtensionFactory = (pi) => {
       // Called before every provider request; PI restores system messages
-      // afterwards, so the injected block never accumulates in the record.
-      //
-      // #913: the sufficiency reround's rewritten tool result is applied here,
-      // before memory injection, so the model sees the merged envelope on this
-      // request only — PI rebuilds the request from the session record after
-      // this handler returns.
+      // afterwards, so the injected block never accumulates in the record. The
+      // reround's rewritten tool result goes in first, so memory injection sees
+      // the same transcript the model will.
       pi.on("context", async (event) => {
         const enriched = applyPendingToolResultEnrichment(event.messages);
         const messages = enriched ?? event.messages;
@@ -1758,16 +1751,19 @@ export class PiAgentRuntime {
     const session = created.session;
     const agent = session.agent;
 
-    // Design: `finishTurn` is the only post-construction hook — PI's
-    // `prepareRequest` rebuilds the request from the session record and may
-    // compact there, so a snapshot taken in another hook is replaced before the
-    // model sees it; the gate's rewritten tool result rides the official
-    // `context` event instead, which changes one request and never the record.
+    // Design: `finishTurn` is the only post-construction hook — a request
+    // snapshot taken in another hook is replaced by PI's own rebuild, so the
+    // gate's rewritten tool result rides the official `context` event instead.
     // The install checks make a PI upgrade that breaks this slot fail loudly.
     const finishTurnCalls = attachPiAgentFinishTurn(agent, (sessionFinishTurn): FinishTurn => async (turn, signal) => {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
       if (signal?.aborted) return { action: "end" as const };
+      // A PI upgrade that changes the turn shape must fail here with a name,
+      // not surface later as a TypeError the host reports as a failed request.
+      if (!Array.isArray(turn?.context?.messages) || !Array.isArray(turn?.toolResults)) {
+        throw piHookBroken("was called without the turn shape (context.messages / toolResults).");
+      }
       const messages = turn.context.messages;
       const conversation = messages.filter((message) => message.role !== "system");
       // #113: current context occupancy, not cumulative run spend.
@@ -2256,14 +2252,13 @@ export class PiAgentRuntime {
         yield { type: "error", message: failure };
       } else if (finishTurnCalls() === 0) {
         // #901/#913: a run that reached a normal answer while the hook never
-        // ran means PI bypassed it (frozen, renamed, private). The sufficiency
-        // gate and memory consolidation did not run, so this is not a normal
-        // answer — say so instead of handing it over.
+        // ran means PI bypassed it (frozen, renamed, private). The evidence
+        // check and consolidation did not run, so this is not a normal answer.
+        // The host logs the cause; the user only needs the verdict.
         yield {
           type: "error",
           message: "这次运行正常拿到了回答，但 anysearch 的收尾钩子一次都没跑到：" +
-            "证据够不够的检查和整理都没跑。这通常是 PI 升级后钩子被改坏，本次结果按失败处理；" +
-            "先修好钩子再重试。",
+            "证据够不够的检查和整理都没跑。本次结果没经过这两道检查，按失败处理。",
         };
       } else {
         if (turnStarted && agentDone && finalAnswer) {

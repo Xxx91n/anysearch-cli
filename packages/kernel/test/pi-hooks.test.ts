@@ -125,6 +125,12 @@ function reroundRetriever(searches: string[]): RetrieverPort {
 
 const settle = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+test("the hook helpers stay out of the package API", async () => {
+  const api = await import("../src/index");
+  expectSame("attachPiAgentFinishTurn is not re-exported", "attachPiAgentFinishTurn" in api, false);
+  expectSame("applyToolResultEnrichment is not re-exported", "applyToolResultEnrichment" in api, false);
+});
+
 test("install checks reject a frozen, renamed or empty finishTurn", async () => {
   const frozen = await createContractHarness({ stream: sequenceStream(contractReply("ok")) });
   try {
