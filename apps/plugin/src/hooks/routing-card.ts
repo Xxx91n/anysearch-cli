@@ -44,10 +44,8 @@ export function ensureMdc(cwd: string, rulesRoot: string): void {
   }
 }
 
-// Reader for .ans/routing-card.json. The file's only live key is the .mdc
-// opt-out below; a routing-card text override used to be documented here but
-// was never wired to any reader, so it was removed (#798).
-// undefined on missing file; parse error -> stderr warning (fail-open).
+// Reader for .ans/routing-card.json. Its only live key is the .mdc opt-out
+// below. undefined on missing file; parse error -> stderr warning (fail-open).
 function readRoutingCardOverride(cwd: string): Record<string, unknown> | undefined {
   const overridePath = ansProjectRoutingCardPath(cwd);
   try {

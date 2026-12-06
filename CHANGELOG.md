@@ -2,10 +2,14 @@
 
 一句话说清：**`.ans/routing-card.json` 里的 `routingCard` 从来没生效过——`loadRoutingCard` 从引入那天起就零调用点，四个读者都直接用默认卡片。现在把这层删掉，只留真生效的 `{"mdc": false}`，并把它写进文档。**
 
+### Removed
+
+- **`loadRoutingCard`**（`apps/plugin/src/hooks/routing-card.ts`）：从发布包的 `@anysearch-cli/plugin/hooks/routing-card` 子路径里删掉这个导出。它从引入起就没有调用方，`.ans/routing-card.json` 的 `routingCard` 键因此从来没被读过。同一子路径的 `DEFAULT_ROUTING_CARD`、`ensureMdc`、`MDC_CONTENT` 都还在，其它入口没动。
+
 ### Changed
 
-- **`apps/plugin/src/hooks/routing-card.ts`**：删掉 `loadRoutingCard` 和它上面那句「high-user override」。`readRoutingCardOverride`、`mdcOptOut`、`ensureMdc`、`DEFAULT_ROUTING_CARD`、`MDC_CONTENT` 都没动，行为不变；`readRoutingCardOverride` 的注释改成说清它只服务 `.mdc` 开关。
-- **`docs/ans-layout.md`**：项目级 `.ans/` 表里 `routing-card.json` 那一行从「用户自己写的路由卡覆盖」改成真话——`{"mdc": false}` 关掉 Antigravity 的 `.mdc` 兜底写入，其它键不读。
+- **`routing-card.ts` 的注释**：`readRoutingCardOverride` 上面那段改成只说它还管什么——`.mdc` 开关；不再描述一个不存在的文字覆盖。
+- **`docs/ans-layout.md`**：项目级 `.ans/` 表里 `routing-card.json` 那一行改成真话——`{"mdc": false}` 关掉 Antigravity 的 `.mdc` 兜底写入，其它键不读。
 - **`docs/antigravity-integration.md`**：rules fallback 一节补上怎么关：写 `{"mdc": false}` 到项目 `.ans/routing-card.json`；只认显式 `false`，缺文件、缺键、坏 JSON 都照写（fail-open），坏 JSON 在 stderr 打一行 `routing-card.json parse error`。
 
 ### Tests
