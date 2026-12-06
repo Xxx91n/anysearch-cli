@@ -242,15 +242,15 @@ function stepStaticAssertions() {
   step1TaskParity();
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. workspace package versions pinned; published packages share the floor.
+  // 1a. workspace package versions must match the root package version; published packages share the floor.
+  // The root package.json version is the single source of truth — there is no version literal here.
+  // Whether the root version is the intended release candidate is asserted on the release path, not here.
+  const releaseVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
   const published = [];
   for (const rel of PKG_DIRS) {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
-    // due-chore: hard pin — every workspace package must be exactly the
-    // release version (the release candidate), not merely "not 0.0.0".
-    // Bump this pin in the same commit as the package version bump.
-    if (pkg.version !== "0.2.0") {
-      fail(`${rel}/package.json not pinned at 0.2.0 (got ${pkg.version}) — release pin`);
+    if (pkg.version !== releaseVersion) {
+      fail(`${rel}/package.json version ${pkg.version} != root ${releaseVersion} — every workspace package must match the root package.json version`);
     }
     if (pkg.private === true) continue;
     published.push(rel);
@@ -258,7 +258,7 @@ function stepStaticAssertions() {
       fail(`${rel}/package.json engines.node != ${JSON.stringify(NODE_FLOOR)} (got ${JSON.stringify(pkg.engines?.node)}) — the published floor must match the install-time check`);
     }
   }
-  report("pass", `all ${PKG_DIRS.length} packages pinned at 0.2.0`);
+  report("pass", `all ${PKG_DIRS.length} packages match root version ${releaseVersion}`);
   report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
 
   // 1b. dual-era: kernel and retriever must both export
