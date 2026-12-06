@@ -43,7 +43,8 @@ function postTag(root, refType, refName) {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName },
+    // The redirect is refused under GitHub Actions, and this file runs in CI too.
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "", GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -83,7 +84,7 @@ test("a padded root version does not match — the comparison reads the field as
 test("a bare v names no version rather than claiming a missing prefix", () => {
   const problem = tagVersionProblem({ refName: "v", rootVersion: "1.2.3" });
   assert.match(problem, /tag v names no version/);
-  assert.doesNotMatch(problem, /does not start with v/);
+  assert.match(problem, /push v1\.2\.3 \(only a v<version> tag starts the release workflow\)/);
 });
 
 test("an empty tag name on a tag ref is a problem, not a pass", () => {
@@ -96,10 +97,22 @@ test("--pre-tag refuses the test-only root redirect instead of spending a look e
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root },
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "" },
   });
   assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
   assert.match(String(result.stderr), /ANS_RELEASE_GATE_ROOT is a test-only redirect and --pre-tag must run in the real checkout/);
+});
+
+test("the test-only root redirect is refused under GitHub Actions", (t) => {
+  const root = fixture(t);
+  const result = spawnSync(process.execPath, [GATE, "--post-tag"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" },
+  });
+  assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stderr), /ANS_RELEASE_GATE_ROOT is a test-only redirect and must not be set under GitHub Actions/);
 });
 
 test("readRootVersion reads the version exactly, and says why when it cannot", (t) => {

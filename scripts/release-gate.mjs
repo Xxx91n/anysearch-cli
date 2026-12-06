@@ -40,6 +40,13 @@ function cannotCheck(msg) { process.stderr.write("release-gate: CANNOT CHECK: " 
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 
+// The redirect retargets the ledger, the baseline and the root manifest together, so on a
+// runner it would judge one checkout's release against another checkout's numbers. Tests
+// clear GITHUB_ACTIONS in the child env; a real run never carries the redirect at all.
+if (process.env.ANS_RELEASE_GATE_ROOT && process.env.GITHUB_ACTIONS) {
+  cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect and must not be set under GitHub Actions");
+}
+
 // The whole row as one JSON line, plus the file it belongs to. Both the success
 // and the failure path print it: when the ledger commit cannot land, a person
 // opens a PR and adds the row by hand, so they need it whole.
@@ -105,7 +112,7 @@ function latestRow(key) {
 
 function preTag() {
   // The redirect exists for the tests, which only exercise --post-tag. A pre-tag run under
-  // it would spend the one OF look in a checkout the runner was not asked to release.
+  // it would spend the one OF look in a checkout nobody asked to release.
   if (process.env.ANS_RELEASE_GATE_ROOT) {
     cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect and --pre-tag must run in the real checkout");
   }
