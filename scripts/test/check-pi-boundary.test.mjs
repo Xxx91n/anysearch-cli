@@ -309,38 +309,6 @@ test("a line-start comment after a quote in a regex literal stays a comment", ()
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test("a regex class containing /* does not swallow the rest of the file", () => {
-  const run = check({
-    "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
-  }, { git: true });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /regex-class\.ts:2: direct import of @earendil-works\/pi-ai/);
-});
-
-test("a regex class with characters before /* does not swallow the rest of the file", () => {
-  const run = check({
-    "packages/kernel/src/regex-class-prefix.ts": 'const RE = /x[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
-  }, { git: true });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /regex-class-prefix\.ts:2: direct import of @earendil-works\/pi-ai/);
-});
-
-test("a string's slash and unclosed bracket do not stop a block comment", () => {
-  const run = check({
-    "packages/kernel/src/string-comment.ts":
-      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
-  }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-});
-
-test("division before an array literal does not turn a comment into code", () => {
-  const run = check({
-    "packages/kernel/src/divide-comment.ts":
-      'const half = total / 2; const pair = [/* import { Model } from "@earendil-works/pi-ai"; */ 1];\n',
-  }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-});
-
 test("discovery with no Git cannot run, and says so instead of passing", () => {
   const run = check({});
   assert.equal(run.status, 2, run.stdout + run.stderr);

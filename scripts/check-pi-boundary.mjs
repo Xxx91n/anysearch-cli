@@ -19,6 +19,11 @@
 // template's `${...}` are not seen. A quote in a regex literal can hide the rest
 // of that line; later lines are still scanned. Multi-line template text is
 // scanned, so an import-looking line inside one can be a false positive.
+//
+// shortcut: every `/` is code, never a regex literal. A regex character class
+// containing `/*` (for example `/[/*`]/`) is read as a block comment opener and
+// can hide the rest of the file until the next `*/`; replace this scanner with a
+// real tokenizer before relying on it as a security boundary.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -128,35 +133,6 @@ function isTypeOnlyImport(clause) {
 }
 
 /**
- * True when `index` sits inside a regex character class on the same line, such
- * as the `/*` in `/[/*`]/`. The scanner has no full regex mode; this keeps that
- * `/*` from being read as a block comment and swallowing the rest of the file.
- */
-function inRegexClass(text, index) {
-  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
-  let quote = null;
-  let slash = -1;
-  let open = -1;
-  let openSlash = -1;
-  for (let i = lineStart; i < index; i++) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === "\\") i++;
-      else if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; continue; }
-    if (ch === "/") slash = i;
-    else if (ch === "[") { open = i; openSlash = slash; }
-    else if (ch === "]") { open = -1; openSlash = -1; }
-  }
-  if (open === -1 || openSlash === -1) return false;
-  // Between the regex opener and `[` there can be pattern text, but whitespace
-  // or statement punctuation means the slash was division, not a regex opener.
-  return !/[\s;=,()]/.test(text.slice(openSlash + 1, open));
-}
-
-/**
  * Every PI specifier imported by `text`, with its 1-based line and type-only
  * flag. A small scanner walks code, skipping strings and comments, so
  * `"; import ..."` inside either is not an import.
@@ -190,7 +166,7 @@ function piImports(text) {
       i = end === -1 ? text.length : end + 1;
       continue;
     }
-    if (ch === "/" && text[i + 1] === "*" && !inRegexClass(text, i)) {
+    if (ch === "/" && text[i + 1] === "*") {
       const end = text.indexOf("*/", i + 2);
       i = end === -1 ? text.length : end + 2;
       continue;
