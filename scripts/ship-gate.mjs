@@ -244,7 +244,7 @@ function stepStaticAssertions() {
 
   // 1a. workspace package versions must match the root package version; published packages share the floor.
   // The root package.json version is the single source of truth — there is no version literal here.
-  // Whether the root version is the intended release candidate is asserted on the release path, not here.
+  // This gate only enforces internal consistency; whether the root version is the intended release candidate is a separate release concern, not checked here.
   const releaseVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
   const published = [];
   for (const rel of PKG_DIRS) {
