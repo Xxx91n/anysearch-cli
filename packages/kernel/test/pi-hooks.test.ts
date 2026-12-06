@@ -57,22 +57,28 @@ function assistantMessage(content: any[], stopReason: "stop" | "toolUse" | "leng
   };
 }
 
-interface ProviderCall { kind: "main" | "gap" | "summary"; context: any }
+interface ProviderCall { kind: "main" | "gap" | "summary" | "adjudication"; context: any }
 
-/** Classify a scripted call by the system prompt the caller sent, then reply. */
+/** Classify a scripted call by the prompt the caller sent, then reply. */
 function scriptedProvider(reply: (call: ProviderCall, mainIndex: number) => any) {
   const calls: ProviderCall[] = [];
   let mainIndex = 0;
   const fn = (_model: any, context: any) => {
-    const system = (context?.messages ?? [])
-      .filter((message: any) => message?.role === "system")
-      .map((message: any) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? "")))
-      .join("\n");
+    // The memory pipeline and PI's summarizer pass `systemPrompt`; the gate
+    // passes a system message. Read both, or a side call looks like a chat turn.
+    const system = [
+      typeof context?.systemPrompt === "string" ? context.systemPrompt : "",
+      ...(context?.messages ?? [])
+        .filter((message: any) => message?.role === "system")
+        .map((message: any) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? ""))),
+    ].join("\n");
     const kind: ProviderCall["kind"] = system.includes("search sufficiency evaluator")
       ? "gap"
-      : system.includes("context summarization assistant")
-        ? "summary"
-        : "main";
+      : system.includes("memory adjudicator")
+        ? "adjudication"
+        : system.includes("context summarization assistant")
+          ? "summary"
+          : "main";
     const call: ProviderCall = { kind, context };
     calls.push(call);
     return contractStream(reply(call, kind === "main" ? mainIndex++ : 0));
@@ -221,6 +227,11 @@ test("a sufficiency reround reaches the next request and done.sources", async ()
   const provider = scriptedProvider((call, mainIndex) => {
     if (call.kind === "gap") {
       return assistantMessage([{ type: "text", text: "gap query for the missing fact" }], "stop", 50);
+    }
+    if (call.kind === "adjudication") {
+      // "reuse" keeps the pipeline on the no-summary path, so this test's call
+      // list stays deterministic.
+      return assistantMessage([{ type: "text", text: "reuse" }], "stop", 20);
     }
     return mainIndex === 0
       ? assistantMessage([{ type: "toolCall", id: "call-913", name: "probe_search", arguments: { query: "q" } }], "toolUse", 300)
