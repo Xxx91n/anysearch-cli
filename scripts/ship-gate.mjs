@@ -3,11 +3,11 @@
 //
 // — Release smoke gate (blocking).
 // — Node stdlib plus the product's better-sqlite3 (resolved from packages/store) for schema checks.
-// — asserts all published package versions != "0.0.0".
+// — asserts version lockstep against the root package.json version, plus the published engines.node floor.
 // — Ponytail floor: no execa / chalk; no new external packages.
 //
 // Steps:
-// 1. task parity + rg static assertions (workspace + version pin + registry)
+// 1. task parity + version lockstep + static rg assertions
 // 2. domain schema validation
 // 3. turbo check / test / build (fails fast)
 // 4. pnpm pack into a temp dir
@@ -27,7 +27,7 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
-import { classifyGateResult } from "./gate-script.mjs";
+import { runGateScript } from "./gate-script.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
@@ -229,21 +229,15 @@ function stepAccessChainVerify() {
 // ---------------------------------------------------------------------------
 // Step 1 — static rg assertions
 // ---------------------------------------------------------------------------
-function runGateScript(scriptRel, label, passMessage) {
-  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 });
-  const verdict = classifyGateResult(res, label, passMessage);
-  if (verdict.kind === "unverifiable") failUnverifiable(verdict.message);
-  if (verdict.kind !== "pass") fail(verdict.message);
-  report("pass", verdict.message);
-}
+const gateDeps = { root: ROOT, fail, failUnverifiable, report, stderr: process.stderr };
 
 function stepStaticAssertions() {
+  report("info", "step 1: task parity + version lockstep + static assertions");
   // task-parity runs first — turbo skip-if-absent masks missing check/test scripts.
-  runGateScript("scripts/task-parity.mjs", "task parity", "task parity: check/test implemented in all packages");
-  report("info", "step 1: task parity + static rg assertions (version pin)");
+  runGateScript("scripts/task-parity.mjs", "task parity", "task parity: check/test implemented in all packages", gateDeps);
 
   // 1a. version lockstep: scripts/check-version-lockstep.mjs is the only implementation (also run in CI).
-  runGateScript("scripts/check-version-lockstep.mjs", "version lockstep", "version lockstep: workspace + inline versions match the root package.json");
+  runGateScript("scripts/check-version-lockstep.mjs", "version lockstep", "version lockstep: workspace + inline versions match the root package.json", gateDeps);
 
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")
