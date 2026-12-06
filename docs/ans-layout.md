@@ -44,7 +44,7 @@
 | `skills/` | 项目级技能 |
 | `policy.json` | 钩子侧的网址策略缓存 |
 | `hitl.pending` | 无人值守时被拦下的网址队列 |
-| `routing-card.json` | 用户自己写的路由卡覆盖 |
+| `routing-card.json` | `{"mdc": false}` 关掉 Antigravity 的 `.mdc` 兜底写入；其它键不读 |
 | `MEMORY.md` | 项目级记忆投影 |
 | `pi-agent/` | PI 的项目内临时目录 |
 | `host-wiring/` | 项目级接入日志和备份 |

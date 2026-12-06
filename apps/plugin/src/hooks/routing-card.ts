@@ -44,9 +44,10 @@ export function ensureMdc(cwd: string, rulesRoot: string): void {
   }
 }
 
-// high-user override via .ans/routing-card.json (fail-open).
-// Shared reader: undefined on missing file; parse error -> stderr warning
-// (same semantics for every key read off this file).
+// Reader for .ans/routing-card.json. The file's only live key is the .mdc
+// opt-out below; a routing-card text override used to be documented here but
+// was never wired to any reader, so it was removed (#798).
+// undefined on missing file; parse error -> stderr warning (fail-open).
 function readRoutingCardOverride(cwd: string): Record<string, unknown> | undefined {
   const overridePath = ansProjectRoutingCardPath(cwd);
   try {
@@ -58,14 +59,6 @@ function readRoutingCardOverride(cwd: string): Record<string, unknown> | undefin
     process.stderr.write("[anysearch] routing-card.json parse error: " + (e instanceof Error ? e.message : String(e)) + "\n");
   }
   return undefined;
-}
-
-export function loadRoutingCard(cwd: string): string {
-  const parsed = readRoutingCardOverride(cwd);
-  if (parsed && typeof parsed.routingCard === "string" && parsed.routingCard.length > 0) {
-    return parsed.routingCard;
-  }
-  return DEFAULT_ROUTING_CARD;
 }
 
 // mdc opt-out: {"mdc": false} suppresses the .mdc rule-file write for every

@@ -156,6 +156,11 @@ hand:
 printf '{}' | ans-hook-antigravity PreInvocation
 ```
 
+To stop that write, put `{"mdc": false}` in the project's
+`.ans/routing-card.json`. Only an explicit `false` opts out: a missing file,
+a missing key, or unparseable JSON all keep writing (fail-open), and bad JSON
+prints one `routing-card.json parse error` line on stderr.
+
 Do not wire `configs/antigravity/hooks.json` into IDE settings. The
 named-hook map is a CLI-host contract.
 
