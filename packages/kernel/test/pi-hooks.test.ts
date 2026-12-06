@@ -1,35 +1,38 @@
 // #913: the three post-construction hooks are one. These tests drive the real
-// AgentSession through PiAgentRuntime.run() for the three behaviours the
-// collapse must keep:
+// AgentSession through PiAgentRuntime.run() for three of the four behaviours
+// the collapse must keep:
 //
 //   1. a sufficiency reround reaches the NEXT request and done.sources, and the
 //      session record keeps the original tool result;
 //   2. a completed turn really runs pipeline.consolidate;
 //   3. a cancel during a tool call stops the loop before a second request.
 //
-// The fourth behaviour — PI's own finishTurn still runs, so `turn_end` is not
-// swallowed — is locked at the AgentSession level: `turn_end` is a PI extension
-// event, and the runtime does not hand its extension factory to a test.
+// The fourth — PI's own finishTurn still runs, so `turn_end` is not swallowed —
+// is locked on a bare AgentSession: `turn_end` is a PI extension event, and the
+// runtime does not hand its extension factory to a test.
 //
-// The install checks (frozen / renamed / not-a-function) are locked here too:
-// they are what turns a PI upgrade that breaks the slot into an error instead
-// of a silent no-op.
+// The install checks (frozen / renamed / not-a-function) and the "target tool
+// result is gone" half of the request rewrite are locked here too.
 //
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { attachPiAgentFinishTurn } from "../src/pi-runtime";
-import { readMessageText } from "../src/message-text";
+import { applyToolResultEnrichment, attachPiAgentFinishTurn, piSessionKey } from "../src/pi-runtime";
+import { findPiSessionRecord } from "../src/pi-session";
 import type { RetrieverPort } from "../src/ports";
 import {
   createContractHarness,
   contractReply,
+  drainEvents,
   expectSame,
   sequenceStream,
+  transcriptText,
 } from "./helpers/pi-contract";
 import { makeDomain, makeRuntime, makeStore } from "./helpers/runtime";
 
@@ -133,17 +136,6 @@ function reroundRetriever(searches: string[]): RetrieverPort {
   };
 }
 
-async function drain(run: AsyncIterable<any>): Promise<any[]> {
-  const events: any[] = [];
-  for await (const event of run) events.push(event);
-  return events;
-}
-
-function requestText(context: any): string {
-  const messages = Array.isArray(context?.messages) ? context.messages : [];
-  return JSON.stringify(messages.map((message: any) => readMessageText(message)?.text ?? ""));
-}
-
 const settle = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 test("install checks reject a frozen, renamed or empty finishTurn", async () => {
@@ -191,7 +183,12 @@ test("the wrapper still runs PI's own finishTurn, so turn_end is not swallowed",
     stream: sequenceStream(contractReply("answer")),
   });
   try {
-    const finishTurnCalls = attachPiAgentFinishTurn(harness.session.agent, (next) => next);
+    // Same shape as the runtime's wrapper: run our work, then PI's own hook.
+    const finishTurnCalls = attachPiAgentFinishTurn(harness.session.agent, (next) => async (turn, signal) => {
+      const decision = await next(turn, signal);
+      if (decision === undefined) return undefined;
+      return decision;
+    });
 
     await harness.session.prompt("record exactly one turn", { expandPromptTemplates: false });
 
@@ -202,14 +199,50 @@ test("the wrapper still runs PI's own finishTurn, so turn_end is not swallowed",
   }
 });
 
+test("the request rewrite patches only the live target tool result", () => {
+  const target = { role: "toolResult", toolCallId: "call-live", content: [{ type: "text", text: "ORIGINAL" }] };
+  const other = { role: "toolResult", toolCallId: "call-other", content: [{ type: "text", text: "OTHER" }] };
+  const sources: string[] = [];
+
+  const patched = applyToolResultEnrichment(
+    [target, other] as any,
+    { toolCallId: "call-live", text: "REWRITTEN", urls: [REROUND_URL] },
+    (url) => sources.push(url),
+  );
+
+  assert.ok(patched, "the live target is rewritten");
+  expectSame("the target text is the rewritten envelope", (patched![0] as any).content[0].text, "REWRITTEN");
+  expectSame("the other tool result is untouched", (patched![1] as any).content[0].text, "OTHER");
+  expectSame("the target is a copy, not the original object", patched![0] === (target as any), false);
+  expectSame("the new source is recorded", sources, [REROUND_URL]);
+});
+
+test("a tool result compaction dropped is not rewritten and adds no source", () => {
+  const sources: string[] = [];
+  const messages = [
+    { role: "user", content: [{ type: "text", text: "question" }] },
+    { role: "assistant", content: [{ type: "text", text: "answer" }] },
+  ];
+
+  const patched = applyToolResultEnrichment(
+    messages as any,
+    { toolCallId: "call-compacted-away", text: "REWRITTEN", urls: [REROUND_URL] },
+    (url) => sources.push(url),
+  );
+
+  expectSame("a compacted-away target leaves the request alone", patched, undefined);
+  expectSame("its sources never reach done.sources", sources, []);
+});
+
 test("a sufficiency reround reaches the next request and done.sources", async () => {
-  const { store, close } = makeStore();
+  const { store, dir, close } = makeStore();
   const searches: string[] = [];
   const provider = scriptedProvider((_call, mainIndex) => mainIndex === 0
     ? assistantMessage([{ type: "toolCall", id: "call-913", name: "probe_search", arguments: { query: "q" } }], "toolUse", 300)
     : assistantMessage([{ type: "text", text: "FINAL-ANSWER-913" }], "stop", 100));
   try {
     const session = await store.createSession("chat");
+    const piSessionDir = join(dir, "pi-sessions");
     const runtime = makeRuntime({
       domain: {
         config: makeDomain({
@@ -219,11 +252,11 @@ test("a sufficiency reround reaches the next request and done.sources", async ()
       },
       model: { model, stream: provider.fn as any },
       retrieval: { retriever: reroundRetriever(searches), tools: [probeSearchTool(envelopeText())] },
-      session: { kind: "memory", sessionId: session.id, store },
+      session: { kind: "full", sessionId: session.id, store, piSessionDir },
       run: { includeAnswer: true },
     });
 
-    const events = await drain(runtime.run("question 913"));
+    const events = await drainEvents(runtime.run("question 913"));
 
     const done = events.find((event) => event.type === "done");
     assert.ok(done, "the run completed");
@@ -233,11 +266,17 @@ test("a sufficiency reround reaches the next request and done.sources", async ()
 
     const main = provider.main();
     assert.equal(main.length, 2, "exactly two main provider requests");
-    assert.ok(!requestText(main[0]!.context).includes(REROUND_URL),
+    assert.ok(!transcriptText(main[0]!.context).includes(REROUND_URL),
       "the first request does not carry the reround yet");
-    const second = requestText(main[1]!.context);
+    const second = transcriptText(main[1]!.context);
     assert.ok(second.includes(REROUND_URL), "the reround reached the second request");
     assert.ok(second.includes(OUTER_URL), "the rewritten envelope kept the outer result");
+
+    const recordPath = findPiSessionRecord(piSessionDir, piSessionKey(session.id));
+    assert.ok(recordPath, "the PI session record exists");
+    const record = readFileSync(recordPath, "utf8");
+    assert.ok(record.includes("outer snippet"), "the record kept the original tool result");
+    assert.ok(!record.includes(REROUND_URL), "the request-only rewrite never reached the record");
   } finally {
     close();
   }
@@ -254,7 +293,7 @@ test("a completed turn really runs pipeline.consolidate", async () => {
       session: { kind: "memory", sessionId: session.id, store },
     });
 
-    const events = await drain(runtime.run("question 913"));
+    const events = await drainEvents(runtime.run("question 913"));
     assert.ok(events.some((event) => event.type === "done"), "the run completed");
 
     const anchors = await store.getAnchors(session.id);
@@ -284,7 +323,7 @@ test("a cancel during a tool call stops the loop before a second request", async
       run: { signal: caller.signal },
     });
 
-    const events = await drain(runtime.run("question 913"));
+    const events = await drainEvents(runtime.run("question 913"));
     assert.ok(!events.some((event) => event.type === "done"),
       "a cancelled run does not report done");
 

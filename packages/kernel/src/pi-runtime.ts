@@ -135,39 +135,38 @@ function findPropertyDescriptor(target: object, key: string): PropertyDescriptor
   return undefined;
 }
 
+/** One failure line for a PI upgrade that broke the hook slot. */
+function piHookBroken(reason: string): Error {
+  return new Error(PI_FINISH_TURN + " " + reason +
+    " The evidence check and consolidation ride this hook, so the run stops here instead of answering " +
+    "without them. Check the PI pin in pnpm-workspace.yaml (catalog).");
+}
+
 /**
  * Install the one post-construction hook anysearch keeps: `agent.finishTurn`.
  *
  * `createAgentSession` takes no parameter for it, so the session's own hook is
  * wrapped by assignment. A PI upgrade that freezes the agent, renames the field
  * or keeps it private would turn that assignment into a silent no-op — the
- * sufficiency gate and memory consolidation would simply stop running. These
- * checks make that an error at install time instead.
+ * evidence check and consolidation would simply stop running. These checks make
+ * that an error at install time instead.
  *
  * Returns a counter of how many turns the hook actually ran for; a normal run
  * with zero means PI bypassed it and the run is not a normal answer.
+ *
+ * Exported for the hook contract test; `run()` is the only production caller.
  */
 export function attachPiAgentFinishTurn(
   agent: Agent,
   install: (sessionFinishTurn: FinishTurn) => FinishTurn,
 ): () => number {
   const descriptor = findPropertyDescriptor(agent, "finishTurn");
-  if (!descriptor) {
-    throw new Error(PI_FINISH_TURN + " is gone: PI renamed it or made it private. " +
-      "The sufficiency gate and memory consolidation ride this hook, so the run stops here instead of " +
-      "answering without them. Check the PI pin in pnpm-workspace.yaml (catalog).");
-  }
+  if (!descriptor) throw piHookBroken("is gone: PI renamed it or made it private.");
   const writable = "value" in descriptor ? descriptor.writable === true : typeof descriptor.set === "function";
-  if (!writable) {
-    throw new Error(PI_FINISH_TURN + " is not writable (frozen or read-only). " +
-      "The sufficiency gate and memory consolidation ride this hook, so the run stops here instead of " +
-      "answering without them. Check the PI pin in pnpm-workspace.yaml (catalog).");
-  }
+  if (!writable) throw piHookBroken("is not writable (frozen or read-only).");
   const sessionFinishTurn = agent.finishTurn;
   if (typeof sessionFinishTurn !== "function") {
-    throw new Error(PI_FINISH_TURN + " is not a function: the AgentSession no longer installs its own hook. " +
-      "Chaining it would drop compaction and boundary handling, so the run stops here. " +
-      "Check the PI pin in pnpm-workspace.yaml (catalog).");
+    throw piHookBroken("is not a function: the AgentSession no longer installs its own hook.");
   }
   let calls = 0;
   const wrapped = install(sessionFinishTurn);
@@ -176,6 +175,31 @@ export function attachPiAgentFinishTurn(
     return wrapped(turn, signal);
   };
   return () => calls;
+}
+
+/**
+ * Put the gate's rewritten tool result into ONE request.
+ *
+ * Returns undefined when the target tool result is gone: compaction may have
+ * dropped it, and then there is nothing to rewrite and no new source the model
+ * actually read. Exported for the hook contract test.
+ */
+export function applyToolResultEnrichment(
+  messages: AgentMessage[],
+  pending: { toolCallId: string; text: string; urls: string[] },
+  addSource: (url: string) => void,
+): AgentMessage[] | undefined {
+  let applied = false;
+  const patched = messages.map((message): AgentMessage => {
+    if (message.role !== "toolResult" || message.toolCallId !== pending.toolCallId) return message;
+    applied = true;
+    for (const url of pending.urls) addSource(url);
+    const content = Array.isArray(message.content)
+      ? message.content.map((block) => (block.type === "text" ? { ...block, text: pending.text } : block))
+      : message.content;
+    return { ...message, content };
+  });
+  return applied ? patched : undefined;
 }
 
 // r19 T2 (r18 seal-0 finding): a stop condition other than the wall-clock budget.
@@ -1348,23 +1372,12 @@ export class PiAgentRuntime {
 
     // #913: the gate's rewritten tool result, applied to ONE request. The
     // pending value describes the turn that just ended, so it is consumed on
-    // the next request either way — a compacted-away tool result has nothing
-    // left to rewrite, and its new sources never reached the model.
+    // the next request either way.
     const applyPendingToolResultEnrichment = (messages: AgentMessage[]): AgentMessage[] | undefined => {
       const pending = pendingToolResultEnrichment;
       if (!pending) return undefined;
       pendingToolResultEnrichment = null;
-      let applied = false;
-      const patched = messages.map((message): AgentMessage => {
-        if (message.role !== "toolResult" || message.toolCallId !== pending.toolCallId) return message;
-        applied = true;
-        for (const url of pending.urls) sources.add(url);
-        return {
-          ...message,
-          content: message.content.map((block) => (block.type === "text" ? { ...block, text: pending.text } : block)),
-        };
-      });
-      return applied ? patched : undefined;
+      return applyToolResultEnrichment(messages, pending, (url) => sources.add(url));
     };
 
     // Full PI SDK session. The provider registration below routes every model
@@ -1745,10 +1758,12 @@ export class PiAgentRuntime {
     const session = created.session;
     const agent = session.agent;
 
-    // #901/#913: `finishTurn` is the only post-construction hook left. It wraps
-    // the session's own hook, so compaction, boundary handling and the turn_end
-    // extension event still run; the install checks in the helper make a PI
-    // upgrade that breaks this slot fail loudly instead of skipping the gate.
+    // Design: `finishTurn` is the only post-construction hook — PI's
+    // `prepareRequest` rebuilds the request from the session record and may
+    // compact there, so a snapshot taken in another hook is replaced before the
+    // model sees it; the gate's rewritten tool result rides the official
+    // `context` event instead, which changes one request and never the record.
+    // The install checks make a PI upgrade that breaks this slot fail loudly.
     const finishTurnCalls = attachPiAgentFinishTurn(agent, (sessionFinishTurn): FinishTurn => async (turn, signal) => {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
@@ -1796,11 +1811,6 @@ export class PiAgentRuntime {
       if (decision === undefined) return undefined;
       return decision;
     });
-    // Design: no hook here. PI rebuilds the request context from the session
-    // record in its own prepareRequest (and may compact there), so a snapshot
-    // taken here is replaced before it reaches the model. The gate's rewritten
-    // tool-result text is applied in the official `context` handler instead,
-    // which changes only the request and never the session record.
 
     // session events -> our AgentEvent types.
     // text mapping delegated to mapAssistantMessageEvent (pure, tested).
@@ -2249,8 +2259,8 @@ export class PiAgentRuntime {
         // answer — say so instead of handing it over.
         yield {
           type: "error",
-          message: "这次运行正常拿到了回答，但 anysearch 的收尾钩子一次都没跑到，" +
-            "充分性检查和记忆整理都没跑。这通常是 PI 升级后钩子被改坏，本次结果按失败处理；" +
+          message: "这次运行正常拿到了回答，但 anysearch 的收尾钩子一次都没跑到：" +
+            "证据够不够的检查和整理都没跑。这通常是 PI 升级后钩子被改坏，本次结果按失败处理；" +
             "先修好钩子再重试。",
         };
       } else {
