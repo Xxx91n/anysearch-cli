@@ -16,8 +16,8 @@
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
 // "works/pi-ai"`), an `import x = require(...)`, and an `import()` inside a
-// template's `${...}` are not seen. An unmatched quote in a regex literal can
-// hide the rest of that line; later lines are still scanned.
+// template's `${...}` are not seen. A `/` after `)`/`}` may be read as division,
+// so a quote inside that regex literal can still hide the rest of the line.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -126,26 +126,44 @@ function isTypeOnlyImport(clause) {
   return specifiers.length > 0 && specifiers.every((part) => /^type\s+(?!as\b)/.test(part));
 }
 
-/**
- * A dynamic `import()` in a type position (`type X = import("...").T`,
- * `let x: import("...").T`, `as import("...")`) erases at build time. This is a
- * heuristic: a value `() => import("...")` or `const x = import("...")` stays a
- * value, while predicates such as `typeof` and `as` count as type positions.
- */
-function isTypePosition(text, index) {
-  const before = text.slice(Math.max(0, index - 400), index);
-  const boundary = Math.max(before.lastIndexOf(";"), before.lastIndexOf("{"), before.lastIndexOf("}"));
-  const statement = before.slice(boundary + 1).trimEnd();
-  if (!statement) return false;
-  if (/\b(?:type|interface|declare)\b/.test(statement)) return true;
-  if (/(?:^|\s)(?:as|typeof|keyof|satisfies|extends|implements)\s*$/.test(statement)) return true;
-  return /[:|&<]\s*$/.test(statement);
+const REGEX_PREFIX_WORDS = new Set([
+  "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of",
+  "return", "throw", "typeof", "void", "yield",
+]);
+
+/** Whether the `/` at `index` begins a regex literal rather than division. */
+function isRegexStart(text, index) {
+  let j = index - 1;
+  while (j >= 0 && /\s/.test(text[j])) j--;
+  if (j < 0) return true;
+  const ch = text[j];
+  if (/[\w$)\]}'"`]/.test(ch)) {
+    const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(0, j + 1));
+    return word !== null && REGEX_PREFIX_WORDS.has(word[1]);
+  }
+  return true;
+}
+
+/** Index just past the regex literal that starts at `start`, or its newline. */
+function skipRegex(text, start) {
+  let i = start + 1;
+  let inClass = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") { i += 2; continue; }
+    if (ch === "\n") return i;
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return i + 1;
+    i++;
+  }
+  return i;
 }
 
 /**
  * Every PI specifier imported by `text`, with its 1-based line and type-only
- * flag. A small scanner walks code, skipping strings and comments, so
- * `"; import ..."` inside either is not an import.
+ * flag. A small scanner walks code, skipping strings, comments, and regex
+ * literals, so `"; import ..."` inside either is not an import.
  */
 function piImports(text) {
   const found = [];
@@ -156,10 +174,9 @@ function piImports(text) {
   while (i < text.length) {
     const ch = text[i];
     // Reset string state at a newline. A quoted string cannot span one; a
-    // template can, but resetting keeps an unmatched quote in a regex literal
-    // from hiding every later line.
+    // template can, so it keeps going until its closing backtick.
     if (ch === "\n") {
-      quote = null;
+      if (quote !== "`") quote = null;
       i++;
       continue;
     }
@@ -180,6 +197,10 @@ function piImports(text) {
       i = end === -1 ? text.length : end + 2;
       continue;
     }
+    if (ch === "/" && isRegexStart(text, i)) {
+      i = skipRegex(text, i);
+      continue;
+    }
     const keyword = text.startsWith("import", i) ? "import" : text.startsWith("export", i) ? "export" : null;
     if (keyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + keyword.length])) {
       const line = text.slice(0, i).split("\n").length;
@@ -188,9 +209,7 @@ function piImports(text) {
         pattern.lastIndex = i;
         const match = pattern.exec(text);
         if (!match) continue;
-        const typeOnly = pattern === STATIC_FROM
-          ? isTypeOnlyImport(match[0])
-          : pattern === DYNAMIC && isTypePosition(text, i);
+        const typeOnly = pattern === STATIC_FROM && isTypeOnlyImport(match[0]);
         // The same seam on one line is reported once; `typeOnly` is part of the
         // key so a type import cannot hide a value import of the same specifier.
         const key = line + ":" + match[1] + ":" + typeOnly;

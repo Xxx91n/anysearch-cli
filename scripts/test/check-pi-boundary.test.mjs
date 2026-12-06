@@ -148,12 +148,13 @@ test("a type import does not hide a dynamic value import on the same line", () =
     /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
 });
 
-test("a dynamic import in a type position is erased, not a value import", () => {
+test("a dynamic import in a type-only file stays a value import", () => {
   const run = check({
     "packages/kernel/src/pi-session-record.ts":
-      'export type Entry = import("@earendil-works/pi-coding-agent").SessionEntry;\nexport type Loader = () => import("@earendil-works/pi-coding-agent");\n',
+      'const m = { type: "chat", load: () => import("@earendil-works/pi-coding-agent") };\nconst load = () => import("@earendil-works/pi-coding-agent");\n',
   }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 2, "both value imports are reported");
 });
 
 test("a multi-line import outside the list is still seen", () => {
@@ -270,6 +271,14 @@ test("a backtick in a regex literal does not hide a later import", () => {
   }, { git: true });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /backtick\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a multi-line template's text is not an import", () => {
+  const run = check({
+    "packages/kernel/src/template.ts":
+      'const NOTE = `\nimport { Model } from "@earendil-works/pi-ai";\n`;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
 test("a semicolon-import inside a string is not an import", () => {
