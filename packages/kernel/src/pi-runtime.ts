@@ -22,7 +22,7 @@ import { normalizeContext, resolveTranscript, type AssistantMessage, type Stream
 import { loadPiCodingAgent } from "./pi-sdk";
 import type { ChatAttemptContext } from "./chat-attempt";
 import { PI_TOOL_STARTED, PI_TURN_STARTED, PI_TURN_COMPLETED } from "./pi-session-recovery";
-import { findPiSessionRecord, judgePiSessionRecord, repairPiSessionTornTail } from "./pi-session";
+import { findPiSessionRecord, judgePiSessionRecord, piSessionKey, repairPiSessionTornTail } from "./pi-session-record";
 import type { ModelDescriptor, ModelsPort, StreamPort } from "./llm-port";
 import {
   acquireSessionLock,
@@ -34,7 +34,6 @@ import {
 } from "./session-lock";
 import { estimateTranscriptTokens, mapAssistantMessageEvent, omitPartialAnswerFromSummary } from "./message-text";
 import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type SummaryUsage } from "./usage";
-import { createHash } from "node:crypto";
 import { Type } from "@sinclair/typebox";
 import { appendFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -806,11 +805,8 @@ export const PLACEHOLDER_API_KEY = "anysearch-local-stream";
 // the creating process, so record discovery uses the handle across directories.
 export const SESSION_RECORD_CWD = "anysearch-session";
 
-// Stable PI session id per AnySearch session handle. Hashing keeps arbitrary
-// visible-ASCII handles out of file names.
-export function piSessionKey(sessionId: string): string {
-  return "ans-" + createHash("sha256").update(sessionId).digest("hex").slice(0, 32);
-}
+// piSessionKey moved to the record module; kept here for existing imports.
+export { piSessionKey };
 
 function mapSessionEvent(event: any, buffer: AgentEvent[], state: { textSeen: boolean }): string | undefined {
   switch (event.type) {
