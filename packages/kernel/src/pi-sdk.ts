@@ -27,7 +27,6 @@ const REQUIRED_SDK_FUNCTIONS: Record<PiSdkPurpose, readonly string[]> = {
     "ModelRuntime.create",
     "SettingsManager.inMemory",
     "DefaultResourceLoader",
-    "generateSummaryWithUsage",
     "SessionManager.open",
     "SessionManager.create",
     "SessionManager.inMemory",
@@ -86,10 +85,11 @@ let loadPromise: Promise<PiCodingAgent> | null = null;
 export async function loadPiCodingAgent(purpose: PiSdkPurpose = "agent"): Promise<PiCodingAgent> {
   // Memoised per process, so a long-lived MCP host loads it once. A failed load
   // is not cached: a transient fault must be retryable. The compatibility check
-  // runs before the value is memoised, so a mismatched install fails the same
-  // clear way on every attempt instead of being remembered as "loaded". The
-  // check is per purpose: a cached load made for the summarizer still gets the
-  // agent's method list when an agent run asks for it.
+  // runs after the module is awaited, and a failed check clears the cache, so a
+  // mismatched install fails the same clear way on every attempt instead of
+  // being remembered as "loaded". The check is per purpose: a cached load made
+  // for the summarizer still gets the agent's method list when an agent run
+  // asks for it.
   if (!loadPromise) {
     loadPromise = import("@earendil-works/pi-coding-agent").catch((e) => {
       loadPromise = null;

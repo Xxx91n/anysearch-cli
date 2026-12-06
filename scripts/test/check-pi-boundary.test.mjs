@@ -309,14 +309,20 @@ test("a line-start comment after a quote in a regex literal stays a comment", ()
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test.todo("a quote in a regex literal can hide a same-line import (known blind spot)");
-
 test("a regex class containing /* does not swallow the rest of the file", () => {
   const run = check({
     "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
   }, { git: true });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout, /regex-class\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a string's slash and unclosed bracket do not stop a block comment", () => {
+  const run = check({
+    "packages/kernel/src/string-comment.ts":
+      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
 test("discovery with no Git cannot run, and says so instead of passing", () => {

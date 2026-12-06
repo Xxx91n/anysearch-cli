@@ -137,7 +137,7 @@ function inRegexClass(text, index) {
   const before = text.slice(lineStart, index);
   const open = before.lastIndexOf("[");
   if (open === -1 || before.indexOf("]", open + 1) !== -1) return false;
-  return before.lastIndexOf("/", open) !== -1;
+  return before[open - 1] === "/";
 }
 
 /**

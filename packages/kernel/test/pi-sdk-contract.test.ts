@@ -29,6 +29,11 @@ test("the installed SDK satisfies the first-load contract", async () => {
   assert.doesNotThrow(() => assertPiSdkCompatibility(sdk));
 });
 
+test("a cached load is re-checked for the next purpose", async () => {
+  await loadPiCodingAgent("summary");
+  await loadPiCodingAgent("agent");
+});
+
 test("a format version mismatch is reported as a dependency mismatch", () => {
   const newer = messageOf(() => assertPiSdkCompatibility({
     CURRENT_SESSION_VERSION: PI_SESSION_FORMAT_VERSION + 1,

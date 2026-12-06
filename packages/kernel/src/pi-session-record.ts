@@ -454,13 +454,20 @@ export function lookupPiSessionRecord(dir: string, sessionId: string): PiSession
  * exactly the verdict `lookupPiSessionRecord` would for each handle, so a listed
  * row and a resume can never disagree — including the refusals for a duplicate
  * record or an unreadable one.
+ *
+ * The scan happens on the first call, not when this reader is constructed: a
+ * run that never resumes a record (a normal `ans chat` question) pays nothing.
  */
 export function sessionVerdictsForDir(dir: string): (sessionId: string) => PiSessionRecordVerdict {
   let scan: ((key: string) => PiSessionRecordClaim) | undefined;
   let scanError: unknown;
-  try { scan = scanPiSessionRecords(dir); }
-  catch (error) { scanError = error; }
+  let scanned = false;
   return (sessionId: string) => {
+    if (!scanned) {
+      scanned = true;
+      try { scan = scanPiSessionRecords(dir); }
+      catch (error) { scanError = error; }
+    }
     if (!scan) {
       const message = scanError instanceof Error ? scanError.message : String(scanError);
       return refuse("unreadable", "会话记录目录读不出来：" + message);
