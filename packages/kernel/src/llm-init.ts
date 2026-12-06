@@ -96,13 +96,52 @@ export const PROVIDER_FACTORIES: Record<string, () => Promise<any>> = {
 // Derived from PROVIDER_FACTORIES keys — single source of truth, no drift.
 export const PROVIDER_NAMES = Object.keys(PROVIDER_FACTORIES);
 
-// Model catalog (pi-ai precedent: library owns the catalog, CLI renders it — generate-models).
-// ponytail: hand-pinned subset of the pi-ai generated catalog; upgrade when pi ships a public catalog export.
-export const MODELS: Record<string, string[]> = {
-  openai: ["gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5-codex"],
-  anthropic: ["claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5"],
-  google: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"],
-};
+/** Own keys only: a prototype name such as "toString" is not a provider. */
+export function isProviderName(name: string): boolean {
+  return Object.hasOwn(PROVIDER_FACTORIES, name);
+}
+
+/** One unknown-provider sentence, so hosts do not grow their own wording. */
+export function unknownProviderText(name: string): string {
+  return `Unknown LLM provider: "${name}". Available: ${PROVIDER_NAMES.join(", ")}`;
+}
+
+// Model catalog: pi-ai owns it; this product only reads it. The CLI renders
+// what the installed provider packages actually carry, so no hand-pinned list
+// can drift or name a model the runtime does not know (#914).
+export interface CatalogModel {
+  provider: string;
+  id: string;
+  contextWindow: number;
+}
+
+/**
+ * Read the installed PI catalog for one provider or all of them. Provider
+ * catalog data is local metadata (no network, no auth): the same ids and
+ * window numbers `createLlmSession` resolves at runtime.
+ */
+export async function listCatalogModels(provider?: string): Promise<CatalogModel[]> {
+  if (provider !== undefined && !isProviderName(provider)) {
+    throw new Error(unknownProviderText(provider));
+  }
+  const names = provider === undefined ? PROVIDER_NAMES : [provider];
+  const models = createModels();
+  for (const name of names) {
+    models.setProvider(await PROVIDER_FACTORIES[name]());
+  }
+  return names.flatMap((name) =>
+    models.getModels(name).map((model) => ({
+      provider: name,
+      id: model.id,
+      contextWindow: model.contextWindow,
+    })),
+  );
+}
+
+/** One catalog lookup, so the CLI and doctor judge a configured model the same way. */
+export async function findCatalogModel(provider: string, id: string): Promise<CatalogModel | undefined> {
+  return (await listCatalogModels(provider)).find((model) => model.id === id);
+}
 
 // API_KEYS stays as CLI display hint (auth lives in pi-ai ProviderAuth, env name is consumer config).
 export const API_KEYS: Record<string, string> = {
@@ -162,13 +201,12 @@ export async function createLlmSession(opts: LlmSessionOptions): Promise<LlmSess
     };
   }
 
-  const factoryLoader = PROVIDER_FACTORIES[opts.provider];
-  if (!factoryLoader) {
-    throw new Error(`Unknown LLM provider: "${opts.provider}". Available: ${Object.keys(PROVIDER_FACTORIES).join(", ")}`);
+  if (!isProviderName(opts.provider)) {
+    throw new Error(unknownProviderText(opts.provider));
   }
 
   const models = createModels();
-  const providerFactory = await factoryLoader();
+  const providerFactory = await PROVIDER_FACTORIES[opts.provider]();
   models.setProvider(providerFactory);
 
   const model = models.getModel(opts.provider, opts.model);

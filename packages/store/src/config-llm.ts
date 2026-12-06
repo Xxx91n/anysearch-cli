@@ -810,6 +810,29 @@ export function resolveLlmConfig(opts: ResolveLlmOpts = {}): ResolvedLlmConfig {
   return resolved;
 }
 
+/** One api value that cannot be used, and where it was written. */
+export interface ApiValueProblem {
+  layer: LlmLayer;
+  kind: "invalid-value" | "invalid-type";
+}
+
+/**
+ * Why no usable api value survived. Two sources, because a user-file api with
+ * the wrong type/emptiness is dropped at parse time and never reaches a value
+ * diagnostic; both make the endpoint unable to start.
+ */
+export function apiValueProblems(cfg: ResolvedLlmConfig): ApiValueProblem[] {
+  const problems: ApiValueProblem[] = cfg.valueDiagnostics
+    .filter((diagnostic) => diagnostic.kind === "api-invalid")
+    .map((diagnostic) => ({ layer: diagnostic.layer, kind: "invalid-value" }));
+  if (cfg.configFiles.user.diagnostics.some(
+    (diagnostic) => diagnostic.kind === "invalid-type" && diagnostic.key === "api",
+  )) {
+    problems.push({ layer: "user", kind: "invalid-type" });
+  }
+  return problems;
+}
+
 /** Where a base URL can be read back in full, for the sentence that tells a user
  * to go and copy it. */
 export const BASE_URL_SOURCE: Record<BaseUrlLayer, string> = {

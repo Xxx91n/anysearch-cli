@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DiagReport, type DiagJson } from "../src/diagnostics.js";
+import { PROVIDER_FACTORIES } from "@anysearch-cli/kernel";
 import { embeddingModelId, openDatabase, SqliteSessionStore } from "@anysearch-cli/store";
 import { runDoctor } from "../src/commands/doctor.js";
 
@@ -668,7 +669,10 @@ test("ans doctor：env_key 没导出、绑错 provider 只挂模型密钥行，�
 
   const wrongProvider = await runInHome({
     configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nenv_key = "MY_MODEL_KEY"\n',
-    env: { ...LLM_ENV_CLEAR, ANS_LLM_PROVIDER: "anthropic" },
+    // The env provider override must pair with a model that provider really has;
+    // otherwise the (correctly) invalid pair fails the model row and masks the
+    // binding fact this test is about.
+    env: { ...LLM_ENV_CLEAR, ANS_LLM_PROVIDER: "anthropic", ANS_LLM_MODEL: "claude-sonnet-4-6" },
   });
   const keyRow = wrongProvider.entries.find((entry) => entry.name === "模型密钥");
   assert.equal(keyRow?.state, "unconfigured");
@@ -687,6 +691,63 @@ test("ans doctor：api 值非法只说明，模型配置仍可用、退 0", asyn
   assert.equal(code, 0);
 });
 
+test("ans doctor：官方直连的已配模型不在 PI 模型清单时，模型配置失败（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5-codex"\n',
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.match(modelRow?.detail ?? "", /不在当前 PI 模型清单/);
+  assert.match(modelRow?.detail ?? "", /ans llm models openai/);
+  assert.equal(code, 1);
+});
+
+test("ans doctor：配置了不认识的厂商时，模型配置失败（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: '[llm]\nprovider = "openaii"\nmodel = "gpt-5"\n',
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.match(modelRow?.detail ?? "", /厂商 openaii 不在支持列表/);
+  assert.equal(code, 1);
+});
+
+test("ans doctor：模型清单读不了时记未检查，--strict 退 5（#914）", async () => {
+  const original = PROVIDER_FACTORIES.openai;
+  PROVIDER_FACTORIES.openai = () => Promise.reject(new Error("catalog unavailable"));
+  try {
+    const { entries, code } = await doctorInHome(
+      { configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n', env: LLM_ENV_CLEAR },
+      ["--json", "--strict"],
+    );
+    const modelRow = entries.find((entry) => entry.name === "模型配置");
+    assert.equal(modelRow?.state, "unchecked");
+    assert.match(modelRow?.detail ?? "", /模型清单读不了/);
+    assert.equal(code, 5);
+  } finally {
+    PROVIDER_FACTORIES.openai = original;
+  }
+});
+
+test("ans doctor：自定义 base_url 不按 PI 目录校验模型（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: [
+      "[llm]",
+      'provider = "openai"',
+      'model = "custom-model"',
+      'base_url = "https://custom.example/v1"',
+      'api = "chat"',
+      "",
+    ].join("\n"),
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "ready");
+  assert.equal(code, 0);
+});
+
 test("ans doctor：base_url 缺合法 api，模型配置失败、退 1", async () => {
   const { entries, code, payload } = await runInHome({
     configToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\nbase_url = "https://endpoint-SENTINEL.example/v1"\n',
@@ -698,6 +759,24 @@ test("ans doctor：base_url 缺合法 api，模型配置失败、退 1", async (
   assert.equal(code, 1);
   assert.equal(payload.exitCode, code, "JSON 里的退出码和返回值一致");
   assert.equal(payload.summary.failed, 1, "只有模型配置这一条失败");
+});
+
+test("ans doctor：api = \"\" 也算值非法，不说没写 api（#914）", async () => {
+  const { entries, code } = await runInHome({
+    configToml: [
+      "[llm]",
+      'provider = "openai"',
+      'model = "gpt-5"',
+      'base_url = "https://custom.example/v1"',
+      'api = ""',
+      "",
+    ].join("\n"),
+    env: LLM_ENV_CLEAR,
+  });
+  const modelRow = entries.find((entry) => entry.name === "模型配置");
+  assert.equal(modelRow?.state, "failed");
+  assert.equal(modelRow?.detail, "自定义地址的 api 值非法，模型起不来");
+  assert.equal(code, 1);
 });
 
 test("ans doctor：base_url 的 api 值非法时，失败句说 api 非法，不再说没写 api", async () => {

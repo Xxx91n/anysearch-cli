@@ -23,6 +23,8 @@ import {
 } from "@anysearch-cli/store";
 import {
   classifyProviderBuildError,
+  findCatalogModel,
+  isProviderName,
   PROVIDER_CONSTRUCTORS,
   resolveDomainConstraint,
 } from "@anysearch-cli/kernel";
@@ -30,6 +32,7 @@ import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { existsSync } from "node:fs";
 import { domainSearchDirs } from "../../db";
 import {
+  apiValueProblems,
   BASE_URL_SOURCE,
   bindingCommand,
   bindingRetarget,
@@ -51,6 +54,7 @@ import {
   type LlmValueDiagnosticKind,
   type ResolvedLlmConfig,
 } from "../../config-llm";
+import { MODELS_COMMAND, modelsCommand } from "../llm-text.js";
 import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";
 import { probeDetail, probeState } from "../../probe-report";
@@ -492,9 +496,9 @@ async function produceCredentialRows(
 }
 
 /** 第五段：模型配置、密钥，以及两条「没去验」的真调用行。 */
-function produceModelRows(
+async function produceModelRows(
   ctx: Pick<DoctorContext, "cwd" | "configHome" | "credentialFile" | "live" | "env">,
-): DiagEntry[] {
+): Promise<DiagEntry[]> {
   const { cwd, configHome, credentialFile, live, env } = ctx;
   const entries: DiagEntry[] = [];
   // 模型解析器拿同一份已解析结果：它不再读盘，也不再就这份文件报第二条。
@@ -510,7 +514,7 @@ function produceModelRows(
   // 只有最终没有生效的 api 才值得说；某层写了非法值、下层又给了合法值时，
   // 配置本身是可用的，不能提示成「当前值坏了」。
   const invalidApiLayers = llm.api === undefined
-    ? llm.valueDiagnostics.filter((d) => d.kind === "api-invalid").map((d) => LLM_LAYER_TEXT[d.layer])
+    ? apiValueProblems(llm).map((problem) => LLM_LAYER_TEXT[problem.layer])
     : [];
   // 只有 provider/model 都在、base_url 也在、却没有合法 api 时，模型配置才失败。
   const endpointBlocked = configured && Boolean(llm.baseUrl && !llm.api);
@@ -572,6 +576,27 @@ function produceModelRows(
     ? modelNotes.filter((note) => note.kind !== "base-url-without-api" && note.kind !== "api-invalid")
     : modelNotes;
   if (notes.length > 0) modelDetail += "；" + notes.map((note) => note.text).join("；");
+  // A paired custom endpoint (baseUrl + api) owns its own catalog and is not
+  // judged here (the endpoint itself is checked above). Without one, an
+  // unknown provider or a model absent from PI's catalog cannot start.
+  if (!llm.baseUrl && llm.provider && llm.model) {
+    if (!isProviderName(llm.provider)) {
+      modelState = "failed";
+      modelDetail += "；厂商 " + providerLabel(llm.provider) + " 不在支持列表（" + MODELS_COMMAND + " 看有哪些）";
+    } else {
+      try {
+        if (!(await findCatalogModel(llm.provider, llm.model))) {
+          modelState = "failed";
+          modelDetail += "；模型 " + llmKeyLabel(llm.model) + " 不在当前 PI 模型清单（" + modelsCommand(llm.provider) + " 看可用）";
+        }
+      } catch {
+        // An unreadable catalog is not evidence the model is gone, but it is also
+        // not a pass: say the row was not checked instead of printing OK.
+        modelState = "unchecked";
+        modelDetail += "；模型清单读不了，这条没验";
+      }
+    }
+  }
   entries.push({
     layer: "capability",
     name: "模型配置",
@@ -798,7 +823,7 @@ export async function produceCapability(ctx: DoctorContext): Promise<DiagEntry[]
     ...(await produceMemorySmoke()),
     ...produceTomlParse(),
     ...(await produceCredentialRows(ctx)),
-    ...produceModelRows(ctx),
+    ...(await produceModelRows(ctx)),
     ...produceDomainRows(ctx),
   ];
 }

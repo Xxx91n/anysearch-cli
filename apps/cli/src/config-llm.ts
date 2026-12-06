@@ -10,6 +10,7 @@ export {
   bindingCommand,
   bindingRetarget,
   displayEndpoint,
+  apiValueProblems,
   formatLlmConfigGap,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,

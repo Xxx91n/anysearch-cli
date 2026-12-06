@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { providerErrorHint } from "@anysearch-cli/kernel";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
@@ -129,23 +131,33 @@ async function t(name: string, fn: () => Promise<void>) {
   });
 
   await t("doctor runs layered diagnosis and exits 0", async () => {
-    const r = await run(["doctor"]);
-    assert.equal(r.code, 0, "doctor stdout: " + r.out.slice(0, 500));
-    for (const marker of ["[OK]", "结论：", "汇总："]) {
-      assert.ok(r.out.includes(marker), "missing " + marker);
+    // Since #914 doctor rejects an official model id that is not in the PI
+    // catalog, this smoke test needs its own empty config root: a developer's
+    // ~/.ans must not decide whether the bundled binary works.
+    const home = mkdtempSync(path.join(tmpdir(), "ans-e2e-doctor-"));
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    for (const key of Object.keys(env)) if (key.startsWith("ANS_LLM_")) delete env[key];
+    try {
+      const r = await run(["doctor"], env);
+      assert.equal(r.code, 0, "doctor stdout: " + r.out.slice(0, 500));
+      for (const marker of ["[OK]", "结论：", "汇总："]) {
+        assert.ok(r.out.includes(marker), "missing " + marker);
+      }
+      // #312：四层分开报——安装 / 能力 / 宿主 / 数据，每层内部再逐条。
+      for (const layer of ["[安装]", "[能力]", "[宿主]", "[数据]"]) {
+        assert.ok(r.out.includes(layer), "missing layer " + layer);
+      }
+      // 迁移状态仍要报（#310 那一行，现在归到数据层），领域清单仍要出现。
+      assert.ok(r.out.includes("库布局"), "missing migration-state row");
+      assert.ok(r.out.includes("docs"), "docs domain not listed");
+      // 未配置 / 未检查都要明确写出来，不能悄悄当成通过。
+      assert.ok(
+        r.out.includes("[未配置]") || r.out.includes("[未检查]"),
+        "unconfigured/unchecked rows must be named",
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
     }
-    // #312：四层分开报——安装 / 能力 / 宿主 / 数据，每层内部再逐条。
-    for (const layer of ["[安装]", "[能力]", "[宿主]", "[数据]"]) {
-      assert.ok(r.out.includes(layer), "missing layer " + layer);
-    }
-    // 迁移状态仍要报（#310 那一行，现在归到数据层），领域清单仍要出现。
-    assert.ok(r.out.includes("库布局"), "missing migration-state row");
-    assert.ok(r.out.includes("docs"), "docs domain not listed");
-    // 未配置 / 未检查都要明确写出来，不能悄悄当成通过。
-    assert.ok(
-      r.out.includes("[未配置]") || r.out.includes("[未检查]"),
-      "unconfigured/unchecked rows must be named",
-    );
   });
 
   await t("llm (no args) prints provider list, exit 0", async () => {
@@ -159,10 +171,11 @@ async function t(name: string, fn: () => Promise<void>) {
     assert.equal(r.code, 2);
   });
 
-  await t("llm models openai lists models", async () => {
+  await t("llm models openai lists models with context windows", async () => {
     const r = await run(["llm", "models", "openai"]);
     assert.equal(r.code, 0);
     assert.ok(r.out.includes("gpt-5"));
+    assert.match(r.out, /gpt-5\s+\d+ tokens/);
   });
 
   await t("chat without LLM env exits 3", async () => {
