@@ -273,6 +273,40 @@ test("a backtick in a regex literal does not hide a later import", () => {
   assert.match(run.stdout, /backtick\.ts:2: direct import of @earendil-works\/pi-ai/);
 });
 
+test("a quote in a regex literal does not hide a same-line value import", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'const q = (s: string) => /"/.test(s); import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent/);
+});
+
+test("a slash and backtick inside a regex class do not end the regex", () => {
+  const run = check({
+    "packages/kernel/src/class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /class\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
+test("an unterminated regex stops at the newline", () => {
+  const run = check({
+    "packages/kernel/src/unterminated.ts": 'const RE = /abc\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /unterminated\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a multi-line template's import-looking text is a known false positive", () => {
+  const run = check({
+    "packages/kernel/src/template.ts":
+      'const NOTE = `\nimport { Model } from "@earendil-works/pi-ai";\n`;\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /template\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
 test("a semicolon-import inside a string is not an import", () => {
   const run = check({
     "packages/kernel/src/string.ts":
