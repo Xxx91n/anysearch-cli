@@ -44,25 +44,19 @@ export function ensureMdc(cwd: string, rulesRoot: string): void {
   }
 }
 
-// Reader for .ans/routing-card.json. Its only live key is the .mdc opt-out
-// below. undefined on missing file; parse error -> stderr warning (fail-open).
-function readRoutingCardOverride(cwd: string): Record<string, unknown> | undefined {
+// mdc opt-out: {"mdc": false} suppresses the .mdc rule-file write for every
+// ensureMdc call site. Only an explicit false opts out; missing file, missing
+// key, or bad JSON all fail open (write as before), and bad JSON also prints a
+// stderr warning.
+function mdcOptOut(cwd: string): boolean {
   const overridePath = ansProjectRoutingCardPath(cwd);
   try {
     if (existsSync(overridePath)) {
-      return JSON.parse(readFileSync(overridePath, "utf8"));
+      const parsed = JSON.parse(readFileSync(overridePath, "utf8"));
+      return parsed?.mdc === false;
     }
   } catch (e) {
-    // Fail-open: JSON parse error -> stderr warning + fallback to default.
     process.stderr.write("[anysearch] routing-card.json parse error: " + (e instanceof Error ? e.message : String(e)) + "\n");
   }
-  return undefined;
-}
-
-// mdc opt-out: {"mdc": false} suppresses the .mdc rule-file write for every
-// ensureMdc call site. Only an explicit false opts out; missing file, missing
-// key, or bad JSON all fail open (write as before).
-function mdcOptOut(cwd: string): boolean {
-  const parsed = readRoutingCardOverride(cwd);
-  return parsed?.mdc === false;
+  return false;
 }

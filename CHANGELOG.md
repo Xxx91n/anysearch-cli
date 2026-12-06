@@ -8,7 +8,7 @@
 
 ### Changed
 
-- **`routing-card.ts` 的注释**：`readRoutingCardOverride` 上面那段改成只说它还管什么——`.mdc` 开关；不再描述一个不存在的文字覆盖。
+- **`routing-card.ts` 的读文件那段**：`readRoutingCardOverride` 并进 `mdcOptOut`——删掉死代码以后它只剩一个调用方，中间夹一层没有意义。行为一字不变：只有显式 `{"mdc": false}` 才关，缺文件 / 缺键 / 坏 JSON 照写，坏 JSON 仍打一行 stderr。
 - **`docs/ans-layout.md`**：项目级 `.ans/` 表里 `routing-card.json` 那一行改成真话——`{"mdc": false}` 关掉 Antigravity 的 `.mdc` 兜底写入，其它键不读。
 - **`docs/antigravity-integration.md`**：rules fallback 一节补上怎么关：写 `{"mdc": false}` 到项目 `.ans/routing-card.json`；只认显式 `false`，缺文件、缺键、坏 JSON 都照写（fail-open），坏 JSON 在 stderr 打一行 `routing-card.json parse error`。
 
