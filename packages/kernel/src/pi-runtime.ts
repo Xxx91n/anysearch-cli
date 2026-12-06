@@ -43,6 +43,7 @@ import {
   RETRIEVAL_CONTENT_SCHEMA_URL,
   isPositiveWholeInt,
   wrapRetrieved,
+  writeStderrDiagnostic,
   type NormalizedResult,
   type RetrievalContent,
   type FetchProvider,
@@ -125,8 +126,8 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
 }
 
 /**
- * One failure line for a PI upgrade that broke the hook slot. It names the
- * property and what stops running; it tells nobody to fix anything.
+ * One failure line for a PI upgrade that broke the hook slot: it names the
+ * property and what stops running.
  */
 function piHookBroken(reason: string): Error {
   return new Error("agent.finishTurn " + reason +
@@ -185,7 +186,12 @@ export function attachPiAgentFinishTurn(
     // then this fails with a name instead of a TypeError from deeper in the
     // wrapper. A rejected promise keeps the return type the hook contract allows.
     return (async () => {
-      await sessionFinishTurn(turn, signal);
+      try {
+        await sessionFinishTurn(turn, signal);
+      } catch {
+        // PI's hook choked on the same shape. The cause is already known from
+        // the fault above, so its TypeError would only hide the name.
+      }
       throw piHookBroken("was called without the turn shape (" + fault + ").");
     })();
   };
@@ -1777,6 +1783,8 @@ export class PiAgentRuntime {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
       if (signal?.aborted) return { action: "end" as const };
+      // The wrapper rejected any turn missing these two arrays, so reading them
+      // here cannot throw.
       const messages = turn.context.messages;
       const conversation = messages.filter((message) => message.role !== "system");
       // #113: current context occupancy, not cumulative run spend.
@@ -2267,10 +2275,8 @@ export class PiAgentRuntime {
         // #901/#913: a run that reached a normal answer while the hook never
         // ran means PI bypassed it (frozen, renamed, private). The evidence
         // check and consolidation did not run, so this is not a normal answer.
-        try {
-          process.stderr.write("[anysearch] finishTurn ran 0 times in this run: PI bypassed the hook, " +
-            "so the evidence check and consolidation did not run.\n");
-        } catch { /* stderr unavailable */ }
+        writeStderrDiagnostic("[anysearch] finishTurn ran 0 times in this run: PI bypassed the hook, " +
+          "so the evidence check and consolidation did not run.\n");
         yield {
           type: "error",
           message: "这次运行正常拿到了回答，但结果没经过证据检查和整理，按失败处理。",

@@ -153,6 +153,14 @@ test("a malformed turn fails loudly, after PI's own hook ran", async () => {
     /turn shape \(toolResults\)/,
   );
   expectSame("the wrapper counted both turns", finishTurnCalls(), 2);
+
+  // A PI hook that chokes on the same shape must not replace the named failure.
+  const chokes = { finishTurn: () => { throw new TypeError("PI cannot read this turn"); } } as any;
+  attachPiAgentFinishTurn(chokes, (next) => next);
+  await assert.rejects(
+    () => chokes.finishTurn({}, undefined),
+    /turn shape \(context\.messages\)/,
+  );
 });
 
 test("install checks reject a frozen, renamed or empty finishTurn", async () => {
