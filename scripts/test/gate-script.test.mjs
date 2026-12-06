@@ -104,11 +104,12 @@ function runWith(root, scriptRel) {
   return calls;
 }
 
-test("runGateScript: exit 0 -> report pass", () => {
-  withFakeRoot("ok.js", "process.exit(0);\n", (root) => {
+test("runGateScript: exit 0 -> report pass with the child output", () => {
+  withFakeRoot("ok.js", 'process.stdout.write("ok: 9 manifests\\n"); process.exit(0);\n', (root) => {
     const calls = runWith(root, "ok.js");
     assert.equal(calls.report.length, 1);
     assert.deepEqual(calls.report[0][0], "pass");
+    assert.match(calls.report[0][1], /ok: 9 manifests/, "the success output is carried into the pass report");
     assert.equal(calls.fail.length, 0);
     assert.equal(calls.unverifiable.length, 0);
   });
