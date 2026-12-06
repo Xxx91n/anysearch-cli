@@ -27,6 +27,7 @@
 // ponytail: single spawn per check, sequential. Concurrency is a CI concern.
 
 import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
+import { classifyGateResult } from "./gate-script.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
@@ -229,14 +230,11 @@ function stepAccessChainVerify() {
 // Step 1 — static rg assertions
 // ---------------------------------------------------------------------------
 function runGateScript(scriptRel, label, passMessage) {
-  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
-  if (res.error) fail(label + " spawn error: " + res.error.message);
-  const detail = [String(res.stdout ?? "").trim(), String(res.stderr ?? "").trim()].filter(Boolean).join("\n");
-  const tail = detail ? ":\n" + detail : "";
-  if (res.status === null) fail(label + " was killed by " + (res.signal ?? "a signal") + tail);
-  if (res.status === 2) failUnverifiable(label + " could not run (exit 2)" + tail);
-  if (res.status !== 0) fail(label + " gate red (exit " + res.status + ")" + tail);
-  report("pass", passMessage);
+  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 });
+  const verdict = classifyGateResult(res, label, passMessage);
+  if (verdict.kind === "unverifiable") failUnverifiable(verdict.message);
+  if (verdict.kind === "red") fail(verdict.message);
+  report("pass", verdict.message);
 }
 
 function stepStaticAssertions() {
