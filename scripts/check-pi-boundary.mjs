@@ -28,8 +28,8 @@ const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "
 const ROOT = process.env.ANS_CHECK_PI_BOUNDARY_ROOT ? path.resolve(process.env.ANS_CHECK_PI_BOUNDARY_ROOT) : SCRIPT_ROOT;
 
 /**
- * The files allowed to import PI. `pi-session.ts` is not here: it has no import,
- * it only mirrors PI's on-disk format.
+ * The files allowed to import PI. `pi-session-record.ts` is not here: it mirrors
+ * the on-disk format without importing PI. `pi-session.ts` re-exports it.
  */
 export const ALLOWED = new Set([
   "packages/kernel/src/pi-runtime.ts",
