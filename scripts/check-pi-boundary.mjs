@@ -49,11 +49,12 @@ export const ALLOWED = new Map([
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
 
-// Static imports and re-exports start a line (indentation allowed), so anchoring
-// them there keeps every `// ...` / `* ...` comment out even when the comment
-// stripper below was left in string state by a regex literal.
-const FROM_SPECIFIER = /^[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
-const SIDE_EFFECT_SPECIFIER = /^[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
+// Static imports and re-exports start a statement: at line start or after a
+// semicolon. The semicolon form catches a second import written on the same
+// line; comments are blanked before this runs, so a commented-out import is
+// still ignored.
+const FROM_SPECIFIER = /(?:^|;)[ \t]*(?:import|export)\b[^;"'`]*?\bfrom\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
+const SIDE_EFFECT_SPECIFIER = /(?:^|;)[ \t]*import\s*["'`](@earendil-works\/[^"'`]*)["'`]/gm;
 // `import("...")` — the lazy endpoint loaders use it. It can sit anywhere in an
 // expression, so only a line that *starts* as a comment is excluded; a trailing
 // `// import(...)` on a code line is a known false positive.
@@ -155,15 +156,18 @@ function argumentFiles(args) {
  * (`import { type SessionEntry } from ...`, which TypeScript erases too).
  */
 function isTypeOnlyImport(clause) {
-  if (/^[ \t]*(?:import|export)\s+type\b/.test(clause)) return true;
-  const open = clause.indexOf("{");
-  const close = clause.lastIndexOf("}");
+  const text = clause.replace(/^[;\s]+/, "");
+  if (/^(?:import|export)\s+type\b/.test(text)) return true;
+  const open = text.indexOf("{");
+  const close = text.lastIndexOf("}");
   if (open === -1 || close < open) return false;
   // A default or namespace binding before the brace is a value.
-  const head = clause.slice(0, open).replace(/^[ \t]*(?:import|export)\s*/, "").trim();
+  const head = text.slice(0, open).replace(/^(?:import|export)\s*/, "").trim();
   if (head.length > 0) return false;
-  const specifiers = clause.slice(open + 1, close).split(",").map((part) => part.trim()).filter(Boolean);
-  return specifiers.length > 0 && specifiers.every((part) => /^type\s+/.test(part));
+  const specifiers = text.slice(open + 1, close).split(",").map((part) => part.trim()).filter(Boolean);
+  // `{ type X }` is erased; `{ type as T }` imports a value literally named
+  // `type`, so the token after `type` must not be the alias keyword.
+  return specifiers.length > 0 && specifiers.every((part) => /^type\s+(?!as\b)/.test(part));
 }
 
 /** Every PI specifier imported by `text`, with its 1-based line and type-only flag. */

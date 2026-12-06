@@ -67,6 +67,8 @@ test("the allowlist is exactly the reviewed seams", () => {
   assert.deepEqual([...ALLOWED.keys()].sort(), [...SCAFFOLD].sort());
   assert.equal(ALLOWED.get("packages/kernel/src/pi-session-record.ts"), "type",
     "the record module may only type-import PI");
+  assert.deepEqual([...new Set(ALLOWED.values())].sort(), ["type", "value"],
+    "a typoed level would silently behave like value");
   assert.deepEqual(allowlistOutOfScope(), [], "every entry is inside the scanned roots");
   assert.deepEqual(allowlistOutOfScope(["test/x.ts"]), ["test/x.ts"], "an entry the scan cannot see is rejected");
 });
@@ -111,6 +113,25 @@ test("an inline type specifier in a type-only allowlisted file passes", () => {
 test("a mixed inline type/value import in a type-only allowlisted file exits 1", () => {
   const run = check({
     "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a value import literally named type is not mistaken for a type import", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { type as T } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a second static import on the same line is still checked", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'import type { SessionEntry } from "@earendil-works/pi-coding-agent"; import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
   }, { git: true });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stdout,
