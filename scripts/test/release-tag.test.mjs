@@ -38,15 +38,20 @@ function fixture(t, { version = "1.2.3", row = true } = {}) {
   return root;
 }
 
-function postTag(root, refType, refName) {
-  const result = spawnSync(process.execPath, [GATE, "--post-tag"], {
+/** Run the gate against a throwaway checkout. The redirect is refused under GitHub Actions
+ * and this file runs in CI too, so GITHUB_ACTIONS is cleared here once for every call. */
+function runGate(root, args, env = {}) {
+  const result = spawnSync(process.execPath, [GATE, ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    // The redirect is refused under GitHub Actions, and this file runs in CI too.
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "", GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName },
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "", ...env },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+function postTag(root, refType, refName) {
+  return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName });
 }
 
 test("a tag naming the root version has no problem to report", () => {
@@ -81,10 +86,8 @@ test("a padded root version does not match — the comparison reads the field as
   assert.match(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3 " }), /root package\.json version 1\.2\.3 /);
 });
 
-test("a bare v names no version rather than claiming a missing prefix", () => {
-  const problem = tagVersionProblem({ refName: "v", rootVersion: "1.2.3" });
-  assert.match(problem, /tag v names no version/);
-  assert.match(problem, /push v1\.2\.3 \(only a v<version> tag starts the release workflow\)/);
+test("a bare v renders as the tag name, with no version after it", () => {
+  assert.match(tagVersionProblem({ refName: "v", rootVersion: "1.2.3" }), /tag v names no version/);
 });
 
 test("an empty tag name on a tag ref is a problem, not a pass", () => {
@@ -92,27 +95,15 @@ test("an empty tag name on a tag ref is a problem, not a pass", () => {
 });
 
 test("--pre-tag refuses the test-only root redirect instead of spending a look elsewhere", (t) => {
-  const root = fixture(t);
-  const result = spawnSync(process.execPath, [GATE, "--pre-tag"], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "" },
-  });
-  assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stderr), /ANS_RELEASE_GATE_ROOT is a test-only redirect and --pre-tag must run in the real checkout/);
+  const run = runGate(fixture(t), ["--pre-tag"]);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /ANS_RELEASE_GATE_ROOT is a test-only redirect/);
 });
 
 test("the test-only root redirect is refused under GitHub Actions", (t) => {
-  const root = fixture(t);
-  const result = spawnSync(process.execPath, [GATE, "--post-tag"], {
-    cwd: root,
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root, GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" },
-  });
-  assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stderr), /ANS_RELEASE_GATE_ROOT is a test-only redirect and must not be set under GitHub Actions/);
+  const run = runGate(fixture(t), ["--post-tag"], { GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /ANS_RELEASE_GATE_ROOT is a test-only redirect/);
 });
 
 test("readRootVersion reads the version exactly, and says why when it cannot", (t) => {

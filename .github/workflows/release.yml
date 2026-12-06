@@ -176,8 +176,6 @@ jobs:
         shell: bash
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          # the run log names the step that failed; the issue body only points there, so
-          # it never lists a subset that reads like the whole set.
           BODY="a release assertion failed. Run: $RUN_URL"
           {
             echo "## release-gate RED"
