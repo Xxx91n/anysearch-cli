@@ -196,5 +196,5 @@ test("a root manifest with no version exits 2", (t) => {
   json(root, "package.json", { name: "root", private: true });
   const run = check(root);
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /the root package\.json has no version/);
+  assert.match(run.stderr, /the root package\.json .*has no version/);
 });

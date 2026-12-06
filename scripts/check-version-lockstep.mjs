@@ -19,6 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { readRootVersion } from "./release-tag.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,17 +102,14 @@ function inlineVersions() {
 }
 
 function check() {
-  let expected;
-  try {
-    expected = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
-  } catch (error) {
-    process.stderr.write("check-version-lockstep: cannot read the root package.json: " + error.message + "\n");
+  // The root version has one reader for the whole repo (release-tag.mjs); this check
+  // adds only its own prefix and exit code on top of the reason that reader returns.
+  const root = readRootVersion(ROOT);
+  if (root.error) {
+    process.stderr.write("check-version-lockstep: " + root.error + "\n");
     return 2;
   }
-  if (typeof expected !== "string" || expected.length === 0) {
-    process.stderr.write("check-version-lockstep: the root package.json has no version\n");
-    return 2;
-  }
+  const expected = root.version;
 
   const manifests = workspaceManifests();
   if (manifests.length < 2) {

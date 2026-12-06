@@ -4,7 +4,7 @@
 // exit codes are 0 consistent / 1 divergent / 2 could not check.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "../release-tag.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 const KEY = "aaaa:bbbb";
 
 function write(root, rel, content) {
@@ -52,6 +53,28 @@ function runGate(root, args, env = {}) {
 
 function postTag(root, refType, refName) {
   return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName });
+}
+
+/** The gate as it ships, with no ANS_RELEASE_GATE_ROOT: ROOT comes from the script's own
+ * location, so copying scripts/ into a throwaway checkout is what puts that branch under test.
+ * Every sibling is copied so a new import in the gate cannot break this by omission. */
+function copyGate(root) {
+  const scripts = fileURLToPath(new URL("..", import.meta.url));
+  for (const entry of readdirSync(scripts)) {
+    if (entry.endsWith(".mjs")) write(root, path.join("scripts", entry), readFileSync(path.join(scripts, entry), "utf8"));
+  }
+  return path.join(root, "scripts", "release-gate.mjs");
+}
+
+/** Run a script with no root redirect, the way the release workflow does. */
+function runDefaultRoot(script, args, env = {}) {
+  const result = spawnSync(process.execPath, [script, ...args], {
+    cwd: path.dirname(path.dirname(script)),
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: "", GITHUB_ACTIONS: "", ...env },
+  });
+  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
 test("a tag naming the root version has no problem to report", () => {
@@ -150,4 +173,29 @@ test("an unreadable root manifest exits 2 — could not check is not a pass", (t
   const run = postTag(root, "tag", "v1.2.3");
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: CANNOT CHECK: cannot read the root package\.json/);
+});
+
+test("the default root is the checkout the gate sits in, and a tag naming its version passes", (t) => {
+  const root = fixture(t);
+  const gate = copyGate(root);
+  const { version } = readRootVersion(root);
+  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v" + version });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.ok(run.stdout.includes("tag v" + version + " names root package.json version " + version), run.stdout);
+  assert.match(run.stdout, /post-tag verdict unexpired/);
+});
+
+test("the default root against this repository: a tag naming another version fails", (t) => {
+  const root = readRootVersion(REPO_ROOT);
+  assert.equal(root.error, undefined, root.error);
+  if (root.version === "9.9.9") {
+    t.skip("this checkout's version is 9.9.9 — the tag this test uses would name it");
+    return;
+  }
+  const run = runDefaultRoot(GATE, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v9.9.9" });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.ok(
+    run.stderr.includes("release-gate: FAIL: tag v9.9.9 (tag version 9.9.9) != root package.json version " + root.version),
+    run.stderr,
+  );
 });
