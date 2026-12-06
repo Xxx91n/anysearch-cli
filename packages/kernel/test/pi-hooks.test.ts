@@ -218,9 +218,14 @@ test("a tool result compaction dropped is not rewritten and adds no source", () 
 test("a sufficiency reround reaches the next request and done.sources", async () => {
   const { store, dir, close } = makeStore();
   const searches: string[] = [];
-  const provider = scriptedProvider((_call, mainIndex) => mainIndex === 0
-    ? assistantMessage([{ type: "toolCall", id: "call-913", name: "probe_search", arguments: { query: "q" } }], "toolUse", 300)
-    : assistantMessage([{ type: "text", text: "FINAL-ANSWER-913" }], "stop", 100));
+  const provider = scriptedProvider((call, mainIndex) => {
+    if (call.kind === "gap") {
+      return assistantMessage([{ type: "text", text: "gap query for the missing fact" }], "stop", 50);
+    }
+    return mainIndex === 0
+      ? assistantMessage([{ type: "toolCall", id: "call-913", name: "probe_search", arguments: { query: "q" } }], "toolUse", 300)
+      : assistantMessage([{ type: "text", text: "FINAL-ANSWER-913" }], "stop", 100);
+  });
   try {
     const session = await store.createSession("chat");
     const piSessionDir = join(dir, "pi-sessions");
