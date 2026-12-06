@@ -28,13 +28,27 @@ const SCAFFOLD = new Map([
 const VALUE_IMPORT = 'import { SessionManager } from "@earendil-works/pi-coding-agent";\n';
 const TYPE_IMPORT = 'import type { SessionEntry } from "@earendil-works/pi-coding-agent";\n';
 
-/** A throwaway tree with the clean skeleton; `files` overrides or adds paths. */
-function tree(files, { git = false, skip = [] } = {}) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "ans-pi-boundary-"));
-  const all = {
+/** The clean skeleton plus any overrides, before any are skipped. */
+function fixture(files) {
+  return {
     ...Object.fromEntries([...SCAFFOLD].map(([file, level]) => [file, level === "type" ? TYPE_IMPORT : VALUE_IMPORT])),
     ...files,
   };
+}
+
+/** How many files in the fixture the guard's discovery should find. */
+function expectedSources(files, skip) {
+  return Object.keys(fixture(files)).filter((name) =>
+    !skip.includes(name) &&
+    /^(?:apps|packages)\/[^/]+\/src\//.test(name) &&
+    [".ts", ".mts", ".cts", ".tsx"].includes(path.posix.extname(name))
+  ).length;
+}
+
+/** A throwaway tree with the clean skeleton; `files` overrides or adds paths. */
+function tree(files, { git = false, skip = [] } = {}) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "ans-pi-boundary-"));
+  const all = fixture(files);
   for (const [name, body] of Object.entries(all)) {
     if (skip.includes(name)) continue;
     mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
@@ -52,6 +66,7 @@ function tree(files, { git = false, skip = [] } = {}) {
 /** Run the guard against one throwaway checkout. */
 function check(files, { args, git = false, skip = [] } = {}) {
   const dir = tree(files, { git, skip });
+  const expected = expectedSources(files, skip);
   try {
     const run = spawnSync(process.execPath, [CLI, ...(args ?? [])], {
       cwd: dir,
@@ -59,7 +74,13 @@ function check(files, { args, git = false, skip = [] } = {}) {
       timeout: 60_000,
       env: { ...process.env, ANS_CHECK_PI_BOUNDARY_ROOT: dir },
     });
-    return { status: run.status, stdout: String(run.stdout), stderr: String(run.stderr) };
+    const result = { status: run.status, stdout: String(run.stdout), stderr: String(run.stderr) };
+    // Every full-tree case confirms its fixtures were discovered, so a typo in
+    // a path cannot pass as "clean". Named-path cases judge a subset instead.
+    if (git && !args && expected > 0) {
+      assert.match(result.stdout, new RegExp(`${expected} source files checked`), result.stdout + result.stderr);
+    }
+    return result;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -315,7 +336,6 @@ test("a string before a block comment does not stop the comment", () => {
       'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, new RegExp(`${ALLOWED.size + 1} source files checked`));
 });
 
 test("a regex class containing /* is a known false negative, not the guard working", () => {
@@ -323,7 +343,6 @@ test("a regex class containing /* is a known false negative, not the guard worki
     "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, new RegExp(`${ALLOWED.size + 1} source files checked`));
 });
 
 test("discovery with no Git cannot run, and says so instead of passing", () => {
