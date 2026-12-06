@@ -20,7 +20,7 @@ import type {
   SearchReportCitation,
   VerticalSpec,
 } from "@anysearch-cli/retriever";
-import { isPartialPool, pickUnseenUrlResults, redactedErrorText, writeStderrDiagnostic } from "@anysearch-cli/retriever";
+import { isPartialPool, pickUnseenUrlResults, redactPaths, redactSecrets, redactedErrorText, writeStderrDiagnostic } from "@anysearch-cli/retriever";
 import type { CompositionResult } from "./composition";
 import { buildAttributionReport } from "./attribution";
 import { envelopeArmLists, type EnvelopeArmLists } from "./envelope-arms";
@@ -229,7 +229,12 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // One round's arm lists are unreadable. Merge what that round did
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
-      armStateUnknown = { round: roundNo, message: redactedErrorText(e) };
+      // Host-facing: this text reaches toolError and structuredContent, so it
+      // gets the pair llm-failure.ts uses — paths go, setting names stay.
+      armStateUnknown = {
+        round: roundNo,
+        message: redactSecrets(redactPaths(e instanceof Error ? e.message : String(e)), { keepEnvNames: true }),
+      };
       mergeNewResults(envelope);
       break;
     }

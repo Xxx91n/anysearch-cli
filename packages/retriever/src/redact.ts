@@ -6,9 +6,10 @@
  * failed. Reply text passes `keepPaths: false`: it has no file to name, and its
  * long runs are redacted like everything else.
  *
- * `keepEnvNames` protects `ANS_*` names from the 20+ rule. They are settings a
- * reader has to act on, not secrets, and the caller is asking for operator text.
- * Without it, `ANS_LLM_CONTEXT_WINDOW` reads as `[redacted]`.
+ * `keepEnvNames` protects setting names (`ANS_*`, `ANYSEARCH_*`) from the 20+
+ * rule. They are settings a reader has to act on, not secrets, and the caller is
+ * asking for operator text. Without it, `ANS_LLM_CONTEXT_WINDOW` reads as
+ * `[redacted]`.
  */
 export function redactSecrets(
   text: string,
@@ -16,7 +17,7 @@ export function redactSecrets(
 ): string {
   const envNames: string[] = [];
   const source = options.keepEnvNames
-    ? text.replace(/\bANS_[A-Z0-9_]+\b/g, (name) => {
+    ? text.replace(/\b(?:ANS|ANYSEARCH)_[A-Z0-9_]+\b/g, (name) => {
         envNames.push(name);
         return "ZZENV" + (envNames.length - 1) + "ZZ";
       })
@@ -47,9 +48,8 @@ export function redactSecrets(
  * Error text for a diagnostic line: one shape, secrets masked.
  *
  * Diagnostics read an unknown thrown value, and a raw message can carry the key
- * or token that made the call fail. `keepEnvNames` stays on: the name of the
- * setting that failed (`ANS_LLM_CONTEXT_WINDOW`) is the one part a reader has to
- * act on, and the 20+ run rule would turn it into `[redacted]`.
+ * or token that made the call fail. Setting names stay (`keepEnvNames`): the
+ * name is the part a reader has to change.
  */
 export function redactedErrorText(error: unknown): string {
   return redactSecrets(
