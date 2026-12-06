@@ -1,15 +1,13 @@
-// Run a sibling gate script (spawn) and sort its result into pass / red /
-// unverifiable: exit 0 -> report, non-zero -> fail, could-not-run (spawn error,
-// ENOBUFS, signal, non-integer status, exit 2) -> failUnverifiable. On failure the
-// full child output also goes to stderr so the gate log keeps every [FAIL] line.
+// Run a sibling gate script and sort it three ways: exit 0 -> pass, a runnable
+// non-zero -> red, and could-not-run (spawn error / ENOBUFS / signal / non-integer
+// status / exit 2) -> unverifiable. On failure the full output is echoed to stderr.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 
 export const DETAIL_HEAD = 200;
 export const DETAIL_TAIL = 200;
-// Generous cap: a long [FAIL] list must not be killed by ENOBUFS. If it ever is,
-// classifyGateResult reports it as unverifiable rather than a false red.
+// Generous cap: a long [FAIL] list must not be killed by ENOBUFS.
 const MAX_BUFFER = 4 * 1024 * 1024;
 
 function bounded(text) {
@@ -27,14 +25,13 @@ export function classifyGateResult(res, label, passMessage) {
   const stdout = String(res.stdout ?? "").trim();
   const stderr = String(res.stderr ?? "").trim();
   const full = [stdout, stderr].filter(Boolean).join("\n");
+  const tail = full ? ":\n" + joined(stdout, stderr) : "";
   if (res.error) {
     const note = res.error.code === "ENOBUFS"
       ? label + " output exceeded the capture buffer (truncated output)"
       : label + " could not run: " + res.error.message;
-    // Keep whatever partial output survived, so the failure log is not empty.
-    return { kind: "unverifiable", message: note + (full ? ":\n" + joined(stdout, stderr) : ""), full };
+    return { kind: "unverifiable", message: note + tail, full };
   }
-  const tail = full ? ":\n" + joined(stdout, stderr) : "";
   if (res.status === null) {
     return { kind: "unverifiable", message: label + " could not run — killed by " + (res.signal ?? "a signal") + tail, full };
   }

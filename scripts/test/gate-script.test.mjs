@@ -82,10 +82,10 @@ test("a very long stdout keeps the head [FAIL] line and the tail summary", () =>
 
 // runGateScript itself: a real fake script per exit code, so the three routes
 // (report / fail / failUnverifiable) are exercised end to end.
-function withFakeRoot(scripts, fn) {
+function withFakeRoot(name, body, fn) {
   const root = mkdtempSync(path.join(os.tmpdir(), "gate-script-test-"));
   try {
-    for (const [name, body] of Object.entries(scripts)) writeFileSync(path.join(root, name), body);
+    writeFileSync(path.join(root, name), body);
     return fn(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -105,16 +105,17 @@ function runWith(root, scriptRel) {
 }
 
 test("runGateScript: exit 0 -> report pass", () => {
-  withFakeRoot({ "ok.js": "process.exit(0);\n" }, (root) => {
+  withFakeRoot("ok.js", "process.exit(0);\n", (root) => {
     const calls = runWith(root, "ok.js");
     assert.equal(calls.report.length, 1);
+    assert.deepEqual(calls.report[0][0], "pass");
     assert.equal(calls.fail.length, 0);
     assert.equal(calls.unverifiable.length, 0);
   });
 });
 
 test("runGateScript: exit 1 -> fail and echoes the full output to stderr", () => {
-  withFakeRoot({ "red.js": 'process.stdout.write("[FAIL] a drift\\n"); process.exit(1);\n' }, (root) => {
+  withFakeRoot("red.js", 'process.stdout.write("[FAIL] a drift\\n"); process.exit(1);\n', (root) => {
     const calls = runWith(root, "red.js");
     assert.equal(calls.fail.length, 1);
     assert.equal(calls.report.length, 0);
@@ -124,7 +125,7 @@ test("runGateScript: exit 1 -> fail and echoes the full output to stderr", () =>
 });
 
 test("runGateScript: exit 2 -> failUnverifiable", () => {
-  withFakeRoot({ "cantrun.js": 'process.stderr.write("boom\\n"); process.exit(2);\n' }, (root) => {
+  withFakeRoot("cantrun.js", 'process.stderr.write("boom\\n"); process.exit(2);\n', (root) => {
     const calls = runWith(root, "cantrun.js");
     assert.equal(calls.unverifiable.length, 1);
     assert.equal(calls.report.length, 0);
