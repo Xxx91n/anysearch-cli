@@ -150,7 +150,10 @@ function inRegexClass(text, index) {
     else if (ch === "[") { open = i; openSlash = slash; }
     else if (ch === "]") { open = -1; openSlash = -1; }
   }
-  return open !== -1 && openSlash !== -1;
+  if (open === -1 || openSlash === -1) return false;
+  // Between the regex opener and `[` there can be pattern text, but whitespace
+  // or statement punctuation means the slash was division, not a regex opener.
+  return !/[\s;=,()]/.test(text.slice(openSlash + 1, open));
 }
 
 /**

@@ -328,15 +328,15 @@ test("a regex class with characters before /* does not swallow the rest of the f
 test("a string's slash and unclosed bracket do not stop a block comment", () => {
   const run = check({
     "packages/kernel/src/string-comment.ts":
-      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+      'const m = "a/b[c"; /* import { Model } from "@earendil-works/pi-ai"; */\nconst n = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test("a string ending in a slash and bracket does not stop a block comment", () => {
+test("division before an array literal does not turn a comment into code", () => {
   const run = check({
-    "packages/kernel/src/string-bracket.ts":
-      'const m = "a/["; /* import { Model } from "@earendil-works/pi-ai"; */\nexport const x = 1;\n',
+    "packages/kernel/src/divide-comment.ts":
+      'const half = total / 2; const pair = [/* import { Model } from "@earendil-works/pi-ai"; */ 1];\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
