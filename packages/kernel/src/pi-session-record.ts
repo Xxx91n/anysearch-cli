@@ -332,9 +332,10 @@ export function judgePiSessionRecord(path: string, sessionId: string): PiSession
     return refuse("unreadable", "会话记录的开头不是有效的会话信息：" + path);
   }
 
-  // A missing version means PI's format 1. Both directions are refused: this
-  // build neither reads an old record PI would migrate nor guesses a newer
-  // event it has never seen. A mismatch is a refusal, not a migration.
+  // Design: a version that differs in either direction is refused, not
+  // migrated — PI would migrate an older record into a shape nobody judged,
+  // and a newer event kind would have to be guessed. A missing version is
+  // PI's format 1, which is also not this build's.
   const version = typeof header.version === "number" ? header.version : 1;
   if (version !== PI_SESSION_FORMAT_VERSION) {
     return refuse("format-mismatch",
