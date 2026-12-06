@@ -58,7 +58,7 @@ function runGate(root, args, env = {}) {
 
 /** The gate as it ships, with no ANS_RELEASE_GATE_ROOT: ROOT comes from the script's own
  * location, so copying scripts/ into a throwaway checkout is what puts that branch under test.
- * Every top-level sibling is copied, so a new import between them cannot break this by omission. */
+ * Every top-level .mjs is copied, so a new import between them cannot break this by omission. */
 function copyGate(root) {
   const scripts = path.dirname(GATE);
   for (const entry of readdirSync(scripts)) {
