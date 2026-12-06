@@ -184,6 +184,7 @@ try {
     assert.equal(refused.problem, "format-mismatch", "R5: a higher version is refused");
     assert.match(refused.message, /格式版本/, "R5: the sentence says the format differs");
     assert.match(refused.message, new RegExp(String(PI_SESSION_FORMAT_VERSION + 1)), "R5: it names the version it found");
+    assert.match(refused.message, /升级本程序/, "R5: a newer record tells the user to upgrade");
 
     // Older versions used to be accepted because PI itself migrated them. That
     // migration is what this build no longer trusts, so an older record is
@@ -194,6 +195,7 @@ try {
     assert.equal(refusedOlder.problem, "format-mismatch", "R5: an older version is refused");
     assert.match(refusedOlder.message, new RegExp(String(PI_SESSION_FORMAT_VERSION - 1)),
       "R5: the older refusal names the version it found");
+    assert.match(refusedOlder.message, /更旧/, "R5: an older record tells the user which side it is on");
 
     // A header with no version is PI's format 1, which is also not ours.
     const v1Header = JSON.stringify({ type: "session", id: KEY, timestamp: 1, cwd: "anysearch-session" });

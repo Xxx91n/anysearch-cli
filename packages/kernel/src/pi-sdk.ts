@@ -12,9 +12,11 @@ import { PI_SESSION_FORMAT_VERSION } from "./pi-session-record";
 type PiCodingAgent = typeof PiCodingAgentModule;
 
 /**
- * Members anysearch calls on the SDK. A missing one means the installed PI is
- * not the version this build was written against, and a later `TypeError` deep
- * inside a run would name neither the package nor the version.
+ * Members anysearch calls on the SDK. The package's own `.d.ts` catches a
+ * missing member at compile time, but a hand-built or partially copied
+ * node_modules can ship declarations that its JS does not implement. The
+ * first-load runtime check is deliberate, and the real-SDK test runs this list
+ * against the installed package.
  */
 const REQUIRED_SDK_FUNCTIONS = [
   "createAgentSession",

@@ -43,6 +43,16 @@ export const ALLOWED = new Set([
   "packages/store/src/observation.ts",
 ]);
 
+/**
+ * Allowlisted files that may only `import type`. The record module is in the
+ * list for its compile-time `SessionEntry` map; a value import there would put
+ * PI's multi-second module evaluation behind every `ans chat --list` and every
+ * record judgment, which is exactly what that file promises never to do.
+ */
+export const TYPE_ONLY = new Set([
+  "packages/kernel/src/pi-session-record.ts",
+]);
+
 /** Only product source is scanned; `test/` may import real PI (contract tests need it). */
 const SCANNED_ROOT = /^(?:apps|packages)\/[^/]+\/src\//;
 const SCANNED_EXTENSIONS = new Set([".ts", ".mts", ".cts", ".tsx"]);
@@ -147,11 +157,15 @@ function argumentFiles(args) {
   });
 }
 
-/** Every PI specifier imported by `text`, with its 1-based line. */
+/** Every PI specifier imported by `text`, with its 1-based line and type-only flag. */
 function piImports(text) {
   const found = [];
   const seen = new Set();
-  for (const pattern of [FROM_SPECIFIER, SIDE_EFFECT_SPECIFIER, DYNAMIC_SPECIFIER]) {
+  for (const [pattern, canBeTypeOnly] of [
+    [FROM_SPECIFIER, true],
+    [SIDE_EFFECT_SPECIFIER, false],
+    [DYNAMIC_SPECIFIER, false],
+  ]) {
     pattern.lastIndex = 0;
     let match;
     while ((match = pattern.exec(text)) !== null) {
@@ -162,7 +176,8 @@ function piImports(text) {
       const key = line + ":" + match[1];
       if (seen.has(key)) continue;
       seen.add(key);
-      found.push({ specifier: match[1], line });
+      const typeOnly = canBeTypeOnly && /^[ \t]*(?:import|export)\s+type\b/.test(match[0]);
+      found.push({ specifier: match[1], line, typeOnly });
     }
   }
   return found.sort((a, b) => a.line - b.line);
@@ -199,6 +214,11 @@ function run() {
     process.stderr.write("check-pi-boundary: allowlist entries outside the scanned roots: " + outOfScope.join(", ") + "\n");
     return 2;
   }
+  const typeOnlyOutside = [...TYPE_ONLY].filter((file) => !ALLOWED.has(file));
+  if (typeOnlyOutside.length > 0) {
+    process.stderr.write("check-pi-boundary: type-only entries are not in the allowlist: " + typeOnlyOutside.join(", ") + "\n");
+    return 2;
+  }
 
   const scanned = new Set(files);
   let violations = 0;
@@ -217,7 +237,18 @@ function run() {
     }
     const imports = piImports(stripComments(text));
     if (imports.length > 0) withImports.add(file);
-    if (ALLOWED.has(file)) continue;
+    if (ALLOWED.has(file)) {
+      if (!TYPE_ONLY.has(file)) continue;
+      for (const hit of imports) {
+        if (hit.typeOnly) continue;
+        violations += 1;
+        process.stdout.write(
+          "[FAIL] " + file + ":" + hit.line + ": value import of " + hit.specifier +
+          " is not allowed in a type-only entry; it would load PI at runtime\n",
+        );
+      }
+      continue;
+    }
     for (const hit of imports) {
       violations += 1;
       process.stdout.write(

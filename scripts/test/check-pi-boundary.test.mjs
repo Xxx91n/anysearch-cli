@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
-import { ALLOWED, allowlistOutOfScope } from "../check-pi-boundary.mjs";
+import { ALLOWED, TYPE_ONLY, allowlistOutOfScope } from "../check-pi-boundary.mjs";
 
 const CLI = fileURLToPath(new URL("../check-pi-boundary.mjs", import.meta.url));
 // The reviewed seams, pinned here on purpose: deleting an entry must be a
@@ -67,6 +67,9 @@ test("the allowlist is exactly the reviewed seams", () => {
   assert.deepEqual([...ALLOWED].sort(), [...SCAFFOLD].sort());
   assert.deepEqual(allowlistOutOfScope(), [], "every entry is inside the scanned roots");
   assert.deepEqual(allowlistOutOfScope(["test/x.ts"]), ["test/x.ts"], "an entry the scan cannot see is rejected");
+  assert.deepEqual([...TYPE_ONLY], ["packages/kernel/src/pi-session-record.ts"]);
+  assert.deepEqual([...TYPE_ONLY].filter((file) => !ALLOWED.has(file)), [],
+    "a type-only entry outside the allowlist would never be checked");
 });
 
 test("the current allowlist, discovered through Git, passes", () => {
@@ -79,6 +82,23 @@ test("a direct import outside the list exits 1 and names the line", () => {
   const run = check({ "apps/mcp/src/chat.ts": 'import { createModels } from "@earendil-works/pi-ai";\n' }, { git: true });
   assert.equal(run.status, 1, run.stderr);
   assert.match(run.stdout, /apps\/mcp\/src\/chat\.ts:1: direct import of @earendil-works\/pi-ai/);
+});
+
+test("a type-only allowlisted file that value-imports PI exits 1", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout,
+    /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
+});
+
+test("a multi-line import type in a type-only allowlisted file passes", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts": 'import type {\n  SessionEntry,\n} from "@earendil-works/pi-coding-agent";\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, new RegExp(`${ALLOWED.size} source files checked, 0 violations`));
 });
 
 test("a multi-line import outside the list is still seen", () => {

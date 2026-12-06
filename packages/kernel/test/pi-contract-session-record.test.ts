@@ -172,17 +172,17 @@ test("a real SessionManager record uses the format this build reads", () => {
 
 test("the copied known entry types are the 11 kinds this build reads", () => {
   expectSame("known entry types", [...PI_SESSION_KNOWN_ENTRY_TYPES], [
-    "message",
-    "thinking_level_change",
-    "model_change",
-    "usage",
-    "compaction",
     "branch_summary",
+    "compaction",
+    "context_edit",
     "custom",
     "custom_message",
-    "context_edit",
     "label",
+    "message",
+    "model_change",
     "session_info",
+    "thinking_level_change",
+    "usage",
   ]);
 });
 
@@ -213,6 +213,7 @@ test("a newer format version in the real record is refused, not guessed", () => 
     expectRefused(verdict, "format-mismatch", path, untouched);
     expectIncludes("the sentence names the version it found", verdict.ok ? "" : verdict.message,
       String(PI_SESSION_FORMAT_VERSION + 1));
+    expectIncludes("the sentence says to upgrade", verdict.ok ? "" : verdict.message, "升级本程序");
   } finally {
     removeCase(dir);
   }
@@ -229,6 +230,7 @@ test("an older format version in the real record is refused, not migrated", () =
     expectRefused(verdict, "format-mismatch", path, untouched);
     expectIncludes("the sentence names the older version", verdict.ok ? "" : verdict.message,
       String(PI_SESSION_FORMAT_VERSION - 1));
+    expectIncludes("the sentence says which version can open it", verdict.ok ? "" : verdict.message, "更旧");
   } finally {
     removeCase(dir);
   }

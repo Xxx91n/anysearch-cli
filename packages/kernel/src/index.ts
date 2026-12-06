@@ -65,9 +65,19 @@ export type {
 export * from "./usage";
 // PI session-record location + compaction thresholds, shared by both hosts.
 export * from "./pi-session";
-// The one owner of the on-disk session record: scan, judge, torn-tail repair,
-// and the fork copy. Hosts pass their session handle; key derivation stays here.
-export * from "./pi-session-record";
+// The record module stays mostly internal; hosts get the reader, the verdict
+// type they store, and the key helper their tests use to build fixtures.
+export {
+  describePiSessionVerdict,
+  lookupPiSessionRecord,
+  piSessionKey,
+  sessionVerdictsForDir,
+} from "./pi-session-record";
+export type {
+  PiSessionRecordLookup,
+  PiSessionRecordProblem,
+  PiSessionRecordVerdict,
+} from "./pi-session-record";
 // Cross-process session lock: one PI record, one writer.
 export * from "./session-lock";
 // One chat attempt = lease -> record start -> run -> record result. Both

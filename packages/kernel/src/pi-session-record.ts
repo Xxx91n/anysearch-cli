@@ -2,9 +2,10 @@
 // scan, format and entry checks, torn-tail repair, and the fork copy.
 //
 // Only a type import comes from PI, and it is erased at build time: a command
-// that never opens a session does not load the SDK. The copied format constant
-// is checked against the installed SDK by the startup check in pi-sdk; the
-// entry map is checked at compile time by its mapped type.
+// that never opens a session does not load the SDK. The format constant is
+// compared with the installed SDK the first time the SDK is loaded; list and
+// judgment paths deliberately do not pay that load. The entry map is checked at
+// compile time by its mapped type.
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
@@ -178,14 +179,10 @@ export function findPiSessionRecord(dir: string, sessionId: string): string | un
 export const PI_SESSION_FORMAT_VERSION = 3;
 
 /**
- * Entry kinds this build knows how to read, written as an exhaustive map over
- * PI's own `SessionEntry["type"]`.
- *
- * If PI adds a twelfth kind, this object no longer satisfies its mapped type and
- * `pnpm -r check` goes red before a record carrying that kind can be refused at
- * runtime. The runtime check below is the second line: it reads this list as
- * data. Keeping the entries as a map rather than a hand-typed array is the
- * whole point — a new upstream type cannot be silently left out.
+ * Entry kinds this build reads, as a map keyed by PI's own
+ * `SessionEntry["type"]`. A new upstream kind makes this literal fail to
+ * satisfy its mapped type, so `pnpm -r check` reds before a record carrying it
+ * could be half-understood.
  */
 const PI_SESSION_ENTRY_TYPES: { readonly [K in SessionEntry["type"]]: true } = {
   message: true,
@@ -201,8 +198,9 @@ const PI_SESSION_ENTRY_TYPES: { readonly [K in SessionEntry["type"]]: true } = {
   session_info: true,
 };
 
+/** Sorted so the exported order does not depend on the literal's key order. */
 export const PI_SESSION_KNOWN_ENTRY_TYPES: readonly SessionEntry["type"][] =
-  Object.keys(PI_SESSION_ENTRY_TYPES) as SessionEntry["type"][];
+  (Object.keys(PI_SESSION_ENTRY_TYPES) as SessionEntry["type"][]).sort();
 
 /** Why a record cannot be used. Each one gets its own sentence for the user. */
 export type PiSessionRecordProblem =
@@ -338,9 +336,12 @@ export function judgePiSessionRecord(path: string, sessionId: string): PiSession
   // PI's format 1, which is also not this build's.
   const version = typeof header.version === "number" ? header.version : 1;
   if (version !== PI_SESSION_FORMAT_VERSION) {
+    const nextStep = version < PI_SESSION_FORMAT_VERSION
+      ? "这份记录更旧，请用写下它的那个版本打开；本程序不迁移。"
+      : "这份记录更新，请升级本程序后再打开。";
     return refuse("format-mismatch",
       "会话记录的格式版本是 " + version + "，本程序只认 " + PI_SESSION_FORMAT_VERSION +
-      "。新旧不一致都拒绝打开：" + path);
+      "。" + nextStep + "：" + path);
   }
 
   const namedId = idFromFileName(path);
