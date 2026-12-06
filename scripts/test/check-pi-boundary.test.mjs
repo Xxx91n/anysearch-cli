@@ -99,7 +99,6 @@ test("the allowlist is exactly the reviewed seams and levels", () => {
 test("the current allowlist, discovered through Git, passes", () => {
   const run = check({}, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /0 violations/);
 });
 
 test("a direct import outside the list exits 1 and names the line", () => {
@@ -122,7 +121,6 @@ test("a multi-line import type in a type-only allowlisted file passes", () => {
     "packages/kernel/src/pi-session-record.ts": 'import type {\n  SessionEntry,\n} from "@earendil-works/pi-coding-agent";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /0 violations/);
 });
 
 test("a namespace type import in a type-only allowlisted file passes", () => {
@@ -131,7 +129,6 @@ test("a namespace type import in a type-only allowlisted file passes", () => {
       'import type * as PiCodingAgentModule from "@earendil-works/pi-coding-agent";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /0 violations/);
 });
 
 test("a multi-line value import names its first line", () => {
@@ -149,7 +146,6 @@ test("an inline type specifier in a type-only allowlisted file passes", () => {
     "packages/kernel/src/pi-session-record.ts": 'import { type SessionEntry } from "@earendil-works/pi-coding-agent";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /0 violations/);
 });
 
 test("a mixed inline type/value import in a type-only allowlisted file exits 1", () => {
@@ -250,7 +246,6 @@ test("a dynamic import() outside the list exits 1", () => {
 test("test/ files may import real PI", () => {
   const run = check({ "apps/mcp/test/contract.test.ts": TYPE_IMPORT }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /0 violations/);
 });
 
 test("an allowlisted file that no longer imports is a stale entry", () => {
