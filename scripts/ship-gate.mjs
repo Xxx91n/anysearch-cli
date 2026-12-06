@@ -30,7 +30,6 @@ import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
-import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
 import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity-contract.mjs";
@@ -229,39 +228,22 @@ function stepAccessChainVerify() {
 // ---------------------------------------------------------------------------
 // Step 1 — static rg assertions
 // ---------------------------------------------------------------------------
-// synchronous stdio-piped invocation of the zero-dep parity gate.
-function step1TaskParity() {
-  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "task-parity.mjs")], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
-  if (res.error) fail("task-parity spawn error: " + res.error.message);
-  if (res.status !== 0) fail("task-parity gate red:\n" + String(res.stderr ?? "").trim());
-  report("pass", "task parity: check/test implemented in all packages");
-}
-
-// Version lockstep has exactly one implementation (scripts/check-version-lockstep.mjs,
-// also run in CI's check-build). Spawn it instead of re-deriving the comparison here.
-function stepVersionLockstep() {
-  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts", "check-version-lockstep.mjs")], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
-  if (res.error) fail("check-version-lockstep spawn error: " + res.error.message);
-  if (res.status !== 0) {
-    fail("version lockstep gate red (exit " + res.status + ")" + (res.stderr ? ":\n" + String(res.stderr).trim() : "; see the [FAIL] lines above"));
-  }
-  report("pass", "version lockstep: workspace + inline versions match the root package.json");
+// Spawn a sibling gate script and map its exit code onto this gate. The script owns
+// its own checks and output; this only reports the verdict.
+function runGateScript(scriptRel, label, passMessage) {
+  const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "inherit", "pipe"] });
+  if (res.error) fail(label + " spawn error: " + res.error.message);
+  if (res.status !== 0) fail(label + " gate red (exit " + res.status + ")" + (res.stderr ? ":\n" + String(res.stderr).trim() : "; see the [FAIL] lines above"));
+  report("pass", passMessage);
 }
 
 function stepStaticAssertions() {
-  // task-parity gate runs first — turbo skip-if-absent masks missing check/test scripts, so parity is asserted here before anything else.
-  step1TaskParity();
+  // task-parity runs first — turbo skip-if-absent masks missing check/test scripts.
+  runGateScript("scripts/task-parity.mjs", "task parity", "task parity: check/test implemented in all packages");
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. version lockstep: every workspace manifest, MCP_CLIENT_VERSION and the dsh inline
-  // version must match the root package.json version. One implementation, shared with CI.
-  stepVersionLockstep();
-  const published = [];
-  for (const rel of PKG_DIRS) {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
-    if (pkg.private !== true) published.push(rel);
-  }
-  report("pass", `published runtime floor ${NODE_FLOOR} (${published.join(", ")})`);
+  // 1a. version lockstep: scripts/check-version-lockstep.mjs is the only implementation (also run in CI).
+  runGateScript("scripts/check-version-lockstep.mjs", "version lockstep", "version lockstep: workspace + inline versions match the root package.json");
 
   // 1b. dual-era: kernel and retriever must both export
   const kernelExports = JSON.parse(fs.readFileSync(path.join(ROOT, "packages/kernel/package.json"), "utf8")
