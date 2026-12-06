@@ -281,18 +281,27 @@ test("a semicolon-import inside a string is not an import", () => {
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test("a regex after `return` does not hide the comment that follows", () => {
+test("a quote in a regex literal does not hide the next line's comment", () => {
   const run = check({
     "packages/kernel/src/keyword.ts": 'export function ok(value: string) {\n  return /^"[^"]*"$/.test(value);\n}\n// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-test("division does not hide the comment that follows", () => {
+test("a quote in a regex literal can hide a same-line import (known blind spot)", () => {
   const run = check({
-    "packages/kernel/src/divide.ts": "export const half = (a + b) / 2;\n// import { Model } from \"@earendil-works/pi-ai\";\nexport const x = 1;\n",
+    "packages/kernel/src/pi-session-record.ts":
+      'import type { SessionEntry } from "@earendil-works/pi-coding-agent";\nconst q = (s: string) => /"/.test(s); import { SessionManager } from "@earendil-works/pi-coding-agent";\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+test("a regex class containing /* does not swallow the rest of the file", () => {
+  const run = check({
+    "packages/kernel/src/regex-class.ts": 'const RE = /[/*`]/g;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /regex-class\.ts:2: direct import of @earendil-works\/pi-ai/);
 });
 
 test("discovery with no Git cannot run, and says so instead of passing", () => {

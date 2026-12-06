@@ -128,6 +128,19 @@ function isTypeOnlyImport(clause) {
 }
 
 /**
+ * True when `index` sits inside a regex character class on the same line, such
+ * as the `/*` in `/[/*`]/`. The scanner has no full regex mode; this keeps that
+ * `/*` from being read as a block comment and swallowing the rest of the file.
+ */
+function inRegexClass(text, index) {
+  const lineStart = text.lastIndexOf("\n", index - 1) + 1;
+  const before = text.slice(lineStart, index);
+  const open = before.lastIndexOf("[");
+  if (open === -1 || before.indexOf("]", open + 1) !== -1) return false;
+  return before.lastIndexOf("/", open) !== -1;
+}
+
+/**
  * Every PI specifier imported by `text`, with its 1-based line and type-only
  * flag. A small scanner walks code, skipping strings and comments, so
  * `"; import ..."` inside either is not an import.
@@ -161,7 +174,7 @@ function piImports(text) {
       i = end === -1 ? text.length : end + 1;
       continue;
     }
-    if (ch === "/" && text[i + 1] === "*") {
+    if (ch === "/" && text[i + 1] === "*" && !inRegexClass(text, i)) {
       const end = text.indexOf("*/", i + 2);
       i = end === -1 ? text.length : end + 2;
       continue;
