@@ -148,6 +148,14 @@ test("a type import does not hide a dynamic value import on the same line", () =
     /pi-session-record\.ts:1: value import of @earendil-works\/pi-coding-agent is not allowed in a type-only entry/);
 });
 
+test("a dynamic import in a type position is erased, not a value import", () => {
+  const run = check({
+    "packages/kernel/src/pi-session-record.ts":
+      'export type Entry = import("@earendil-works/pi-coding-agent").SessionEntry;\nexport type Loader = () => import("@earendil-works/pi-coding-agent");\n',
+  }, { git: true });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
 test("a multi-line import outside the list is still seen", () => {
   const run = check({
     "packages/kernel/src/local.ts": 'import {\n  streamSimple,\n} from "@earendil-works/pi-ai";\n',
@@ -245,9 +253,9 @@ test("a // inside a string does not hide what follows it", () => {
 });
 
 test("a regex literal's quotes do not turn a commented import into an import", () => {
-  // `/^"[^"]*"$/` has an odd number of quotes. The tokenizer skips a `//`
-  // comment even if the stripper was left in string state, so the commented
-  // import stays out; the real import on line 3 still matches.
+  // `/^"[^"]*"$/` has an odd number of quotes. The tokenizer resets string
+  // state at a newline, so the commented import on line 2 stays out and the
+  // real import on line 3 still matches.
   const run = check({
     "packages/kernel/src/quote.ts": 'export const unquote = (value: string) => value.replace(/^"[^"]*"$/g, "");\n// import { Model } from "@earendil-works/pi-ai";\nimport { createModels } from "@earendil-works/pi-ai";\n',
   }, { git: true });
@@ -256,18 +264,18 @@ test("a regex literal's quotes do not turn a commented import into an import", (
   assert.equal((run.stdout.match(/\[FAIL\]/g) ?? []).length, 1, "the commented import stays out");
 });
 
+test("a backtick in a regex literal does not hide a later import", () => {
+  const run = check({
+    "packages/kernel/src/backtick.ts": 'const RE = /`/;\nimport { Model } from "@earendil-works/pi-ai";\n',
+  }, { git: true });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /backtick\.ts:2: direct import of @earendil-works\/pi-ai/);
+});
+
 test("a semicolon-import inside a string is not an import", () => {
   const run = check({
     "packages/kernel/src/string.ts":
       'export const NOTE = "see below; import { Model } from \\"@earendil-works/pi-ai\\"";\n',
-  }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-});
-
-test("a commented import stays out even if the stripper is stuck in a string", () => {
-  const run = check({
-    "packages/kernel/src/commented.ts":
-      'export const unquote = (value: string) => value.replace(/^"[^"]*"$/g, "");\n// import { Model } from "@earendil-works/pi-ai";\nexport const x = 1;\n',
   }, { git: true });
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });

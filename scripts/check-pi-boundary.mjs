@@ -15,7 +15,9 @@
 // and say so: they make no claim about a tree they were told to ignore.
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
-// "works/pi-ai"`) and an `import x = require(...)` are not seen.
+// "works/pi-ai"`), an `import x = require(...)`, and an `import()` inside a
+// template's `${...}` are not seen. An unmatched quote in a regex literal can
+// hide the rest of that line; later lines are still scanned.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -84,48 +86,6 @@ export function allowlistOutOfScope(list = ALLOWED.keys()) {
   return [...list].filter((file) => !isScanned(file));
 }
 
-/**
- * Blank out comments (skipping string contents), keeping length and newlines so
- * reported line numbers stay. A block comment body can start a line with
- * `import ...`, which the static patterns would otherwise take for a real one.
- *
- * A quote inside a regex literal is the one blind spot: it can hold the scanner
- * in string state, so a later block comment is not stripped. Ordinary `//`
- * comments are unaffected by the line anchoring either way.
- */
-function stripComments(text) {
-  const out = text.split("");
-  let i = 0;
-  let quote = null;
-  while (i < text.length) {
-    const ch = text[i];
-    if (quote) {
-      if (ch === "\\") { i += 2; continue; }
-      if (ch === quote) quote = null;
-      i++;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; i++; continue; }
-    if (ch === "/" && text[i + 1] === "/") {
-      while (i < text.length && text[i] !== "\n") { out[i] = " "; i++; }
-      continue;
-    }
-    if (ch === "/" && text[i + 1] === "*") {
-      out[i] = " ";
-      out[i + 1] = " ";
-      i += 2;
-      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
-        if (text[i] !== "\n") out[i] = " ";
-        i++;
-      }
-      if (i < text.length) { out[i] = " "; out[i + 1] = " "; i += 2; }
-      continue;
-    }
-    i++;
-  }
-  return out.join("");
-}
-
 /** Every scannable source file Git can see. */
 function sourceFiles() {
   return gitListed()
@@ -167,9 +127,25 @@ function isTypeOnlyImport(clause) {
 }
 
 /**
+ * A dynamic `import()` in a type position (`type X = import("...").T`,
+ * `let x: import("...").T`, `as import("...")`) erases at build time. This is a
+ * heuristic: a value `() => import("...")` or `const x = import("...")` stays a
+ * value, while predicates such as `typeof` and `as` count as type positions.
+ */
+function isTypePosition(text, index) {
+  const before = text.slice(Math.max(0, index - 400), index);
+  const boundary = Math.max(before.lastIndexOf(";"), before.lastIndexOf("{"), before.lastIndexOf("}"));
+  const statement = before.slice(boundary + 1).trimEnd();
+  if (!statement) return false;
+  if (/\b(?:type|interface|declare)\b/.test(statement)) return true;
+  if (/(?:^|\s)(?:as|typeof|keyof|satisfies|extends|implements)\s*$/.test(statement)) return true;
+  return /[:|&<]\s*$/.test(statement);
+}
+
+/**
  * Every PI specifier imported by `text`, with its 1-based line and type-only
- * flag. A small scanner walks code, skipping strings and any comments the
- * comment stripper missed, so `"; import ..."` inside a string is not an import.
+ * flag. A small scanner walks code, skipping strings and comments, so
+ * `"; import ..."` inside either is not an import.
  */
 function piImports(text) {
   const found = [];
@@ -179,11 +155,11 @@ function piImports(text) {
   let quote = null;
   while (i < text.length) {
     const ch = text[i];
-    // A quoted string cannot continue past an unescaped newline; a template can.
-    // Resetting here keeps an odd quote in a regex literal from hiding later
-    // lines, which the old line-anchored matcher got for free.
+    // Reset string state at a newline. A quoted string cannot span one; a
+    // template can, but resetting keeps an unmatched quote in a regex literal
+    // from hiding every later line.
     if (ch === "\n") {
-      if (quote !== "`") quote = null;
+      quote = null;
       i++;
       continue;
     }
@@ -208,15 +184,13 @@ function piImports(text) {
     if (keyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + keyword.length])) {
       const line = text.slice(0, i).split("\n").length;
       let matched = false;
-      for (const [pattern, canBeTypeOnly] of [
-        [STATIC_FROM, true],
-        [SIDE_EFFECT, false],
-        [DYNAMIC, false],
-      ]) {
+      for (const pattern of [STATIC_FROM, SIDE_EFFECT, DYNAMIC]) {
         pattern.lastIndex = i;
         const match = pattern.exec(text);
         if (!match) continue;
-        const typeOnly = canBeTypeOnly && isTypeOnlyImport(match[0]);
+        const typeOnly = pattern === STATIC_FROM
+          ? isTypeOnlyImport(match[0])
+          : pattern === DYNAMIC && isTypePosition(text, i);
         // The same seam on one line is reported once; `typeOnly` is part of the
         // key so a type import cannot hide a value import of the same specifier.
         const key = line + ":" + match[1] + ":" + typeOnly;
@@ -283,7 +257,7 @@ function run() {
       process.stderr.write("[ERROR] " + file + ": " + error.message + "\n");
       continue;
     }
-    const imports = piImports(stripComments(text));
+    const imports = piImports(text);
     if (imports.length > 0) withImports.add(file);
     const allowed = ALLOWED.get(file);
     if (allowed !== undefined) {
