@@ -179,8 +179,10 @@ function piImports(text) {
       i = end === -1 ? text.length : end + 2;
       continue;
     }
-    const keyword = text.startsWith("import", i) ? "import" : text.startsWith("export", i) ? "export" : null;
-    if (keyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + keyword.length])) {
+    // Both keywords are six letters; a word char on either side means this is
+    // part of a longer identifier, not a static import/export.
+    const isKeyword = text.startsWith("import", i) || text.startsWith("export", i);
+    if (isKeyword && !isWordChar(text[i - 1]) && !isWordChar(text[i + 6])) {
       const line = text.slice(0, i).split("\n").length;
       let matched = false;
       for (const pattern of [STATIC_FROM, SIDE_EFFECT, DYNAMIC]) {

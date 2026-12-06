@@ -519,13 +519,13 @@ export function registerAnsChat(
           // separate calls could drift apart and warn about a handle the turn
           // then threads anyway.
           const handleOk = isValidSessionHandle(requestedSessionId);
-          const previousChat = handleOk
+          const previousChat = isValidSessionHandle(requestedSessionId)
             ? sessionStore.getChatSession?.(requestedSessionId) : undefined;
           // "This handle has no record" and "I cannot tell what it has" are
           // different answers. Treating the second as the first would let an
           // unregistered handle answer from an empty in-memory session while a
           // real record sits on disk. Only a stated absence starts fresh.
-          const recordLookup = handleOk
+          const recordLookup = isValidSessionHandle(requestedSessionId)
             ? lookupPiSessionRecord(resolvePiSessionDir(host.env), requestedSessionId)
             : undefined;
           const continuation = classifyContinuation(recordLookup, !!previousChat?.chatTracked);

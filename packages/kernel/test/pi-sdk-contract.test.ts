@@ -49,3 +49,17 @@ test("a missing required method names that method", () => {
   assert.match(message, /程序与 PI 依赖版本不匹配/);
   assert.match(message, /缺少 createAgentSession/);
 });
+
+test("the summary path only requires the summarizer", () => {
+  const onlySummary = {
+    CURRENT_SESSION_VERSION: PI_SESSION_FORMAT_VERSION,
+    generateSummaryWithUsage() {},
+  };
+  assert.doesNotThrow(() => assertPiSdkCompatibility(onlySummary, "summary"));
+  const message = messageOf(() => assertPiSdkCompatibility({
+    CURRENT_SESSION_VERSION: PI_SESSION_FORMAT_VERSION,
+  }, "summary"));
+  assert.match(message, /程序与 PI 依赖版本不匹配/);
+  assert.match(message, /缺少 generateSummaryWithUsage/);
+  assert.doesNotMatch(message, /createAgentSession/);
+});

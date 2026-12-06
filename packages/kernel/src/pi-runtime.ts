@@ -1468,7 +1468,7 @@ export class PiAgentRuntime {
       })
       : openProviderStream;
     // The one place the PI SDK is loaded: a run is the only thing that needs it.
-    const sdk = await loadPiCodingAgent();
+    const sdk = await loadPiCodingAgent("agent");
     const modelRuntime = await sdk.ModelRuntime.create({ modelsPath: null, refreshOnCreate: false, allowModelNetwork: false });
     // Design: register a synthetic provider whose streamSimple is a thin bridge
     // back to the caller's streamFn — auth, base URL and wire format stay owned

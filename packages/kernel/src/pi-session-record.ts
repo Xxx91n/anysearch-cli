@@ -173,8 +173,9 @@ export function findPiSessionRecord(dir: string, sessionId: string): string | un
  * PI's own `CURRENT_SESSION_VERSION` is 3 for the 1.8.0 release we run. The
  * constant is copied rather than imported because importing the SDK at module
  * load would pay its multi-second evaluation for every command. A version above
- * OR below this one is refused; the startup check in pi-sdk and the contract
- * test pin the copy to the installed SDK.
+ * OR below this one is refused; the first-load check in pi-sdk and the contract
+ * test pin the copy to the installed SDK. The check runs when the SDK is first
+ * loaded, not when `ans chat --list` or a record judgment runs.
  */
 export const PI_SESSION_FORMAT_VERSION = 3;
 

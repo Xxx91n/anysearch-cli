@@ -214,9 +214,11 @@ export async function runChat(argv: string[]): Promise<number> {
       }
       return 0;
     }
-    // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。
+    // Design: 脚本模式拿到锁后再查记录 — 正在写第一轮时，要报占用。只有真的会续聊
+    // 才扫记录目录：一次普通提问不读记录，也没人用这次扫描的结果。
+    const needsRecord = !!(options.continueLatest || options.retryInterrupted || options.sessionId);
     requestedSessionId = selectChatSession(store, options, project.root,
-      printOnly ? undefined : sessionVerdictsForDir(resolvePiSessionDir(host.env)));
+      printOnly || !needsRecord ? undefined : sessionVerdictsForDir(resolvePiSessionDir(host.env)));
     if (!durableStore && requestedSessionId) throw new Error("持久库不可用，无法恢复会话。");
   } catch (error) { writeStderrDiagnostic(errorText(error) + "\n"); return 1; }
 

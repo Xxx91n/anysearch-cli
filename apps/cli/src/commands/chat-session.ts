@@ -50,8 +50,8 @@ export function parseChatOptions(args: string[]): ChatOptions {
 /**
  * 选出这次要续的会话；记录不能用就拒绝。
  *
- * 读记录是传进来的函数，所以这里不碰文件系统。拒绝时把原因带上：坏了第几行、
- * 格式版本与本版不一致、还是身份对不上。坏了和从来没有，是两句话，都不会被当成新对话。
+ * 读记录是传进来的函数，所以这里不碰文件系统。拒绝时把 `verdict.message`
+ * 原样带上。记录坏了和从来没有，是两句话，都不会被当成新对话。
  */
 export function selectChatSession(store: ChatSessionPort, options: ChatOptions, projectRoot: string | null, readRecord?: (id: string) => PiSessionRecordVerdict): string | undefined {
   if (options.continueLatest || (options.retryInterrupted && !options.sessionId)) {
@@ -101,7 +101,7 @@ export function formatChatListLine(
  * `ans chat --list` 的全部行，每行一个会话。
  */
 export function formatChatList(
-  readRecord: (storeSessionId: string) => PiSessionRecordVerdict,
+  readRecord: (id: string) => PiSessionRecordVerdict,
   entries: ReadonlyArray<{ id: string; updatedAt?: string; isCompleted?: number | boolean | null }>,
 ): string[] {
   return entries.map((entry) => formatChatListLine(entry, readRecord));
