@@ -273,14 +273,6 @@ test("a backtick in a regex literal does not hide a later import", () => {
   assert.match(run.stdout, /backtick\.ts:2: direct import of @earendil-works\/pi-ai/);
 });
 
-test("a multi-line template's text is not an import", () => {
-  const run = check({
-    "packages/kernel/src/template.ts":
-      'const NOTE = `\nimport { Model } from "@earendil-works/pi-ai";\n`;\n',
-  }, { git: true });
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-});
-
 test("a semicolon-import inside a string is not an import", () => {
   const run = check({
     "packages/kernel/src/string.ts":

@@ -16,8 +16,8 @@
 //
 // It is a tripwire, not a proof: a specifier built at runtime (`"@earendil-" +
 // "works/pi-ai"`), an `import x = require(...)`, and an `import()` inside a
-// template's `${...}` are not seen. A `/` after `)`/`}` may be read as division,
-// so a quote inside that regex literal can still hide the rest of the line.
+// template's `${...}` are not seen. Multi-line template text is scanned, so an
+// import-looking line inside one can be a false positive.
 import { spawnSync } from "node:child_process";
 import { gitEnv } from "./preflight-git.mjs";
 import fs from "node:fs";
@@ -126,44 +126,10 @@ function isTypeOnlyImport(clause) {
   return specifiers.length > 0 && specifiers.every((part) => /^type\s+(?!as\b)/.test(part));
 }
 
-const REGEX_PREFIX_WORDS = new Set([
-  "await", "case", "delete", "do", "else", "in", "instanceof", "new", "of",
-  "return", "throw", "typeof", "void", "yield",
-]);
-
-/** Whether the `/` at `index` begins a regex literal rather than division. */
-function isRegexStart(text, index) {
-  let j = index - 1;
-  while (j >= 0 && /\s/.test(text[j])) j--;
-  if (j < 0) return true;
-  const ch = text[j];
-  if (/[\w$)\]}'"`]/.test(ch)) {
-    const word = /([A-Za-z_$][\w$]*)$/.exec(text.slice(0, j + 1));
-    return word !== null && REGEX_PREFIX_WORDS.has(word[1]);
-  }
-  return true;
-}
-
-/** Index just past the regex literal that starts at `start`, or its newline. */
-function skipRegex(text, start) {
-  let i = start + 1;
-  let inClass = false;
-  while (i < text.length) {
-    const ch = text[i];
-    if (ch === "\\") { i += 2; continue; }
-    if (ch === "\n") return i;
-    if (ch === "[") inClass = true;
-    else if (ch === "]") inClass = false;
-    else if (ch === "/" && !inClass) return i + 1;
-    i++;
-  }
-  return i;
-}
-
 /**
  * Every PI specifier imported by `text`, with its 1-based line and type-only
- * flag. A small scanner walks code, skipping strings, comments, and regex
- * literals, so `"; import ..."` inside either is not an import.
+ * flag. A small scanner walks code, skipping strings and comments, so
+ * `"; import ..."` inside either is not an import.
  */
 function piImports(text) {
   const found = [];
@@ -174,9 +140,11 @@ function piImports(text) {
   while (i < text.length) {
     const ch = text[i];
     // Reset string state at a newline. A quoted string cannot span one; a
-    // template can, so it keeps going until its closing backtick.
+    // template can, but keeping it across lines would let an unmatched quote in
+    // a regex literal hide every later import. Multi-line template text is
+    // therefore scanned and can be a false positive.
     if (ch === "\n") {
-      if (quote !== "`") quote = null;
+      quote = null;
       i++;
       continue;
     }
@@ -195,10 +163,6 @@ function piImports(text) {
     if (ch === "/" && text[i + 1] === "*") {
       const end = text.indexOf("*/", i + 2);
       i = end === -1 ? text.length : end + 2;
-      continue;
-    }
-    if (ch === "/" && isRegexStart(text, i)) {
-      i = skipRegex(text, i);
       continue;
     }
     const keyword = text.startsWith("import", i) ? "import" : text.startsWith("export", i) ? "export" : null;
@@ -286,7 +250,7 @@ function run() {
         violations += 1;
         process.stdout.write(
           "[FAIL] " + file + ":" + hit.line + ": value import of " + hit.specifier +
-          " is not allowed in a type-only entry; it would load PI at runtime\n",
+          " is not allowed in a type-only entry; use `import type` (the guard treats every `import()` as a runtime load)\n",
         );
       }
       continue;
