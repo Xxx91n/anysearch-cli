@@ -251,7 +251,11 @@ test("a sufficiency reround reaches the next request and done.sources", async ()
     assert.ok(searches.length >= 1, "the gate really searched for the gap");
 
     const main = provider.main();
-    assert.equal(main.length, 2, "exactly two main provider requests");
+    assert.equal(main.length, 2, "exactly two main provider requests; calls: " +
+      JSON.stringify(provider.calls.map((call) => ({
+        kind: call.kind,
+        text: transcriptText(call.context).slice(0, 160),
+      }))));
     assert.ok(!transcriptText(main[0]!.context).includes(REROUND_URL),
       "the first request does not carry the reround yet");
     const second = transcriptText(main[1]!.context);
