@@ -8,8 +8,12 @@
 //
 // --pre-tag run the decision-grade eval (spends exactly one OF look and appends one row to the
 // git-committed eval-looks.json ledger) and fail unless the verdict is green.
-// --post-tag assert the most recent pre-tag verdict for the current fingerprint pair is
-// unexpired; never runs the eval, never spends a look (no OF double-spend).
+// --post-tag assert the tag names the root package.json version, then that the most recent
+// pre-tag verdict for the current fingerprint pair is unexpired; never runs the eval, never
+// spends a look (no OF double-spend).
+//
+// Exit codes: 0 green · 1 a release assertion failed · 2 could not check (no
+// GITHUB_REF_TYPE, an unreadable root manifest) or bad usage.
 //
 // Node stdlib only.
 import { spawnSync } from "node:child_process";
@@ -17,8 +21,12 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { readRootVersion, tagVersionProblem } from "./release-tag.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// ANS_RELEASE_GATE_ROOT (tests only) retargets the checkout behind ROOT.
+const ROOT = process.env.ANS_RELEASE_GATE_ROOT
+  ? path.resolve(process.env.ANS_RELEASE_GATE_ROOT)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LEDGER = path.join(ROOT, "eval-looks.json");
 const LEDGER_LABEL = path.relative(ROOT, LEDGER);
 const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
@@ -26,8 +34,17 @@ const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
 const VERDICT_TTL_DAYS = 30;
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
+// Could not look, which is not the same answer as a red check.
+function cannotCheck(msg) { process.stderr.write("release-gate: CANNOT CHECK: " + msg + "\n"); process.exit(2); }
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
+
+// The redirect is tests-only (see ROOT above). It is refused under GitHub Actions and for
+// --pre-tag: both would read another checkout's numbers, and --pre-tag would spend the OF
+// look there too.
+if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || process.argv.includes("--pre-tag"))) {
+  cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect — unset it for a real release");
+}
 
 // The whole row as one JSON line, plus the file it belongs to. Both the success
 // and the failure path print it: when the ledger commit cannot land, a person
@@ -151,7 +168,30 @@ function preTag() {
   logRow(written);
 }
 
+// An empty GITHUB_REF_TYPE is "could not check", never a pass: nothing else says whether
+// this run is a tag push, and release-tag.mjs only compares names.
+function assertTagNamesRootVersion() {
+  const refType = process.env.GITHUB_REF_TYPE || "";
+  const refName = process.env.GITHUB_REF_NAME || "";
+  if (!refType) {
+    cannotCheck("GITHUB_REF_TYPE is empty — cannot tell whether this run is a tag push (run it under GitHub Actions)");
+  }
+  if (refType !== "tag") {
+    ok(
+      "tag/version identity not checked: this run is on a " + refType + " ref (" + (refName || "<empty>") +
+      "), not a tag push — a tag push is the release workflow's only automated path to publish, and that is where this is enforced"
+    );
+    return;
+  }
+  const root = readRootVersion(ROOT);
+  if (root.error) cannotCheck(root.error);
+  const problem = tagVersionProblem({ refName, rootVersion: root.version });
+  if (problem) fail(problem);
+  ok("tag " + refName + " names root package.json version " + root.version);
+}
+
 function postTag() {
+  assertTagNamesRootVersion();
   const key = fingerprintPair();
   const row = latestRow(key);
   if (!row) fail("no pre-tag verdict for " + key + " — run the release workflow with runPurpose=pre-tag first ");

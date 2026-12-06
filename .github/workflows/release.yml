@@ -2,8 +2,9 @@
 #
 # Regular CI (ci.yml, ship-gate.yml) runs observational and never spends a preregistered OF look.
 # The decision-grade peek happens here, exactly once per release, via a pre-tag dispatch. A tag
-# push only asserts the recorded verdict is still fresh — it never spends a new look (no OF
-# double-spend). The updated eval-looks.json ledger is committed back by the pre-tag job.
+# push asserts the tag names the root package.json version and that the recorded verdict is
+# still fresh — it never spends a new look (no OF double-spend). The updated eval-looks.json
+# ledger is committed back by the pre-tag job.
 name: Release
 
 on:
@@ -49,7 +50,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
         run: node scripts/release-gate.mjs --pre-tag
 
-      - name: post-tag — assert the recorded verdict is unexpired (no look spent)
+      - name: post-tag — assert the tag names the root version, then the recorded verdict is unexpired (no look spent)
         if: ${{ github.event_name == 'push' || inputs.runPurpose == 'post-tag' }}
         run: node scripts/release-gate.mjs --post-tag
 
@@ -175,6 +176,7 @@ jobs:
         shell: bash
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          BODY="a release assertion failed. Run: $RUN_URL"
           {
             echo "## release-gate RED"
             echo "- run: $RUN_URL"
@@ -185,11 +187,11 @@ jobs:
           # repo; retry bare rather than lose the alert. Non-blocking either way.
           gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
-            --body "ci+ship-gate assertion failed. Run: $RUN_URL" \
+            --body "$BODY" \
             --label release-gate \
           || gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
-            --body "ci+ship-gate assertion failed. Run: $RUN_URL" \
+            --body "$BODY" \
           || echo "issue create failed (non-blocking)"
           if [ -n "${LEDGER_SHA:-}" ]; then
             gh api "repos/${{ github.repository }}/statuses/$LEDGER_SHA" \
