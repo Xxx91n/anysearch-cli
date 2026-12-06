@@ -242,10 +242,11 @@ function stepStaticAssertions() {
   step1TaskParity();
   report("info", "step 1: task parity + static rg assertions (version pin)");
 
-  // 1a. workspace package versions must match the root package version; published packages share the floor.
-  // The root package.json version is the single source of truth — there is no version literal here.
-  // This gate only enforces internal consistency; whether the root version is the intended release candidate is a separate release concern, not checked here.
+  // 1a. workspace package versions must match the root package.json version, the single source of truth.
   const releaseVersion = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
+  if (typeof releaseVersion !== "string" || releaseVersion.length === 0) {
+    fail("root package.json has no version — cannot check the workspace version lockstep");
+  }
   const published = [];
   for (const rel of PKG_DIRS) {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, rel, "package.json"), "utf8"));
