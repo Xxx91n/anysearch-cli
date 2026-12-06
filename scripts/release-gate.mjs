@@ -39,10 +39,9 @@ function cannotCheck(msg) { process.stderr.write("release-gate: CANNOT CHECK: " 
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 
-// The redirect moves the ledger, baseline and root manifest together, so it is refused
-// under GitHub Actions (an inherited or cross-checkout env would judge one checkout's
-// numbers against another's) and for --pre-tag (it would spend the OF look elsewhere).
-// A local --post-tag run may use it; the tests are the only caller that does.
+// The redirect moves the ledger, baseline and root manifest together, so it is for the
+// tests: refused under GitHub Actions and for --pre-tag, since either would read another
+// checkout's numbers and spend the OF look there.
 if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || process.argv.includes("--pre-tag"))) {
   cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect — unset it for a real release");
 }
