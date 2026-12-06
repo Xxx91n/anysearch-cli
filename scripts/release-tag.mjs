@@ -27,38 +27,26 @@ export function readRootVersion(root) {
   return { version: manifest.version };
 }
 
-function quoted(value) {
-  return value ? value : "<empty>";
-}
-
 /**
  * null when the tag names the root version, otherwise one line naming the tag, the tag's
  * version and the root version, plus the two ways out that actually fit the direction of
  * the mismatch.
  *
- * Plain string equality against "v" + rootVersion. No semver parsing: a version grammar
- * here would be a second rule for the same numbers, and #767/#797 were about not keeping a
- * second copy of the version value.
+ * Plain string equality against "v" + rootVersion: no semver parsing, so the numbers get
+ * one rule and the version value keeps one copy.
  */
 export function tagVersionProblem({ refName, rootVersion }) {
   const tag = typeof refName === "string" ? refName : "";
   const expected = "v" + rootVersion;
   // A tag with no v prefix names no version at all; it cannot match even when the digits do.
-  const tagVersion = tag.startsWith("v") ? tag.slice(1) : null;
+  const tagVersion = tag.startsWith("v") ? tag.slice(1) : "";
 
   if (tagVersion && tagVersion === rootVersion) return null;
 
-  if (tagVersion === null) {
-    return (
-      "tag " + quoted(tag) + " names no version (it does not start with v) — the root package.json says " +
-      rootVersion + "; push " + expected + " for that version, or v<the version you meant> once the root version says it"
-    );
-  }
-
   if (!tagVersion) {
     return (
-      "tag v names no version — the root package.json says " + rootVersion +
-      "; push " + expected + ", or retag with the version you meant"
+      "tag " + (tag || "<empty>") + " names no version — the root package.json says " + rootVersion +
+      "; push " + expected + " (only a v<version> tag starts the release workflow)"
     );
   }
 

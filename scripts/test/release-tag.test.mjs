@@ -1,4 +1,4 @@
-// #930: the release tag names the root package.json version.
+// The release tag must name the root package.json version.
 // Two layers: the comparison itself (scripts/release-tag.mjs, pure) and the wiring in
 // scripts/release-gate.mjs --post-tag (spawned against a throwaway checkout), where the
 // exit codes are 0 consistent / 1 divergent / 2 could not check.
@@ -73,7 +73,7 @@ test("the fixes follow the direction: ship the tag's version, or move the tag to
 test("a tag with no v prefix names no version, even when the digits match", () => {
   const problem = tagVersionProblem({ refName: "1.2.3", rootVersion: "1.2.3" });
   assert.match(problem, /tag 1\.2\.3 names no version/);
-  assert.match(problem, /push v1\.2\.3 for that version/);
+  assert.match(problem, /push v1\.2\.3 \(only a v<version> tag starts the release workflow\)/);
 });
 
 test("a padded root version does not match — the comparison reads the field as written", () => {
@@ -88,6 +88,18 @@ test("a bare v names no version rather than claiming a missing prefix", () => {
 
 test("an empty tag name on a tag ref is a problem, not a pass", () => {
   assert.match(tagVersionProblem({ refName: "", rootVersion: "1.2.3" }), /tag <empty> names no version/);
+});
+
+test("--pre-tag refuses the test-only root redirect instead of spending a look elsewhere", (t) => {
+  const root = fixture(t);
+  const result = spawnSync(process.execPath, [GATE, "--pre-tag"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, ANS_RELEASE_GATE_ROOT: root },
+  });
+  assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stderr), /ANS_RELEASE_GATE_ROOT is a test-only redirect and --pre-tag must run in the real checkout/);
 });
 
 test("readRootVersion reads the version exactly, and says why when it cannot", (t) => {

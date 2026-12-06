@@ -104,6 +104,11 @@ function latestRow(key) {
 }
 
 function preTag() {
+  // The redirect exists for the tests, which only exercise --post-tag. A pre-tag run under
+  // it would spend the one OF look in a checkout the runner was not asked to release.
+  if (process.env.ANS_RELEASE_GATE_ROOT) {
+    cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect and --pre-tag must run in the real checkout");
+  }
   ok("pre-tag decision-grade peek (the only place an OF look is spent)");
   // resolved as an explicit, rationale-backed waiver - NOT a code change:
   // this release peek INTENTIONALLY runs the FULL golden set (no --offline). The offline boundary
@@ -162,11 +167,8 @@ function preTag() {
   logRow(written);
 }
 
-// The tag names the release; the root package.json names the version. publish only runs on
-// a tag push, so this is the one place that can make the two agree before npm is called.
-// Deciding whether this run is a tag push happens here and only here (release-tag.mjs only
-// compares names). A dispatch on a branch has nothing to compare: say so instead of passing
-// quietly. No GITHUB_REF_TYPE at all is "could not check", never a pass.
+// An empty GITHUB_REF_TYPE is "could not check", never a pass: nothing else says whether
+// this run is a tag push, and release-tag.mjs only compares names.
 function assertTagNamesRootVersion() {
   const refType = process.env.GITHUB_REF_TYPE || "";
   const refName = process.env.GITHUB_REF_NAME || "";
