@@ -124,11 +124,13 @@ function markPartialAnswer(message: AgentMessage): AgentMessage {
   };
 }
 
-/** One failure line for a PI upgrade that broke the hook slot. */
+/**
+ * One failure line for a PI upgrade that broke the hook slot. It names the
+ * property and what stops running; it tells nobody to fix anything.
+ */
 function piHookBroken(reason: string): Error {
   return new Error("agent.finishTurn " + reason +
-    " The evidence check and consolidation ride this hook, so the run stops here instead of answering " +
-    "without them. Check the PI version pinned in the workspace catalog.");
+    " The evidence check and consolidation ride this hook, so the run stops instead of answering without them.");
 }
 
 function findPropertyDescriptor(target: object, key: string): PropertyDescriptor | undefined {
@@ -136,6 +138,14 @@ function findPropertyDescriptor(target: object, key: string): PropertyDescriptor
     const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
     if (descriptor) return descriptor;
   }
+  return undefined;
+}
+
+/** Which half of the turn shape PI failed to provide, if any. */
+function piTurnShapeFault(turn: unknown): "context.messages" | "toolResults" | undefined {
+  const shape = turn as { context?: { messages?: unknown }; toolResults?: unknown } | undefined;
+  if (!Array.isArray(shape?.context?.messages)) return "context.messages";
+  if (!Array.isArray(shape?.toolResults)) return "toolResults";
   return undefined;
 }
 
@@ -169,7 +179,15 @@ export function attachPiAgentFinishTurn(
   const wrapped = install(sessionFinishTurn);
   agent.finishTurn = (turn, signal) => {
     calls++;
-    return wrapped(turn, signal);
+    const fault = piTurnShapeFault(turn);
+    if (!fault) return wrapped(turn, signal);
+    // PI's own hook runs first, so a malformed turn cannot swallow turn_end;
+    // then this fails with a name instead of a TypeError from deeper in the
+    // wrapper. A rejected promise keeps the return type the hook contract allows.
+    return (async () => {
+      await sessionFinishTurn(turn, signal);
+      throw piHookBroken("was called without the turn shape (" + fault + ").");
+    })();
   };
   return () => calls;
 }
@@ -1759,11 +1777,6 @@ export class PiAgentRuntime {
       // Design: an aborted run stops the turn loop before the cold memory path
       // — no gate/consolidate anchor is written after cancellation.
       if (signal?.aborted) return { action: "end" as const };
-      // A PI upgrade that changes the turn shape must fail here with a name,
-      // not surface later as a TypeError the host reports as a failed request.
-      if (!Array.isArray(turn?.context?.messages) || !Array.isArray(turn?.toolResults)) {
-        throw piHookBroken("was called without the turn shape (context.messages / toolResults).");
-      }
       const messages = turn.context.messages;
       const conversation = messages.filter((message) => message.role !== "system");
       // #113: current context occupancy, not cumulative run spend.
@@ -2254,11 +2267,13 @@ export class PiAgentRuntime {
         // #901/#913: a run that reached a normal answer while the hook never
         // ran means PI bypassed it (frozen, renamed, private). The evidence
         // check and consolidation did not run, so this is not a normal answer.
-        // The host logs the cause; the user only needs the verdict.
+        try {
+          process.stderr.write("[anysearch] finishTurn ran 0 times in this run: PI bypassed the hook, " +
+            "so the evidence check and consolidation did not run.\n");
+        } catch { /* stderr unavailable */ }
         yield {
           type: "error",
-          message: "这次运行正常拿到了回答，但 anysearch 的收尾钩子一次都没跑到：" +
-            "证据够不够的检查和整理都没跑。本次结果没经过这两道检查，按失败处理。",
+          message: "这次运行正常拿到了回答，但结果没经过证据检查和整理，按失败处理。",
         };
       } else {
         if (turnStarted && agentDone && finalAnswer) {

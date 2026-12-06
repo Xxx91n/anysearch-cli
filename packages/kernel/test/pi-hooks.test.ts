@@ -131,6 +131,30 @@ test("the hook helpers stay out of the package API", async () => {
   expectSame("applyToolResultEnrichment is not re-exported", "applyToolResultEnrichment" in api, false);
 });
 
+test("the package re-exports every pi-runtime value except the test seams", async () => {
+  const [runtime, api] = await Promise.all([
+    import("../src/pi-runtime"),
+    import("../src/index"),
+  ]);
+  const helpers = ["attachPiAgentFinishTurn", "applyToolResultEnrichment"];
+  const missing = Object.keys(runtime).filter((name) => !helpers.includes(name) && !(name in api));
+  expectSame("every value export stays reachable from the package entry", missing, []);
+});
+
+test("a malformed turn fails loudly, after PI's own hook ran", async () => {
+  let originalCalls = 0;
+  const agent = { finishTurn: () => { originalCalls++; } } as any;
+  const finishTurnCalls = attachPiAgentFinishTurn(agent, (next) => next);
+
+  await assert.rejects(() => agent.finishTurn({}, undefined), /turn shape \(context\.messages\)/);
+  expectSame("PI's own hook ran before the throw", originalCalls, 1);
+  await assert.rejects(
+    () => agent.finishTurn({ context: { messages: [] } }, undefined),
+    /turn shape \(toolResults\)/,
+  );
+  expectSame("the wrapper counted both turns", finishTurnCalls(), 2);
+});
+
 test("install checks reject a frozen, renamed or empty finishTurn", async () => {
   const frozen = await createContractHarness({ stream: sequenceStream(contractReply("ok")) });
   try {
