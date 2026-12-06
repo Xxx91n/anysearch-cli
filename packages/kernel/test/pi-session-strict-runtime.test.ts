@@ -7,7 +7,7 @@
 //      working instead of being locked out by one failed write;
 //   R2 a record with a broken middle line is refused, the run sends nothing,
 //      and the file is byte-for-byte unchanged;
-//   R3 a record claiming a newer format is refused the same way;
+//   R3 a record with a different format version is refused the same way;
 //   R4 a record whose identity disagrees with the handle is refused, and no
 //      fresh conversation is created under that handle;
 //   R5 the record a refused run left alone can still be read afterwards.

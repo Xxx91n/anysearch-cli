@@ -51,7 +51,7 @@ export function parseChatOptions(args: string[]): ChatOptions {
  * 选出这次要续的会话；记录不能用就拒绝。
  *
  * 读记录是传进来的函数，所以这里不碰文件系统。拒绝时把原因带上：坏了第几行、
- * 格式比本版新、还是身份对不上。坏了和从来没有，是两句话，都不会被当成新对话。
+ * 格式版本与本版不一致、还是身份对不上。坏了和从来没有，是两句话，都不会被当成新对话。
  */
 export function selectChatSession(store: ChatSessionPort, options: ChatOptions, projectRoot: string | null, readRecord?: (id: string) => PiSessionRecordVerdict): string | undefined {
   if (options.continueLatest || (options.retryInterrupted && !options.sessionId)) {

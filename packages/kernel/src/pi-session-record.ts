@@ -3,8 +3,8 @@
 //
 // Only a type import comes from PI, and it is erased at build time: a command
 // that never opens a session does not load the SDK. The copied format constant
-// and the entry map are checked against the installed SDK by the contract tests
-// and the startup check in pi-sdk.
+// is checked against the installed SDK by the startup check in pi-sdk; the
+// entry map is checked at compile time by its mapped type.
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
@@ -474,9 +474,9 @@ export function forkChatSession(dir: string, sourceId: string, newId: string): v
   if (findPiSessionRecord(dir, newId)) throw new Error("新句柄已有对话记录，不能覆盖。");
   const source = findPiSessionRecord(dir, sourceId);
   if (!source) throw new Error("找不到原会话的对话记录，无法 fork。");
-  // The copy goes through the same judgment as a resume. Copying a record this
-  // build would refuse would hand the user a second conversation built from a
-  // history nobody can read.
+  // Design: the fork copy runs the resume judgment first — copying a record
+  // this build would refuse would hand the user a second conversation built
+  // from a history nobody can read.
   const verdict = judgePiSessionRecord(source, sourceId);
   if (!verdict.ok) throw new Error(verdict.message + "。本次没有 fork，原文件未改动。");
   const fd = openSync(source, "r");
