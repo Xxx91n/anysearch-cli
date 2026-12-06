@@ -23,8 +23,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "./release-tag.mjs";
 
-// ANS_RELEASE_GATE_ROOT retargets the ledger, baseline and root manifest at another
-// checkout; only the tests use it.
+// ANS_RELEASE_GATE_ROOT (tests only) retargets the checkout behind ROOT.
 const ROOT = process.env.ANS_RELEASE_GATE_ROOT
   ? path.resolve(process.env.ANS_RELEASE_GATE_ROOT)
   : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -40,9 +39,9 @@ function cannotCheck(msg) { process.stderr.write("release-gate: CANNOT CHECK: " 
 function ok(msg) { process.stdout.write("release-gate: " + msg + "\n"); }
 function readJson(file) { return JSON.parse(fs.readFileSync(file, "utf8")); }
 
-// The redirect retargets the ledger, baseline and root manifest together, so a real release
-// must never carry it (an inherited or cross-checkout env would judge one checkout against
-// another's numbers). Tests clear GITHUB_ACTIONS in the child env.
+// The redirect moves the ledger, baseline and root manifest together, so a real release
+// must never carry it: an inherited or cross-checkout env would judge one checkout's
+// numbers against another's.
 if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || process.argv.includes("--pre-tag"))) {
   cannotCheck("ANS_RELEASE_GATE_ROOT is a test-only redirect — unset it for a real release");
 }

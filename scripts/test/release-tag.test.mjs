@@ -38,8 +38,8 @@ function fixture(t, { version = "1.2.3", row = true } = {}) {
   return root;
 }
 
-/** Run the gate against a throwaway checkout. The redirect is refused under GitHub Actions
- * and this file runs in CI too, so GITHUB_ACTIONS is cleared here once for every call. */
+/** Run the gate against a throwaway checkout. GITHUB_ACTIONS is cleared by default (this
+ * file also runs in CI); a test that wants the guard passes its own value to override. */
 function runGate(root, args, env = {}) {
   const result = spawnSync(process.execPath, [GATE, ...args], {
     cwd: root,
@@ -76,22 +76,16 @@ test("the fixes follow the direction: ship the tag's version, or move the tag to
   assert.match(tagBehind, /move the tag onto that commit as v1\.2\.4/);
 });
 
-test("a tag with no v prefix names no version, even when the digits match", () => {
-  const problem = tagVersionProblem({ refName: "1.2.3", rootVersion: "1.2.3" });
-  assert.match(problem, /tag 1\.2\.3 names no version/);
-  assert.match(problem, /push v1\.2\.3 \(only a v<version> tag starts the release workflow\)/);
+test("a tag naming no version is a problem in every shape it can take", () => {
+  const digits = tagVersionProblem({ refName: "1.2.3", rootVersion: "1.2.3" });
+  assert.match(digits, /tag 1\.2\.3 names no version/);
+  assert.match(digits, /push v1\.2\.3 \(only a v<version> tag starts the release workflow\)/);
+  assert.match(tagVersionProblem({ refName: "v", rootVersion: "1.2.3" }), /tag v names no version/);
+  assert.match(tagVersionProblem({ refName: "", rootVersion: "1.2.3" }), /tag <empty> names no version/);
 });
 
 test("a padded root version does not match — the comparison reads the field as written", () => {
   assert.match(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3 " }), /root package\.json version 1\.2\.3 /);
-});
-
-test("a bare v renders as the tag name, with no version after it", () => {
-  assert.match(tagVersionProblem({ refName: "v", rootVersion: "1.2.3" }), /tag v names no version/);
-});
-
-test("an empty tag name on a tag ref is a problem, not a pass", () => {
-  assert.match(tagVersionProblem({ refName: "", rootVersion: "1.2.3" }), /tag <empty> names no version/);
 });
 
 test("--pre-tag refuses the test-only root redirect instead of spending a look elsewhere", (t) => {
