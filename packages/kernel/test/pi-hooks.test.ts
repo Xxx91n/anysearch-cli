@@ -29,6 +29,7 @@ import type { RetrieverPort } from "../src/ports";
 import {
   createContractHarness,
   contractReply,
+  contractStream,
   drainEvents,
   expectSame,
   sequenceStream,
@@ -45,34 +46,14 @@ const model: any = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
-function assistantMessage(content: any[], stopReason: string, totalTokens = 300) {
+function assistantMessage(content: any[], stopReason: "stop" | "toolUse" | "length", totalTokens = 300) {
+  const base = contractReply("", { stopReason });
   return {
-    role: "assistant",
+    ...base,
     content,
-    api: "openai-completions",
     provider: "probe",
     model: "probe-model",
-    usage: {
-      input: Math.max(0, totalTokens - 10), output: 10, cacheRead: 0, cacheWrite: 0,
-      totalTokens, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason,
-    timestamp: Date.now(),
-  };
-}
-
-function streamOf(message: any) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      yield { type: "start", partial: { ...message, content: [] } };
-      for (const block of message.content) {
-        if (block?.type === "text" && block.text) {
-          yield { type: "text_delta", contentIndex: 0, delta: block.text, partial: message };
-        }
-      }
-      yield { type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message };
-    },
-    result: async () => message,
+    usage: { ...base.usage, input: Math.max(0, totalTokens - 10), output: 10, totalTokens },
   };
 }
 
@@ -94,7 +75,7 @@ function scriptedProvider(reply: (call: ProviderCall, mainIndex: number) => any)
         : "main";
     const call: ProviderCall = { kind, context };
     calls.push(call);
-    return streamOf(reply(call, kind === "main" ? mainIndex++ : 0));
+    return contractStream(reply(call, kind === "main" ? mainIndex++ : 0));
   };
   return { fn, calls, main: () => calls.filter((call) => call.kind === "main") };
 }

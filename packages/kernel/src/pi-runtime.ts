@@ -1807,6 +1807,8 @@ export class PiAgentRuntime {
       } else if (this.pipeline) {
         try { await this.pipeline.consolidate(messages, totalTokens, hasSearchTurn); } catch { /* fail-open */ }
       }
+      // FinishTurn may resolve to void; the loop only reads a decision, so
+      // normalize it to `undefined` before handing it back.
       const decision = await sessionFinishTurn(turn, signal);
       if (decision === undefined) return undefined;
       return decision;
