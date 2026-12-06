@@ -52,13 +52,14 @@ test("spawn error is unverifiable, not gate red", () => {
   assert.match(v.message, /ENOENT/);
 });
 
-test("a very long child output is truncated to a tail", () => {
+test("a very long child output keeps the head [FAIL] line and the tail summary", () => {
   const v = classifyGateResult(
-    { status: 1, stdout: "x".repeat(5000) + "TAILMARK", stderr: "" },
+    { status: 1, stdout: "[FAIL] packages/kernel/package.json drift\n" + "x".repeat(5000) + "TAILMARK", stderr: "" },
     "version lockstep",
     "ok",
   );
   assert.equal(v.kind, "red");
   assert.ok(v.message.length < 600, "message stays bounded");
-  assert.match(v.message, /TAILMARK/);
+  assert.match(v.message, /packages\/kernel\/package\.json/, "the leading [FAIL] line names the drifting file");
+  assert.match(v.message, /TAILMARK/, "the tail summary is kept");
 });

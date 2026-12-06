@@ -233,7 +233,7 @@ function runGateScript(scriptRel, label, passMessage) {
   const res = spawnSync(process.execPath, [path.join(ROOT, scriptRel)], { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 * 1024 * 1024 });
   const verdict = classifyGateResult(res, label, passMessage);
   if (verdict.kind === "unverifiable") failUnverifiable(verdict.message);
-  if (verdict.kind === "red") fail(verdict.message);
+  if (verdict.kind !== "pass") fail(verdict.message);
   report("pass", verdict.message);
 }
 
