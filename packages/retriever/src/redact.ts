@@ -47,10 +47,15 @@ export function redactSecrets(
  * Error text for a diagnostic line: one shape, secrets masked.
  *
  * Diagnostics read an unknown thrown value, and a raw message can carry the key
- * or token that made the call fail.
+ * or token that made the call fail. `keepEnvNames` stays on: the name of the
+ * setting that failed (`ANS_LLM_CONTEXT_WINDOW`) is the one part a reader has to
+ * act on, and the 20+ run rule would turn it into `[redacted]`.
  */
 export function redactedErrorText(error: unknown): string {
-  return redactSecrets(error instanceof Error ? error.message : String(error));
+  return redactSecrets(
+    error instanceof Error ? error.message : String(error),
+    { keepEnvNames: true },
+  );
 }
 
 const KEY_PREFIX_AT_END = /(?:sk|pk|rk|tvly|exa|key|api|tok)[-_]$/i;

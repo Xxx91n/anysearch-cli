@@ -229,7 +229,7 @@ export async function runResearchRounds(input: ResearchRoundsInput): Promise<Res
       // One round's arm lists are unreadable. Merge what that round did
       // return, stop spending, and let the response name the round: an earlier
       // round's paid results are not this round's to throw away.
-      armStateUnknown = { round: roundNo, message: e instanceof Error ? e.message : String(e) };
+      armStateUnknown = { round: roundNo, message: redactedErrorText(e) };
       mergeNewResults(envelope);
       break;
     }
