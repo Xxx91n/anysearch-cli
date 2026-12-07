@@ -37,6 +37,9 @@ const LEDGER_LABEL = path.relative(ROOT, LEDGER);
 const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
 // A tag verdict is a snapshot of the frozen golden set; it stays valid for this many days.
 const VERDICT_TTL_DAYS = 30;
+// exit 0 is pass or warn; any other verdict beside exit 0 is a ledger state the
+// eval cannot produce, and it must not ship.
+const SHIPPABLE_VERDICTS = new Set(["pass", "warn"]);
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
 // Could not look, which is not the same answer as a red check.
@@ -108,17 +111,40 @@ function fingerprintPair() {
 }
 
 // A row without a commit predates the trace field; it cannot be this tag's row.
+// An empty commit is refused too: "any commit" is exactly the cross-use this
+// filter exists to stop.
 function latestRow(key, commit) {
-  if (!fs.existsSync(LEDGER)) return undefined;
+  if (!commit || !fs.existsSync(LEDGER)) return undefined;
   const j = readJson(LEDGER);
   const rows = Array.isArray(j.looks) ? j.looks : [];
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (row.key !== key) continue;
-    if (commit && row.commit !== commit) continue;
+    if (row.commit !== commit) continue;
     return row;
   }
   return undefined;
+}
+
+function rowAgeDays(row) {
+  return (Date.now() - Date.parse(row.at)) / 86400000;
+}
+
+function isFresh(row) {
+  const ageDays = rowAgeDays(row);
+  return Number.isFinite(ageDays) && ageDays <= VERDICT_TTL_DAYS;
+}
+
+function shippable(row) {
+  return row.exitCode === 0 && row.integrity === "pass" && SHIPPABLE_VERDICTS.has(row.verdict);
+}
+
+// Design: a tag run must know which commit it names; an empty GITHUB_SHA is
+// cannot-check, never an any-commit match.
+function requireCommit() {
+  const commit = process.env.GITHUB_SHA || "";
+  if (!commit) cannotCheck("GITHUB_SHA is empty — cannot tell which commit this tag names (run it under GitHub Actions)");
+  return commit;
 }
 
 // Design: --pre-tag spends a look, so it must run on the tag push; a branch run
@@ -131,29 +157,27 @@ function requireTagPush() {
   if (refType !== "tag") {
     cannotCheck("--pre-tag runs on the tag push; this run is on a " + refType + " ref (" + (process.env.GITHUB_REF_NAME || "<empty>") + ")");
   }
+  const commit = requireCommit();
   assertTagNamesRootVersion();
+  return commit;
 }
 
 // Design: a rerun of the same tag reuses the fresh row recorded for its commit,
 // so it does not spend a second look. A red row is reused too: re-running the
 // eval on the same code would only spend another look on the same answer.
-function reusableRow(key) {
-  const commit = process.env.GITHUB_SHA || "";
-  if (!commit) return undefined;
+function reusableRow(key, commit) {
   const row = latestRow(key, commit);
-  if (!row) return undefined;
-  const ageDays = (Date.now() - Date.parse(row.at)) / 86400000;
-  if (!Number.isFinite(ageDays) || ageDays > VERDICT_TTL_DAYS) return undefined;
+  if (!row || !isFresh(row)) return undefined;
   return row;
 }
 
 function preTag() {
   // The tag is checked before the eval so a divergent tag never spends a look.
-  requireTagPush();
+  const commit = requireTagPush();
   const key = fingerprintPair();
-  const reused = reusableRow(key);
+  const reused = reusableRow(key, commit);
   if (reused) {
-    if (reused.exitCode !== 0 || reused.integrity !== "pass") {
+    if (!shippable(reused)) {
       failWithRow("tag verdict cannot ship: verdict=" + reused.verdict + " exit=" + reused.exitCode, reused);
     }
     ok("reusing the verdict this tag already recorded: look " + reused.look + " at " + reused.at + " (no look spent)");
@@ -197,7 +221,7 @@ function preTag() {
   const code = res.status ?? -1;
   // Every check reads the row this run wrote. The file's newest row may be an
   // earlier peek's, and passing or failing on it would grade someone else's run.
-  const stale = written ? undefined : latestRow(key, process.env.GITHUB_SHA || "");
+  const stale = written ? undefined : latestRow(key, commit);
   if (code !== 0) {
     failWithRow("decision-grade eval exited " + code + " — publishing is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
   }
@@ -207,11 +231,14 @@ function preTag() {
   // exit 0 covers pass AND warn (unproven-positive is never red and ships with a
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
-  if (written.exitCode !== 0) {
-    failWithRow("tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
-  }
-  if (written.integrity !== "pass") {
-    failWithRow("tag integrity verdict is not pass: " + written.integrity, written, stale);
+  if (!shippable(written)) {
+    if (written.exitCode !== 0) {
+      failWithRow("tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
+    }
+    if (written.integrity !== "pass") {
+      failWithRow("tag integrity verdict is not pass: " + written.integrity, written, stale);
+    }
+    failWithRow("tag verdict is not shippable: " + written.verdict, written, stale);
   }
   ok("tag verdict " + String(written.verdict).toUpperCase() + " (exit 0, integrity pass, look " + written.look + " at " + written.at + "); the workflow persists eval-looks.json and then publishes");
   logRow(written);
@@ -241,12 +268,13 @@ function assertTagNamesRootVersion() {
 
 function postTag() {
   assertTagNamesRootVersion();
+  const commit = requireCommit();
   const key = fingerprintPair();
-  const row = latestRow(key, process.env.GITHUB_SHA || "");
+  const row = latestRow(key, commit);
   if (!row) fail("no decision-grade verdict for " + key + " — the tag run must record one before this check");
-  if (row.exitCode !== 0 || row.integrity !== "pass") fail("tag verdict is not shippable: " + JSON.stringify(row));
-  const ageDays = (Date.now() - Date.parse(row.at)) / 86400000;
-  if (!Number.isFinite(ageDays) || ageDays > VERDICT_TTL_DAYS) fail("tag verdict expired: " + row.at + " (" + ageDays.toFixed(1) + "d > TTL " + VERDICT_TTL_DAYS + "d) — re-run the tag");
+  if (!shippable(row)) fail("tag verdict is not shippable: " + JSON.stringify(row));
+  const ageDays = rowAgeDays(row);
+  if (!isFresh(row)) fail("tag verdict expired: " + row.at + " (" + ageDays.toFixed(1) + "d > TTL " + VERDICT_TTL_DAYS + "d) — re-run the tag");
   ok("tag verdict unexpired: look " + row.look + " at " + row.at + " (" + ageDays.toFixed(1) + "d <= TTL " + VERDICT_TTL_DAYS + "d), no look spent");
 }
 

@@ -49,7 +49,10 @@ jobs:
           set -e
           if [ "$status" -eq 0 ]; then
             git fetch --depth=1 origin refs/heads/release-ledger:refs/remotes/origin/release-ledger
-            git show origin/release-ledger:eval-looks.json > eval-looks.json
+            if ! git show origin/release-ledger:eval-looks.json > eval-looks.json; then
+              echo "::error::release-ledger exists but its eval-looks.json is missing or unreadable; restore the file on that branch before rerunning"
+              exit 1
+            fi
             echo "restored eval-looks.json from the release-ledger branch"
           elif [ "$status" -eq 2 ]; then
             echo "release-ledger branch not found; starting from the committed eval-looks.json"
@@ -57,6 +60,7 @@ jobs:
             echo "::error::cannot tell whether the release-ledger branch exists (git ls-remote exit $status)"
             exit 1
           fi
+          mkdir -p "$RUNNER_TEMP"
           cp eval-looks.json "$RUNNER_TEMP/eval-looks.before.json"
 
       # Design: the seven legs and the tag/version comparison run before the
@@ -98,7 +102,9 @@ jobs:
 
       # Design: a failed push fails the release. The next look number comes from
       # this branch; a silently dropped row would spend a look twice. The row is
-      # in the run log either way, so a person can push it before a rerun.
+      # in the run log either way, so a person can push it before a rerun. A red
+      # row is recorded too: it is a spent look, and reusing it makes the rerun
+      # fail without another look.
       - name: persist the OF look ledger on release-ledger
         if: always()
         shell: bash
@@ -112,8 +118,12 @@ jobs:
             exit 0
           fi
           cp eval-looks.json "$RUNNER_TEMP/eval-looks.json"
-          git checkout -- eval-looks.json
+          # The ledger is tracked; if a checkout ever lacks it, remove the working
+          # copy so the branch switch is not blocked by a dirty path.
+          git checkout -- eval-looks.json 2>/dev/null || rm -f eval-looks.json
           if git rev-parse --verify origin/release-ledger >/dev/null 2>&1; then
+            # -B starts the local branch at the fetched remote tip, so the new
+            # commit is a fast-forward; a second run appends instead of forking.
             git checkout -B release-ledger origin/release-ledger
           else
             git checkout -B release-ledger
@@ -139,8 +149,8 @@ jobs:
             echo "- sha: ${{ github.sha }}"
             echo "- ref: ${{ github.ref_name }}"
           } >> "$GITHUB_STEP_SUMMARY"
-          # dual-write fallback: --label fails when the label is absent on the
-          # repo; retry bare rather than lose the alert. Non-blocking either way.
+          # label fallback: --label fails when the label is absent on the repo;
+          # retry bare rather than lose the alert. Non-blocking either way.
           gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
             --body "$BODY" \

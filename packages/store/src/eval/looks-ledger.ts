@@ -1,6 +1,6 @@
-// the preregistered OF look ledger is a git-committed, append-only
-// file at the repo root (`eval-looks.json`). Release runs append it on the `release-ledger`
-// branch; the copy on main is the history up to that switch. It records one row per
+// the preregistered OF look ledger is an append-only file at the repo root
+// (`eval-looks.json`). The live copy lives on the `release-ledger` branch; the copy
+// on main is the history from before that switch. It records one row per
 // release-grade peek so the OF alpha-spending sequence survives across runs without depending
 // on local `.ship-gate/` state.
 //

@@ -33,9 +33,8 @@ function fixture(t, { version = "1.2.3", row = true } = {}) {
   json(root, "package.json", { name: "root", private: true, version });
   json(root, "packages/store/eval-baseline.json", { fingerprint: "aaaa", holdoutFingerprint: "bbbb" });
   if (row) {
-    json(root, "eval-looks.json", {
-      looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA }],
-    });
+    const base = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA };
+    json(root, "eval-looks.json", { looks: [row === true ? base : { ...base, ...row }] });
   }
   return root;
 }
@@ -114,7 +113,7 @@ test("--pre-tag refuses the test-only root redirect instead of spending a look e
 
 test("--pre-tag checks the tag before it spends a look", (t) => {
   const gate = copyGate(fixture(t, { version: "1.2.2" }));
-  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "a divergent tag must fail before the eval");
@@ -137,6 +136,21 @@ test("--pre-tag reuses a fresh row for the same tag commit instead of spending a
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /reusing the verdict this tag already recorded/);
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval/);
+});
+
+test("--pre-tag with no GITHUB_SHA is cannot-check, not a look", (t) => {
+  const gate = copyGate(fixture(t));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: "" });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /GITHUB_SHA is empty/);
+});
+
+test("--pre-tag reuses a fresh row but refuses a verdict that cannot ship", (t) => {
+  const root = fixture(t, { row: { verdict: "fingerprint_mismatch", exitCode: 0, integrity: "pass" } });
+  const gate = copyGate(root);
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /tag verdict cannot ship: verdict=fingerprint_mismatch/);
 });
 
 test("the test-only root redirect is refused under GitHub Actions", (t) => {
@@ -166,6 +180,25 @@ test("post-tag refuses a fresh row recorded for another commit", (t) => {
   const run = postTag(fixture(t), "tag", "v1.2.3", { GITHUB_SHA: "fedcba9876543210fedcba9876543210fedcba98" });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: no decision-grade verdict for aaaa:bbbb/);
+});
+
+test("post-tag with no GITHUB_SHA is cannot-check, not any row", (t) => {
+  const run = postTag(fixture(t), "tag", "v1.2.3", { GITHUB_SHA: "" });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /GITHUB_SHA is empty/);
+});
+
+test("post-tag refuses a row whose verdict cannot ship", (t) => {
+  const run = postTag(fixture(t, { row: { verdict: "fingerprint_mismatch", exitCode: 0, integrity: "pass" } }), "tag", "v1.2.3");
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /tag verdict is not shippable/);
+});
+
+test("post-tag refuses an expired verdict", (t) => {
+  const at = new Date(Date.now() - 31 * 86400000).toISOString();
+  const run = postTag(fixture(t, { row: { at } }), "tag", "v1.2.3");
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /tag verdict expired/);
 });
 
 test("post-tag fails before publishing when the tag and the root version disagree", (t) => {
