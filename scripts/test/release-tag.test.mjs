@@ -1,7 +1,7 @@
 // The release tag must name the root package.json version.
 // Two layers: the comparison itself (scripts/release-tag.mjs, pure) and the wiring in
-// scripts/release-gate.mjs --post-tag (spawned against a throwaway checkout), where the
-// exit codes are 0 consistent / 1 divergent / 2 could not check.
+// scripts/release-gate.mjs --pre-tag / --post-tag (spawned against a throwaway checkout),
+// where the exit codes are 0 consistent / 1 divergent / 2 could not check.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -111,6 +111,34 @@ test("--pre-tag refuses the test-only root redirect instead of spending a look e
   assert.match(run.stderr, /ANS_RELEASE_GATE_ROOT is a test-only redirect/);
 });
 
+test("--pre-tag checks the tag before it spends a look", (t) => {
+  const gate = copyGate(fixture(t, { version: "1.2.2" }));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
+  assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "a divergent tag must fail before the eval");
+});
+
+test("--pre-tag refuses a branch ref before spending a look", (t) => {
+  const gate = copyGate(fixture(t));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" });
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /--pre-tag runs on the tag push/);
+});
+
+test("--pre-tag reuses a fresh row for the same tag commit instead of spending a look", (t) => {
+  const root = fixture(t);
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  json(root, "eval-looks.json", {
+    looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: sha }],
+  });
+  const gate = copyGate(root);
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: sha });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /reusing the verdict this tag already recorded/);
+  assert.doesNotMatch(run.stderr, /could not run the decision-grade eval/);
+});
+
 test("the test-only root redirect is refused under GitHub Actions", (t) => {
   const run = runGate(fixture(t), ["--post-tag"], { GITHUB_ACTIONS: "true", GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
   assert.equal(run.status, 2, run.stdout + run.stderr);
@@ -145,14 +173,14 @@ test("the version check runs before the verdict check, so a bad tag fails withou
   const run = postTag(fixture(t, { version: "1.2.2", row: false }), "tag", "v1.2.3");
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /tag v1\.2\.3/);
-  assert.doesNotMatch(run.stderr, /no pre-tag verdict/, "a divergent tag must be named first");
+  assert.doesNotMatch(run.stderr, /no decision-grade verdict/, "a divergent tag must be named first");
 });
 
 test("a post-tag dispatch on a branch says it did not check, and still checks the verdict", (t) => {
   const run = postTag(fixture(t), "branch", "main");
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /tag\/version identity not checked: this run is on a branch ref \(main\)/);
-  assert.match(run.stdout, /post-tag verdict unexpired/);
+  assert.match(run.stdout, /tag verdict unexpired/);
 });
 
 test("no GITHUB_REF_TYPE at all exits 2 — could not tell is not a pass", (t) => {
@@ -176,7 +204,7 @@ test("the default root is the checkout the gate sits in, and a tag naming its ve
   const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v" + version });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.ok(run.stdout.includes("tag v" + version + " names root package.json version " + version), run.stdout);
-  assert.match(run.stdout, /post-tag verdict unexpired/);
+  assert.match(run.stdout, /tag verdict unexpired/);
 });
 
 test("the default root against a checkout whose version the tag does not name fails", (t) => {

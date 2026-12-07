@@ -43,9 +43,15 @@ assert(shipGate.includes('ANS_EVAL_NO_LOOK: "1"'), "ship-gate step 7 must set AN
 // --- 2. decision grade lives in the release workflow only ------------------
 const release = read(".github/workflows/release.yml");
 assert(/tags:\s*\["v\*"\]/.test(release), "release.yml triggers on v* tags");
-assert(release.includes("workflow_dispatch") && release.includes("runPurpose"), "release.yml exposes a runPurpose dispatch input");
+assert(!release.includes("workflow_dispatch"), "release.yml has one path in: the tag push");
+assert(!release.includes("runPurpose"), "release.yml no longer exposes a pre-tag dispatch input");
 assert(release.includes("scripts/release-gate.mjs"), "release.yml calls the release gate script");
-assert(release.includes("--pre-tag") && release.includes("--post-tag"), "release.yml wires both release-gate modes");
+assert(release.includes("--pre-tag") && release.includes("--post-tag"), "release.yml wires both release-gate modes on the tag");
+assert(release.includes("release-ledger"), "release.yml persists the look ledger on its own branch");
+assert(release.includes("git push origin HEAD:refs/heads/release-ledger"), "the ledger push names the release-ledger branch");
+assert(!/git push[^\n]*\bmain\b/.test(release), "release.yml never pushes to main");
+assert(!release.includes("ledger_commit"), "the pre-tag ledger commit step is gone");
+assert(!release.includes("release-gate-ledger"), "the temporary self-dispatch ref is gone");
 assert(!release.includes("--decision"), "release.yml delegates the decision flag to release-gate.mjs");
 
 // --- 3. ship-gate.yml aligned on Node 22 (ledger 4) ------------------

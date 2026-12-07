@@ -33,12 +33,21 @@ before you try to save its trusted-publisher row.
 After the setup, the release sequence is:
 
 ```bash
-# 1. run the pre-tag release gate (this spends one limited preregistered check; its verdict decides the release)
-gh workflow run release.yml -f runPurpose=pre-tag
-# 2. when green: tag + push (authorized step) — the tag must be v<root package.json version>
+# 1. tag + push (authorized step) — the tag must be v<root package.json version>
 git tag v0.0.4 && git push origin v0.0.4
-# 3. tag push → gate re-asserts → publish job runs → npm + provenance
+# 2. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
+#    and appends the look row to the release-ledger branch
+# 3. publish job runs → npm + provenance
 ```
+
+The live eval look ledger is the `release-ledger` branch. The tag run restores it
+before the eval and pushes the appended row after the gate; no pull request is
+involved. `eval-looks.json` on `main` is the history up to that switch.
+
+If the `release-ledger` push fails, the gate is red and publish does not run. The
+look row is in the run log; push it to `release-ledger` before a rerun. A rerun
+of the same tag reuses a fresh row already on the branch, so it does not spend a
+second look.
 
 Check the result afterwards:
 
@@ -133,10 +142,10 @@ seal. Integrity assurance still comes from review and the gates above.
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
    `prepack` rebuilds its output during packing, so a pack never ships stale
    or missing `dist/` / `lib/`).
-2. `pnpm -r publish` on the publish set — **user-authorized only**
-   (irreversible: registry data cannot be changed; see the unpublish
-   boundary below).
-3. Post-tag checks run through `release.yml` after `git tag v0.0.3` (user-run).
+2. Bump the root version and every workspace copy — `check-version-lockstep`
+   is the gate. Do not run `pnpm -r publish` by hand.
+3. `git tag v<version> && git push origin v<version>` — the tag push runs the
+   eval gate and publishes.
 
 ## Publish failure classification (D-004)
 
@@ -147,7 +156,9 @@ partially landed set. Classify the case before you act:
 - **C1 — zero packages landed** (for example, the OIDC/trusted-publishing
   step fails on the first package). Fix the cause, then run `gh run rerun` on
   the same tag. The R1 idempotent skip makes a rerun a no-op for anything
-  that already landed.
+  that already landed. A rerun reuses the look row already on `release-ledger`
+  when it is fresh; if the earlier run could not push its row, add it from that
+  run's log first.
 - **C2a — partial set, infrastructure cause** (runner or network failure
   after N packages). Fix the cause and rerun. Landed packages skip through
   R1, the rest publish, and the set heals itself.

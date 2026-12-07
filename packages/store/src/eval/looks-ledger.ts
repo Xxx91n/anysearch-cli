@@ -1,6 +1,8 @@
 // the preregistered OF look ledger is a git-committed, append-only
-// file at the repo root (`eval-looks.json`). It records one row per release-grade peek so the
-// OF alpha-spending sequence survives across runs without depending on local `.ship-gate/` state.
+// file at the repo root (`eval-looks.json`). Release runs append it on the `release-ledger`
+// branch; the copy on main is the history up to that switch. It records one row per
+// release-grade peek so the OF alpha-spending sequence survives across runs without depending
+// on local `.ship-gate/` state.
 //
 // Write policy (why ordinary runs never write it):
 // - merge-gate / CI runs set ANS_EVAL_NO_LOOK=1 -> read-only, never spend a look;

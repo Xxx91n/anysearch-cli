@@ -6,11 +6,12 @@
 // preregistered OF look. This script is the ONLY place a look is spent, and it is invoked by
 // .github/workflows/release.yml:
 //
-// --pre-tag run the decision-grade eval (spends exactly one OF look and appends one row to the
-// git-committed eval-looks.json ledger) and fail unless the verdict is green.
-// --post-tag assert the tag names the root package.json version, then that the most recent
-// pre-tag verdict for the current fingerprint pair is unexpired; never runs the eval, never
-// spends a look (no OF double-spend).
+// --pre-tag assert the tag names the root package.json version, then run the decision-grade
+// eval (spends exactly one OF look and appends one row to eval-looks.json) and fail unless the
+// verdict is green. The release workflow runs this on the tag push, after restoring the live
+// ledger from the release-ledger branch.
+// --post-tag assert the tag names the root package.json version, then that the verdict this
+// run just wrote is present and unexpired; never runs the eval, never spends a look.
 //
 // Exit codes: 0 green · 1 a release assertion failed · 2 could not check (no
 // GITHUB_REF_TYPE, an unreadable root manifest) or bad usage.
@@ -34,7 +35,7 @@ const ROOT = process.env.ANS_RELEASE_GATE_ROOT
 const LEDGER = path.join(ROOT, "eval-looks.json");
 const LEDGER_LABEL = path.relative(ROOT, LEDGER);
 const BASELINE = path.join(ROOT, "packages", "store", "eval-baseline.json");
-// A pre-tag verdict is a snapshot of the frozen golden set; it stays valid for this many days.
+// A tag verdict is a snapshot of the frozen golden set; it stays valid for this many days.
 const VERDICT_TTL_DAYS = 30;
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
@@ -51,8 +52,9 @@ if (process.env.ANS_RELEASE_GATE_ROOT && (process.env.GITHUB_ACTIONS || args.inc
 }
 
 // The whole row as one JSON line, plus the file it belongs to. Both the success
-// and the failure path print it: when the ledger commit cannot land, a person
-// opens a PR and adds the row by hand, so they need it whole.
+// and the failure path print it: when the release-ledger push cannot land, the
+// row is still in this log, and a person can push it to that branch before a
+// rerun — otherwise the rerun would spend the look twice.
 function logRow(row, stream = process.stdout) {
   if (!row) return;
   stream.write("release-gate: ledger row in " + LEDGER_LABEL + ": " + JSON.stringify(row) + "\n");
@@ -61,7 +63,7 @@ function logRow(row, stream = process.stdout) {
 // Said wherever a failure shows a row from the file instead of one this run
 // verified. It never claims the row belongs to an earlier peek: a write whose
 // log line could not be parsed leaves this run's own row in the file.
-const STALE_ROW_NOTE = "the last row for this key in " + LEDGER_LABEL + " may not be this run's — do not copy it by hand";
+const STALE_ROW_NOTE = "the last row for this key in " + LEDGER_LABEL + " may not be this run's — do not treat it as this run's verdict";
 
 // Print the row a failing check found, then fail. `written` is the row this run
 // actually appended, read from the child's own log line; `fallback` is whatever
@@ -105,16 +107,60 @@ function fingerprintPair() {
   return b.fingerprint + ":" + b.holdoutFingerprint;
 }
 
-function latestRow(key) {
+// A row without a commit predates the trace field; it cannot be this tag's row.
+function latestRow(key, commit) {
   if (!fs.existsSync(LEDGER)) return undefined;
   const j = readJson(LEDGER);
   const rows = Array.isArray(j.looks) ? j.looks : [];
-  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].key === key) return rows[i];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (row.key !== key) continue;
+    if (commit && row.commit !== commit) continue;
+    return row;
+  }
   return undefined;
 }
 
+// Design: --pre-tag spends a look, so it must run on the tag push; a branch run
+// cannot publish and must not spend one.
+function requireTagPush() {
+  const refType = process.env.GITHUB_REF_TYPE || "";
+  if (!refType) {
+    cannotCheck("GITHUB_REF_TYPE is empty — cannot tell whether this run is a tag push (run it under GitHub Actions)");
+  }
+  if (refType !== "tag") {
+    cannotCheck("--pre-tag runs on the tag push; this run is on a " + refType + " ref (" + (process.env.GITHUB_REF_NAME || "<empty>") + ")");
+  }
+  assertTagNamesRootVersion();
+}
+
+// Design: a rerun of the same tag reuses the fresh row recorded for its commit,
+// so it does not spend a second look. A red row is reused too: re-running the
+// eval on the same code would only spend another look on the same answer.
+function reusableRow(key) {
+  const commit = process.env.GITHUB_SHA || "";
+  if (!commit) return undefined;
+  const row = latestRow(key, commit);
+  if (!row) return undefined;
+  const ageDays = (Date.now() - Date.parse(row.at)) / 86400000;
+  if (!Number.isFinite(ageDays) || ageDays > VERDICT_TTL_DAYS) return undefined;
+  return row;
+}
+
 function preTag() {
-  ok("pre-tag decision-grade peek (the only place an OF look is spent)");
+  // The tag is checked before the eval so a divergent tag never spends a look.
+  requireTagPush();
+  const key = fingerprintPair();
+  const reused = reusableRow(key);
+  if (reused) {
+    if (reused.exitCode !== 0 || reused.integrity !== "pass") {
+      failWithRow("tag verdict cannot ship: verdict=" + reused.verdict + " exit=" + reused.exitCode, reused);
+    }
+    ok("reusing the verdict this tag already recorded: look " + reused.look + " at " + reused.at + " (no look spent)");
+    logRow(reused);
+    return;
+  }
+  ok("tag release decision-grade peek (the only place an OF look is spent)");
   // resolved as an explicit, rationale-backed waiver - NOT a code change:
   // this release peek INTENTIONALLY runs the FULL golden set (no --offline). The offline boundary
   // governs the merge/default suites; narrowing the release
@@ -149,12 +195,11 @@ function preTag() {
   if (res.error) failWithRow("could not run the decision-grade eval: " + res.error.message, written);
   if (res.status === null && res.signal) failWithRow("the decision-grade eval was killed by " + res.signal, written);
   const code = res.status ?? -1;
-  const key = fingerprintPair();
   // Every check reads the row this run wrote. The file's newest row may be an
   // earlier peek's, and passing or failing on it would grade someone else's run.
-  const stale = written ? undefined : latestRow(key);
+  const stale = written ? undefined : latestRow(key, process.env.GITHUB_SHA || "");
   if (code !== 0) {
-    failWithRow("decision-grade eval exited " + code + " — tagging is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
+    failWithRow("decision-grade eval exited " + code + " — publishing is not allowed" + (written ? " (ledger row verdict=" + written.verdict + " exit=" + written.exitCode + ")" : ""), written, stale);
   }
   // No row line was readable from the child, so the row shown (if any) comes from
   // the file. failWithRow prints it, together with the note not to copy it.
@@ -163,12 +208,12 @@ function preTag() {
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
   if (written.exitCode !== 0) {
-    failWithRow("pre-tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
+    failWithRow("tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
   }
   if (written.integrity !== "pass") {
-    failWithRow("pre-tag integrity verdict is not pass: " + written.integrity, written, stale);
+    failWithRow("tag integrity verdict is not pass: " + written.integrity, written, stale);
   }
-  ok("pre-tag verdict " + String(written.verdict).toUpperCase() + " (exit 0, integrity pass, look " + written.look + " at " + written.at + "); commit eval-looks.json, then push the tag");
+  ok("tag verdict " + String(written.verdict).toUpperCase() + " (exit 0, integrity pass, look " + written.look + " at " + written.at + "); the workflow persists eval-looks.json and then publishes");
   logRow(written);
 }
 
@@ -197,12 +242,12 @@ function assertTagNamesRootVersion() {
 function postTag() {
   assertTagNamesRootVersion();
   const key = fingerprintPair();
-  const row = latestRow(key);
-  if (!row) fail("no pre-tag verdict for " + key + " — run the release workflow with runPurpose=pre-tag first ");
-  if (row.exitCode !== 0 || row.integrity !== "pass") fail("pre-tag verdict is not shippable: " + JSON.stringify(row));
+  const row = latestRow(key, process.env.GITHUB_SHA || "");
+  if (!row) fail("no decision-grade verdict for " + key + " — the tag run must record one before this check");
+  if (row.exitCode !== 0 || row.integrity !== "pass") fail("tag verdict is not shippable: " + JSON.stringify(row));
   const ageDays = (Date.now() - Date.parse(row.at)) / 86400000;
-  if (!Number.isFinite(ageDays) || ageDays > VERDICT_TTL_DAYS) fail("pre-tag verdict expired: " + row.at + " (" + ageDays.toFixed(1) + "d > TTL " + VERDICT_TTL_DAYS + "d) — re-run pre-tag");
-  ok("post-tag verdict unexpired: look " + row.look + " at " + row.at + " (" + ageDays.toFixed(1) + "d <= TTL " + VERDICT_TTL_DAYS + "d), no look spent");
+  if (!Number.isFinite(ageDays) || ageDays > VERDICT_TTL_DAYS) fail("tag verdict expired: " + row.at + " (" + ageDays.toFixed(1) + "d > TTL " + VERDICT_TTL_DAYS + "d) — re-run the tag");
+  ok("tag verdict unexpired: look " + row.look + " at " + row.at + " (" + ageDays.toFixed(1) + "d <= TTL " + VERDICT_TTL_DAYS + "d), no look spent");
 }
 
 if (args.includes("--pre-tag")) preTag();
