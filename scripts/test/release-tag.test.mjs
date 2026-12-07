@@ -142,15 +142,35 @@ test("--pre-tag does not reuse a row that is not shippable", (t) => {
   assert.match(run.stderr, /could not run the decision-grade eval|decision-grade eval exited/);
 });
 
+function runTwoLooks(t, row) {
+  const root = fixture(t, { row: false });
+  json(root, "eval-looks.json", { looks: [row, { ...row, look: 2 }] });
+  return runDefaultRoot(copyGate(root), ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
+}
+
 test("--pre-tag refuses a third look after two non-shippable rows for the same commit", (t) => {
   const red = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fail", exitCode: 1, integrity: "pass", commit: SHA };
-  const root = fixture(t);
-  json(root, "eval-looks.json", { looks: [red, { ...red, look: 2 }] });
-  const gate = copyGate(root);
-  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
+  const run = runTwoLooks(t, red);
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /two non-shippable looks/);
+  assert.match(run.stderr, /fix the code/);
   assert.doesNotMatch(run.stdout, /reusing the verdict/);
+});
+
+test("--pre-tag points at the environment when the last look failed ledger integrity", (t) => {
+  const row = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "failed", commit: SHA };
+  const run = runTwoLooks(t, row);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /fix the environment\/ledger integrity/);
+  assert.doesNotMatch(run.stderr, /fix the code/);
+});
+
+test("--pre-tag points at the baseline when the last look is a fingerprint mismatch", (t) => {
+  const row = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fingerprint_mismatch", exitCode: 12, integrity: "pass", commit: SHA };
+  const run = runTwoLooks(t, row);
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /rebuild the baseline or fingerprints/);
+  assert.doesNotMatch(run.stderr, /fix the code/);
 });
 
 test("--pre-tag with no GITHUB_SHA is cannot-check, not a look", (t) => {

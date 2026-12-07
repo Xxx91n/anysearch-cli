@@ -191,11 +191,20 @@ function preTag() {
   const unshippableRows = rowsFor(key, commit).filter((row) => !shippable(row));
   if (unshippableRows.length >= MAX_UNSHIPPABLE_LOOKS) {
     const last = unshippableRows[unshippableRows.length - 1];
-    const remedy = last.integrity !== "pass"
-      ? "fix the environment/ledger integrity"
-      : last.verdict === "fingerprint_mismatch"
-        ? "rebuild the baseline"
-        : "fix the code";
+    // Point at the right fix from the exit code the eval actually recorded. Guessing from the
+    // verdict alone sends a missing baseline (verdict "fail", exit 12) to "fix the code".
+    let remedy;
+    if (last.integrity === "failed") {
+      remedy = "fix the environment/ledger integrity";
+    } else if (last.exitCode === 12) {
+      remedy = "rebuild the baseline or fingerprints (pnpm -C packages/store eval --calibrate)";
+    } else if (last.exitCode === 2) {
+      remedy = "fix the environment";
+    } else if (last.exitCode === 1) {
+      remedy = "fix the code";
+    } else {
+      remedy = "inspect the last row before spending another look";
+    }
     failWithRow("two non-shippable looks are already recorded for this commit (last: verdict=" + last.verdict + " exit=" + last.exitCode + " integrity=" + last.integrity + "); " + remedy + ", then tag a new commit — no more looks for this commit", undefined, last);
   }
   ok("tag release decision-grade peek (the only place an OF look is spent)");
