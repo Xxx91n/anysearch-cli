@@ -27,14 +27,17 @@ function json(root, rel, value) {
 }
 
 /** A checkout whose eval ledger already holds one green, fresh row for the current key. */
+function lookRow(overrides = {}) {
+  return { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA, ...overrides };
+}
+
 function fixture(t, { version = "1.2.3", row = true } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-release-tag-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   json(root, "package.json", { name: "root", private: true, version });
   json(root, "packages/store/eval-baseline.json", { fingerprint: "aaaa", holdoutFingerprint: "bbbb" });
   if (row) {
-    const base = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA };
-    json(root, "eval-looks.json", { looks: [row === true ? base : { ...base, ...row }] });
+    json(root, "eval-looks.json", { looks: [row === true ? lookRow() : lookRow(row)] });
   }
   return root;
 }
@@ -142,15 +145,15 @@ test("--pre-tag does not reuse a row that is not shippable", (t) => {
   assert.match(run.stderr, /could not run the decision-grade eval|decision-grade eval exited/);
 });
 
-function runTwoLooks(t, row) {
+function runTwoLooks(t, overrides) {
+  const row = lookRow(overrides);
   const root = fixture(t, { row: false });
   json(root, "eval-looks.json", { looks: [row, { ...row, look: 2 }] });
   return runDefaultRoot(copyGate(root), ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
 }
 
 test("--pre-tag refuses a third look after two non-shippable rows for the same commit", (t) => {
-  const red = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fail", exitCode: 1, integrity: "pass", commit: SHA };
-  const run = runTwoLooks(t, red);
+  const run = runTwoLooks(t, { verdict: "fail", exitCode: 1 });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /two non-shippable looks/);
   assert.match(run.stderr, /fix the code/);
@@ -158,16 +161,14 @@ test("--pre-tag refuses a third look after two non-shippable rows for the same c
 });
 
 test("--pre-tag points at the environment when the last look failed ledger integrity", (t) => {
-  const row = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "failed", commit: SHA };
-  const run = runTwoLooks(t, row);
+  const run = runTwoLooks(t, { integrity: "failed" });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /fix the environment\/ledger integrity/);
   assert.doesNotMatch(run.stderr, /fix the code/);
 });
 
 test("--pre-tag points at the baseline when the last look is a fingerprint mismatch", (t) => {
-  const row = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fingerprint_mismatch", exitCode: 12, integrity: "pass", commit: SHA };
-  const run = runTwoLooks(t, row);
+  const run = runTwoLooks(t, { verdict: "fingerprint_mismatch", exitCode: 12 });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /rebuild the baseline or fingerprints/);
   assert.doesNotMatch(run.stderr, /fix the code/);
