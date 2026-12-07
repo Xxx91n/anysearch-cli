@@ -57,6 +57,25 @@ Branch protection on `main` blocks merging only while a review conversation is u
 - `packages/store` 的叶模块都收 `Database` 句柄、不各开连接；`SqliteSessionStore` 是门面，端口方法留在类上，实现转调叶模块。
 - `providers/` holds per-provider notes and manual probes, one subfolder per provider id (`exa`/`tavily`/`anysearch`); a probe runs with plain `node <file>` from the repo root and stays out of the build. The one file at the root, `providers/probe-credentials.mjs`, is shared by all three probes: the `.ts` loader hook, the one `resolveSearchCredentials` call, and the value mask.
 
+## PI 版本与接入规则
+
+PI（`@earendil-works/pi-agent-core`、`pi-ai`、`pi-coding-agent`、`pi-telemetry`）是 anysearch 的 agent 内核（背景和完整决定见 #908）。日常改代码或升级 PI 照下面几条办：
+
+- **版本只写死在一个地方**：四个 PI 包必须用完全一样的精确版本号，不写 `^` 或 `~` 这类版本范围。版本号只在 `pnpm-workspace.yaml` 的 `catalog` 里写一次；四个子包的 `package.json`（`apps/cli`、`apps/mcp`、`packages/kernel`、`packages/store`）和 `pnpm-workspace.yaml` 的 `overrides` 全写 `catalog:`。升版时只改 `catalog` 那四行再重生成 `pnpm-lock.yaml`，别动子包的 `package.json`。自动检查靠 `node scripts/check-pi-version.mjs`（CI 的 `check-build` 会跑，本地 pre-push 不跑）和 `node scripts/ship-gate.mjs`（打出来的包里不许留着 `catalog:` 或 `workspace:`）；源码直接导入 `@earendil-works/*` 的允许名单由 `node scripts/check-pi-boundary.mjs` 守着（具体规则和数量见 `## How to run`）。
+- **什么时候升级**：不追上游每个小版本。下面三条谁先到就升：① 上游修了打到我们的 bug 或安全漏洞；② 落后上游最新稳定版满 3 个小版本（minor）；③ 正式实验开始前先升到一个稳妥的版本。平时每月花 10 分钟扫一眼上游更新说明；正式实验期间不升级，免得把实验数据搅乱；只有仓库所有者能拍板升级。
+- **升级怎么验收**：动手前先确认两件事——新版本已在 npm 发布满两天（`pnpm-workspace.yaml` 的 `minimumReleaseAge` 会拦下不满两天的包），且新版的 `CURRENT_SESSION_VERSION` 还是 `3`（如果涨成 `4` 就立刻停下来重新评估，升完就退不回去了）。升级改动放进一个 commit（`pnpm-workspace.yaml` 的四行 `catalog` 加 `pnpm-lock.yaml`），必须同时满足下面几条才算完成：
+  1. 重生成 `pnpm-lock.yaml` 后跑 `node scripts/dep-age-status.mjs` 确认退出 0（所有新进锁文件的包都过了发布等待期）；
+  2. 用候选版本跑完 `packages/kernel/test/` 下的 6 类 PI 边界测试（`pi-contract-*.test.ts`）以及 `pi-sdk-contract.test.ts`、`pi-hooks.test.ts`、`pi-session-strict*.test.ts`；
+  3. `pnpm -r check`、`pnpm gate`（本地代码必须先包含最新 `origin/main`）、CI 的 `check-build`、`node scripts/installed-acceptance.mjs` 全部通过（CI 绿只说明包能发，不代表行为都对）；
+  4. 人工实测 5 项全打勾：openai / anthropic / google 三个官方厂商在 PI 目录里的模型都能正常识别、chat / messages / responses 三种自定义端点协议可用、旧版本会话记录能续聊、强制跑一次上下文压缩、对话跑到一半中途取消（abort）；
+  5. 证据和说明记进当次升级票。
+- **怎么回滚**：只要 `CURRENT_SESSION_VERSION` 没变，老版本就能读新版写的会话记录，不需要迁移数据。升级后一天内拿不到全绿就直接退回：`git revert <升级提交>` → `pnpm install --frozen-lockfile` → `pnpm gate`，不要让 `main` 一直挂着红灯。
+- **会话记录格式必须完全一致**：磁盘上的目录扫描、确认哪个文件归这段会话、打开前的**记录判决**（`judgePiSessionRecord`）、拿到写锁后裁掉**断尾**（最后没写完的那一截）、会话被占用或另开一份（fork）时复制完整副本，全部集中在 `packages/kernel/src/pi-session-record.ts`；正常打开、追加消息、压缩和崩溃恢复继续调 PI 公开的 `SessionManager` 方法。格式版本按严格相等（`===`）检查（`PI_SESSION_FORMAT_VERSION` 目前为 `3`，对照 `CURRENT_SESSION_VERSION`），11 种记录类型（entry）在编译期靠 `SessionEntry["type"]` 逐个列全锁死（上游新增类型时 `pnpm -r check` 会直接报错），首次加载 SDK 时再由 `packages/kernel/src/pi-sdk.ts` 的 `assertPiSdkCompatibility` 核对版本和必需方法。遇到版本高了或低了、出现不认识的记录类型、文件头/文件名/**显式会话句柄**三者对不上，一律拒绝续聊，原文件一个字节都不改，不自动迁移也不悄悄新建空对话；`ans chat --list` 照常只读列出并标明原因。
+- **agent 钩子只留 `finishTurn`**：`packages/kernel/src/pi-runtime.ts` 在 `createAgentSession` 之后只改写 `agent.finishTurn` 这一个钩子，不再往别的钩子打补丁；往下一轮塞补搜结果走 PI 官方的 `pi.on("context")` 事件（只改这一轮发给模型的消息，不改写会话记录）。四道保护不能撤：按公开类型读写、不用 `as any`；改写前先确认 `finishTurn` 可写且原值是函数；保留 `packages/kernel/test/pi-hooks.test.ts` 的四条真会话端到端测试；正常跑完一轮却一次没触发 `finishTurn` 时直接报错，不能假装正常。
+- **模型列表直接跟 PI 目录走**：不在仓库里手写固定模型表。`ans llm models [provider]` 直接读当前 PI 自带的模型目录并显示上下文窗口；`ans llm` 只展示厂商和授权状态；`ans llm set <provider> <model>` 必须写清模型名，连官方接口时当场核对目录、没有就报错；配了成对的自定义端点（环境变量 `ANS_LLM_BASE_URL` + `ANS_LLM_API`，或用户配置文件 `[llm]` 的 `base_url` + `api`）才跳过目录核对、允许填任意模型名，只配地址不配 `api` 会直接报错退出。上下文窗口默认用目录里的数值，需要调整时用 `ANS_LLM_CONTEXT_WINDOW` 覆盖。
+- **上游新功能只接真正有用的**：只有满足两条之一才接——能直接删掉我们自己写的一段等价代码，或者能直接修掉一个已经确认要修的实际问题或功能空缺。新功能不拿来当升级理由，也不为了接新功能去直接导入原本只是间接依赖的包。
+- **单次升级记在升级票里**：这里只放长期有效的规矩；某一次升级具体升到哪版、哪天升的、接了或放弃了哪些上游新功能、跑过的命令和退出码、跳过的项、人工 5 项结果、以及回滚用的 commit SHA，全部记在当次升级票里（范本见 #905）。
+
 ## Docs
 - When a doc points at another place, write the file plus the section heading or the symbol name (`classifyProviderError`, `## Directory conventions`), never a line number: the line moves as the file grows and nothing turns red when it does (#420).
 - Evaluation evidence lives in `docs/eval/`, one file per batch of evidence, named `<topic>-<YYYY-MM-DD>.md`, and its evidence is not rewritten after it lands (pointer and typo fixes are fine). A Markdown card carries a one-line header (which ticket, which entry families, where the raw text came from) and five blocks: `## Trigger`, `## Method` (date, endpoint, the exact request body, no keys), `## Raw …` (verbatim), `## Evidence table`, `## Scope`. A raw JSON snapshot keeps its own name and sits beside its card. Never `.scratch/`: the corpus validator rejects any `provenance.ref` that lands there, because a clean checkout cannot resolve it. Three files already there sit outside this shape: `fact-coverage.md` and `request-timeout-budget.md` are how-to notes, and `quarantine-audit-2026-09-12.md` is an audit record.
