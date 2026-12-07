@@ -19,7 +19,6 @@ import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion } from "./release-tag.mjs";
-import { NODE_FLOOR } from "./runtime-floor.mjs";
 import { MCP_CONSTANT, mcpConstants, mcpFile, pluginManifest, relative, versionTargets, workspaceManifests } from "./version-targets.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -86,9 +85,8 @@ function run(argv) {
     return 2;
   }
 
-  // Refuse the drifts sync cannot write: a second MCP copy and a wrong Node
-  // floor are lockstep's job, and failing after the writes would leave a
-  // half-bumped checkout behind.
+  // Refuse the one drift sync cannot write: a second MCP copy. Engines and the
+  // rest of the lockstep rules run after the writes.
   const inline = mcpConstants(ROOT);
   for (const { file, message } of inline.unreadable) {
     process.stderr.write("sync-version: cannot read " + relative(ROOT, file) + ": " + message + "\n");
@@ -115,22 +113,6 @@ function run(argv) {
     } catch (error) {
       process.stderr.write("sync-version: cannot read " + relative(ROOT, target.file) + ": " + error.message + "\n");
       return 2;
-    }
-    if (target.kind === "json" && target.file !== pluginManifest(ROOT)) {
-      let pkg;
-      try {
-        pkg = JSON.parse(text);
-      } catch (error) {
-        process.stderr.write("sync-version: cannot parse " + relative(ROOT, target.file) + ": " + error.message + "\n");
-        return 2;
-      }
-      if (pkg.private !== true && pkg.engines?.node !== NODE_FLOOR) {
-        process.stderr.write(
-          "sync-version: " + relative(ROOT, target.file) + " has engines.node " +
-          JSON.stringify(pkg.engines?.node) + ", expected " + JSON.stringify(NODE_FLOOR) + "\n",
-        );
-        return 2;
-      }
     }
     const next = withVersion(text, target, expected);
     if (next === null) {

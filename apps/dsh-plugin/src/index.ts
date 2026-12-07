@@ -47,10 +47,11 @@ import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
 
 /** This package's version, read at runtime so the handshake cannot drift from package.json. */
-function readPkgVersion(): string {
+export function readPkgVersion(manifest: URL | string = new URL('../package.json', import.meta.url)): string {
   try {
-    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown };
-    if (typeof pkg.version === 'string' && pkg.version) return pkg.version;
+    const pkg = JSON.parse(readFileSync(manifest, 'utf8')) as unknown;
+    const version = pkg && typeof pkg === 'object' ? (pkg as { version?: unknown }).version : undefined;
+    if (typeof version === 'string' && version) return version;
     console.error('[anysearch] dsh plugin: package.json has no version; reporting 0.0.0');
     return '0.0.0';
   } catch (error) {

@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, name, inject, contextMessage } from '../src/index.js';
+import { apply, name, inject, contextMessage, readPkgVersion } from '../src/index.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PostToolDecision, PreToolDecision } from '@deepseek-ai/dsh-tools';
 
@@ -111,6 +111,25 @@ function exec(name: string, args: Record<string, unknown>, agent?: MockAgent) {
 test('exports: stable name + inject service list', () => {
   assert.equal(name, 'anysearch-dsh-plugin');
   assert.deepEqual([...inject].sort(), ['systemPrompt', 'tools']);
+});
+
+test('readPkgVersion falls back loudly instead of throwing', () => {
+  const original = console.error;
+  const errors: string[] = [];
+  console.error = (...args: unknown[]) => { errors.push(args.map(String).join(' ')); };
+  try {
+    for (const [file, content] of [['empty-package.json', '{}\n'], ['null-package.json', 'null\n']]) {
+      const manifest = join(tmp, file);
+      writeFileSync(manifest, content);
+      assert.equal(readPkgVersion(manifest), '0.0.0', file);
+      assert.match(errors.join('\n'), /has no version/, file);
+      errors.length = 0;
+    }
+    assert.equal(readPkgVersion(join(tmp, 'missing-package.json')), '0.0.0');
+    assert.match(errors.join('\n'), /cannot read package\.json/);
+  } finally {
+    console.error = original;
+  }
 });
 
 test('apply: mounts the hook surfaces + routing-card section', () => {

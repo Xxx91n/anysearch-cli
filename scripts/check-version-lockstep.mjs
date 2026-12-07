@@ -29,8 +29,6 @@ const ROOT = process.env.ANS_CHECK_VERSION_LOCKSTEP_ROOT
   ? path.resolve(process.env.ANS_CHECK_VERSION_LOCKSTEP_ROOT)
   : SCRIPT_ROOT;
 
-
-
 function check() {
   // The root version has one reader for the whole repo (release-tag.mjs); this check
   // adds only its own prefix and exit code on top of the reason that reader returns.

@@ -13,10 +13,6 @@ export function relative(root, file) {
   return path.relative(root, file).split(path.sep).join("/");
 }
 
-export function isFile(file) {
-  return Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-}
-
 /** Root first, then every apps/* and packages/* directory that holds a manifest. */
 export function workspaceManifests(root) {
   const manifests = [path.join(root, "package.json")];
@@ -32,7 +28,7 @@ export function workspaceManifests(root) {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const file = path.join(dir, entry.name, "package.json");
-      if (isFile(file)) manifests.push(file);
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) manifests.push(file);
     }
   }
   return manifests;
