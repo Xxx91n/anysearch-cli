@@ -105,8 +105,10 @@ function placeGate(dir) {
 
 /** A clone that holds the script itself, the way a real checkout does. */
 function withScriptsIn(clone) {
-  copyScriptsInto(clone, { extra: ["package.json", "scripts/hooks/pre-push-user"] });
-  return join(clone, "scripts", "preflight-hooks.mjs");
+  return join(
+    copyScriptsInto(clone, { extra: ["package.json", "scripts/hooks/pre-push-user"] }),
+    "preflight-hooks.mjs",
+  );
 }
 
 test("package.json wires both commands to this script", () => {

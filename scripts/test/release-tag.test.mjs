@@ -57,11 +57,9 @@ function runGate(root, args, env = {}) {
 }
 
 /** The gate as it ships, with no ANS_RELEASE_GATE_ROOT: ROOT comes from the script's own
- * location, so copying scripts/ into a throwaway checkout is what puts that branch under test.
- * The shared fixture copies every top-level .mjs, so a new import cannot break this by omission. */
+ * location, so copying scripts/ into a throwaway checkout is what puts that branch under test. */
 function copyGate(root) {
-  copyScriptsInto(root);
-  return path.join(root, "scripts", "release-gate.mjs");
+  return path.join(copyScriptsInto(root), "release-gate.mjs");
 }
 
 /** Run a script with no root redirect, the way the release workflow does. */
