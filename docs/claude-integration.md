@@ -137,7 +137,9 @@ provider routes on, so only a URL or path written there counts; `ip.global` is a
 id, not a site. A bare domain counts as a host when its last label is a real
 TLD; file names (`main.py`), versions (`v1.2`), bare IPs, emails and `localhost`
 are left alone. That list is a committed IANA snapshot refreshed by
-`node packages/retriever/scripts/gen-tlds.mjs`.
+`node packages/retriever/scripts/gen-tlds.mjs`; its `--check` compares the TLD
+set, because IANA's version header moves almost daily without the set changing
+(#941).
 
 On the rewrite channel: `updatedInput` replaces the tool's whole input object,
 so whatever sets it has to send the unchanged fields along. It works without a
