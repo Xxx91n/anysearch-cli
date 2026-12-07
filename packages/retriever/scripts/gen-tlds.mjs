@@ -19,22 +19,26 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { IANA_URL, compareTldSets, parseIanaList, parseSnapshot, renderSnapshot } from "./tld-snapshot.mjs";
 
 const SOURCE = IANA_URL;
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src", "tlds.generated.ts");
 const REGENERATE = "run node packages/retriever/scripts/gen-tlds.mjs";
 
-/** The file named after `flag`, or undefined when the flag is absent. */
-function fileArg(flag) {
-  const at = process.argv.indexOf(flag);
-  if (at === -1) return undefined;
-  const value = process.argv[at + 1];
-  if (!value || value.startsWith("--")) {
-    console.error("gen-tlds: " + flag + " needs a file path");
-    process.exit(2);
-  }
-  return value;
+// Strict on purpose: `--chekc` used to read as "no --check", which fell through
+// to the write branch and overwrote the committed snapshot. A flag the script
+// does not know is a mistake, never a request to regenerate.
+let options;
+try {
+  ({ values: options } = parseArgs({
+    options: { check: { type: "boolean" }, source: { type: "string" } },
+    strict: true,
+    allowPositionals: false,
+  }));
+} catch (e) {
+  console.error("gen-tlds: " + (e instanceof Error ? e.message : String(e)));
+  process.exit(2);
 }
 
 /** "a, b, c" — the first few, then how many were left out. */
@@ -44,8 +48,8 @@ function sample(tlds) {
 }
 
 let text;
-const sourceFile = fileArg("--source");
-if (sourceFile && !process.argv.includes("--check")) {
+const sourceFile = options.source;
+if (sourceFile && options.check !== true) {
   // A refresh always reads IANA: letting a local file overwrite the committed
   // snapshot would put a second, unreviewed way into the tree.
   console.error("gen-tlds: --source only works with --check");
@@ -80,7 +84,7 @@ try {
   process.exit(2);
 }
 
-if (process.argv.includes("--check")) {
+if (options.check === true) {
   let current;
   try {
     current = readFileSync(OUT, "utf8");

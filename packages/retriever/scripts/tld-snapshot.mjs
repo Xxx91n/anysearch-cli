@@ -4,6 +4,17 @@
 // import — a test that reaches IANA is a test that goes red when IANA is slow.
 const HEADER = /^#\s*Version\s+(\S+?),\s*Last Updated\s+(.+)$/i;
 
+// The shape TLD_SNAPSHOT_VERSION promises, and the one the snapshot reader
+// insists on. Both sides read it from here, so a generator can never write a
+// value its own --check would call unreadable.
+const IANA_VERSION = /^\d{10}$/;
+
+function assertIanaVersion(version, where) {
+  if (!IANA_VERSION.test(version)) {
+    throw new Error(where + " is not a 10-digit IANA version: " + version);
+  }
+}
+
 /** Where the root zone is published, and what the generated file cites. */
 export const IANA_URL = "https://data.iana.org/TLD/tlds-alpha-by-domain.txt";
 
@@ -26,6 +37,7 @@ export function parseIanaList(text) {
   const header = lines[0] ?? "";
   const version = HEADER.exec(header);
   if (!version) throw new Error("cannot read the version header: " + header);
+  assertIanaVersion(version[1], "the version header");
   const tlds = lines.slice(1).map((line) => line.toLowerCase()).sort();
   if (tlds.length < MIN_ENTRIES) {
     throw new Error("only " + tlds.length + " entries — refusing to trust a truncated list");
@@ -67,11 +79,7 @@ export function renderSnapshot({ version, lastUpdated, tlds }) {
 export function parseSnapshot(text) {
   const version = /export const TLD_SNAPSHOT_VERSION = "([^"]*)";/.exec(text);
   if (!version) throw new Error("cannot find TLD_SNAPSHOT_VERSION in the committed snapshot");
-  // The version is the one thing in this file nothing else validates: the gate
-  // only reads the set, and the format test lives in another package.
-  if (!/^\d{10}$/.test(version[1])) {
-    throw new Error("TLD_SNAPSHOT_VERSION is not a 10-digit IANA version: " + version[1]);
-  }
+  assertIanaVersion(version[1], "TLD_SNAPSHOT_VERSION");
   const decl = text.indexOf("export const TLD_SNAPSHOT:");
   const open = decl === -1 ? -1 : text.indexOf("new Set([", decl);
   const close = open === -1 ? -1 : text.indexOf("]);", open);

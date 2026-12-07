@@ -121,9 +121,25 @@ test("--check exits 2 when the source cannot be read", (t) => {
   assert.match(stderr, /gen-tlds: cannot read/);
 });
 
+test("a version header IANA writes in another shape is refused, so generation cannot write it", () => {
+  assert.throws(() => parseIanaList(ianaText(committed.tlds, "2026-12-07")), /the version header is not a 10-digit IANA version: 2026-12-07/);
+});
+
 test("--source is refused outside --check, so a refresh always reads IANA", (t) => {
   const source = writeIana(t, ianaText(committed.tlds));
   const result = spawnSync(process.execPath, [CLI, "--source", source], { encoding: "utf8", timeout: 60_000 });
   assert.equal(result.status, 2);
   assert.match(String(result.stderr), /--source only works with --check/);
+});
+
+test("a mistyped flag stops the run instead of regenerating the snapshot", () => {
+  const result = spawnSync(process.execPath, [CLI, "--chekc"], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 2);
+  assert.match(String(result.stderr), /Unknown option '--chekc'/);
+});
+
+test("a stray argument stops the run too", () => {
+  const result = spawnSync(process.execPath, [CLI, "check"], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 2);
+  assert.match(String(result.stderr), /Unexpected argument 'check'/);
 });
