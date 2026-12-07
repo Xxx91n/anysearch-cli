@@ -136,6 +136,38 @@ test("a write failure names the file and reports what was already written", (t) 
   }
 });
 
+test("a write failure on the first target reports written: none", (t) => {
+  const root = fixture(t);
+  const file = path.join(root, "package.json");
+  const original = readFileSync(file, "utf8");
+  try {
+    chmodSync(file, 0o444);
+  } catch {
+    t.skip("cannot change file permissions here");
+    return;
+  }
+  try {
+    let enforced = false;
+    try {
+      writeFileSync(file, original);
+    } catch {
+      enforced = true;
+    }
+    if (!enforced) {
+      t.skip("this machine does not enforce file permissions (Windows)");
+      return;
+    }
+    const result = run(root, ["9.9.9"]);
+    assert.equal(result.status, 2, result.stdout + result.stderr);
+    assert.match(result.stderr, /cannot write package\.json/);
+    assert.match(result.stderr, /written: none; not written: package\.json/);
+    assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
+  } finally {
+    chmodSync(file, 0o644);
+    writeFileSync(file, original);
+  }
+});
+
 test("an invalid version and --check with a version both exit 2", (t) => {
   const root = fixture(t);
   assert.equal(run(root, ["not-a-version"]).status, 2);
