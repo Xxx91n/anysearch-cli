@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { compareTldSets, parseIanaList, parseSnapshot, renderSnapshot } from "../scripts/tld-snapshot.mjs";
+import { IANA_URL, compareTldSets, parseIanaList, parseSnapshot, renderSnapshot } from "../scripts/tld-snapshot.mjs";
 
 const CLI = fileURLToPath(new URL("../scripts/gen-tlds.mjs", import.meta.url));
 const COMMITTED = fileURLToPath(new URL("../src/tlds.generated.ts", import.meta.url));
@@ -32,7 +32,7 @@ function writeIana(t, text) {
   return file;
 }
 
-function check(t, args) {
+function check(args) {
   const result = spawnSync(process.execPath, [CLI, "--check", ...args], { encoding: "utf8", timeout: 60_000 });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -70,6 +70,24 @@ test("the snapshot reads back as the set and version that were written", () => {
   assert.deepEqual(parseSnapshot(written), { version: "2099010100", tlds: committed.tlds });
 });
 
+test("the header comment and the constant say the same version", () => {
+  const written = renderSnapshot({ version: "2099010100", lastUpdated: "Thu Jan  1 07:07:01 2099 UTC", tlds: committed.tlds });
+  assert.ok(written.includes("// Version: 2099010100 (last updated Thu Jan  1 07:07:01 2099 UTC)"), "header names the version");
+  assert.ok(written.includes('export const TLD_SNAPSHOT_VERSION = "2099010100";'), "constant matches the header");
+  assert.ok(written.includes("// Source: " + IANA_URL), "header cites the source");
+});
+
+test("the committed file's header and constant name the same version", () => {
+  const header = /^\/\/ Version: (\S+) /m.exec(readFileSync(COMMITTED, "utf8"));
+  assert.ok(header, "the committed snapshot names a version in its header");
+  assert.equal(header[1], committed.version, "header comment and TLD_SNAPSHOT_VERSION agree");
+});
+
+test("a snapshot whose version is not an IANA version is unreadable", () => {
+  const written = renderSnapshot({ version: "2099010100", lastUpdated: "Thu Jan  1 07:07:01 2099 UTC", tlds: committed.tlds });
+  assert.throws(() => parseSnapshot(written.replace('"2099010100";', '"latest";')), /not a 10-digit IANA version: latest/);
+});
+
 test("a snapshot without the generated shape is unreadable, not empty", () => {
   assert.throws(() => parseSnapshot("export const TLD_SNAPSHOT: ReadonlySet<string> = new Set([]);\n"), /TLD_SNAPSHOT_VERSION/);
   assert.throws(() => parseSnapshot('export const TLD_SNAPSHOT_VERSION = "2099010100";\n'), /TLD_SNAPSHOT/);
@@ -77,14 +95,14 @@ test("a snapshot without the generated shape is unreadable, not empty", () => {
 
 test("--check exits 0 when only IANA's version header moved", (t) => {
   const source = writeIana(t, ianaText(committed.tlds, "2099010100"));
-  const { status, stdout, stderr } = check(t, ["--source", source]);
+  const { status, stdout, stderr } = check(["--source", source]);
   assert.equal(status, 0, stderr);
-  assert.match(stdout, /snapshot is current \(1435 TLDs/);
+  assert.ok(stdout.includes("snapshot is current (" + committed.tlds.length + " TLDs"), stdout);
 });
 
 test("--check exits 1 and says to regenerate when the set grew", (t) => {
   const source = writeIana(t, ianaText([...committed.tlds, "zzz-example"]));
-  const { status, stderr } = check(t, ["--source", source]);
+  const { status, stderr } = check(["--source", source]);
   assert.equal(status, 1);
   assert.match(stderr, /snapshot is stale — \+1 added \(zzz-example\)/);
   assert.match(stderr, /run node packages\/retriever\/scripts\/gen-tlds\.mjs/);
@@ -92,13 +110,20 @@ test("--check exits 1 and says to regenerate when the set grew", (t) => {
 
 test("--check exits 1 when the set shrank", (t) => {
   const source = writeIana(t, ianaText(committed.tlds.filter((x) => x !== "com")));
-  const { status, stderr } = check(t, ["--source", source]);
+  const { status, stderr } = check(["--source", source]);
   assert.equal(status, 1);
   assert.match(stderr, /-1 removed \(com\)/);
 });
 
 test("--check exits 2 when the source cannot be read", (t) => {
-  const { status, stderr } = check(t, ["--source", path.join(os.tmpdir(), "ans-gen-tlds-missing.txt")]);
+  const { status, stderr } = check(["--source", path.join(os.tmpdir(), "ans-gen-tlds-missing.txt")]);
   assert.equal(status, 2);
   assert.match(stderr, /gen-tlds: cannot read/);
+});
+
+test("--source is refused outside --check, so a refresh always reads IANA", (t) => {
+  const source = writeIana(t, ianaText(committed.tlds));
+  const result = spawnSync(process.execPath, [CLI, "--source", source], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(result.status, 2);
+  assert.match(String(result.stderr), /--source only works with --check/);
 });

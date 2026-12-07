@@ -30,7 +30,8 @@ jobs:
       # Stale means the TLD set changed. IANA rewrites its version header almost
       # every day without touching the list, and that alone is not stale (#941).
       # Exit 2 means an input could not be read: IANA was unreachable or returned
-      # junk, or the committed snapshot file itself is missing/unreadable. Rerun
-      # after fixing the network; restore the snapshot from git if it is gone.
+      # junk, or the committed snapshot is missing, unreadable or not in the
+      # generated shape. Rerun after fixing the network; regenerate the snapshot
+      # (or restore it from git) when the snapshot is the input that failed.
       - name: compare the committed snapshot with IANA
         run: node packages/retriever/scripts/gen-tlds.mjs --check

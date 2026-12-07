@@ -4,20 +4,24 @@
 // has to answer offline, and a network round trip inside it would turn every
 // tool call into a timeout risk. Updating it is a PR, so the change is reviewable.
 //
-// Usage: node packages/retriever/scripts/gen-tlds.mjs [--check] [--source <file>]
+// Usage: node packages/retriever/scripts/gen-tlds.mjs [--check [--source <file>]]
 //   --check writes nothing and exits 1 when the committed snapshot no longer
 //   holds the same TLDs as IANA, so it can run on a machine that has network
 //   without touching the tree. Only the set is compared: IANA moves the version
 //   header every day even when nothing was added or removed, and comparing whole
 //   files turned that into a false alarm every Monday (#941).
-//   --source reads the list from a file instead of IANA, so both verdicts can be
-//   pinned in a test without the network.
+//   --source reads the list from a file instead of IANA, so both --check
+//   verdicts can be pinned in a test without the network.
+//
+// Exit codes: 0 = the snapshot matches (or was written), 1 = the committed set
+// is stale, 2 = an input could not be read, the list was junk, or the flags made
+// no sense.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compareTldSets, parseIanaList, parseSnapshot, renderSnapshot } from "./tld-snapshot.mjs";
+import { IANA_URL, compareTldSets, parseIanaList, parseSnapshot, renderSnapshot } from "./tld-snapshot.mjs";
 
-const SOURCE = "https://data.iana.org/TLD/tlds-alpha-by-domain.txt";
+const SOURCE = IANA_URL;
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "src", "tlds.generated.ts");
 const REGENERATE = "run node packages/retriever/scripts/gen-tlds.mjs";
 
@@ -41,6 +45,12 @@ function sample(tlds) {
 
 let text;
 const sourceFile = fileArg("--source");
+if (sourceFile && !process.argv.includes("--check")) {
+  // A refresh always reads IANA: letting a local file overwrite the committed
+  // snapshot would put a second, unreviewed way into the tree.
+  console.error("gen-tlds: --source only works with --check");
+  process.exit(2);
+}
 if (sourceFile) {
   try {
     text = readFileSync(sourceFile, "utf8");
