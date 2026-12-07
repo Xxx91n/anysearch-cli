@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
+import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(scripts, "..");
@@ -104,15 +105,10 @@ function placeGate(dir) {
 
 /** A clone that holds the script itself, the way a real checkout does. */
 function withScriptsIn(clone) {
-  mkdirSync(join(clone, "scripts", "hooks"), { recursive: true });
-  copyFileSync(join(repoRoot, "package.json"), join(clone, "package.json"));
-  // Every module the copy imports, so a new relative import in the script cannot
-  // leave this fixture short of a file.
-  for (const name of readdirSync(scripts)) {
-    if (name.endsWith(".mjs")) copyFileSync(join(scripts, name), join(clone, "scripts", name));
-  }
-  copyFileSync(join(repoRoot, "scripts", "hooks", "pre-push-user"), join(clone, "scripts", "hooks", "pre-push-user"));
-  return join(clone, "scripts", "preflight-hooks.mjs");
+  return join(
+    copyScriptsInto(clone, { extra: ["package.json", "scripts/hooks/pre-push-user"] }),
+    "preflight-hooks.mjs",
+  );
 }
 
 test("package.json wires both commands to this script", () => {

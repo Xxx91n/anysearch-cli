@@ -4,12 +4,13 @@
 // exit codes are 0 consistent / 1 divergent / 2 could not check.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { readRootVersion, tagVersionProblem } from "../release-tag.mjs";
+import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
 const KEY = "aaaa:bbbb";
@@ -56,15 +57,9 @@ function runGate(root, args, env = {}) {
 }
 
 /** The gate as it ships, with no ANS_RELEASE_GATE_ROOT: ROOT comes from the script's own
- * location, so copying scripts/ into a throwaway checkout is what puts that branch under test.
- * Every top-level .mjs is copied, so a new import between them cannot break this by omission. */
+ * location, so copying scripts/ into a throwaway checkout is what puts that branch under test. */
 function copyGate(root) {
-  const scripts = path.dirname(GATE);
-  mkdirSync(path.join(root, "scripts"), { recursive: true });
-  for (const entry of readdirSync(scripts)) {
-    if (entry.endsWith(".mjs")) copyFileSync(path.join(scripts, entry), path.join(root, "scripts", entry));
-  }
-  return path.join(root, "scripts", "release-gate.mjs");
+  return path.join(copyScriptsInto(root), "release-gate.mjs");
 }
 
 /** Run a script with no root redirect, the way the release workflow does. */

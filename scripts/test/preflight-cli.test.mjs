@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -23,9 +22,9 @@ import { CLOSE_CAP_MS, DUMP_FLUSH_MS, FLUSH_MS } from "../preflight-timings.mjs"
 import { RETRY_LIMIT, writeStderr } from "../preflight-stderr.mjs";
 import { assertOwnRepo } from "./preflight-git-fixture.mjs";
 import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
+import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
-const scripts = join(dirname(fileURLToPath(import.meta.url)), "..");
-const repoRoot = join(scripts, "..");
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 // A stand-in for the files the gate's groups look for: one trivial test each,
 // except the first, which holds two — so "N tests in M groups" cannot pass when
@@ -1098,22 +1097,7 @@ async function withWorkspace(options = {}, run) {
 function makeWorkspace({ changed, pushed, echoArgs = false, pnpm, files, extraPackages, workspace = true } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ans-preflight-ws-"));
   const bin = mkdtempSync(join(tmpdir(), "ans-preflight-bin-"));
-  mkdirSync(join(root, "scripts"));
-  for (const name of [
-    "preflight-test.mjs",
-    "check-workflows.mjs",
-    "preflight-flush.mjs",
-    "preflight-change.mjs",
-    "preflight-git.mjs",
-    "preflight-plan.mjs",
-    "preflight-command.mjs",
-    "preflight-node.mjs",
-    "preflight-output.mjs",
-    "preflight-stderr.mjs",
-    "preflight-timings.mjs",
-  ]) {
-    copyFileSync(join(scripts, name), join(root, "scripts", name));
-  }
+  copyScriptsInto(root);
   for (const [name, content] of Object.entries(files ?? {})) write(join(root, name), content);
   // The gate refuses a full run without the parsers its shared judgments
   // resolve, so the fixture ships both in the layout pnpm uses.
