@@ -146,6 +146,6 @@ function run(argv) {
 try {
   process.exitCode = run(process.argv.slice(2));
 } catch (error) {
-  process.stderr.write("sync-version: cannot update the checkout: " + error.message + "\n");
+  process.stderr.write("sync-version: cannot sync the checkout: " + error.message + "\n");
   process.exitCode = 2;
 }
