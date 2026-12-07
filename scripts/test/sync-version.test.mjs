@@ -122,6 +122,10 @@ test("a write failure names the file and reports what was already written", (t) 
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(result.stderr, /cannot write apps\/cli\/package\.json/);
     assert.match(result.stderr, /written: package\.json/);
+    const notWritten = result.stderr.split("\n").find((line) => line.includes("not written:"));
+    assert.ok(notWritten, result.stderr);
+    assert.ok(notWritten.includes("apps/cli/package.json"), notWritten);
+    assert.ok(notWritten.includes("packages/kernel/package.json"), notWritten);
     assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "9.9.9");
     assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
   } finally {
