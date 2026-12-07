@@ -3,12 +3,13 @@
 // not run), which files discovery finds, and the cases that have to go red.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { gitEnv } from "../preflight-git.mjs";
+import { makeUnreadable } from "./permissions-fixture.mjs";
 
 const CLI = fileURLToPath(new URL("../check-skills.mjs", import.meta.url));
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -191,24 +192,19 @@ test("the skill this repository ships passes", () => {
 // A file the checker cannot read is "could not check" (exit 2), not "this skill
 // is broken" (exit 1); the two are read differently by whoever sees the red run.
 test("an unreadable SKILL.md is reported apart and exits 2", (t) => {
-  if (process.platform === "win32") {
-    t.skip("Windows permissions do not deny a read this way");
-    return;
-  }
   const root = withRoot(t);
   const dir = skill(root, "locked", "name: locked\ndescription: Use when the file cannot be read.");
   const file = path.join(dir, "SKILL.md");
-  // No restore hook: deleting a 000-mode file only needs write permission on its
-  // directory, and a hook registered here would run after the cleanup hook.
-  chmodSync(file, 0o000);
-  if (!denies(() => readFileSync(file))) {
-    t.skip("this user can read a 000-mode file (root); the branch needs a denied read");
-    return;
+  const restore = makeUnreadable(t, file);
+  if (!restore) return;
+  try {
+    const result = check([dir]);
+    assert.equal(result.code, 2, result.stdout + result.stderr);
+    assert.match(result.stdout, /\[ERROR\] .*locked[/\\]SKILL\.md/);
+    assert.match(result.stdout, /1 could not be read/);
+  } finally {
+    restore();
   }
-  const result = check([dir]);
-  assert.equal(result.code, 2, result.stdout + result.stderr);
-  assert.match(result.stdout, /\[ERROR\] .*locked[/\\]SKILL\.md/);
-  assert.match(result.stdout, /1 could not be read/);
 });
 
 // The push gate exports GIT_DIR in a linked worktree; a checker that honoured it
