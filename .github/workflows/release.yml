@@ -93,7 +93,7 @@ jobs:
       - name: decision-grade eval on the tagged commit (spends one OF look)
         run: node scripts/release-gate.mjs --pre-tag
 
-      - name: assert the tag and this tag's verdict
+      - name: assert the tag and the verdict it recorded
         run: node scripts/release-gate.mjs --post-tag
 
       # Design: a failed push fails the release. The next look number comes from
