@@ -5,9 +5,7 @@ import { fileURLToPath } from "node:url";
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(scripts, "..");
 
-// Copy only the top-level scripts/*.mjs, which is what the spawned scripts
-// resolve through a relative import. A subdirectory file or a non-.mjs companion
-// (scripts/probe-job.ps1) has to be named in `extra`, by repository-relative path.
+// Only top-level scripts/*.mjs; anything else goes in `extra`, by repository-relative path.
 export function copyScriptsInto(root, { extra = [] } = {}) {
   const modules = readdirSync(scripts).filter((name) => name.endsWith(".mjs"));
   const target = join(root, "scripts");
