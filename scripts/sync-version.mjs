@@ -19,7 +19,7 @@ import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion } from "./release-tag.mjs";
-import { MCP_CONSTANT, mcpConstants, mcpFile, pluginManifest, relative, versionTargets, workspaceManifests } from "./version-targets.mjs";
+import { MCP_CONSTANT, mcpConstants, mcpFile, relative, versionTargets, workspaceManifests } from "./version-targets.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.ANS_SYNC_VERSION_ROOT
@@ -122,8 +122,21 @@ function run(argv) {
     if (next !== text) writes.push({ file: target.file, text: next });
   }
 
-  for (const { file, text } of writes) {
-    fs.writeFileSync(file, text);
+  const written = [];
+  for (let i = 0; i < writes.length; i += 1) {
+    const { file, text } = writes[i];
+    try {
+      fs.writeFileSync(file, text);
+    } catch (error) {
+      const pending = writes.slice(i).map((entry) => relative(ROOT, entry.file));
+      process.stderr.write("sync-version: cannot write " + relative(ROOT, file) + ": " + error.message + "\n");
+      process.stderr.write(
+        "sync-version: written: " + (written.length ? written.join(", ") : "none") +
+        "; not written: " + pending.join(", ") + "\n",
+      );
+      return 2;
+    }
+    written.push(relative(ROOT, file));
     process.stdout.write("updated " + relative(ROOT, file) + "\n");
   }
   process.stdout.write(writes.length + " file" + (writes.length === 1 ? "" : "s") + " updated to " + expected + "\n");
@@ -133,6 +146,6 @@ function run(argv) {
 try {
   process.exitCode = run(process.argv.slice(2));
 } catch (error) {
-  process.stderr.write("sync-version: cannot read the checkout: " + error.message + "\n");
+  process.stderr.write("sync-version: cannot update the checkout: " + error.message + "\n");
   process.exitCode = 2;
 }
