@@ -97,27 +97,38 @@ test("a second MCP_CLIENT_VERSION copy exits 2 before writing", (t) => {
   assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "1.2.3");
 });
 
-test("a write failure names the file and reports what was already written", (t) => {
-  const root = fixture(t);
-  const file = path.join(root, "apps/cli/package.json");
+/** Make a file read-only and prove the platform enforces it; returns a restore function or null when skipped. */
+function readOnly(t, file) {
   const original = readFileSync(file, "utf8");
   try {
     chmodSync(file, 0o444);
   } catch {
     t.skip("cannot change file permissions here");
-    return;
+    return null;
   }
+  let enforced = false;
   try {
-    let enforced = false;
-    try {
-      writeFileSync(file, original);
-    } catch {
-      enforced = true;
-    }
-    if (!enforced) {
-      t.skip("this machine does not enforce file permissions (Windows)");
-      return;
-    }
+    writeFileSync(file, original);
+  } catch {
+    enforced = true;
+  }
+  if (!enforced) {
+    chmodSync(file, 0o644);
+    t.skip("this machine does not enforce file permissions (Windows)");
+    return null;
+  }
+  return () => {
+    chmodSync(file, 0o644);
+    writeFileSync(file, original);
+  };
+}
+
+test("a write failure names the file and reports what was already written", (t) => {
+  const root = fixture(t);
+  const file = path.join(root, "apps/cli/package.json");
+  const restore = readOnly(t, file);
+  if (!restore) return;
+  try {
     const result = run(root, ["9.9.9"]);
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(result.stderr, /cannot write apps\/cli\/package\.json/);
@@ -130,41 +141,27 @@ test("a write failure names the file and reports what was already written", (t) 
     assert.ok(pending.includes("packages/kernel/package.json"), notWritten);
     assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "9.9.9");
     assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
+    assert.equal(JSON.parse(readFileSync(path.join(root, "apps/plugin/.claude-plugin/plugin.json"), "utf8")).version, "1.2.3");
   } finally {
-    chmodSync(file, 0o644);
-    writeFileSync(file, original);
+    restore();
   }
 });
 
 test("a write failure on the first target reports written: none", (t) => {
   const root = fixture(t);
   const file = path.join(root, "package.json");
-  const original = readFileSync(file, "utf8");
+  const restore = readOnly(t, file);
+  if (!restore) return;
   try {
-    chmodSync(file, 0o444);
-  } catch {
-    t.skip("cannot change file permissions here");
-    return;
-  }
-  try {
-    let enforced = false;
-    try {
-      writeFileSync(file, original);
-    } catch {
-      enforced = true;
-    }
-    if (!enforced) {
-      t.skip("this machine does not enforce file permissions (Windows)");
-      return;
-    }
     const result = run(root, ["9.9.9"]);
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(result.stderr, /cannot write package\.json/);
     assert.match(result.stderr, /written: none; not written: package\.json/);
-    assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
+    for (const rel of ["package.json", "apps/cli/package.json", "packages/kernel/package.json", "apps/plugin/.claude-plugin/plugin.json"]) {
+      assert.equal(JSON.parse(readFileSync(path.join(root, rel), "utf8")).version, "1.2.3", rel);
+    }
   } finally {
-    chmodSync(file, 0o644);
-    writeFileSync(file, original);
+    restore();
   }
 });
 
