@@ -102,7 +102,7 @@ test("a write failure names the file and reports what was already written", (t) 
   const file = path.join(root, "apps/cli/package.json");
   const original = readFileSync(file, "utf8");
   try {
-    chmodSync(file, 0o000);
+    chmodSync(file, 0o444);
   } catch {
     t.skip("cannot change file permissions here");
     return;
