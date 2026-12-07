@@ -1,3 +1,17 @@
+## 0.3.0 — 2026-12-07（发版一条 tag 跑完；检索、深研、记忆与宿主接线的一批改动）
+
+一句话说清：**这个版本把发版改成「推 tag 就跑评测，绿了才发布」，同时收进 0.2.0 之后检索报告统一、深研每轮小报告、宿主接线、记忆与评测账本等改动。**
+
+### Changed
+
+- 全包版本 0.2.0 → 0.3.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION` + dsh 的内联 `clientInfo.version`，同一个 commit）。这个版本同时带上下面那些 Unreleased 条目。
+- **发版流程**：`.github/workflows/release.yml` 只由 `v*` tag push 触发；先等 tag commit 上的 CI 和 `ship-gate` 七条腿、核对 tag 版本，再跑 decision-grade 评测，账本落到 `release-ledger`，绿了才发布。`scripts/release-gate.mjs` 负责 tag/版本、复用条件和同一个 commit 两次不可发布 look 的上限。
+
+### Known limits
+
+- 第一次真实 tag 运行还没发生；七条腿和评测在 tag commit 上的行为只由本地测试和 workflow 形状证明。
+- 仓库里 Windows 上少数计时/性能断言偶发超时，tag 运行撞上会挡住发布，先重跑或修掉再发。
+
 ## Unreleased — 发版改成一条 tag 跑完
 
 一句话说清：**以前要先手动跑一次 pre-tag，等评测和七条腿，再人肉开 PR 把评测结果补进 main，最后才敢打 tag；现在推 tag 就是发版：七条腿和 tag 版本先验，评测在同一趟里跑，绿了才发布，评测结果自动落到 `release-ledger` 分支，不再要人补 PR。**
