@@ -99,7 +99,17 @@ test("a snapshot whose version is not an IANA version is unreadable", () => {
 
 test("a snapshot without the generated shape is unreadable, not empty", () => {
   assert.throws(() => parseSnapshot("export const TLD_SNAPSHOT: ReadonlySet<string> = new Set([]);\n"), /TLD_SNAPSHOT_VERSION/);
-  assert.throws(() => parseSnapshot('export const TLD_SNAPSHOT_VERSION = "2099010100";\n'), /version header/);
+  const header = "// Version: 2099010100 (last updated Thu Jan  1 07:07:01 2099 UTC)\n";
+  assert.throws(() => parseSnapshot(header + 'export const TLD_SNAPSHOT_VERSION = "2099010100";\n'), /TLD_SNAPSHOT/);
+});
+
+// A hand edit that drops the comment must not turn the weekly job red: --check
+// compares the set, and the set is still there.
+test("a snapshot missing its header comment still yields the set --check needs", () => {
+  const text = readFileSync(COMMITTED, "utf8").replace(/^\/\/ Version: .*$/m, "");
+  const parsed = parseSnapshot(text);
+  assert.equal(parsed.lastUpdated, undefined);
+  assert.deepEqual(parsed.tlds, committed.tlds);
 });
 
 test("--check exits 0 when only IANA's version header moved", (t) => {

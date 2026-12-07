@@ -46,8 +46,10 @@ export function parseIanaList(text) {
 }
 
 /**
- * The whole generated file, byte for byte. The version header is written here
- * and compared nowhere: it moves whenever IANA feels like it (#941).
+ * The whole generated file, byte for byte. `--check` never looks at the version
+ * header — it moves whenever IANA feels like it (#941) — so the only thing
+ * keeping this template honest is the test that re-renders the committed file
+ * and compares bytes.
  *
  * @param {{ version: string, lastUpdated: string, tlds: string[] }} snapshot
  * @returns {string}
@@ -73,21 +75,25 @@ export function renderSnapshot({ version, lastUpdated, tlds }) {
  * Read a committed snapshot back into the set it holds, without loading it:
  * `--check` runs on plain node, which cannot import the .ts file.
  *
+ * The header comment is optional: `--check` only needs the set and the version,
+ * and a missing comment is a hand edit, not a reason to call the snapshot stale.
+ * `lastUpdated` comes back undefined then, which the byte-identity test reads as
+ * "this file is no longer what the generator writes".
+ *
  * @param {string} text the contents of src/tlds.generated.ts
- * @returns {{ version: string, lastUpdated: string, tlds: string[] }}
+ * @returns {{ version: string, lastUpdated: string | undefined, tlds: string[] }}
  */
 export function parseSnapshot(text) {
   const version = /export const TLD_SNAPSHOT_VERSION = "([^"]*)";/.exec(text);
   if (!version) throw new Error("cannot find TLD_SNAPSHOT_VERSION in the committed snapshot");
   assertIanaVersion(version[1], "TLD_SNAPSHOT_VERSION");
   const header = /^\/\/ Version: \S+ \(last updated (.+)\)$/m.exec(text);
-  if (!header) throw new Error("cannot find the version header in the committed snapshot");
   const decl = text.indexOf("export const TLD_SNAPSHOT:");
   const open = decl === -1 ? -1 : text.indexOf("new Set([", decl);
   const close = open === -1 ? -1 : text.indexOf("]);", open);
   if (open === -1 || close === -1) throw new Error("cannot find the TLD_SNAPSHOT set in the committed snapshot");
   const tlds = [...text.slice(open, close).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-  return { version: version[1], lastUpdated: header[1], tlds };
+  return { version: version[1], lastUpdated: header?.[1], tlds };
 }
 
 /**
