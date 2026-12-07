@@ -4,7 +4,8 @@
 
 ### Changed
 
-- 全包版本 0.2.0 → 0.3.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION` + dsh 的内联 `clientInfo.version`，同一个 commit）。这个版本同时带上下面那些 Unreleased 条目。
+- 全包版本 0.2.0 → 0.3.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION`，同一个 commit）。这个版本同时带上下面那些 Unreleased 条目。
+- **版本号**：新增 `scripts/sync-version.mjs`，一条命令把根版本刷到 9 个 workspace 清单、`plugin.json` 和 `MCP_CLIENT_VERSION`，写完自己跑 `check-version-lockstep`；`check-version-lockstep` 现在也检查 `plugin.json`。dsh 的 `clientInfo.version` 改为运行时读自己的 `package.json`，不再手抄。
 - **发版流程**：`.github/workflows/release.yml` 只由 `v*` tag push 触发；先等 tag commit 上的 CI 和 `ship-gate` 七条腿、核对 tag 版本，再跑 decision-grade 评测，账本落到 `release-ledger`，绿了才发布。`scripts/release-gate.mjs` 负责 tag/版本、复用条件和同一个 commit 两次不可发布 look 的上限。
 
 ### Known limits

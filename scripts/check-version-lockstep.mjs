@@ -3,8 +3,9 @@
 //
 // The expected value is the root package.json version. Every workspace manifest
 // discovered under `apps/*` and `packages/*`, the retriever's
-// `MCP_CLIENT_VERSION` constant, and the dsh plugin's inline `clientInfo.version`
-// must match it. A publish-ready package must also declare the same
+// `MCP_CLIENT_VERSION` constant, and the committed Claude plugin manifest must
+// match it (the dsh plugin reads its own package.json at runtime, so it has no
+// inline copy left). A publish-ready package must also declare the same
 // `engines.node` floor; private packages are allowed a lower one.
 //
 // Usage:
@@ -29,7 +30,6 @@ const ROOT = process.env.ANS_CHECK_VERSION_LOCKSTEP_ROOT
 
 const WORKSPACE_DIRS = ["apps", "packages"];
 const MCP_CONSTANT = /^\s*export const MCP_CLIENT_VERSION\s*=\s*["']([^"']+)["']\s*;?\s*$/m;
-const DSH_INLINE = /name:\s*["']anysearch-dsh-plugin["'][^}]*?version:\s*["']([^"']+)["']/;
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".git"]);
 
 function relative(file) {
@@ -81,7 +81,6 @@ function typeScriptFiles(dir, found = []) {
 /** The inline copies under apps/* and packages/*: every .ts file is scanned, build output and .d.ts excluded, so test fixtures count too. */
 function inlineVersions() {
   const mcp = [];
-  const dsh = [];
   const unreadable = [];
   for (const group of WORKSPACE_DIRS) {
     for (const file of typeScriptFiles(path.join(ROOT, group))) {
@@ -94,11 +93,9 @@ function inlineVersions() {
       }
       const mcpMatch = text.match(MCP_CONSTANT);
       if (mcpMatch) mcp.push({ file, value: mcpMatch[1] });
-      const dshMatch = text.match(DSH_INLINE);
-      if (dshMatch) dsh.push({ file, value: dshMatch[1] });
     }
   }
-  return { mcp, dsh, unreadable };
+  return { mcp, unreadable };
 }
 
 function check() {
@@ -135,8 +132,15 @@ function check() {
     process.stderr.write("check-version-lockstep: no MCP_CLIENT_VERSION export found — refusing to pass with nothing checked\n");
     return 2;
   }
-  if (inline.dsh.length === 0) {
-    process.stderr.write("check-version-lockstep: no dsh inline client version found — refusing to pass with nothing checked\n");
+  const pluginFile = path.join(ROOT, "apps/plugin/.claude-plugin/plugin.json");
+  let plugin;
+  try {
+    plugin = JSON.parse(fs.readFileSync(pluginFile, "utf8"));
+  } catch (error) {
+    process.stderr.write(
+      "check-version-lockstep: cannot read apps/plugin/.claude-plugin/plugin.json: " + error.message +
+      " — refusing to pass\n",
+    );
     return 2;
   }
 
@@ -167,14 +171,14 @@ function check() {
   for (const { file, value } of inline.mcp) {
     if (value !== expected) fail(file, "MCP_CLIENT_VERSION " + JSON.stringify(value) + " != " + JSON.stringify(expected));
   }
-  for (const { file, value } of inline.dsh) {
-    if (value !== expected) fail(file, "inline client version " + JSON.stringify(value) + " != " + JSON.stringify(expected));
+  if (plugin.version !== expected) {
+    fail(pluginFile, "version " + JSON.stringify(plugin.version) + " != " + JSON.stringify(expected));
   }
 
   process.stdout.write(
     manifests.length + " package.json files, " +
     inline.mcp.length + " MCP client version" + (inline.mcp.length === 1 ? "" : "s") + ", " +
-    inline.dsh.length + " dsh inline version" + (inline.dsh.length === 1 ? "" : "s") + " checked, " +
+    "1 plugin.json checked, " +
     violations + " violation" + (violations === 1 ? "" : "s") +
     (unreadable > 0 ? ", " + unreadable + " unreadable" : "") + "\n",
   );

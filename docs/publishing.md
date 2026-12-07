@@ -33,8 +33,10 @@ before you try to save its trusted-publisher row.
 After the setup, the release sequence is:
 
 ```bash
-# 1. bump the root version and every workspace copy on a branch, commit, push, and
-#    merge to main after check-build and ship-gate are green
+# 1. node scripts/sync-version.mjs <version> on a branch; it rewrites the root
+#    manifest, every workspace copy, plugin.json and MCP_CLIENT_VERSION, then runs
+#    check-version-lockstep. Commit, push, and merge after check-build and ship-gate
+#    are green
 # 2. tag the merged commit (authorized step) — the tag must be v<root package.json version>
 git tag v0.0.4 && git push origin v0.0.4
 # 3. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
@@ -150,9 +152,11 @@ seal. Integrity assurance still comes from review and the gates above.
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
    `prepack` rebuilds its output during packing, so a pack never ships stale
    or missing `dist/` / `lib/`).
-2. Bump the root version and every workspace copy on a branch, commit, push, and
+2. On a branch, run `node scripts/sync-version.mjs <version>`; it writes the root
+   manifest, every workspace copy, `apps/plugin/.claude-plugin/plugin.json` and
+   `MCP_CLIENT_VERSION`, then runs `check-version-lockstep`. Commit, push, and
    merge to `main`; wait for `check-build` and `ship-gate` on that merge commit.
-   `check-version-lockstep` is the gate. Do not run `pnpm -r publish` by hand.
+   Do not run `pnpm -r publish` by hand.
 3. `git tag v<version> && git push origin v<version>` on the merged commit — the
    tag push runs the eval gate and publishes.
 

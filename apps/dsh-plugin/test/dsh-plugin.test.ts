@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, name, inject, contextMessage } from '../src/index.js';
@@ -444,6 +444,9 @@ test('native execute: MCP tools/call to /mcp carries kernel tool name + propagat
     const callReq = reqs.find((r) => r.body.includes('"tools/call"'));
     assert.ok(initReq, 'no MCP initialize handshake on the wire');
     assert.ok(callReq, 'no tools/call on the wire');
+    const init = JSON.parse(initReq.body) as { params: { clientInfo: { version: string } } };
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+    assert.equal(init.params.clientInfo.version, pkg.version);
     const call = JSON.parse(callReq.body) as { method: string; params: { name: string; arguments: Record<string, unknown> } };
     assert.equal(call.method, 'tools/call');
     assert.equal(call.params.name, 'search_web');

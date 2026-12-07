@@ -32,7 +32,7 @@ function check(root) {
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
-/** A clean checkout: root, one published app, one private package, both inline copies. */
+/** A clean checkout: root, one published app, one private package, the plugin manifest and the MCP constant. */
 function fixture(t, overrides = {}) {
   const {
     version = "1.2.3",
@@ -40,22 +40,22 @@ function fixture(t, overrides = {}) {
     cliFloor = NODE_FLOOR,
     kernelFloor = ">=22.0.0",
     mcp = version,
-    dsh = version,
+    plugin = version,
   } = overrides;
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-version-lockstep-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   json(root, "package.json", { name: "root", private: true, version });
   json(root, "apps/cli/package.json", { name: "@x/cli", version: cliVersion, engines: { node: cliFloor } });
   json(root, "packages/kernel/package.json", { name: "@x/kernel", private: true, version, engines: { node: kernelFloor } });
+  json(root, "apps/plugin/.claude-plugin/plugin.json", { name: "anysearch", version: plugin });
   write(root, "packages/retriever/src/providers/provider-facts.ts", `export const MCP_CLIENT_VERSION = "${mcp}";\n`);
-  write(root, "apps/dsh-plugin/src/index.ts", `const init = { clientInfo: { name: 'anysearch-dsh-plugin', version: '${dsh}' } };\n`);
   return root;
 }
 
-test("every manifest and both inline copies on the same version passes", (t) => {
+test("every manifest, the plugin manifest and the MCP constant on the same version passes", (t) => {
   const run = check(fixture(t));
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /3 package\.json files, 1 MCP client version, 1 dsh inline version checked, 0 violations/);
+  assert.match(run.stdout, /3 package\.json files, 1 MCP client version, 1 plugin\.json checked, 0 violations/);
 });
 
 test("a workspace manifest on another version exits 1 and names the file", (t) => {
@@ -70,10 +70,10 @@ test("the MCP client constant drifting exits 1", (t) => {
   assert.match(run.stdout, /\[FAIL\] packages\/retriever\/src\/providers\/provider-facts\.ts: MCP_CLIENT_VERSION "1\.2\.2" != "1\.2\.3"/);
 });
 
-test("the dsh inline client version drifting exits 1", (t) => {
-  const run = check(fixture(t, { dsh: "1.2.2" }));
+test("the committed plugin manifest drifting exits 1", (t) => {
+  const run = check(fixture(t, { plugin: "1.2.2" }));
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /\[FAIL\] apps\/dsh-plugin\/src\/index\.ts: inline client version "1\.2\.2" != "1\.2\.3"/);
+  assert.match(run.stdout, /\[FAIL\] apps\/plugin\/\.claude-plugin\/plugin\.json: version "1\.2\.2" != "1\.2\.3"/);
 });
 
 test("a publish-ready package must declare the shared Node floor", (t) => {
@@ -116,12 +116,12 @@ test("a checkout with no MCP constant exits 2", (t) => {
   assert.match(run.stderr, /no MCP_CLIENT_VERSION export found — refusing to pass with nothing checked/);
 });
 
-test("a checkout with no dsh inline version exits 2", (t) => {
+test("a checkout with no plugin manifest exits 2", (t) => {
   const root = fixture(t);
-  write(root, "apps/dsh-plugin/src/index.ts", "export const other = 1;\n");
+  rmSync(path.join(root, "apps/plugin/.claude-plugin/plugin.json"));
   const run = check(root);
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /no dsh inline client version found — refusing to pass with nothing checked/);
+  assert.match(run.stderr, /cannot read apps\/plugin\/\.claude-plugin\/plugin\.json/);
 });
 
 test("a checkout the scanner cannot read exits 2 instead of throwing", (t) => {

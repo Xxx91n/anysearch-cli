@@ -35,6 +35,7 @@ import type {
 } from '@deepseek-ai/dsh-tools';
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { KernelJsonSchemas, KernelToolDescriptions, type KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
 import { ANS_PROJECT_HEADER, encodeProjectHeader } from '@anysearch-cli/kernel/wire-headers';
 import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type HookInput } from '@anysearch-cli/plugin/hooks/core';
@@ -44,6 +45,9 @@ import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
 import { resolveServerToken } from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
+
+/** This package's version, read at runtime so the handshake cannot drift from package.json. */
+const PKG_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 /**
  * anysearch plugin producer kind for injected user messages (0.2.2 contract:
@@ -143,7 +147,7 @@ const channels = new Map<string, Promise<McpChannel | null>>();
 async function mcpHandshake(base: string, token: string): Promise<McpChannel | null> {
   const init = await callServer(base + '/mcp', token, {
     jsonrpc: '2.0', id: ++rpcSeq, method: 'initialize',
-    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'anysearch-dsh-plugin', version: '0.3.0' } },
+    params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'anysearch-dsh-plugin', version: PKG_VERSION } },
   }, { headers: { Accept: MCP_ACCEPT }, timeoutMs: 15_000 });
   const negotiated = (init?.result as { protocolVersion?: unknown } | undefined)?.protocolVersion;
   if (typeof negotiated !== 'string' || negotiated.length === 0) return null;
