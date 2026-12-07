@@ -1,9 +1,12 @@
-// Shared permission fixtures: make a file unreadable or read-only, prove the
+// File-only permission fixtures: make a file unreadable or read-only, prove the
 // platform actually enforces it, and hand back a restore function. Only EACCES
 // and EPERM mean "permissions did this"; anything else is a real failure.
+//
+// Directories are not handled here: readFileSync on a directory throws EISDIR,
+// so check-skills.test.mjs keeps its own readdir-based probe for them.
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 
-export function isPermissionError(error) {
+function isPermissionError(error) {
   const code = error?.code;
   return code === "EACCES" || code === "EPERM";
 }
@@ -20,7 +23,8 @@ function restorePermissions(file) {
 export function makeUnreadable(t, file) {
   try {
     chmodSync(file, 0o000);
-  } catch {
+  } catch (error) {
+    if (!isPermissionError(error)) throw error;
     t.skip("cannot change file permissions here");
     return null;
   }
@@ -43,7 +47,8 @@ export function makeReadOnly(t, file) {
   const original = readFileSync(file, "utf8");
   try {
     chmodSync(file, 0o444);
-  } catch {
+  } catch (error) {
+    if (!isPermissionError(error)) throw error;
     t.skip("cannot change file permissions here");
     return null;
   }
