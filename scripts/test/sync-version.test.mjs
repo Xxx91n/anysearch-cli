@@ -2,11 +2,12 @@
 // and fail closed when --check finds drift or a target cannot be read.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { makeReadOnly } from "./permissions-fixture.mjs";
 
 const CLI = fileURLToPath(new URL("../sync-version.mjs", import.meta.url));
 
@@ -97,36 +98,10 @@ test("a second MCP_CLIENT_VERSION copy exits 2 before writing", (t) => {
   assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "1.2.3");
 });
 
-/** Make a file read-only and prove the platform enforces it; returns a restore function or null when skipped. */
-function readOnly(t, file) {
-  const original = readFileSync(file, "utf8");
-  try {
-    chmodSync(file, 0o444);
-  } catch {
-    t.skip("cannot change file permissions here");
-    return null;
-  }
-  let enforced = false;
-  try {
-    writeFileSync(file, original);
-  } catch {
-    enforced = true;
-  }
-  if (!enforced) {
-    chmodSync(file, 0o644);
-    t.skip("this machine does not enforce file permissions (Windows)");
-    return null;
-  }
-  return () => {
-    chmodSync(file, 0o644);
-    writeFileSync(file, original);
-  };
-}
-
 test("a write failure names the file and reports what was already written", (t) => {
   const root = fixture(t);
   const file = path.join(root, "apps/cli/package.json");
-  const restore = readOnly(t, file);
+  const restore = makeReadOnly(t, file);
   if (!restore) return;
   try {
     const result = run(root, ["9.9.9"]);
@@ -139,9 +114,11 @@ test("a write failure names the file and reports what was already written", (t) 
     assert.ok(!pending.includes("package.json"), "already written root must not be pending: " + notWritten);
     assert.ok(pending.includes("apps/cli/package.json"), notWritten);
     assert.ok(pending.includes("packages/kernel/package.json"), notWritten);
+    assert.ok(pending.includes("packages/retriever/src/providers/provider-facts.ts"), notWritten);
     assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "9.9.9");
     assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
     assert.equal(JSON.parse(readFileSync(path.join(root, "apps/plugin/.claude-plugin/plugin.json"), "utf8")).version, "1.2.3");
+    assert.match(readFileSync(path.join(root, "packages/retriever/src/providers/provider-facts.ts"), "utf8"), /MCP_CLIENT_VERSION = "1\.2\.3"/);
   } finally {
     restore();
   }
@@ -150,7 +127,7 @@ test("a write failure names the file and reports what was already written", (t) 
 test("a write failure on the first target reports written: none", (t) => {
   const root = fixture(t);
   const file = path.join(root, "package.json");
-  const restore = readOnly(t, file);
+  const restore = makeReadOnly(t, file);
   if (!restore) return;
   try {
     const result = run(root, ["9.9.9"]);
@@ -160,6 +137,7 @@ test("a write failure on the first target reports written: none", (t) => {
     for (const rel of ["package.json", "apps/cli/package.json", "packages/kernel/package.json", "apps/plugin/.claude-plugin/plugin.json"]) {
       assert.equal(JSON.parse(readFileSync(path.join(root, rel), "utf8")).version, "1.2.3", rel);
     }
+    assert.match(readFileSync(path.join(root, "packages/retriever/src/providers/provider-facts.ts"), "utf8"), /MCP_CLIENT_VERSION = "1\.2\.3"/);
   } finally {
     restore();
   }

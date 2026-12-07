@@ -3,12 +3,13 @@
 // discovery covers, and the drift each target has to catch.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NODE_FLOOR } from "../runtime-floor.mjs";
+import { makeUnreadable } from "./permissions-fixture.mjs";
 
 const CLI = fileURLToPath(new URL("../check-version-lockstep.mjs", import.meta.url));
 
@@ -158,28 +159,14 @@ test("a publish-ready package without engines exits 1", (t) => {
 test("an unreadable source file exits 2", (t) => {
   const root = fixture(t);
   const file = path.join(root, "packages/retriever/src/providers/provider-facts.ts");
+  const restore = makeUnreadable(t, file);
+  if (!restore) return;
   try {
-    chmodSync(file, 0o000);
-  } catch {
-    t.skip("cannot change file permissions here");
-    return;
-  }
-  try {
-    try {
-      readFileSync(file);
-    } catch {
-      const run = check(root);
-      assert.equal(run.status, 2, run.stdout + run.stderr);
-      assert.match(run.stdout, /\[ERROR\] packages\/retriever\/src\/providers\/provider-facts\.ts/);
-      return;
-    }
-    t.skip("this machine does not enforce file permissions (Windows)");
+    const run = check(root);
+    assert.equal(run.status, 2, run.stdout + run.stderr);
+    assert.match(run.stdout, /\[ERROR\] packages\/retriever\/src\/providers\/provider-facts\.ts/);
   } finally {
-    try {
-      chmodSync(file, 0o644);
-    } catch {
-      // The fixture's cleanup may have removed the tree already.
-    }
+    restore();
   }
 });
 
