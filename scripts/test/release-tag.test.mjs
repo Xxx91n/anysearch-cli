@@ -14,6 +14,7 @@ import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
 const KEY = "aaaa:bbbb";
+const SHA = "0123456789abcdef0123456789abcdef01234567";
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -33,7 +34,7 @@ function fixture(t, { version = "1.2.3", row = true } = {}) {
   json(root, "packages/store/eval-baseline.json", { fingerprint: "aaaa", holdoutFingerprint: "bbbb" });
   if (row) {
     json(root, "eval-looks.json", {
-      looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass" }],
+      looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA }],
     });
   }
   return root;
@@ -67,8 +68,8 @@ function runDefaultRoot(script, args, env = {}) {
   return runNode(script, { cwd: path.dirname(path.dirname(script)), args, env: { ANS_RELEASE_GATE_ROOT: "", ...env } });
 }
 
-function postTag(root, refType, refName) {
-  return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName });
+function postTag(root, refType, refName, env = {}) {
+  return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName, GITHUB_SHA: SHA, ...env });
 }
 
 test("a tag naming the root version has no problem to report", () => {
@@ -128,12 +129,11 @@ test("--pre-tag refuses a branch ref before spending a look", (t) => {
 
 test("--pre-tag reuses a fresh row for the same tag commit instead of spending a look", (t) => {
   const root = fixture(t);
-  const sha = "0123456789abcdef0123456789abcdef01234567";
   json(root, "eval-looks.json", {
-    looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: sha }],
+    looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA }],
   });
   const gate = copyGate(root);
-  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: sha });
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /reusing the verdict this tag already recorded/);
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval/);
@@ -160,6 +160,12 @@ test("post-tag passes when the tag and the root version agree", (t) => {
   const run = postTag(fixture(t), "tag", "v1.2.3");
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /tag v1\.2\.3 names root package\.json version 1\.2\.3/);
+});
+
+test("post-tag refuses a fresh row recorded for another commit", (t) => {
+  const run = postTag(fixture(t), "tag", "v1.2.3", { GITHUB_SHA: "fedcba9876543210fedcba9876543210fedcba98" });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: FAIL: no decision-grade verdict for aaaa:bbbb/);
 });
 
 test("post-tag fails before publishing when the tag and the root version disagree", (t) => {
@@ -201,7 +207,7 @@ test("the default root is the checkout the gate sits in, and a tag naming its ve
   const root = fixture(t);
   const gate = copyGate(root);
   const { version } = readRootVersion(root);
-  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v" + version });
+  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v" + version, GITHUB_SHA: SHA });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.ok(run.stdout.includes("tag v" + version + " names root package.json version " + version), run.stdout);
   assert.match(run.stdout, /tag verdict unexpired/);
