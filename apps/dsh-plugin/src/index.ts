@@ -50,9 +50,12 @@ import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
 function readPkgVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown };
-    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.0.0';
-  } catch {
+    if (typeof pkg.version === 'string' && pkg.version) return pkg.version;
+    console.error('[anysearch] dsh plugin: package.json has no version; reporting 0.0.0');
+    return '0.0.0';
+  } catch (error) {
     // The handshake version is diagnostic only; a missing manifest must not stop the plugin loading.
+    console.error('[anysearch] dsh plugin: cannot read package.json (' + (error as Error).message + '); reporting 0.0.0');
     return '0.0.0';
   }
 }

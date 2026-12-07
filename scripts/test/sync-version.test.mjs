@@ -78,6 +78,25 @@ test("a missing target exits 2 before writing any manifest", (t) => {
   }
 });
 
+test("a manifest with no version exits 2 before writing any other target", (t) => {
+  const root = fixture(t);
+  json(root, "apps/cli/package.json", { name: "@x/cli", private: true });
+  const result = run(root, ["9.9.9"]);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /no version field in apps\/cli\/package\.json/);
+  assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "1.2.3");
+  assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
+});
+
+test("a second MCP_CLIENT_VERSION copy exits 2 before writing", (t) => {
+  const root = fixture(t);
+  write(root, "packages/retriever/src/providers/other.ts", 'export const MCP_CLIENT_VERSION = "1.2.3";\n');
+  const result = run(root, ["9.9.9"]);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /second MCP_CLIENT_VERSION copy in packages\/retriever\/src\/providers\/other\.ts/);
+  assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "1.2.3");
+});
+
 test("an invalid version and --check with a version both exit 2", (t) => {
   const root = fixture(t);
   assert.equal(run(root, ["not-a-version"]).status, 2);

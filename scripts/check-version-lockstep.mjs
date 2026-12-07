@@ -22,81 +22,14 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion } from "./release-tag.mjs";
 import { NODE_FLOOR } from "./runtime-floor.mjs";
+import { WORKSPACE_DIRS, mcpConstants, pluginManifest, relative, workspaceManifests } from "./version-targets.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.ANS_CHECK_VERSION_LOCKSTEP_ROOT
   ? path.resolve(process.env.ANS_CHECK_VERSION_LOCKSTEP_ROOT)
   : SCRIPT_ROOT;
 
-const WORKSPACE_DIRS = ["apps", "packages"];
-const MCP_CONSTANT = /^\s*export const MCP_CLIENT_VERSION\s*=\s*["']([^"']+)["']\s*;?\s*$/m;
-const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".git"]);
 
-function relative(file) {
-  return path.relative(ROOT, file).split(path.sep).join("/");
-}
-
-function isFile(file) {
-  return Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-}
-
-/** Root first, then every apps/* and packages/* directory that holds a manifest. */
-function workspaceManifests() {
-  const manifests = [path.join(ROOT, "package.json")];
-  for (const group of WORKSPACE_DIRS) {
-    const dir = path.join(ROOT, group);
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const file = path.join(dir, entry.name, "package.json");
-      if (isFile(file)) manifests.push(file);
-    }
-  }
-  return manifests;
-}
-
-function typeScriptFiles(dir, found = []) {
-  let entries;
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT") return found;
-    throw error;
-  }
-  for (const entry of entries) {
-    if (SKIPPED_DIRS.has(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) typeScriptFiles(full, found);
-    else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) found.push(full);
-  }
-  return found;
-}
-
-/** The inline copies under apps/* and packages/*: every .ts file is scanned, build output and .d.ts excluded, so test fixtures count too. */
-function inlineVersions() {
-  const mcp = [];
-  const unreadable = [];
-  for (const group of WORKSPACE_DIRS) {
-    for (const file of typeScriptFiles(path.join(ROOT, group))) {
-      let text;
-      try {
-        text = fs.readFileSync(file, "utf8");
-      } catch (error) {
-        unreadable.push({ file, message: error.message });
-        continue;
-      }
-      const mcpMatch = text.match(MCP_CONSTANT);
-      if (mcpMatch) mcp.push({ file, value: mcpMatch[1] });
-    }
-  }
-  return { mcp, unreadable };
-}
 
 function check() {
   // The root version has one reader for the whole repo (release-tag.mjs); this check
@@ -108,7 +41,7 @@ function check() {
   }
   const expected = root.version;
 
-  const manifests = workspaceManifests();
+  const manifests = workspaceManifests(ROOT);
   if (manifests.length < 2) {
     process.stderr.write(
       "check-version-lockstep: no workspace package.json under " + WORKSPACE_DIRS.join(" or ") +
@@ -117,9 +50,9 @@ function check() {
     return 2;
   }
 
-  const inline = inlineVersions();
+  const inline = mcpConstants(ROOT);
   for (const { file, message } of inline.unreadable) {
-    process.stdout.write("[ERROR] " + relative(file) + ": " + message + "\n");
+    process.stdout.write("[ERROR] " + relative(ROOT, file) + ": " + message + "\n");
   }
   if (inline.unreadable.length > 0) {
     process.stderr.write(
@@ -128,11 +61,11 @@ function check() {
     );
     return 2;
   }
-  if (inline.mcp.length === 0) {
+  if (inline.found.length === 0) {
     process.stderr.write("check-version-lockstep: no MCP_CLIENT_VERSION export found — refusing to pass with nothing checked\n");
     return 2;
   }
-  const pluginFile = path.join(ROOT, "apps/plugin/.claude-plugin/plugin.json");
+  const pluginFile = pluginManifest(ROOT);
   let plugin;
   try {
     plugin = JSON.parse(fs.readFileSync(pluginFile, "utf8"));
@@ -148,7 +81,7 @@ function check() {
   let unreadable = 0;
   const fail = (file, message) => {
     violations += 1;
-    process.stdout.write("[FAIL] " + relative(file) + ": " + message + "\n");
+    process.stdout.write("[FAIL] " + relative(ROOT, file) + ": " + message + "\n");
   };
 
   for (const file of manifests) {
@@ -157,7 +90,7 @@ function check() {
       pkg = JSON.parse(fs.readFileSync(file, "utf8"));
     } catch (error) {
       unreadable += 1;
-      process.stdout.write("[ERROR] " + relative(file) + ": " + error.message + "\n");
+      process.stdout.write("[ERROR] " + relative(ROOT, file) + ": " + error.message + "\n");
       continue;
     }
     if (pkg.version !== expected) {
@@ -168,7 +101,7 @@ function check() {
     }
   }
 
-  for (const { file, value } of inline.mcp) {
+  for (const { file, value } of inline.found) {
     if (value !== expected) fail(file, "MCP_CLIENT_VERSION " + JSON.stringify(value) + " != " + JSON.stringify(expected));
   }
   if (plugin.version !== expected) {
@@ -177,7 +110,7 @@ function check() {
 
   process.stdout.write(
     manifests.length + " package.json files, " +
-    inline.mcp.length + " MCP client version" + (inline.mcp.length === 1 ? "" : "s") + ", " +
+    inline.found.length + " MCP client version" + (inline.found.length === 1 ? "" : "s") + ", " +
     "1 plugin.json checked, " +
     violations + " violation" + (violations === 1 ? "" : "s") +
     (unreadable > 0 ? ", " + unreadable + " unreadable" : "") + "\n",

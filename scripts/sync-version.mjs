@@ -6,7 +6,7 @@
 //   node scripts/sync-version.mjs 0.3.0      # set the root version and every copy
 //   node scripts/sync-version.mjs --check    # run check-version-lockstep
 //
-// Exit codes: 0 clean or written · 1 drift under --check · 2 could not run.
+// Exit codes: 0 clean or written · 1 lockstep drift (both modes) · 2 could not run.
 //
 // `ANS_SYNC_VERSION_ROOT` retargets the write at another checkout; only the
 // tests use it. The write targets mirror scripts/check-version-lockstep.mjs:
@@ -19,51 +19,13 @@ import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readRootVersion } from "./release-tag.mjs";
+import { NODE_FLOOR } from "./runtime-floor.mjs";
+import { MCP_CONSTANT, mcpConstants, mcpFile, pluginManifest, relative, versionTargets, workspaceManifests } from "./version-targets.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = process.env.ANS_SYNC_VERSION_ROOT
   ? path.resolve(process.env.ANS_SYNC_VERSION_ROOT)
   : SCRIPT_ROOT;
-const WORKSPACE_DIRS = ["apps", "packages"];
-const PLUGIN_MANIFEST = path.join(ROOT, "apps", "plugin", ".claude-plugin", "plugin.json");
-const MCP_FILE = path.join(ROOT, "packages", "retriever", "src", "providers", "provider-facts.ts");
-const MCP_CONSTANT = /^([ \t]*export const MCP_CLIENT_VERSION\s*=\s*["'])[^"']+(["']\s*;?[ \t]*)$/m;
-
-function relative(file) {
-  return path.relative(ROOT, file).split(path.sep).join("/");
-}
-
-function isFile(file) {
-  return Boolean(fs.statSync(file, { throwIfNoEntry: false })?.isFile());
-}
-
-/** Root first, then every apps/* and packages/* directory that holds a manifest. */
-function workspaceManifests() {
-  const manifests = [path.join(ROOT, "package.json")];
-  for (const group of WORKSPACE_DIRS) {
-    const dir = path.join(ROOT, group);
-    let entries;
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch (error) {
-      if (error.code === "ENOENT") continue;
-      throw error;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const file = path.join(dir, entry.name, "package.json");
-      if (isFile(file)) manifests.push(file);
-    }
-  }
-  return manifests;
-}
-
-function targets(manifests) {
-  const list = manifests.map((file) => ({ file, kind: "json" }));
-  list.push({ file: PLUGIN_MANIFEST, kind: "json" });
-  list.push({ file: MCP_FILE, kind: "text" });
-  return list;
-}
 
 /** The file text with its one version target moved, or null when that target is missing. */
 function withVersion(text, target, version) {
@@ -79,7 +41,7 @@ function withVersion(text, target, version) {
     return JSON.stringify(pkg, null, 2) + "\n";
   }
   if (!MCP_CONSTANT.test(text)) return null;
-  return text.replace(MCP_CONSTANT, "$1" + version + "$2");
+  return text.replace(MCP_CONSTANT, "$1" + version + "$3");
 }
 
 /** The one drift gate: sync never re-implements what the lockstep check already enforces. */
@@ -118,26 +80,61 @@ function run(argv) {
     return 2;
   }
 
-  const manifests = workspaceManifests();
+  const manifests = workspaceManifests(ROOT);
   if (manifests.length < 2) {
     process.stderr.write("sync-version: no workspace manifests found — refusing to pass with nothing checked\n");
     return 2;
   }
 
+  // Refuse the drifts sync cannot write: a second MCP copy and a wrong Node
+  // floor are lockstep's job, and failing after the writes would leave a
+  // half-bumped checkout behind.
+  const inline = mcpConstants(ROOT);
+  for (const { file, message } of inline.unreadable) {
+    process.stderr.write("sync-version: cannot read " + relative(ROOT, file) + ": " + message + "\n");
+    return 2;
+  }
+  const canonicalMcp = mcpFile(ROOT);
+  for (const { file } of inline.found) {
+    if (file !== canonicalMcp) {
+      process.stderr.write(
+        "sync-version: second MCP_CLIENT_VERSION copy in " + relative(ROOT, file) +
+        "; remove it before syncing\n",
+      );
+      return 2;
+    }
+  }
+
   // Read and validate every target before touching the disk, so a missing or
   // malformed file cannot leave a half-bumped checkout behind.
   const writes = [];
-  for (const target of targets(manifests)) {
+  for (const target of versionTargets(ROOT)) {
     let text;
     try {
       text = fs.readFileSync(target.file, "utf8");
     } catch (error) {
-      process.stderr.write("sync-version: cannot read " + relative(target.file) + ": " + error.message + "\n");
+      process.stderr.write("sync-version: cannot read " + relative(ROOT, target.file) + ": " + error.message + "\n");
       return 2;
+    }
+    if (target.kind === "json" && target.file !== pluginManifest(ROOT)) {
+      let pkg;
+      try {
+        pkg = JSON.parse(text);
+      } catch (error) {
+        process.stderr.write("sync-version: cannot parse " + relative(ROOT, target.file) + ": " + error.message + "\n");
+        return 2;
+      }
+      if (pkg.private !== true && pkg.engines?.node !== NODE_FLOOR) {
+        process.stderr.write(
+          "sync-version: " + relative(ROOT, target.file) + " has engines.node " +
+          JSON.stringify(pkg.engines?.node) + ", expected " + JSON.stringify(NODE_FLOOR) + "\n",
+        );
+        return 2;
+      }
     }
     const next = withVersion(text, target, expected);
     if (next === null) {
-      process.stderr.write("sync-version: no version field in " + relative(target.file) + "\n");
+      process.stderr.write("sync-version: no version field in " + relative(ROOT, target.file) + "\n");
       return 2;
     }
     if (next !== text) writes.push({ file: target.file, text: next });
@@ -145,7 +142,7 @@ function run(argv) {
 
   for (const { file, text } of writes) {
     fs.writeFileSync(file, text);
-    process.stdout.write("updated " + relative(file) + "\n");
+    process.stdout.write("updated " + relative(ROOT, file) + "\n");
   }
   process.stdout.write(writes.length + " file" + (writes.length === 1 ? "" : "s") + " updated to " + expected + "\n");
   return verify();
