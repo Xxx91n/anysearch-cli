@@ -43,9 +43,16 @@ assert(shipGate.includes('ANS_EVAL_NO_LOOK: "1"'), "ship-gate step 7 must set AN
 // --- 2. decision grade lives in the release workflow only ------------------
 const release = read(".github/workflows/release.yml");
 assert(/tags:\s*\["v\*"\]/.test(release), "release.yml triggers on v* tags");
-assert(release.includes("workflow_dispatch") && release.includes("runPurpose"), "release.yml exposes a runPurpose dispatch input");
+assert(!release.includes("workflow_dispatch"), "release.yml has one path in: the tag push");
+assert(!release.includes("runPurpose"), "release.yml no longer exposes a pre-tag dispatch input");
 assert(release.includes("scripts/release-gate.mjs"), "release.yml calls the release gate script");
-assert(release.includes("--pre-tag") && release.includes("--post-tag"), "release.yml wires both release-gate modes");
+assert(release.includes("--pre-tag") && release.includes("--post-tag"), "release.yml wires both release-gate modes on the tag");
+assert(release.includes("release-ledger"), "release.yml persists the look ledger on its own branch");
+assert(release.includes("git push origin HEAD:refs/heads/release-ledger"), "the ledger push names the release-ledger branch");
+assert(/git checkout -B release-ledger origin\/release-ledger/.test(release), "a later run starts the local branch at the fetched remote tip");
+assert(!/git push[^\n]*\bmain\b/.test(release), "release.yml never pushes to main");
+assert(!release.includes("ledger_commit"), "the pre-tag ledger commit step is gone");
+assert(!release.includes("release-gate-ledger"), "the temporary self-dispatch ref is gone");
 assert(!release.includes("--decision"), "release.yml delegates the decision flag to release-gate.mjs");
 
 // --- 3. ship-gate.yml aligned on Node 22 (ledger 4) ------------------
@@ -407,7 +414,10 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes('failWithRow("could not run'), "a child that never ran is not reported as a red verdict");
   assert(script.includes("res.signal"), "a child killed by a signal is named, not reported as a red verdict");
   assert(script.indexOf("const written = writtenRow(out)") < script.indexOf("if (res.error)"), "the row is picked up before any early failure can drop it");
-  assert(script.includes("written.exitCode !== 0") && script.includes('written.integrity !== "pass"'), "the verdict checks read this run's row, not the file's newest");
+  assert(script.includes("function shippable(") && script.includes("shippable(written)"), "the verdict checks read this run's row, not the file's newest");
+  const reusable = script.match(/function reusableRow[\s\S]*?\n\}/)?.[0] ?? "";
+  assert(reusable.includes("shippable(row)"), "pre-tag does not reuse a red row");
+  assert(script.includes("MAX_UNSHIPPABLE_LOOKS"), "the non-shippable retry cap is explicit");
   assert(!script.includes("if (row.exitCode !== 0) {"), "no pre-tag check falls back to the row already in the file");
   assert(script.includes("maxBuffer:"), "the peek's long output does not hit spawnSync's default buffer cap");
   assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");

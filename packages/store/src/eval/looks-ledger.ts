@@ -1,6 +1,10 @@
-// the preregistered OF look ledger is a git-committed, append-only
-// file at the repo root (`eval-looks.json`). It records one row per release-grade peek so the
-// OF alpha-spending sequence survives across runs without depending on local `.ship-gate/` state.
+// The preregistered OF look ledger is an append-only file at the repo root
+// (`eval-looks.json`). The real ledger is on the `release-ledger` branch; main's copy
+// stopped at the switch and is no longer updated. The release workflow restores
+// the branch copy here and commits the appended row back. Calibration only
+// changes this local file. It records one row per release-grade peek so the OF
+// alpha-spending sequence survives across runs without depending on local
+// `.ship-gate/` state.
 //
 // Write policy (why ordinary runs never write it):
 // - merge-gate / CI runs set ANS_EVAL_NO_LOOK=1 -> read-only, never spend a look;
@@ -15,8 +19,8 @@
 // `key`/`at` throws, because the next append would otherwise erase committed rows.
 // Design: writes are atomic — the bytes go to `<file>.<pid>.tmp` beside the
 // ledger and are renamed over it, so a failed write leaves the old file as it
-// was; no .bak and no fsync, because git is the backup and the commit is the
-// commit point.
+// was; no .bak and no fsync, because git is the backup and the release workflow's
+// commit to `release-ledger` is the commit point.
 //
 // Compaction: a hard row cap keeps the row list bounded; when exceeded the oldest
 // rows are dropped and the SHA-256 of the pre-compaction row set is preserved in `compaction`.

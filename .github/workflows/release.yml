@@ -1,29 +1,21 @@
 # the release-grade eval gate.
 #
 # Regular CI (ci.yml, ship-gate.yml) runs observational and never spends a preregistered OF look.
-# The decision-grade peek happens here, exactly once per release, via a pre-tag dispatch. A tag
-# push asserts the tag names the root package.json version and that the recorded verdict is
-# still fresh — it never spends a new look (no OF double-spend). The updated eval-looks.json
-# ledger is committed back by the pre-tag job.
+# The decision-grade peek happens once per release, on the tag push: release-gate.mjs asserts the
+# tag names the root package.json version, spends one look, and asserts the recorded verdict before
+# publish. The real look ledger is the release-ledger branch; the tag run appends to it directly.
+# The copy on main stopped at the switch and is no longer updated.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      runPurpose:
-        description: "pre-tag = spend the OF look and record the verdict; post-tag = assert only"
-        type: choice
-        options: [pre-tag, post-tag]
-        default: pre-tag
 
 permissions:
   contents: read
 
 concurrency:
-  # a fixed group serializes every release run — a pre-tag
-  # dispatch and a tag push must never interleave their gate state.
+  # a fixed group serializes every release run; a tag push is the only path in.
   group: release
   cancel-in-progress: false
 
@@ -32,13 +24,11 @@ jobs:
     name: Run the release gate
     runs-on: ubuntu-latest
     permissions:
-      contents: write # pre-tag commits the updated eval-looks.json ledger back
-      actions: write #: self-dispatch ci+ship-gate on the ledger sha (GITHUB_TOKEN pushes never cascade-trigger)
-      checks: read     # wait-on-check-action polls the Checks API
-      statuses: write  # red ledger commit gets a release-gate/failed status
-      issues: write    # red gate auto-opens an issue
+      contents: write # the eval look row is pushed to the release-ledger branch
+      checks: read    # assert-checks-green reads the Checks API
+      issues: write   # a red gate auto-opens an issue
     steps:
-      # 钉 SHA：这行 checkout 出来的代码会用 GITHUB_TOKEN 写 eval-looks 账本并推临时 ref，
+      # 钉 SHA：这行 checkout 出来的代码会用 GITHUB_TOKEN 把账本推到 release-ledger 分支，
       # tag 被挪走就可能写出不是你想写的提交。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -46,70 +36,39 @@ jobs:
         with:
           detect-changes: false
 
-      - name: pre-tag — decision-grade peek (spends one OF look)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
-        run: node scripts/release-gate.mjs --pre-tag
-
-      - name: post-tag — assert the tag names the root version, then the recorded verdict is unexpired (no look spent)
-        if: ${{ github.event_name == 'push' || inputs.runPurpose == 'post-tag' }}
-        run: node scripts/release-gate.mjs --post-tag
-
-      - name: commit the updated OF look ledger (pre-tag only)
-        id: ledger_commit
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
+      # Design: the real look ledger is the release-ledger branch, not main; the
+      # tag run appends without a pull request. A fetch that cannot tell "no
+      # branch" from "network failed" must fail, not fall back to the old main copy.
+      - name: restore the OF look ledger from release-ledger
         shell: bash
         run: |
-          if git diff --quiet -- eval-looks.json; then
-            echo "eval-looks.json unchanged"
+          set +e
+          git ls-remote --exit-code --heads origin refs/heads/release-ledger >/dev/null 2>&1
+          status=$?
+          set -e
+          if [ "$status" -eq 0 ]; then
+            git fetch --depth=1 origin refs/heads/release-ledger:refs/remotes/origin/release-ledger
+            if ! git show origin/release-ledger:eval-looks.json > eval-looks.json; then
+              echo "::error::release-ledger exists but its eval-looks.json is missing or unreadable; restore the file on that branch before rerunning"
+              exit 1
+            fi
+            echo "restored eval-looks.json from the release-ledger branch"
+          elif [ "$status" -eq 2 ]; then
+            echo "release-ledger branch not found; starting from the committed eval-looks.json"
           else
-            git config user.name "anysearch-release-bot"
-            git config user.email "release-bot@users.noreply.github.com"
-            git add eval-looks.json
-            git commit -m "chore(release): record OF look ledger peek "
-            git push
+            echo "::error::cannot tell whether the release-ledger branch exists (git ls-remote exit $status)"
+            exit 1
           fi
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP"
+          cp eval-looks.json "$RUNNER_TEMP/eval-looks.before.json"
 
-      # (first real guest): the ledger commit is pushed by
-      # this job's GITHUB_TOKEN — and GITHUB_TOKEN pushes never cascade-trigger
-      # workflow runs (GitHub's recursion guard), so the ledger sha carries ZERO
-      # check-runs and wait-on-check-action's FAIL_ON_NO_CHECKS always fails at
-      # discovery (run 35385345425). Repair without weakening the assertion:
-      # self-dispatch the two check-producing workflows on a temp ref pinned at
-      # the ledger sha, so the wait below sees REAL check-runs for all five
-      # families defined in scripts/check-runs-verdict.mjs (`FAMILIES`; the
-      # `memory-eval` job always registers — its lane flag only gates the eval
-      # step). The temp ref pins the sha deterministically (a --ref main race
-      # could land checks on a newer tip).
-      - name: trigger ci + ship-gate on the ledger commit (pre-tag only)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LEDGER_SHA: ${{ steps.ledger_commit.outputs.sha }}
-        run: |
-          git push -f origin "$LEDGER_SHA:refs/heads/release-gate-ledger"
-          gh workflow run ci.yml --ref release-gate-ledger
-          gh workflow run ship-gate.yml --ref release-gate-ledger
-
-      # (layer 1): the pre-tag job now self-waits — after the
-      # ledger commit lands on main it must carry green ci+ship-gate before the
-      # operator may tag. wait-on-check-action supplies the two-phase contract:
-      # checks-discovery-timeout covers the empty window until the push-run
-      # checks appear, then it polls to terminal. The step-level
-      # timeout-minutes is the fail-closed hard bound (the action has no
-      # timeout input). Same-name checks dedupe to the latest run per name
-      # (wait-for-duplicates=false). native-smoke stays outside the gate by
-      # regexp design; macos-spillover-probe lives in its own scheduled/manual
-      # workflow (#879) and does not run on release commits. The regexp cannot
-      # require NAMED legs, so the leg-aware assert step right after it closes
-      # that gap (audit S2): wait-on-check returns once the registered checks
-      # are terminal even if a matrix leg never registered.
-      - name: wait for ci + ship-gate on the ledger commit (pre-tag only)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
+      # Design: the seven legs and the tag/version comparison run before the
+      # eval, so a red leg or a divergent tag never spends a look.
+      - name: wait for ci + ship-gate on the tagged commit
         uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
         timeout-minutes: 20
         with:
-          ref: ${{ steps.ledger_commit.outputs.sha }}
+          ref: ${{ github.sha }}
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           check-regexp: '^(Build and test all packages|Smoke test the installed CLI|Run the network-gated tests|Run the release smoke test|Evaluate memory)\b'
           wait-interval: 30
@@ -124,67 +83,74 @@ jobs:
           fail-on-no-checks: true
           verbose: true
 
-      # (audit S2, PR #174): the family-level regexp above cannot require
-      # named legs — a queued/never-registered blocking leg passes the wait
-      # while the registered legs go green. Re-run the same assert on the
-      # ledger sha (now leg-aware via REQUIRED_LEGS in
-      # scripts/check-runs-verdict.mjs, covering all seven blocking OS legs):
-      # converges in one poll when every leg is terminal+green; a missing leg
-      # holds discovery and fails closed after --discovery-sec.
-      # --timeout-min 20 matches the wait step's bound — a leg that registers
-      # AFTER the wait returned (the gap this step closes) still needs its full
-      # run time, and 5min would fail-closed a healthy release (windows leg ran
-      # ~6m50s in 41913304226).
-      - name: assert every required leg green on the ledger commit (pre-tag only)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/assert-checks-green.mjs --sha "${{ steps.ledger_commit.outputs.sha }}" --repo "${{ github.repository }}" --timeout-min 20 --discovery-sec 120 --interval-sec 20
-
-      # Cleanup runs after the wait (dispatched runs reference the temp ref at
-      # checkout — deleting it mid-run would strand not-yet-started jobs; the
-      # wait returning means the checks are terminal). || true keeps cleanup
-      # non-blocking; the ref is force-overwritten on the next pre-tag anyway.
-      - name: clean the ledger temp ref (pre-tag only)
-        if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.runPurpose == 'pre-tag' }}
-        run: git push origin --delete refs/heads/release-gate-ledger || true
-
-      # (layer 2): publish's needs:release-gate now asserts the
-      # TAGGED sha carries all-green ci+ship-gate — the bug this closes: v0.0.5
-      # shipped from a red tree because publish never re-checked the tag's base.
-      # strict two-phase: Red -> fail-fast exit 1 in either
-      # phase; every required family must register within --discovery-sec, else
-      # fail-closed exit 2 (phase=discovery); remaining completion is bounded
-      # by the absolute --timeout-min, else exit 2 (phase=completion).
-      # --timeout-min 20 matches the pre-tag wait step's bound: the same seven
-      # legs have to land on the tagged sha too, and 15 fail-closed a healthy
-      # release whose last leg registered late (#881).
-      - name: tagged SHA carries green ci + ship-gate (post-tag only)
-        if: ${{ github.event_name == 'push' || inputs.runPurpose == 'post-tag' }}
+      # --timeout-min 20 matches the wait step's bound; a leg that registers
+      # after the wait returned still needs its full run time (#881).
+      - name: assert every required leg green on the tagged commit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/assert-checks-green.mjs --sha "${{ github.sha }}" --repo "${{ github.repository }}" --timeout-min 20 --discovery-sec 120 --interval-sec 20
 
-      # alert-and-block — on any gate red, leave a step
-      # summary, auto-open an issue, and stamp the ledger commit with a
-      # release-gate/failed status when one exists (pre-tag leg). No auto-revert.
+      # Design: a tag push is the only path in — no pre-tag dispatch. The eval
+      # runs on the commit that will publish; --pre-tag reuses a fresh, shippable
+      # row for this tag commit. A red row is recorded but not reused.
+      - name: decision-grade eval on the tagged commit (spends one OF look)
+        run: node scripts/release-gate.mjs --pre-tag
+
+      - name: assert the tag and the verdict it recorded
+        run: node scripts/release-gate.mjs --post-tag
+
+      # Design: a failed push fails the release. The next look number comes from
+      # this branch; a silently dropped row would spend a look twice. The row is
+      # in the run log either way, so a person can push it before a rerun. A red
+      # row is recorded too, but it is not reused: a deliberate rerun spends one
+      # more look; after two non-shippable looks a new commit is required.
+      - name: persist the OF look ledger on release-ledger
+        if: always()
+        shell: bash
+        run: |
+          if [ ! -f "$RUNNER_TEMP/eval-looks.before.json" ]; then
+            echo "ledger baseline missing; nothing to persist"
+            exit 0
+          fi
+          if cmp -s eval-looks.json "$RUNNER_TEMP/eval-looks.before.json"; then
+            echo "eval-looks.json unchanged"
+            exit 0
+          fi
+          cp eval-looks.json "$RUNNER_TEMP/eval-looks.json"
+          # The ledger is tracked; if a checkout ever lacks it, remove the working
+          # copy so the branch switch is not blocked by a dirty path.
+          git checkout -- eval-looks.json 2>/dev/null || rm -f eval-looks.json
+          if git rev-parse --verify origin/release-ledger >/dev/null 2>&1; then
+            # -B starts the local branch at the fetched remote tip, so the new
+            # commit is a fast-forward; a second run appends instead of forking.
+            git checkout -B release-ledger origin/release-ledger
+          else
+            git checkout -B release-ledger
+          fi
+          cp "$RUNNER_TEMP/eval-looks.json" eval-looks.json
+          git config user.name "anysearch-release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git add eval-looks.json
+          git commit -m "chore(release): record OF look ledger peek"
+          git push origin HEAD:refs/heads/release-ledger
+
       - name: alert on gate red
-        if: ${{ failure() }}
+        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LEDGER_SHA: ${{ steps.ledger_commit.outputs.sha }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY="a release assertion failed. Run: $RUN_URL"
+          BODY="a release assertion failed. Run: $RUN_URL. If the persist step did not push the look row, it is in the run log; check release-ledger before pushing it again."
           {
             echo "## release-gate RED"
             echo "- run: $RUN_URL"
             echo "- sha: ${{ github.sha }}"
-            echo "- purpose: ${{ github.event_name == 'push' && 'tag-push' || inputs.runPurpose }}"
+            echo "- ref: $REF_NAME"
           } >> "$GITHUB_STEP_SUMMARY"
-          # dual-write fallback: --label fails when the label is absent on the
-          # repo; retry bare rather than lose the alert. Non-blocking either way.
+          # label fallback: --label fails when the label is absent on the repo;
+          # retry bare rather than lose the alert. Non-blocking either way.
           gh issue create \
             --title "release-gate red on ${{ github.sha }}" \
             --body "$BODY" \
@@ -193,12 +159,6 @@ jobs:
             --title "release-gate red on ${{ github.sha }}" \
             --body "$BODY" \
           || echo "issue create failed (non-blocking)"
-          if [ -n "${LEDGER_SHA:-}" ]; then
-            gh api "repos/${{ github.repository }}/statuses/$LEDGER_SHA" \
-              -f state=failure -f context=release-gate \
-              -f description="ci+ship-gate red on the ledger commit" \
-              -f target_url="$RUN_URL" || echo "commit status failed (non-blocking)"
-          fi
 
   # publish via npm OIDC trusted publishing — the job holds
   # id-token:write and npm 11.5.1+ performs the OIDC handshake itself; there is no

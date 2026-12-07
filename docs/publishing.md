@@ -33,12 +33,29 @@ before you try to save its trusted-publisher row.
 After the setup, the release sequence is:
 
 ```bash
-# 1. run the pre-tag release gate (this spends one limited preregistered check; its verdict decides the release)
-gh workflow run release.yml -f runPurpose=pre-tag
-# 2. when green: tag + push (authorized step) — the tag must be v<root package.json version>
+# 1. bump the root version and every workspace copy on a branch, commit, push, and
+#    merge to main after check-build and ship-gate are green
+# 2. tag the merged commit (authorized step) — the tag must be v<root package.json version>
 git tag v0.0.4 && git push origin v0.0.4
-# 3. tag push → gate re-asserts → publish job runs → npm + provenance
+# 3. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
+#    and appends the look row to the release-ledger branch
+# 4. publish job runs → npm + provenance
 ```
+
+The real eval look ledger is the `release-ledger` branch. The tag run restores it
+before the eval and pushes the appended row after the gate; no pull request is
+involved. `eval-looks.json` on `main` stopped at that switch and is no longer updated.
+
+A rerun reuses a fresh row for the same fingerprint and commit only when it is
+shippable (pass/warn), and it must be within 30 days. A red row is recorded but not
+reused: a deliberate rerun spends a new look on the same code. A commit gets at most
+two non-shippable looks (code red, integrity failure, or fingerprint mismatch; the
+first run plus one retry); after that, fix the named cause and tag a new commit.
+If the `release-ledger`
+push fails, the gate is red and publish does not run; the row is in the run log.
+Before pushing it by hand, pause other `v*` tag runs and check that the highest look
+on `release-ledger` is still N-1, where N is the missing row's look. If it moved,
+resolve the duplicate look before adding the row.
 
 Check the result afterwards:
 
@@ -110,7 +127,7 @@ dsh-plugin@0.0.8:
    differs from the root reds `release-gate` before `npm publish` runs, and a
    tag without the `v` prefix never triggers the workflow at all. The publish
    job then ships all
-   five packages through OIDC + sigstore provenance. dsh-plugin's provenance
+   three packages through OIDC + sigstore provenance. dsh-plugin's provenance
    coverage starts at 0.0.8; the manual 0.0.7 has none.
 4. **Verify.** Run `npm view @anysearch-cli/dsh-plugin dist.attestations`,
    then install the published version and run a smoke check.
@@ -133,21 +150,26 @@ seal. Integrity assurance still comes from review and the gates above.
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
    `prepack` rebuilds its output during packing, so a pack never ships stale
    or missing `dist/` / `lib/`).
-2. `pnpm -r publish` on the publish set — **user-authorized only**
-   (irreversible: registry data cannot be changed; see the unpublish
-   boundary below).
-3. Post-tag checks run through `release.yml` after `git tag v0.0.3` (user-run).
+2. Bump the root version and every workspace copy on a branch, commit, push, and
+   merge to `main`; wait for `check-build` and `ship-gate` on that merge commit.
+   `check-version-lockstep` is the gate. Do not run `pnpm -r publish` by hand.
+3. `git tag v<version> && git push origin v<version>` on the merged commit — the
+   tag push runs the eval gate and publishes.
 
 ## Publish failure classification (D-004)
 
-The release workflow publishes five tarballs one after another. npm cannot
+The release workflow publishes three tarballs one after another. npm cannot
 publish several packages atomically, so a failure in the middle leaves a
 partially landed set. Classify the case before you act:
 
 - **C1 — zero packages landed** (for example, the OIDC/trusted-publishing
   step fails on the first package). Fix the cause, then run `gh run rerun` on
   the same tag. The R1 idempotent skip makes a rerun a no-op for anything
-  that already landed.
+  that already landed. A rerun reuses the look row already on `release-ledger`
+  when it is fresh and shippable (pass/warn); a red row is not reused, so a
+  deliberate rerun spends a new look, and a commit gets at most two non-shippable looks.
+  If the earlier run could not push its row, pause other `v*` tag runs, check the
+  highest look is still N-1, then add it from that run's log.
 - **C2a — partial set, infrastructure cause** (runner or network failure
   after N packages). Fix the cause and rerun. Landed packages skip through
   R1, the rest publish, and the set heals itself.
@@ -155,7 +177,7 @@ partially landed set. Classify the case before you act:
   tarball landed). **Patch forward, never unpublish.** Fix in the tree, bump
   to the next patch version, tag, and republish. The bad version stays in
   registry history by design.
-- **C3 — all five landed, but install/smoke fails.** Run `npm deprecate` on
+- **C3 — all three landed, but install/smoke fails.** Run `npm deprecate` on
   the bad version with a pointer message, then patch forward. Deprecation
   warns installers without rewriting history.
 
