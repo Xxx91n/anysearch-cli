@@ -119,7 +119,7 @@ dsh-plugin@0.0.8:
    differs from the root reds `release-gate` before `npm publish` runs, and a
    tag without the `v` prefix never triggers the workflow at all. The publish
    job then ships all
-   five packages through OIDC + sigstore provenance. dsh-plugin's provenance
+   three packages through OIDC + sigstore provenance. dsh-plugin's provenance
    coverage starts at 0.0.8; the manual 0.0.7 has none.
 4. **Verify.** Run `npm view @anysearch-cli/dsh-plugin dist.attestations`,
    then install the published version and run a smoke check.
@@ -149,7 +149,7 @@ seal. Integrity assurance still comes from review and the gates above.
 
 ## Publish failure classification (D-004)
 
-The release workflow publishes five tarballs one after another. npm cannot
+The release workflow publishes three tarballs one after another. npm cannot
 publish several packages atomically, so a failure in the middle leaves a
 partially landed set. Classify the case before you act:
 
@@ -166,7 +166,7 @@ partially landed set. Classify the case before you act:
   tarball landed). **Patch forward, never unpublish.** Fix in the tree, bump
   to the next patch version, tag, and republish. The bad version stays in
   registry history by design.
-- **C3 — all five landed, but install/smoke fails.** Run `npm deprecate` on
+- **C3 — all three landed, but install/smoke fails.** Run `npm deprecate` on
   the bad version with a pointer message, then patch forward. Deprecation
   warns installers without rewriting history.
 
