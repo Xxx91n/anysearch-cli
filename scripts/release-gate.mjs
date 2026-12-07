@@ -10,8 +10,8 @@
 // eval (spends exactly one OF look and appends one row to eval-looks.json) and fail unless the
 // verdict is green. The release workflow runs this on the tag push, after restoring the live
 // ledger from the release-ledger branch. A fresh, shippable row for the same commit is reused
-// (no second look); a red row is recorded but not reused, so a deliberate rerun spends a look —
-// a commit gets at most two red looks, then a new commit is required.
+// (no second look); a non-shippable row is recorded but not reused, so a deliberate rerun spends
+// a look — a commit gets at most two non-shippable looks, then a new commit is required.
 // --post-tag assert the tag names the root package.json version, then that the verdict this
 // run just wrote is present and unexpired; never runs the eval, never spends a look.
 //
@@ -42,10 +42,11 @@ const VERDICT_TTL_DAYS = 30;
 // exit 0 is pass or warn; any other verdict beside exit 0 is a ledger state the
 // eval cannot produce, and it must not ship.
 const SHIPPABLE_VERDICTS = new Set(["pass", "warn"]);
-// A commit gets one deliberate retry after a red look: two red rows for the same
-// key+commit are enough to show the eval is not just a flake; a third rerun would
-// spend another look on the same code.
-const MAX_RED_LOOKS = 2;
+// A commit gets one deliberate retry after a non-shippable look: two such rows
+// for the same key+commit are enough; a third rerun would spend another look on
+// the same code. The row can be non-shippable for a code, environment, or
+// baseline reason; the failure names the last one.
+const MAX_UNSHIPPABLE_LOOKS = 2;
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
 // Could not look, which is not the same answer as a red check.
@@ -169,8 +170,8 @@ function requireTagContext() {
 }
 
 // Design: a rerun of the same tag reuses a fresh, shippable row for its commit,
-// so it does not spend a second look. A red row is recorded (it is a spent look)
-// but not reused: a deliberate rerun can spend one more look on the same code.
+// so it does not spend a second look. A non-shippable row is recorded (it is a
+// spent look) but not reused: a deliberate rerun can spend one more look.
 function reusableRow(key, commit) {
   const row = latestRow(key, commit);
   if (!row || !isFresh(row) || !shippable(row)) return undefined;
@@ -187,9 +188,15 @@ function preTag() {
     logRow(reused);
     return;
   }
-  const redRows = rowsFor(key, commit).filter((row) => !shippable(row));
-  if (redRows.length >= MAX_RED_LOOKS) {
-    failWithRow("two red looks are already recorded for this commit — fix the code and tag a new commit; no more looks for this commit", undefined, redRows[redRows.length - 1]);
+  const unshippableRows = rowsFor(key, commit).filter((row) => !shippable(row));
+  if (unshippableRows.length >= MAX_UNSHIPPABLE_LOOKS) {
+    const last = unshippableRows[unshippableRows.length - 1];
+    const remedy = last.integrity !== "pass"
+      ? "fix the environment/ledger integrity"
+      : last.verdict === "fingerprint_mismatch"
+        ? "rebuild the baseline"
+        : "fix the code";
+    failWithRow("two non-shippable looks are already recorded for this commit (last: verdict=" + last.verdict + " exit=" + last.exitCode + " integrity=" + last.integrity + "); " + remedy + ", then tag a new commit — no more looks for this commit", undefined, last);
   }
   ok("tag release decision-grade peek (the only place an OF look is spent)");
   // resolved as an explicit, rationale-backed waiver - NOT a code change:

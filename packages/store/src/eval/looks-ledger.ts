@@ -1,8 +1,8 @@
 // The preregistered OF look ledger is an append-only file at the repo root
 // (`eval-looks.json`). The real ledger is on the `release-ledger` branch; main's copy
 // stopped at the switch and is no longer updated. The release workflow restores
-// the branch copy here and commits the appended row back. Calibration and reset
-// only change this local file. It records one row per release-grade peek so the OF
+// the branch copy here and commits the appended row back. Calibration only
+// changes this local file. It records one row per release-grade peek so the OF
 // alpha-spending sequence survives across runs without depending on local
 // `.ship-gate/` state.
 //

@@ -142,14 +142,14 @@ test("--pre-tag does not reuse a row that is not shippable", (t) => {
   assert.match(run.stderr, /could not run the decision-grade eval|decision-grade eval exited/);
 });
 
-test("--pre-tag refuses a third look after two red rows for the same commit", (t) => {
+test("--pre-tag refuses a third look after two non-shippable rows for the same commit", (t) => {
   const red = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fail", exitCode: 1, integrity: "pass", commit: SHA };
-  const root = fixture(t, { row: red });
+  const root = fixture(t);
   json(root, "eval-looks.json", { looks: [red, { ...red, look: 2 }] });
   const gate = copyGate(root);
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /two red looks/);
+  assert.match(run.stderr, /two non-shippable looks/);
   assert.doesNotMatch(run.stdout, /reusing the verdict/);
 });
 

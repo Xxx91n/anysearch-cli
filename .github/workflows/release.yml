@@ -103,7 +103,7 @@ jobs:
       # this branch; a silently dropped row would spend a look twice. The row is
       # in the run log either way, so a person can push it before a rerun. A red
       # row is recorded too, but it is not reused: a deliberate rerun spends one
-      # more look; after two red looks a new commit is required.
+      # more look; after two non-shippable looks a new commit is required.
       - name: persist the OF look ledger on release-ledger
         if: always()
         shell: bash

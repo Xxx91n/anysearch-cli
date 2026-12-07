@@ -263,9 +263,9 @@ async function main(): Promise<number> {
     if (degenerate) console.log("[eval:calibrate] pilot sd=0 — sigmaDU=0 placeholder, n locked at cap " + RELATION_GAIN_LOCKED_N_CAP + " (recalibrate after RoR-heavy expansion)");
     next.relationGain = { sigmaDU: Number(sigmaDU.toFixed(6)), rawN, lockedN, minGain: RELATION_GAIN_MIN_GAIN };
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
-    // calibration flips the fingerprint pair, so the pre-registered OF look ledger
-    // resets locally. The real ledger is on release-ledger; this reset changes only
-    // this working copy. Old rows cannot match the new key, so no live reset is needed.
+    // calibration resets the local look working copy. The real ledger is on
+    // release-ledger; the release workflow restores that branch copy, so this
+    // local reset does not land.
     // the reset drops `looks` and the now-orphaned `compaction`
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.

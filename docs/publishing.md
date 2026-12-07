@@ -49,7 +49,8 @@ involved. `eval-looks.json` on `main` stopped at that switch and is no longer up
 A rerun reuses a fresh row for the same fingerprint and commit only when it is
 shippable (pass/warn), and it must be within 30 days. A red row is recorded but not
 reused: a deliberate rerun spends a new look on the same code. A commit gets at most
-two red looks (the first run plus one retry); after that, fix and tag a new commit.
+two non-shippable looks (code red, integrity failure, or fingerprint mismatch; the
+first run plus one retry); after that, fix the named cause and tag a new commit.
 If the `release-ledger`
 push fails, the gate is red and publish does not run; the row is in the run log.
 Before pushing it by hand, pause other `v*` tag runs and check that the highest look
@@ -166,7 +167,7 @@ partially landed set. Classify the case before you act:
   the same tag. The R1 idempotent skip makes a rerun a no-op for anything
   that already landed. A rerun reuses the look row already on `release-ledger`
   when it is fresh and shippable (pass/warn); a red row is not reused, so a
-  deliberate rerun spends a new look, and a commit gets at most two red looks.
+  deliberate rerun spends a new look, and a commit gets at most two non-shippable looks.
   If the earlier run could not push its row, pause other `v*` tag runs, check the
   highest look is still N-1, then add it from that run's log.
 - **C2a — partial set, infrastructure cause** (runner or network failure
