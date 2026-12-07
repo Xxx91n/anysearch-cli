@@ -74,18 +74,20 @@ export function renderSnapshot({ version, lastUpdated, tlds }) {
  * `--check` runs on plain node, which cannot import the .ts file.
  *
  * @param {string} text the contents of src/tlds.generated.ts
- * @returns {{ version: string, tlds: string[] }}
+ * @returns {{ version: string, lastUpdated: string, tlds: string[] }}
  */
 export function parseSnapshot(text) {
   const version = /export const TLD_SNAPSHOT_VERSION = "([^"]*)";/.exec(text);
   if (!version) throw new Error("cannot find TLD_SNAPSHOT_VERSION in the committed snapshot");
   assertIanaVersion(version[1], "TLD_SNAPSHOT_VERSION");
+  const header = /^\/\/ Version: \S+ \(last updated (.+)\)$/m.exec(text);
+  if (!header) throw new Error("cannot find the version header in the committed snapshot");
   const decl = text.indexOf("export const TLD_SNAPSHOT:");
   const open = decl === -1 ? -1 : text.indexOf("new Set([", decl);
   const close = open === -1 ? -1 : text.indexOf("]);", open);
   if (open === -1 || close === -1) throw new Error("cannot find the TLD_SNAPSHOT set in the committed snapshot");
   const tlds = [...text.slice(open, close).matchAll(/"([^"]*)"/g)].map((m) => m[1]);
-  return { version: version[1], tlds };
+  return { version: version[1], lastUpdated: header[1], tlds };
 }
 
 /**

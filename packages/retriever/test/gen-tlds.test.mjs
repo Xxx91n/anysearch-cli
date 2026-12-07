@@ -67,7 +67,16 @@ test("a truncated list is refused, not written", () => {
 
 test("the snapshot reads back as the set and version that were written", () => {
   const written = renderSnapshot({ version: "2099010100", lastUpdated: "Thu Jan  1 07:07:01 2099 UTC", tlds: committed.tlds });
-  assert.deepEqual(parseSnapshot(written), { version: "2099010100", tlds: committed.tlds });
+  assert.deepEqual(parseSnapshot(written), { version: "2099010100", lastUpdated: "Thu Jan  1 07:07:01 2099 UTC", tlds: committed.tlds });
+});
+
+// The set comparison no longer looks at the rest of the file, so nothing else
+// would notice the generator's own template drifting away from what is
+// committed: the weekly job would stay green while the file stopped being a
+// generated artifact at all.
+test("the committed file is exactly what the generator renders", () => {
+  const text = readFileSync(COMMITTED, "utf8");
+  assert.equal(renderSnapshot(parseSnapshot(text)), text);
 });
 
 test("the header comment and the constant say the same version", () => {
@@ -90,7 +99,7 @@ test("a snapshot whose version is not an IANA version is unreadable", () => {
 
 test("a snapshot without the generated shape is unreadable, not empty", () => {
   assert.throws(() => parseSnapshot("export const TLD_SNAPSHOT: ReadonlySet<string> = new Set([]);\n"), /TLD_SNAPSHOT_VERSION/);
-  assert.throws(() => parseSnapshot('export const TLD_SNAPSHOT_VERSION = "2099010100";\n'), /TLD_SNAPSHOT/);
+  assert.throws(() => parseSnapshot('export const TLD_SNAPSHOT_VERSION = "2099010100";\n'), /version header/);
 });
 
 test("--check exits 0 when only IANA's version header moved", (t) => {
