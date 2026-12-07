@@ -45,7 +45,7 @@ function runNode(script, { cwd, args, env = {} }) {
     cwd,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, GITHUB_ACTIONS: "", ...env },
+    env: { ...process.env, GITHUB_ACTIONS: "", GITHUB_SHA: "", ...env },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -123,15 +123,11 @@ test("--pre-tag refuses a branch ref before spending a look", (t) => {
   const gate = copyGate(fixture(t));
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" });
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /--pre-tag runs on the tag push/);
+  assert.match(run.stderr, /run on the tag push/);
 });
 
 test("--pre-tag reuses a fresh row for the same tag commit instead of spending a look", (t) => {
-  const root = fixture(t);
-  json(root, "eval-looks.json", {
-    looks: [{ key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA }],
-  });
-  const gate = copyGate(root);
+  const gate = copyGate(fixture(t));
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /reusing the verdict this tag already recorded/);
@@ -143,14 +139,6 @@ test("--pre-tag with no GITHUB_SHA is cannot-check, not a look", (t) => {
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: "" });
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /GITHUB_SHA is empty/);
-});
-
-test("--pre-tag reuses a fresh row but refuses a verdict that cannot ship", (t) => {
-  const root = fixture(t, { row: { verdict: "fingerprint_mismatch", exitCode: 0, integrity: "pass" } });
-  const gate = copyGate(root);
-  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stderr, /tag verdict cannot ship: verdict=fingerprint_mismatch/);
 });
 
 test("the test-only root redirect is refused under GitHub Actions", (t) => {
@@ -215,11 +203,10 @@ test("the version check runs before the verdict check, so a bad tag fails withou
   assert.doesNotMatch(run.stderr, /no decision-grade verdict/, "a divergent tag must be named first");
 });
 
-test("a post-tag dispatch on a branch says it did not check, and still checks the verdict", (t) => {
+test("post-tag refuses a branch ref", (t) => {
   const run = postTag(fixture(t), "branch", "main");
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.match(run.stdout, /tag\/version identity not checked: this run is on a branch ref \(main\)/);
-  assert.match(run.stdout, /tag verdict unexpired/);
+  assert.equal(run.status, 2, run.stdout + run.stderr);
+  assert.match(run.stderr, /run on the tag push/);
 });
 
 test("no GITHUB_REF_TYPE at all exits 2 — could not tell is not a pass", (t) => {
@@ -248,7 +235,7 @@ test("the default root is the checkout the gate sits in, and a tag naming its ve
 
 test("the default root against a checkout whose version the tag does not name fails", (t) => {
   const gate = copyGate(fixture(t, { version: "1.2.2" }));
-  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3" });
+  const run = runDefaultRoot(gate, ["--post-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.ok(
     run.stderr.includes("release-gate: FAIL: tag v1.2.3 (tag version 1.2.3) != root package.json version 1.2.2"),

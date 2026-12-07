@@ -33,21 +33,26 @@ before you try to save its trusted-publisher row.
 After the setup, the release sequence is:
 
 ```bash
-# 1. tag + push (authorized step) — the tag must be v<root package.json version>
+# 1. bump the root version and every workspace copy on a branch, commit, push, and
+#    merge to main after check-build and ship-gate are green
+# 2. tag the merged commit (authorized step) — the tag must be v<root package.json version>
 git tag v0.0.4 && git push origin v0.0.4
-# 2. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
+# 3. tag push → release-gate checks the tag and the seven legs, spends the one OF look,
 #    and appends the look row to the release-ledger branch
-# 3. publish job runs → npm + provenance
+# 4. publish job runs → npm + provenance
 ```
 
-The live eval look ledger is the `release-ledger` branch. The tag run restores it
+The real eval look ledger is the `release-ledger` branch. The tag run restores it
 before the eval and pushes the appended row after the gate; no pull request is
-involved. `eval-looks.json` on `main` is the history up to that switch.
+involved. `eval-looks.json` on `main` stopped at that switch and is no longer updated.
 
-If the `release-ledger` push fails, the gate is red and publish does not run. The
-look row is in the run log; push it to `release-ledger` before a rerun. A rerun
-of the same tag reuses a fresh row already on the branch, so it does not spend a
-second look.
+A rerun reuses a fresh row for the same fingerprint and commit only when it is
+shippable (pass/warn), and it must be within 30 days. A red row is recorded but not
+reused: a deliberate rerun spends a new look on the same code. If the `release-ledger`
+push fails, the gate is red and publish does not run; the row is in the run log.
+Before pushing it by hand, pause other `v*` tag runs and check that the highest look
+on `release-ledger` is still N-1, where N is the missing row's look. If it moved,
+resolve the duplicate look before adding the row.
 
 Check the result afterwards:
 
@@ -142,10 +147,11 @@ seal. Integrity assurance still comes from review and the gates above.
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
    `prepack` rebuilds its output during packing, so a pack never ships stale
    or missing `dist/` / `lib/`).
-2. Bump the root version and every workspace copy — `check-version-lockstep`
-   is the gate. Do not run `pnpm -r publish` by hand.
-3. `git tag v<version> && git push origin v<version>` — the tag push runs the
-   eval gate and publishes.
+2. Bump the root version and every workspace copy on a branch, commit, push, and
+   merge to `main`; wait for `check-build` and `ship-gate` on that merge commit.
+   `check-version-lockstep` is the gate. Do not run `pnpm -r publish` by hand.
+3. `git tag v<version> && git push origin v<version>` on the merged commit — the
+   tag push runs the eval gate and publishes.
 
 ## Publish failure classification (D-004)
 
@@ -157,8 +163,10 @@ partially landed set. Classify the case before you act:
   step fails on the first package). Fix the cause, then run `gh run rerun` on
   the same tag. The R1 idempotent skip makes a rerun a no-op for anything
   that already landed. A rerun reuses the look row already on `release-ledger`
-  when it is fresh; if the earlier run could not push its row, add it from that
-  run's log first.
+  when it is fresh and shippable (pass/warn); a red row is not reused, so a
+  deliberate rerun spends a new look. If the earlier run could not push its row,
+  pause other `v*` tag runs, check the highest look is still N-1, then add it
+  from that run's log.
 - **C2a — partial set, infrastructure cause** (runner or network failure
   after N packages). Fix the cause and rerun. Landed packages skip through
   R1, the rest publish, and the set heals itself.

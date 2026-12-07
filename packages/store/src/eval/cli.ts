@@ -192,8 +192,9 @@ async function main(): Promise<number> {
   const overrideReason = overrideIdx >= 0 ? args[overrideIdx + 1] : undefined;
   const outIdx = args.indexOf("--out");
   const root = repoRoot();
-  // the OF look ledger lives at the repo root as a git-committed file, so a clean
-  // clone (no .ship-gate/) still carries the preregistration state.
+  // the real OF look ledger is on the release-ledger branch; this checkout keeps a
+  // working copy at the repo root. A clean clone (no .ship-gate/) still carries the
+  // preregistration state.
   const LOOKS_LEDGER_PATH = join(root, "eval-looks.json");
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]!) : join(root, ".ship-gate");
   const baselinePath = join(root, BASELINE_FILE_REL);
@@ -263,7 +264,8 @@ async function main(): Promise<number> {
     next.relationGain = { sigmaDU: Number(sigmaDU.toFixed(6)), rawN, lockedN, minGain: RELATION_GAIN_MIN_GAIN };
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
     // calibration flips the fingerprint pair, so the pre-registered OF look ledger
-    // resets. The ledger is the git-committed repo-root file; commit the reset with the baseline.
+    // resets. The real ledger is on release-ledger; this reset changes only the local
+    // working copy. Commit a live reset to that branch separately if it is needed.
     // the reset drops `looks` and the now-orphaned `compaction`
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.
@@ -275,7 +277,7 @@ async function main(): Promise<number> {
 
   // test hook: synthetic delay so the watchdog has something to kill.
   if (process.env.EVAL_SLOW_MS) await new Promise((r) => setTimeout(r, Number(process.env.EVAL_SLOW_MS)));
-  // per-fingerprint OF look ledger — the git-committed repo-root eval-looks.json.
+  // per-fingerprint OF look ledger — the working copy of the release-ledger eval-looks.json.
   // The read happens before the run, so a corrupt ledger costs nothing; the append
   // happens AFTER evaluateGate (below) so each row carries its verdict.
   const looksPath = LOOKS_LEDGER_PATH;

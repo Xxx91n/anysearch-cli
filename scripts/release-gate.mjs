@@ -9,7 +9,8 @@
 // --pre-tag assert the tag names the root package.json version, then run the decision-grade
 // eval (spends exactly one OF look and appends one row to eval-looks.json) and fail unless the
 // verdict is green. The release workflow runs this on the tag push, after restoring the live
-// ledger from the release-ledger branch.
+// ledger from the release-ledger branch. A fresh, shippable row for the same commit is reused
+// (no second look); a red row is recorded but not reused, so a deliberate rerun spends a look.
 // --post-tag assert the tag names the root package.json version, then that the verdict this
 // run just wrote is present and unexpired; never runs the eval, never spends a look.
 //
@@ -147,39 +148,37 @@ function requireCommit() {
   return commit;
 }
 
-// Design: --pre-tag spends a look, so it must run on the tag push; a branch run
-// cannot publish and must not spend one.
-function requireTagPush() {
+// Design: --pre-tag/--post-tag run on the tag push; a branch run cannot publish
+// and must not read a verdict. The tag must name the root version, and the run
+// must know its commit.
+function requireTagContext() {
   const refType = process.env.GITHUB_REF_TYPE || "";
   if (!refType) {
     cannotCheck("GITHUB_REF_TYPE is empty — cannot tell whether this run is a tag push (run it under GitHub Actions)");
   }
   if (refType !== "tag") {
-    cannotCheck("--pre-tag runs on the tag push; this run is on a " + refType + " ref (" + (process.env.GITHUB_REF_NAME || "<empty>") + ")");
+    cannotCheck("release-gate --pre-tag/--post-tag run on the tag push; this run is on a " + refType + " ref (" + (process.env.GITHUB_REF_NAME || "<empty>") + ")");
   }
   const commit = requireCommit();
   assertTagNamesRootVersion();
   return commit;
 }
 
-// Design: a rerun of the same tag reuses the fresh row recorded for its commit,
-// so it does not spend a second look. A red row is reused too: re-running the
-// eval on the same code would only spend another look on the same answer.
+// Design: a rerun of the same tag reuses a fresh, shippable row for its commit,
+// so it does not spend a second look. A red row is recorded (it is a spent look)
+// but not reused: a deliberate rerun can spend a new look on the same code.
 function reusableRow(key, commit) {
   const row = latestRow(key, commit);
-  if (!row || !isFresh(row)) return undefined;
+  if (!row || !isFresh(row) || !shippable(row)) return undefined;
   return row;
 }
 
 function preTag() {
   // The tag is checked before the eval so a divergent tag never spends a look.
-  const commit = requireTagPush();
+  const commit = requireTagContext();
   const key = fingerprintPair();
   const reused = reusableRow(key, commit);
   if (reused) {
-    if (!shippable(reused)) {
-      failWithRow("tag verdict cannot ship: verdict=" + reused.verdict + " exit=" + reused.exitCode, reused);
-    }
     ok("reusing the verdict this tag already recorded: look " + reused.look + " at " + reused.at + " (no look spent)");
     logRow(reused);
     return;
@@ -232,33 +231,14 @@ function preTag() {
   // recorded observation); exit 1 is publish-red, 2 unverifiable, 12 mismatch,
   // and none of those may ship.
   if (!shippable(written)) {
-    if (written.exitCode !== 0) {
-      failWithRow("tag verdict cannot ship: verdict=" + written.verdict + " exit=" + written.exitCode, written, stale);
-    }
-    if (written.integrity !== "pass") {
-      failWithRow("tag integrity verdict is not pass: " + written.integrity, written, stale);
-    }
-    failWithRow("tag verdict is not shippable: " + written.verdict, written, stale);
+    failWithRow("tag verdict is not shippable: verdict=" + written.verdict + " exit=" + written.exitCode + " integrity=" + written.integrity, written, stale);
   }
   ok("tag verdict " + String(written.verdict).toUpperCase() + " (exit 0, integrity pass, look " + written.look + " at " + written.at + "); the workflow persists eval-looks.json and then publishes");
   logRow(written);
 }
 
-// An empty GITHUB_REF_TYPE is "could not check", never a pass: nothing else says whether
-// this run is a tag push, and release-tag.mjs only compares names.
 function assertTagNamesRootVersion() {
-  const refType = process.env.GITHUB_REF_TYPE || "";
   const refName = process.env.GITHUB_REF_NAME || "";
-  if (!refType) {
-    cannotCheck("GITHUB_REF_TYPE is empty — cannot tell whether this run is a tag push (run it under GitHub Actions)");
-  }
-  if (refType !== "tag") {
-    ok(
-      "tag/version identity not checked: this run is on a " + refType + " ref (" + (refName || "<empty>") +
-      "), not a tag push — a tag push is the release workflow's only automated path to publish, and that is where this is enforced"
-    );
-    return;
-  }
   const root = readRootVersion(ROOT);
   if (root.error) cannotCheck(root.error);
   const problem = tagVersionProblem({ refName, rootVersion: root.version });
@@ -267,8 +247,7 @@ function assertTagNamesRootVersion() {
 }
 
 function postTag() {
-  assertTagNamesRootVersion();
-  const commit = requireCommit();
+  const commit = requireTagContext();
   const key = fingerprintPair();
   const row = latestRow(key, commit);
   if (!row) fail("no decision-grade verdict for " + key + " — the tag run must record one before this check");

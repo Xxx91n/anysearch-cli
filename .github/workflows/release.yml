@@ -3,8 +3,8 @@
 # Regular CI (ci.yml, ship-gate.yml) runs observational and never spends a preregistered OF look.
 # The decision-grade peek happens once per release, on the tag push: release-gate.mjs asserts the
 # tag names the root package.json version, spends one look, and asserts the recorded verdict before
-# publish. The live eval-looks.json ledger is the release-ledger branch; the tag run appends to it
-# directly (no pull request), and the copy on main stays as the history up to the switch.
+# publish. The real look ledger is the release-ledger branch; the tag run appends to it directly.
+# The copy on main stopped at the switch and is no longer updated.
 name: Release
 
 on:
@@ -36,10 +36,9 @@ jobs:
         with:
           detect-changes: false
 
-      # Design: the live look ledger is the release-ledger branch, not main — the
-      # tag run can append without a pull request; the main copy is history up to
-      # the switch. A fetch that cannot tell "no branch" from "network failed"
-      # must fail, not silently fall back to the older main copy.
+      # Design: the real look ledger is the release-ledger branch, not main; the
+      # tag run appends without a pull request. A fetch that cannot tell "no
+      # branch" from "network failed" must fail, not fall back to the old main copy.
       - name: restore the OF look ledger from release-ledger
         shell: bash
         run: |
@@ -92,8 +91,8 @@ jobs:
         run: node scripts/assert-checks-green.mjs --sha "${{ github.sha }}" --repo "${{ github.repository }}" --timeout-min 20 --discovery-sec 120 --interval-sec 20
 
       # Design: a tag push is the only path in — no pre-tag dispatch. The eval
-      # runs on the commit that will publish; --pre-tag reuses a fresh row for
-      # this tag commit, so a rerun does not spend a second look.
+      # runs on the commit that will publish; --pre-tag reuses a fresh, shippable
+      # row for this tag commit. A red row is recorded but not reused.
       - name: decision-grade eval on the tagged commit (spends one OF look)
         run: node scripts/release-gate.mjs --pre-tag
 
@@ -103,8 +102,8 @@ jobs:
       # Design: a failed push fails the release. The next look number comes from
       # this branch; a silently dropped row would spend a look twice. The row is
       # in the run log either way, so a person can push it before a rerun. A red
-      # row is recorded too: it is a spent look, and reusing it makes the rerun
-      # fail without another look.
+      # row is recorded too, but it is not reused: a deliberate rerun spends a
+      # new look on the same code.
       - name: persist the OF look ledger on release-ledger
         if: always()
         shell: bash
@@ -142,7 +141,7 @@ jobs:
         shell: bash
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          BODY="a release assertion failed. Run: $RUN_URL. The look row, if this run wrote one, is in the run log; push it to release-ledger before a rerun."
+          BODY="a release assertion failed. Run: $RUN_URL. If the persist step did not push the look row, it is in the run log; check release-ledger before pushing it again."
           {
             echo "## release-gate RED"
             echo "- run: $RUN_URL"
