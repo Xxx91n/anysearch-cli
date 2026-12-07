@@ -10,7 +10,8 @@
 // eval (spends exactly one OF look and appends one row to eval-looks.json) and fail unless the
 // verdict is green. The release workflow runs this on the tag push, after restoring the live
 // ledger from the release-ledger branch. A fresh, shippable row for the same commit is reused
-// (no second look); a red row is recorded but not reused, so a deliberate rerun spends a look.
+// (no second look); a red row is recorded but not reused, so a deliberate rerun spends a look —
+// a commit gets at most two red looks, then a new commit is required.
 // --post-tag assert the tag names the root package.json version, then that the verdict this
 // run just wrote is present and unexpired; never runs the eval, never spends a look.
 //
@@ -41,6 +42,10 @@ const VERDICT_TTL_DAYS = 30;
 // exit 0 is pass or warn; any other verdict beside exit 0 is a ledger state the
 // eval cannot produce, and it must not ship.
 const SHIPPABLE_VERDICTS = new Set(["pass", "warn"]);
+// A commit gets one deliberate retry after a red look: two red rows for the same
+// key+commit are enough to show the eval is not just a flake; a third rerun would
+// spend another look on the same code.
+const MAX_RED_LOOKS = 2;
 
 function fail(msg) { process.stderr.write("release-gate: FAIL: " + msg + "\n"); process.exit(1); }
 // Could not look, which is not the same answer as a red check.
@@ -114,17 +119,16 @@ function fingerprintPair() {
 // A row without a commit predates the trace field; it cannot be this tag's row.
 // An empty commit is refused too: "any commit" is exactly the cross-use this
 // filter exists to stop.
-function latestRow(key, commit) {
-  if (!commit || !fs.existsSync(LEDGER)) return undefined;
+function rowsFor(key, commit) {
+  if (!commit || !fs.existsSync(LEDGER)) return [];
   const j = readJson(LEDGER);
   const rows = Array.isArray(j.looks) ? j.looks : [];
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (row.key !== key) continue;
-    if (row.commit !== commit) continue;
-    return row;
-  }
-  return undefined;
+  return rows.filter((row) => row.key === key && row.commit === commit);
+}
+
+function latestRow(key, commit) {
+  const rows = rowsFor(key, commit);
+  return rows.length ? rows[rows.length - 1] : undefined;
 }
 
 function rowAgeDays(row) {
@@ -166,7 +170,7 @@ function requireTagContext() {
 
 // Design: a rerun of the same tag reuses a fresh, shippable row for its commit,
 // so it does not spend a second look. A red row is recorded (it is a spent look)
-// but not reused: a deliberate rerun can spend a new look on the same code.
+// but not reused: a deliberate rerun can spend one more look on the same code.
 function reusableRow(key, commit) {
   const row = latestRow(key, commit);
   if (!row || !isFresh(row) || !shippable(row)) return undefined;
@@ -182,6 +186,10 @@ function preTag() {
     ok("reusing the verdict this tag already recorded: look " + reused.look + " at " + reused.at + " (no look spent)");
     logRow(reused);
     return;
+  }
+  const redRows = rowsFor(key, commit).filter((row) => !shippable(row));
+  if (redRows.length >= MAX_RED_LOOKS) {
+    failWithRow("two red looks are already recorded for this commit — fix the code and tag a new commit; no more looks for this commit", undefined, redRows[redRows.length - 1]);
   }
   ok("tag release decision-grade peek (the only place an OF look is spent)");
   // resolved as an explicit, rationale-backed waiver - NOT a code change:

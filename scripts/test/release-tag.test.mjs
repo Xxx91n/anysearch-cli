@@ -134,6 +134,25 @@ test("--pre-tag reuses a fresh row for the same tag commit instead of spending a
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval/);
 });
 
+test("--pre-tag does not reuse a row that is not shippable", (t) => {
+  const gate = copyGate(fixture(t, { row: { verdict: "fingerprint_mismatch", exitCode: 0, integrity: "pass" } }));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.doesNotMatch(run.stdout, /reusing the verdict/);
+  assert.match(run.stderr, /could not run the decision-grade eval|decision-grade eval exited/);
+});
+
+test("--pre-tag refuses a third look after two red rows for the same commit", (t) => {
+  const red = { key: KEY, at: new Date().toISOString(), look: 1, verdict: "fail", exitCode: 1, integrity: "pass", commit: SHA };
+  const root = fixture(t, { row: red });
+  json(root, "eval-looks.json", { looks: [red, { ...red, look: 2 }] });
+  const gate = copyGate(root);
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: SHA });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /two red looks/);
+  assert.doesNotMatch(run.stdout, /reusing the verdict/);
+});
+
 test("--pre-tag with no GITHUB_SHA is cannot-check, not a look", (t) => {
   const gate = copyGate(fixture(t));
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v1.2.3", GITHUB_SHA: "" });

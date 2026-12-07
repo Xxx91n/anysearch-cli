@@ -192,9 +192,9 @@ async function main(): Promise<number> {
   const overrideReason = overrideIdx >= 0 ? args[overrideIdx + 1] : undefined;
   const outIdx = args.indexOf("--out");
   const root = repoRoot();
-  // the real OF look ledger is on the release-ledger branch; this checkout keeps a
-  // working copy at the repo root. A clean clone (no .ship-gate/) still carries the
-  // preregistration state.
+  // the real OF look ledger is on the release-ledger branch; a plain checkout
+  // has only the switch-time snapshot at the repo root. The release workflow
+  // restores the branch copy before spending a look.
   const LOOKS_LEDGER_PATH = join(root, "eval-looks.json");
   const outDir = outIdx >= 0 ? resolve(args[outIdx + 1]!) : join(root, ".ship-gate");
   const baselinePath = join(root, BASELINE_FILE_REL);
@@ -264,8 +264,8 @@ async function main(): Promise<number> {
     next.relationGain = { sigmaDU: Number(sigmaDU.toFixed(6)), rawN, lockedN, minGain: RELATION_GAIN_MIN_GAIN };
     writeFileSync(baselinePath, JSON.stringify(next, null, 2) + "\n", "utf8");
     // calibration flips the fingerprint pair, so the pre-registered OF look ledger
-    // resets. The real ledger is on release-ledger; this reset changes only the local
-    // working copy. Commit a live reset to that branch separately if it is needed.
+    // resets locally. The real ledger is on release-ledger; this reset changes only
+    // this working copy. Old rows cannot match the new key, so no live reset is needed.
     // the reset drops `looks` and the now-orphaned `compaction`
     // only — every other root field (schema_version, future unknowns) rides
     // through the spread instead of being rebuilt away.

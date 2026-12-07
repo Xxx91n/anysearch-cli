@@ -5,13 +5,13 @@
 ### Changed
 
 - **`.github/workflows/release.yml`**：去掉 `runPurpose` 的 pre-tag/post-tag 两次 dispatch、账本 commit、临时 ref 自派发和清理；tag push 先验七条腿和 tag 版本，再跑评测，最后把账本推到 `release-ledger` 分支。
-- **`scripts/release-gate.mjs`**：`--pre-tag` 只许在 tag push 上跑，先断言 tag 等于根版本；同一 tag 重跑时只复用 30 天内、同 fingerprint、同 commit、verdict pass/warn 的行，不花第二次 look；红行会记下，但重跑不复用，会花新 look。`--post-tag` 只认本 tag 的那一行。
+- **`scripts/release-gate.mjs`**：`--pre-tag` 只许在 tag push 上跑，先断言 tag 等于根版本；同一 tag 重跑时只复用 30 天内、同 fingerprint、同 commit、verdict pass/warn 的行，不花第二次 look；红行会记下，但重跑不复用，会花新 look。同一 commit 最多两次 red look（首跑 + 一次重跑），之后必须换 commit。`--post-tag` 只认本 tag 的那一行。
 - **`eval-looks.json`**：main 上留作切换前的历史；新的 look 行由 tag run 推到 `release-ledger` 分支。账本推不上就红，不静默发布。
 - **`docs/publishing.md`**：发布顺序改成「抬版本并 commit/merge 过检查 → 推 tag → CI 验七条腿 → 跑评测 → 发布」，并写明账本分支、复用条件和推失败时先暂停其他 tag 的恢复办法。
 
 ### Tests
 
-- `scripts/test/release-tag.test.mjs`：新增「tag 对不上时，`--pre-tag` 在花 look 之前就红」「branch ref 上 `--pre-tag`/`--post-tag` 都直接拒」「同一 tag 已有新行时复用、不再跑评测」「空 `GITHUB_SHA`、异常 verdict、过期行都拒绝」；原有的 tag/版本断言照旧。
+- `scripts/test/release-tag.test.mjs`：新增「tag 对不上时，`--pre-tag` 在花 look 之前就红」「branch ref 上 `--pre-tag`/`--post-tag` 都直接拒」「同一 tag 已有新行时复用、不再跑评测」「空 `GITHUB_SHA` 拒绝」「`post-tag` 对异常 verdict、过期行拒绝」「`pre-tag` 不复用不可发布的行、同 commit 两次 red look 后停」；原有的 tag/版本断言照旧。
 - `packages/store/test/eval-release-layering.test.ts`：把「release.yml 必须有 `runPurpose` dispatch」改成「release.yml 只有 tag 一条路，账本落在 `release-ledger`，且不往 main 推」；其余 layering 断言照旧。
 
 ## Unreleased — #798: 删掉从没接上的路由卡覆盖

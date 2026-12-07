@@ -102,8 +102,8 @@ jobs:
       # Design: a failed push fails the release. The next look number comes from
       # this branch; a silently dropped row would spend a look twice. The row is
       # in the run log either way, so a person can push it before a rerun. A red
-      # row is recorded too, but it is not reused: a deliberate rerun spends a
-      # new look on the same code.
+      # row is recorded too, but it is not reused: a deliberate rerun spends one
+      # more look; after two red looks a new commit is required.
       - name: persist the OF look ledger on release-ledger
         if: always()
         shell: bash
@@ -138,6 +138,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
         shell: bash
         run: |
           RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -146,7 +147,7 @@ jobs:
             echo "## release-gate RED"
             echo "- run: $RUN_URL"
             echo "- sha: ${{ github.sha }}"
-            echo "- ref: ${{ github.ref_name }}"
+            echo "- ref: $REF_NAME"
           } >> "$GITHUB_STEP_SUMMARY"
           # label fallback: --label fails when the label is absent on the repo;
           # retry bare rather than lose the alert. Non-blocking either way.

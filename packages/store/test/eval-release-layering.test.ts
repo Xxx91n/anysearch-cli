@@ -417,6 +417,7 @@ fs.rmSync(tmp, { force: true });
   assert(script.includes("function shippable(") && script.includes("shippable(written)"), "the verdict checks read this run's row, not the file's newest");
   const reusable = script.match(/function reusableRow[\s\S]*?\n\}/)?.[0] ?? "";
   assert(reusable.includes("shippable(row)"), "pre-tag does not reuse a red row");
+  assert(script.includes("MAX_RED_LOOKS"), "the red retry cap is explicit");
   assert(!script.includes("if (row.exitCode !== 0) {"), "no pre-tag check falls back to the row already in the file");
   assert(script.includes("maxBuffer:"), "the peek's long output does not hit spawnSync's default buffer cap");
   assert(script.includes("function withoutRowLine(") && script.includes("write(withoutRowLine(out))"), "the row line is printed once, not forwarded and echoed again");
