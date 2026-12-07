@@ -47,7 +47,16 @@ import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
 
 /** This package's version, read at runtime so the handshake cannot drift from package.json. */
-const PKG_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+function readPkgVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: unknown };
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.0.0';
+  } catch {
+    // The handshake version is diagnostic only; a missing manifest must not stop the plugin loading.
+    return '0.0.0';
+  }
+}
+const PKG_VERSION = readPkgVersion();
 
 /**
  * anysearch plugin producer kind for injected user messages (0.2.2 contract:

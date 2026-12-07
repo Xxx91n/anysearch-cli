@@ -42,10 +42,10 @@ function fixture(t, version = "1.2.3") {
   return root;
 }
 
-test("--check passes when every target matches the root version", (t) => {
+test("--check delegates to the lockstep check", (t) => {
   const result = run(fixture(t), ["--check"]);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /5 version targets checked, 0 drifts/);
+  assert.match(result.stdout, /3 package\.json files, 1 MCP client version, 1 plugin\.json checked, 0 violations/);
 });
 
 test("writing a new version updates every target and the lockstep check passes", (t) => {
@@ -59,18 +59,27 @@ test("writing a new version updates every target and the lockstep check passes",
   assert.equal(run(root, ["--check"]).status, 0);
 });
 
-test("--check names a drifted target and exits 1", (t) => {
+test("--check exits 1 when the lockstep check finds drift", (t) => {
   const root = fixture(t);
   json(root, "apps/cli/package.json", { name: "@x/cli", private: true, version: "1.2.2" });
   const result = run(root, ["--check"]);
   assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /\[FAIL\] apps\/cli\/package\.json: version != "1\.2\.3"/);
+  assert.match(result.stdout, /\[FAIL\] apps\/cli\/package\.json: version "1\.2\.2" != "1\.2\.3"/);
 });
 
-test("a missing target exits 2 instead of writing a partial set", (t) => {
+test("a missing target exits 2 before writing any manifest", (t) => {
   const root = fixture(t);
   rmSync(path.join(root, "apps/plugin/.claude-plugin/plugin.json"));
-  const result = run(root, ["--check"]);
+  const result = run(root, ["9.9.9"]);
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stderr, /cannot read apps\/plugin\/\.claude-plugin\/plugin\.json/);
+  for (const rel of ["package.json", "apps/cli/package.json", "packages/kernel/package.json"]) {
+    assert.equal(JSON.parse(readFileSync(path.join(root, rel), "utf8")).version, "1.2.3", rel);
+  }
+});
+
+test("an invalid version and --check with a version both exit 2", (t) => {
+  const root = fixture(t);
+  assert.equal(run(root, ["not-a-version"]).status, 2);
+  assert.equal(run(root, ["--check", "9.9.9"]).status, 2);
 });

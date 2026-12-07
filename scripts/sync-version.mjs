@@ -4,15 +4,15 @@
 // Usage:
 //   node scripts/sync-version.mjs            # copy the root version everywhere
 //   node scripts/sync-version.mjs 0.3.0      # set the root version and every copy
-//   node scripts/sync-version.mjs --check    # fail (1) when a copy drifts
+//   node scripts/sync-version.mjs --check    # run check-version-lockstep
 //
 // Exit codes: 0 clean or written · 1 drift under --check · 2 could not run.
 //
 // `ANS_SYNC_VERSION_ROOT` retargets the write at another checkout; only the
-// tests use it. The targets mirror scripts/check-version-lockstep.mjs: every
-// workspace manifest, the committed Claude plugin manifest, and the retriever's
-// MCP_CLIENT_VERSION constant. The dsh plugin reads its own package.json at
-// runtime, so it has no inline copy here.
+// tests use it. The write targets mirror scripts/check-version-lockstep.mjs:
+// every workspace manifest, the committed Claude plugin manifest, and the
+// retriever's MCP_CLIENT_VERSION constant. The dsh plugin reads its own
+// package.json at runtime, so it has no inline copy here.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -27,7 +27,7 @@ const ROOT = process.env.ANS_SYNC_VERSION_ROOT
 const WORKSPACE_DIRS = ["apps", "packages"];
 const PLUGIN_MANIFEST = path.join(ROOT, "apps", "plugin", ".claude-plugin", "plugin.json");
 const MCP_FILE = path.join(ROOT, "packages", "retriever", "src", "providers", "provider-facts.ts");
-const MCP_CONSTANT = /(export const MCP_CLIENT_VERSION\s*=\s*["'])[^"']+(["'])/;
+const MCP_CONSTANT = /^([ \t]*export const MCP_CLIENT_VERSION\s*=\s*["'])[^"']+(["']\s*;?[ \t]*)$/m;
 
 function relative(file) {
   return path.relative(ROOT, file).split(path.sep).join("/");
@@ -65,11 +65,34 @@ function targets(manifests) {
   return list;
 }
 
-/** The file text with one top-level version field moved, or null when it cannot be found. */
+/** The file text with its one version target moved, or null when that target is missing. */
 function withVersion(text, target, version) {
-  const pattern = target.kind === "json" ? /("version"\s*:\s*")[^"]*(")/ : MCP_CONSTANT;
-  if (!pattern.test(text)) return null;
-  return text.replace(pattern, "$1" + version + "$2");
+  if (target.kind === "json") {
+    let pkg;
+    try {
+      pkg = JSON.parse(text);
+    } catch {
+      return null;
+    }
+    if (!pkg || typeof pkg.version !== "string") return null;
+    pkg.version = version;
+    return JSON.stringify(pkg, null, 2) + "\n";
+  }
+  if (!MCP_CONSTANT.test(text)) return null;
+  return text.replace(MCP_CONSTANT, "$1" + version + "$2");
+}
+
+/** The one drift gate: sync never re-implements what the lockstep check already enforces. */
+function verify() {
+  const result = spawnSync(process.execPath, [path.join(SCRIPT_ROOT, "scripts", "check-version-lockstep.mjs")], {
+    stdio: "inherit",
+    env: { ...process.env, ANS_CHECK_VERSION_LOCKSTEP_ROOT: ROOT },
+  });
+  if (result.error) {
+    process.stderr.write("sync-version: cannot run check-version-lockstep: " + result.error.message + "\n");
+    return 2;
+  }
+  return result.status ?? 2;
 }
 
 function run(argv) {
@@ -79,6 +102,7 @@ function run(argv) {
     process.stderr.write("sync-version: usage: node scripts/sync-version.mjs [--check] [version]\n");
     return 2;
   }
+  if (check) return verify();
 
   let expected = versionArgs[0];
   if (!expected) {
@@ -99,11 +123,11 @@ function run(argv) {
     process.stderr.write("sync-version: no workspace manifests found — refusing to pass with nothing checked\n");
     return 2;
   }
-  const list = targets(manifests);
 
-  let changed = 0;
-  let drift = 0;
-  for (const target of list) {
+  // Read and validate every target before touching the disk, so a missing or
+  // malformed file cannot leave a half-bumped checkout behind.
+  const writes = [];
+  for (const target of targets(manifests)) {
     let text;
     try {
       text = fs.readFileSync(target.file, "utf8");
@@ -116,35 +140,15 @@ function run(argv) {
       process.stderr.write("sync-version: no version field in " + relative(target.file) + "\n");
       return 2;
     }
-    if (next === text) continue;
-    if (check) {
-      drift += 1;
-      process.stdout.write("[FAIL] " + relative(target.file) + ": version != " + JSON.stringify(expected) + "\n");
-      continue;
-    }
-    fs.writeFileSync(target.file, next);
-    changed += 1;
-    process.stdout.write("updated " + relative(target.file) + "\n");
+    if (next !== text) writes.push({ file: target.file, text: next });
   }
 
-  if (check) {
-    process.stdout.write(
-      list.length + " version targets checked, " + drift + " drift" + (drift === 1 ? "" : "s") + "\n",
-    );
-    return drift === 0 ? 0 : 1;
+  for (const { file, text } of writes) {
+    fs.writeFileSync(file, text);
+    process.stdout.write("updated " + relative(file) + "\n");
   }
-
-  const verify = spawnSync(process.execPath, [path.join(SCRIPT_ROOT, "scripts", "check-version-lockstep.mjs")], {
-    encoding: "utf8",
-    env: { ...process.env, ANS_CHECK_VERSION_LOCKSTEP_ROOT: ROOT },
-  });
-  if (verify.status !== 0) {
-    process.stderr.write(String(verify.stdout || "") + String(verify.stderr || ""));
-    process.stderr.write("sync-version: lockstep check failed after writing\n");
-    return verify.status ?? 2;
-  }
-  process.stdout.write(changed + " file" + (changed === 1 ? "" : "s") + " updated to " + expected + "\n");
-  return 0;
+  process.stdout.write(writes.length + " file" + (writes.length === 1 ? "" : "s") + " updated to " + expected + "\n");
+  return verify();
 }
 
 try {
