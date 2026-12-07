@@ -3,7 +3,7 @@
 // and EPERM mean "permissions did this"; anything else is a real failure.
 //
 // Directories are not handled here: readFileSync on a directory throws EISDIR,
-// so check-skills.test.mjs keeps its own readdir-based probe for them.
+// so check-skills.test.mjs keeps its own readdir-based probe for directories.
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 
 function isPermissionError(error) {
