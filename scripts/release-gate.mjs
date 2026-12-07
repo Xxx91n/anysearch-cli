@@ -194,8 +194,9 @@ function preTag() {
     // Point at the right fix from the exit code the eval actually recorded. Guessing from the
     // verdict alone sends a missing baseline (verdict "fail", exit 12) to "fix the code".
     // exit 2 and the final fallback are not states today's eval writes: a row carries the gate's
-    // exit code, never the process exit code, and gate.ts returns only 0, 1, or 12. They stay
-    // for hand-edited rows and older ledgers, where exit 2 or a missing verdict is still possible.
+    // exit code, never the process exit code, and today's return points are only 0, 1, and 12
+    // (the GateResult type still allows 2). They stay for hand-edited rows and older ledgers,
+    // where exit 2 or a missing verdict is still possible.
     let remedy;
     if (last.integrity === "failed") {
       remedy = "fix the environment/ledger integrity";

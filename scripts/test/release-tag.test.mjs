@@ -176,14 +176,14 @@ test("--pre-tag points at the baseline when the last look is a fingerprint misma
 });
 
 test("--pre-tag points at the environment for a hand-edited exit 2 row", (t) => {
-  const run = runTwoLooks(t, { exitCode: 2 });
+  const run = runTwoLooks(t, { verdict: "fail", exitCode: 2 });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /fix the environment/);
   assert.doesNotMatch(run.stderr, /fix the code/);
 });
 
 test("--pre-tag refuses to guess when the last row has no known exit code", (t) => {
-  const run = runTwoLooks(t, { verdict: "fail", exitCode: 0 });
+  const run = runTwoLooks(t, { verdict: "fail", exitCode: undefined });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /inspect the last row before spending another look/);
   assert.doesNotMatch(run.stderr, /fix the code/);
