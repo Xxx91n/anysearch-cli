@@ -124,8 +124,10 @@ test("a write failure names the file and reports what was already written", (t) 
     assert.match(result.stderr, /written: package\.json/);
     const notWritten = result.stderr.split("\n").find((line) => line.includes("not written:"));
     assert.ok(notWritten, result.stderr);
-    assert.ok(notWritten.includes("apps/cli/package.json"), notWritten);
-    assert.ok(notWritten.includes("packages/kernel/package.json"), notWritten);
+    const pending = notWritten.split("not written: ")[1].split(", ").map((entry) => entry.trim());
+    assert.ok(!pending.includes("package.json"), "already written root must not be pending: " + notWritten);
+    assert.ok(pending.includes("apps/cli/package.json"), notWritten);
+    assert.ok(pending.includes("packages/kernel/package.json"), notWritten);
     assert.equal(JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version, "9.9.9");
     assert.equal(JSON.parse(readFileSync(path.join(root, "packages/kernel/package.json"), "utf8")).version, "1.2.3");
   } finally {
