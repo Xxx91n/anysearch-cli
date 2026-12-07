@@ -26,11 +26,12 @@ function json(root, rel, value) {
   write(root, rel, JSON.stringify(value, null, 2) + "\n");
 }
 
-/** A checkout whose eval ledger already holds one green, fresh row for the current key. */
+/** One eval-looks row; a test overrides only the fields its assertion reads. */
 function lookRow(overrides = {}) {
   return { key: KEY, at: new Date().toISOString(), look: 1, verdict: "warn", exitCode: 0, integrity: "pass", commit: SHA, ...overrides };
 }
 
+/** A checkout whose eval ledger already holds one green, fresh row for the current key. */
 function fixture(t, { version = "1.2.3", row = true } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-release-tag-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -171,6 +172,20 @@ test("--pre-tag points at the baseline when the last look is a fingerprint misma
   const run = runTwoLooks(t, { verdict: "fingerprint_mismatch", exitCode: 12 });
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /rebuild the baseline or fingerprints/);
+  assert.doesNotMatch(run.stderr, /fix the code/);
+});
+
+test("--pre-tag points at the environment for a hand-edited exit 2 row", (t) => {
+  const run = runTwoLooks(t, { exitCode: 2 });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /fix the environment/);
+  assert.doesNotMatch(run.stderr, /fix the code/);
+});
+
+test("--pre-tag refuses to guess when the last row has no known exit code", (t) => {
+  const run = runTwoLooks(t, { verdict: "fail", exitCode: 0 });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /inspect the last row before spending another look/);
   assert.doesNotMatch(run.stderr, /fix the code/);
 });
 
