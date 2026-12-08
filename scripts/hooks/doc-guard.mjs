@@ -237,14 +237,18 @@ function isInsideRepo(dirPath, repoRoot) {
   return info !== null;
 }
 
-function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoRoot = false } = {}) {
+function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoRoot = false, fileBaseDir = baseDir } = {}) {
   if (!isInsideRepo(baseDir, repoRoot)) return;
   const patchFile = path.isAbsolute(toPosixSlashes(patchArg))
     ? path.resolve(toPosixSlashes(patchArg))
-    : path.resolve(baseDir, toPosixSlashes(patchArg));
+    : path.resolve(fileBaseDir, toPosixSlashes(patchArg));
   try {
     const stat = fs.statSync(patchFile);
-    if (!stat.isFile() || stat.size > 1024 * 1024) return;
+    if (!stat.isFile()) return;
+    if (stat.size > 1024 * 1024) {
+      process.stderr.write(`[doc-guard] patch file exceeds 1MB scan limit (${patchArg}); skipping scan.\n`);
+      return;
+    }
     const body = fs.readFileSync(patchFile, "utf8");
     const diffPathRe = /^(?:\+\+\+|---)\s+(?:[ab]\/)?([^\t\r\n]+)|^rename (?:from|to)\s+([^\r\n]+)/gm;
     let dm;
@@ -258,7 +262,7 @@ function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoR
       if (hit) matched.add(hit);
     }
   } catch {
-    // Patch file unreadable or not on disk yet; keep fail-open.
+    process.stderr.write(`[doc-guard] cannot scan patch file (${patchArg}); skipping.\n`);
   }
 }
 
@@ -348,6 +352,25 @@ function splitShellSegments(command) {
   return segments;
 }
 
+function readShellToken(segment, start) {
+  let i = start;
+  while (i < segment.length && /\s/.test(segment[i])) i++;
+  let token = "";
+  if (segment[i] === '"' || segment[i] === "'") {
+    const q = segment[i++];
+    while (i < segment.length && segment[i] !== q) {
+      if (q === '"' && segment[i] === "\\" && i + 1 < segment.length) i++;
+      token += segment[i++];
+    }
+    if (segment[i] === q) i++;
+  } else {
+    while (i < segment.length && !/[\s;|&<>]/.test(segment[i])) {
+      token += segment[i++];
+    }
+  }
+  return { token, next: i };
+}
+
 // Quote- and escape-aware redirection extraction:
 // - catches `echo hi>README.md` and `echo x >& README.md`
 // - captures input redirection `< file.patch` (for `patch -p1 < file.patch`)
@@ -384,23 +407,10 @@ function extractRedirections(segment) {
         }
         continue;
       }
-      i++;
-      while (i < segment.length && /\s/.test(segment[i])) i++;
-      let token = "";
-      if (segment[i] === '"' || segment[i] === "'") {
-        const q = segment[i++];
-        while (i < segment.length && segment[i] !== q) {
-          if (q === '"' && segment[i] === "\\" && i + 1 < segment.length) i++;
-          token += segment[i++];
-        }
-        if (segment[i] === q) i++;
-      } else {
-        while (i < segment.length && !/[\s;|&<>]/.test(segment[i])) {
-          token += segment[i++];
-        }
-      }
+      const { token, next } = readShellToken(segment, i + 1);
       if (token) inputTargets.push(token);
       stripped += " ";
+      i = next;
       continue;
     }
     if (ch === ">" && !isEscapedAt(segment, i)) {
@@ -424,22 +434,10 @@ function extractRedirections(segment) {
         }
         i++;
       }
-      while (i < segment.length && /\s/.test(segment[i])) i++;
-      let token = "";
-      if (segment[i] === '"' || segment[i] === "'") {
-        const q = segment[i++];
-        while (i < segment.length && segment[i] !== q) {
-          if (q === '"' && segment[i] === "\\" && i + 1 < segment.length) i++;
-          token += segment[i++];
-        }
-        if (segment[i] === q) i++;
-      } else {
-        while (i < segment.length && !/[\s;|&<>]/.test(segment[i])) {
-          token += segment[i++];
-        }
-      }
+      const { token, next } = readShellToken(segment, i);
       if (token) targets.push(token);
       stripped += " ";
+      i = next;
       continue;
     }
     stripped += ch;
@@ -461,8 +459,56 @@ function extractScriptLiteralPaths(segment) {
 
 const SCRIPT_WRITE_HINT = /\b(writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|truncate|unlink|unlinkSync|rmSync|renameSync|write_text|write_bytes|Set-Content|Add-Content|Out-File|Remove-Item)\b|\bopen\s*\([^)]*,\s*["'][wax+]/i;
 
-const GIT_GLOBAL_VALUE_FLAGS = new Set(["-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
+const GIT_GLOBAL_VALUE_FLAGS = new Set(["-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 const SUBSHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "cmd", "pwsh", "powershell"]);
+
+// Extracts output targets from curl/wget flags, supporting separate (`-o file`),
+// attached (`-ofile`, `-sLofile`), long (`--output=file`), and URL basename fallback.
+function extractDownloadTargets(args, { shortOut, longOut, shortRemote = null, longRemote = null, defaultRemote = false }) {
+  const targets = [];
+  let explicitOut = false;
+  let useRemoteName = defaultRemote;
+  const attachedRe = new RegExp(`^-[a-zA-Z]*${shortOut}(.*)$`);
+  const remoteRe = shortRemote ? new RegExp(`^-[a-zA-Z]*${shortRemote}[a-zA-Z]*$`) : null;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === longOut && args[i + 1]) {
+      explicitOut = true;
+      targets.push(args[++i]);
+      continue;
+    }
+    if (arg.startsWith(`${longOut}=`)) {
+      explicitOut = true;
+      targets.push(arg.slice(longOut.length + 1));
+      continue;
+    }
+    if (arg.startsWith("-") && !arg.startsWith("--")) {
+      const m = attachedRe.exec(arg);
+      if (m) {
+        explicitOut = true;
+        if (m[1]) targets.push(m[1]);
+        else if (args[i + 1]) targets.push(args[++i]);
+        continue;
+      }
+      if (remoteRe && remoteRe.test(arg)) {
+        useRemoteName = true;
+        continue;
+      }
+    }
+    if (longRemote && arg === longRemote) {
+      useRemoteName = true;
+    }
+  }
+
+  if (useRemoteName && !(defaultRemote && explicitOut)) {
+    for (const arg of args) {
+      const base = urlBasename(arg);
+      if (base) targets.push(base);
+    }
+  }
+  return targets;
+}
 
 function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0) {
   if (typeof command !== "string" || !command.trim() || depth > 3) return [];
@@ -647,28 +693,38 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           matched.add("<repo root>");
         }
       } else if (sub === "apply") {
+        let sawPatchSource = false;
+        let readsStdin = false;
+        const checkInclude = (val) => {
+          if (!isInsideRepo(gitDir, repoRoot)) return;
+          const hit =
+            matchProtectedOrAncestor(val, repoRoot, repoRoot) ??
+            matchProtectedOrAncestor(val, gitDir, repoRoot);
+          if (hit) matched.add(hit);
+        };
         for (let i = 0; i < subArgs.length; i++) {
           const arg = subArgs[i];
           if (arg === "--include" && subArgs[i + 1]) {
-            const val = subArgs[++i];
-            const hit = isInsideRepo(gitDir, repoRoot)
-              ? (matchProtectedOrAncestor(val, repoRoot, repoRoot) ?? matchProtectedOrAncestor(val, gitDir, repoRoot))
-              : null;
-            if (hit) matched.add(hit);
+            checkInclude(subArgs[++i]);
           } else if (arg.startsWith("--include=")) {
-            const val = arg.slice("--include=".length);
-            const hit = isInsideRepo(gitDir, repoRoot)
-              ? (matchProtectedOrAncestor(val, repoRoot, repoRoot) ?? matchProtectedOrAncestor(val, gitDir, repoRoot))
-              : null;
-            if (hit) matched.add(hit);
+            checkInclude(arg.slice("--include=".length));
+          } else if (arg === "-") {
+            readsStdin = true;
           } else if (!arg.startsWith("-")) {
+            sawPatchSource = true;
             const directHit = matchProtectedPath(arg, gitDir, repoRoot);
             if (directHit) matched.add(directHit);
             scanUnifiedDiffFile(arg, gitDir, repoRoot, matched, { preferRepoRoot: true });
           }
         }
+        // Shell `<` redirection resolves relative to shell `cwd`, not `git -C` dir.
         for (const inputPatch of inputTargets) {
-          scanUnifiedDiffFile(inputPatch, gitDir, repoRoot, matched, { preferRepoRoot: true });
+          sawPatchSource = true;
+          scanUnifiedDiffFile(inputPatch, gitDir, repoRoot, matched, { preferRepoRoot: true, fileBaseDir: cwd });
+        }
+        // Piped stdin (`cat p.patch | git apply` or `git apply -`) has unknown patch targets.
+        if ((readsStdin || !sawPatchSource) && isInsideRepo(gitDir, repoRoot)) {
+          matched.add("<repo root>");
         }
       }
       continue;
@@ -682,59 +738,39 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
       continue;
     }
     if (rawCmd === "curl") {
-      let useRemoteName = false;
-      for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        if ((arg === "-o" || arg === "--output" || /^-[a-zA-Z]*o$/.test(arg)) && args[i + 1]) {
-          checkToken(args[++i]);
-        } else if (arg.startsWith("--output=")) {
-          checkToken(arg.slice("--output=".length));
-        } else if (arg === "-O" || arg === "--remote-name" || /^-[a-zA-Z]*O[a-zA-Z]*$/.test(arg)) {
-          useRemoteName = true;
-        }
-      }
-      if (useRemoteName) {
-        for (const arg of args) {
-          const base = urlBasename(arg);
-          if (base) checkToken(base);
-        }
+      for (const t of extractDownloadTargets(args, { shortOut: "o", longOut: "--output", shortRemote: "O", longRemote: "--remote-name" })) {
+        checkToken(t);
       }
       continue;
     }
     if (rawCmd === "wget") {
-      let explicitOut = false;
-      for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        if ((arg === "-O" || arg === "--output-document" || /^-[a-zA-Z]*O$/.test(arg)) && args[i + 1]) {
-          explicitOut = true;
-          checkToken(args[++i]);
-        } else if (arg.startsWith("--output-document=")) {
-          explicitOut = true;
-          checkToken(arg.slice("--output-document=".length));
-        }
-      }
-      if (!explicitOut) {
-        for (const arg of args) {
-          const base = urlBasename(arg);
-          if (base) checkToken(base);
-        }
+      for (const t of extractDownloadTargets(args, { shortOut: "O", longOut: "--output-document", defaultRemote: true })) {
+        checkToken(t);
       }
       continue;
     }
     if (rawCmd === "patch") {
+      let sawPatchSource = false;
       for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         if ((arg === "-i" || arg === "--input") && args[i + 1]) {
+          sawPatchSource = true;
           scanUnifiedDiffFile(args[++i], cwd, repoRoot, matched);
         } else if (arg.startsWith("--input=")) {
+          sawPatchSource = true;
           scanUnifiedDiffFile(arg.slice("--input=".length), cwd, repoRoot, matched);
         } else if (!arg.startsWith("-")) {
+          sawPatchSource = true;
           checkToken(arg);
           scanUnifiedDiffFile(arg, cwd, repoRoot, matched);
         }
       }
       for (const inputPatch of inputTargets) {
+        sawPatchSource = true;
         scanUnifiedDiffFile(inputPatch, cwd, repoRoot, matched);
+      }
+      if (!sawPatchSource && isInsideRepo(cwd, repoRoot)) {
+        matched.add("<repo root>");
       }
       continue;
     }

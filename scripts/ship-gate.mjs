@@ -1267,7 +1267,6 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
     // code, and cli/mcp declare no `main`. Source type pointers stay out because
     // plugin's `files` excludes them on purpose; see entry-targets.mjs.
     assertTargetsExist(pkgDir, file, entryTargetsOf(pkg));
-    assertNoDocGuardLeaks(pkgDir, file, pkg.name, fail, report);
     // bundled-CLI publish shape. The four apps + embedding are the publish
     // set; kernel/store/retriever are build-time only (bundled) and must NOT appear in the
     // packed manifest's install-time fields. @anysearch-cli/embedding rides as an optional peer
@@ -1279,6 +1278,8 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       const PACKAGED_APPS_AND_EXTENSIONS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin", "@anysearch-cli/embedding", "@anysearch-cli/dsh-plugin"];
       const EMBEDDING_CONSUMERS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin"];
       if (PACKAGED_APPS_AND_EXTENSIONS.includes(pkg.name)) {
+        // Only public publish packages are scanned; private internal packages pack test/ trees.
+        assertNoDocGuardLeaks(pkgDir, file, pkg.name, fail, report);
         const depKeys = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@anysearch-cli/"));
         if (depKeys.length) fail(`${file}: publish manifest still declares bundled deps in dependencies: ${depKeys.join(", ")} (bundled internals are devDependencies)`);
         if ((pkg.optionalDependencies ?? {})["@anysearch-cli/embedding"]) fail(`${file}: @anysearch-cli/embedding in optionalDependencies — must be peer+optional (bomb-prevention)`);

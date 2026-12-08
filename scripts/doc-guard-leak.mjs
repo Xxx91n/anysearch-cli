@@ -9,7 +9,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const TEXT_EXT = /\.(?:[cm]?js|ts|json|md|txt|ya?ml|toml|sh|ps1|map)$/i;
+// Known binary extensions skipped during text content scanning (path checks still apply).
+const BINARY_EXT = /\.(?:node|png|jpe?g|gif|webp|ico|svgz|wasm|zip|tgz|gz|bz2|xz|tar|pdf|woff2?|ttf|otf|eot|exe|dll|so|dylib|bin|db|sqlite3?)$/i;
+// 20 MB leaves >10x headroom over shipped bundles while still failing closed on unexpected huge blobs.
 const MAX_TEXT_SCAN_BYTES = 20 * 1024 * 1024;
 const FORBIDDEN_PATH_RE = /(?:^|[/\\])doc-guard(?:\.mjs)?$|(?:^|[/\\])\.agents[/\\]hooks\.json$|(?:^|[/\\])\.claude[/\\]settings\.json$/i;
 const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard/i;
@@ -25,7 +27,6 @@ function decodeTextBuffer(buf) {
     swapped.swap16();
     return swapped.toString("utf16le");
   }
-  // Skip true binary blobs (NUL byte) only when they are not UTF-16 text.
   if (buf.includes(0)) return null;
   return buf.toString("utf8");
 }
@@ -45,23 +46,30 @@ export function findDocGuardLeaks(rootDir, options = {}) {
     return [`${rootDir}: directory does not exist (cannot verify zero doc-guard leaks)`];
   }
 
+  const visitedDirs = new Set();
+  const realRoot = fs.realpathSync(rootDir);
+  visitedDirs.add(realRoot);
   const stack = [rootDir];
+
   while (stack.length > 0) {
     const current = stack.pop();
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name);
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) stack.push(full);
+        if (!skipDirs.has(entry.name)) {
+          const realDir = fs.realpathSync(full);
+          if (!visitedDirs.has(realDir)) {
+            visitedDirs.add(realDir);
+            stack.push(full);
+          }
+        }
         continue;
       }
       if (FORBIDDEN_PATH_RE.test(rel)) {
         problems.push(`${rel}: forbidden repo doc-guard asset leaked into product package`);
         continue;
       }
-      const ext = path.extname(entry.name);
-      const hasTextExt = Boolean(ext) && TEXT_EXT.test(entry.name);
-      if (ext && !hasTextExt) continue;
 
       let lstat;
       try {
@@ -73,7 +81,16 @@ export function findDocGuardLeaks(rootDir, options = {}) {
       if (lstat.isSymbolicLink()) {
         try {
           const targetStat = fs.statSync(full);
-          if (targetStat.isDirectory()) continue;
+          if (targetStat.isDirectory()) {
+            if (!skipDirs.has(entry.name)) {
+              const realDir = fs.realpathSync(full);
+              if (!visitedDirs.has(realDir)) {
+                visitedDirs.add(realDir);
+                stack.push(full);
+              }
+            }
+            continue;
+          }
           lstat = targetStat;
         } catch {
           problems.push(`${rel}: broken symlink (cannot verify zero doc-guard leaks)`);
@@ -81,6 +98,7 @@ export function findDocGuardLeaks(rootDir, options = {}) {
         }
       }
       if (!lstat.isFile()) continue;
+      if (BINARY_EXT.test(entry.name)) continue;
 
       if (lstat.size > maxBytes) {
         problems.push(`${rel}: exceeds scan size budget (${lstat.size} > ${maxBytes} bytes; cannot verify zero doc-guard leaks)`);
@@ -106,21 +124,12 @@ export function findDocGuardLeaks(rootDir, options = {}) {
   return problems.sort();
 }
 
-/**
- * Shared gate helper called by `scripts/ship-gate.mjs` Step 5 and directly tested.
- *
- * @param {string} pkgDir unpacked tarball directory
- * @param {string} file tarball file label for failure diagnostics
- * @param {string} pkgName package name for pass report
- * @param {(msg: string) => void} fail gate fail callback
- * @param {(level: string, msg: string) => void} report gate report callback
- */
+/** Fail the release gate on any doc-guard leak; otherwise report pass. */
 export function assertNoDocGuardLeaks(pkgDir, file, pkgName, fail, report) {
   const leaks = findDocGuardLeaks(pkgDir);
   if (leaks.length > 0) {
     fail(`${file}: ${leaks.join("; ")}`);
-    return false;
+    return;
   }
   report("pass", `${pkgName} no doc-guard leak`);
-  return true;
 }

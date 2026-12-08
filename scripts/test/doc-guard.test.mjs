@@ -233,9 +233,13 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git switch -f main",
       "git apply touch-readme.patch",
       "cd apps/plugin && git apply ../../touch-readme.patch",
+      "git -C apps/plugin apply < touch-readme.patch",
+      "cat touch-readme.patch | git apply",
+      "git apply -p1 -",
       "git apply --include=README.md any.patch",
       "patch README.md touch-readme.patch",
       "patch -p1 < touch-readme.patch",
+      "cat touch-readme.patch | patch -p1",
       "bash -c \"echo x > README.md\"",
       "bash -c \"echo x > \\\"README.md\\\"\"",
       "cmd /C \"echo x > README.md\"",
@@ -244,9 +248,11 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "eval \"echo x > GLOSSARY.md\"",
       "dd if=/dev/zero of=README.md count=1",
       "curl -s -o README.md https://example.com",
+      "curl -oREADME.md https://example.com",
       "curl -sLo README.md https://example.com",
       "curl -O https://example.com/README.md",
       "wget -q -O AGENTS.md https://example.com",
+      "wget -OAGENTS.md https://example.com",
       "wget https://example.com/AGENTS.md",
       "Set-Content README.md x",
       "Out-File -FilePath AGENTS.md",
@@ -516,7 +522,7 @@ test("committed repo hook configs use isolated keys, expected matchers, and vali
   assert.equal(docGuardGroup.hooks.length, 1, "doc-guard matcher group must not mix other hooks");
 });
 
-test("findDocGuardLeaks catches leaked files, references, missing dirs, oversized/extensionless files; ship-gate wires assertNoDocGuardLeaks", () => {
+test("findDocGuardLeaks catches leaked files, references, missing dirs, oversized, extensionless, and UTF-16LE files", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-leak-"));
   try {
     fs.mkdirSync(path.join(tmp, "clean", "dist"), { recursive: true });
@@ -553,27 +559,46 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
     fs.writeFileSync(path.join(tmp, "odd-utf16", "dist", "odd.txt"), Buffer.from([0xfe, 0xff, 0x00, 0x61, 0x00]));
     assert.deepEqual(findDocGuardLeaks(path.join(tmp, "odd-utf16")), []);
 
-    // Directly test assertNoDocGuardLeaks pass and fail paths used by ship-gate.mjs.
-    const events = [];
-    const ok = assertNoDocGuardLeaks(
+    // UTF-16LE with BOM containing a forbidden reference must be decoded and flagged.
+    fs.mkdirSync(path.join(tmp, "bad-utf16le", "dist"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "bad-utf16le", "dist", "note.txt"),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("doc-guard.mjs", "utf16le")]),
+    );
+    const utf16Problems = findDocGuardLeaks(path.join(tmp, "bad-utf16le"));
+    assert.equal(utf16Problems.length, 1);
+    assert.match(utf16Problems[0], /doc-guard\.mjs/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("assertNoDocGuardLeaks reports pass/fail and is wired into scripts/ship-gate.mjs", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-gate-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "clean", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "clean", "dist", "index.js"), "export const ok = 1;\n", "utf8");
+    fs.mkdirSync(path.join(tmp, "bad-ref", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-ref", "dist", "index.js"), 'const k = "repo-doc-guard";\n', "utf8");
+
+    const passEvents = [];
+    assertNoDocGuardLeaks(
       path.join(tmp, "clean"),
       "clean.tgz",
       "@anysearch-cli/cli",
-      (msg) => events.push({ kind: "fail", msg }),
-      (level, msg) => events.push({ kind: level, msg }),
+      (msg) => passEvents.push({ kind: "fail", msg }),
+      (level, msg) => passEvents.push({ kind: level, msg }),
     );
-    assert.equal(ok, true);
-    assert.deepEqual(events, [{ kind: "pass", msg: "@anysearch-cli/cli no doc-guard leak" }]);
+    assert.deepEqual(passEvents, [{ kind: "pass", msg: "@anysearch-cli/cli no doc-guard leak" }]);
 
     const failEvents = [];
-    const bad = assertNoDocGuardLeaks(
+    assertNoDocGuardLeaks(
       path.join(tmp, "bad-ref"),
       "bad.tgz",
       "@anysearch-cli/cli",
       (msg) => failEvents.push({ kind: "fail", msg }),
       (level, msg) => failEvents.push({ kind: level, msg }),
     );
-    assert.equal(bad, false);
     assert.equal(failEvents.length, 1);
     assert.equal(failEvents[0].kind, "fail");
     assert.match(failEvents[0].msg, /bad\.tgz:.*repo-doc-guard/);
@@ -581,8 +606,12 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
-  // Real workspace packages under apps/ and packages/ must have zero doc-guard leaks
-  // (dynamically discovered so no second hardcoded package list can drift).
+  const shipGateSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts", "ship-gate.mjs"), "utf8");
+  assert.match(shipGateSrc, /import\s+\{\s*assertNoDocGuardLeaks\s*\}\s+from\s+["']\.\/doc-guard-leak\.mjs["']/);
+  assert.match(shipGateSrc, /assertNoDocGuardLeaks\(pkgDir/);
+});
+
+test("real workspace packages under apps/ and packages/ have zero doc-guard leaks", () => {
   for (const parent of ["apps", "packages"]) {
     const parentDir = path.join(REPO_ROOT, parent);
     for (const entry of fs.readdirSync(parentDir, { withFileTypes: true })) {
@@ -595,9 +624,4 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
       assert.deepEqual(leaks, [], `${parent}/${entry.name} must not contain doc-guard files or references`);
     }
   }
-
-  // Guard against accidental un-wiring in scripts/ship-gate.mjs.
-  const shipGateSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts", "ship-gate.mjs"), "utf8");
-  assert.match(shipGateSrc, /import\s+\{\s*assertNoDocGuardLeaks\s*\}\s+from\s+["']\.\/doc-guard-leak\.mjs["']/);
-  assert.match(shipGateSrc, /assertNoDocGuardLeaks\(pkgDir,\s*file,\s*pkg\.name,\s*fail,\s*report\)/);
 });
