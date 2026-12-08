@@ -153,12 +153,26 @@ export function extractHeadings(lines, fencedLines) {
     headings.push({ line, level, title, slug });
   };
 
-  // Skip YAML frontmatter (`---` ... `---`) starting on line 1 so `key: val\n---` is not read as Setext H2.
+  // Skip genuine YAML frontmatter (`---` + YAML key/value lines + closing `---`/`...`)
+  // so a leading thematic break (`---`) before normal headings is never swallowed.
   let startIndex = 0;
-  if (lines.length > 0 && lines[0].text.trim() === "---") {
-    for (let k = 1; k < lines.length; k += 1) {
-      if (lines[k].text.trim() === "---" || lines[k].text.trim() === "...") {
-        startIndex = k + 1;
+  if (lines.length >= 3 && lines[0].text.trim() === "---") {
+    let sawYamlKey = false;
+    let validYaml = true;
+    const maxScan = Math.min(lines.length, 60);
+    for (let k = 1; k < maxScan; k += 1) {
+      const t = lines[k].text.trim();
+      if (t === "---" || t === "...") {
+        if (sawYamlKey && validYaml) startIndex = k + 1;
+        break;
+      }
+      if (!t || t.startsWith("#")) continue;
+      if (/^[A-Za-z0-9_.-]+\s*:/.test(t)) {
+        sawYamlKey = true;
+      } else if (/^\s+/.test(lines[k].text)) {
+        // Indented continuation / list item inside YAML value.
+      } else {
+        validYaml = false;
         break;
       }
     }
@@ -278,7 +292,6 @@ function scanMarkdownLinks(plain) {
     const destInfo = readParenDestination(plain, closeBracket + 1);
     if (!destInfo) continue;
     found.push({
-      start: isImage ? i - 1 : i,
       openParen: closeBracket + 1,
       closeParen: destInfo.end,
       dest: cleanDestination(destInfo.raw),
@@ -353,6 +366,10 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
   return result;
 }
 
+function refKind(dest, fallbackKind) {
+  return FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : fallbackKind;
+}
+
 /**
  * Extract local Markdown links/images and HTML img/source/a local references outside
  * fenced code blocks and HTML comments. Also returns forbidden `javascript:` refs.
@@ -371,11 +388,7 @@ function extractLocalReferences(lines, fencedLines) {
     for (const link of scanMarkdownLinks(plain)) {
       const dest = link.dest;
       if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({
-        line,
-        raw: dest,
-        kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : link.kind,
-      });
+      refs.push({ line, raw: dest, kind: refKind(dest, link.kind) });
     }
 
     // HTML <img src="...">, <a href="...">
@@ -383,11 +396,7 @@ function extractLocalReferences(lines, fencedLines) {
     for (const match of plain.matchAll(htmlAttrRe)) {
       const dest = (match[1] ?? match[2] ?? "").trim();
       if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({
-        line,
-        raw: dest,
-        kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : "html",
-      });
+      refs.push({ line, raw: dest, kind: refKind(dest, "html") });
     }
 
     // HTML <source srcset="..."> (supports comma-separated candidates with optional descriptors)
@@ -397,11 +406,7 @@ function extractLocalReferences(lines, fencedLines) {
       for (const entry of list) {
         const dest = entry.trim().split(/\s+/)[0];
         if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-        refs.push({
-          line,
-          raw: dest,
-          kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : "image",
-        });
+        refs.push({ line, raw: dest, kind: refKind(dest, "image") });
       }
     }
   }

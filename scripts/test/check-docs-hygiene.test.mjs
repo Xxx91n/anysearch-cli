@@ -113,7 +113,7 @@ const VALID_README_ZH = [
   "",
 ].join("\r\n");
 
-function bilingualTree(overrides = {}) {
+function bilingualTree() {
   return {
     "README.md": VALID_README_EN,
     "README.zh-CN.md": VALID_README_ZH,
@@ -121,7 +121,6 @@ function bilingualTree(overrides = {}) {
     "docs/hero-dark.svg": "<svg/>",
     "docs/note(1).md": "# Note\n\nValid file with parens in name.\n",
     "docs/guide.md": "# Guide\n\n## Usage\n\nDetails.\n\nSetext Sub\n----------\n\nBody.\n",
-    ...overrides,
   };
 }
 
@@ -157,18 +156,44 @@ test("exits 2 on invalid CLI arguments or invalid --base SHA", (t) => {
   assert.match(badBase.stderr, /invalid --base/);
 });
 
-test("exits 2 when a target file is unreadable", (t) => {
-  const root = makeTempDir(t);
-  const docFile = path.join(root, "docs", "guide.md");
-  writeTree(root, { "docs/guide.md": "# Guide\n\nClean English.\n" });
+test("exits 2 when a target doc, root AGENTS.md, or linked anchor target is unreadable", (t) => {
+  // 1. Direct target doc unreadable (readTargetFile)
+  const docRoot = makeTempDir(t);
+  const docFile = path.join(docRoot, "docs", "guide.md");
+  writeTree(docRoot, { "docs/guide.md": "# Guide\n\nClean English.\n" });
+  const restoreDoc = makeUnreadable(t, docFile);
+  if (!restoreDoc) return;
+  t.after(restoreDoc);
+  const docRes = runCheck({ root: docRoot });
+  assert.equal(docRes.status, 2);
+  assert.match(docRes.stdout, /\[ERROR\] docs\/guide\.md:/);
 
-  const restore = makeUnreadable(t, docFile);
-  if (!restore) return;
-  t.after(restore);
+  // 2. Root AGENTS.md unreadable
+  const agentsRoot = makeTempDir(t);
+  const agentsFile = path.join(agentsRoot, "AGENTS.md");
+  writeTree(agentsRoot, { "AGENTS.md": "# AGENTS\n\nClean English.\n" });
+  const restoreAgents = makeUnreadable(t, agentsFile);
+  if (restoreAgents) {
+    t.after(restoreAgents);
+    const agentsRes = runCheck({ root: agentsRoot });
+    assert.equal(agentsRes.status, 2);
+    assert.match(agentsRes.stdout, /\[ERROR\] AGENTS\.md:/);
+  }
 
-  const res = runCheck({ root });
-  assert.equal(res.status, 2);
-  assert.match(res.stdout, /\[ERROR\] docs\/guide\.md:/);
+  // 3. Linked anchor target .md (under skipped docs/eval/) unreadable -> validateLocalReferences -> getSlugs
+  const linkRoot = makeTempDir(t);
+  const targetMd = path.join(linkRoot, "docs", "eval", "target.md");
+  writeTree(linkRoot, {
+    "docs/index.md": "# Index\n\nSee [target](eval/target.md#section).\n",
+    "docs/eval/target.md": "# Target\n\n## Section\n",
+  });
+  const restoreTarget = makeUnreadable(t, targetMd);
+  if (restoreTarget) {
+    t.after(restoreTarget);
+    const linkRes = runCheck({ root: linkRoot });
+    assert.equal(linkRes.status, 2);
+    assert.match(linkRes.stdout, /\[ERROR\] docs\/eval\/target\.md:/);
+  }
 });
 
 test("AGENTS.md: historical clean fixture (cbe923e4) passes while allowing issue numbers", (t) => {
@@ -452,7 +477,7 @@ test("README --base detects one-sided edits in both directions and ignores inher
   assert.match(oneSidedZh.stdout, /\[FAIL\] README\.zh-CN\.md:1: one-sided README edit/);
 });
 
-test("English docs: allows single-line docs-hygiene:allow-cjk, rejects HTML comments with CJK, and skips excluded paths", (t) => {
+test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatter vs leading thematic break anchors, rejects HTML comments with CJK, and skips excluded paths", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "docs/ok.md": [
@@ -460,9 +485,30 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, rejects HTML comm
       "",
       'Alias example: `"中文别名"` <!-- docs-hygiene:allow-cjk -->',
       "",
-      "See [agents note](agents/rules.md#rules).",
+      "See [agents note](agents/rules.md#rules), [frontmatter doc](with-fm.md#real-heading), and [thematic break doc](with-hr.md#after-hr).",
       "",
     ].join("\r\n"),
+    "docs/with-fm.md": [
+      "---",
+      "title: Frontmatter Doc",
+      "owner: docs",
+      "---",
+      "",
+      "# Real Heading",
+      "",
+      "Body.",
+      "",
+    ].join("\n"),
+    "docs/with-hr.md": [
+      "---",
+      "",
+      "## After HR",
+      "",
+      "---",
+      "",
+      "Body.",
+      "",
+    ].join("\n"),
     "docs/agents/rules.md": "# Rules\n\nAll English.\n",
     "CHANGELOG.md": "# 变更日志\n[broken](nope.md)\n",
     "docs/eval/record.md": "# 评测\n[broken](nope.md)\n",

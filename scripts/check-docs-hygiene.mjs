@@ -49,7 +49,7 @@ const README_EN_SWITCHER = "[简体中文](README.zh-CN.md)";
 const README_ZH_SWITCHER = "[English](README.md)";
 const README_SWITCHER_MAX_LINE = 20;
 
-// Historical Chinese records kept untouched per #948 / #960 scope.
+// Historical Chinese records kept untouched; excluded from English doc checks.
 const SKIPPED_DOCS_FILES = new Set([
   "docs/acceptance-267.md", // historical acceptance log
   "docs/acceptance-312.md", // historical acceptance log
@@ -115,6 +115,8 @@ function findIssueNumbers(line) {
 function buildSourceCorpus(rootDir) {
   const parts = [];
   function walk(absPath) {
+    // Ignore stat/read errors on non-target source paths so glossary lookup
+    // degrades gracefully instead of failing unrelated doc runs.
     const { stat } = statPath(absPath);
     if (!stat) return;
     if (stat.isFile()) {
