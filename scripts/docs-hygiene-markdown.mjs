@@ -193,15 +193,17 @@ export function extractHeadings(lines, fencedLines) {
 
   // Strip HTML comments (preserving 1-based line numbers and inline code text)
   // so commented-out headings never inflate heading counts or anchor dedup slugs.
-  const visibleLines = stripHtmlCommentsByLine(lines.slice(startIndex), fencedLines);
+  const rawSlice = lines.slice(startIndex);
+  const visibleLines = stripHtmlCommentsByLine(rawSlice, fencedLines);
 
   for (let i = 0; i < visibleLines.length; i += 1) {
     const { line, text } = visibleLines[i];
     if (fencedLines.has(line)) continue;
 
     // CommonMark ATX headings allow 0-3 leading spaces (4+ spaces is an indented code block).
+    // Reject lines where stripping a leading HTML comment exposed `#` (e.g. `<!-- note --> ## Foo`).
     const atx = /^ {0,3}(#{1,6})\s+(.+?)\s*$/.exec(text);
-    if (atx) {
+    if (atx && /^ {0,3}#{1,6}\s/.test(rawSlice[i].text)) {
       pushHeading(line, atx[1].length, atx[2]);
       continue;
     }
@@ -380,6 +382,10 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
           out += text.slice(i, end);
           i = end;
         }
+      } else if (text.startsWith("<!-->", i)) {
+        i += 5;
+      } else if (text.startsWith("<!--->", i)) {
+        i += 6;
       } else if (text.startsWith("<!--", i)) {
         inComment = true;
         i += 4;
@@ -415,7 +421,7 @@ function collectLinkDefinitions(cleanedLines, fencedLines) {
     const dest = cleanDestination(match[2]);
     if (!dest) continue;
     defLines.add(line);
-    if (!defs.has(key)) defs.set(key, { line, dest });
+    if (!defs.has(key)) defs.set(key, dest);
   }
   return { defs, defLines };
 }
@@ -423,43 +429,53 @@ function collectLinkDefinitions(cleanedLines, fencedLines) {
 /**
  * Scan used reference-style Markdown links and images (`[text][label]`,
  * `[label][]`, `[label]`, and `![...]` variants) resolved against `defs`.
+ * Runs on comment-free text with inline code still intact so backticked labels
+ * like ``[`foo`][]`` match definitions while standalone `` `[foo]` `` code spans are skipped.
  */
-function scanReferenceLinks(plain, defs) {
+function scanReferenceLinks(text, defs) {
   if (defs.size === 0) return [];
   const found = [];
   const consumedBrackets = new Set();
 
-  for (let i = 0; i < plain.length; i += 1) {
-    if (plain[i] === "\\" && i + 1 < plain.length) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\" && i + 1 < text.length) {
       i += 1;
       continue;
     }
-    if (plain[i] !== "[" || consumedBrackets.has(i)) continue;
-    const isImage = i > 0 && plain[i - 1] === "!";
-    const close1 = findMatchingBracket(plain, i);
+    if (text[i] === "`") {
+      const end = findInlineCodeEnd(text, i);
+      if (end !== -1) {
+        i = end - 1;
+        continue;
+      }
+    }
+    if (text[i] !== "[" || consumedBrackets.has(i)) continue;
+    const isImage = i > 0 && text[i - 1] === "!";
+    const close1 = findMatchingBracket(text, i);
     if (close1 === -1) continue;
 
     // Inline `[label](dest)` is handled by scanMarkdownLinks.
-    if (plain[close1 + 1] === "(") continue;
+    if (text[close1 + 1] === "(") continue;
 
-    if (plain[close1 + 1] === "[") {
-      const close2 = findMatchingBracket(plain, close1 + 1);
+    if (text[close1 + 1] === "[") {
+      const close2 = findMatchingBracket(text, close1 + 1);
       if (close2 !== -1) {
-        const secondRaw = plain.slice(close1 + 2, close2);
-        const label = secondRaw.trim() === "" ? plain.slice(i + 1, close1) : secondRaw;
-        const def = defs.get(normalizeRefLabel(label));
-        if (def) {
+        const secondRaw = text.slice(close1 + 2, close2);
+        const label = secondRaw.trim() === "" ? text.slice(i + 1, close1) : secondRaw;
+        const dest = defs.get(normalizeRefLabel(label));
+        if (dest) {
           consumedBrackets.add(close1 + 1);
-          found.push({ dest: def.dest, kind: isImage ? "image" : "link" });
-          continue;
+          found.push({ dest, kind: isImage ? "image" : "link" });
         }
+        // Per CommonMark §6.6, `[foo][bar]` must NOT fall through to shortcut `[foo]`.
+        continue;
       }
     }
 
-    const shortcutLabel = plain.slice(i + 1, close1);
-    const def = defs.get(normalizeRefLabel(shortcutLabel));
-    if (def) {
-      found.push({ dest: def.dest, kind: isImage ? "image" : "link" });
+    const shortcutLabel = text.slice(i + 1, close1);
+    const dest = defs.get(normalizeRefLabel(shortcutLabel));
+    if (dest) {
+      found.push({ dest, kind: isImage ? "image" : "link" });
     }
   }
   return found;
@@ -476,6 +492,11 @@ function refKind(dest, fallbackKind) {
  */
 function extractLocalReferences(lines, fencedLines) {
   const refs = [];
+  const pushRef = (line, dest, fallbackKind) => {
+    if (!dest || EXTERNAL_SCHEME.test(dest)) return;
+    refs.push({ line, raw: dest, kind: refKind(dest, fallbackKind) });
+  };
+
   const commentFreeLines = stripHtmlCommentsByLine(lines, fencedLines);
   const { defs, defLines } = collectLinkDefinitions(commentFreeLines, fencedLines);
 
@@ -484,25 +505,19 @@ function extractLocalReferences(lines, fencedLines) {
     const plain = stripInlineCode(text);
 
     for (const link of scanMarkdownLinks(plain)) {
-      const dest = link.dest;
-      if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({ line, raw: dest, kind: refKind(dest, link.kind) });
+      pushRef(line, link.dest, link.kind);
     }
 
     if (!defLines.has(line)) {
-      for (const link of scanReferenceLinks(plain, defs)) {
-        const dest = link.dest;
-        if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-        refs.push({ line, raw: dest, kind: refKind(dest, link.kind) });
+      for (const link of scanReferenceLinks(text, defs)) {
+        pushRef(line, link.dest, link.kind);
       }
     }
 
     // HTML <img src="...">, <a href="...">
     const htmlAttrRe = /<(?:img|a)\b[^>]*?\b(?:src|href)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
     for (const match of plain.matchAll(htmlAttrRe)) {
-      const dest = (match[1] ?? match[2] ?? "").trim();
-      if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({ line, raw: dest, kind: refKind(dest, "html") });
+      pushRef(line, (match[1] ?? match[2] ?? "").trim(), "html");
     }
 
     // HTML <source srcset="..."> (supports comma-separated candidates with optional descriptors)
@@ -510,9 +525,7 @@ function extractLocalReferences(lines, fencedLines) {
     for (const match of plain.matchAll(srcsetRe)) {
       const list = (match[1] ?? match[2] ?? "").split(",");
       for (const entry of list) {
-        const dest = entry.trim().split(/\s+/)[0];
-        if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-        refs.push({ line, raw: dest, kind: refKind(dest, "image") });
+        pushRef(line, entry.trim().split(/\s+/)[0], "image");
       }
     }
   }
@@ -637,7 +650,7 @@ export function validateLocalReferences(filePath, lines, fencedLines, rootDir, h
 }
 
 /** Expand simple single-level brace expressions like `packages/{a,b}` or `src/{x,y}.ts`. */
-export function expandBraces(token) {
+function expandBraces(token) {
   const match = /^([^{}]*)\{([^{}]+)\}([^{}]*)$/.exec(token);
   if (!match) return [token];
   const [, prefix, inner, suffix] = match;
@@ -706,7 +719,7 @@ export function extractAgentsBacktickPaths(lines, fencedLines, rootDir) {
       if (!isKnownRootFile && !isRepoDirPath) continue;
 
       for (const expanded of expandBraces(raw)) {
-        paths.push({ line, target: expanded, raw });
+        paths.push({ line, target: expanded });
       }
     }
   }

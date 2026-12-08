@@ -102,10 +102,15 @@ function parseArgs(argv) {
   return { baseSha };
 }
 
-/** Find `#<digits>` issue numbers on a line outside ATX `#` prefixes, link targets, and 6-digit hex colors. */
+/** Find `#<digits>` issue numbers on a line outside ATX `#` prefixes, link/anchor targets, and 6-digit hex colors. */
 function findIssueNumbers(line) {
-  const withoutHeadingPrefix = line.replace(/^\s*#{1,6}\s+/, "");
-  const cleaned = stripLinkTargets(withoutHeadingPrefix).replace(HEX_COLOR_RE, " ");
+  if (/^ {0,3}\[[^\]]+\]:\s*\S/.test(line)) return [];
+  const withoutHeadingPrefix = line.replace(/^ {0,3}#{1,6}\s+/, "");
+  const withoutHtmlTargets = withoutHeadingPrefix.replace(
+    /\b(?:href|src)\s*=\s*(?:"[^"]*"|'[^']*')/gi,
+    " ",
+  );
+  const cleaned = stripLinkTargets(withoutHtmlTargets).replace(HEX_COLOR_RE, " ");
   const hits = [];
   for (const match of cleaned.matchAll(ISSUE_NUMBER_RE)) {
     hits.push(`#${match[1]}`);
@@ -150,11 +155,12 @@ function buildSourceCorpus(rootDir) {
   return parts.join("\n");
 }
 
+const SCOPED_PACKAGE_RE = /(?<![A-Za-z0-9_])(@[a-z0-9-]+\/[a-z0-9._-]+(?:\/[a-z0-9._-]+)*)/gi;
+
 /** Decide whether an unquoted token inside `(代码里叫 ...)` looks like a code identifier. */
 function looksLikeCodeToken(token) {
   if (!token || /\s/.test(token)) return false;
   if (/[<>*?]/.test(token)) return false;
-  if (/^@[a-z0-9-]+\/[a-z0-9._-]+$/i.test(token)) return true;
   if (/^[A-Za-z_][A-Za-z0-9_]*[._-][A-Za-z0-9_.-]+$/.test(token)) return true;
   if (/^[A-Za-z_][A-Za-z0-9_]{2,}$/.test(token)) return true;
   return false;
@@ -183,15 +189,12 @@ function extractGlossaryCodeSymbols(line) {
       if (token && !/\s/.test(token) && !/[<>*?]/.test(token)) add(token);
       return "、";
     });
-    // Remaining unquoted text: extract bare scoped `@scope/pkg` names before splitting on `/` or `、`,
+    // Remaining unquoted text: extract bare scoped `@scope/pkg[/subpath]` names before splitting on `/` or `、`,
     // keeping multi-word English phrases (e.g. `Active Domain`) intact so looksLikeCodeToken skips them.
-    const withoutScoped = withoutBackticks.replace(
-      /(?<![A-Za-z0-9_])(@[a-z0-9-]+\/[a-z0-9._-]+)/gi,
-      (_, scoped) => {
-        add(scoped);
-        return "、";
-      },
-    );
+    const withoutScoped = withoutBackticks.replace(SCOPED_PACKAGE_RE, (_, scoped) => {
+      add(scoped);
+      return "、";
+    });
     for (const part of withoutScoped.split(/\s*(?:\/|、)\s*/)) {
       const trimmed = part.trim();
       if (looksLikeCodeToken(trimmed)) add(trimmed);
@@ -242,8 +245,6 @@ function checkAgents(filePath, text, violations, unreadable, headingCache) {
     });
   }
 
-  // Scan raw lines (including HTML comments) so ordinary Chinese comments in English
-  // docs are rejected; only an explicit trailing `<!-- docs-hygiene:allow-cjk -->` exempts a line.
   for (const { line, text: content } of lines) {
     const lineBytes = Buffer.byteLength(content, "utf8");
     if (lineBytes > AGENTS_MAX_LINE_BYTES) {
@@ -388,8 +389,6 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, unreadable, he
   let hasTopSwitcher = false;
   const expectedSwitcher = isEnglish ? README_EN_SWITCHER : README_ZH_SWITCHER;
 
-  // Scan raw lines (including HTML comments) so ordinary Chinese comments in English
-  // docs are rejected; only an explicit trailing `<!-- docs-hygiene:allow-cjk -->` exempts a line.
   for (const { line, text: content } of lines) {
     if (line <= README_SWITCHER_MAX_LINE && content.includes(expectedSwitcher)) {
       hasTopSwitcher = true;

@@ -301,8 +301,10 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
       "",
       "## Section #42",
       "",
-      "- **好词条**: 用 L0/L1/L2、H1-H6、V1-V3、S3 和色号 #123456 以及 [锚点](a.md#123)（代码里叫 `acquireSessionLease`）。",
+      "- **好词条**: 用 L0/L1/L2、H1-H6、V1-V3、S3 和色号 #123456 以及 [锚点](a.md#123) 和 <a href=\"a.md#456\">HTML锚点</a>（代码里叫 `acquireSessionLease`）。",
       "  _Avoid_: BadTerm",
+      "",
+      "[sec-ref]: a.md#789",
       "",
       "- **好词条**: 重复定义了。",
       "  _Avoid_: Dup",
@@ -322,7 +324,7 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
 
   const res = runCheck({ root });
   assert.equal(res.status, 1);
-  assert.doesNotMatch(res.stdout, /"L0"|"H1"|"V1"|"S3"|"#123456"|"#123"/);
+  assert.doesNotMatch(res.stdout, /"L0"|"H1"|"V1"|"S3"|"#123456"|"#123"|"#456"|"#789"/);
   assert.match(res.stdout, /\[FAIL\] GLOSSARY\.md:3: issue number "#42" is not allowed/);
   assert.match(res.stdout, /duplicate glossary term "好词条"/);
   assert.match(res.stdout, /glossary entry "缺避免" is missing a following "  _Avoid_: \.\.\." line/);
@@ -494,11 +496,13 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       'Alias example: `"中文别名"` <!-- docs-hygiene:allow-cjk -->',
       "",
       "See [agents note](agents/rules.md#rules), [frontmatter doc](with-fm.md#real-heading), and [thematic break doc](with-hr.md#after-hr).",
-      "Reference links: [Guide][guide-ref], [Indented][], [shortcut-ref].",
+      "Reference links: [Guide][guide-ref], [Indented][], [shortcut-ref], [`code-ref`][], [unused-def][unknown-label], and `[unused-def]`.",
       "",
       "<!--",
       "## Usage",
       "-->",
+      "<!-- note --> ## Comment Prefixed Not Heading",
+      "<!--> short comment",
       "",
       "  ## Usage",
       "",
@@ -509,6 +513,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "[guide-ref]: agents/rules.md#rules",
       "[Indented]: with-fm.md#real-heading",
       "[shortcut-ref]: with-hr.md#after-hr",
+      "[`code-ref`]: agents/rules.md#rules",
       "[unused-def]: does-not-exist-unused.md",
       "",
     ].join("\r\n"),
@@ -564,10 +569,11 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "<!-- 普通中文注释必须报错 -->",
       "Fullwidth comma，here.",
       "Inline `<!--` must not mute [broken](docs/nope.md) or [fm-not-heading](#owner-docs) after it.",
-      "Broken ref links: [missing][bad-ref], [bad-collapsed][], [bad-shortcut], ![bad-img][bad-img-ref].",
-      "Commented heading dedup must not create [dup](#usage-1), and 4-space indented heading is code [code](#four-space-code-heading).",
+      "Broken ref links: [missing][bad-ref], [bad-collapsed][], [bad-shortcut], [`bad-code-ref`][], ![bad-img][bad-img-ref].",
+      "Commented heading dedup must not create [dup](#usage-1), comment-prefixed is not heading [prefixed](#comment-prefixed-not-heading), and 4-space indented heading is code [code](#four-space-code-heading).",
       "",
       "<!-- ## Usage -->",
+      "<!-- note --> ## Comment Prefixed Not Heading",
       "## Usage",
       "",
       "    ## Four Space Code Heading",
@@ -575,6 +581,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "[bad-ref]: missing-ref.md",
       "[bad-collapsed]: ok.md#no-such-anchor",
       "[bad-shortcut]: javascript:alert(1)",
+      "[`bad-code-ref`]: missing-code-ref.md",
       "[bad-img-ref]: missing-img.svg",
       "",
     ].join("\n"),
@@ -589,7 +596,9 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken local link target "missing-ref\.md"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken anchor "#no-such-anchor" in "ok\.md#no-such-anchor"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: forbidden link scheme "javascript:alert\(1\)" is not allowed/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken local link target "missing-code-ref\.md"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken local image target "missing-img\.svg"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#usage-1"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#comment-prefixed-not-heading"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#four-space-code-heading"/);
 });
