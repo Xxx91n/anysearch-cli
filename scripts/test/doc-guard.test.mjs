@@ -231,6 +231,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git restore scripts",
       "git reset --hard HEAD",
       "git switch -f main",
+      "git rm README.md",
+      "git mv README.md README.bak",
       "git apply touch-readme.patch",
       "cd apps/plugin && git apply ../../touch-readme.patch",
       "git -C apps/plugin apply < touch-readme.patch",
@@ -254,6 +256,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "curl -dfoo -o README.md https://example.com",
       "curl -sLo README.md https://example.com",
       "curl -O https://example.com/README.md",
+      "curl -OJ https://example.com/README.md",
+      "curl --remote-name-all https://example.com/README.md",
       "wget -q -O AGENTS.md https://example.com",
       "wget -OAGENTS.md https://example.com",
       "wget -OGLOSSARY.md https://example.com",
@@ -303,6 +307,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git diff README.md",
       "git log -n 5 -- AGENTS.md",
       "git status -sb",
+      "git apply --help",
+      "patch --version",
       "git checkout -b feat/new-branch",
       `git -C "${os.tmpdir()}" reset --hard HEAD`,
       "cd apps/plugin && patch -p1 < sub-agents.patch",
@@ -572,12 +578,50 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
     const utf16Problems = findDocGuardLeaks(path.join(tmp, "bad-utf16le"));
     assert.equal(utf16Problems.length, 1);
     assert.match(utf16Problems[0], /doc-guard\.mjs/);
+
+    // UTF-16BE with BOM containing a forbidden reference must be byte-swapped and flagged.
+    fs.mkdirSync(path.join(tmp, "bad-utf16be", "dist"), { recursive: true });
+    const beBody = Buffer.from("doc-guard.mjs", "utf16le");
+    beBody.swap16();
+    fs.writeFileSync(
+      path.join(tmp, "bad-utf16be", "dist", "note.txt"),
+      Buffer.concat([Buffer.from([0xfe, 0xff]), beBody]),
+    );
+    const utf16BeProblems = findDocGuardLeaks(path.join(tmp, "bad-utf16be"));
+    assert.equal(utf16BeProblems.length, 1);
+    assert.match(utf16BeProblems[0], /doc-guard\.mjs/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("assertNoDocGuardLeaks reports pass/fail and is wired into scripts/ship-gate.mjs", () => {
+test("findDocGuardLeaks handles symlink cycles and flags broken symlinks", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-symlink-"));
+  try {
+    const cycleRoot = path.join(tmp, "cycle");
+    fs.mkdirSync(path.join(cycleRoot, "sub"), { recursive: true });
+    fs.writeFileSync(path.join(cycleRoot, "sub", "ok.js"), "export const x = 1;\n", "utf8");
+    const brokenRoot = path.join(tmp, "broken");
+    fs.mkdirSync(brokenRoot, { recursive: true });
+    try {
+      fs.symlinkSync(cycleRoot, path.join(cycleRoot, "sub", "loop"), "dir");
+      fs.symlinkSync(path.join(brokenRoot, "missing.txt"), path.join(brokenRoot, "dangling.txt"));
+    } catch {
+      t.skip("symlink creation not permitted in this environment");
+      return;
+    }
+    // Directory symlink cycle must terminate cleanly without infinite recursion.
+    assert.deepEqual(findDocGuardLeaks(cycleRoot), []);
+    // Broken symlink must be reported as a problem rather than throwing or silently passing.
+    const brokenProblems = findDocGuardLeaks(brokenRoot);
+    assert.equal(brokenProblems.length, 1);
+    assert.match(brokenProblems[0], /broken symlink/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("assertNoDocGuardLeaks reports pass and fail paths", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-gate-"));
   try {
     fs.mkdirSync(path.join(tmp, "clean", "dist"), { recursive: true });
@@ -609,10 +653,12 @@ test("assertNoDocGuardLeaks reports pass/fail and is wired into scripts/ship-gat
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
 
+test("scripts/ship-gate.mjs wires assertNoDocGuardLeaks into publish-set tarball verification", () => {
   const shipGateSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts", "ship-gate.mjs"), "utf8");
   assert.match(shipGateSrc, /import\s+\{\s*assertNoDocGuardLeaks\s*\}\s+from\s+["']\.\/doc-guard-leak\.mjs["']/);
-  assert.match(shipGateSrc, /assertNoDocGuardLeaks\(pkgDir/);
+  assert.match(shipGateSrc, /if\s*\(\s*PACKAGED_APPS_AND_EXTENSIONS\.includes\(pkg\.name\)\s*\)\s*\{[\s\S]*?assertNoDocGuardLeaks\(pkgDir/);
 });
 
 test("real workspace packages under apps/ and packages/ have zero doc-guard leaks", () => {

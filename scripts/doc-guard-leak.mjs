@@ -11,7 +11,7 @@ import path from "node:path";
 
 // Known binary extensions skipped during text content scanning (path checks still apply).
 const BINARY_EXT = /\.(?:node|png|jpe?g|gif|webp|ico|svgz|wasm|zip|tgz|gz|bz2|xz|tar|pdf|woff2?|ttf|otf|eot|exe|dll|so|dylib|bin|db|sqlite3?)$/i;
-// 20 MB leaves >10x headroom over shipped bundles while still failing closed on unexpected huge blobs.
+// Current shipped bundles are a few hundred KB; 20 MB is a fail-closed ceiling for unexpected huge files.
 const MAX_TEXT_SCAN_BYTES = 20 * 1024 * 1024;
 const FORBIDDEN_PATH_RE = /(?:^|[/\\])doc-guard(?:\.mjs)?$|(?:^|[/\\])\.agents[/\\]hooks\.json$|(?:^|[/\\])\.claude[/\\]settings\.json$/i;
 const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard/i;
@@ -27,6 +27,7 @@ function decodeTextBuffer(buf) {
     swapped.swap16();
     return swapped.toString("utf16le");
   }
+  // Skip non-BOM binary blobs containing NUL bytes so unexpected binaries do not false-fail.
   if (buf.includes(0)) return null;
   return buf.toString("utf8");
 }
@@ -53,6 +54,18 @@ export function findDocGuardLeaks(rootDir, options = {}) {
     return [`${rootDir}: unreadable root directory (${err instanceof Error ? err.message : String(err)})`];
   }
   const stack = [rootDir];
+  const pushDir = (full, name, rel) => {
+    if (skipDirs.has(name)) return;
+    try {
+      const realDir = fs.realpathSync(full);
+      if (!visitedDirs.has(realDir)) {
+        visitedDirs.add(realDir);
+        stack.push(full);
+      }
+    } catch (err) {
+      problems.push(`${rel}: unreadable directory (${err instanceof Error ? err.message : String(err)})`);
+    }
+  };
 
   while (stack.length > 0) {
     const current = stack.pop();
@@ -68,17 +81,7 @@ export function findDocGuardLeaks(rootDir, options = {}) {
       const full = path.join(current, entry.name);
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (entry.isDirectory()) {
-        if (!skipDirs.has(entry.name)) {
-          try {
-            const realDir = fs.realpathSync(full);
-            if (!visitedDirs.has(realDir)) {
-              visitedDirs.add(realDir);
-              stack.push(full);
-            }
-          } catch (err) {
-            problems.push(`${rel}: unreadable directory (${err instanceof Error ? err.message : String(err)})`);
-          }
-        }
+        pushDir(full, entry.name, rel);
         continue;
       }
       if (FORBIDDEN_PATH_RE.test(rel)) {
@@ -97,13 +100,7 @@ export function findDocGuardLeaks(rootDir, options = {}) {
         try {
           const targetStat = fs.statSync(full);
           if (targetStat.isDirectory()) {
-            if (!skipDirs.has(entry.name)) {
-              const realDir = fs.realpathSync(full);
-              if (!visitedDirs.has(realDir)) {
-                visitedDirs.add(realDir);
-                stack.push(full);
-              }
-            }
+            pushDir(full, entry.name, rel);
             continue;
           }
           lstat = targetStat;
