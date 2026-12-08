@@ -65,15 +65,33 @@ jobs:
         if: ${{ steps.setup.outputs.run-check-build != 'false' }}
         shell: bash
         run: node scripts/check-pi-boundary.mjs
-      # Design: these three steps take no lane `if` — a docs-only PR is exactly
-      # where a documented install command changes, and the version pins ride
-      # along so they never depend on how the PR was classified. Setup's frozen
-      # install already fails on a lockfile that disagrees with the catalog;
-      # these steps name the drift and check the declarations themselves.
+      # Design: these docs and version steps take no lane `if` — a docs-only PR is
+      # exactly where a documented install command or core doc changes, and the version
+      # pins ride along so they never depend on how the PR was classified. Docs hygiene
+      # enables the one-sided README diff check when `PR_BASE_SHA` is reachable after
+      # setup's unshallow, and otherwise warns and falls back to the static whole-tree check.
+      # Setup's frozen install already fails on a lockfile that disagrees with
+      # the catalog; these steps name the drift and check the declarations themselves.
       - name: Version lockstep check — one version across every manifest and inline constant
         run: node scripts/check-version-lockstep.mjs
       - name: Docs install check — every documented install is the single package
         run: node scripts/check-docs-install.mjs
+      - name: Docs hygiene check — core docs and English docs guardrails
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$PR_BASE_SHA" ]; then
+            if merge_err=$(git merge-base "$PR_BASE_SHA" HEAD 2>&1 >/dev/null); then
+              node scripts/check-docs-hygiene.mjs --base "$PR_BASE_SHA"
+            else
+              merge_err="$(printf '%s' "$merge_err" | tr '\r\n' ' ')"
+              echo "::warning::PR base $PR_BASE_SHA is unavailable (${merge_err:-git merge-base failed}); skipping one-sided README diff check"
+              node scripts/check-docs-hygiene.mjs
+            fi
+          else
+            node scripts/check-docs-hygiene.mjs
+          fi
       - name: PI version check — catalog, ten declarations and lockfile converge
         run: node scripts/check-pi-version.mjs
       - if: ${{ steps.setup.outputs.run-check-build != 'false' }}
