@@ -106,7 +106,7 @@ Deletion rules:
 Mixing up disk state and process state is the easiest way to misread an upgrade:
 
 - **On-disk version**: read from `<package-root>/dist/build-info.json` — the code the **next** process launch will run.
-- **Running version**: stamped once into the `build` column of `task_records` when a process starts, and never mutated afterward.
+- **Running version**: stamped once into the `build` column of `process_records` when a process starts, and never mutated afterward.
 
 A long-lived MCP server can stay up across an entire upgrade: disk already has `0.3.0`, while that process is still executing `0.2.0`. Reporting only the disk version would falsely claim the running server is already upgraded.
 

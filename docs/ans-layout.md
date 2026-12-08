@@ -48,7 +48,7 @@ Environment variable names did not change — they all remain `ANS_*` (plus `ANY
 | `MEMORY.md` | Project-level memory projection |
 | `pi-agent/` | Project-local temporary directory for PI |
 | `host-wiring/` | Project-level `ans host` operation logs and backups |
-| `domains/` | Custom project domain TOML files; `ans hitl --allow-url` appends entries here |
+| `domains/` | Custom project domain TOML files; `ans hitl review --allow-url` appends entries here |
 
 Custom domain files previously lived at `<project>/domains/`. They now belong under `<project>/.ans/domains/` and move automatically on the next CLI run in that project. While the old folder is the only one present, AnySearch still reads it, and `ANS_DOMAINS_DIR` overrides both. The built-in `domains/` directory at the repository root is source data for bundled domains and is never moved.
 

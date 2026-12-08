@@ -32,7 +32,7 @@ Resolution rules (`resolveActiveDomain` in `packages/store/src/local-service.ts`
 AnySearch distinguishes between "no domain was requested" and "a domain was requested but could not be loaded" (`resolveDomainConstraint` in `packages/kernel/src/domain-constraint.ts`):
 
 - **Undeclared**: neither `ANS_DOMAIN` nor `~/.ans/config.env` names a domain. Search runs across all providers with no URL allowlist. (A broken `default.toml` on disk still stops the run rather than silently dropping a declared budget or config.)
-- **Declared, but missing, invalid, or broken**: if you explicitly name a domain via `ANS_DOMAIN`, `~/.ans/config.env`, or a flag, and that domain file is missing (`missing`), has an illegal name (`invalid`, such as a path or empty string), or fails TOML/schema validation (`broken`), AnySearch throws `DomainConstraintError` and **stops immediately**. It never silently falls back to unfiltered web search when a declared domain cannot be established.
+- **Declared, but missing, invalid, or broken**: if you explicitly name a domain via `ANS_DOMAIN`, `~/.ans/config.env`, or a flag, and that domain file is missing (`missing`), has an illegal non-empty name (`invalid`, such as a path-shaped value with slashes or `..`), or fails TOML/schema validation (`broken`), AnySearch throws `DomainConstraintError` and **stops immediately**. It never silently falls back to unfiltered web search when a declared domain cannot be established. (An empty `ANS_DOMAIN=""` resolves as `undeclared`, while `ans domain ""` fails argument validation with exit code `2`.)
 
 ## Two-Step URL Filtering
 
