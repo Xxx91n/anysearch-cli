@@ -41,4 +41,3 @@ There are five triage roles, and each label string is the role name itself. See 
 ### Domain docs
 
 This repo has one context: a single `GLOSSARY.md` at the root. See `docs/agents/domain.md`.
-
