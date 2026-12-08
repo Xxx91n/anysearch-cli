@@ -226,6 +226,7 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git restore README.md",
       "git restore scripts",
       "git apply touch-readme.patch",
+      "cd apps/plugin && git apply ../../touch-readme.patch",
       "git apply --include=README.md any.patch",
       "patch README.md touch-readme.patch",
       "dd if=/dev/zero of=README.md count=1",

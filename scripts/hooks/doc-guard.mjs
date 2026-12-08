@@ -548,7 +548,10 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
                 while ((dm = diffPathRe.exec(body)) !== null) {
                   const candidate = (dm[1] ?? dm[2] ?? "").trim();
                   if (!candidate || candidate === "/dev/null") continue;
-                  const hit = matchProtectedPath(candidate, gitDir, repoRoot);
+                  // Patch paths are relative to the repository root by default.
+                  const hit =
+                    matchProtectedPath(candidate, repoRoot, repoRoot) ??
+                    matchProtectedPath(candidate, gitDir, repoRoot);
                   if (hit) matched.add(hit);
                 }
               }

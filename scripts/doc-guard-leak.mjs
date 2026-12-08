@@ -14,7 +14,13 @@ const MAX_TEXT_SCAN_BYTES = 2 * 1024 * 1024;
 const FORBIDDEN_PATH_RE = /(?:^|[/\\])doc-guard(?:\.mjs)?$|(?:^|[/\\])\.agents[/\\]hooks\.json$|(?:^|[/\\])\.claude[/\\]settings\.json$/i;
 const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard/i;
 
-export const PRODUCT_PACKAGE_DIRS = ["apps/cli", "apps/plugin", "apps/dsh-plugin"];
+export const PRODUCT_PACKAGE_DIRS = [
+  "apps/cli",
+  "apps/mcp",
+  "apps/plugin",
+  "apps/dsh-plugin",
+  "packages/embedding",
+];
 
 function isScannableTextFile(filePath, fileName) {
   const ext = path.extname(fileName);
