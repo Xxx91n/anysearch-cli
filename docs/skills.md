@@ -22,8 +22,8 @@ ans skill uninstall ans --project
 
 Scope flags:
 
-- Default (or `--user`): manages `~/.ans/skills/synced/` and `~/.ans/skills/installed.json`.
-- `--project`: manages `<project>/.ans/skills/synced/` and `<project>/.ans/skills/installed.json`.
+- Default (or `--user`): manages `~/.ans/skills/synced/` and `~/.ans/skills/synced/installed.json`.
+- `--project`: manages `<project>/.ans/skills/synced/` and `<project>/.ans/skills/synced/installed.json`.
 - Passing both `--project` and `--user` is a usage error (exit `2`).
 
 Locking, manifest reconciliation, and cleanup live in `apps/cli/src/skill-store.ts`.

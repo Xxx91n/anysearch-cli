@@ -38,7 +38,7 @@ AnySearch distinguishes between "no domain was requested" and "a domain was requ
 
 When the active domain defines a non-empty effective `urlAllowlist`, filtering runs in two steps:
 
-1. **Step 1 — provider pre-filter**: providers that support domain pre-filtering receive the allowlist directly (`tavily` via `include_domains` with `include_domains_mode: "restrict"`, and `exa` on its paid REST arm via `includeDomains` on `search()`). Providers that do not support allowlist pre-filtering (such as `anysearch` and the keyless Exa MCP arm) run without it and wait for step 2; AnySearch never pretends a provider pre-filtered when it did not.
+1. **Step 1 — provider pre-filter**: providers that support domain pre-filtering receive the allowlist directly (`tavily` via `include_domains` with `include_domains_mode: "restrict"`, and `exa` on its paid REST arm via `includeDomains` on `search()`). Providers that do not support allowlist pre-filtering (such as `anysearch` and the free-quota Exa MCP arm) run without it and wait for step 2; AnySearch never pretends a provider pre-filtered when it did not.
 2. **Step 2 — engine post-filter (final authority)**: before merging results and attaching source tags, the retrieval engine drops any URL outside `urlAllowlist`. Deny rules (`urlDenylist`) take priority over allow rules. Each allowlist entry covers both the bare hostname and its subdomains.
 
 Notes:
@@ -73,7 +73,7 @@ Key rules:
   }
   ```
 
-- **MCP shape**: `search_web` and `research_web` serialize the same report, with `isError` kept `false` on abstain. The text payload includes `"abstain": null` when absent, while `structuredContent` omits the `abstain` key when absent and populates `structuredContent.abstain` when set.
+- **MCP shape**: `search_web` and `research_web` follow the same abstain wire contract, with `isError` kept `false` on abstain. The text payload includes `"abstain": null` when absent, while `structuredContent` omits the `abstain` key when absent and populates `structuredContent.abstain` when set.
 - **Multi-round `research_web`**: the top-level `abstain` marker describes only the last readable round; earlier rounds may already have returned results.
 - **Automation tip**: on platforms where an exit-time native teardown crash could mask the process exit code, check the structured `abstain` field in `--json` or MCP `structuredContent.abstain` rather than relying on the exit code alone (see [limitations.md](limitations.md)).
 
