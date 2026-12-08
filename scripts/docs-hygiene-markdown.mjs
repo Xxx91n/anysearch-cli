@@ -158,8 +158,7 @@ export function extractHeadings(lines, fencedLines) {
   let startIndex = 0;
   if (lines.length >= 3 && lines[0].text.trim() === "---") {
     let sawYamlKey = false;
-    const maxScan = Math.min(lines.length, 60);
-    for (let k = 1; k < maxScan; k += 1) {
+    for (let k = 1; k < lines.length; k += 1) {
       const t = lines[k].text.trim();
       if (t === "---" || t === "...") {
         if (sawYamlKey) startIndex = k + 1;
@@ -167,17 +166,12 @@ export function extractHeadings(lines, fencedLines) {
       }
       if (!t) continue;
       if (/^#{2,6}\s/.test(t)) break;
-      if (t.startsWith("#")) {
-        if (!sawYamlKey) break;
-        continue;
-      }
+      if (t.startsWith("#")) continue;
       if (/^[A-Za-z0-9_.-]+\s*:/.test(t)) {
         sawYamlKey = true;
-      } else if (sawYamlKey && (/^\s+/.test(lines[k].text) || /^-\s+/.test(t))) {
-        // Indented continuation or YAML list item after a key.
-      } else {
-        break;
+        continue;
       }
+      if (!(sawYamlKey && (/^\s+/.test(lines[k].text) || /^-\s+/.test(t)))) break;
     }
   }
 

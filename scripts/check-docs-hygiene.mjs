@@ -115,8 +115,7 @@ function findIssueNumbers(line) {
 function buildSourceCorpus(rootDir) {
   const parts = [];
   function walk(absPath) {
-    // Ignore stat/read errors on non-target source paths so glossary lookup
-    // degrades gracefully instead of failing unrelated doc runs.
+    // Unreadable source files are skipped; any glossary symbol only found there will report as missing.
     const { stat } = statPath(absPath);
     if (!stat) return;
     if (stat.isFile()) {

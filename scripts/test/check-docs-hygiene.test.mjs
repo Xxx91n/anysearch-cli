@@ -156,44 +156,46 @@ test("exits 2 on invalid CLI arguments or invalid --base SHA", (t) => {
   assert.match(badBase.stderr, /invalid --base/);
 });
 
-test("exits 2 when a target doc, root AGENTS.md, or linked anchor target is unreadable", (t) => {
-  // 1. Direct target doc unreadable (readTargetFile)
-  const docRoot = makeTempDir(t);
-  const docFile = path.join(docRoot, "docs", "guide.md");
-  writeTree(docRoot, { "docs/guide.md": "# Guide\n\nClean English.\n" });
-  const restoreDoc = makeUnreadable(t, docFile);
-  if (!restoreDoc) return;
-  t.after(restoreDoc);
-  const docRes = runCheck({ root: docRoot });
-  assert.equal(docRes.status, 2);
-  assert.match(docRes.stdout, /\[ERROR\] docs\/guide\.md:/);
+test("exits 2 when a target English doc is unreadable", (t) => {
+  const root = makeTempDir(t);
+  const docFile = path.join(root, "docs", "guide.md");
+  writeTree(root, { "docs/guide.md": "# Guide\n\nClean English.\n" });
+  const restore = makeUnreadable(t, docFile);
+  if (!restore) return;
+  t.after(restore);
 
-  // 2. Root AGENTS.md unreadable
-  const agentsRoot = makeTempDir(t);
-  const agentsFile = path.join(agentsRoot, "AGENTS.md");
-  writeTree(agentsRoot, { "AGENTS.md": "# AGENTS\n\nClean English.\n" });
-  const restoreAgents = makeUnreadable(t, agentsFile);
-  if (restoreAgents) {
-    t.after(restoreAgents);
-    const agentsRes = runCheck({ root: agentsRoot });
-    assert.equal(agentsRes.status, 2);
-    assert.match(agentsRes.stdout, /\[ERROR\] AGENTS\.md:/);
-  }
+  const res = runCheck({ root });
+  assert.equal(res.status, 2);
+  assert.match(res.stdout, /\[ERROR\] docs\/guide\.md:/);
+});
 
-  // 3. Linked anchor target .md (under skipped docs/eval/) unreadable -> validateLocalReferences -> getSlugs
-  const linkRoot = makeTempDir(t);
-  const targetMd = path.join(linkRoot, "docs", "eval", "target.md");
-  writeTree(linkRoot, {
+test("exits 2 when root AGENTS.md is unreadable", (t) => {
+  const root = makeTempDir(t);
+  const agentsFile = path.join(root, "AGENTS.md");
+  writeTree(root, { "AGENTS.md": "# AGENTS\n\nClean English.\n" });
+  const restore = makeUnreadable(t, agentsFile);
+  if (!restore) return;
+  t.after(restore);
+
+  const res = runCheck({ root });
+  assert.equal(res.status, 2);
+  assert.match(res.stdout, /\[ERROR\] AGENTS\.md:/);
+});
+
+test("exits 2 when a linked anchor target .md is unreadable", (t) => {
+  const root = makeTempDir(t);
+  const targetMd = path.join(root, "docs", "eval", "target.md");
+  writeTree(root, {
     "docs/index.md": "# Index\n\nSee [target](eval/target.md#section).\n",
     "docs/eval/target.md": "# Target\n\n## Section\n",
   });
-  const restoreTarget = makeUnreadable(t, targetMd);
-  if (restoreTarget) {
-    t.after(restoreTarget);
-    const linkRes = runCheck({ root: linkRoot });
-    assert.equal(linkRes.status, 2);
-    assert.match(linkRes.stdout, /\[ERROR\] docs\/eval\/target\.md:/);
-  }
+  const restore = makeUnreadable(t, targetMd);
+  if (!restore) return;
+  t.after(restore);
+
+  const res = runCheck({ root });
+  assert.equal(res.status, 2);
+  assert.match(res.stdout, /\[ERROR\] docs\/eval\/target\.md:/);
 });
 
 test("AGENTS.md: historical clean fixture (cbe923e4) passes while allowing issue numbers", (t) => {
@@ -490,6 +492,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
     ].join("\r\n"),
     "docs/with-fm.md": [
       "---",
+      "# generated metadata comment",
       "title: Frontmatter Doc",
       "owner: docs",
       "---",
@@ -529,6 +532,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
   writeTree(root, {
     "docs/bad.md": [
       "---",
+      "# generated metadata comment",
       "title: Bad",
       "owner: docs",
       "---",
@@ -544,8 +548,8 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
 
   const badRes = runCheck({ root });
   assert.equal(badRes.status, 1);
-  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:8: non-English CJK/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:9: non-English CJK/);
-  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: broken local link target "docs\/nope\.md"/);
-  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: broken anchor "#owner-docs"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: non-English CJK/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:11: broken local link target "docs\/nope\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:11: broken anchor "#owner-docs"/);
 });
