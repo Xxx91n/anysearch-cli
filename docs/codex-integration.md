@@ -28,7 +28,7 @@ These facts were checked on a real host (0.142.5). Do not guess them:
   layer.
 - **Config layers**: add `[features] hooks = true` plus `[[hooks.<Event>]]`
   sections in `$CODEX_HOME/config.toml`, or use the project file
-  `.codex/hooks.json`. <!-- machine-local: POSIX env-var 路径引用（存量合规化） @ 2026-09-22 -->
+  `.codex/hooks.json`.
   It fires when the project is trusted through `[projects.'<path>']` in the
   user config. Hook trust itself is saved as `[hooks.state."<key>"]
   trusted_hash = "sha256:..."` entries. Headless probes use
@@ -79,7 +79,7 @@ Every request names its project (the workspace's Git root or
 
 ## 4. MCP server
 
-`config.toml` (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`): <!-- machine-local: POSIX env-var 路径引用（存量合规化） @ 2026-09-22 -->
+`config.toml` (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`):
 
 <!-- machine-local: illustrative placeholder path in doc example @ 2026-09-19 -->
 ```toml
@@ -105,7 +105,7 @@ dependency. Codex exits when a required MCP server fails.
 must be trusted (`[projects.'<path>'] trust_level = "trusted"` in the user
 config). Accept the hook trust prompt once per definition.
 
-**Option B — user layer** (`$CODEX_HOME/config.toml`): <!-- machine-local: POSIX env-var 路径引用（存量合规化） @ 2026-09-22 -->
+**Option B — user layer** (`$CODEX_HOME/config.toml`):
 
 ```toml
 [features]

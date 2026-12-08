@@ -50,7 +50,7 @@ Set these at the user/OS level. Never write them into config files:
 feeds request budgeting and the `{fraction}` L0 watermarks on `ans chat`. For
 MCP `ans_chat` session and memory behavior, see
 [mcp-server.md](mcp-server.md).
-Claude's own model/proxy env (`ANTHROPIC_*`) lives in `~/.claude/settings.json`. <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
+Claude's own model/proxy env (`ANTHROPIC_*`) lives in `~/.claude/settings.json`.
 
 ## 3. Plugin server (once per machine)
 
@@ -158,7 +158,7 @@ The package is a valid Claude Code plugin. The tarball ships
 fetches a .zip).
 
 **Why it is experimental**: plugin hooks point at
-`${CLAUDE_PLUGIN_ROOT}/dist/...`, and `CLAUDE_PLUGIN_ROOT` expansion is <!-- machine-local: POSIX env-var 路径引用（存量合规化） @ 2026-09-22 -->
+`${CLAUDE_PLUGIN_ROOT}/dist/...`, and `CLAUDE_PLUGIN_ROOT` expansion is
 broken on Windows (upstream issue #16116 chain). The settings.json path
 in §5 is the supported one. The plugin skeleton exists so the same layout
 works once the upstream bug is fixed.

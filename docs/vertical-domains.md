@@ -1,6 +1,31 @@
-# AnySearch vertical domains — what the upstream accepts
+# AnySearch Vertical Domains
 
-This page is a snapshot taken on a given date. The live authority is the
+AnySearch supports a separate **vertical routing** axis that can be passed per query or configured as a domain default. Vertical routing is completely independent of hostname allowlists (`urlAllowlist`).
+
+## CLI Flags, MCP Arguments, and TOML Defaults
+
+- **CLI flags**: `--vertical-domain <domain>`, `--vertical-sub-domain <sub_domain>`, and `--vertical-params '{"k":"v"}'`. Passing `--vertical-sub-domain` or `--vertical-params` requires `--vertical-domain`; malformed flags or non-object JSON fail fast with exit code `2`.
+- **MCP arguments**: `verticalDomain`, `verticalSubDomain`, and `verticalParams` on `search_web` and `research_web`.
+- **Whole-replace override**: passing query-level vertical arguments replaces the domain TOML's `[sources] vertical` default completely without deep merging.
+- **Domain TOML default**:
+
+  ```toml
+  [sources]
+  enabled = ["tavily", "exa", "anysearch"]
+  vertical = { domain = "finance" }
+  ```
+
+  `sub_domain` is optional in the TOML default, but parameterized tags such as `finance.calendar` require `sub_domain_params` (`--vertical-params`) at query time or the upstream rejects the call.
+
+## Provider Capability Check, Degradation, and Audit
+
+- **Provider routing**: only providers declaring `verticalDomainSupported` (currently only `anysearch`) receive `domain`, `sub_domain`, and `sub_domain_params`.
+- **Graceful degradation**: other providers ignore vertical parameters, run a normal query, and appear under `anysearch.vertical.degraded` in the audit event. Dropping a vertical hint on non-supporting providers never triggers an abstain.
+- **Audit and result metadata**: every vertical search writes one `retrieval.vertical.pre` audit event recording parameter **key names only** (never values). Matching results carry `extra.vertical` for machine consumers.
+
+## What the Upstream Accepts
+
+This section is a snapshot taken on a given date. The live authority is the
 upstream `get_sub_domains` tool (queried 2026-09-25 and updated for `ip` on
 2026-11-07, `https://api.anysearch.com/mcp`). The client does not ship a copy
 of the enum.
