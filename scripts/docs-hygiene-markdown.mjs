@@ -76,18 +76,23 @@ export function scanFencedBlocks(lines) {
   return { fencedLines, unclosed };
 }
 
+/** Count consecutive backticks starting at `start`. */
+function countBacktickRun(text, start) {
+  let run = 0;
+  while (start + run < text.length && text[start + run] === "`") run += 1;
+  return run;
+}
+
 /** Find the exclusive end index of an inline code span starting at `start`, or -1 if unclosed. */
 function findInlineCodeEnd(text, start) {
-  let ticks = 0;
-  while (start + ticks < text.length && text[start + ticks] === "`") ticks += 1;
+  const ticks = countBacktickRun(text, start);
   let pos = start + ticks;
   while (pos < text.length) {
     if (text[pos] !== "`") {
       pos += 1;
       continue;
     }
-    let run = 0;
-    while (pos + run < text.length && text[pos + run] === "`") run += 1;
+    const run = countBacktickRun(text, pos);
     if (run === ticks) return pos + run;
     pos += run;
   }
@@ -106,10 +111,9 @@ export function stripInlineCode(line) {
     }
     const end = findInlineCodeEnd(line, i);
     if (end === -1) {
-      while (i < line.length && line[i] === "`") {
-        out += "`";
-        i += 1;
-      }
+      const run = countBacktickRun(line, i);
+      out += "`".repeat(run);
+      i += run;
     } else {
       out += " ".repeat(end - i);
       i = end;
@@ -374,10 +378,9 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
       } else if (text[i] === "`") {
         const end = findInlineCodeEnd(text, i);
         if (end === -1) {
-          while (i < text.length && text[i] === "`") {
-            out += "`";
-            i += 1;
-          }
+          const run = countBacktickRun(text, i);
+          out += "`".repeat(run);
+          i += run;
         } else {
           out += text.slice(i, end);
           i = end;

@@ -68,7 +68,8 @@ jobs:
       # Design: these docs and version steps take no lane `if` — a docs-only PR is
       # exactly where a documented install command or core doc changes, and the version
       # pins ride along so they never depend on how the PR was classified. Docs hygiene
-      # checks `PR_BASE_SHA` to enable the one-sided README diff check on PR events.
+      # enables the one-sided README diff check when `PR_BASE_SHA` is reachable after
+      # setup's unshallow, and otherwise warns and falls back to the static whole-tree check.
       # Setup's frozen install already fails on a lockfile that disagrees with
       # the catalog; these steps name the drift and check the declarations themselves.
       - name: Version lockstep check — one version across every manifest and inline constant

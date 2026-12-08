@@ -296,12 +296,13 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
   const root = makeTempDir(t);
   writeTree(root, {
     "packages/kernel/src/lease.ts": "export function acquireSessionLease() {}\n",
+    "apps/plugin/package.json": '{"name":"@anysearch-cli/plugin","exports":{"./hooks":"./dist/hooks.js"}}\n',
     "GLOSSARY.md": [
       "# GLOSSARY",
       "",
       "## Section #42",
       "",
-      "- **好词条**: 用 L0/L1/L2、H1-H6、V1-V3、S3 和色号 #123456 以及 [锚点](a.md#123) 和 <a href=\"a.md#456\">HTML锚点</a>（代码里叫 `acquireSessionLease`）。",
+      "- **好词条**: 用 L0/L1/L2、H1-H6、V1-V3、S3 和色号 #123456 以及 [锚点](a.md#123) 和 <a href=\"a.md#456\">HTML锚点</a>（代码里叫 `acquireSessionLease` / @anysearch-cli/plugin）。",
       "  _Avoid_: BadTerm",
       "",
       "[sec-ref]: a.md#789",
@@ -314,7 +315,7 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
       "- **裸词条**:",
       "  _Avoid_: Bare",
       "",
-      "- **幽灵符号**: 括号里写错符号（代码里叫 `GhostRemovedSymbol` / `@anysearch-cli/missing-package`）。",
+      "- **幽灵符号**: 括号里写错符号（代码里叫 `GhostRemovedSymbol` / `@anysearch-cli/missing-package` / @anysearch-cli/missing-bare/sub）。",
       "  _Avoid_: Ghost",
       "",
       "- 破损格式",
@@ -324,13 +325,14 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
 
   const res = runCheck({ root });
   assert.equal(res.status, 1);
-  assert.doesNotMatch(res.stdout, /"L0"|"H1"|"V1"|"S3"|"#123456"|"#123"|"#456"|"#789"/);
+  assert.doesNotMatch(res.stdout, /"L0"|"H1"|"V1"|"S3"|"#123456"|"#123"|"#456"|"#789"|"@anysearch-cli\/plugin"/);
   assert.match(res.stdout, /\[FAIL\] GLOSSARY\.md:3: issue number "#42" is not allowed/);
   assert.match(res.stdout, /duplicate glossary term "好词条"/);
   assert.match(res.stdout, /glossary entry "缺避免" is missing a following "  _Avoid_: \.\.\." line/);
   assert.match(res.stdout, /glossary entry "裸词条" is missing a definition/);
   assert.match(res.stdout, /code symbol "GhostRemovedSymbol" named in glossary entry "幽灵符号" not found in repo/);
   assert.match(res.stdout, /code symbol "@anysearch-cli\/missing-package" named in glossary entry "幽灵符号" not found in repo/);
+  assert.match(res.stdout, /code symbol "@anysearch-cli\/missing-bare\/sub" named in glossary entry "幽灵符号" not found in repo/);
   assert.match(res.stdout, /malformed glossary entry/);
 });
 
@@ -497,6 +499,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "",
       "See [agents note](agents/rules.md#rules), [frontmatter doc](with-fm.md#real-heading), and [thematic break doc](with-hr.md#after-hr).",
       "Reference links: [Guide][guide-ref], [Indented][], [shortcut-ref], [`code-ref`][], [unused-def][unknown-label], and `[unused-def]`.",
+      "Double backtick span with inner single backtick: ``a ` [ignored](not-a-real-file.md)``.",
       "",
       "<!--",
       "## Usage",
@@ -571,6 +574,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "Inline `<!--` must not mute [broken](docs/nope.md) or [fm-not-heading](#owner-docs) after it.",
       "Broken ref links: [missing][bad-ref], [bad-collapsed][], [bad-shortcut], [`bad-code-ref`][], ![bad-img][bad-img-ref].",
       "Commented heading dedup must not create [dup](#usage-1), comment-prefixed is not heading [prefixed](#comment-prefixed-not-heading), and 4-space indented heading is code [code](#four-space-code-heading).",
+      "<!--> [after-short-comment](missing-after-short-1.md) and <!---> [after-short-comment-2](missing-after-short-2.md) and `unclosed [after-unclosed](missing-after-unclosed.md).",
       "",
       "<!-- ## Usage -->",
       "<!-- note --> ## Comment Prefixed Not Heading",
@@ -601,4 +605,7 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#usage-1"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#comment-prefixed-not-heading"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#four-space-code-heading"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:14: broken local link target "missing-after-short-1\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:14: broken local link target "missing-after-short-2\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:14: broken local link target "missing-after-unclosed\.md"/);
 });

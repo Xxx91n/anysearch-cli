@@ -49,13 +49,13 @@ const README_EN_SWITCHER = "[简体中文](README.zh-CN.md)";
 const README_ZH_SWITCHER = "[English](README.md)";
 const README_SWITCHER_MAX_LINE = 20;
 
-// Historical Chinese records kept untouched; excluded from English doc checks.
-// Listed explicitly (not via wildcard) so future docs/acceptance-*.md files
-// are never silently skipped.
+// Existing Chinese docs exempted by #960 (listed explicitly rather than via
+// wildcard so any new acceptance log must either be written in English or be
+// opted in here intentionally).
 const SKIPPED_DOCS_FILES = new Set([
-  "docs/acceptance-267.md", // frozen historical Chinese acceptance log
-  "docs/acceptance-312.md", // frozen historical Chinese acceptance log
-  "docs/knowledge-ranking.md", // frozen historical Chinese ranking evaluation note
+  "docs/acceptance-267.md", // existing Chinese acceptance log
+  "docs/acceptance-312.md", // existing Chinese acceptance log
+  "docs/knowledge-ranking.md", // existing Chinese ranking evaluation note
 ]);
 
 const GLOSSARY_ALLOWED_CODES = new Set([
@@ -545,9 +545,9 @@ function checkEnglishDoc(filePath, text, violations, unreadable, headingCache) {
 }
 
 /**
- * Collect English docs under `docs/*.md` and `docs/agents/*.md` only.
- * Subdirectories `docs/eval/`, `docs/research/`, `docs/release-notes/` (historical
- * Chinese records/notes) and `docs/assets/` are intentionally excluded.
+ * Collect docs under `docs/*.md` and `docs/agents/*.md` only (per #960 scope).
+ * Other subdirectories (`docs/eval/`, `docs/research/`, `docs/release-notes/`,
+ * `docs/assets/`) are intentionally outside this two-level scan.
  */
 function collectEnglishDocs(rootDir) {
   const files = [];
