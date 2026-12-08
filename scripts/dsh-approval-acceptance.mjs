@@ -20,7 +20,8 @@
 // touched, and the directory is deleted on exit unless --keep is passed.
 //
 // Prerequisites:
-//   Node 22.15+ (required for built-in zstd decompression of dsh session logs)
+//   Node 22.15+ for built-in zstd decompression of dsh session logs
+//   (repo Node floor is higher — see scripts/runtime-floor.mjs)
 //   Run against whatever dsh is on PATH. There is no pinned version here.
 //
 // Env:

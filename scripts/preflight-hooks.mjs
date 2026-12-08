@@ -8,10 +8,10 @@
 //
 // `install` copies scripts/hooks/pre-push-user into the hooks directory git
 // actually reads (.git/hooks, or core.hooksPath when set), adds the execute bit
-// on POSIX (Windows needs none), and removes the legacy pre-commit-user hook.
-// Re-running is a no-op; it never touches a pre-commit hook it did not install.
-// A non-empty foreign pre-push hook is left alone (exit 2) unless --force is
-// passed; an empty pre-push hook is replaced.
+// on POSIX (Windows needs none), and deletes any legacy `pre-commit-user` file
+// by name. Re-running is a no-op; it never touches `pre-commit`. A non-empty
+// foreign pre-push hook is left alone (exit 2) unless --force is passed; an
+// empty pre-push hook is replaced.
 //
 // `status` checks whether our pre-push hook is installed, executable, and runs
 // the same commands as scripts/hooks/pre-push-user. When healthy (exit 0), it

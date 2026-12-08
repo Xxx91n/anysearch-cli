@@ -96,7 +96,7 @@ pnpm gate
 
 ## Model catalog rules
 
-- Never maintain a hand-written static model list in the repo (see the `Design:` note at the top of `apps/cli/src/commands/llm.ts`).
+- Never maintain a hand-written static model list in the repo.
 - `ans llm models [provider]` reads PI's built-in model catalog directly and prints context window sizes; `ans llm` shows providers and auth status only.
 - `ans llm set <provider> <model>` requires an explicit model name and validates it against the catalog for official endpoints, rejecting unknown models.
 - Catalog validation is skipped (allowing arbitrary model names) only when a custom endpoint pair is configured: `ANS_LLM_BASE_URL` + `ANS_LLM_API` in the environment, or `base_url` + `api` under `[llm]` in the user config file. Setting only the base URL without `api` fails immediately.

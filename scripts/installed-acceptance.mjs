@@ -36,7 +36,7 @@
 // 环境：EXA_API_KEY / TAVILY_API_KEY（车道 E 用，没有就跳）
 //      ANS_ACC_TARBALLS=<目录>  直接装这个目录里的包，不本地打包。
 //                               用来在没编译的情况下核对脚本本身。
-// 退出码 0 = 能跑的几条（或解析器自测 4 个用例）都过了；1 = 真的有失败。
+// 退出码 0 = 能跑的几条（或解析器自测）都过了；1 = 真的有失败。
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

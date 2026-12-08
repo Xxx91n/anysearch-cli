@@ -119,8 +119,9 @@ function gateFileList() {
 // Design: the old commit hook gets a notice, not a test run — a clone that
 // still has pre-commit-user calls this with --staged and nothing else. Name the
 // file to delete and exit 0, so the commit goes through; `pnpm hooks:install`
-// (see scripts/preflight-hooks.mjs) removes the file anyway. Any other argument list is a real run, so
-// `--staged --full` still runs the suite instead of being swallowed.
+// (see scripts/preflight-hooks.mjs) removes the file anyway. Any other argument
+// list is a real run, so `--staged --full` still runs the suite instead of
+// being swallowed.
 if (args.length === 1 && args[0] === "--staged") {
   console.log("[preflight] no commit gate: delete the old pre-commit-user hook (git rev-parse --git-path hooks); pushes still run this gate");
   process.exit(0);

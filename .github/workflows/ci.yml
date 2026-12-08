@@ -17,9 +17,8 @@ permissions:
 # by better-sqlite3 prebuild). Add macos-latest when a mac user reports a real issue.
 #
 # Design: main intentionally has no GitHub required_status_checks (#671, #674) —
-# check-build already runs the full suite for every non-docs change across all
-# eight packages, so requiring it adds no coverage while letting CI flakes block
-# solo-maintainer merges; wait for check-build green manually (docs/agents/gate-rules.md).
+# check-build already runs on every non-docs change and solo merges wait manually
+# (see docs/agents/gate-rules.md, ## Branch protection and recorded decisions).
 jobs:
   check-build:
     name: Build and test all packages
@@ -106,7 +105,8 @@ jobs:
   # space and Chinese characters — every other lane checks out into a pure-ASCII
   # path, so a path-encoding bug stays green there.
   #
-  # Advisory: this lane does not gate releases (docs/agents/gate-rules.md).
+  # Advisory: this lane does not gate releases
+  # (see docs/agents/gate-rules.md, ## Advisory lane (`spaced-path`)).
   spaced-path:
     name: Build from a path with spaces and Chinese characters
     runs-on: ubuntu-latest
