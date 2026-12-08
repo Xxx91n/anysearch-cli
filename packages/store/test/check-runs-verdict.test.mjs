@@ -167,7 +167,7 @@ test("the newest run per name wins, so a re-run replaces its first attempt", () 
 });
 
 test("checks outside the five families never move the verdict", () => {
-  // None of these gates a release: spaced-path is advisory (AGENTS.md), the
+  // None of these gates a release: spaced-path is advisory (docs/agents/gate-rules.md), the
   // macOS spillover probe and the AnySearch live probe stay outside the five
   // families, and CodeRabbit's own skip must not be read as a skipped lane.
   const runs = [

@@ -1,8 +1,35 @@
 #!/usr/bin/env node
-// The push gate's hook: `pnpm hooks:install` puts it in place, `pnpm hooks:status`
-// says whether it is there, executable, and current. AGENTS.md describes both.
+// The push gate's hook installer and status checker (full gate policy:
+// docs/agents/gate-rules.md).
 //
-// Design: status also answers what a push from this checkout would run and what
+// Usage (repo root; use `pnpm -w ...` from a subdirectory):
+//   pnpm hooks:install [-- --force]   # node scripts/preflight-hooks.mjs install [--force]
+//   pnpm hooks:status                 # node scripts/preflight-hooks.mjs status
+//
+// `install` copies scripts/hooks/pre-push-user into the hooks directory git
+// actually reads (.git/hooks, or core.hooksPath when set), adds the execute bit
+// on POSIX (Windows needs none), and removes the legacy pre-commit-user hook.
+// Re-running is a no-op; it never touches a pre-commit hook it did not install.
+// A non-empty foreign pre-push hook is left alone (exit 2) unless --force is
+// passed; an empty pre-push hook is replaced.
+//
+// `status` checks whether our pre-push hook is installed, executable, and runs
+// the same commands as scripts/hooks/pre-push-user. When healthy (exit 0), it
+// also prints the mode a push of this checkout would land in — advisory
+// (unowned files skip with a warning), incremental (package changes, or root
+// files with known readers), full (ANS_PUSH_GATE=strict or --full in the hook),
+// nothing to run, or `mode: unknown` when git cannot name a local change set
+// (still exit 0 because the hook itself is fine) — plus the expected wait cost.
+//
+// Exit codes:
+//   0  install succeeded / hook is healthy
+//   1  install failed to chmod / hook is missing, out of date, not executable, or foreign
+//   2  usage error, outside a git repo, install refused a foreign hook without --force,
+//      or status cannot verify the gate (gate script missing/unparseable/missing import,
+//      repository cannot be planned, or `unfollowable` exec line — repair
+//      scripts/hooks/pre-push-user because reinstalling the same source will not fix it)
+//
+// Design: status answers what a push from this checkout would run and what
 // waiting for it costs — a person who knows the mode before they push does not
 // meet it as a surprise, and the answer comes from the same pure plan the gate
 // itself asks instead of a second copy of the rules.

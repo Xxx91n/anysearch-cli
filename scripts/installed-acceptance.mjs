@@ -28,11 +28,15 @@
 //   模型判断得好不好。
 // - 不碰 r19，也不碰任何正式实验库；所有东西都在临时目录里，跑完删掉。
 //
-// 用法：node scripts/installed-acceptance.mjs
+// 用法：
+//   node scripts/installed-acceptance.mjs                    # 跑完整打包安装验收车道
+//   node scripts/installed-acceptance.mjs --self-test-parser # 只跑 E 车道解析器自测（免 key、免打包，几秒完）
+// CI 位置：在 .github/workflows/ci.yml 的 `install-smoke` job 里分两步跑——
+//          先跑完整验收车道，再单独跑一条不需要搜索 key 的 `--self-test-parser`。
 // 环境：EXA_API_KEY / TAVILY_API_KEY（车道 E 用，没有就跳）
 //      ANS_ACC_TARBALLS=<目录>  直接装这个目录里的包，不本地打包。
 //                               用来在没编译的情况下核对脚本本身。
-// 退出码 0 = 能跑的几条都过了；1 = 真的有失败。
+// 退出码 0 = 能跑的几条（或解析器自测 4 个用例）都过了；1 = 真的有失败。
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";

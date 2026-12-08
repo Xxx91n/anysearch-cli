@@ -9,7 +9,7 @@
 //
 // Design: no commit gate — a commit runs no tests, so fixing a message or
 // splitting a commit costs no test run. A push runs this gate and a merge waits
-// for one full run. See AGENTS.md.
+// for one full run. See docs/agents/gate-rules.md.
 //
 // Design: the exit code is the answer — 0 = skipped or green, 1 = the run did
 // not pass or did not finish, 2 = the gate itself could not do its job. An
@@ -35,7 +35,7 @@
 // path, so whatever the tests left behind can still be looked at.
 //
 // Called by the pre-push hook (with --pushed); `but push` and `git push` both
-// run that hook. See AGENTS.md.
+// run that hook. See docs/agents/gate-rules.md.
 //
 //   node scripts/preflight-test.mjs            # everything not on origin/HEAD, plus the tree
 //   node scripts/preflight-test.mjs --pushed   # pre-push: the refs on stdin
@@ -118,8 +118,8 @@ function gateFileList() {
 
 // Design: the old commit hook gets a notice, not a test run — a clone that
 // still has pre-commit-user calls this with --staged and nothing else. Name the
-// file to delete and exit 0, so the commit goes through; the install command in
-// AGENTS.md removes the file anyway. Any other argument list is a real run, so
+// file to delete and exit 0, so the commit goes through; `pnpm hooks:install`
+// (see scripts/preflight-hooks.mjs) removes the file anyway. Any other argument list is a real run, so
 // `--staged --full` still runs the suite instead of being swallowed.
 if (args.length === 1 && args[0] === "--staged") {
   console.log("[preflight] no commit gate: delete the old pre-commit-user hook (git rev-parse --git-path hooks); pushes still run this gate");

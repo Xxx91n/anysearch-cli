@@ -6,6 +6,10 @@
 // which a GUI host without a shell env also reads. Resolution order for the key
 // is ANS_LLM_API_KEY > [llm].env_key > the provider's own env var > the credential file.
 // `set` drops a stale env_key on provider switch (cross-provider secret guard #120).
+// Design: never maintain a hand-written static model table — read PI's built-in
+// catalog directly, and require a custom endpoint pair (ANS_LLM_BASE_URL +
+// ANS_LLM_API or user config [llm].base_url + api) before skipping catalog
+// validation (see docs/agents/pi-governance.md).
 
 import { errorText } from "../error-text.js";
 import { findCatalogModel, isProviderName, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels, unknownProviderText } from "@anysearch-cli/kernel";

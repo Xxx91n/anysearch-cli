@@ -19,7 +19,9 @@
 // local servers, and their stores. Nothing under the real home directory is
 // touched, and the directory is deleted on exit unless --keep is passed.
 //
-// Run against whatever dsh is on PATH. There is no pinned version here.
+// Prerequisites:
+//   Node 22.15+ (required for built-in zstd decompression of dsh session logs)
+//   Run against whatever dsh is on PATH. There is no pinned version here.
 //
 // Env:
 //   ANS_LLM_BASE_URL / ANS_LLM_API_KEY / ANS_LLM_MODEL   model route (required)
@@ -29,6 +31,11 @@
 //
 // Usage:
 //   node scripts/dsh-approval-acceptance.mjs [--keep]
+//
+// Exit codes:
+//   0    all checks passed and temp sandbox cleaned up (or kept via --keep)
+//   1    missing required env, check/assertion failed, or temp sandbox could not be removed
+//   130  interrupted by SIGINT or SIGTERM (after cleanup)
 
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";

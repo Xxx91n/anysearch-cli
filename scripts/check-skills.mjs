@@ -2,10 +2,15 @@
 // Repo-wide Agent Skills check.
 //
 // Every SKILL.md Git can see goes through the product's own validation
-// (apps/cli/src/skill-store.ts): `ans skill validate` and this script call
-// validateSkillDirectory — the file rules plus "name equals its directory" —
-// and `ans skill install` calls validateSkillFile, the same file rules without
-// the directory check.
+// (apps/cli/src/skill-store.ts), matching the agentskills.io rules enforced by
+// the CLI: frontmatter must be a mapping; `name` must be 1-64 lowercase
+// letters/digits with single hyphens (not a Windows device name) and equal its
+// parent directory; `description` must be 1-1024 characters; body must stay
+// under 500 lines; a missing "when to use it" clause emits a `[note]`, not a
+// failure. `ans skill validate` and this script call validateSkillDirectory,
+// while `ans skill install` calls validateSkillFile — intentionally skipping
+// the directory-name match because a cloned repo's folder carries its own name.
+// Runs in CI `check-build`.
 //
 // Usage:
 //   node scripts/check-skills.mjs                  # every SKILL.md Git can see

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // One file decides which hosts the URL gate judges: the suffix comparison and the
-// http(s) scan belong in packages/retriever/src/url-decision.ts only.
+// http(s) scan belong in OWNER (packages/retriever/src/url-decision.ts) only.
+// Scans `.ts` / `.mts` files under apps/plugin/src/hooks, packages/kernel/src,
+// and packages/retriever/src. Runs in CI `check-build`.
 //
 // Usage:
 //   node scripts/check-url-policy.mjs                    # this checkout

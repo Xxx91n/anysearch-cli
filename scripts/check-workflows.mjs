@@ -11,6 +11,15 @@
 // required keys, quote/bracket balance outside block scalars) plus local action path checks;
 // - ADDITIONALLY runs a full YAML parse when a parser is resolvable, so the strict check is
 // available without adding a runtime dependency to the product.
+//
+// Usage:
+//   node scripts/check-workflows.mjs
+//
+// Exit codes:
+//   0  every workflow and referenced local action passed
+//   1  no workflow files found, `yaml` resolves but fails to load, or one or more
+//      files failed structural, full-parse, or local action-ref checks
+//
 // Node stdlib only.
 import fs from "node:fs";
 import path from "node:path";
