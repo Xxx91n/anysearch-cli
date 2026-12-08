@@ -153,7 +153,18 @@ export function extractHeadings(lines, fencedLines) {
     headings.push({ line, level, title, slug });
   };
 
-  for (let i = 0; i < lines.length; i += 1) {
+  // Skip YAML frontmatter (`---` ... `---`) starting on line 1 so `key: val\n---` is not read as Setext H2.
+  let startIndex = 0;
+  if (lines.length > 0 && lines[0].text.trim() === "---") {
+    for (let k = 1; k < lines.length; k += 1) {
+      if (lines[k].text.trim() === "---" || lines[k].text.trim() === "...") {
+        startIndex = k + 1;
+        break;
+      }
+    }
+  }
+
+  for (let i = startIndex; i < lines.length; i += 1) {
     const { line, text } = lines[i];
     if (fencedLines.has(line)) continue;
 
@@ -163,14 +174,15 @@ export function extractHeadings(lines, fencedLines) {
       continue;
     }
 
-    // Setext heading: non-blank text line followed by `===+` (H1) or `---+` (H2).
+    // Setext heading: non-blank prose line followed by `===+` (H1) or `---+` (H2).
     const trimmed = text.trim();
     const next = lines[i + 1];
     if (
       trimmed &&
       next &&
       !fencedLines.has(next.line) &&
-      !/^(?:[-*+]\s|\d+\.\s|>|<!--|\|)/.test(trimmed)
+      !/^(?:[-*+]\s|\d+\.\s|>|<|\|)/.test(trimmed) &&
+      !/^---+$/.test(trimmed)
     ) {
       const setext = /^\s{0,3}(=+|-+)\s*$/.exec(next.text);
       if (setext) {
@@ -182,7 +194,7 @@ export function extractHeadings(lines, fencedLines) {
   return headings;
 }
 
-/** Clean a Markdown link destination string (stripping optional title and <>). */
+/** Clean a Markdown link destination string (stripping optional title, <>, and escaped parens). */
 function cleanDestination(raw) {
   let dest = raw.trim();
   if (!dest) return "";
@@ -193,7 +205,7 @@ function cleanDestination(raw) {
     const ws = /\s/.exec(dest);
     if (ws) dest = dest.slice(0, ws.index);
   }
-  return dest;
+  return dest.replace(/\\([()])/g, "$1");
 }
 
 /**
@@ -347,11 +359,14 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
  */
 function extractLocalReferences(lines, fencedLines) {
   const refs = [];
-  const cleanedLines = stripHtmlCommentsByLine(lines, fencedLines);
+  // Strip inline code BEFORE HTML comments so `` `<!--` `` inside code never mutes later lines.
+  const noCodeLines = lines.map((entry) =>
+    fencedLines.has(entry.line) ? entry : { line: entry.line, text: stripInlineCode(entry.text) },
+  );
+  const cleanedLines = stripHtmlCommentsByLine(noCodeLines, fencedLines);
 
-  for (const { line, text } of cleanedLines) {
+  for (const { line, text: plain } of cleanedLines) {
     if (fencedLines.has(line)) continue;
-    const plain = stripInlineCode(text);
 
     for (const link of scanMarkdownLinks(plain)) {
       const dest = link.dest;
@@ -574,8 +589,9 @@ export function extractAgentsBacktickPaths(lines, fencedLines, rootDir) {
       if (raw.startsWith("@") || raw.startsWith("-")) continue;
 
       const slash = raw.indexOf("/");
+      const firstSegment = slash === -1 ? raw : raw.slice(0, slash);
       const isKnownRootFile = slash === -1 && files.has(raw);
-      const isRepoDirPath = slash > 0 && dirs.has(raw.slice(0, slash));
+      const isRepoDirPath = slash > 0 && (dirs.has(firstSegment) || files.has(firstSegment));
       if (!isKnownRootFile && !isRepoDirPath) continue;
 
       for (const expanded of expandBraces(raw)) {
