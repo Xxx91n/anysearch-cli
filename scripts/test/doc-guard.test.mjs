@@ -202,6 +202,11 @@ test("unprotected files (apps/plugin/AGENTS.md, CHANGELOG.md, source files) pass
 test("shell commands: writes, ancestor removals, and git overwrites are caught; pure reads and subpackage writes pass", () => {
   const repo = makeTempRepo();
   try {
+    fs.writeFileSync(
+      path.join(repo, "touch-readme.patch"),
+      "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# test\n+# changed\n",
+      "utf8",
+    );
     const blockedCommands = [
       "echo hi > README.md",
       "echo hi>README.md",
@@ -217,7 +222,12 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "rm scripts/hooks/doc-guard.mjs",
       "rm -rf scripts",
       "git checkout -- README.md",
+      "git checkout -- .",
       "git restore README.md",
+      "git restore scripts",
+      "git apply touch-readme.patch",
+      "git apply --include=README.md any.patch",
+      "patch README.md touch-readme.patch",
       "dd if=/dev/zero of=README.md count=1",
       "curl -s -o README.md https://example.com",
       "wget -q -O AGENTS.md https://example.com",

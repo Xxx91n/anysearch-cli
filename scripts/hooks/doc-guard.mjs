@@ -156,7 +156,11 @@ function realpathBestEffort(targetPath) {
 
 function defaultRepoRoot() {
   if (process.env.DOC_GUARD_ROOT) {
-    return realpathBestEffort(process.env.DOC_GUARD_ROOT);
+    const override = process.env.DOC_GUARD_ROOT.trim();
+    if (process.platform !== "win32" && isWindowsDrivePath(override)) {
+      return toPosixSlashes(override).replace(/\/+$/, "");
+    }
+    return realpathBestEffort(override);
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
   return realpathBestEffort(path.resolve(here, "..", ".."));
@@ -512,11 +516,46 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
         gitIdx++;
       }
       const sub = (args[gitIdx] ?? "").toLowerCase();
-      if (sub === "checkout" || sub === "restore" || sub === "apply") {
+      if (sub === "checkout" || sub === "restore") {
         for (const arg of args.slice(gitIdx + 1)) {
           if (arg === "--" || arg.startsWith("-")) continue;
-          const hit = matchProtectedPath(arg, gitDir, repoRoot);
+          const hit = matchProtectedOrAncestor(arg, gitDir, repoRoot);
           if (hit) matched.add(hit);
+        }
+      } else if (sub === "apply") {
+        const applyArgs = args.slice(gitIdx + 1);
+        for (let i = 0; i < applyArgs.length; i++) {
+          const arg = applyArgs[i];
+          if (arg === "--include" && applyArgs[i + 1]) {
+            const hit = matchProtectedOrAncestor(applyArgs[++i], gitDir, repoRoot);
+            if (hit) matched.add(hit);
+          } else if (arg.startsWith("--include=")) {
+            const hit = matchProtectedOrAncestor(arg.slice("--include=".length), gitDir, repoRoot);
+            if (hit) matched.add(hit);
+          } else if (!arg.startsWith("-")) {
+            const directHit = matchProtectedPath(arg, gitDir, repoRoot);
+            if (directHit) matched.add(directHit);
+            // If the argument points to an existing patch file, scan unified diff headers.
+            const patchFile = path.isAbsolute(toPosixSlashes(arg))
+              ? path.resolve(toPosixSlashes(arg))
+              : path.resolve(gitDir, toPosixSlashes(arg));
+            try {
+              const stat = fs.statSync(patchFile);
+              if (stat.isFile() && stat.size <= 1024 * 1024) {
+                const body = fs.readFileSync(patchFile, "utf8");
+                const diffPathRe = /^(?:\+\+\+|---)\s+(?:[ab]\/)?([^\t\r\n]+)|^rename (?:from|to)\s+([^\r\n]+)/gm;
+                let dm;
+                while ((dm = diffPathRe.exec(body)) !== null) {
+                  const candidate = (dm[1] ?? dm[2] ?? "").trim();
+                  if (!candidate || candidate === "/dev/null") continue;
+                  const hit = matchProtectedPath(candidate, gitDir, repoRoot);
+                  if (hit) matched.add(hit);
+                }
+              }
+            } catch {
+              // Patch file unreadable or not on disk yet; keep fail-open.
+            }
+          }
         }
       }
       continue;
