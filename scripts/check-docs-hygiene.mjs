@@ -50,10 +50,12 @@ const README_ZH_SWITCHER = "[English](README.md)";
 const README_SWITCHER_MAX_LINE = 20;
 
 // Historical Chinese records kept untouched; excluded from English doc checks.
+// Listed explicitly (not via wildcard) so future docs/acceptance-*.md files
+// are never silently skipped.
 const SKIPPED_DOCS_FILES = new Set([
-  "docs/acceptance-267.md", // historical acceptance log
-  "docs/acceptance-312.md", // historical acceptance log
-  "docs/knowledge-ranking.md", // historical ranking evaluation note
+  "docs/acceptance-267.md", // frozen historical Chinese acceptance log
+  "docs/acceptance-312.md", // frozen historical Chinese acceptance log
+  "docs/knowledge-ranking.md", // frozen historical Chinese ranking evaluation note
 ]);
 
 const GLOSSARY_ALLOWED_CODES = new Set([
@@ -174,16 +176,25 @@ function extractGlossaryCodeSymbols(line) {
   const codeCallRe = /[（(]代码里叫\s*([^）)]+)[）)]/g;
   for (const match of line.matchAll(codeCallRe)) {
     const inner = match[1];
-    for (const part of inner.split(/\s*(?:\/|、)\s*/)) {
+    // Extract complete backtick tokens first so scoped package names containing `/`
+    // (e.g. `@anysearch-cli/plugin`) stay intact instead of being split on `/`.
+    const withoutBackticks = inner.replace(/`([^`]*)`/g, (_, rawToken) => {
+      const token = rawToken.trim();
+      if (token && !/\s/.test(token) && !/[<>*?]/.test(token)) add(token);
+      return "、";
+    });
+    // Remaining unquoted text: extract bare scoped `@scope/pkg` names before splitting on `/` or `、`,
+    // keeping multi-word English phrases (e.g. `Active Domain`) intact so looksLikeCodeToken skips them.
+    const withoutScoped = withoutBackticks.replace(
+      /(?<![A-Za-z0-9_])(@[a-z0-9-]+\/[a-z0-9._-]+)/gi,
+      (_, scoped) => {
+        add(scoped);
+        return "、";
+      },
+    );
+    for (const part of withoutScoped.split(/\s*(?:\/|、)\s*/)) {
       const trimmed = part.trim();
-      if (!trimmed) continue;
-      const backticked = /^`([^`\s]+)`$/.exec(trimmed);
-      if (backticked) {
-        const sym = backticked[1];
-        if (!/[<>*?]/.test(sym)) add(sym);
-      } else if (looksLikeCodeToken(trimmed)) {
-        add(trimmed);
-      }
+      if (looksLikeCodeToken(trimmed)) add(trimmed);
     }
   }
 
@@ -231,6 +242,8 @@ function checkAgents(filePath, text, violations, unreadable, headingCache) {
     });
   }
 
+  // Scan raw lines (including HTML comments) so ordinary Chinese comments in English
+  // docs are rejected; only an explicit trailing `<!-- docs-hygiene:allow-cjk -->` exempts a line.
   for (const { line, text: content } of lines) {
     const lineBytes = Buffer.byteLength(content, "utf8");
     if (lineBytes > AGENTS_MAX_LINE_BYTES) {
@@ -375,6 +388,8 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, unreadable, he
   let hasTopSwitcher = false;
   const expectedSwitcher = isEnglish ? README_EN_SWITCHER : README_ZH_SWITCHER;
 
+  // Scan raw lines (including HTML comments) so ordinary Chinese comments in English
+  // docs are rejected; only an explicit trailing `<!-- docs-hygiene:allow-cjk -->` exempts a line.
   for (const { line, text: content } of lines) {
     if (line <= README_SWITCHER_MAX_LINE && content.includes(expectedSwitcher)) {
       hasTopSwitcher = true;
@@ -407,6 +422,8 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, unreadable, he
     }
 
     // Forbid source file line numbers (`foo.ts:123` or `#L10`), without matching IPs or timestamps.
+    // Intentionally inspects inline code and link targets (fenced code blocks are already skipped
+    // above) because docs usually write source line refs in backticks or `#L` link anchors.
     const srcLineMatch = SOURCE_LINE_REF_RE.exec(content) ?? GITHUB_LINE_ANCHOR_RE.exec(content);
     if (srcLineMatch) {
       violations.push({
@@ -511,6 +528,8 @@ function checkEnglishDoc(filePath, text, violations, unreadable, headingCache) {
 
   reportUnclosedFences(violations, rel, unclosed);
 
+  // Scan raw lines (including HTML comments) so ordinary Chinese comments in English
+  // docs are rejected; only an explicit trailing `<!-- docs-hygiene:allow-cjk -->` exempts a line.
   for (const { line, text: content } of lines) {
     if (hasAllowCjkDirective(content)) continue;
     const cjk = findCjk(content);
@@ -526,7 +545,11 @@ function checkEnglishDoc(filePath, text, violations, unreadable, headingCache) {
   reportLocalReferences(violations, unreadable, rel, filePath, lines, fencedLines, headingCache);
 }
 
-/** Collect English docs under `docs/*.md` and `docs/agents/*.md`, skipping historical exclusions. */
+/**
+ * Collect English docs under `docs/*.md` and `docs/agents/*.md` only.
+ * Subdirectories `docs/eval/`, `docs/research/`, `docs/release-notes/` (historical
+ * Chinese records/notes) and `docs/assets/` are intentionally excluded.
+ */
 function collectEnglishDocs(rootDir) {
   const files = [];
   const scanDir = (dirAbs) => {

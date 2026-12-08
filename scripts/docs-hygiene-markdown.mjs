@@ -76,6 +76,24 @@ export function scanFencedBlocks(lines) {
   return { fencedLines, unclosed };
 }
 
+/** Find the exclusive end index of an inline code span starting at `start`, or -1 if unclosed. */
+function findInlineCodeEnd(text, start) {
+  let ticks = 0;
+  while (start + ticks < text.length && text[start + ticks] === "`") ticks += 1;
+  let pos = start + ticks;
+  while (pos < text.length) {
+    if (text[pos] !== "`") {
+      pos += 1;
+      continue;
+    }
+    let run = 0;
+    while (pos + run < text.length && text[pos + run] === "`") run += 1;
+    if (run === ticks) return pos + run;
+    pos += run;
+  }
+  return -1;
+}
+
 /** Replace inline code spans (`...`) with spaces of equal length so regexes skip them. */
 export function stripInlineCode(line) {
   let out = "";
@@ -86,15 +104,13 @@ export function stripInlineCode(line) {
       i += 1;
       continue;
     }
-    let ticks = 0;
-    while (i + ticks < line.length && line[i + ticks] === "`") ticks += 1;
-    const delim = "`".repeat(ticks);
-    const close = line.indexOf(delim, i + ticks);
-    if (close === -1) {
-      out += delim;
-      i += ticks;
+    const end = findInlineCodeEnd(line, i);
+    if (end === -1) {
+      while (i < line.length && line[i] === "`") {
+        out += "`";
+        i += 1;
+      }
     } else {
-      const end = close + ticks;
       out += " ".repeat(end - i);
       i = end;
     }
@@ -175,27 +191,33 @@ export function extractHeadings(lines, fencedLines) {
     }
   }
 
-  for (let i = startIndex; i < lines.length; i += 1) {
-    const { line, text } = lines[i];
+  // Strip HTML comments (preserving 1-based line numbers and inline code text)
+  // so commented-out headings never inflate heading counts or anchor dedup slugs.
+  const visibleLines = stripHtmlCommentsByLine(lines.slice(startIndex), fencedLines);
+
+  for (let i = 0; i < visibleLines.length; i += 1) {
+    const { line, text } = visibleLines[i];
     if (fencedLines.has(line)) continue;
 
-    const atx = /^(#{1,6})\s+(.+?)\s*$/.exec(text);
+    // CommonMark ATX headings allow 0-3 leading spaces (4+ spaces is an indented code block).
+    const atx = /^ {0,3}(#{1,6})\s+(.+?)\s*$/.exec(text);
     if (atx) {
       pushHeading(line, atx[1].length, atx[2]);
       continue;
     }
 
-    // Setext heading: non-blank prose line followed by `===+` (H1) or `---+` (H2).
+    // Setext heading: non-indented prose line followed by `===+` (H1) or `---+` (H2).
     const trimmed = text.trim();
-    const next = lines[i + 1];
+    const next = visibleLines[i + 1];
     if (
       trimmed &&
       next &&
       !fencedLines.has(next.line) &&
+      !/^(?: {4}|\t)/.test(text) &&
       !/^(?:[-*+]\s|\d+\.\s|>|<|\|)/.test(trimmed) &&
       !/^---+$/.test(trimmed)
     ) {
-      const setext = /^\s{0,3}(=+|-+)\s*$/.exec(next.text);
+      const setext = /^ {0,3}(=+|-+)\s*$/.exec(next.text);
       if (setext) {
         pushHeading(line, setext[1][0] === "=" ? 1 : 2, trimmed);
         i += 1;
@@ -324,7 +346,8 @@ export function stripLinkTargets(line) {
 
 /**
  * Strip single-line and multi-line HTML comments (`<!-- ... -->`) from lines
- * for link extraction only (does not affect CJK scanning).
+ * while keeping inline code spans intact so `` `<!--` `` never mutes later lines
+ * and heading text keeps its inline code content. (Not used for CJK scanning.)
  */
 function stripHtmlCommentsByLine(lines, fencedLines) {
   const result = [];
@@ -334,7 +357,7 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
       result.push(entry);
       continue;
     }
-    let text = entry.text;
+    const text = entry.text;
     let out = "";
     let i = 0;
     while (i < text.length) {
@@ -346,16 +369,23 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
           inComment = false;
           i = end + 3;
         }
-      } else {
-        const start = text.indexOf("<!--", i);
-        if (start === -1) {
-          out += text.slice(i);
-          i = text.length;
+      } else if (text[i] === "`") {
+        const end = findInlineCodeEnd(text, i);
+        if (end === -1) {
+          while (i < text.length && text[i] === "`") {
+            out += "`";
+            i += 1;
+          }
         } else {
-          out += text.slice(i, start);
-          inComment = true;
-          i = start + 4;
+          out += text.slice(i, end);
+          i = end;
         }
+      } else if (text.startsWith("<!--", i)) {
+        inComment = true;
+        i += 4;
+      } else {
+        out += text[i];
+        i += 1;
       }
     }
     result.push({ line: entry.line, text: out });
@@ -363,29 +393,108 @@ function stripHtmlCommentsByLine(lines, fencedLines) {
   return result;
 }
 
+function normalizeRefLabel(label) {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/**
+ * Collect CommonMark link reference definitions (`[label]: destination`) outside
+ * fenced code blocks and HTML comments, skipping footnote definitions (`[^id]:`).
+ */
+function collectLinkDefinitions(cleanedLines, fencedLines) {
+  const defs = new Map();
+  const defLines = new Set();
+  for (const { line, text } of cleanedLines) {
+    if (fencedLines.has(line)) continue;
+    const match = /^ {0,3}\[([^\]]+)\]:\s*(\S.*)$/.exec(text);
+    if (!match) continue;
+    const rawLabel = match[1];
+    if (rawLabel.startsWith("^")) continue;
+    const key = normalizeRefLabel(rawLabel);
+    if (!key) continue;
+    const dest = cleanDestination(match[2]);
+    if (!dest) continue;
+    defLines.add(line);
+    if (!defs.has(key)) defs.set(key, { line, dest });
+  }
+  return { defs, defLines };
+}
+
+/**
+ * Scan used reference-style Markdown links and images (`[text][label]`,
+ * `[label][]`, `[label]`, and `![...]` variants) resolved against `defs`.
+ */
+function scanReferenceLinks(plain, defs) {
+  if (defs.size === 0) return [];
+  const found = [];
+  const consumedBrackets = new Set();
+
+  for (let i = 0; i < plain.length; i += 1) {
+    if (plain[i] === "\\" && i + 1 < plain.length) {
+      i += 1;
+      continue;
+    }
+    if (plain[i] !== "[" || consumedBrackets.has(i)) continue;
+    const isImage = i > 0 && plain[i - 1] === "!";
+    const close1 = findMatchingBracket(plain, i);
+    if (close1 === -1) continue;
+
+    // Inline `[label](dest)` is handled by scanMarkdownLinks.
+    if (plain[close1 + 1] === "(") continue;
+
+    if (plain[close1 + 1] === "[") {
+      const close2 = findMatchingBracket(plain, close1 + 1);
+      if (close2 !== -1) {
+        const secondRaw = plain.slice(close1 + 2, close2);
+        const label = secondRaw.trim() === "" ? plain.slice(i + 1, close1) : secondRaw;
+        const def = defs.get(normalizeRefLabel(label));
+        if (def) {
+          consumedBrackets.add(close1 + 1);
+          found.push({ dest: def.dest, kind: isImage ? "image" : "link" });
+          continue;
+        }
+      }
+    }
+
+    const shortcutLabel = plain.slice(i + 1, close1);
+    const def = defs.get(normalizeRefLabel(shortcutLabel));
+    if (def) {
+      found.push({ dest: def.dest, kind: isImage ? "image" : "link" });
+    }
+  }
+  return found;
+}
+
 function refKind(dest, fallbackKind) {
   return FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : fallbackKind;
 }
 
 /**
- * Extract local Markdown links/images and HTML img/source/a local references outside
- * fenced code blocks and HTML comments. Also returns forbidden `javascript:` refs.
+ * Extract local Markdown links/images (inline and reference-style) and HTML
+ * img/source/a local references outside fenced code blocks and HTML comments.
+ * Also returns forbidden `javascript:` refs.
  */
 function extractLocalReferences(lines, fencedLines) {
   const refs = [];
-  // Strip inline code BEFORE HTML comments so `` `<!--` `` inside code never mutes later lines.
-  const noCodeLines = lines.map((entry) =>
-    fencedLines.has(entry.line) ? entry : { line: entry.line, text: stripInlineCode(entry.text) },
-  );
-  const cleanedLines = stripHtmlCommentsByLine(noCodeLines, fencedLines);
+  const commentFreeLines = stripHtmlCommentsByLine(lines, fencedLines);
+  const { defs, defLines } = collectLinkDefinitions(commentFreeLines, fencedLines);
 
-  for (const { line, text: plain } of cleanedLines) {
+  for (const { line, text } of commentFreeLines) {
     if (fencedLines.has(line)) continue;
+    const plain = stripInlineCode(text);
 
     for (const link of scanMarkdownLinks(plain)) {
       const dest = link.dest;
       if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
       refs.push({ line, raw: dest, kind: refKind(dest, link.kind) });
+    }
+
+    if (!defLines.has(line)) {
+      for (const link of scanReferenceLinks(plain, defs)) {
+        const dest = link.dest;
+        if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
+        refs.push({ line, raw: dest, kind: refKind(dest, link.kind) });
+      }
     }
 
     // HTML <img src="...">, <a href="...">

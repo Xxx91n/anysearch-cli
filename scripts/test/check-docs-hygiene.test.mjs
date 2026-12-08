@@ -312,7 +312,7 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
       "- **裸词条**:",
       "  _Avoid_: Bare",
       "",
-      "- **幽灵符号**: 括号里写错符号（代码里叫 `GhostRemovedSymbol`）。",
+      "- **幽灵符号**: 括号里写错符号（代码里叫 `GhostRemovedSymbol` / `@anysearch-cli/missing-package`）。",
       "  _Avoid_: Ghost",
       "",
       "- 破损格式",
@@ -328,6 +328,7 @@ test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, b
   assert.match(res.stdout, /glossary entry "缺避免" is missing a following "  _Avoid_: \.\.\." line/);
   assert.match(res.stdout, /glossary entry "裸词条" is missing a definition/);
   assert.match(res.stdout, /code symbol "GhostRemovedSymbol" named in glossary entry "幽灵符号" not found in repo/);
+  assert.match(res.stdout, /code symbol "@anysearch-cli\/missing-package" named in glossary entry "幽灵符号" not found in repo/);
   assert.match(res.stdout, /malformed glossary entry/);
 });
 
@@ -360,7 +361,7 @@ test("README pair: catches level mismatch, broken srcset/href/badge/ENOTDIR/java
     "README.md": [
       "# Demo",
       "",
-      "[![license](https://example.com/badge.svg)](MISSING_LICENSE)",
+      "[![license](docs/missing-badge.svg)](MISSING_LICENSE)",
       '<source srcset="./docs/missing-a.svg 1x, ./docs/missing-b.svg 2x">',
       '<a href="docs/missing-anchor.md">broken html link</a>',
       "[xss](javascript:alert(1)) and [enotdir](README.md/sub)",
@@ -395,6 +396,7 @@ test("README pair: catches level mismatch, broken srcset/href/badge/ENOTDIR/java
   assert.match(res.stdout, /missing top language switcher "\[简体中文\]\(README\.zh-CN\.md\)"/);
   assert.match(res.stdout, /\[FAIL\] README\.md:23: non-English CJK character/);
   assert.match(res.stdout, /broken local link target "MISSING_LICENSE"/);
+  assert.match(res.stdout, /broken local image target "docs\/missing-badge\.svg"/);
   assert.match(res.stdout, /broken local image target "\.\/docs\/missing-a\.svg"/);
   assert.match(res.stdout, /broken local html target "docs\/missing-anchor\.md"/);
   assert.match(res.stdout, /forbidden link scheme "javascript:alert\(1\)" is not allowed/);
@@ -450,13 +452,17 @@ test("README --base detects one-sided edits in both directions and ignores inher
   // Without --base: passes static check without failing or exiting 2.
   assert.equal(runCheck({ root }).status, 0);
 
-  // With --base and polluted GIT_DIR / GIT_WORK_TREE: still reads temp repo and catches one-sided edit.
+  // With --base and polluted GIT_DIR / GIT_WORK_TREE / GIT_CONFIG_*: still reads temp repo and catches one-sided edit.
   const oneSidedEn = runCheck({
     root,
     args: ["--base", baseSha],
     env: {
       GIT_DIR: path.join(root, "nonexistent-git-dir"),
       GIT_WORK_TREE: path.join(root, "nonexistent-work-tree"),
+      GIT_CONFIG_GLOBAL: path.join(root, "nonexistent-gitconfig"),
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.bare",
+      GIT_CONFIG_VALUE_0: "true",
     },
   });
   assert.equal(oneSidedEn.status, 1, oneSidedEn.stdout + oneSidedEn.stderr);
@@ -488,6 +494,22 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       'Alias example: `"中文别名"` <!-- docs-hygiene:allow-cjk -->',
       "",
       "See [agents note](agents/rules.md#rules), [frontmatter doc](with-fm.md#real-heading), and [thematic break doc](with-hr.md#after-hr).",
+      "Reference links: [Guide][guide-ref], [Indented][], [shortcut-ref].",
+      "",
+      "<!--",
+      "## Usage",
+      "-->",
+      "",
+      "  ## Usage",
+      "",
+      "Link to [usage](#usage) after commented heading and 2-space indented ATX.",
+      "",
+      "    ## Four Space Code Heading",
+      "",
+      "[guide-ref]: agents/rules.md#rules",
+      "[Indented]: with-fm.md#real-heading",
+      "[shortcut-ref]: with-hr.md#after-hr",
+      "[unused-def]: does-not-exist-unused.md",
       "",
     ].join("\r\n"),
     "docs/with-fm.md": [
@@ -542,6 +564,18 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
       "<!-- 普通中文注释必须报错 -->",
       "Fullwidth comma，here.",
       "Inline `<!--` must not mute [broken](docs/nope.md) or [fm-not-heading](#owner-docs) after it.",
+      "Broken ref links: [missing][bad-ref], [bad-collapsed][], [bad-shortcut], ![bad-img][bad-img-ref].",
+      "Commented heading dedup must not create [dup](#usage-1), and 4-space indented heading is code [code](#four-space-code-heading).",
+      "",
+      "<!-- ## Usage -->",
+      "## Usage",
+      "",
+      "    ## Four Space Code Heading",
+      "",
+      "[bad-ref]: missing-ref.md",
+      "[bad-collapsed]: ok.md#no-such-anchor",
+      "[bad-shortcut]: javascript:alert(1)",
+      "[bad-img-ref]: missing-img.svg",
       "",
     ].join("\n"),
   });
@@ -552,4 +586,10 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: non-English CJK/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:11: broken local link target "docs\/nope\.md"/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:11: broken anchor "#owner-docs"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken local link target "missing-ref\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken anchor "#no-such-anchor" in "ok\.md#no-such-anchor"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: forbidden link scheme "javascript:alert\(1\)" is not allowed/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:12: broken local image target "missing-img\.svg"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#usage-1"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:13: broken anchor "#four-space-code-heading"/);
 });
