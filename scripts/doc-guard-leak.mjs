@@ -14,19 +14,19 @@ const MAX_TEXT_SCAN_BYTES = 20 * 1024 * 1024;
 const FORBIDDEN_PATH_RE = /(?:^|[/\\])doc-guard(?:\.mjs)?$|(?:^|[/\\])\.agents[/\\]hooks\.json$|(?:^|[/\\])\.claude[/\\]settings\.json$/i;
 const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard/i;
 
-function decodeTextBuffer(buf, hasTextExt) {
+function decodeTextBuffer(buf) {
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
     return buf.subarray(2).toString("utf16le");
   }
   if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
-    const swapped = Buffer.from(buf.subarray(2));
+    const body = buf.subarray(2);
+    const evenLen = body.length - (body.length % 2);
+    const swapped = Buffer.from(body.subarray(0, evenLen));
     swapped.swap16();
     return swapped.toString("utf16le");
   }
   // Skip true binary blobs (NUL byte) only when they are not UTF-16 text.
-  if (buf.includes(0)) {
-    return hasTextExt ? null : null;
-  }
+  if (buf.includes(0)) return null;
   return buf.toString("utf8");
 }
 
@@ -94,7 +94,7 @@ export function findDocGuardLeaks(rootDir, options = {}) {
         problems.push(`${rel}: unreadable file (${err instanceof Error ? err.message : String(err)})`);
         continue;
       }
-      const content = decodeTextBuffer(buf, hasTextExt);
+      const content = decodeTextBuffer(buf);
       if (content === null) continue;
       const match = content.match(FORBIDDEN_CONTENT_RE);
       if (match) {

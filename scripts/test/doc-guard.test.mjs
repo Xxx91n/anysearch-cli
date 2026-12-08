@@ -205,6 +205,11 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# test\n+# changed\n",
       "utf8",
     );
+    fs.writeFileSync(
+      path.join(repo, "apps", "plugin", "sub-agents.patch"),
+      "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1 +1 @@\n-# plugin\n+# changed\n",
+      "utf8",
+    );
     const blockedCommands = [
       "echo hi > README.md",
       "echo hi>README.md",
@@ -232,6 +237,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "patch README.md touch-readme.patch",
       "patch -p1 < touch-readme.patch",
       "bash -c \"echo x > README.md\"",
+      "bash -c \"echo x > \\\"README.md\\\"\"",
+      "cmd /C \"echo x > README.md\"",
       "sh -c 'rm -rf scripts'",
       "env bash -c \"sed -i 's/a/b/' AGENTS.md\"",
       "eval \"echo x > GLOSSARY.md\"",
@@ -287,6 +294,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git log -n 5 -- AGENTS.md",
       "git status -sb",
       "git checkout -b feat/new-branch",
+      `git -C "${os.tmpdir()}" reset --hard HEAD`,
+      "cd apps/plugin && patch -p1 < sub-agents.patch",
       "echo hi >> apps/plugin/AGENTS.md",
       "cd apps/plugin && echo hi > AGENTS.md",
       "sed -i 's/a/b/' apps/plugin/AGENTS.md",
@@ -538,6 +547,11 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
     const overProblems = findDocGuardLeaks(path.join(tmp, "oversized"), { maxTextScanBytes: 64 });
     assert.equal(overProblems.length, 1);
     assert.match(overProblems[0], /exceeds scan size budget/);
+
+    // Odd-length UTF-16BE file must not throw ERR_INVALID_BUFFER_SIZE.
+    fs.mkdirSync(path.join(tmp, "odd-utf16", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "odd-utf16", "dist", "odd.txt"), Buffer.from([0xfe, 0xff, 0x00, 0x61, 0x00]));
+    assert.deepEqual(findDocGuardLeaks(path.join(tmp, "odd-utf16")), []);
 
     // Directly test assertNoDocGuardLeaks pass and fail paths used by ship-gate.mjs.
     const events = [];

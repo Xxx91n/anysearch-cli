@@ -232,7 +232,13 @@ function matchProtectedOrAncestor(rawPath, baseDir, repoRoot) {
   return null;
 }
 
-function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched) {
+function isInsideRepo(dirPath, repoRoot) {
+  const info = normalizeRelativeToRoot(dirPath, repoRoot, repoRoot);
+  return info !== null;
+}
+
+function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoRoot = false } = {}) {
+  if (!isInsideRepo(baseDir, repoRoot)) return;
   const patchFile = path.isAbsolute(toPosixSlashes(patchArg))
     ? path.resolve(toPosixSlashes(patchArg))
     : path.resolve(baseDir, toPosixSlashes(patchArg));
@@ -245,10 +251,10 @@ function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched) {
     while ((dm = diffPathRe.exec(body)) !== null) {
       const candidate = (dm[1] ?? dm[2] ?? "").trim();
       if (!candidate || candidate === "/dev/null") continue;
-      // Unified diff paths are relative to repo root by default; fall back to baseDir.
-      const hit =
-        matchProtectedPath(candidate, repoRoot, repoRoot) ??
-        matchProtectedPath(candidate, baseDir, repoRoot);
+      // `git apply` resolves patch paths from repo root; `patch` resolves from cwd.
+      const hit = preferRepoRoot
+        ? (matchProtectedPath(candidate, repoRoot, repoRoot) ?? matchProtectedPath(candidate, baseDir, repoRoot))
+        : matchProtectedPath(candidate, baseDir, repoRoot);
       if (hit) matched.add(hit);
     }
   } catch {
@@ -290,7 +296,11 @@ function tokenizeSimple(segment) {
   const re = /"([^"\\]*(?:\\.[^"\\]*)*)"|'([^']*)'|(\S+)/g;
   let m;
   while ((m = re.exec(segment)) !== null) {
-    tokens.push(m[1] ?? m[2] ?? m[3]);
+    if (m[1] !== undefined) {
+      tokens.push(m[1].replace(/\\(["\\])/g, "$1"));
+    } else {
+      tokens.push(m[2] ?? m[3]);
+    }
   }
   return tokens;
 }
@@ -366,7 +376,14 @@ function extractRedirections(segment) {
       i++;
       continue;
     }
-    if (ch === "<" && segment[i + 1] !== "<" && !isEscapedAt(segment, i)) {
+    if (ch === "<" && !isEscapedAt(segment, i)) {
+      // Skip heredoc (`<<`) / herestring (`<<<`) operators without recording delimiter as a file.
+      if (segment[i + 1] === "<") {
+        while (segment[i] === "<") {
+          stripped += segment[i++];
+        }
+        continue;
+      }
       i++;
       while (i < segment.length && /\s/.test(segment[i])) i++;
       let token = "";
@@ -516,7 +533,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
     if (SUBSHELL_COMMANDS.has(rawCmd)) {
       for (let i = 0; i < args.length; i++) {
         const flag = args[i];
-        if ((flag === "-c" || flag === "/c" || /^-(?:command|c)$/i.test(flag) || /^-[a-zA-Z]*c$/.test(flag)) && args[i + 1]) {
+        if ((/^-(?:command|c)$/i.test(flag) || flag.toLowerCase() === "/c" || /^-[a-zA-Z]*c$/.test(flag)) && args[i + 1]) {
           for (const hit of findProtectedTargetsInCommand(args[i + 1], cwd, repoRoot, depth + 1)) {
             matched.add(hit);
           }
@@ -622,11 +639,11 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           if (hit) matched.add(hit);
         }
       } else if (sub === "reset") {
-        if (subArgs.includes("--hard")) {
+        if (subArgs.includes("--hard") && isInsideRepo(gitDir, repoRoot)) {
           matched.add("<repo root>");
         }
       } else if (sub === "switch") {
-        if (subArgs.some((a) => a === "-f" || a === "--force" || a === "--discard-changes")) {
+        if (subArgs.some((a) => a === "-f" || a === "--force" || a === "--discard-changes") && isInsideRepo(gitDir, repoRoot)) {
           matched.add("<repo root>");
         }
       } else if (sub === "apply") {
@@ -634,24 +651,24 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           const arg = subArgs[i];
           if (arg === "--include" && subArgs[i + 1]) {
             const val = subArgs[++i];
-            const hit =
-              matchProtectedOrAncestor(val, repoRoot, repoRoot) ??
-              matchProtectedOrAncestor(val, gitDir, repoRoot);
+            const hit = isInsideRepo(gitDir, repoRoot)
+              ? (matchProtectedOrAncestor(val, repoRoot, repoRoot) ?? matchProtectedOrAncestor(val, gitDir, repoRoot))
+              : null;
             if (hit) matched.add(hit);
           } else if (arg.startsWith("--include=")) {
             const val = arg.slice("--include=".length);
-            const hit =
-              matchProtectedOrAncestor(val, repoRoot, repoRoot) ??
-              matchProtectedOrAncestor(val, gitDir, repoRoot);
+            const hit = isInsideRepo(gitDir, repoRoot)
+              ? (matchProtectedOrAncestor(val, repoRoot, repoRoot) ?? matchProtectedOrAncestor(val, gitDir, repoRoot))
+              : null;
             if (hit) matched.add(hit);
           } else if (!arg.startsWith("-")) {
             const directHit = matchProtectedPath(arg, gitDir, repoRoot);
             if (directHit) matched.add(directHit);
-            scanUnifiedDiffFile(arg, gitDir, repoRoot, matched);
+            scanUnifiedDiffFile(arg, gitDir, repoRoot, matched, { preferRepoRoot: true });
           }
         }
         for (const inputPatch of inputTargets) {
-          scanUnifiedDiffFile(inputPatch, gitDir, repoRoot, matched);
+          scanUnifiedDiffFile(inputPatch, gitDir, repoRoot, matched, { preferRepoRoot: true });
         }
       }
       continue;
