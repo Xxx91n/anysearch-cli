@@ -463,7 +463,8 @@ const GIT_GLOBAL_VALUE_FLAGS = new Set(["-c", "--git-dir", "--work-tree", "--nam
 const SUBSHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "cmd", "pwsh", "powershell"]);
 const APPLY_VALUE_FLAGS = new Set(["-p", "-C", "--directory", "--exclude", "--whitespace"]);
 const PATCH_VALUE_FLAGS = new Set(["-p", "-d", "-F", "-g", "-r", "-B", "-Y", "-z", "-V"]);
-const INFO_ONLY_FLAGS = new Set(["-h", "--help", "-v", "--version"]);
+const GIT_APPLY_INFO_FLAGS = new Set(["-h", "--help"]);
+const PATCH_INFO_FLAGS = new Set(["-h", "--help", "-v", "--version"]);
 
 // Extracts output targets from curl/wget flags, supporting separate (`-o file`),
 // attached (`-ofile`, `-sLofile`), long (`--output=file`), and URL basename fallback.
@@ -681,11 +682,24 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
       }
       const sub = (args[gitIdx] ?? "").toLowerCase();
       const subArgs = args.slice(gitIdx + 1);
-      if (sub === "checkout" || sub === "restore" || sub === "rm" || sub === "mv") {
+      if (sub === "checkout" || sub === "restore" || sub === "rm") {
         for (const arg of subArgs) {
           if (arg === "--" || arg.startsWith("-")) continue;
           const hit = matchProtectedOrAncestor(arg, gitDir, repoRoot);
           if (hit) matched.add(hit);
+        }
+      } else if (sub === "mv") {
+        const positional = subArgs.filter((arg) => arg !== "--" && !arg.startsWith("-"));
+        if (positional.length >= 2) {
+          const dest = positional[positional.length - 1];
+          const destHit = matchProtectedPath(dest, gitDir, repoRoot);
+          if (destHit) matched.add(destHit);
+          for (const src of positional.slice(0, -1)) {
+            const srcHit = matchProtectedOrAncestor(src, gitDir, repoRoot);
+            if (srcHit) matched.add(srcHit);
+            const movedHit = matchProtectedPath(path.join(dest, path.basename(toPosixSlashes(src))), gitDir, repoRoot);
+            if (movedHit) matched.add(movedHit);
+          }
         }
       } else if (sub === "reset") {
         if (subArgs.includes("--hard") && isInsideRepo(gitDir, repoRoot)) {
@@ -696,7 +710,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           matched.add("<repo root>");
         }
       } else if (sub === "apply") {
-        if (subArgs.some((a) => INFO_ONLY_FLAGS.has(a))) continue;
+        if (subArgs.some((a) => GIT_APPLY_INFO_FLAGS.has(a))) continue;
         let sawPatchSource = false;
         let readsStdin = false;
         const checkInclude = (val) => {
@@ -756,7 +770,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
       continue;
     }
     if (rawCmd === "patch") {
-      if (args.some((a) => INFO_ONLY_FLAGS.has(a))) continue;
+      if (args.some((a) => PATCH_INFO_FLAGS.has(a))) continue;
       let sawPatchSource = false;
       for (let i = 0; i < args.length; i++) {
         const arg = args[i];
