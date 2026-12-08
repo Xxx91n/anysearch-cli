@@ -80,7 +80,17 @@ jobs:
           PR_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
           if [ -n "$PR_BASE_SHA" ]; then
-            node scripts/check-docs-hygiene.mjs --base "$PR_BASE_SHA"
+            if ! git cat-file -e "${PR_BASE_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags --filter=blob:none --depth=1 origin "$PR_BASE_SHA" 2>/dev/null \
+                || git fetch --no-tags origin "$PR_BASE_SHA" 2>/dev/null \
+                || true
+            fi
+            if git merge-base "$PR_BASE_SHA" HEAD >/dev/null 2>&1; then
+              node scripts/check-docs-hygiene.mjs --base "$PR_BASE_SHA"
+            else
+              echo "::warning::PR base $PR_BASE_SHA is unavailable; skipping one-sided README diff check"
+              node scripts/check-docs-hygiene.mjs
+            fi
           else
             node scripts/check-docs-hygiene.mjs
           fi

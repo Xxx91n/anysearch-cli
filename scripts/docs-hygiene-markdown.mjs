@@ -6,20 +6,36 @@ import fs from "node:fs";
 import path from "node:path";
 
 // Han ideographs + CJK punctuation + fullwidth ASCII punctuation.
-// Intentionally excludes Western typography used in English prose such as
-// em-dash (—), en-dash (–), middle dot (·), arrows (→), and ≤/≥.
+// Excludes Western typography used in English prose such as em-dash (—),
+// en-dash (–), middle dot (·), arrows (→), and ≤/≥.
 const CJK_RE =
   /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
 
 const ALLOW_CJK_DIRECTIVE = /<!--\s*docs-hygiene:allow-cjk\s*-->\s*$/;
 
-const EXTERNAL_SCHEME = /^(?:https?:|mailto:|tel:|data:|javascript:)/i;
+const EXTERNAL_SCHEME = /^(?:https?:|mailto:|tel:|data:)/i;
+const FORBIDDEN_SCHEME = /^javascript:/i;
+
+/**
+ * Stat a path safely: ENOENT and ENOTDIR (e.g. `README.md/foo`) mean "missing",
+ * while any other I/O error (EACCES, ELOOP, etc.) is returned so callers exit 2.
+ */
+export function statPath(absPath) {
+  try {
+    return { stat: fs.statSync(absPath), error: null };
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+      return { stat: null, error: null };
+    }
+    return { stat: null, error };
+  }
+}
 
 /** Split text into 1-based line records, normalizing CRLF. */
 export function splitLines(text) {
   const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const raw = normalized.endsWith("\n") ? normalized.slice(0, -1).split("\n") : normalized.split("\n");
   if (normalized === "") return [];
+  const raw = normalized.endsWith("\n") ? normalized.slice(0, -1).split("\n") : normalized.split("\n");
   return raw.map((line, index) => ({ line: index + 1, text: line }));
 }
 
@@ -104,7 +120,7 @@ export function hasAllowCjkDirective(line) {
  * - strip punctuation while keeping letters, digits, CJK, underscores, spaces, hyphens
  * - turn spaces into `-`, preserving consecutive `--`
  */
-export function githubHeadingSlug(rawHeading) {
+function githubHeadingSlug(rawHeading) {
   let text = rawHeading.trim().replace(/\s+#+\s*$/, "");
   // Links and images keep their visible text.
   text = text.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
@@ -123,23 +139,45 @@ export function githubHeadingSlug(rawHeading) {
 }
 
 /**
- * Extract ATX headings (`#`..`######`) outside fenced code blocks,
- * with GitHub deduplicated slugs (`slug`, `slug-1`, `slug-2`, ...).
+ * Extract ATX (`#`..`######`) and Setext (`===` / `---`) headings outside fenced
+ * code blocks, with GitHub deduplicated slugs (`slug`, `slug-1`, `slug-2`, ...).
  */
 export function extractHeadings(lines, fencedLines) {
   const headings = [];
   const counts = new Map();
-  for (const { line, text } of lines) {
-    if (fencedLines.has(line)) continue;
-    const match = /^(#{1,6})\s+(.+?)\s*$/.exec(text);
-    if (!match) continue;
-    const level = match[1].length;
-    const title = match[2];
+  const pushHeading = (line, level, title) => {
     const base = githubHeadingSlug(title);
     const seen = counts.get(base) ?? 0;
     counts.set(base, seen + 1);
     const slug = seen === 0 ? base : `${base}-${seen}`;
     headings.push({ line, level, title, slug });
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const { line, text } = lines[i];
+    if (fencedLines.has(line)) continue;
+
+    const atx = /^(#{1,6})\s+(.+?)\s*$/.exec(text);
+    if (atx) {
+      pushHeading(line, atx[1].length, atx[2]);
+      continue;
+    }
+
+    // Setext heading: non-blank text line followed by `===+` (H1) or `---+` (H2).
+    const trimmed = text.trim();
+    const next = lines[i + 1];
+    if (
+      trimmed &&
+      next &&
+      !fencedLines.has(next.line) &&
+      !/^(?:[-*+]\s|\d+\.\s|>|<!--|\|)/.test(trimmed)
+    ) {
+      const setext = /^\s{0,3}(=+|-+)\s*$/.exec(next.text);
+      if (setext) {
+        pushHeading(line, setext[1][0] === "=" ? 1 : 2, trimmed);
+        i += 1;
+      }
+    }
   }
   return headings;
 }
@@ -152,7 +190,6 @@ function cleanDestination(raw) {
     const end = dest.indexOf(">");
     if (end !== -1) dest = dest.slice(1, end).trim();
   } else {
-    // Strip optional title: `path/to/file.md "title"` or `'title'`.
     const ws = /\s/.exec(dest);
     if (ws) dest = dest.slice(0, ws.index);
   }
@@ -160,30 +197,170 @@ function cleanDestination(raw) {
 }
 
 /**
- * Extract local Markdown links/images and HTML img/source/a local references outside fenced code blocks.
- * Returns array of `{ line, raw, kind }`.
+ * Given the index of `(` starting a Markdown link destination, find the matching
+ * closing `)`, handling balanced parentheses and `<...>` wrapped URLs.
+ * Returns `{ raw, end }` where `end` is the index of `)`, or null if unclosed.
  */
-export function extractLocalReferences(lines, fencedLines) {
-  const refs = [];
+function readParenDestination(text, openParenIdx) {
+  let i = openParenIdx + 1;
+  while (i < text.length && /\s/.test(text[i])) i += 1;
+  if (i < text.length && text[i] === "<") {
+    const angleEnd = text.indexOf(">", i + 1);
+    if (angleEnd === -1) return null;
+    const closeParen = text.indexOf(")", angleEnd + 1);
+    if (closeParen === -1) return null;
+    return { raw: text.slice(openParenIdx + 1, closeParen), end: closeParen };
+  }
 
-  for (const { line, text } of lines) {
+  let depth = 1;
+  for (let j = openParenIdx + 1; j < text.length; j += 1) {
+    const ch = text[j];
+    if (ch === "\\" && j + 1 < text.length) {
+      j += 1;
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return { raw: text.slice(openParenIdx + 1, j), end: j };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the closing `]` matching `[` at `openBracketIdx`, skipping nested `[...]`
+ * pairs (such as `[![alt](img)](dest)`). Returns index of `]` or -1.
+ */
+function findMatchingBracket(text, openBracketIdx) {
+  let depth = 0;
+  for (let i = openBracketIdx; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === "\\" && i + 1 < text.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "[") depth += 1;
+    else if (ch === "]") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Scan all Markdown links `[label](dest)` and images `![alt](dest)` in a line
+ * (including image-wrapped links `[![alt](img)](dest)`), handling balanced
+ * parentheses in destinations.
+ */
+function scanMarkdownLinks(plain) {
+  const found = [];
+  for (let i = 0; i < plain.length; i += 1) {
+    if (plain[i] !== "[") continue;
+    const isImage = i > 0 && plain[i - 1] === "!";
+    const closeBracket = findMatchingBracket(plain, i);
+    if (closeBracket === -1 || plain[closeBracket + 1] !== "(") continue;
+    const destInfo = readParenDestination(plain, closeBracket + 1);
+    if (!destInfo) continue;
+    found.push({
+      start: isImage ? i - 1 : i,
+      openParen: closeBracket + 1,
+      closeParen: destInfo.end,
+      dest: cleanDestination(destInfo.raw),
+      kind: isImage ? "image" : "link",
+    });
+  }
+  return found;
+}
+
+/**
+ * Strip Markdown link destinations `(... )` from a line (preserving visible label
+ * text) so `#anchor` fragments inside links are not flagged as `#123` issue numbers.
+ */
+export function stripLinkTargets(line) {
+  const links = scanMarkdownLinks(line);
+  if (links.length === 0) return line;
+  // Replace only the destination ranges `(...)`, skipping inner ranges covered by outer ones.
+  const ranges = [];
+  for (const link of links) {
+    ranges.push({ start: link.openParen, end: link.closeParen });
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  let out = "";
+  let cursor = 0;
+  for (const r of ranges) {
+    if (r.start < cursor) continue;
+    out += line.slice(cursor, r.start) + "()";
+    cursor = r.end + 1;
+  }
+  out += line.slice(cursor);
+  return out;
+}
+
+/**
+ * Strip single-line and multi-line HTML comments (`<!-- ... -->`) from lines
+ * for link extraction only (does not affect CJK scanning).
+ */
+function stripHtmlCommentsByLine(lines, fencedLines) {
+  const result = [];
+  let inComment = false;
+  for (const entry of lines) {
+    if (fencedLines.has(entry.line)) {
+      result.push(entry);
+      continue;
+    }
+    let text = entry.text;
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+      if (inComment) {
+        const end = text.indexOf("-->", i);
+        if (end === -1) {
+          i = text.length;
+        } else {
+          inComment = false;
+          i = end + 3;
+        }
+      } else {
+        const start = text.indexOf("<!--", i);
+        if (start === -1) {
+          out += text.slice(i);
+          i = text.length;
+        } else {
+          out += text.slice(i, start);
+          inComment = true;
+          i = start + 4;
+        }
+      }
+    }
+    result.push({ line: entry.line, text: out });
+  }
+  return result;
+}
+
+/**
+ * Extract local Markdown links/images and HTML img/source/a local references outside
+ * fenced code blocks and HTML comments. Also returns forbidden `javascript:` refs.
+ */
+function extractLocalReferences(lines, fencedLines) {
+  const refs = [];
+  const cleanedLines = stripHtmlCommentsByLine(lines, fencedLines);
+
+  for (const { line, text } of cleanedLines) {
     if (fencedLines.has(line)) continue;
     const plain = stripInlineCode(text);
 
-    // Image-wrapped links: [![alt](img)](dest) — validate outer link target too.
-    const badgeLinkRe = /\[!\[[^\]]*\]\([^)]+\)\]\(([^)]+)\)/g;
-    for (const match of plain.matchAll(badgeLinkRe)) {
-      const dest = cleanDestination(match[1]);
+    for (const link of scanMarkdownLinks(plain)) {
+      const dest = link.dest;
       if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({ line, raw: dest, kind: "link" });
-    }
-
-    // Markdown links & images: [text](dest) or ![alt](dest)
-    const mdLinkRe = /(!?)\[[^\]]*\]\(([^)]+)\)/g;
-    for (const match of plain.matchAll(mdLinkRe)) {
-      const dest = cleanDestination(match[2]);
-      if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({ line, raw: dest, kind: match[1] === "!" ? "image" : "link" });
+      refs.push({
+        line,
+        raw: dest,
+        kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : link.kind,
+      });
     }
 
     // HTML <img src="...">, <a href="...">
@@ -191,7 +368,11 @@ export function extractLocalReferences(lines, fencedLines) {
     for (const match of plain.matchAll(htmlAttrRe)) {
       const dest = (match[1] ?? match[2] ?? "").trim();
       if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-      refs.push({ line, raw: dest, kind: "html" });
+      refs.push({
+        line,
+        raw: dest,
+        kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : "html",
+      });
     }
 
     // HTML <source srcset="..."> (supports comma-separated candidates with optional descriptors)
@@ -201,7 +382,11 @@ export function extractLocalReferences(lines, fencedLines) {
       for (const entry of list) {
         const dest = entry.trim().split(/\s+/)[0];
         if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
-        refs.push({ line, raw: dest, kind: "image" });
+        refs.push({
+          line,
+          raw: dest,
+          kind: FORBIDDEN_SCHEME.test(dest) ? "forbidden-scheme" : "image",
+        });
       }
     }
   }
@@ -210,11 +395,10 @@ export function extractLocalReferences(lines, fencedLines) {
 }
 
 /** Split a local reference into `{ filePart, anchor }` with safe percent-decoding. */
-export function splitRefTarget(raw) {
+function splitRefTarget(raw) {
   const hashIdx = raw.indexOf("#");
   const rawPath = hashIdx === -1 ? raw : raw.slice(0, hashIdx);
   const rawAnchor = hashIdx === -1 ? "" : raw.slice(hashIdx + 1);
-  // Strip query string if present on a local file reference.
   const queryIdx = rawPath.indexOf("?");
   const cleanPath = queryIdx === -1 ? rawPath : rawPath.slice(0, queryIdx);
   let filePart = cleanPath;
@@ -233,11 +417,13 @@ export function splitRefTarget(raw) {
 }
 
 /**
- * Validate local links, images, and `#anchor` targets for a Markdown file.
- * `headingCache` maps absolute file paths to `Set<string>` of GitHub slugs.
+ * Validate local links, images, and Markdown `#anchor` targets for a file.
+ * Returns `{ errors, unreadable }` so unreadable targets exit 2 instead of
+ * misreporting as broken anchors.
  */
 export function validateLocalReferences(filePath, lines, fencedLines, rootDir, headingCache) {
   const errors = [];
+  const unreadable = [];
   const refs = extractLocalReferences(lines, fencedLines);
   const fileDir = path.dirname(filePath);
 
@@ -246,18 +432,27 @@ export function validateLocalReferences(filePath, lines, fencedLines, rootDir, h
     let targetText;
     try {
       targetText = fs.readFileSync(targetAbs, "utf8");
-    } catch {
-      headingCache.set(targetAbs, null);
-      return null;
+    } catch (error) {
+      const entry = { slugs: null, error };
+      headingCache.set(targetAbs, entry);
+      return entry;
     }
     const targetLines = splitLines(targetText);
     const { fencedLines: targetFenced } = scanFencedBlocks(targetLines);
-    const slugs = new Set(extractHeadings(targetLines, targetFenced).map((h) => h.slug));
-    headingCache.set(targetAbs, slugs);
-    return slugs;
+    const entry = { slugs: new Set(extractHeadings(targetLines, targetFenced).map((h) => h.slug)), error: null };
+    headingCache.set(targetAbs, entry);
+    return entry;
   };
 
   for (const ref of refs) {
+    if (ref.kind === "forbidden-scheme") {
+      errors.push({
+        line: ref.line,
+        reason: `forbidden link scheme "${ref.raw}" is not allowed`,
+      });
+      continue;
+    }
+
     const { filePart, anchor } = splitRefTarget(ref.raw);
     let targetAbs;
     if (!filePart) {
@@ -269,7 +464,14 @@ export function validateLocalReferences(filePath, lines, fencedLines, rootDir, h
     }
 
     if (filePart) {
-      const stat = fs.statSync(targetAbs, { throwIfNoEntry: false });
+      const { stat, error } = statPath(targetAbs);
+      if (error) {
+        unreadable.push({
+          file: path.relative(rootDir, targetAbs).split(path.sep).join("/"),
+          message: error.message,
+        });
+        continue;
+      }
       if (!stat) {
         errors.push({
           line: ref.line,
@@ -286,9 +488,17 @@ export function validateLocalReferences(filePath, lines, fencedLines, rootDir, h
       }
     }
 
-    if (anchor) {
-      const slugs = getSlugs(targetAbs);
-      if (!slugs || !slugs.has(anchor.toLowerCase())) {
+    // Only validate `#anchor` slugs against Markdown files (non-.md files like .svg use non-heading fragments).
+    if (anchor && /\.md$/i.test(targetAbs)) {
+      const { slugs, error } = getSlugs(targetAbs);
+      if (error) {
+        unreadable.push({
+          file: path.relative(rootDir, targetAbs).split(path.sep).join("/"),
+          message: error.message,
+        });
+        continue;
+      }
+      if (!slugs.has(anchor.toLowerCase())) {
         errors.push({
           line: ref.line,
           reason: `broken anchor "#${anchor}" in "${ref.raw}"`,
@@ -297,7 +507,7 @@ export function validateLocalReferences(filePath, lines, fencedLines, rootDir, h
     }
   }
 
-  return errors;
+  return { errors, unreadable };
 }
 
 /** Expand simple single-level brace expressions like `packages/{a,b}` or `src/{x,y}.ts`. */
@@ -319,14 +529,40 @@ const KNOWN_ROOT_FILES = new Set([
   "LICENSE",
 ]);
 
-const REPO_TOP_DIRS = /^(?:\.github|apps|packages|docs|scripts|domains|providers)\//;
+const BASE_TOP_DIRS = new Set([
+  ".github",
+  "apps",
+  "packages",
+  "docs",
+  "scripts",
+  "domains",
+  "providers",
+]);
+
+/** Collect known top-level dir/file names, dynamically adding actual root entries so new dirs are checked too. */
+function repoRootIndex(rootDir) {
+  const dirs = new Set(BASE_TOP_DIRS);
+  const files = new Set(KNOWN_ROOT_FILES);
+  if (!rootDir) return { dirs, files };
+  try {
+    for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      if (entry.isDirectory()) dirs.add(entry.name);
+      else if (entry.isFile()) files.add(entry.name);
+    }
+  } catch {
+    // Fallback to base sets when rootDir cannot be listed here.
+  }
+  return { dirs, files };
+}
 
 /**
  * Extract repo-relative paths written in inline backticks inside root AGENTS.md.
  * Skips commands (containing whitespace), globs (`*`, `?`), placeholders (`<...>`),
  * scoped npm names (`@scope/...`), and CLI flags.
  */
-export function extractAgentsBacktickPaths(lines, fencedLines) {
+export function extractAgentsBacktickPaths(lines, fencedLines, rootDir) {
+  const { dirs, files } = repoRootIndex(rootDir);
   const paths = [];
   for (const { line, text } of lines) {
     if (fencedLines.has(line)) continue;
@@ -337,9 +573,10 @@ export function extractAgentsBacktickPaths(lines, fencedLines) {
       if (/[*?<>|"'$()~]/.test(raw)) continue;
       if (raw.startsWith("@") || raw.startsWith("-")) continue;
 
-      const isKnownRoot = KNOWN_ROOT_FILES.has(raw);
-      const isRepoDir = REPO_TOP_DIRS.test(raw);
-      if (!isKnownRoot && !isRepoDir) continue;
+      const slash = raw.indexOf("/");
+      const isKnownRootFile = slash === -1 && files.has(raw);
+      const isRepoDirPath = slash > 0 && dirs.has(raw.slice(0, slash));
+      if (!isKnownRootFile && !isRepoDirPath) continue;
 
       for (const expanded of expandBraces(raw)) {
         paths.push({ line, target: expanded, raw });

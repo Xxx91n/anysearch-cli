@@ -19,15 +19,18 @@ function runCheck({ root, args = [], env = {} } = {}) {
   } else {
     delete childEnv.ANS_CHECK_DOCS_HYGIENE_ROOT;
   }
-  return spawnSync(process.execPath, [SCRIPT, ...args], {
+  const res = spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: REPO_ROOT,
     env: childEnv,
     encoding: "utf8",
+    timeout: 60_000,
   });
+  if (res.error) throw new Error(`check-docs-hygiene failed to run: ${res.error.message}`);
+  return res;
 }
 
-function makeTempDir(t, prefix = "ans-docs-hygiene-") {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+function makeTempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ans-docs-hygiene-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -62,11 +65,14 @@ const VALID_README_EN = [
   "",
   "**English** | [简体中文](README.zh-CN.md)",
   "",
-  '<img src="./docs/hero.svg" alt="hero">',
+  '<picture><source srcset="./docs/hero.svg 1x, ./docs/hero-dark.svg 2x"><img src="./docs/hero.svg" alt="hero"></picture>',
+  '<a href="docs/guide.md#usage">Guide</a>',
   "",
   "## Quickstart",
   "",
   "Run on `127.0.0.1:3001` at 12:30. See [Tips & Tricks](#tips--tricks) and [Extra](#extra-1).",
+  "Parentheses path: [note](docs/note(1).md), SVG fragment: [icon](docs/hero.svg#viewBox), Setext anchor: [s](docs/guide.md#setext-sub).",
+  "<!-- [commented out broken link](docs/does-not-exist.md) -->",
   "",
   "### Tips & Tricks",
   "",
@@ -106,6 +112,18 @@ const VALID_README_ZH = [
   "第二条。",
   "",
 ].join("\r\n");
+
+function bilingualTree(overrides = {}) {
+  return {
+    "README.md": VALID_README_EN,
+    "README.zh-CN.md": VALID_README_ZH,
+    "docs/hero.svg": "<svg/>",
+    "docs/hero-dark.svg": "<svg/>",
+    "docs/note(1).md": "# Note\n\nValid file with parens in name.\n",
+    "docs/guide.md": "# Guide\n\n## Usage\n\nDetails.\n\nSetext Sub\n----------\n\nBody.\n",
+    ...overrides,
+  };
+}
 
 test("real repository passes check-docs-hygiene cleanly", () => {
   const res = runCheck();
@@ -153,7 +171,7 @@ test("exits 2 when a target file is unreadable", (t) => {
   assert.match(res.stdout, /\[ERROR\] docs\/guide\.md:/);
 });
 
-test("AGENTS.md: historical clean fixture (cbe923e4) passes including #58/#59/#67", (t) => {
+test("AGENTS.md: historical clean fixture (cbe923e4) passes while allowing issue numbers", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "AGENTS.md": fixture("agents-clean-cbe923e4.md"),
@@ -187,12 +205,14 @@ test("AGENTS.md: historical dirty fixture (ce90ad60) fails on CJK and >500B line
   assert.match(res.stdout, /\[FAIL\] AGENTS\.md:\d+: non-English CJK/);
 });
 
-test("AGENTS.md: enforces line/byte limits and repo path existence without limiting sub-package AGENTS.md", (t) => {
+test("AGENTS.md: enforces line/byte limits, ENOTDIR paths, and dynamic top-level dirs without limiting sub-package AGENTS.md", (t) => {
   const root = makeTempDir(t);
   const over100 = Array.from({ length: 101 }, (_, i) => `Line ${i + 1}`).join("\n") + "\n";
   writeTree(root, {
-    "AGENTS.md": over100 + "Missing path: `scripts/does-not-exist.mjs`.\n",
-    // Sub-package AGENTS.md should be ignored by root AGENTS.md rules.
+    "AGENTS.md":
+      over100 +
+      "Missing path: `scripts/does-not-exist.mjs` and ENOTDIR: `AGENTS.md/sub` and new dir: `configs/missing.json`.\n",
+    "configs/real.json": "{}\n",
     "packages/kernel/AGENTS.md": "中文\n".repeat(120),
   });
 
@@ -200,6 +220,7 @@ test("AGENTS.md: enforces line/byte limits and repo path existence without limit
   assert.equal(res.status, 1);
   assert.match(res.stdout, /\[FAIL\] AGENTS\.md:101: AGENTS\.md exceeds 100 lines/);
   assert.match(res.stdout, /\[FAIL\] AGENTS\.md:102: referenced repo path "scripts\/does-not-exist\.mjs" does not exist/);
+  assert.match(res.stdout, /\[FAIL\] AGENTS\.md:102: referenced repo path "configs\/missing\.json" does not exist/);
   assert.doesNotMatch(res.stdout, /packages\/kernel\/AGENTS\.md/);
 
   // <= 100 lines and <= 500 bytes/line, but total > 8192 UTF-8 bytes.
@@ -233,7 +254,7 @@ test("GLOSSARY.md: historical clean fixture (cbe923e4) passes with mini fake sou
   assert.equal(res.status, 0, res.stdout + res.stderr);
 });
 
-test("GLOSSARY.md: historical dirty fixture (ce90ad60) catches #279 and D1", (t) => {
+test("GLOSSARY.md: historical dirty fixture (ce90ad60) catches issue numbers and dangling codes", (t) => {
   const root = makeTempDir(t);
   writeTree(root, { "GLOSSARY.md": fixture("glossary-dirty-ce90ad60.md") });
 
@@ -243,12 +264,14 @@ test("GLOSSARY.md: historical dirty fixture (ce90ad60) catches #279 and D1", (t)
   assert.match(res.stdout, /\[FAIL\] GLOSSARY\.md:\d+: dangling code "D1" is not allowed/);
 });
 
-test("GLOSSARY.md: catches duplicates, missing _Avoid_, bare entries, and missing code symbols; allows allowlisted codes and hex colors", (t) => {
+test("GLOSSARY.md: catches heading issue numbers, duplicates, missing _Avoid_, bare entries, and missing code symbols; allows allowlisted codes and hex colors", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "packages/kernel/src/lease.ts": "export function acquireSessionLease() {}\n",
     "GLOSSARY.md": [
       "# GLOSSARY",
+      "",
+      "## Section #42",
       "",
       "- **好词条**: 用 L0/L1/L2、H1-H6、V1-V3、S3 和色号 #123456 以及 [锚点](a.md#123)（代码里叫 `acquireSessionLease`）。",
       "  _Avoid_: BadTerm",
@@ -272,6 +295,7 @@ test("GLOSSARY.md: catches duplicates, missing _Avoid_, bare entries, and missin
   const res = runCheck({ root });
   assert.equal(res.status, 1);
   assert.doesNotMatch(res.stdout, /"L0"|"H1"|"V1"|"S3"|"#123456"|"#123"/);
+  assert.match(res.stdout, /\[FAIL\] GLOSSARY\.md:3: issue number "#42" is not allowed/);
   assert.match(res.stdout, /duplicate glossary term "好词条"/);
   assert.match(res.stdout, /glossary entry "缺避免" is missing a following "  _Avoid_: \.\.\." line/);
   assert.match(res.stdout, /glossary entry "裸词条" is missing a definition/);
@@ -279,20 +303,15 @@ test("GLOSSARY.md: catches duplicates, missing _Avoid_, bare entries, and missin
   assert.match(res.stdout, /malformed glossary entry/);
 });
 
-test("README.md & README.zh-CN.md: aligned bilingual pair passes with CRLF, IPs, timestamps, and -- / CJK / duplicate anchors", (t) => {
+test("README.md & README.zh-CN.md: aligned bilingual pair passes with CRLF, srcset, parens, HTML comments, Setext, and non-md fragments", (t) => {
   const root = makeTempDir(t);
-  writeTree(root, {
-    "README.md": VALID_README_EN,
-    "README.zh-CN.md": VALID_README_ZH,
-    "docs/hero.svg": "<svg/>",
-    "docs/guide.md": "# Guide\n\n## Usage\n\nDetails.\n",
-  });
+  writeTree(root, bilingualTree());
 
   const res = runCheck({ root });
   assert.equal(res.status, 0, res.stdout + res.stderr);
 });
 
-test("README.md: historical dirty fixture (ce90ad60) catches Design:, CJK, and #130", (t) => {
+test("README.md: historical dirty fixture (ce90ad60) catches Design:, CJK, and issue numbers", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "README.md": fixture("readme-en-dirty-ce90ad60.md"),
@@ -307,20 +326,23 @@ test("README.md: historical dirty fixture (ce90ad60) catches Design:, CJK, and #
   assert.match(res.stdout, /issue number "#130" is not allowed in README\.md/);
 });
 
-test("README pair: catches heading mismatch, missing switcher, late switcher after line 20, broken badge link, source line refs, broken links/anchors, and unclosed fence", (t) => {
+test("README pair: catches level mismatch, broken srcset/href/badge/ENOTDIR/javascript links, late switcher, source line refs, and unclosed fence", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "README.md": [
       "# Demo",
       "",
       "[![license](https://example.com/badge.svg)](MISSING_LICENSE)",
+      '<source srcset="./docs/missing-a.svg 1x, ./docs/missing-b.svg 2x">',
+      '<a href="docs/missing-anchor.md">broken html link</a>',
+      "[xss](javascript:alert(1)) and [enotdir](README.md/sub)",
       "",
       "## One",
       "",
       "See `src/app.ts:42` and [link](docs/missing.md) and [bad anchor](#nope).",
       "",
       "### Sub",
-      ...Array.from({ length: 12 }, () => ""),
+      ...Array.from({ length: 10 }, () => ""),
       "[简体中文](README.zh-CN.md)",
       "",
       "```bash",
@@ -343,8 +365,12 @@ test("README pair: catches heading mismatch, missing switcher, late switcher aft
   const res = runCheck({ root });
   assert.equal(res.status, 1);
   assert.match(res.stdout, /missing top language switcher "\[简体中文\]\(README\.zh-CN\.md\)"/);
-  assert.match(res.stdout, /\[FAIL\] README\.md:22: non-English CJK character/);
+  assert.match(res.stdout, /\[FAIL\] README\.md:23: non-English CJK character/);
   assert.match(res.stdout, /broken local link target "MISSING_LICENSE"/);
+  assert.match(res.stdout, /broken local image target "\.\/docs\/missing-a\.svg"/);
+  assert.match(res.stdout, /broken local html target "docs\/missing-anchor\.md"/);
+  assert.match(res.stdout, /forbidden link scheme "javascript:alert\(1\)" is not allowed/);
+  assert.match(res.stdout, /broken local link target "README\.md\/sub"/);
   assert.match(res.stdout, /source line reference "src\/app\.ts:42"/);
   assert.match(res.stdout, /source line reference "#L10"/);
   assert.match(res.stdout, /broken local link target "docs\/missing\.md"/);
@@ -353,14 +379,35 @@ test("README pair: catches heading mismatch, missing switcher, late switcher aft
   assert.match(res.stdout, /heading #2 level mismatch with README\.md/);
 });
 
-test("README --base detects one-sided edits and ignores inherited GIT_DIR / GIT_WORK_TREE", (t) => {
-  const root = makeTempDir(t);
-  writeTree(root, {
-    "README.md": VALID_README_EN,
-    "README.zh-CN.md": VALID_README_ZH,
-    "docs/hero.svg": "<svg/>",
-    "docs/guide.md": "# Guide\n\n## Usage\n\nDetails.\n",
+test("README pairing: catches heading count mismatch and missing partner README in either direction", (t) => {
+  // Heading count mismatch
+  const countRoot = makeTempDir(t);
+  writeTree(countRoot, {
+    "README.md": "# Demo\n\n[简体中文](README.zh-CN.md)\n\n## One\n\n## Two\n",
+    "README.zh-CN.md": "# Demo\n\n[English](README.md)\n\n## 一\n",
   });
+  const countRes = runCheck({ root: countRoot });
+  assert.equal(countRes.status, 1);
+  assert.match(countRes.stdout, /H2\/H3 heading count mismatch with README\.md \(README\.md has 2, README\.zh-CN\.md has 1\)/);
+
+  // Only README.md exists
+  const enOnlyRoot = makeTempDir(t);
+  writeTree(enOnlyRoot, { "README.md": "# Demo\n\n[简体中文](README.zh-CN.md)\n" });
+  const enOnlyRes = runCheck({ root: enOnlyRoot });
+  assert.equal(enOnlyRes.status, 1);
+  assert.match(enOnlyRes.stdout, /README\.zh-CN\.md is missing while README\.md exists/);
+
+  // Only README.zh-CN.md exists
+  const zhOnlyRoot = makeTempDir(t);
+  writeTree(zhOnlyRoot, { "README.zh-CN.md": "# Demo\n\n[English](README.md)\n" });
+  const zhOnlyRes = runCheck({ root: zhOnlyRoot });
+  assert.equal(zhOnlyRes.status, 1);
+  assert.match(zhOnlyRes.stdout, /README\.md is missing while README\.zh-CN\.md exists/);
+});
+
+test("README --base detects one-sided edits in both directions and ignores inherited GIT_DIR / GIT_WORK_TREE", (t) => {
+  const root = makeTempDir(t);
+  writeTree(root, bilingualTree());
 
   const runGit = initGitRepo(root);
   runGit(["add", "."]);
@@ -376,7 +423,7 @@ test("README --base detects one-sided edits and ignores inherited GIT_DIR / GIT_
   assert.equal(runCheck({ root }).status, 0);
 
   // With --base and polluted GIT_DIR / GIT_WORK_TREE: still reads temp repo and catches one-sided edit.
-  const oneSided = runCheck({
+  const oneSidedEn = runCheck({
     root,
     args: ["--base", baseSha],
     env: {
@@ -384,16 +431,24 @@ test("README --base detects one-sided edits and ignores inherited GIT_DIR / GIT_
       GIT_WORK_TREE: path.join(root, "nonexistent-work-tree"),
     },
   });
-  assert.equal(oneSided.status, 1, oneSided.stdout + oneSided.stderr);
-  assert.match(oneSided.stdout, /\[FAIL\] README\.md:1: one-sided README edit/);
+  assert.equal(oneSidedEn.status, 1, oneSidedEn.stdout + oneSidedEn.stderr);
+  assert.match(oneSidedEn.stdout, /\[FAIL\] README\.md:1: one-sided README edit/);
 
-  // Now update README.zh-CN.md too: passes with --base.
+  // Sync README.zh-CN.md too: passes with --base.
   writeTree(root, { "README.zh-CN.md": VALID_README_ZH + "\n补充中文行。\n" });
   runGit(["add", "README.zh-CN.md"]);
   runGit(["commit", "-m", "sync zh"]);
+  const syncedSha = runGit(["rev-parse", "HEAD"]);
+  assert.equal(runCheck({ root, args: ["--base", baseSha] }).status, 0);
 
-  const synced = runCheck({ root, args: ["--base", baseSha] });
-  assert.equal(synced.status, 0, synced.stdout + synced.stderr);
+  // Mirror direction: edit only README.zh-CN.md from syncedSha.
+  writeTree(root, { "README.zh-CN.md": VALID_README_ZH + "\n补充中文行。\n再加一行。\n" });
+  runGit(["add", "README.zh-CN.md"]);
+  runGit(["commit", "-m", "one-sided zh"]);
+
+  const oneSidedZh = runCheck({ root, args: ["--base", syncedSha] });
+  assert.equal(oneSidedZh.status, 1, oneSidedZh.stdout + oneSidedZh.stderr);
+  assert.match(oneSidedZh.stdout, /\[FAIL\] README\.zh-CN\.md:1: one-sided README edit/);
 });
 
 test("English docs: allows single-line docs-hygiene:allow-cjk, rejects HTML comments with CJK, and skips excluded paths", (t) => {
@@ -408,7 +463,6 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, rejects HTML comm
       "",
     ].join("\r\n"),
     "docs/agents/rules.md": "# Rules\n\nAll English.\n",
-    // Excluded paths should never be flagged even with CJK and broken links.
     "CHANGELOG.md": "# 变更日志\n[broken](nope.md)\n",
     "docs/eval/record.md": "# 评测\n[broken](nope.md)\n",
     "docs/research/note.md": "# 调研\n",
@@ -425,7 +479,6 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, rejects HTML comm
   const okRes = runCheck({ root });
   assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
 
-  // Add an ordinary HTML comment with CJK and fullwidth punctuation in an English doc.
   writeTree(root, {
     "docs/bad.md": [
       "# Bad",

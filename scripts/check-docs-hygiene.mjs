@@ -1,37 +1,22 @@
 #!/usr/bin/env node
-// Docs & language hygiene check: deterministic CI guardrail for core docs and
-// English documentation under docs/.
-//
-// Enforces zero-false-positive mechanical rules across four doc scopes:
-//   1. Root AGENTS.md — pure English, <= 100 lines, <= 8,192 UTF-8 bytes,
-//      <= 500 bytes per line, valid local links and repo-relative paths.
-//   2. GLOSSARY.md — no `#<digits>` issue numbers, no dangling `A1`/`D1` codes
-//      (allowlisting L0-L2, H1-H6, V1-V3, S3), valid `- **term**:` + `_Avoid_:`
-//      formatting with no duplicates, and parenthesized code identifiers exist
-//      somewhere in the repo (`packages/`, `apps/`, `scripts/`, `domains/`,
-//      `package.json`).
-//   3. Bilingual README.md & README.zh-CN.md — README.md has zero CJK except
-//      the exact top switcher `[简体中文](README.zh-CN.md)` in lines 1-20;
-//      H2/H3 heading counts and hierarchy match 1:1; top language switchers
-//      cross-link; when `--base <sha>` is passed, editing only one README in
-//      the PR fails; local links/images/anchors and code fences are valid;
-//      no `Design:`, source file line numbers (`foo.ts:123` / `#L10`), or
-//      `#<digits>` issue numbers.
-//   4. English docs (`docs/*.md` and `docs/agents/*.md`, excluding historical
-//      files/dirs) — zero CJK/fullwidth punctuation (except single lines ending
-//      with `<!-- docs-hygiene:allow-cjk -->`), valid local links/images/anchors
-//      and closed code fences.
+// Checks core docs (root AGENTS.md, GLOSSARY.md, README.md, README.zh-CN.md)
+// and English docs under docs/ (excluding historical logs/evals) for hard
+// formatting, language, link, and pairing errors. Zero external dependencies.
 //
 // Usage:
 //   node scripts/check-docs-hygiene.mjs [--base <sha>]
 //
-// Exit codes:
-//   0 = clean
-//   1 = one or more rule violations found
-//   2 = check could not run (invalid args, invalid --base, unreadable file, or
-//       nothing checked)
+// Options:
+//   --base <sha>  Enable one-sided README.md / README.zh-CN.md edit check
+//                 against `git merge-base <sha> HEAD` (exits 2 if invalid).
 //
-// `ANS_CHECK_DOCS_HYGIENE_ROOT` retargets the scan at another checkout (for tests).
+// Exit codes:
+//   0  clean
+//   1  one or more violations found
+//   2  invalid args, invalid --base, unreadable file, or nothing checked
+//
+// Environment:
+//   ANS_CHECK_DOCS_HYGIENE_ROOT  Override repo root directory (used by tests).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -44,7 +29,9 @@ import {
   hasAllowCjkDirective,
   scanFencedBlocks,
   splitLines,
+  statPath,
   stripInlineCode,
+  stripLinkTargets,
   validateLocalReferences,
 } from "./docs-hygiene-markdown.mjs";
 import { gitIn } from "./preflight-git.mjs";
@@ -62,10 +49,11 @@ const README_EN_SWITCHER = "[简体中文](README.zh-CN.md)";
 const README_ZH_SWITCHER = "[English](README.md)";
 const README_SWITCHER_MAX_LINE = 20;
 
+// Historical Chinese records kept untouched per #948 / #960 scope.
 const SKIPPED_DOCS_FILES = new Set([
-  "docs/acceptance-267.md",
-  "docs/acceptance-312.md",
-  "docs/knowledge-ranking.md",
+  "docs/acceptance-267.md", // historical acceptance log
+  "docs/acceptance-312.md", // historical acceptance log
+  "docs/knowledge-ranking.md", // historical ranking evaluation note
 ]);
 
 const GLOSSARY_ALLOWED_CODES = new Set([
@@ -91,10 +79,6 @@ function toPosixRel(filePath) {
   return path.relative(ROOT, filePath).split(path.sep).join("/");
 }
 
-function statSafe(filePath) {
-  return fs.statSync(filePath, { throwIfNoEntry: false });
-}
-
 function parseArgs(argv) {
   let baseSha = null;
   for (let i = 0; i < argv.length; i += 1) {
@@ -116,15 +100,10 @@ function parseArgs(argv) {
   return { baseSha };
 }
 
-/** Strip Markdown link destinations `(... )` so `#anchor` inside links is not flagged as `#123`. */
-function stripLinkTargets(line) {
-  return line.replace(/(\[[^\]]*\])\([^)]*\)/g, "$1()");
-}
-
-/** Find `#<digits>` issue numbers on a line outside headings, link targets, and 6-digit hex colors. */
+/** Find `#<digits>` issue numbers on a line outside ATX `#` prefixes, link targets, and 6-digit hex colors. */
 function findIssueNumbers(line) {
-  if (/^\s*#{1,6}\s/.test(line)) return [];
-  const cleaned = stripLinkTargets(line).replace(HEX_COLOR_RE, " ");
+  const withoutHeadingPrefix = line.replace(/^\s*#{1,6}\s+/, "");
+  const cleaned = stripLinkTargets(withoutHeadingPrefix).replace(HEX_COLOR_RE, " ");
   const hits = [];
   for (const match of cleaned.matchAll(ISSUE_NUMBER_RE)) {
     hits.push(`#${match[1]}`);
@@ -136,9 +115,9 @@ function findIssueNumbers(line) {
 function buildSourceCorpus(rootDir) {
   const parts = [];
   function walk(absPath) {
-    const st = statSafe(absPath);
-    if (!st) return;
-    if (st.isFile()) {
+    const { stat } = statPath(absPath);
+    if (!stat) return;
+    if (stat.isFile()) {
       const rel = path.relative(rootDir, absPath).split(path.sep).join("/");
       parts.push(rel);
       if (SOURCE_TEXT_EXT.test(absPath)) {
@@ -150,7 +129,7 @@ function buildSourceCorpus(rootDir) {
       }
       return;
     }
-    if (!st.isDirectory()) return;
+    if (!stat.isDirectory()) return;
     let entries;
     try {
       entries = fs.readdirSync(absPath, { withFileTypes: true });
@@ -220,13 +199,17 @@ function reportUnclosedFences(violations, rel, unclosed) {
   }
 }
 
-function reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache) {
-  for (const err of validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache)) {
+function reportLocalReferences(violations, unreadable, rel, filePath, lines, fencedLines, headingCache) {
+  const result = validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache);
+  for (const err of result.errors) {
     violations.push({ file: rel, line: err.line, reason: err.reason });
+  }
+  for (const ioErr of result.unreadable) {
+    unreadable.push(ioErr);
   }
 }
 
-function checkAgents(filePath, text, violations, headingCache) {
+function checkAgents(filePath, text, violations, unreadable, headingCache) {
   const rel = toPosixRel(filePath);
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
@@ -267,12 +250,16 @@ function checkAgents(filePath, text, violations, headingCache) {
   }
 
   reportUnclosedFences(violations, rel, unclosed);
+  reportLocalReferences(violations, unreadable, rel, filePath, lines, fencedLines, headingCache);
 
-  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
-
-  for (const item of extractAgentsBacktickPaths(lines, fencedLines)) {
+  for (const item of extractAgentsBacktickPaths(lines, fencedLines, ROOT)) {
     const abs = path.resolve(ROOT, item.target);
-    if (!statSafe(abs)) {
+    const { stat, error } = statPath(abs);
+    if (error) {
+      unreadable.push({ file: item.target, message: error.message });
+      continue;
+    }
+    if (!stat) {
       violations.push({
         file: rel,
         line: item.line,
@@ -377,7 +364,7 @@ function checkGlossary(filePath, text, violations, getSourceCorpus) {
   }
 }
 
-function checkReadmeCommon(filePath, text, isEnglish, violations, headingCache) {
+function checkReadmeCommon(filePath, text, isEnglish, violations, unreadable, headingCache) {
   const rel = toPosixRel(filePath);
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
@@ -428,7 +415,7 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, headingCache) 
       });
     }
 
-    // Forbid `#123` issue numbers outside headings, link targets, and hex colors.
+    // Forbid `#123` issue numbers outside ATX `#` prefixes, link targets, and hex colors.
     for (const issueRef of findIssueNumbers(stripInlineCode(content))) {
       violations.push({
         file: rel,
@@ -446,7 +433,7 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, headingCache) 
     });
   }
 
-  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
+  reportLocalReferences(violations, unreadable, rel, filePath, lines, fencedLines, headingCache);
 
   const h2h3 = extractHeadings(lines, fencedLines).filter((h) => h.level === 2 || h.level === 3);
   return { h2h3 };
@@ -516,7 +503,7 @@ function checkOneSidedReadmeDiff(baseSha, violations) {
   return { error: null };
 }
 
-function checkEnglishDoc(filePath, text, violations, headingCache) {
+function checkEnglishDoc(filePath, text, violations, unreadable, headingCache) {
   const rel = toPosixRel(filePath);
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
@@ -535,7 +522,7 @@ function checkEnglishDoc(filePath, text, violations, headingCache) {
     }
   }
 
-  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
+  reportLocalReferences(violations, unreadable, rel, filePath, lines, fencedLines, headingCache);
 }
 
 /** Collect English docs under `docs/*.md` and `docs/agents/*.md`, skipping historical exclusions. */
@@ -571,6 +558,15 @@ function readTargetFile(filePath, unreadableList) {
   }
 }
 
+function probeRootFile(filePath, unreadableList) {
+  const { stat, error } = statPath(filePath);
+  if (error) {
+    unreadableList.push({ file: toPosixRel(filePath), message: error.message });
+    return false;
+  }
+  return Boolean(stat?.isFile());
+}
+
 function run() {
   const parsed = parseArgs(process.argv.slice(2));
   if (parsed.error) {
@@ -591,10 +587,13 @@ function run() {
     return 2;
   }
 
-  const hasAgents = Boolean(statSafe(agentsPath)?.isFile());
-  const hasGlossary = Boolean(statSafe(glossaryPath)?.isFile());
-  const hasReadmeEn = Boolean(statSafe(readmeEnPath)?.isFile());
-  const hasReadmeZh = Boolean(statSafe(readmeZhPath)?.isFile());
+  const violations = [];
+  const unreadable = [];
+
+  const hasAgents = probeRootFile(agentsPath, unreadable);
+  const hasGlossary = probeRootFile(glossaryPath, unreadable);
+  const hasReadmeEn = probeRootFile(readmeEnPath, unreadable);
+  const hasReadmeZh = probeRootFile(readmeZhPath, unreadable);
 
   const totalTargets =
     (hasAgents ? 1 : 0) +
@@ -603,13 +602,11 @@ function run() {
     (hasReadmeZh ? 1 : 0) +
     englishDocs.length;
 
-  if (totalTargets === 0) {
+  if (totalTargets === 0 && unreadable.length === 0) {
     process.stderr.write("check-docs-hygiene: no target docs found — refusing to pass with nothing checked\n");
     return 2;
   }
 
-  const violations = [];
-  const unreadable = [];
   const headingCache = new Map();
   let cachedCorpus = null;
   const getSourceCorpus = () => {
@@ -619,7 +616,7 @@ function run() {
 
   if (hasAgents) {
     const text = readTargetFile(agentsPath, unreadable);
-    if (text !== null) checkAgents(agentsPath, text, violations, headingCache);
+    if (text !== null) checkAgents(agentsPath, text, violations, unreadable, headingCache);
   }
 
   if (hasGlossary) {
@@ -631,11 +628,11 @@ function run() {
   let zhInfo = null;
   if (hasReadmeEn) {
     const text = readTargetFile(readmeEnPath, unreadable);
-    if (text !== null) enInfo = checkReadmeCommon(readmeEnPath, text, true, violations, headingCache);
+    if (text !== null) enInfo = checkReadmeCommon(readmeEnPath, text, true, violations, unreadable, headingCache);
   }
   if (hasReadmeZh) {
     const text = readTargetFile(readmeZhPath, unreadable);
-    if (text !== null) zhInfo = checkReadmeCommon(readmeZhPath, text, false, violations, headingCache);
+    if (text !== null) zhInfo = checkReadmeCommon(readmeZhPath, text, false, violations, unreadable, headingCache);
   }
   if (enInfo && zhInfo) {
     checkReadmePairing(enInfo, zhInfo, violations);
@@ -663,7 +660,7 @@ function run() {
 
   for (const docPath of englishDocs) {
     const text = readTargetFile(docPath, unreadable);
-    if (text !== null) checkEnglishDoc(docPath, text, violations, headingCache);
+    if (text !== null) checkEnglishDoc(docPath, text, violations, unreadable, headingCache);
   }
 
   for (const err of unreadable) {
