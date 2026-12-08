@@ -30,6 +30,7 @@ import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { runGateScript } from "./gate-script.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
+import { findDocGuardLeaks } from "./doc-guard-leak.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
@@ -1275,7 +1276,13 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       // asserted on its packed manifest too); the peer-optional embedding contract applies only to
       // the three consumers — dsh-plugin carries zero runtime deps by invariant (1s leg).
       const PACKAGED_APPS_AND_EXTENSIONS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin", "@anysearch-cli/embedding", "@anysearch-cli/dsh-plugin"];
+      const DOC_GUARD_LEAK_PACKAGES = ["@anysearch-cli/cli", "@anysearch-cli/plugin", "@anysearch-cli/dsh-plugin"];
       const EMBEDDING_CONSUMERS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin"];
+      if (DOC_GUARD_LEAK_PACKAGES.includes(pkg.name)) {
+        for (const leak of findDocGuardLeaks(pkgDir)) {
+          fail(`${file}: ${leak}`);
+        }
+      }
       if (PACKAGED_APPS_AND_EXTENSIONS.includes(pkg.name)) {
         const depKeys = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@anysearch-cli/"));
         if (depKeys.length) fail(`${file}: publish manifest still declares bundled deps in dependencies: ${depKeys.join(", ")} (bundled internals are devDependencies)`);

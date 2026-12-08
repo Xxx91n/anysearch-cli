@@ -1,0 +1,432 @@
+// scripts/hooks/doc-guard.mjs and scripts/doc-guard-leak.mjs contract tests.
+// Runs in CI check-build (`scripts/test/*.test.mjs`) with zero external deps.
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { findDocGuardLeaks } from "../doc-guard-leak.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "..", "..");
+const GUARD_SCRIPT = path.join(REPO_ROOT, "scripts", "hooks", "doc-guard.mjs");
+
+function runGuard({ host, payload, cwd = REPO_ROOT, env = {}, scriptPath = GUARD_SCRIPT }) {
+  const input = typeof payload === "string" ? payload : JSON.stringify(payload);
+  const mergedEnv = { ...process.env, ...env };
+  if (!("ANS_ALLOW_CORE_DOCS" in env)) {
+    delete mergedEnv.ANS_ALLOW_CORE_DOCS;
+  }
+  const result = spawnSync(process.execPath, [scriptPath, "--host", host], {
+    cwd,
+    input,
+    encoding: "utf8",
+    env: mergedEnv,
+  });
+  assert.equal(result.error, undefined, `spawn error: ${result.error?.message}`);
+  assert.equal(result.status, 0, `expected exit 0, got ${result.status}; stderr=${result.stderr}`);
+  return result.stdout;
+}
+
+function makeTempRepo(prefix = "doc-guard-test-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.mkdirSync(path.join(dir, "scripts", "hooks"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".agents"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".claude"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "apps", "plugin"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "README.md"), "# test\n", "utf8");
+  fs.writeFileSync(path.join(dir, "README.zh-CN.md"), "# 测试\n", "utf8");
+  fs.writeFileSync(path.join(dir, "AGENTS.md"), "# agents\n", "utf8");
+  fs.writeFileSync(path.join(dir, "GLOSSARY.md"), "# glossary\n", "utf8");
+  fs.writeFileSync(path.join(dir, "CHANGELOG.md"), "# changelog\n", "utf8");
+  fs.writeFileSync(path.join(dir, "apps", "plugin", "AGENTS.md"), "# plugin\n", "utf8");
+  fs.copyFileSync(GUARD_SCRIPT, path.join(dir, "scripts", "hooks", "doc-guard.mjs"));
+  fs.copyFileSync(path.join(REPO_ROOT, ".agents", "hooks.json"), path.join(dir, ".agents", "hooks.json"));
+  fs.copyFileSync(path.join(REPO_ROOT, ".claude", "settings.json"), path.join(dir, ".claude", "settings.json"));
+  return dir;
+}
+
+const PROTECTED_TARGETS = [
+  "README.md",
+  "README.zh-CN.md",
+  "AGENTS.md",
+  "GLOSSARY.md",
+  "scripts/hooks/doc-guard.mjs",
+  ".claude/settings.json",
+  ".agents/hooks.json",
+  ".codebuddy/settings.json",
+  ".codex/hooks.json",
+];
+
+test("all 4 hosts block protected core docs and guard files with exact protocol shapes", () => {
+  const repo = makeTempRepo();
+  try {
+    for (const rel of PROTECTED_TARGETS) {
+      const abs = path.join(repo, rel);
+
+      // Antigravity: strict protojson { decision: "force_ask", reason }
+      const agyOut = runGuard({
+        host: "antigravity",
+        cwd: path.join(repo, ".agents"),
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          toolCall: { name: "edit_file", args: { Path: abs } },
+          workspacePaths: [repo],
+        },
+      });
+      const agyJson = JSON.parse(agyOut);
+      assert.deepEqual(Object.keys(agyJson).sort(), ["decision", "reason"]);
+      assert.equal(agyJson.decision, "force_ask", `antigravity should force_ask on ${rel}`);
+      assert.match(agyJson.reason, /ANS_ALLOW_CORE_DOCS=1/);
+
+      // Claude Code: hookSpecificOutput with hookEventName + permissionDecision: "ask"
+      const claudeOut = runGuard({
+        host: "claude",
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Edit",
+          tool_input: { file_path: rel },
+          cwd: repo,
+        },
+      });
+      const claudeJson = JSON.parse(claudeOut);
+      assert.equal(claudeJson.hookSpecificOutput.hookEventName, "PreToolUse");
+      assert.equal(claudeJson.hookSpecificOutput.permissionDecision, "ask");
+      assert.match(claudeJson.hookSpecificOutput.permissionDecisionReason, /ANS_ALLOW_CORE_DOCS=1/);
+
+      // CodeBuddy: hookSpecificOutput with permissionDecision: "ask" (no hookEventName required)
+      const cbOut = runGuard({
+        host: "codebuddy",
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Write",
+          tool_input: { file_path: rel },
+          cwd: repo,
+        },
+      });
+      const cbJson = JSON.parse(cbOut);
+      assert.equal(cbJson.hookSpecificOutput.permissionDecision, "ask");
+      assert.match(cbJson.hookSpecificOutput.permissionDecisionReason, /ANS_ALLOW_CORE_DOCS=1/);
+
+      // Codex: hookSpecificOutput with hookEventName + permissionDecision: "deny"
+      const codexOut = runGuard({
+        host: "codex",
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "apply_patch",
+          tool_input: {
+            input: `*** Begin Patch\n*** Update File: ${rel}\n@@\n-old\n+new\n*** End Patch\n`,
+          },
+          cwd: repo,
+        },
+      });
+      const codexJson = JSON.parse(codexOut);
+      assert.equal(codexJson.hookSpecificOutput.hookEventName, "PreToolUse");
+      assert.equal(codexJson.hookSpecificOutput.permissionDecision, "deny");
+      assert.match(codexJson.hookSpecificOutput.permissionDecisionReason, /ANS_ALLOW_CORE_DOCS=1/);
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("legacy Antigravity tool names (write_to_file / replace_file_content) are caught", () => {
+  const repo = makeTempRepo();
+  try {
+    for (const toolName of ["write_to_file", "replace_file_content"]) {
+      const out = runGuard({
+        host: "antigravity",
+        cwd: path.join(repo, ".agents"),
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          toolCall: { name: toolName, args: { TargetFile: path.join(repo, "AGENTS.md") } },
+          workspacePaths: [repo],
+        },
+      });
+      assert.equal(JSON.parse(out).decision, "force_ask", `${toolName} should be guarded`);
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("unprotected files (apps/plugin/AGENTS.md, CHANGELOG.md, source files) pass and Antigravity never emits {}", () => {
+  const repo = makeTempRepo();
+  try {
+    const allowedTargets = ["apps/plugin/AGENTS.md", "CHANGELOG.md", "packages/kernel/src/index.ts"];
+    for (const rel of allowedTargets) {
+      const agyOut = runGuard({
+        host: "antigravity",
+        cwd: path.join(repo, ".agents"),
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          toolCall: { name: "write_file", args: { Path: path.join(repo, rel) } },
+          workspacePaths: [repo],
+        },
+      });
+      assert.notEqual(agyOut.trim(), "{}", "Antigravity must never emit {} on PreToolUse");
+      assert.deepEqual(JSON.parse(agyOut), { decision: "allow" }, `Antigravity should allow ${rel}`);
+
+      for (const host of ["claude", "codebuddy", "codex"]) {
+        const out = runGuard({
+          host,
+          cwd: repo,
+          env: { DOC_GUARD_ROOT: repo },
+          payload: {
+            hook_event_name: "PreToolUse",
+            tool_name: "Edit",
+            tool_input: { file_path: rel },
+            cwd: repo,
+          },
+        });
+        assert.equal(out, "", `${host} should emit empty stdout on allow for ${rel}`);
+      }
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("shell commands: obvious writes are caught, pure reads and subpackage writes pass", () => {
+  const repo = makeTempRepo();
+  try {
+    const blockedCommands = [
+      "echo hi > README.md",
+      "echo hi >> GLOSSARY.md",
+      "printf 'x' | tee AGENTS.md",
+      "printf 'x' | tee -a README.zh-CN.md",
+      "sed -i 's/a/b/' AGENTS.md",
+      "cp /tmp/foo README.md",
+      "mv README.md README.bak",
+      "rm scripts/hooks/doc-guard.mjs",
+      "node -e \"fs.writeFileSync('AGENTS.md', 'x')\"",
+      "python3 -c \"open('README.md', 'w').write('x')\"",
+    ];
+    for (const cmd of blockedCommands) {
+      const out = runGuard({
+        host: "claude",
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          cwd: repo,
+        },
+      });
+      assert.ok(out.length > 0, `expected Bash command to be caught: ${cmd}`);
+      assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "ask", cmd);
+
+      const agyOut = runGuard({
+        host: "antigravity",
+        cwd: path.join(repo, ".agents"),
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          toolCall: { name: "run_command", args: { CommandLine: cmd } },
+          workspacePaths: [repo],
+        },
+      });
+      assert.equal(JSON.parse(agyOut).decision, "force_ask", `Antigravity run_command should catch: ${cmd}`);
+    }
+
+    const allowedCommands = [
+      "cat README.md",
+      "rg foo AGENTS.md",
+      "grep bar GLOSSARY.md",
+      "head -n 20 README.zh-CN.md",
+      "tail -n 10 AGENTS.md",
+      "git diff README.md",
+      "git log -n 5 -- AGENTS.md",
+      "git status -sb",
+      "echo hi >> apps/plugin/AGENTS.md",
+      "sed -i 's/a/b/' apps/plugin/AGENTS.md",
+      "echo hi > CHANGELOG.md",
+    ];
+    for (const cmd of allowedCommands) {
+      const out = runGuard({
+        host: "claude",
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: cmd },
+          cwd: repo,
+        },
+      });
+      assert.equal(out, "", `expected Bash command to pass: ${cmd}`);
+
+      const agyOut = runGuard({
+        host: "antigravity",
+        cwd: path.join(repo, ".agents"),
+        env: { DOC_GUARD_ROOT: repo },
+        payload: {
+          toolCall: { name: "run_command", args: { CommandLine: cmd } },
+          workspacePaths: [repo],
+        },
+      });
+      assert.deepEqual(JSON.parse(agyOut), { decision: "allow" }, `Antigravity run_command should allow: ${cmd}`);
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("Windows backslash paths, case-insensitivity, and Codex apply_patch Move to", () => {
+  const repo = makeTempRepo();
+  try {
+    // Backslashes + lowercase on nested guard path
+    const claudeOut = runGuard({
+      host: "claude",
+      cwd: repo,
+      env: { DOC_GUARD_ROOT: repo },
+      payload: {
+        hook_event_name: "PreToolUse",
+        tool_name: "Edit",
+        tool_input: { file_path: ".claude\\SETTINGS.JSON" },
+        cwd: repo,
+      },
+    });
+    assert.equal(JSON.parse(claudeOut).hookSpecificOutput.permissionDecision, "ask");
+
+    // Codex apply_patch moving an ordinary file onto a protected core doc
+    const codexOut = runGuard({
+      host: "codex",
+      cwd: repo,
+      env: { DOC_GUARD_ROOT: repo },
+      payload: {
+        hook_event_name: "PreToolUse",
+        tool_name: "apply_patch",
+        tool_input: {
+          input: "*** Begin Patch\n*** Update File: tmp.md\n*** Move to: readme.md\n@@\n-a\n+b\n*** End Patch\n",
+        },
+        cwd: repo,
+      },
+    });
+    assert.equal(JSON.parse(codexOut).hookSpecificOutput.permissionDecision, "deny");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("Antigravity works from .agents/ cwd inside a spaced repository path (#358)", () => {
+  const repo = makeTempRepo("doc guard spaced ");
+  try {
+    const agentsDir = path.join(repo, ".agents");
+    const result = spawnSync(
+      process.execPath,
+      ["../scripts/hooks/doc-guard.mjs", "--host", "antigravity"],
+      {
+        cwd: agentsDir,
+        input: JSON.stringify({
+          toolCall: { name: "edit_file", args: { Path: path.join(repo, "README.md") } },
+          workspacePaths: [repo],
+        }),
+        encoding: "utf8",
+      },
+    );
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).decision, "force_ask");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("ANS_ALLOW_CORE_DOCS=1 bypasses guard on all 4 hosts", () => {
+  const repo = makeTempRepo();
+  try {
+    const agyOut = runGuard({
+      host: "antigravity",
+      cwd: path.join(repo, ".agents"),
+      env: { DOC_GUARD_ROOT: repo, ANS_ALLOW_CORE_DOCS: "1" },
+      payload: {
+        toolCall: { name: "edit_file", args: { Path: path.join(repo, "README.md") } },
+        workspacePaths: [repo],
+      },
+    });
+    assert.deepEqual(JSON.parse(agyOut), { decision: "allow" });
+
+    for (const host of ["claude", "codebuddy", "codex"]) {
+      const out = runGuard({
+        host,
+        cwd: repo,
+        env: { DOC_GUARD_ROOT: repo, ANS_ALLOW_CORE_DOCS: "1" },
+        payload: {
+          hook_event_name: "PreToolUse",
+          tool_name: "Edit",
+          tool_input: { file_path: "README.md" },
+          cwd: repo,
+        },
+      });
+      assert.equal(out, "", `${host} should allow when ANS_ALLOW_CORE_DOCS=1`);
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("malformed JSON and empty stdin fail open without stalling any host", () => {
+  for (const badInput of ["{not-json", ""]) {
+    const agyOut = runGuard({ host: "antigravity", payload: badInput });
+    assert.deepEqual(JSON.parse(agyOut), { decision: "allow" });
+
+    for (const host of ["claude", "codebuddy", "codex"]) {
+      const out = runGuard({ host, payload: badInput });
+      assert.equal(out, "", `${host} must fail open on bad stdin`);
+    }
+  }
+});
+
+test("committed repo hook configs use isolated keys and valid commands", () => {
+  const agy = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".agents", "hooks.json"), "utf8"));
+  assert.ok("repo-doc-guard" in agy, ".agents/hooks.json must use dedicated top-level key repo-doc-guard");
+  assert.ok(!("anysearch" in agy), ".agents/hooks.json must not collide with product anysearch key");
+  assert.equal(
+    agy["repo-doc-guard"].PreToolUse[0].hooks[0].command,
+    "node ../scripts/hooks/doc-guard.mjs --host antigravity",
+  );
+
+  const claude = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".claude", "settings.json"), "utf8"));
+  const preToolUse = claude.hooks.PreToolUse;
+  assert.equal(preToolUse.length, 1);
+  assert.equal(preToolUse[0].hooks.length, 1);
+  assert.equal(preToolUse[0].hooks[0].command, "node scripts/hooks/doc-guard.mjs --host claude");
+});
+
+test("findDocGuardLeaks catches leaked files and references, and real product packages are clean", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-leak-"));
+  try {
+    fs.mkdirSync(path.join(tmp, "clean", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "clean", "dist", "index.js"), "export const ok = 1;\n", "utf8");
+    assert.deepEqual(findDocGuardLeaks(path.join(tmp, "clean")), []);
+
+    fs.mkdirSync(path.join(tmp, "bad-file", "scripts", "hooks"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-file", "scripts", "hooks", "doc-guard.mjs"), "// leak\n", "utf8");
+    assert.equal(findDocGuardLeaks(path.join(tmp, "bad-file")).length, 1);
+
+    fs.mkdirSync(path.join(tmp, "bad-ref", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-ref", "dist", "index.js"), 'const k = "repo-doc-guard";\n', "utf8");
+    assert.equal(findDocGuardLeaks(path.join(tmp, "bad-ref")).length, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+
+  // Real source/publish trees of the 3 product packages must have zero doc-guard leaks.
+  // Skip `test` (which holds host-wiring coexistence tests) and `node_modules`.
+  for (const pkgRel of ["apps/cli", "apps/plugin", "apps/dsh-plugin"]) {
+    const leaks = findDocGuardLeaks(path.join(REPO_ROOT, pkgRel), {
+      skipDirs: ["node_modules", ".git", "test"],
+    });
+    assert.deepEqual(leaks, [], `${pkgRel} must not contain doc-guard files or references`);
+  }
+});
