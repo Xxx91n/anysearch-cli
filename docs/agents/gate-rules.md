@@ -10,7 +10,7 @@ Commit, push, and merge testing rules for `anysearch-cli` (#367, #671).
 
 A commit runs no tests. There is no commit hook in this repo, so rewording messages or splitting commits costs no test run.
 
-### 2. Push (`git push`)
+### 2. Push
 
 The local pre-push hook (`scripts/hooks/pre-push-user`, installed via `pnpm hooks:install`, inspected via `pnpm hooks:status`) runs `node scripts/preflight-test.mjs --pushed`. `planPreflight` in `scripts/preflight-plan.mjs` classifies every push into one of seven modes:
 

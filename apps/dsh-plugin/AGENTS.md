@@ -26,4 +26,4 @@ If the server cannot be reached, hooks allow the call, IPC calls disappear silen
 
 `node --import tsx --test` runs them. A mock Cordis ctx plus real localhost stand-ins cover both the anysearch server and the ans-mcp HTTP endpoint (stateless JSON-RPC `initialize`, `notifications/initialized` and `tools/call`). No dsh process is needed.
 
-The tests import `@anysearch-cli/plugin/hooks/*`, which resolves to that package's built `dist/hooks/*.cjs`. Turbo builds them first: `@anysearch-cli/dsh-plugin#test` keeps the upstream-test edge for that reason (see `docs/agents/gate-rules.md`). Running this package's tests on its own needs `pnpm -C apps/plugin run build:hooks` first, or the first import fails with `ERR_MODULE_NOT_FOUND`.
+The tests import `@anysearch-cli/plugin/hooks/*`, which resolves to that package's built `dist/hooks/*.cjs`. Turbo builds them first: `@anysearch-cli/dsh-plugin#test` keeps the upstream-test edge for that reason (see `docs/agents/gate-rules.md`, `### 2. Push`). Running this package's tests on its own needs `pnpm -C apps/plugin run build:hooks` first, or the first import fails with `ERR_MODULE_NOT_FOUND`.

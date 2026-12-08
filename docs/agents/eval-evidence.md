@@ -1,6 +1,6 @@
 # Evaluation Evidence Rules
 
-Rules for recording and storing evaluation evidence under `docs/eval/`. This rule doc lives under `docs/agents/` (which is covered by `isDocumentation`) rather than inside `docs/eval/` — do not add a README file inside `docs/eval/` (#665).
+Rules for recording and storing evaluation evidence under `docs/eval/`. This rule doc lives under `docs/agents/` (which is covered by `isDocumentation` in `scripts/preflight-plan.mjs`) rather than inside `docs/eval/` — do not add a README file inside `docs/eval/` (#665).
 
 ## Location and naming
 
@@ -32,7 +32,3 @@ Three existing files in `docs/eval/` sit outside the five-block card shape:
 - `docs/eval/fact-coverage.md` — how-to note
 - `docs/eval/request-timeout-budget.md` — how-to note
 - `docs/eval/quarantine-audit-2026-09-12.md` — audit record
-
-## Cross-document pointers
-
-When any doc points to another file, write the file path plus the section heading or symbol name (for example `classifyProviderError` or `## Three stages`), never a line number — lines move as files grow and nothing turns red when they do (#420).

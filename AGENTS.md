@@ -9,7 +9,7 @@ AnySearch is an agent CLI (`ans`) that works inside one domain only. It keeps re
 - `pnpm gate` — local merge gate (`turbo run check` then the full test suite) on a branch containing current `origin/main`.
 - `pnpm hooks:install` / `pnpm hooks:status` — install or inspect the local `pre-push` hook (use `pnpm -w ...` from a subdirectory; details in `scripts/preflight-hooks.mjs`).
 - `node scripts/preflight-test.mjs --dry-run` / `--full` — preview or force the full push-gate suite. Self-test groups live in `gateGroups()` (`scripts/preflight-test.mjs`); CI runs every `scripts/test/*.test.mjs` in `.github/workflows/ci.yml` (`check-build`).
-- Operational scripts (`scripts/dep-age-status.mjs`, `scripts/ship-gate.mjs`, `scripts/installed-acceptance.mjs`, `scripts/dsh-approval-acceptance.mjs`, `scripts/sync-version.mjs`): read each script's top comment for flags, env vars, and exit codes.
+- Operational scripts (`scripts/dep-age-status.mjs`, `scripts/ship-gate.mjs`, `scripts/installed-acceptance.mjs`, `scripts/dsh-approval-acceptance.mjs`, `scripts/sync-version.mjs`): read each script's top comment for usage and options.
 - Guard checks (`scripts/check-url-policy.mjs`, `scripts/check-pi-boundary.mjs`, `scripts/check-pi-version.mjs`, `scripts/check-skills.mjs`, `scripts/check-version-lockstep.mjs`, `scripts/check-docs-install.mjs`, `scripts/check-workflows.mjs`): read each script's top comment for scope and exit codes.
 - Offline & live evals: `pnpm -C packages/store eval --offline`, `pnpm -C packages/store eval:live-report`, and `pnpm -C packages/kernel eval:facts`.
 
@@ -31,7 +31,7 @@ AnySearch is an agent CLI (`ans`) that works inside one domain only. It keeps re
 
 - `better-sqlite3` loads a prebuilt `.node` binary; `allowBuilds` keeps it `false` in `pnpm-workspace.yaml` on purpose (enabling it requires MSBuild + ClangCL).
 - `pnpm` version is pinned in one place — `packageManager` in root `package.json` — and enforced by `pmOnFail: error` in `pnpm-workspace.yaml`. A mismatch stops immediately instead of rewriting the lockfile.
-- Never disable `blockExoticSubdeps: true`, `trustPolicy: no-downgrade`, or `minimumReleaseAge` in `pnpm-workspace.yaml` (`scripts/ship-gate.mjs` step E6 enforces them; wait for release age instead of bypassing). Dependabot npm coverage is pinned by `scripts/test/dependabot-coverage.test.mjs`.
+- Keep `blockExoticSubdeps: true`, `trustPolicy: no-downgrade`, and the release-age policy intact in `pnpm-workspace.yaml` (`scripts/ship-gate.mjs` step E6 enforces both literal values and blocks release-age bypasses; wait for release age instead of loosening). Dependabot npm coverage is pinned by `scripts/test/dependabot-coverage.test.mjs`.
 - Use plain `git` (and `gh` for pull requests). Never push without explicit instruction.
 - Host hook traps: Codex accepts only `hookSpecificOutput`; Antigravity sends camelCase JSON on stdin and treats an empty `{}` on `PreToolUse` as DENY. See `apps/plugin/src/hooks/adapters/` and host integration docs in `docs/`.
 
