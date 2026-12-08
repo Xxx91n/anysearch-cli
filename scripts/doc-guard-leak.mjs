@@ -2,9 +2,9 @@
 // Checks that published product directories and unpacked npm tarballs never
 // ship the contributor-only `doc-guard.mjs` script or any reference to it.
 //
-// Design: kept as a flat module in `scripts/` (matching `packed-manifest.mjs`
-// and `entry-targets.mjs`) so `scripts-tree-fixture.mjs` copies it cleanly and
-// both `ship-gate.mjs` Step 5 and standalone unit tests share one check.
+// Design: flat module in `scripts/` — matches `packed-manifest.mjs` and
+// `entry-targets.mjs` so `scripts-tree-fixture.mjs` copies it cleanly and both
+// `ship-gate.mjs` Step 5 and standalone unit tests share one check.
 
 import fs from "node:fs";
 import path from "node:path";

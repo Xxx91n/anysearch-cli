@@ -201,14 +201,17 @@ test("shell commands: obvious writes are caught, pure reads and subpackage write
   try {
     const blockedCommands = [
       "echo hi > README.md",
+      "echo hi>README.md",
       "echo hi >> GLOSSARY.md",
       "printf 'x' | tee AGENTS.md",
       "printf 'x' | tee -a README.zh-CN.md",
       "sed -i 's/a/b/' AGENTS.md",
       "cp /tmp/foo README.md",
+      "cp -t . /tmp/README.md",
       "mv README.md README.bak",
       "rm scripts/hooks/doc-guard.mjs",
       "node -e \"fs.writeFileSync('AGENTS.md', 'x')\"",
+      "node -e 'fs.writeFileSync(\"AGENTS.md\", \"x\")'",
       "python3 -c \"open('README.md', 'w').write('x')\"",
     ];
     for (const cmd of blockedCommands) {
@@ -241,6 +244,7 @@ test("shell commands: obvious writes are caught, pure reads and subpackage write
     const allowedCommands = [
       "cat README.md",
       "rg foo AGENTS.md",
+      'rg "a > README.md" src/',
       "grep bar GLOSSARY.md",
       "head -n 20 README.zh-CN.md",
       "tail -n 10 AGENTS.md",
@@ -307,12 +311,39 @@ test("Windows backslash paths, case-insensitivity, and Codex apply_patch Move to
         hook_event_name: "PreToolUse",
         tool_name: "apply_patch",
         tool_input: {
-          input: "*** Begin Patch\n*** Update File: tmp.md\n*** Move to: readme.md\n@@\n-a\n+b\n*** End Patch\n",
+          input: "*** Begin Patch\n*** Update File: tmp.md\n*** Move to: README.md\n@@\n-a\n+b\n*** End Patch\n",
         },
         cwd: repo,
       },
     });
     assert.equal(JSON.parse(codexOut).hookSpecificOutput.permissionDecision, "deny");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("symlink pointing to a protected root doc is caught via realpath", (t) => {
+  const repo = makeTempRepo();
+  const linkPath = path.join(repo, "alias-readme.md");
+  try {
+    try {
+      fs.symlinkSync(path.join(repo, "README.md"), linkPath);
+    } catch {
+      t.skip("symlink creation not permitted in this environment");
+      return;
+    }
+    const out = runGuard({
+      host: "claude",
+      cwd: repo,
+      env: { DOC_GUARD_ROOT: repo },
+      payload: {
+        hook_event_name: "PreToolUse",
+        tool_name: "Edit",
+        tool_input: { file_path: "alias-readme.md" },
+        cwd: repo,
+      },
+    });
+    assert.equal(JSON.parse(out).hookSpecificOutput.permissionDecision, "ask");
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

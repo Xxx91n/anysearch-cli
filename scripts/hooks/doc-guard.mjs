@@ -13,40 +13,33 @@
 //   0  Always exits 0 so hosts read stdout JSON (fail-open on invalid input;
 //      Codex ignores exit 2 on older builds and requires JSON deny on stdout).
 //
-// Design:
-//   1. Native ask / force_ask (Codex -> deny): hosts that support interactive
-//      confirmation ask the human before touching core docs (Antigravity uses
-//      `force_ask` so users cannot accidentally click "always allow"; Claude
-//      Code and CodeBuddy use `ask`). Codex silently allows `ask`, so it falls
-//      back to `deny` with an `ANS_ALLOW_CORE_DOCS=1` hint.
-//   2. Lives in `scripts/hooks/`, never in `apps/plugin/`: this guard is a
-//      contributor-only repo tool, strictly separated from shipped npm packages
-//      so it never leaks into external users' projects (#768, #949).
-//   3. Repo-local configs only: only `.agents/hooks.json` and
-//      `.claude/settings.json` are committed in this repo; user global host
-//      configs (`~/.claude/`, `~/.gemini/`, `~/.codex/`, `~/.codebuddy/`) are
-//      never modified.
+// Design: native ask/force_ask (Codex -> deny) — interactive hosts confirm
+// with the human (`force_ask` on Antigravity prevents accidental "always
+// allow"), while Codex silently allows `ask` and must degrade to `deny` with
+// an `ANS_ALLOW_CORE_DOCS=1` hint.
+// Design: lives in `scripts/hooks/` instead of `apps/plugin/` — keeps
+// contributor-only repo guards strictly out of published npm packages (#768).
+// Design: repo-local configs only — only `.agents/hooks.json` and
+// `.claude/settings.json` are committed; user global host configs are untouched.
 
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-const VALID_HOSTS = new Set(["antigravity", "claude", "codebuddy", "codex"]);
-
-const PROTECTED_FILES = new Map(
-  [
-    "README.md",
-    "README.zh-CN.md",
-    "AGENTS.md",
-    "GLOSSARY.md",
-    "scripts/hooks/doc-guard.mjs",
-    ".claude/settings.json",
-    ".agents/hooks.json",
-    ".codebuddy/settings.json",
-    ".codex/hooks.json",
-  ].map((rel) => [rel.toLowerCase(), rel]),
-);
+const PROTECTED_LIST = [
+  "README.md",
+  "README.zh-CN.md",
+  "AGENTS.md",
+  "GLOSSARY.md",
+  "scripts/hooks/doc-guard.mjs",
+  ".claude/settings.json",
+  ".agents/hooks.json",
+  ".codebuddy/settings.json",
+  ".codex/hooks.json",
+];
+const PROTECTED_EXACT = new Set(PROTECTED_LIST);
+const PROTECTED_LOWER = new Map(PROTECTED_LIST.map((rel) => [rel.toLowerCase(), rel]));
 
 const SHELL_TOOLS = new Set([
   "bash",
@@ -56,6 +49,56 @@ const SHELL_TOOLS = new Set([
   "exec_command",
   "local_shell",
 ]);
+
+function askReason(fileList) {
+  return `Protected core repo file (${fileList}). Confirm this task really needs to edit it, or set ANS_ALLOW_CORE_DOCS=1.`;
+}
+
+const HOST_POLICIES = {
+  antigravity: {
+    // Antigravity runs project hooks with cwd set to `.agents/`; fall back to
+    // repoRoot when stdin omits workspacePaths/cwd.
+    fallbackToRepoRoot: true,
+    // Antigravity treats empty `{}` on PreToolUse as DENY; always emit explicit allow.
+    allowOutput: () => ({ decision: "allow" }),
+    guardOutput: (fileList) => ({
+      decision: "force_ask",
+      reason: askReason(fileList),
+    }),
+  },
+  claude: {
+    fallbackToRepoRoot: false,
+    allowOutput: () => null,
+    guardOutput: (fileList) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: askReason(fileList),
+      },
+    }),
+  },
+  codebuddy: {
+    fallbackToRepoRoot: false,
+    allowOutput: () => null,
+    guardOutput: (fileList) => ({
+      hookSpecificOutput: {
+        permissionDecision: "ask",
+        permissionDecisionReason: askReason(fileList),
+      },
+    }),
+  },
+  codex: {
+    fallbackToRepoRoot: false,
+    allowOutput: () => null,
+    guardOutput: (fileList) => ({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `Protected core repo file (${fileList}). Codex does not support interactive ask prompts; set ANS_ALLOW_CORE_DOCS=1 if this edit is intentional.`,
+      },
+    }),
+  },
+};
 
 function parseHostArg(argv) {
   for (let i = 0; i < argv.length; i++) {
@@ -114,15 +157,14 @@ function normalizeRelativeToRoot(rawPath, baseDir, repoRoot) {
   const trimmed = rawPath.trim().replace(/^["']|["']$/g, "");
   if (!trimmed) return null;
 
-  // Normalize Windows backslashes so Windows-style relative paths work even
-  // when unit tests run on Linux CI.
+  const isWinStyle = trimmed.includes("\\") || isWindowsDrivePath(trimmed);
   const slashNorm = toPosixSlashes(trimmed);
 
   // Handle cross-platform Windows absolute paths when running on POSIX tests.
   if (process.platform !== "win32" && isWindowsDrivePath(slashNorm)) {
     const normRoot = toPosixSlashes(repoRoot).replace(/\/+$/, "");
     if (slashNorm.toLowerCase().startsWith(normRoot.toLowerCase() + "/")) {
-      return slashNorm.slice(normRoot.length + 1);
+      return { rel: slashNorm.slice(normRoot.length + 1), caseInsensitive: true };
     }
     return null;
   }
@@ -136,13 +178,19 @@ function normalizeRelativeToRoot(rawPath, baseDir, repoRoot) {
   if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) {
     return null;
   }
-  return toPosixSlashes(rel).replace(/^\.\//, "");
+  return {
+    rel: toPosixSlashes(rel).replace(/^\.\//, ""),
+    caseInsensitive: process.platform === "win32" || isWinStyle,
+  };
 }
 
 function matchProtectedPath(rawPath, baseDir, repoRoot) {
-  const rel = normalizeRelativeToRoot(rawPath, baseDir, repoRoot);
-  if (!rel) return null;
-  return PROTECTED_FILES.get(rel.toLowerCase()) ?? null;
+  const info = normalizeRelativeToRoot(rawPath, baseDir, repoRoot);
+  if (!info) return null;
+  if (info.caseInsensitive) {
+    return PROTECTED_LOWER.get(info.rel.toLowerCase()) ?? null;
+  }
+  return PROTECTED_EXACT.has(info.rel) ? info.rel : null;
 }
 
 function extractPatchTargets(patchText) {
@@ -207,6 +255,70 @@ function splitShellSegments(command) {
   return segments;
 }
 
+// Quote-aware redirection extraction: catches `echo hi>README.md` without spaces
+// and ignores `>` inside quoted search patterns like `rg "a > README.md" src/`.
+function extractRedirections(segment) {
+  const targets = [];
+  let stripped = "";
+  let quote = "";
+  let i = 0;
+  while (i < segment.length) {
+    const ch = segment[i];
+    if (quote) {
+      stripped += ch;
+      if (ch === quote && (quote === "'" || segment[i - 1] !== "\\")) {
+        quote = "";
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      stripped += ch;
+      i++;
+      continue;
+    }
+    if (ch === ">") {
+      // Trim optional fd prefix (`1`, `2`, `&`) immediately before `>` when standalone.
+      if (stripped.length > 0 && /[0-9&]/.test(stripped[stripped.length - 1])) {
+        const prev = stripped.length >= 2 ? stripped[stripped.length - 2] : " ";
+        if (/\s/.test(prev)) {
+          stripped = stripped.slice(0, -1);
+        }
+      }
+      i++;
+      if (segment[i] === ">" || segment[i] === "|") i++;
+      // Skip `&2` style fd duplication (`2>&1`).
+      if (segment[i] === "&") {
+        i++;
+        while (i < segment.length && !/\s/.test(segment[i])) i++;
+        stripped += " ";
+        continue;
+      }
+      while (i < segment.length && /\s/.test(segment[i])) i++;
+      let token = "";
+      if (segment[i] === '"' || segment[i] === "'") {
+        const q = segment[i++];
+        while (i < segment.length && segment[i] !== q) {
+          if (q === '"' && segment[i] === "\\" && i + 1 < segment.length) i++;
+          token += segment[i++];
+        }
+        if (segment[i] === q) i++;
+      } else {
+        while (i < segment.length && !/[\s;|&<>]/.test(segment[i])) {
+          token += segment[i++];
+        }
+      }
+      if (token) targets.push(token);
+      stripped += " ";
+      continue;
+    }
+    stripped += ch;
+    i++;
+  }
+  return { targets, stripped };
+}
+
 function extractScriptLiteralPaths(segment) {
   const hits = [];
   for (const re of [/"([^"\r\n]+)"/g, /'([^'\r\n]+)'/g]) {
@@ -246,16 +358,10 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       continue;
     }
 
-    // 2. Shell output redirections: >, >>, 1>, 2>, &>, >|
-    const redirRe = /(?:^|[\s;|&])(?:\d*&?)>>?\|?\s*("[^"]+"|'[^']+'|[^\s;|&]+)/g;
-    let redirMatch;
-    while ((redirMatch = redirRe.exec(trimmed)) !== null) {
-      const target = redirMatch[1];
-      if (!target.startsWith("&")) checkToken(target);
-    }
+    // 2. Quote-aware shell output redirections: >, >>, 1>, 2>, &>, >|
+    const { targets: redirTargets, stripped: withoutRedir } = extractRedirections(trimmed);
+    for (const target of redirTargets) checkToken(target);
 
-    // Strip redirections before inspecting the command verb and positional args.
-    const withoutRedir = trimmed.replace(/(?:^|[\s])(?:\d*&?)>>?\|?\s*(?:"[^"]+"|'[^']+'|[^\s;|&]+)/g, " ");
     const tokens = tokenizeSimple(withoutRedir);
     if (tokens.length === 0) continue;
 
@@ -286,17 +392,31 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       continue;
     }
 
-    // 5. cp / mv / install: destination is the last non-option arg (or -t <dir>).
+    // 5. cp / mv / install: supports both `<src...> <dest>` and `-t <dir> <src...>`.
     if (rawCmd === "cp" || rawCmd === "mv" || rawCmd === "install" || rawCmd === "copy-item" || rawCmd === "move-item") {
-      const positional = args.filter((a) => !a.startsWith("-"));
-      if (positional.length >= 2) {
+      let targetDir = null;
+      const positional = [];
+      for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if ((arg === "-t" || arg === "--target-directory") && args[i + 1]) {
+          targetDir = args[++i];
+        } else if (arg.startsWith("--target-directory=")) {
+          targetDir = arg.slice("--target-directory=".length);
+        } else if (!arg.startsWith("-")) {
+          positional.push(arg);
+        }
+      }
+      if (targetDir) {
+        for (const src of positional) {
+          if (rawCmd === "mv" || rawCmd === "move-item") checkToken(src);
+          checkToken(path.join(targetDir, path.basename(toPosixSlashes(src))));
+        }
+      } else if (positional.length >= 2) {
         const dest = positional[positional.length - 1];
         checkToken(dest);
-        // If moving a protected file away, that also modifies/removes it.
         if (rawCmd === "mv" || rawCmd === "move-item") {
           for (const src of positional.slice(0, -1)) checkToken(src);
         }
-        // If copying/moving into repo root `.`, check `<dest>/<basename(src)>`.
         for (const src of positional.slice(0, -1)) {
           checkToken(path.join(dest, path.basename(toPosixSlashes(src))));
         }
@@ -347,24 +467,19 @@ function extractToolInfo(stdin) {
   return { toolName, args, rawArgs };
 }
 
-function resolveBaseDir(stdin, host, repoRoot) {
+function resolveBaseDir(stdin, policy, repoRoot) {
   if (typeof stdin?.cwd === "string" && stdin.cwd.trim()) {
     return stdin.cwd.trim();
   }
   if (Array.isArray(stdin?.workspacePaths) && typeof stdin.workspacePaths[0] === "string" && stdin.workspacePaths[0].trim()) {
     return stdin.workspacePaths[0].trim();
   }
-  // Antigravity runs project hooks with cwd set to `.agents/`; fall back to
-  // repoRoot rather than `.agents/` when stdin omits workspacePaths/cwd.
-  if (host === "antigravity") {
-    return repoRoot;
-  }
-  return process.cwd();
+  return policy.fallbackToRepoRoot ? repoRoot : process.cwd();
 }
 
-function findMatchedProtectedFiles(stdin, host, repoRoot) {
+function findMatchedProtectedFiles(stdin, policy, repoRoot) {
   const { toolName, args, rawArgs } = extractToolInfo(stdin);
-  const baseDir = resolveBaseDir(stdin, host, repoRoot);
+  const baseDir = resolveBaseDir(stdin, policy, repoRoot);
   const lowerTool = toolName.toLowerCase();
   const matched = new Set();
 
@@ -440,57 +555,9 @@ function findMatchedProtectedFiles(stdin, host, repoRoot) {
   return [];
 }
 
-function emitAllow(host) {
-  if (host === "antigravity") {
-    // Antigravity treats empty `{}` on PreToolUse as DENY; always emit explicit allow.
-    process.stdout.write(JSON.stringify({ decision: "allow" }));
-  }
-}
-
-function emitGuardDecision(host, files) {
-  const fileList = files.join(", ");
-  if (host === "antigravity") {
-    process.stdout.write(
-      JSON.stringify({
-        decision: "force_ask",
-        reason: `Protected core repo file (${fileList}). Confirm this task really needs to edit it, or set ANS_ALLOW_CORE_DOCS=1.`,
-      }),
-    );
-    return;
-  }
-  if (host === "claude") {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "ask",
-          permissionDecisionReason: `Protected core repo file (${fileList}). Confirm this task really needs to edit it, or set ANS_ALLOW_CORE_DOCS=1.`,
-        },
-      }),
-    );
-    return;
-  }
-  if (host === "codebuddy") {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          permissionDecision: "ask",
-          permissionDecisionReason: `Protected core repo file (${fileList}). Confirm this task really needs to edit it, or set ANS_ALLOW_CORE_DOCS=1.`,
-        },
-      }),
-    );
-    return;
-  }
-  if (host === "codex") {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: {
-          hookEventName: "PreToolUse",
-          permissionDecision: "deny",
-          permissionDecisionReason: `Protected core repo file (${fileList}). Codex does not support interactive ask prompts; set ANS_ALLOW_CORE_DOCS=1 if this edit is intentional.`,
-        },
-      }),
-    );
+function emitJson(payload) {
+  if (payload !== null) {
+    process.stdout.write(JSON.stringify(payload));
   }
 }
 
@@ -504,13 +571,14 @@ async function readStdin() {
 
 async function main() {
   const host = parseHostArg(process.argv.slice(2));
-  if (!VALID_HOSTS.has(host)) {
+  const policy = Object.hasOwn(HOST_POLICIES, host) ? HOST_POLICIES[host] : null;
+  if (!policy) {
     process.exitCode = 0;
     return;
   }
 
   if (process.env.ANS_ALLOW_CORE_DOCS === "1") {
-    emitAllow(host);
+    emitJson(policy.allowOutput());
     process.exitCode = 0;
     return;
   }
@@ -518,7 +586,7 @@ async function main() {
   try {
     const raw = await readStdin();
     if (!raw.trim()) {
-      emitAllow(host);
+      emitJson(policy.allowOutput());
       process.exitCode = 0;
       return;
     }
@@ -528,23 +596,23 @@ async function main() {
       parsed = JSON.parse(raw);
     } catch {
       // Fail-open on malformed JSON so the host never stalls.
-      emitAllow(host);
+      emitJson(policy.allowOutput());
       process.exitCode = 0;
       return;
     }
 
     const repoRoot = defaultRepoRoot();
-    const matched = findMatchedProtectedFiles(parsed, host, repoRoot);
+    const matched = findMatchedProtectedFiles(parsed, policy, repoRoot);
     if (matched.length === 0) {
-      emitAllow(host);
+      emitJson(policy.allowOutput());
       process.exitCode = 0;
       return;
     }
 
-    emitGuardDecision(host, matched);
+    emitJson(policy.guardOutput(matched.join(", ")));
     process.exitCode = 0;
   } catch {
-    emitAllow(host);
+    emitJson(policy.allowOutput());
     process.exitCode = 0;
   }
 }
