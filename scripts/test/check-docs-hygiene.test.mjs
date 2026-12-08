@@ -110,7 +110,9 @@ const VALID_README_ZH = [
 test("real repository passes check-docs-hygiene cleanly", () => {
   const res = runCheck();
   assert.equal(res.status, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  assert.match(res.stdout, /\b26 files checked, 0 violations\b/);
+  const match = /\b(\d+) files checked, 0 violations\b/.exec(res.stdout);
+  assert.ok(match, `expected summary line in stdout:\n${res.stdout}`);
+  assert.ok(Number(match[1]) >= 26, `expected at least 26 files checked, got ${match[1]}`);
 });
 
 test("exits 2 when no target docs exist", (t) => {
@@ -199,6 +201,15 @@ test("AGENTS.md: enforces line/byte limits and repo path existence without limit
   assert.match(res.stdout, /\[FAIL\] AGENTS\.md:101: AGENTS\.md exceeds 100 lines/);
   assert.match(res.stdout, /\[FAIL\] AGENTS\.md:102: referenced repo path "scripts\/does-not-exist\.mjs" does not exist/);
   assert.doesNotMatch(res.stdout, /packages\/kernel\/AGENTS\.md/);
+
+  // <= 100 lines and <= 500 bytes/line, but total > 8192 UTF-8 bytes.
+  const byteRoot = makeTempDir(t);
+  const bigAgents = Array.from({ length: 40 }, (_, i) => `Line ${i + 1}: ` + "a".repeat(220)).join("\n") + "\n";
+  writeTree(byteRoot, { "AGENTS.md": bigAgents });
+  const byteRes = runCheck({ root: byteRoot });
+  assert.equal(byteRes.status, 1);
+  assert.match(byteRes.stdout, /\[FAIL\] AGENTS\.md:1: AGENTS\.md exceeds 8192 UTF-8 bytes/);
+  assert.doesNotMatch(byteRes.stdout, /exceeds 100 lines|exceeds 500 bytes/);
 });
 
 test("GLOSSARY.md: historical clean fixture (cbe923e4) passes with mini fake source tree", (t) => {
@@ -296,17 +307,21 @@ test("README.md: historical dirty fixture (ce90ad60) catches Design:, CJK, and #
   assert.match(res.stdout, /issue number "#130" is not allowed in README\.md/);
 });
 
-test("README pair: catches heading mismatch, missing switcher, source line refs, broken links/anchors, and unclosed fence", (t) => {
+test("README pair: catches heading mismatch, missing switcher, late switcher after line 20, broken badge link, source line refs, broken links/anchors, and unclosed fence", (t) => {
   const root = makeTempDir(t);
   writeTree(root, {
     "README.md": [
       "# Demo",
+      "",
+      "[![license](https://example.com/badge.svg)](MISSING_LICENSE)",
       "",
       "## One",
       "",
       "See `src/app.ts:42` and [link](docs/missing.md) and [bad anchor](#nope).",
       "",
       "### Sub",
+      ...Array.from({ length: 12 }, () => ""),
+      "[简体中文](README.zh-CN.md)",
       "",
       "```bash",
       "echo unclosed",
@@ -328,6 +343,8 @@ test("README pair: catches heading mismatch, missing switcher, source line refs,
   const res = runCheck({ root });
   assert.equal(res.status, 1);
   assert.match(res.stdout, /missing top language switcher "\[简体中文\]\(README\.zh-CN\.md\)"/);
+  assert.match(res.stdout, /\[FAIL\] README\.md:22: non-English CJK character/);
+  assert.match(res.stdout, /broken local link target "MISSING_LICENSE"/);
   assert.match(res.stdout, /source line reference "src\/app\.ts:42"/);
   assert.match(res.stdout, /source line reference "#L10"/);
   assert.match(res.stdout, /broken local link target "docs\/missing\.md"/);

@@ -144,7 +144,7 @@ export function extractHeadings(lines, fencedLines) {
   return headings;
 }
 
-/** Parse a Markdown link destination into { target, rawTarget } (stripping optional title and <>). */
+/** Clean a Markdown link destination string (stripping optional title and <>). */
 function cleanDestination(raw) {
   let dest = raw.trim();
   if (!dest) return "";
@@ -169,6 +169,14 @@ export function extractLocalReferences(lines, fencedLines) {
   for (const { line, text } of lines) {
     if (fencedLines.has(line)) continue;
     const plain = stripInlineCode(text);
+
+    // Image-wrapped links: [![alt](img)](dest) — validate outer link target too.
+    const badgeLinkRe = /\[!\[[^\]]*\]\([^)]+\)\]\(([^)]+)\)/g;
+    for (const match of plain.matchAll(badgeLinkRe)) {
+      const dest = cleanDestination(match[1]);
+      if (!dest || EXTERNAL_SCHEME.test(dest)) continue;
+      refs.push({ line, raw: dest, kind: "link" });
+    }
 
     // Markdown links & images: [text](dest) or ![alt](dest)
     const mdLinkRe = /(!?)\[[^\]]*\]\(([^)]+)\)/g;

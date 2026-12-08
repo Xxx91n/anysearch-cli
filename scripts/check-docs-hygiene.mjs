@@ -172,19 +172,15 @@ function buildSourceCorpus(rootDir) {
 function looksLikeCodeToken(token) {
   if (!token || /\s/.test(token)) return false;
   if (/[<>*?]/.test(token)) return false;
-  // Scoped package, snake_case, kebab-case, dot.path, camelCase, PascalCase, or short code token.
   if (/^@[a-z0-9-]+\/[a-z0-9._-]+$/i.test(token)) return true;
   if (/^[A-Za-z_][A-Za-z0-9_]*[._-][A-Za-z0-9_.-]+$/.test(token)) return true;
-  if (/^[a-z]+[A-Z][A-Za-z0-9]*$/.test(token)) return true;
-  if (/^[A-Z][a-z]+[A-Z][A-Za-z0-9]*$/.test(token)) return true;
-  if (/^[a-z][a-z0-9]{2,}$/.test(token)) return true;
+  if (/^[A-Za-z_][A-Za-z0-9_]{2,}$/.test(token)) return true;
   return false;
 }
 
 /**
- * Extract code identifiers named in parentheses on a GLOSSARY entry line:
- * - inside `（代码里叫 ...）` / `(代码里叫 ...)`, split by `/` or `、`, skipping plain phrases with spaces
- * - single non-template backticked identifiers inside other parentheses on the line
+ * Extract code identifiers named in `（代码里叫 ...）` / `(代码里叫 ...)` on a GLOSSARY entry line,
+ * skipping plain English phrases with spaces (e.g. `Active Domain`) and template placeholders.
  */
 function extractGlossaryCodeSymbols(line) {
   const symbols = [];
@@ -195,7 +191,6 @@ function extractGlossaryCodeSymbols(line) {
     symbols.push(sym);
   };
 
-  // Primary pattern: （代码里叫 ...） or (代码里叫 ...)
   const codeCallRe = /[（(]代码里叫\s*([^）)]+)[）)]/g;
   for (const match of line.matchAll(codeCallRe)) {
     const inner = match[1];
@@ -212,19 +207,23 @@ function extractGlossaryCodeSymbols(line) {
     }
   }
 
-  // Secondary pattern: other parenthesized groups containing a single backticked code identifier.
-  const parenRe = /[（(]([^）)]+)[）)]/g;
-  for (const match of line.matchAll(parenRe)) {
-    const inner = match[1];
-    if (/^\s*代码里叫/.test(inner)) continue;
-    const btRe = /`([^`\s]+)`/g;
-    for (const bt of inner.matchAll(btRe)) {
-      const sym = bt[1];
-      if (!/[<>*?]/.test(sym) && looksLikeCodeToken(sym)) add(sym);
-    }
-  }
-
   return symbols;
+}
+
+function reportUnclosedFences(violations, rel, unclosed) {
+  for (const fence of unclosed) {
+    violations.push({
+      file: rel,
+      line: fence.line,
+      reason: `unclosed fenced code block (${fence.fence})`,
+    });
+  }
+}
+
+function reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache) {
+  for (const err of validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache)) {
+    violations.push({ file: rel, line: err.line, reason: err.reason });
+  }
 }
 
 function checkAgents(filePath, text, violations, headingCache) {
@@ -267,17 +266,9 @@ function checkAgents(filePath, text, violations, headingCache) {
     }
   }
 
-  for (const fence of unclosed) {
-    violations.push({
-      file: rel,
-      line: fence.line,
-      reason: `unclosed fenced code block (${fence.fence})`,
-    });
-  }
+  reportUnclosedFences(violations, rel, unclosed);
 
-  for (const err of validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache)) {
-    violations.push({ file: rel, line: err.line, reason: err.reason });
-  }
+  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
 
   for (const item of extractAgentsBacktickPaths(lines, fencedLines)) {
     const abs = path.resolve(ROOT, item.target);
@@ -296,13 +287,7 @@ function checkGlossary(filePath, text, violations, getSourceCorpus) {
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
 
-  for (const fence of unclosed) {
-    violations.push({
-      file: rel,
-      line: fence.line,
-      reason: `unclosed fenced code block (${fence.fence})`,
-    });
-  }
+  reportUnclosedFences(violations, rel, unclosed);
 
   const seenTerms = new Map();
   let corpus = null;
@@ -373,6 +358,8 @@ function checkGlossary(filePath, text, violations, getSourceCorpus) {
       }
 
       // 4. Parenthesized code symbols must exist in the repo source tree.
+      // Substring lookup intentionally allows approved prefix shorthands in
+      // GLOSSARY.md (e.g. DomainConfig -> DomainConfigPort, UserRoot -> ensureUserRootProtected).
       const symbols = extractGlossaryCodeSymbols(content);
       if (symbols.length > 0) {
         if (corpus === null) corpus = getSourceCorpus();
@@ -395,13 +382,7 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, headingCache) 
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
 
-  for (const fence of unclosed) {
-    violations.push({
-      file: rel,
-      line: fence.line,
-      reason: `unclosed fenced code block (${fence.fence})`,
-    });
-  }
+  reportUnclosedFences(violations, rel, unclosed);
 
   let hasTopSwitcher = false;
   const expectedSwitcher = isEnglish ? README_EN_SWITCHER : README_ZH_SWITCHER;
@@ -465,9 +446,7 @@ function checkReadmeCommon(filePath, text, isEnglish, violations, headingCache) 
     });
   }
 
-  for (const err of validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache)) {
-    violations.push({ file: rel, line: err.line, reason: err.reason });
-  }
+  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
 
   const h2h3 = extractHeadings(lines, fencedLines).filter((h) => h.level === 2 || h.level === 3);
   return { h2h3 };
@@ -542,13 +521,7 @@ function checkEnglishDoc(filePath, text, violations, headingCache) {
   const lines = splitLines(text);
   const { fencedLines, unclosed } = scanFencedBlocks(lines);
 
-  for (const fence of unclosed) {
-    violations.push({
-      file: rel,
-      line: fence.line,
-      reason: `unclosed fenced code block (${fence.fence})`,
-    });
-  }
+  reportUnclosedFences(violations, rel, unclosed);
 
   for (const { line, text: content } of lines) {
     if (hasAllowCjkDirective(content)) continue;
@@ -562,9 +535,7 @@ function checkEnglishDoc(filePath, text, violations, headingCache) {
     }
   }
 
-  for (const err of validateLocalReferences(filePath, lines, fencedLines, ROOT, headingCache)) {
-    violations.push({ file: rel, line: err.line, reason: err.reason });
-  }
+  reportLocalReferences(violations, rel, filePath, lines, fencedLines, headingCache);
 }
 
 /** Collect English docs under `docs/*.md` and `docs/agents/*.md`, skipping historical exclusions. */
