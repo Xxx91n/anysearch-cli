@@ -83,6 +83,7 @@ jobs:
             if merge_err=$(git merge-base "$PR_BASE_SHA" HEAD 2>&1 >/dev/null); then
               node scripts/check-docs-hygiene.mjs --base "$PR_BASE_SHA"
             else
+              merge_err="$(printf '%s' "$merge_err" | tr '\r\n' ' ')"
               echo "::warning::PR base $PR_BASE_SHA is unavailable (${merge_err:-git merge-base failed}); skipping one-sided README diff check"
               node scripts/check-docs-hygiene.mjs
             fi

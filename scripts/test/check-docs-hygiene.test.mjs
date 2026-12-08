@@ -530,20 +530,22 @@ test("English docs: allows single-line docs-hygiene:allow-cjk, handles frontmatt
     "docs/bad.md": [
       "---",
       "title: Bad",
+      "owner: docs",
       "---",
       "",
       "# Bad",
       "",
       "<!-- 普通中文注释必须报错 -->",
       "Fullwidth comma，here.",
-      "Inline `<!--` must not mute [broken](docs/nope.md) after it.",
+      "Inline `<!--` must not mute [broken](docs/nope.md) or [fm-not-heading](#owner-docs) after it.",
       "",
     ].join("\n"),
   });
 
   const badRes = runCheck({ root });
   assert.equal(badRes.status, 1);
-  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:7: non-English CJK/);
   assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:8: non-English CJK/);
-  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:9: broken local link target "docs\/nope\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:9: non-English CJK/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: broken local link target "docs\/nope\.md"/);
+  assert.match(badRes.stdout, /\[FAIL\] docs\/bad\.md:10: broken anchor "#owner-docs"/);
 });
