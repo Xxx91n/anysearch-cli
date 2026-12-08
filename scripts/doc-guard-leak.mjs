@@ -56,7 +56,15 @@ export function findDocGuardLeaks(rootDir, options = {}) {
 
   while (stack.length > 0) {
     const current = stack.pop();
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch (err) {
+      const relDir = path.relative(rootDir, current).replace(/\\/g, "/") || ".";
+      problems.push(`${relDir}: unreadable directory (${err instanceof Error ? err.message : String(err)})`);
+      continue;
+    }
+    for (const entry of entries) {
       const full = path.join(current, entry.name);
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (entry.isDirectory()) {
