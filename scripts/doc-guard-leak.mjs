@@ -47,8 +47,11 @@ export function findDocGuardLeaks(rootDir, options = {}) {
   }
 
   const visitedDirs = new Set();
-  const realRoot = fs.realpathSync(rootDir);
-  visitedDirs.add(realRoot);
+  try {
+    visitedDirs.add(fs.realpathSync(rootDir));
+  } catch (err) {
+    return [`${rootDir}: unreadable root directory (${err instanceof Error ? err.message : String(err)})`];
+  }
   const stack = [rootDir];
 
   while (stack.length > 0) {
@@ -58,10 +61,14 @@ export function findDocGuardLeaks(rootDir, options = {}) {
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (entry.isDirectory()) {
         if (!skipDirs.has(entry.name)) {
-          const realDir = fs.realpathSync(full);
-          if (!visitedDirs.has(realDir)) {
-            visitedDirs.add(realDir);
-            stack.push(full);
+          try {
+            const realDir = fs.realpathSync(full);
+            if (!visitedDirs.has(realDir)) {
+              visitedDirs.add(realDir);
+              stack.push(full);
+            }
+          } catch (err) {
+            problems.push(`${rel}: unreadable directory (${err instanceof Error ? err.message : String(err)})`);
           }
         }
         continue;

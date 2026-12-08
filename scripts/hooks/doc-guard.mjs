@@ -468,8 +468,8 @@ function extractDownloadTargets(args, { shortOut, longOut, shortRemote = null, l
   const targets = [];
   let explicitOut = false;
   let useRemoteName = defaultRemote;
-  const attachedRe = new RegExp(`^-[a-zA-Z]*${shortOut}(.*)$`);
-  const remoteRe = shortRemote ? new RegExp(`^-[a-zA-Z]*${shortRemote}[a-zA-Z]*$`) : null;
+  const attachedRe = new RegExp(`^-[sSLkifnqrvca]*?${shortOut}(.*)$`);
+  const remoteRe = shortRemote ? new RegExp(`^-[sSLkifnqrvca]*${shortRemote}[sSLkifnqrvca]*$`) : null;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -695,6 +695,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
       } else if (sub === "apply") {
         let sawPatchSource = false;
         let readsStdin = false;
+        const APPLY_VALUE_FLAGS = new Set(["-p", "-C", "--directory", "--exclude", "--whitespace"]);
         const checkInclude = (val) => {
           if (!isInsideRepo(gitDir, repoRoot)) return;
           const hit =
@@ -708,6 +709,8 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
             checkInclude(subArgs[++i]);
           } else if (arg.startsWith("--include=")) {
             checkInclude(arg.slice("--include=".length));
+          } else if (APPLY_VALUE_FLAGS.has(arg) && subArgs[i + 1]) {
+            i++;
           } else if (arg === "-") {
             readsStdin = true;
           } else if (!arg.startsWith("-")) {
@@ -751,6 +754,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
     }
     if (rawCmd === "patch") {
       let sawPatchSource = false;
+      const PATCH_VALUE_FLAGS = new Set(["-p", "-d", "-F", "-g", "-r", "-B", "-Y", "-z", "-V"]);
       for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         if ((arg === "-i" || arg === "--input") && args[i + 1]) {
@@ -759,6 +763,8 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
         } else if (arg.startsWith("--input=")) {
           sawPatchSource = true;
           scanUnifiedDiffFile(arg.slice("--input=".length), cwd, repoRoot, matched);
+        } else if (PATCH_VALUE_FLAGS.has(arg) && args[i + 1]) {
+          i++;
         } else if (!arg.startsWith("-")) {
           sawPatchSource = true;
           checkToken(arg);
