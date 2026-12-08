@@ -39,7 +39,7 @@ The package ships `ans`, `ans-mcp`, `ans-plugin-server`, and `ans-hook-*` comman
 
 - Node.js >= 22.19.0 (source builds pin pnpm 11.24.0 via `packageManager`)
 - At least one reachable search provider (`ans recommend` only reads local domain files and needs no key):
-  - `EXA_API_KEY` — Exa (supports domain pre-filter; free quota works without a key)
+  - `EXA_API_KEY` — Exa (domain pre-filter with a key; free quota works without one, post-filter only)
   - `TAVILY_API_KEY` — Tavily (supports domain pre-filter; free quota works by default)
   - `ANYSEARCH_API_KEY` — anysearch MCP (optional; free quota works, post-filter only)
 
@@ -118,7 +118,7 @@ flowchart LR
 - **`anysearch` cannot pre-filter by hostname**: its MCP `domain` parameter is a vertical-routing enum, so hostname filtering runs after results return. The adapter wires `search` and `extract` (used by internal page fetch); `get_sub_domains`, `batch_search`, and `score` are not wired.
 - **`query_knowledge` returns empty by default**: all shipped domains default to `rag.adapter = "none"`. Enabling `fts` reads the store-wide shared research database rather than a single session.
 - **MCP protocol negotiation**: `2026-07-28` clients negotiate down to `2025-11-25`, and stateless HTTP calls without per-request client identity record `mcp_unknown`.
-- **macOS forced-exit `libc++abi` aborts**: a forced `process.exit()` while native objects remain alive can still abort and mask exit codes; automation should read `--json` or `structuredContent.abstain`.
+- **macOS forced-exit `libc++abi` aborts**: a forced `process.exit()` while native objects remain alive can abort; automation should read `--json` or `structuredContent.abstain` instead of relying on exit codes alone.
 
 Full list and history: [docs/limitations.md](docs/limitations.md).
 

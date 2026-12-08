@@ -39,7 +39,7 @@ ans memory backfill-vectors                         # 首次运行把约 130 MB 
 
 - Node.js >= 22.19.0（从源码构建通过 `packageManager` 锁定 pnpm 11.24.0）
 - 至少有一个能连上的信息源（`ans recommend` 只读本地领域文件，不需要 key）：
-  - `EXA_API_KEY`：Exa（支持搜前按域名筛；没配 key 也能用免费额度）
+  - `EXA_API_KEY`：Exa（配 key 时支持搜前按域名筛；没配 key 可用免费额度，仅搜后筛）
   - `TAVILY_API_KEY`：Tavily（支持搜前按域名筛；默认可用免费额度）
   - `ANYSEARCH_API_KEY`：anysearch MCP（可选；可用免费额度，只能在搜完后筛）
 
@@ -118,7 +118,7 @@ flowchart LR
 - **`anysearch` 不能在搜前按域名筛**：它的 MCP `domain` 参数是垂直路由枚举，域名白名单只能在搜完后筛。适配器已接 `search` 和 `extract`（供内部 `fetch` 读页使用），`get_sub_domains`、`batch_search` 和 `score` 未接入。
 - **`query_knowledge` 默认返回空结果**：所有内置领域默认都是 `rag.adapter = "none"`。开启 `fts` 后读的是整个 store 共用的调研资料库，而不是单次会话。
 - **MCP 协议协商**：`2026-07-28` 客户端会协商降级到 `2025-11-25`；无状态 HTTP 下单次请求没有独立客户端身份时记为 `mcp_unknown`。
-- **macOS 强行退出时可能触发 `libc++abi` 中止**：若进程里还有原生对象活着时强行 `process.exit()`，仍可能中止并盖掉退出码；自动化脚本应读 `--json` 或 `structuredContent.abstain`。
+- **macOS 强行退出时可能触发 `libc++abi` 中止**：若进程里还有原生对象活着时强行 `process.exit()`，仍可能中止；自动化脚本应读 `--json` 或 `structuredContent.abstain`，不要只看退出码。
 
 完整限制与背景记录见 [docs/limitations.md](docs/limitations.md)。
 
