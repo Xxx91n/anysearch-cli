@@ -8,19 +8,24 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { findDocGuardLeaks } from "../doc-guard-leak.mjs";
+import { findDocGuardLeaks, PRODUCT_PACKAGE_DIRS } from "../doc-guard-leak.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const GUARD_SCRIPT = path.join(REPO_ROOT, "scripts", "hooks", "doc-guard.mjs");
 
-function runGuard({ host, payload, cwd = REPO_ROOT, env = {}, scriptPath = GUARD_SCRIPT }) {
+function runGuard({ host, payload, cwd = REPO_ROOT, env = {}, scriptPath = GUARD_SCRIPT, hostFlagStyle = "space" }) {
   const input = typeof payload === "string" ? payload : JSON.stringify(payload);
   const mergedEnv = { ...process.env, ...env };
   if (!("ANS_ALLOW_CORE_DOCS" in env)) {
     delete mergedEnv.ANS_ALLOW_CORE_DOCS;
   }
-  const result = spawnSync(process.execPath, [scriptPath, "--host", host], {
+  const hostArgs = host === null
+    ? []
+    : hostFlagStyle === "equals"
+      ? [`--host=${host}`]
+      : ["--host", host];
+  const result = spawnSync(process.execPath, [scriptPath, ...hostArgs], {
     cwd,
     input,
     encoding: "utf8",
@@ -44,8 +49,6 @@ function makeTempRepo(prefix = "doc-guard-test-") {
   fs.writeFileSync(path.join(dir, "CHANGELOG.md"), "# changelog\n", "utf8");
   fs.writeFileSync(path.join(dir, "apps", "plugin", "AGENTS.md"), "# plugin\n", "utf8");
   fs.copyFileSync(GUARD_SCRIPT, path.join(dir, "scripts", "hooks", "doc-guard.mjs"));
-  fs.copyFileSync(path.join(REPO_ROOT, ".agents", "hooks.json"), path.join(dir, ".agents", "hooks.json"));
-  fs.copyFileSync(path.join(REPO_ROOT, ".claude", "settings.json"), path.join(dir, ".claude", "settings.json"));
   return dir;
 }
 
@@ -139,10 +142,10 @@ test("all 4 hosts block protected core docs and guard files with exact protocol 
   }
 });
 
-test("legacy Antigravity tool names (write_to_file / replace_file_content) are caught", () => {
+test("legacy Antigravity tool names (write_to_file / replace_file_content / multi_replace_file_content) are caught", () => {
   const repo = makeTempRepo();
   try {
-    for (const toolName of ["write_to_file", "replace_file_content"]) {
+    for (const toolName of ["write_to_file", "replace_file_content", "multi_replace_file_content"]) {
       const out = runGuard({
         host: "antigravity",
         cwd: path.join(repo, ".agents"),
@@ -196,12 +199,13 @@ test("unprotected files (apps/plugin/AGENTS.md, CHANGELOG.md, source files) pass
   }
 });
 
-test("shell commands: obvious writes are caught, pure reads and subpackage writes pass", () => {
+test("shell commands: writes, ancestor removals, and git overwrites are caught; pure reads and subpackage writes pass", () => {
   const repo = makeTempRepo();
   try {
     const blockedCommands = [
       "echo hi > README.md",
       "echo hi>README.md",
+      "echo hi >& README.md",
       "echo hi >> GLOSSARY.md",
       "printf 'x' | tee AGENTS.md",
       "printf 'x' | tee -a README.zh-CN.md",
@@ -209,7 +213,17 @@ test("shell commands: obvious writes are caught, pure reads and subpackage write
       "cp /tmp/foo README.md",
       "cp -t . /tmp/README.md",
       "mv README.md README.bak",
+      "mv scripts /tmp/moved-scripts",
       "rm scripts/hooks/doc-guard.mjs",
+      "rm -rf scripts",
+      "git checkout -- README.md",
+      "git restore README.md",
+      "dd if=/dev/zero of=README.md count=1",
+      "curl -s -o README.md https://example.com",
+      "wget -q -O AGENTS.md https://example.com",
+      "Set-Content README.md x",
+      "Out-File -FilePath AGENTS.md",
+      "cd scripts && echo hi > hooks/doc-guard.mjs",
       "node -e \"fs.writeFileSync('AGENTS.md', 'x')\"",
       "node -e 'fs.writeFileSync(\"AGENTS.md\", \"x\")'",
       "python3 -c \"open('README.md', 'w').write('x')\"",
@@ -245,13 +259,16 @@ test("shell commands: obvious writes are caught, pure reads and subpackage write
       "cat README.md",
       "rg foo AGENTS.md",
       'rg "a > README.md" src/',
+      "grep a\\>b README.md",
       "grep bar GLOSSARY.md",
       "head -n 20 README.zh-CN.md",
       "tail -n 10 AGENTS.md",
       "git diff README.md",
       "git log -n 5 -- AGENTS.md",
       "git status -sb",
+      "git checkout -b feat/new-branch",
       "echo hi >> apps/plugin/AGENTS.md",
+      "cd apps/plugin && echo hi > AGENTS.md",
       "sed -i 's/a/b/' apps/plugin/AGENTS.md",
       "echo hi > CHANGELOG.md",
     ];
@@ -285,12 +302,13 @@ test("shell commands: obvious writes are caught, pure reads and subpackage write
   }
 });
 
-test("Windows backslash paths, case-insensitivity, and Codex apply_patch Move to", () => {
+test("Windows backslash/drive paths, --host=equals form, and Codex apply_patch Move to", () => {
   const repo = makeTempRepo();
   try {
-    // Backslashes + lowercase on nested guard path
+    // Backslashes + lowercase on nested guard path + `--host=claude` flag style
     const claudeOut = runGuard({
       host: "claude",
+      hostFlagStyle: "equals",
       cwd: repo,
       env: { DOC_GUARD_ROOT: repo },
       payload: {
@@ -301,6 +319,24 @@ test("Windows backslash paths, case-insensitivity, and Codex apply_patch Move to
       },
     });
     assert.equal(JSON.parse(claudeOut).hookSpecificOutput.permissionDecision, "ask");
+
+    // Windows drive-letter path normalized against a matching Windows root
+    const winRoot = process.platform === "win32" ? repo : "C:\\repo";
+    const winTarget = process.platform === "win32"
+      ? path.join(repo, "readme.md").replace(/\//g, "\\")
+      : "C:\\repo\\readme.md";
+    const driveOut = runGuard({
+      host: "claude",
+      cwd: repo,
+      env: { DOC_GUARD_ROOT: winRoot },
+      payload: {
+        hook_event_name: "PreToolUse",
+        tool_name: "Edit",
+        tool_input: { file_path: winTarget },
+        cwd: winRoot,
+      },
+    });
+    assert.equal(JSON.parse(driveOut).hookSpecificOutput.permissionDecision, "ask");
 
     // Codex apply_patch moving an ordinary file onto a protected core doc
     const codexOut = runGuard({
@@ -349,7 +385,7 @@ test("symlink pointing to a protected root doc is caught via realpath", (t) => {
   }
 });
 
-test("Antigravity works from .agents/ cwd inside a spaced repository path (#358)", () => {
+test("Antigravity resolves repo root when run from .agents/ inside a spaced path", () => {
   const repo = makeTempRepo("doc guard spaced ");
   try {
     const agentsDir = path.join(repo, ".agents");
@@ -406,7 +442,7 @@ test("ANS_ALLOW_CORE_DOCS=1 bypasses guard on all 4 hosts", () => {
   }
 });
 
-test("malformed JSON and empty stdin fail open without stalling any host", () => {
+test("malformed JSON, empty stdin, and unknown --host fail open with diagnostics", () => {
   for (const badInput of ["{not-json", ""]) {
     const agyOut = runGuard({ host: "antigravity", payload: badInput });
     assert.deepEqual(JSON.parse(agyOut), { decision: "allow" });
@@ -416,30 +452,52 @@ test("malformed JSON and empty stdin fail open without stalling any host", () =>
       assert.equal(out, "", `${host} must fail open on bad stdin`);
     }
   }
+
+  const badHost = spawnSync(process.execPath, [GUARD_SCRIPT, "--host", "clade"], {
+    cwd: REPO_ROOT,
+    input: "{}",
+    encoding: "utf8",
+  });
+  assert.equal(badHost.status, 0);
+  assert.equal(badHost.stdout, "");
+  assert.match(badHost.stderr, /unknown or missing --host/i);
 });
 
-test("committed repo hook configs use isolated keys and valid commands", () => {
+test("committed repo hook configs use isolated keys, expected matchers, and valid commands", () => {
   const agy = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".agents", "hooks.json"), "utf8"));
   assert.ok("repo-doc-guard" in agy, ".agents/hooks.json must use dedicated top-level key repo-doc-guard");
   assert.ok(!("anysearch" in agy), ".agents/hooks.json must not collide with product anysearch key");
+  const agyEntry = agy["repo-doc-guard"].PreToolUse[0];
   assert.equal(
-    agy["repo-doc-guard"].PreToolUse[0].hooks[0].command,
+    agyEntry.matcher,
+    "write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+  );
+  assert.equal(
+    agyEntry.hooks[0].command,
     "node ../scripts/hooks/doc-guard.mjs --host antigravity",
   );
 
   const claude = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".claude", "settings.json"), "utf8"));
-  const preToolUse = claude.hooks.PreToolUse;
-  assert.equal(preToolUse.length, 1);
-  assert.equal(preToolUse[0].hooks.length, 1);
-  assert.equal(preToolUse[0].hooks[0].command, "node scripts/hooks/doc-guard.mjs --host claude");
+  const docGuardGroup = claude.hooks.PreToolUse.find((group) =>
+    Array.isArray(group.hooks) &&
+    group.hooks.some((h) => h.command === "node scripts/hooks/doc-guard.mjs --host claude"),
+  );
+  assert.ok(docGuardGroup, ".claude/settings.json must contain a doc-guard PreToolUse matcher group");
+  assert.equal(docGuardGroup.matcher, "Edit|Write|MultiEdit|Bash");
+  assert.equal(docGuardGroup.hooks.length, 1, "doc-guard matcher group must not mix other hooks");
 });
 
-test("findDocGuardLeaks catches leaked files and references, and real product packages are clean", () => {
+test("findDocGuardLeaks catches leaked files, references, missing dirs, and extensionless files; ship-gate wires it", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-leak-"));
   try {
     fs.mkdirSync(path.join(tmp, "clean", "dist"), { recursive: true });
     fs.writeFileSync(path.join(tmp, "clean", "dist", "index.js"), "export const ok = 1;\n", "utf8");
     assert.deepEqual(findDocGuardLeaks(path.join(tmp, "clean")), []);
+
+    // Non-existent directory must report a problem, never silently pass.
+    const missing = findDocGuardLeaks(path.join(tmp, "does-not-exist"));
+    assert.equal(missing.length, 1);
+    assert.match(missing[0], /directory does not exist/);
 
     fs.mkdirSync(path.join(tmp, "bad-file", "scripts", "hooks"), { recursive: true });
     fs.writeFileSync(path.join(tmp, "bad-file", "scripts", "hooks", "doc-guard.mjs"), "// leak\n", "utf8");
@@ -448,16 +506,26 @@ test("findDocGuardLeaks catches leaked files and references, and real product pa
     fs.mkdirSync(path.join(tmp, "bad-ref", "dist"), { recursive: true });
     fs.writeFileSync(path.join(tmp, "bad-ref", "dist", "index.js"), 'const k = "repo-doc-guard";\n', "utf8");
     assert.equal(findDocGuardLeaks(path.join(tmp, "bad-ref")).length, 1);
+
+    // Extensionless file (e.g. bin script / LICENSE) containing reference must also be caught.
+    fs.mkdirSync(path.join(tmp, "bad-bin", "bin"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-bin", "bin", "ans"), "#!/bin/sh\necho doc-guard.mjs\n", "utf8");
+    assert.equal(findDocGuardLeaks(path.join(tmp, "bad-bin")).length, 1);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 
-  // Real source/publish trees of the 3 product packages must have zero doc-guard leaks.
+  // Real source/publish trees of product packages must have zero doc-guard leaks.
   // Skip `test` (which holds host-wiring coexistence tests) and `node_modules`.
-  for (const pkgRel of ["apps/cli", "apps/plugin", "apps/dsh-plugin"]) {
+  for (const pkgRel of PRODUCT_PACKAGE_DIRS) {
     const leaks = findDocGuardLeaks(path.join(REPO_ROOT, pkgRel), {
       skipDirs: ["node_modules", ".git", "test"],
     });
     assert.deepEqual(leaks, [], `${pkgRel} must not contain doc-guard files or references`);
   }
+
+  // Guard against accidental un-wiring in scripts/ship-gate.mjs.
+  const shipGateSrc = fs.readFileSync(path.join(REPO_ROOT, "scripts", "ship-gate.mjs"), "utf8");
+  assert.match(shipGateSrc, /import\s+\{\s*findDocGuardLeaks\s*\}\s+from\s+["']\.\/doc-guard-leak\.mjs["']/);
+  assert.match(shipGateSrc, /findDocGuardLeaks\(pkgDir\)/);
 });

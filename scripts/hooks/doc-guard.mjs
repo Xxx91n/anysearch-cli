@@ -21,6 +21,8 @@
 // contributor-only repo guards strictly out of published npm packages (#768).
 // Design: repo-local configs only — only `.agents/hooks.json` and
 // `.claude/settings.json` are committed; user global host configs are untouched.
+// Design: shell inspection is a lightweight tripwire for accidental writes —
+// deterministic CI (`scripts/check-docs-hygiene.mjs`) remains the hard backstop.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -40,6 +42,17 @@ const PROTECTED_LIST = [
 ];
 const PROTECTED_EXACT = new Set(PROTECTED_LIST);
 const PROTECTED_LOWER = new Map(PROTECTED_LIST.map((rel) => [rel.toLowerCase(), rel]));
+
+const FILE_EDIT_TOOLS = new Set([
+  "edit",
+  "write",
+  "multiedit",
+  "write_file",
+  "edit_file",
+  "write_to_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+]);
 
 const SHELL_TOOLS = new Set([
   "bash",
@@ -68,7 +81,6 @@ const HOST_POLICIES = {
   },
   claude: {
     fallbackToRepoRoot: false,
-    allowOutput: () => null,
     guardOutput: (fileList) => ({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -79,7 +91,6 @@ const HOST_POLICIES = {
   },
   codebuddy: {
     fallbackToRepoRoot: false,
-    allowOutput: () => null,
     guardOutput: (fileList) => ({
       hookSpecificOutput: {
         permissionDecision: "ask",
@@ -89,7 +100,6 @@ const HOST_POLICIES = {
   },
   codex: {
     fallbackToRepoRoot: false,
-    allowOutput: () => null,
     guardOutput: (fileList) => ({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -158,11 +168,14 @@ function normalizeRelativeToRoot(rawPath, baseDir, repoRoot) {
   if (!trimmed) return null;
 
   const isWinStyle = trimmed.includes("\\") || isWindowsDrivePath(trimmed);
-  const slashNorm = toPosixSlashes(trimmed);
+  const slashNorm = toPosixSlashes(trimmed).replace(/\/+$/, "") || "/";
 
   // Handle cross-platform Windows absolute paths when running on POSIX tests.
   if (process.platform !== "win32" && isWindowsDrivePath(slashNorm)) {
     const normRoot = toPosixSlashes(repoRoot).replace(/\/+$/, "");
+    if (slashNorm.toLowerCase() === normRoot.toLowerCase()) {
+      return { rel: ".", caseInsensitive: true };
+    }
     if (slashNorm.toLowerCase().startsWith(normRoot.toLowerCase() + "/")) {
       return { rel: slashNorm.slice(normRoot.length + 1), caseInsensitive: true };
     }
@@ -175,22 +188,44 @@ function normalizeRelativeToRoot(rawPath, baseDir, repoRoot) {
 
   const realCandidate = realpathBestEffort(candidate);
   const rel = path.relative(repoRoot, realCandidate);
-  if (!rel || rel === "." || rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (rel === "" || rel === ".") {
+    return { rel: ".", caseInsensitive: process.platform === "win32" || isWinStyle };
+  }
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
     return null;
   }
   return {
-    rel: toPosixSlashes(rel).replace(/^\.\//, ""),
+    rel: toPosixSlashes(rel).replace(/^\.\//, "").replace(/\/+$/, ""),
     caseInsensitive: process.platform === "win32" || isWinStyle,
   };
 }
 
 function matchProtectedPath(rawPath, baseDir, repoRoot) {
   const info = normalizeRelativeToRoot(rawPath, baseDir, repoRoot);
-  if (!info) return null;
+  if (!info || info.rel === ".") return null;
   if (info.caseInsensitive) {
     return PROTECTED_LOWER.get(info.rel.toLowerCase()) ?? null;
   }
   return PROTECTED_EXACT.has(info.rel) ? info.rel : null;
+}
+
+// Used only for destructive/directory-moving commands (`rm`, `mv`, `del`, etc.)
+// so `rm -rf scripts` or `mv scripts /tmp` cannot wipe protected guard files.
+function matchProtectedOrAncestor(rawPath, baseDir, repoRoot) {
+  const info = normalizeRelativeToRoot(rawPath, baseDir, repoRoot);
+  if (!info) return null;
+  if (info.rel === ".") return PROTECTED_LIST[0];
+  const exact = info.caseInsensitive
+    ? PROTECTED_LOWER.get(info.rel.toLowerCase())
+    : (PROTECTED_EXACT.has(info.rel) ? info.rel : null);
+  if (exact) return exact;
+
+  const prefix = (info.caseInsensitive ? info.rel.toLowerCase() : info.rel) + "/";
+  for (const target of PROTECTED_LIST) {
+    const cmp = info.caseInsensitive ? target.toLowerCase() : target;
+    if (cmp.startsWith(prefix)) return target;
+  }
+  return null;
 }
 
 function extractPatchTargets(patchText) {
@@ -203,6 +238,12 @@ function extractPatchTargets(patchText) {
     if (filePath) targets.push(filePath);
   }
   return targets;
+}
+
+function isEscapedAt(text, index) {
+  let backslashes = 0;
+  for (let j = index - 1; j >= 0 && text[j] === "\\"; j--) backslashes++;
+  return backslashes % 2 === 1;
 }
 
 function tokenizeSimple(segment) {
@@ -223,28 +264,31 @@ function splitShellSegments(command) {
     const ch = command[i];
     if (quote) {
       current += ch;
-      if (ch === quote && (quote === "'" || command[i - 1] !== "\\")) {
+      if (ch === quote && (quote === "'" || !isEscapedAt(command, i))) {
         quote = "";
       }
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if ((ch === "'" || ch === '"') && !isEscapedAt(command, i)) {
       quote = ch;
       current += ch;
       continue;
     }
-    if (ch === "\n" || ch === ";") {
+    if ((ch === "\n" || ch === ";") && !isEscapedAt(command, i)) {
       if (current.trim()) segments.push(current.trim());
       current = "";
       continue;
     }
-    if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
+    if (
+      !isEscapedAt(command, i) &&
+      ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|"))
+    ) {
       if (current.trim()) segments.push(current.trim());
       current = "";
       i++;
       continue;
     }
-    if (ch === "|") {
+    if (ch === "|" && !isEscapedAt(command, i)) {
       if (current.trim()) segments.push(current.trim());
       current = "";
       continue;
@@ -255,8 +299,11 @@ function splitShellSegments(command) {
   return segments;
 }
 
-// Quote-aware redirection extraction: catches `echo hi>README.md` without spaces
-// and ignores `>` inside quoted search patterns like `rg "a > README.md" src/`.
+// Quote- and escape-aware redirection extraction:
+// - catches `echo hi>README.md` and `echo x >& README.md`
+// - ignores `>` inside quoted search patterns (`rg "a > README.md" src/`)
+//   and backslash-escaped `>` (`grep a\>b README.md`)
+// - only treats `>&` as fd duplication when followed directly by a digit or `-` (`2>&1`, `>&-`).
 function extractRedirections(segment) {
   const targets = [];
   let stripped = "";
@@ -266,20 +313,20 @@ function extractRedirections(segment) {
     const ch = segment[i];
     if (quote) {
       stripped += ch;
-      if (ch === quote && (quote === "'" || segment[i - 1] !== "\\")) {
+      if (ch === quote && (quote === "'" || !isEscapedAt(segment, i))) {
         quote = "";
       }
       i++;
       continue;
     }
-    if (ch === "'" || ch === '"') {
+    if ((ch === "'" || ch === '"') && !isEscapedAt(segment, i)) {
       quote = ch;
       stripped += ch;
       i++;
       continue;
     }
-    if (ch === ">") {
-      // Trim optional fd prefix (`1`, `2`, `&`) immediately before `>` when standalone.
+    if (ch === ">" && !isEscapedAt(segment, i)) {
+      // Trim optional standalone fd prefix (`1`, `2`, `&`) immediately before `>`.
       if (stripped.length > 0 && /[0-9&]/.test(stripped[stripped.length - 1])) {
         const prev = stripped.length >= 2 ? stripped[stripped.length - 2] : " ";
         if (/\s/.test(prev)) {
@@ -287,13 +334,17 @@ function extractRedirections(segment) {
         }
       }
       i++;
-      if (segment[i] === ">" || segment[i] === "|") i++;
-      // Skip `&2` style fd duplication (`2>&1`).
-      if (segment[i] === "&") {
+      if (segment[i] === ">" || segment[i] === "|") {
         i++;
-        while (i < segment.length && !/\s/.test(segment[i])) i++;
-        stripped += " ";
-        continue;
+      } else if (segment[i] === "&") {
+        // `>&1` / `>&2` / `>&-` is fd duplication; `>& file` writes stdout+stderr to `file`.
+        if (i + 1 < segment.length && /[0-9-]/.test(segment[i + 1])) {
+          i++;
+          while (i < segment.length && !/\s/.test(segment[i])) i++;
+          stripped += " ";
+          continue;
+        }
+        i++;
       }
       while (i < segment.length && /\s/.test(segment[i])) i++;
       let token = "";
@@ -341,6 +392,10 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
     const hit = matchProtectedPath(token, cwd, repoRoot);
     if (hit) matched.add(hit);
   };
+  const checkDestructiveToken = (token) => {
+    const hit = matchProtectedOrAncestor(token, cwd, repoRoot);
+    if (hit) matched.add(hit);
+  };
 
   for (const segment of splitShellSegments(command)) {
     const trimmed = segment.trim();
@@ -358,7 +413,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       continue;
     }
 
-    // 2. Quote-aware shell output redirections: >, >>, 1>, 2>, &>, >|
+    // 2. Quote- and escape-aware shell output redirections: >, >>, 1>, 2>, &>, >&, >|
     const { targets: redirTargets, stripped: withoutRedir } = extractRedirections(trimmed);
     for (const target of redirTargets) checkToken(target);
 
@@ -394,6 +449,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
 
     // 5. cp / mv / install: supports both `<src...> <dest>` and `-t <dir> <src...>`.
     if (rawCmd === "cp" || rawCmd === "mv" || rawCmd === "install" || rawCmd === "copy-item" || rawCmd === "move-item") {
+      const isMove = rawCmd === "mv" || rawCmd === "move-item";
       let targetDir = null;
       const positional = [];
       for (let i = 0; i < args.length; i++) {
@@ -408,26 +464,25 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       }
       if (targetDir) {
         for (const src of positional) {
-          if (rawCmd === "mv" || rawCmd === "move-item") checkToken(src);
+          if (isMove) checkDestructiveToken(src);
           checkToken(path.join(targetDir, path.basename(toPosixSlashes(src))));
         }
       } else if (positional.length >= 2) {
         const dest = positional[positional.length - 1];
+        const sources = positional.slice(0, -1);
         checkToken(dest);
-        if (rawCmd === "mv" || rawCmd === "move-item") {
-          for (const src of positional.slice(0, -1)) checkToken(src);
-        }
-        for (const src of positional.slice(0, -1)) {
+        for (const src of sources) {
+          if (isMove) checkDestructiveToken(src);
           checkToken(path.join(dest, path.basename(toPosixSlashes(src))));
         }
       }
       continue;
     }
 
-    // 6. Destructive file commands: rm / unlink / truncate / del / Remove-Item
+    // 6. Destructive file/directory commands: rm / unlink / truncate / del / Remove-Item
     if (rawCmd === "rm" || rawCmd === "unlink" || rawCmd === "truncate" || rawCmd === "del" || rawCmd === "erase" || rawCmd === "remove-item") {
       for (const arg of args) {
-        if (!arg.startsWith("-")) checkToken(arg);
+        if (!arg.startsWith("-")) checkDestructiveToken(arg);
       }
       continue;
     }
@@ -437,8 +492,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       for (let i = 0; i < args.length; i++) {
         const arg = args[i];
         if (/^-(?:path|literalpath|filepath)$/i.test(arg) && args[i + 1]) {
-          checkToken(args[i + 1]);
-          i++;
+          checkToken(args[++i]);
         } else if (!arg.startsWith("-")) {
           checkToken(arg);
         }
@@ -446,7 +500,63 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot) {
       continue;
     }
 
-    // 8. Inline node / python / perl / pwsh write tripwire.
+    // 8. git working-tree overwrite subcommands (`git checkout`, `git restore`, `git apply`).
+    if (rawCmd === "git") {
+      let gitIdx = 0;
+      let gitDir = cwd;
+      while (gitIdx < args.length && args[gitIdx].startsWith("-")) {
+        if (args[gitIdx] === "-C" && args[gitIdx + 1]) {
+          const next = toPosixSlashes(args[++gitIdx]);
+          gitDir = path.isAbsolute(next) ? path.resolve(next) : path.resolve(gitDir, next);
+        }
+        gitIdx++;
+      }
+      const sub = (args[gitIdx] ?? "").toLowerCase();
+      if (sub === "checkout" || sub === "restore" || sub === "apply") {
+        for (const arg of args.slice(gitIdx + 1)) {
+          if (arg === "--" || arg.startsWith("-")) continue;
+          const hit = matchProtectedPath(arg, gitDir, repoRoot);
+          if (hit) matched.add(hit);
+        }
+      }
+      continue;
+    }
+
+    // 9. dd / curl / wget / patch file writers.
+    if (rawCmd === "dd") {
+      for (const arg of args) {
+        if (arg.startsWith("of=")) checkToken(arg.slice(3));
+      }
+      continue;
+    }
+    if (rawCmd === "curl") {
+      for (let i = 0; i < args.length; i++) {
+        if ((args[i] === "-o" || args[i] === "--output") && args[i + 1]) {
+          checkToken(args[++i]);
+        } else if (args[i].startsWith("--output=")) {
+          checkToken(args[i].slice("--output=".length));
+        }
+      }
+      continue;
+    }
+    if (rawCmd === "wget") {
+      for (let i = 0; i < args.length; i++) {
+        if ((args[i] === "-O" || args[i] === "--output-document") && args[i + 1]) {
+          checkToken(args[++i]);
+        } else if (args[i].startsWith("--output-document=")) {
+          checkToken(args[i].slice("--output-document=".length));
+        }
+      }
+      continue;
+    }
+    if (rawCmd === "patch") {
+      for (const arg of args) {
+        if (!arg.startsWith("-")) checkToken(arg);
+      }
+      continue;
+    }
+
+    // 10. Inline node / python / perl / pwsh write tripwire.
     if (rawCmd === "node" || rawCmd === "python" || rawCmd === "python3" || rawCmd === "perl" || rawCmd === "ruby" || rawCmd === "pwsh" || rawCmd === "powershell") {
       if (SCRIPT_WRITE_HINT.test(trimmed)) {
         for (const literal of extractScriptLiteralPaths(trimmed)) {
@@ -489,16 +599,7 @@ function findMatchedProtectedFiles(stdin, policy, repoRoot) {
   };
 
   // File-editing tools across Claude, CodeBuddy, Antigravity (current + legacy), and Codex.
-  if (
-    lowerTool === "edit" ||
-    lowerTool === "write" ||
-    lowerTool === "multiedit" ||
-    lowerTool === "write_file" ||
-    lowerTool === "edit_file" ||
-    lowerTool === "write_to_file" ||
-    lowerTool === "replace_file_content" ||
-    lowerTool === "multi_replace_file_content"
-  ) {
+  if (FILE_EDIT_TOOLS.has(lowerTool)) {
     checkPath(args.file_path);
     checkPath(args.path);
     checkPath(args.Path);
@@ -556,9 +657,14 @@ function findMatchedProtectedFiles(stdin, policy, repoRoot) {
 }
 
 function emitJson(payload) {
-  if (payload !== null) {
+  if (payload !== null && payload !== undefined) {
     process.stdout.write(JSON.stringify(payload));
   }
+}
+
+function allowAndExit(policy) {
+  emitJson(policy.allowOutput ? policy.allowOutput() : null);
+  process.exitCode = 0;
 }
 
 async function readStdin() {
@@ -573,21 +679,20 @@ async function main() {
   const host = parseHostArg(process.argv.slice(2));
   const policy = Object.hasOwn(HOST_POLICIES, host) ? HOST_POLICIES[host] : null;
   if (!policy) {
+    process.stderr.write(`[doc-guard] unknown or missing --host (${host || "empty"}); skipping guard.\n`);
     process.exitCode = 0;
     return;
   }
 
   if (process.env.ANS_ALLOW_CORE_DOCS === "1") {
-    emitJson(policy.allowOutput());
-    process.exitCode = 0;
+    allowAndExit(policy);
     return;
   }
 
   try {
     const raw = await readStdin();
     if (!raw.trim()) {
-      emitJson(policy.allowOutput());
-      process.exitCode = 0;
+      allowAndExit(policy);
       return;
     }
 
@@ -596,24 +701,21 @@ async function main() {
       parsed = JSON.parse(raw);
     } catch {
       // Fail-open on malformed JSON so the host never stalls.
-      emitJson(policy.allowOutput());
-      process.exitCode = 0;
+      allowAndExit(policy);
       return;
     }
 
     const repoRoot = defaultRepoRoot();
     const matched = findMatchedProtectedFiles(parsed, policy, repoRoot);
     if (matched.length === 0) {
-      emitJson(policy.allowOutput());
-      process.exitCode = 0;
+      allowAndExit(policy);
       return;
     }
 
     emitJson(policy.guardOutput(matched.join(", ")));
     process.exitCode = 0;
   } catch {
-    emitJson(policy.allowOutput());
-    process.exitCode = 0;
+    allowAndExit(policy);
   }
 }
 
