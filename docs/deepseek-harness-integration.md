@@ -32,7 +32,7 @@ is `@deepseek-ai/dsh-*@0.2.2-rc.1`; the bridge row remains retired
 
 Register the official MCP client bridge in the profile's user patch so the
 five `mcp__anysearch__*` tools appear on `ctx.tools`. Edit
-`$DSH_HOME/profiles/<name>/cordis.patch.yml`: <!-- machine-local: POSIX env-var 路径引用（存量合规化） @ 2026-09-22 -->
+`$DSH_HOME/profiles/<name>/cordis.patch.yml`:
 
 ```yaml
 - insert:
@@ -197,8 +197,8 @@ to inspect it. The real home directory is never written.
 
 | Scenario | What the script drives | What it asserts |
 | --- | --- | --- |
-| allow once | browser turn, click 允许一次 | `approval/decided` = `allowed-once`, the tool returns real search content |
-| reject | browser turn, click 拒绝 | outcome `rejected`, the model sees `the user rejected tool "ans_search_web"` instead of a result |
+| allow once | browser turn, click "Allow once" | `approval/decided` = `allowed-once`, the tool returns real search content |
+| reject | browser turn, click "Reject" | outcome `rejected`, the model sees `the user rejected tool "ans_search_web"` instead of a result |
 | cancel | stop the running turn while the approval panel is open | outcome `cancelled`, the model sees `tool call aborted before dispatch` |
 | no channel | `dsh headless` with the same profile | outcome `unavailable`, the model sees `requires approval, but no approval channel is available` |
 

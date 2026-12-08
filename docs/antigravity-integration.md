@@ -28,8 +28,8 @@ These facts were checked on a real host (agy 1.2.5). Do not guess them:
   PostToolUse accepts only `{}`. Context injection uses
   `injectSteps[].ephemeralMessage` on Pre/PostInvocation. A non-zero exit is a
   tool-level error, and stderr shows up to the agent.
-- **Two hook files both load**: `~/.gemini/antigravity-cli/hooks.json` and <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
-  `~/.gemini/config/hooks.json` (same-named entries are deduped). <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
+- **Two hook files both load**: `~/.gemini/antigravity-cli/hooks.json` and
+  `~/.gemini/config/hooks.json` (same-named entries are deduped).
 - **No SessionStart event**: the five events are PreToolUse, PostToolUse,
   PreInvocation, PostInvocation, and Stop. Instead, the routing card rides on
   `PreInvocation` when `invocationNum === 0`.
@@ -90,8 +90,8 @@ stalls headless turns.
 
 ## 5. Hooks — user-level `hooks.json`
 
-Both files are read: `~/.gemini/antigravity-cli/hooks.json` (preferred) and <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
-`~/.gemini/config/hooks.json`. Copy the shipped template <!-- machine-local: 用户级 ~ 路径引用（存量合规化） @ 2026-09-22 -->
+Both files are read: `~/.gemini/antigravity-cli/hooks.json` (preferred) and
+`~/.gemini/config/hooks.json`. Copy the shipped template
 `$(npm root -g)/@anysearch-cli/cli/plugin/configs/antigravity/hooks.json` into
 one of them. The top-level key (`"anysearch"`) is an arbitrary hook group
 name. If the file already exists, merge under your own names:

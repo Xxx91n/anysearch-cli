@@ -147,30 +147,44 @@
   defect, not the F-16 family. Fixed by #121 (`working-directory:
   packages/store`). The promotion clock linked to it fired (PR #174) and was
   reversed by the first full-gate run. See the prune entry above.
-- **eval 账本的锁只认「人还活着」，认不出「人卡住了」(#577)** — 两个 eval 账本
-  （skip/gain、ship override）的 sidecar 锁先探 pid 死活：探活说活着就一直不回收，
-  只有探不出来才按 5 分钟年龄回收。代价是持锁进程被挂起、停在断点、或者 pid 被无关
-  进程复用时，锁会一直留着，后来者等满重试窗口后报 `ledger lock busy`；报错里带
-  pid、锁的 `at` 和完整路径，确认那个进程不在了就删掉锁文件重跑。这条取舍是有意的：
-  旧规则会在持锁进程还活着的时候按年龄把锁删掉，让两个写入者同时改同一份账本。
-  另外，没有硬链接的文件系统（部分网络盘）会退回「先建文件再写内容」，崩在中间会短暂
-  留下一个没有身份的锁，只能按 mtime 熬到 5 分钟才被回收；有硬链接时不存在这个窗口。
-- **eval 路径只出 E3 观测报告，不再跑 D7 三连击门禁 (#591)** — golden 评测每个用例都跑在
-  即用即删的临时库上，消费轨天然缺数据（`dataAbsent` 恒为 `true`），且另有四项离线固定
-  跳过字段，3 连击在这条路上结构上不可达。因此 `packages/store/src/eval/cli.ts` 和
-  `scripts/ship-gate.mjs`（`stepMemoryEval`）已移除 eval 侧的 skip 3 连击记账与挂红分支；
-  E3 观测区字段完整性检查照常保留，`skip-ledger.json`（`@3`）继续由 `switch-run`
-  （`advanceSwitch` / `readConsumedReadings`）针对持久库读写 `state` / `actions` 并承担真实
-  消费轨的 PSI 与人工复核升级；`scripts/ship-gate.mjs` 的 `stepAccessChainVerify` 链校验
-  三连击门禁不受影响。
-- **装了包能跑通，但没证明模型判断得好不好 (#267)** — `scripts/installed-acceptance.mjs`
-  跑的是真正 npm 装出来的产品：启动装好的 MCP、跑一轮 `ans_chat` 再续一轮、
-  整理选定的材料、查内部搜索写进去的行能不能被别的会话召回、打开一个旧库。
-  它的模型是本地假端点，验的是传输、请求形状、记忆接线和记账，不验真实模型
-  的判断、真实账单和缓存命中率。整理那几条验证分支还是靠受控检查器测试加上
-  真实模型 A1—A4 那一次，这条车道没增加真实模型证据。
-  说的那个"旧库"是当前版本建好、再把后加的表删掉做出来的，不是旧版本真存下的
-  文件；没有碰 r19，也没碰任何正式实验数据。
+- **Eval ledger locks only detect dead processes, not stuck ones (#577)** —
+  the sidecar locks for both eval ledgers (skip/gain and ship override) first
+  probe whether the holding PID is alive: as long as the OS reports the PID is
+  alive, the lock is never reclaimed, and the 5-minute age timeout only applies
+  when liveness cannot be confirmed. The trade-off is that a suspended process,
+  a process paused at a debugger breakpoint, or a reused PID holds the lock
+  until retry timeout and subsequent callers fail with `ledger lock busy`. The
+  error prints the PID, lock `at` timestamp, and full path — once you verify
+  that process is gone, delete the lock file and rerun. This trade-off is
+  deliberate: the older age-only rule could delete a live writer's lock and let
+  two writers corrupt the same ledger. On filesystems without hard links (some
+  network mounts), locking falls back to create-then-write; a crash between
+  those two steps briefly leaves an anonymous lock that clears only after the
+  5-minute mtime window (hard-link filesystems do not have this window).
+- **The eval path emits the E3 observation report only, without the D7
+  three-strike gate (#591)** — each golden eval case runs on a throwaway
+  database, so the consumption track always lacks data (`dataAbsent` is always
+  `true`) and four other fields are fixed offline skips, making three
+  consecutive strikes structurally unreachable on that path. `packages/store/src/eval/cli.ts`
+  and `scripts/ship-gate.mjs` (`stepMemoryEval`) therefore removed the eval-side
+  three-strike ledger accounting and red-gate branch. E3 observation field
+  completeness checks remain intact, `skip-ledger.json` (`@3`) continues to be
+  read and written by `switch-run` (`advanceSwitch` / `readConsumedReadings`)
+  against the persistent store for real consumption-track PSI and human review
+  escalation, and `scripts/ship-gate.mjs`'s `stepAccessChainVerify` three-strike
+  chain gate is unaffected.
+- **Installed-package acceptance proves wiring, not model judgment (#267)** —
+  `scripts/installed-acceptance.mjs` exercises the real npm-installed product:
+  booting the installed MCP server, running two turns of `ans_chat`,
+  consolidating selected materials, checking that internal search rows can be
+  recalled from another session, and opening a simulated older database. It uses
+  a local fake model endpoint, so it verifies transport, request shapes, memory
+  wiring, and accounting — not real LLM judgment, real billing, or cache hit
+  rates. Consolidation verification branches still rely on controlled checker
+  tests plus the real-model A1-A4 run; this lane adds no new real-model
+  evidence. The simulated "older DB" is constructed by creating a current-schema
+  DB and dropping newer tables rather than loading a file produced by an old
+  release; it does not touch r19 or any formal experiment dataset.
 - **Page-level assertions use page families, not exact pages** — providers
   rotate URL paths (`/zh/` locale, `/10.x` version, dated
   `/specification/<date>/` variants). So live golden entries assert
@@ -415,8 +429,8 @@
   the REST arm, so a domain allowlist is applied to the results after they
   arrive, not at the upstream), and speed (the free quota is throttled). It
   keeps `fast` / `index` / `deep`, but all three send the same request —
-  there is no depth parameter to turn up. Shape and limits:
-  `providers/exa/README.md`, sections 「## 回复形状」 and 「## 已知异常」.
+  there is no depth parameter to turn up. Shape and limits: the reply-shape and
+  known-anomalies sections in `providers/exa/README.md`.
 - **The internal agent can read a page; external hosts still cannot (#608, #612)** —
   `ans chat` and MCP `ans_chat` expose a `fetch` tool. It reads 1–5 pages per
   call from handles the model may actually hold: an `m:<rowId>` from this
@@ -485,31 +499,46 @@
   where the search parser expects text blocks, and the kernel's post-filter is
   still the authority. `web_search_advanced_exa` is not a page-read gap; the
   page-read gap for the internal agent is closed by #608. This is the first arm
-  of the #610 fallback chain. Shape and limits: `providers/exa/README.md`,
-  sections 「## 回复形状」 and 「## 已知异常」.
+  of the #610 fallback chain. Shape and limits: the reply-shape and
+  known-anomalies sections in `providers/exa/README.md`.
 
-## 密钥守卫能挡什么、挡不住什么
+## What the Secret Guard Catches and Misses
 
-会话消息、锚点、页面、知识备忘、摘要这些记忆写入，加上两条搜索出口，都会过
-`containsSecret`（`packages/store/src/secret.ts`）：正则加归一化，属于启发式，
-不是规则包。用户凭据文件不在这条路上：`writeUserCredential` 不做内容扫描，
-这是 #719 已记档的缺口。
+Memory writes (session messages, anchors, pages, knowledge memos, summaries)
+plus both search outputs pass through `containsSecret`
+(`packages/store/src/secret.ts`): regex matching plus normalization. It is a
+lightweight heuristic, not a full secret-scanning ruleset. The user credential
+file is outside this path: `writeUserCredential` does not scan content (a known
+gap tracked in #719).
 
-- **能挡三种**：`sk-` 开头的密钥、`AKIA` 开头的 AWS key、PEM 私钥头。
-- **挡不住三种**：被截短到模式下限以下的密钥、换过编码的密钥（rot13、unicode
-  私有区之类）、跨行切块的 base64。要覆盖这些得上真正的规则包
-  （gitleaks / trufflehog），现在没上。
-- **边界规则的两点取舍**：密钥紧贴在字母数字或连字符后面（`abcsk-…`、`1AKIA…`、
-  `deploy-sk-…`）不再算命中，这是为了不把 `task-runner-…` 这类普通词当密钥；`sk-` 前缀自己被空格
-  拆开（`s k-…`）也不会拼回。拆在 `sk-` 之后的长段仍会用拼接候选抓回来：`sk-` 前缀本身
-  至少 8 位（可不带数字）；后面拼的每段至少 8 位且带数字，最多两段；拼完还得够长
-  （`sk-` 前缀 + 20 位；AKIA 总计 20 位）；更碎的拆法（`sk-test\nDEADBEEF…`、
-  `AKIA\nIOSF…`）不拼回。promote 把 key 和 value 分开判，跨这两个字段拼起来的密钥不抓；
-  这是为了避免「`sk-deploy-notes` + 普通带数字的 value」被拼成假密钥。PEM 头不受左边界影响。
+- **Three patterns caught**: `sk-`-prefixed keys, `AKIA`-prefixed AWS keys, and
+  PEM private key headers.
+- **Three patterns missed**: keys truncated below the pattern minimum length,
+  re-encoded keys (such as ROT13 or Unicode Private Use Area obfuscation), and
+  base64 keys split across lines. Catching those requires a dedicated ruleset
+  such as gitleaks or trufflehog, which is not wired today.
+- **Two boundary trade-offs**: a key immediately preceded by an alphanumeric
+  character or hyphen (`abcsk-...`, `1AKIA...`, `deploy-sk-...`) is not matched,
+  avoiding false positives on ordinary identifiers like `task-runner-...`. A
+  space split inside the `sk-` prefix (`s k-...`) is not reassembled either.
+  Long fragments split after `sk-` are still reassembled and caught when the
+  `sk-` prefix is at least 8 characters (digits optional), each trailing chunk
+  is at least 8 characters with digits (at most two chunks), and the combined
+  length meets the threshold (`sk-` prefix + 20 chars; 20 chars total for
+  `AKIA`). Smaller fragments (`sk-test\nDEADBEEF...`, `AKIA\nIOSF...`) are not
+  reassembled. Promotion checks keys and values separately so a secret split
+  across key and value is not flagged, preventing false matches from combining
+  a label like `sk-deploy-notes` with an ordinary numeric value. PEM headers
+  are not subject to the left-boundary rule.
 
-会话记录是另一回事：`pi-sessions/` 下的 JSONL 由 PI 库自己写，内容不过本仓库的
-密钥过滤。用户把 key 贴进对话，明文就留在记录里。目录按 0700（新建的按 0700 建，
-旧版本留下的下次打开时补成 0700）；记录文件每次打开补到 0600（Windows 的 ACL 由
-#711 负责）。这是权限兜底，不是内容过滤。多账号共用同一个 `ANS_DB_PATH` 的机器上，
-另一个账号会读不到这段对话记录，run 锁也会因权限失败——这是有意收紧，不是缺陷。
-`ANS_PI_SESSION_DIR` 指到别人建的目录时只做 best-effort，不是 owner 就保持原权限。
+Conversation logs are separate: JSONL files under `pi-sessions/` are written
+directly by the PI library and bypass this repo's secret filter. If a user
+pastes a key into a conversation, it remains in plaintext in the log. Access is
+bounded by OS permissions rather than content filtering: the directory is `0700`
+(new directories are created `0700`; older ones are tightened to `0700` on next
+open), and each log file is tightened to `0600` on open (Windows ACLs are
+handled by #711). On a multi-account machine sharing one `ANS_DB_PATH`, another
+account cannot read the log and the run lock fails on permissions — this is
+intentional hardening, not a defect. When `ANS_PI_SESSION_DIR` points to a
+directory owned by someone else, permission tightening is best-effort and
+leaves foreign-owned permissions untouched.

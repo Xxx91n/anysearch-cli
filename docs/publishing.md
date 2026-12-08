@@ -135,7 +135,7 @@ dsh-plugin@0.0.8:
    then install the published version and run a smoke check.
 
 **No-go branch — do NOT ship a partial manifest.** If step 1 or step 2 is
-not ready, the v0.0.8 tag SLIPS (`顺延`). Do not drop dsh-plugin from the
+not ready, the v0.0.8 tag SLIPS (postponed). Do not drop dsh-plugin from the
 pack list just to get the tag out. A tag whose OIDC step hits `ENEEDAUTH` on
 a new package is a red release run, and editing the list by hand under time
 pressure is exactly how manifests drift.

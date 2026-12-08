@@ -352,9 +352,9 @@ A company written in Chinese and in Latin letters is one object even though
 the two names share no characters. Character similarity is 0 for such a pair,
 so consolidation identifies the object from evidence instead:
 
-- the material states the mapping itself (`Acme（甲公司）`) — applied at once,
+- the material states the mapping itself (`Acme（甲公司）`) — applied at once, <!-- docs-hygiene:allow-cjk -->
   no model call;
-- an operator declared it (`ans entity alias Acme 甲公司`) — applied at once;
+- an operator declared it (`ans entity alias Acme 甲公司`) — applied at once; <!-- docs-hygiene:allow-cjk -->
 - a model proposed it — queued in `ans entity aliases --pending`, and applied
   only after `ans entity review keep <id>`.
 
@@ -914,7 +914,7 @@ file's definition and protection, `docs/ans-layout.md` its position.
 
 | Variable | Used by | Effect |
 |----------|---------|--------|
-| `ANS_DOMAIN` | engine construction | Selects the current domain (TOML allowlist + provider set). Unset = search all providers. An unknown/unresolvable name also falls back to searching all providers **without the URL allowlist** — a typo silently turns off domain filtering, so check the TOML first. Snapshotted at startup. |
+| `ANS_DOMAIN` | engine construction | Selects the current domain (TOML allowlist + provider set). When unset, falls back to the persisted selection in `~/.ans/config.env` (if any); an explicitly empty `ANS_DOMAIN=""` means no domain and does not read the file. When a declared domain is missing, invalid, or broken, startup stops with `DomainConstraintError` instead of falling back to unfiltered search. Snapshotted at startup. |
 | `ANS_DB_PATH` | engine construction | Store path; default `~/.ans/anysearch.db`. The directory and DB get owner-only permissions when created (best-effort). |
 | `ANS_DOMAINS_DIR` | engine construction | Extra directory of domain TOMLs, prepended to the default search chain. Snapshotted at startup. |
 | `EXA_API_KEY` / `TAVILY_API_KEY` / `ANYSEARCH_API_KEY` | provider adapters | Per-provider keys. All three search on the provider's free quota when one is absent; Exa then switches to its own MCP endpoint. An env key is a startup snapshot (a change needs a restart); a key in the user credential file is reread before every search (#715). |
@@ -991,7 +991,7 @@ provider or LLM keys.
 | `pnpm -C apps/mcp test` | Source-level suites: tool registration/schemas, abstain, failure semantics, protocol-version negotiation, cancellation (search + `ans_chat`), shared LLM cache, client attribution, provider diagnostics, research depth. |
 | `pnpm --filter @anysearch-cli/mcp build` then `node scripts/mcp-smoke.mjs` | The **built** `dist/index.js`, on both transports: stdio and stateless-HTTP `initialize`, `tools/list` with all five tools and their type descriptions, and protocol-version negotiation (`2026-07-28` → `2025-11-25`, legacy echo). No provider or LLM keys are required because it never calls a tool. Unset `ANS_MCP_KEY` first: the smoke's `/health` probe sends no auth header and would time out. CI runs `--help` separately before this script. |
 | `node scripts/ship-gate.mjs` | The release gate: workspace check/test/build, pack + install verification, a real stdio `initialize`, the packaged CLI/MCP observation round-trip, stdout purity, and boot with a scrubbed environment and no provider backend (the boot still succeeds when providers fail). |
-| `pnpm check` / `pnpm test` (root scripts; `pnpm -r check` / `pnpm -r test` also work) | Whole-workspace typecheck / test. The merge gate requires the full suite green locally; CI red is information, not a blocker (see AGENTS.md). |
+| `pnpm check` / `pnpm test` (root scripts; `pnpm -r check` / `pnpm -r test` also work) | Whole-workspace typecheck / test. Before any non-docs merge, rebase onto current `origin/main`, pass `pnpm gate` locally, and verify CI `check-build` is green (see [agents/gate-rules.md](agents/gate-rules.md)). |
 | conformance heartbeat (`.github/workflows/conformance.yml`) | Scheduled `@modelcontextprotocol/conformance` run against the HTTP transport. It targets stable `2025-11-25`, expects no known failures, and is **non-blocking by design** (spec drift is surfaced, not gated). |
 | `ans-mcp --help`; `curl 127.0.0.1:3001/health`; `curl -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -X POST 127.0.0.1:3001/mcp -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'` | Manual liveness. The POST needs both content types in `Accept`, or the locked SDK returns 406. With `ANS_MCP_KEY` set, every request (including `/health`) needs the bearer header; a request without it returns 401. |
 

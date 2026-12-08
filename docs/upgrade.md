@@ -1,116 +1,153 @@
-# 换版本：四步，每一步都能单独看结果
+# Upgrading: Four Inspectable Steps
 
-一句话：**升级不是一个命令包办的黑箱，是四个能分别检查的步骤**。谁在干活、文件换没换、换成了哪一版、哪些入口还得重连，每一步都能单独问出来。
+Upgrading AnySearch is **not** a black-box self-updater. It is four separate steps, and you can inspect the state at every step — who is still running, whether files actually changed, which version is on disk, and which long-lived entries still need a reconnect:
 
+```text
+ans upgrade status  ->  ans upgrade wait  ->  install the new package  ->  ans upgrade finish
+  check readiness         pause new tasks       npm / pnpm / registry        verify version, reopen admission
 ```
-ans upgrade status   →   ans upgrade wait   →   你自己装文件   →   ans upgrade finish
-     现在什么状况           暂停新任务、等收尾        npm / pnpm / 制品库        核对版本、打开准入、记下要重连的
+
+## Why Four Steps
+
+AnySearch is an npm package, so replacing files belongs to your package manager (`npm i -g`), not to the CLI itself. A self-updating CLI pretends to be something it is not:
+
+- If a self-update fails halfway through, half-replaced files cannot reliably roll themselves back.
+- Editing npm's global directory directly breaks npm's own bookkeeping (`npm ls -g`).
+- Replacing files on disk never hot-replaces running processes — npm does not notify them, so promising a transparent hot swap would be false.
+
+Instead, you and your package manager handle file replacement, while `ans upgrade` handles the bookends: **confirming nobody is mid-task before you swap files, and verifying the new version is actually on disk afterward**.
+
+## Step 1: `ans upgrade status`
+
+Read-only check of whether it is safe to start an upgrade. It reports three things:
+
+1. **Admission state**: open (new tasks are accepted) or closed (a pause from an earlier `wait` is still active).
+2. **In-flight tasks**: every open row in `task_records`, stating whether this host can confirm the owning process is still alive (`alive`, `process gone while row stayed open`, or `different host, cannot confirm`). Open `process_records` rows alone do **not** block an upgrade — a long-lived MCP server stays alive continuously, so treating its PID as an unfinished task would make `wait` hang forever.
+3. **Installed vs. running versions**: which build is on disk and which entries are still running an older build (see [Why Two Versions Are Reported Separately](#why-two-versions-are-reported-separately)).
+
+`status` also displays the most recent switch record (timestamp, previous/new version, and how many entries needed reconnection) so you do not have to open `~/.ans/.upgrade-history.json` manually.
+
+Exit codes: `0` = ready to start; `1` = not ready yet (admission is closed, or open tasks remain).
+
+## Step 2: `ans upgrade wait`
+
+Closes admission for new work and waits for accepted tasks to finish:
+
+```bash
+ans upgrade wait --timeout 120000
 ```
 
-## 为什么拆成四步
+- While admission is closed, new paid/work requests are refused immediately — the CLI exits **`4`** and MCP tools return `errorKind: "upgrade-in-progress"` — and they are **never queued or replayed**. Just rerun them after the upgrade.
+- Status, diagnostics (`ans doctor`), the `ans upgrade` subcommands themselves, and the tail work of already-accepted requests (indexing, audit, summaries, settlement) keep running so nothing loses data.
+- Once every open task drains, `wait` writes a **pause record** (`~/.ans/.upgrade-pause.json`) recording the version currently on disk and prints that it is safe to install new files. It **keeps admission closed**; `finish` reopens admission so there is no unguarded window between "ready to swap" and "swap finished".
+- If tasks do not drain before `--timeout` (default `120000` ms), `wait` exits `1`, names every remaining blocker, and changes no files. It never reports the program as updated.
 
-因为中间那步不归这个产品管。`ans` 是用 npm 装的一个包，换文件就是 `npm i -g`。产品自己去下载、自己替换自己的目录，是把自己包装成一个它并不是的东西：
+### Handling Stuck Tasks or Aborting a Pause
 
-- 装到一半失败，谁负责回滚？产品自己已经被换掉一半了。
-- 直接改 npm 的全局目录，等于绕过 npm 的记账，下次 `npm ls -g` 就说不清装着什么。
-- 已经在跑的进程不会被换掉——npm 换文件不会通知它们。承诺"热换"是假的。
+A dead PID or stale heartbeat is not proof that a task completed cleanly. Any open row whose owner this host cannot confirm stays a blocker until a human acts:
 
-所以中间那步留给用户和包管理器，前后两步由产品负责：**换之前确认没有人还在用旧代码干活，换之后确认磁盘上真的换了版本**。
+- **Acknowledge an unfinishable task**:
 
-## 第一步：`ans upgrade status`
+  ```bash
+  ans upgrade dismiss <taskId> --reason "host crashed before closing task"
+  ```
 
-看现在能不能开始换。会报三件事：
+  Records why that row can never complete so it stops blocking admission (`--reason` is required).
+- **Abort the pause and reopen admission**:
 
-1. **准入开没开**。开着 = 新任务还能接；关着 = 上一次 `wait` 开的门还留着。
-2. **有没有活没干完**。任务登记表里没写结束的行都列出来，并说清本机能不能确认那个进程还在（`还在` / `进程已不在，行没收尾` / `别的机器，确认不了`）。进程记录本身不算阻塞——常驻 MCP 服务一直在，拿它的 PID 当"活没干完"会让等待永远等不完。
-3. **装的是哪一版、谁还在旧版上**。这一段见下面「两个版本」。
+  ```bash
+  ans upgrade cancel
+  ```
 
-退出码：0 = 可以开始，1 = 还不能（准入关着，或者有活没干完）。
+  Reopens admission without killing any running work.
 
-## 第二步：`ans upgrade wait`
+## Step 3: Install the New Package
 
-关掉新任务准入，然后等手上的活干完。已经接下的请求继续跑完，包括后置的索引、审计、摘要和结算；被拒绝的请求**不排队、不事后重放**，用户重新敲一次就行。
+`ans upgrade` never downloads, installs, or restarts processes for you. Replace the files with whichever tool manages your installation:
 
-等干净之后它做两件事：
-
-- 写一份**暂停记录**（`~/.ans/.upgrade-pause.json`），记下"等干净的时候磁盘上是哪一版"；
-- 报"可以换程序了"，**但不打开准入**。
-
-准入由 `finish` 打开，不由 `wait` 打开。`wait` 自己打开，等于在"可以换"和"换完了"之间留一个谁都能进来的窗口。
-
-等不完（`--timeout`，默认 120 秒）就退 1，列出还挡着的活，一个文件都不动。处理不了的可以 `ans upgrade dismiss <taskId> --reason "..."` 记一笔，或者 `ans upgrade cancel` 放弃这次暂停。
-
-## 第三步：你自己装文件
-
-`ans upgrade` 不换自己的程序文件：不下载、不安装、不重启任何进程。用什么装由你定：
-
-```
+```bash
 npm i -g @anysearch-cli/cli@latest
 ```
 
-旧的多包安装要先换掉，见下面「旧布局怎么换」。
+If you are moving off an older pre-0.2.0 multi-package global install, see [Migrating from the Legacy Multi-Package Layout](#migrating-from-the-legacy-multi-package-layout) (`ans upgrade install`).
 
-> 唯一的例外是 `ans upgrade install`：它会在预览之后卸掉旧布局里那几个独立的全局包（要取代的旧包，不是本产品自己的文件）。默认只预览，删之前先写恢复记录，认不出归属的一个都不动。
+> The sole exception to "never touches global packages" is `ans upgrade install`, which uninstalls legacy standalone global packages (the old packages being replaced, never the current package's own files) only after previewing and writing a recovery record.
 
-## 第四步：`ans upgrade finish`
+## Step 4: `ans upgrade finish`
 
-文件装完再跑。它做的事：
+Run this after installing the new package:
 
-1. 拿现在的磁盘版本和暂停记录里的那一版比。**一样就拒绝**：说明 npm 那步没成功，文件根本没换，这时候报"升级完成"是假的。准入继续关着。
-2. 不一样就写一条**换版记录**（`~/.ans/.upgrade-history.json`，留最近 20 条）：从哪版到哪版、什么时候、哪几个入口还在旧版上、哪几个没记下自己跑的是哪一版。这两栏分开记，不把"说不清"写成"旧版"。
-3. 打开准入，清掉暂停记录。
-4. 报出还得重连的入口，以及旧库副本还在哪（**只说不动**：拿旧快照恢复会丢掉换版之后写进去的数据，这不是一条命令该替人做的决定）。
+1. Compares the current on-disk version against the pause record. **If they match, `finish` refuses**: the install step did not replace the files, so claiming the upgrade succeeded would be false. Admission stays closed.
+2. When the version changed, `finish` appends a **switch record** to `~/.ans/.upgrade-history.json` (keeping the last 20 entries): from-version, to-version, timestamp, which entries are still running the old version, and which entries did not record their version. Those last two categories stay separate so "unknown" is never misreported as "old".
+3. Reopens admission and removes the pause record.
+4. Lists entries that still need a restart or reconnect, and prints the path to any pre-upgrade database backup (**report only** — restoring an older snapshot would discard post-upgrade writes, so no command does it automatically).
 
-没有暂停记录时它不给基准，明确拒绝——没有"从哪一版停的"，就核对不了到底换没换。
+If no pause record exists, `finish` refuses instead of guessing what version you upgraded from.
 
-## 两个版本为什么要分开报
+## Pruning Old Task and Process History (`ans upgrade prune`)
 
-这是最容易说错的地方。
+Both `task_records` and `process_records` grow with every CLI command, hook write, and service start. `ans upgrade prune` keeps both tables bounded on demand (pruning never runs automatically):
 
-- **磁盘版本**：`<包根>/dist/build-info.json` 说的是哪一版，也就是**下次启动**会用哪一份代码。
-- **执行版本**：某个进程自己记下的那一版（任务登记表的 `build` 列，进程启动时写一次，之后不改）。
+```bash
+ans upgrade prune --dry-run        # report how many rows would be removed per table
+ans upgrade prune                  # snapshot first, then delete rows older than 30 days
+ans upgrade prune --days 14        # override the default 30-day retention window
+```
 
-一个常驻 MCP 服务可以活过整场升级：磁盘早就换成 0.2.0 了，它执行的还是 0.1.2 的代码。只报磁盘版本，等于把"装好了"说成"已经在跑新版"。
+Deletion rules:
 
-所以 `status` 把两边的都报出来，并把不一样的入口列成「待重连」，三态分清：
+- **Open `task_records` rows are never deleted** (they are the upgrade blocking criterion).
+- **Finished rows older than the retention window** (default `30` days) are deleted from both `task_records` and `process_records`.
+- **Open `process_records` rows** are deleted only when this host can prove the PID is gone **and** the row is older than the retention window. A row whose PID is still in use stays untouched, because the OS may have reused that PID.
+- **Snapshot before delete**: before deleting anything, `prune` snapshots the database and prints the snapshot path. If there is nothing to delete, no snapshot is created.
 
-| 状态 | 意思 |
+## Why Two Versions Are Reported Separately
+
+Mixing up disk state and process state is the easiest way to misread an upgrade:
+
+- **On-disk version**: read from `<package-root>/dist/build-info.json` — the code the **next** process launch will run.
+- **Running version**: stamped once into the `build` column of `process_records` when a process starts, and never mutated afterward.
+
+A long-lived MCP server can stay up across an entire upgrade: disk already has `0.3.0`, while that process is still executing `0.2.0`. Reporting only the disk version would falsely claim the running server is already upgraded.
+
+`ans upgrade status` reports both and groups entries into three clear states:
+
+| State | Meaning |
 | --- | --- |
-| 跑的是旧版 | 记下的构建和磁盘上不一样，重启或重连才会换 |
-| 没记是哪一版 | 旧版本没有这一列，说它是旧版是猜的，说它是新版更是猜的——单独列出来 |
-| 跑的就是这一版 | 不用管 |
+| Running older build | Recorded build differs from disk; restart or reconnect the host to pick up the new code. |
+| Version not recorded | Older release did not stamp this column; calling it old or new would be a guess, so it is listed separately. |
+| Running current build | Already on the on-disk build; no action needed. |
 
-磁盘上那一份自己没打标（没有 `dist/build-info.json`，比如直接跑源码）时，就没有"当前版本"可对，每个入口都只能报"判断不了"；`finish` 也会拒绝收尾——写下去就是一条编出来的"换成了哪一版"。
+When the on-disk copy has no `dist/build-info.json` (for example, running straight from source), there is no baseline to compare against: every entry reports as indeterminate, and `finish` refuses to write a fabricated switch record.
 
-`status` 顺带报最近一条换版记录（时间、从哪版到哪版、当时还有几个入口要重连），不用自己去翻 `~/.ans/.upgrade-history.json`。
+Upgrades take effect via **restart or reconnect**, not transparent hot swap. AnySearch never restarts processes behind your back; you choose when to restart each host.
 
-按 D1，换版本靠**重启或重连**，不承诺透明热换。产品不重启任何进程：什么时候重启由你决定。
+## Migrating from the Legacy Multi-Package Layout
 
-## 旧布局怎么换
+Before 0.2.0, users installed three separate global packages (`@anysearch-cli/cli`, `@anysearch-cli/mcp`, `@anysearch-cli/plugin`) that wrote overlapping commands (`ans-mcp`, `ans-plugin-server`, and `ans-hook-*`) into the same global `bin` directory. Whichever package installed last won, so the installed version and the actual command target could drift out of sync.
 
-0.2.0 以前是三个全局包各装一次（`@anysearch-cli/cli`、`@anysearch-cli/mcp`、`@anysearch-cli/plugin`），三个包往同一个全局 bin 目录里写命令。`ans-mcp`、`ans-plugin-server`、几个钩子命令的名字被两个包同时声明，谁最后装谁赢——于是"装的是哪个版本"和"命令实际指向哪个包"可以不一致。
-
-```
-ans upgrade install              # 只看：谁装着、每个命令指向谁、建议怎么换
-ans upgrade install --apply      # 真执行：卸掉旧布局的独立包
+```bash
+ans upgrade install              # preview only: installed packages, bin targets, and plan
+ans upgrade install --apply      # execute the plan: uninstall the legacy standalone packages
 ```
 
-判定分四种：
+`ans upgrade install` classifies the global prefix into four verdicts:
 
-| 判定 | 意思 | 能不能动手 |
+| Verdict | Meaning | Safe to apply? |
 | --- | --- | --- |
-| `clean` | 只有一个完整产品，命令都指向它 | 没什么要做的 |
-| `legacy` | 旧包还在，或者命令还指着旧包 | 能，按方案卸旧包 |
-| `blocked` | 有命令认不出归属，或两个包都声明了却定不下来 | **不能**，一个包都不删 |
-| `absent` | 这个前缀里没装过 | 不替人装 |
+| `clean` | Only the single complete package is present and every bin points to it. | Nothing to do. |
+| `legacy` | Legacy standalone packages remain, or bins still point to them. | Yes — removes legacy packages per plan. |
+| `blocked` | A command target cannot be identified, or ownership between packages is ambiguous. | **No** — refuses to remove any package. |
+| `absent` | Not installed in this prefix. | Does not install for you. |
 
-**认不出来就不动。** 命令指向的东西认不出是哪个产品包（你自己写的 `ans` 脚本、别的工具），报出来，一个文件都不碰。把别人的 `ans` 删掉，比留着一份旧安装糟得多。
+Safety guarantees:
 
-**先写恢复依据再删。** 动手前的完整现场（谁装着、每个命令指向谁、判定和方案）先落到 `~/.ans/.install-migrations/<时间>.json`，写不进去就不执行。
+- **Unrecognized targets are never touched**: if a bin points to something AnySearch does not recognize (your own wrapper script or another tool named `ans`), `install` reports it and touches zero files.
+- **Recovery record before deletion**: before uninstalling anything, `install --apply` saves the full snapshot (installed packages, bin targets, verdict, and plan) to `~/.ans/.install-migrations/<timestamp>.json`. If that file cannot be written, nothing is uninstalled.
 
-### 新命令用不了的时候
+### When `ans upgrade install` Cannot Run Yet
 
-旧包的 `ans` 还占着名字、新包的 bin 还没链上、或者装到一半——这时候不能指望 `ans upgrade install` 能用，那正是要走这条路的原因。照文件路径直接跑：
+If an older package's `ans` still owns the global bin name, or a half-finished install broke the shim, invoke the standalone migration entrypoint directly by file path:
 
 ```sh
 node "$(npm root -g)/@anysearch-cli/cli/dist/migrate-install.js"
@@ -120,26 +157,39 @@ node "$(npm root -g)/@anysearch-cli/cli/dist/migrate-install.js"
 node "$(npm root -g)\@anysearch-cli\cli\dist\migrate-install.js"
 ```
 
-参数和 `ans upgrade install` 完全一样（同一段代码），包括 `--apply`。这条路不加载主程序，只碰 node 内置模块，所以起得来就不依赖任何全局命令是否已经链好。
+It runs the exact same code and accepts the same options (including `--apply` and `--prefix <dir>`), using only built-in Node modules so it works even when global shims are broken.
 
-## 出问题的时候
+## Common Options and Exit Codes
 
-| 现象 | 发生了什么 | 怎么办 |
+Shared flags on `ans upgrade`:
+
+- `--timeout <ms>`: maximum wait time for `wait` (default `120000`).
+- `--days <n>`: retention window for `prune` (default `30`).
+- `--dry-run`: preview row counts for `prune` without deleting or snapshotting.
+- `--reason <text>`: required explanation for `dismiss <taskId>`.
+- `--prefix <dir>`: npm global prefix override for `install` (defaults to asking `npm`).
+- `--apply`: execute the removal plan for `install`.
+- `--json`: machine-readable output.
+- `--db <path>`: persistent store path override (defaults to `ANS_DB_PATH`, then `~/.ans/anysearch.db`).
+
+Exit codes: `0` ready / drained / switch verified / admission open; `1` open tasks remain, admission closed, disk version unchanged, or unrecognized bin target (`blocked`); `2` usage error.
+
+## Troubleshooting
+
+| Symptom | What happened | What to do |
 | --- | --- | --- |
-| `finish` 说"文件没换" | 装文件那步没成功，磁盘上还是同一版 | 装完再跑一次；要放弃就 `ans upgrade cancel` |
-| `finish` 说没有暂停记录 | 没跑过 `wait`，或者记录被删了 | `ans upgrade wait` 重走一遍，或 `cancel` 直接开准入 |
-| `status` 说准入关着但没人在升级 | 上一次 `wait` 被 Ctrl-C 打断了 | `ans upgrade cancel` 打开准入 |
-| `install` 判 `blocked` | 有命令认不出归属 | 先看清那个命令是谁的；确实是本工具的才处理 |
-| 换了版本但入口还在跑旧代码 | npm 换文件不会通知已经在跑的进程 | 重启宿主，或让它重连 |
+| `finish` says files did not change | Package install step did not update disk files | Run your package install again, then rerun `finish`; or run `ans upgrade cancel` to abort |
+| `finish` says there is no pause record | `wait` was not run, or `~/.ans/.upgrade-pause.json` was removed | Run `ans upgrade wait` and repeat, or run `ans upgrade cancel` to reopen admission |
+| `status` shows admission closed with no upgrade running | An earlier `wait` was interrupted (for example, Ctrl-C) | Run `ans upgrade cancel` to reopen admission |
+| `install` reports `blocked` | One or more global bin targets could not be identified | Inspect who owns that bin first; only remove it if you confirm it belongs to AnySearch |
+| Upgraded on disk, but a host still runs old code | npm never notifies already-running processes | Restart or reconnect that host |
 
-## 这次没覆盖的
+## Boundaries and Non-Goals
 
-- **打包产物那条路只由 CI 的安装验收跑**。本机验证的是源码路径上的单文件测试（迁移判定、换版核对、进程登记），没有跑过装出来的 `dist/migrate-install.js`；`scripts/installed-acceptance.mjs` 里那条腿由远端 CI 执行，本机没有构建。
-- **其他平台没真跑过**：Windows 以外的 npm 全局前缀布局和 shim 形态（POSIX 的符号链接、`<prefix>/lib/node_modules`）按代码里的分支处理，没有在真实机器上验过。
-- **真实旧包没试过**：迁移判定用临时目录搭出来的假安装验证，没有拿线上真实的 0.1.2 / 0.2.0 三个包跑一遍。
-- **不自动升级**：没有"发现新版本就装"的行为，也没有后台检查。
-- **不强杀任务**：等不完就报阻塞，不替你结束进程。
-- **不承诺热换**：宿主是否支持自动重建按各宿主的验证记录报，不外推。
-- **不自动恢复旧快照**：可能丢数据的恢复一律不自动执行。
-- **手工替换 npm 目录不算受管升级**：直接改 `node_modules` 的人不走这套协议，产品也不替他保证。
-- **宿主配置里的命令路径不在本命令的迁移范围**：那是接入流程的事（`ans host status` / `ans host repair`），`finish` 只提醒一句。
+- **No auto-updates**: no background version checks and no silent self-installation.
+- **No force-killing tasks**: `wait` reports blockers instead of terminating processes.
+- **No transparent hot swap**: whether a host automatically restarts its MCP server depends on that host's verified behavior.
+- **No automatic snapshot rollback**: restoring an older database snapshot risks losing newer data and is always a manual decision.
+- **Manual `node_modules` edits are outside the protocol**: replacing files directly without going through `wait` and `finish` carries no managed-upgrade guarantees.
+- **Host config command paths are managed by `ans host`**: `finish` reminds you to check hosts, while `ans host status` and `ans host repair` handle host wiring.
+- **Packaged migration acceptance runs in CI**: `scripts/installed-acceptance.mjs` exercises the packaged `dist/migrate-install.js` leg in remote CI; local unit tests cover migration classification, switch verification, and task/process registration. Non-Windows npm prefix layouts and real legacy 0.1.2 multi-package installs are validated through fixture-based tests rather than live legacy npm packages.
