@@ -28,7 +28,7 @@ There is no `GLOSSARY-MAP.md` at the root, so this is single-context, not multi-
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the word as `GLOSSARY.md` defines it. Do not drift to synonyms.
 
-If the concept you need is not in the glossary yet, that is a signal: either you are inventing language the project does not use (think again) or there is a real gap (add the term to `GLOSSARY.md`).
+If the concept you need is not in the glossary yet, search the repo first. Only propose adding a term to `GLOSSARY.md` when it is shared across at least two packages/apps (or faces users/hosts directly) and is genuinely easy to confuse — and wait for human confirmation before writing it. Single-module internal terms belong in source file header comments, `Design:` comments, or existing topic docs, not in `GLOSSARY.md`.
 
 ## Decision history
 

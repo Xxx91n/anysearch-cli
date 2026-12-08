@@ -1651,7 +1651,7 @@ async function stepOverrideGovernance() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 8 — stdio MCP initialize smoke (fail-open per GLOSSARY.md fail-open rule)
+// Step 8 — stdio MCP initialize smoke (fail-open: log fault and continue)
 // ---------------------------------------------------------------------------
 async function stepMcpInitialize() {
   report("info", "step 8: spawn plugin MCP over stdio, assert initialize result");
