@@ -14,6 +14,21 @@
 // different dependency version. Turning the gate off is not a fix: it hides
 // exactly the check CI runs.
 //
+// Usage:
+//   node scripts/dep-age-status.mjs [--json] [--parse-only]
+//                                   [--lockfile=<path>] [--now=<iso-date>]
+//
+// Flags:
+//   --json             print machine-readable JSON instead of the text report
+//   --parse-only       parse lockfile and policy without querying the npm registry
+//   --lockfile=<path>  inspect another pnpm-lock.yaml instead of the repo root's
+//   --now=<iso-date>   evaluate release ages against a fixed timestamp
+//
+// Exit codes:
+//   0  lockfile passes the release-age policy (or --parse-only succeeded)
+//   1  one or more entries are blocked (too young, or missing publish time under strict policy)
+//   2  registry lookup failed, or workspace/lockfile could not be read or parsed
+//
 // Node stdlib only, like the other scripts/ gates.
 
 import fs from "node:fs";
