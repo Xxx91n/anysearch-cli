@@ -2,8 +2,8 @@
 // registry barrel (tools/index.ts) from also being their type hub.
 import type { CompositionResult } from "@anysearch-cli/kernel";
 
-// Must stay assignable to CompositionResult: ans_chat hands this engine to
-// runChatTurn and research_web to runResearchRounds.
-export type ToolEngine = Pick<CompositionResult,
-  "retriever" | "store" | "config" | "observation" | "ledger" | "host" |
-  "requestTimeoutMs" | "providerBuildErrors" | "credentialSources" | "domainsDirs">;
+// Everything except the assembly fields. Written as Omit so a new required
+// CompositionResult field joins automatically; all required fields stay, which
+// keeps this assignable back to CompositionResult for runChatTurn/research.
+export type ToolEngine = Omit<CompositionResult,
+  "fetchProviders" | "calibration" | "domainName" | "domainDeclared">;
