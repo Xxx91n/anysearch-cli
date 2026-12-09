@@ -934,15 +934,14 @@ export class PiAgentRuntime {
   }
 
   /**
-   * A domain read that cannot confirm the policy blocks the call — the
-   * allowlist it would be checked against is no longer known. A successful
-   * reload is kept for the next run boundary's cap refresh (#306).
+   * Block when the live domain read cannot confirm the policy: the allowlist
+   * this call would be checked against is no longer known.
    */
   private probeDomainForToolCall(): ToolCallVerdict | undefined {
     const probe = this.readDomainNow();
     if (probe?.kind === "reloaded") {
-      // The next run's mtime probe will see no change; remember this one so the
-      // budget caps still refresh at that run boundary.
+      // #188: the next run's mtime probe will see no change; remember this one
+      // so the budget caps still refresh at that run boundary.
       this.pendingBudgetRefresh = true;
     }
     if (probe?.kind === "failed" && !this.legalAbsence(probe)) {

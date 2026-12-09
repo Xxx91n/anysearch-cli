@@ -210,3 +210,26 @@ test("the gate receives a signal that follows the run scope", async () => {
   controller.abort("run stopped");
   assert.equal(seen?.aborted, true, "#259: a stop during the turn reaches the gate");
 });
+
+test("the gate's signal also follows a live turn signal", async () => {
+  const turn = new AbortController();
+  const run = new AbortController();
+  let seen: AbortSignal | undefined;
+  await recordTurnEvidence(
+    request({ messages: rewrittenMessages, signal: turn.signal, runSignal: run.signal }),
+    {
+      gate: {
+        evaluate: async (_messages, signal) => {
+          seen = signal;
+          return rewrittenEnvelope();
+        },
+        applyTo: (messages) => messages,
+      },
+      pipeline: { consolidate: async () => {} },
+    },
+  );
+  assert.equal(seen?.aborted, false);
+  turn.abort("turn stopped");
+  assert.equal(seen?.aborted, true, "a stop on PI's turn signal reaches the gate");
+  assert.equal(run.signal.aborted, false, "the run scope itself did not abort");
+});
