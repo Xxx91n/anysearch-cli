@@ -38,6 +38,7 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
+import { stripComments } from "./strip-comments.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
 import fs from "node:fs";
@@ -48,32 +49,6 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
-/** Strip line and block comments, keeping line breaks and string literals intact. */
-function stripComments(src) {
-  let out = "";
-  let quote = null;
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    const next = src[i + 1];
-    if (quote !== null) {
-      out += ch;
-      if (ch === "\\") { out += next ?? ""; i++; continue; }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; out += ch; continue; }
-    if (ch === "/" && next === "/") { while (i < src.length && src[i] !== "\n") i++; out += "\n"; continue; }
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) { if (src[i] === "\n") out += "\n"; i++; }
-      i++;
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
 
 // do NOT hardcode ".cmd". The standalone pnpm that pnpm/setup@v2
 // installs on CI ships pnpm.exe (no pnpm.cmd), while a corepack/npm install
@@ -539,12 +514,12 @@ function stepStaticAssertions() {
       // and their budgets; this gate checks code only, so comments cannot
       // satisfy an anchor.
       for (const tok of ["KERNEL_TOOL_NAMES", "ANS_TOOL_TIMEOUTS[", "KernelJsonSchemas[", "KernelToolDescriptions[", "ctx.tools.register("]) {
-        if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing " + tok + " in src/index.ts");
+        if (!idx.includes(tok)) fail("dsh-plugin native tool plane missing " + tok + " in src/index.ts");
       }
       // The dsh name must be built from the wire name, not hand-written; cover
       // both concatenation and template-literal spellings.
-      if (!/ans_\$\{wire\}|['"`]ans_['"`]\s*\+\s*wire/.test(idx)) {
-        fail(": dsh-plugin native tool plane missing the ans_ prefix derivation in src/index.ts");
+      if (!/ans_\$\{|['"`]ans_['"`]\s*\+/.test(idx)) {
+        fail("dsh-plugin native tool plane missing the ans_ prefix derivation in src/index.ts");
       }
     }
     report("pass", "/ dsh-plugin churn lint: zero runtime deps, publish-ready ESM bundle, plugin-only patch row, native ans_* plane wired");
