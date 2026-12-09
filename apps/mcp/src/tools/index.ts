@@ -15,7 +15,7 @@ import { registerAnsChat } from "./ans-chat.tool.js";
 // field that the MCP registration never received.
 export type ToolEngine = Pick<CompositionResult,
   "retriever" | "store" | "config" | "observation" | "ledger" | "host" |
-  "requestTimeoutMs" | "providerBuildErrors" | "credentialSources">;
+  "requestTimeoutMs" | "providerBuildErrors" | "credentialSources" | "domainsDirs">;
 
 export interface ToolRegistry {
   name: KernelToolName;
