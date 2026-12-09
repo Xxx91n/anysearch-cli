@@ -8,7 +8,7 @@ const REAL = stripComments(readFileSync(
   new URL("../../apps/dsh-plugin/src/index.ts", import.meta.url),
   "utf8",
 ));
-const DRIFT = "index.ts no longer derives the dsh name with +; update ANS_DERIVATION_LINE";
+const DRIFT = "ANS_DERIVATION_LINE did not match index.ts; check the dsh property's formatting before changing the source";
 
 test("the real dsh source passes the anchors", () => {
   assert.deepEqual(dshPlaneMissing(REAL), []);
