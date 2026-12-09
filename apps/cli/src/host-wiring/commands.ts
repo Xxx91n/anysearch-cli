@@ -1,6 +1,5 @@
 // Design: host-wiring 内部用的命令拼装——调用方拿到的要么是能直接复制的命令，要么是
 // 一句说清为什么拼不出来的提示。这里不 import run.ts 或 render.ts。
-// TODO(后续): doctor/host.ts 还手写 6 处同样的命令且不带 --project，下一步收进来。
 
 import { samePath } from "@anysearch-cli/store";
 import type { HostOp } from "./journal.js";
