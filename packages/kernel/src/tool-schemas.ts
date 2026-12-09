@@ -196,8 +196,9 @@ export const KernelToolSchemas = {
 export type KernelToolName = keyof typeof KernelToolSchemas;
 
 // The name vocabulary on its own, in schema order.
-// Design: kernel owns the names — hook and host matchers, the dsh tool plane,
-// and the capability table all read this list; nothing depends back on plugin.
+// Design: kernel owns the names — the hook matcher and the dsh tool plane read
+// the values; the capability table borrows the type, and a test keeps its
+// values aligned. Nothing depends back on plugin.
 export const KERNEL_TOOL_NAMES: readonly KernelToolName[] = Object.freeze(
   Object.keys(KernelToolSchemas) as KernelToolName[],
 );
