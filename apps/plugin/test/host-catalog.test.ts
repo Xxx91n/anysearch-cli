@@ -37,6 +37,12 @@ test("quotes and backslashes are escaped instead of eating the closing quote", (
   assert.equal(command("node", ["C:\\dir\\"]), 'node "C:\\\\dir\\\\"');
 });
 
+test("any other $ token is refused instead of expanded", () => {
+  assert.throws(() => command("node", ["$HOME/x"]), /unapproved shell variable/);
+  assert.throws(() => command("node", ["$(rm -rf /)"]), /unapproved shell variable/);
+  assert.throws(() => command("node", ["${CLAUDE_PLUGIN_ROOT}/x$(rm -rf /)"]), /unapproved shell variable/);
+});
+
 test("shell metacharacters are quoted", () => {
   assert.equal(command("node", ["a;b"]), 'node "a;b"');
   assert.equal(command("node", ["a|b"]), 'node "a|b"');

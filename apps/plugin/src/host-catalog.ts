@@ -93,14 +93,21 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 /** Codex registers MCP servers in `config.toml` and names its own timeout key. */
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
+/** The only token allowed to carry a shell variable; any other `$` is a data error, not something to expand. */
+const PLUGIN_ROOT_PREFIX = "${CLAUDE_PLUGIN_ROOT}";
+
 /**
  * Quote one token by POSIX sh rules: anything outside the bare set gets double
- * quotes, with backslash, double quote, and backtick escaped; `$` stays
- * unescaped because the generator passes the plugin-root token and it must
- * expand.
+ * quotes, with backslash, double quote, and backtick escaped. The only `$`
+ * token allowed is the generator's `${CLAUDE_PLUGIN_ROOT}/...`; any other
+ * variable or command substitution throws instead of running silently.
  */
 function quoteHookArg(arg: string): string {
   if (BARE_ARG.test(arg)) return arg;
+  if (arg.includes("$")) {
+    const onlyPluginRoot = arg.startsWith(PLUGIN_ROOT_PREFIX) && !arg.slice(PLUGIN_ROOT_PREFIX.length).includes("$");
+    if (!onlyPluginRoot) throw new Error("hook command arg carries an unapproved shell variable: " + arg);
+  }
   const escaped = arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`");
   return '"' + escaped + '"';
 }
