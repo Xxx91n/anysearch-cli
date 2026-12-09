@@ -31,10 +31,11 @@ export interface CommandHook {
   timeout: number;
 }
 
-export interface HookGroup {
+/** Type alias, not an interface: only object literal types get the implicit index signature the TOML `Record<string, unknown>` candidates need. */
+export type HookGroup = {
   matcher?: string;
   hooks: CommandHook[];
-}
+};
 
 export const CLAUDE_HOOK_UNITS: readonly HookUnit[] = [
   { event: "PreToolUse", matcher: claudeToolMatcher(), command: "ans-hook-claude", timeout: 5 },
