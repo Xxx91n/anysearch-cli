@@ -335,19 +335,22 @@ export async function runHostOperation(
       onProgress: appendPartial,
     });
     if (outcome.kind === "no-work") continue;
-    if (outcome.observedExists !== undefined) observedExists.set(file.absPath, outcome.observedExists);
-    if (outcome.backup) backups.set(file.absPath, outcome.backup);
-    if (outcome.text !== undefined) afterTexts.set(file.absPath, outcome.text);
-    if (outcome.removed) removedPaths.add(file.absPath);
-    if (outcome.check) earlyChecks.set(file.absPath, outcome.check);
+    if (outcome.kind === "written" || outcome.kind === "stopped") {
+      if (outcome.backup) backups.set(outcome.path, outcome.backup);
+      if (outcome.text !== undefined) afterTexts.set(outcome.path, outcome.text);
+      if (outcome.removed) removedPaths.add(outcome.path);
+      if (outcome.check) earlyChecks.set(outcome.path, outcome.check);
+    }
+    if (outcome.kind === "stopped" || outcome.kind === "failed") {
+      if (outcome.observedExists !== undefined) observedExists.set(outcome.path, outcome.observedExists);
+    }
     if (outcome.kind === "written") continue;
     failed = true;
     if (outcome.kind === "stopped") {
-      const reason = outcome.reason ?? "pre-write";
       stop = {
-        kind: reason,
-        path: outcome.path ?? file.absPath,
-        remaining: reason === "post-rename" ? plan.files.slice(index + 1) : plan.files.slice(index),
+        kind: outcome.reason,
+        path: outcome.path,
+        remaining: outcome.reason === "post-rename" ? plan.files.slice(index + 1) : plan.files.slice(index),
       };
     }
     break;
