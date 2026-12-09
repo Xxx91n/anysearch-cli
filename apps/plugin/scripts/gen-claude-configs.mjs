@@ -34,7 +34,12 @@ function pluginHooks() {
     const target = pkg.bin?.[unit.bin];
     if (!target) throw new Error("package.json bin has no entry for " + unit.bin);
     (hooks[unit.event] ??= []).push(
-      hookGroup({ ...unit, bin: "node", args: [`"\${CLAUDE_PLUGIN_ROOT}/${target}"`, ...(unit.args ?? [])] }),
+      hookGroup({
+        matcher: unit.matcher,
+        bin: "node",
+        args: [`\${CLAUDE_PLUGIN_ROOT}/${target}`, ...(unit.args ?? [])],
+        timeout: unit.timeout,
+      }),
     );
   }
   return { hooks };

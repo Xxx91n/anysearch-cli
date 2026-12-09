@@ -111,10 +111,6 @@ config). Accept the hook trust prompt once per definition.
 [features]
 hooks = true
 
-[[hooks.SessionStart]]
-matcher = "startup"
-hooks = [{ type = "command", command = "ans-hook-session-start --envelope", timeout = 5 }]
-
 [[hooks.PreToolUse]]
 matcher = ".*(search_web|research_web|recall_memory|query_knowledge|ans_chat)$"
 hooks = [{ type = "command", command = "ans-hook-codex", timeout = 5 }]
@@ -122,6 +118,10 @@ hooks = [{ type = "command", command = "ans-hook-codex", timeout = 5 }]
 [[hooks.PostToolUse]]
 matcher = ".*(search_web|research_web|recall_memory|query_knowledge|ans_chat)$"
 hooks = [{ type = "command", command = "ans-hook-codex", timeout = 10 }]
+
+[[hooks.SessionStart]]
+matcher = "startup"
+hooks = [{ type = "command", command = "ans-hook-session-start --envelope", timeout = 5 }]
 ```
 
 What each hook does:

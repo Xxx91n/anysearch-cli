@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { WIRED_HOSTS } from "@anysearch-cli/plugin/host-catalog";
 import { isRecord } from "../../type-guards.js";
 
-/** Wired hosts come from the plugin's host catalog; a fifth host gets its payload demands from this Record. */
+/** 宿主清单来自 plugin 的 host catalog；加一家宿主时 SESSION_PAYLOADS 少一条会编译不过。 */
 export const SESSION_HOSTS = WIRED_HOSTS;
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 

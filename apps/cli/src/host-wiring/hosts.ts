@@ -13,7 +13,7 @@ import {
   MCP_SERVER_CANDIDATE,
   antigravityHookMap,
   hookGroup,
-  type ToolHookUnit,
+  type MatchedHookUnit,
 } from "@anysearch-cli/plugin/host-catalog";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
@@ -82,28 +82,12 @@ export interface HostDef {
 // 候选条目：协议数据在 @anysearch-cli/plugin/host-catalog，这里只负责「写到哪」
 // ---------------------------------------------------------------------------
 
-/** JSON settings 宿主（Claude、CodeBuddy）的 `hooks.<Event>` 数组单元。 */
-function settingsHookDefs(units: readonly ToolHookUnit[]): UnitDef[] {
-  return units.map((unit) => ({
-    type: "json-hook-array",
-    id: `hook:${unit.event}`,
-    path: ["hooks", unit.event],
-    candidate: hookGroup(unit),
-  }));
+/** settings 宿主写 `hooks.<Event>` 数组；Codex 写 `[[hooks.<Event>]]` 表。值都是同一个 settings 组。 */
+function hookDefs(units: readonly MatchedHookUnit[], kind: "settings" | "toml"): UnitDef[] {
+  return units.map((unit) => kind === "settings"
+    ? { type: "json-hook-array", id: `hook:${unit.event}`, path: ["hooks", unit.event], candidate: hookGroup(unit) }
+    : { type: "toml-array-table", id: `hook:${unit.event}`, name: `hooks.${unit.event}`, candidate: hookGroup(unit) });
 }
-
-/** Codex 的 `[[hooks.<Event>]]` TOML 数组表；值和 settings 组的形状相同。 */
-function tomlHookDefs(units: readonly ToolHookUnit[]): UnitDef[] {
-  return units.map((unit) => ({
-    type: "toml-array-table",
-    id: `hook:${unit.event}`,
-    name: `hooks.${unit.event}`,
-    candidate: hookGroup(unit),
-  }));
-}
-
-const CLAUDE_HOOK_DEFS = settingsHookDefs(CLAUDE_HOOK_UNITS);
-const CODEBUDDY_HOOK_DEFS = settingsHookDefs(CODEBUDDY_HOOK_UNITS);
 
 /** Codex 用户 config.toml：MCP 注册 + 三个 [[hooks.<Event>]] 段（官方 schema、全匹配正则）。 */
 const CODEX_FILE_UNITS: UnitDef[] = [
@@ -111,7 +95,7 @@ const CODEX_FILE_UNITS: UnitDef[] = [
     type: "toml-named-table", id: "mcp:anysearch", name: "mcp_servers.anysearch",
     candidate: CODEX_MCP_CANDIDATE,
   },
-  ...tomlHookDefs(CODEX_HOOK_UNITS),
+  ...hookDefs(CODEX_HOOK_UNITS, "toml"),
 ];
 
 /**
@@ -176,7 +160,7 @@ export const HOSTS: Record<string, HostDef> = {
       },
       {
         scope: "project", relPath: ".claude/settings.json", format: "jsonc",
-        units: CLAUDE_HOOK_DEFS,
+        units: hookDefs(CLAUDE_HOOK_UNITS, "settings"),
       },
     ],
   },
@@ -196,7 +180,7 @@ export const HOSTS: Record<string, HostDef> = {
       },
       {
         scope: "project", relPath: ".codebuddy/settings.json", format: "jsonc",
-        units: CODEBUDDY_HOOK_DEFS,
+        units: hookDefs(CODEBUDDY_HOOK_UNITS, "settings"),
       },
     ],
   },
