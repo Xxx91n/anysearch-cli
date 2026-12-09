@@ -46,8 +46,7 @@ export function createMockEngine(): ToolEngine {
   } as unknown as ToolEngine["observation"];
   // config intentionally omitted: query_knowledge falls back to adapter "none",
   // ans_chat reads env (unset in the smoke) and returns the not-configured
-  // error result. `host` is a live getter because callers may rewrite env
-  // between calls (the cache suites do exactly that).
+  // error result. `host` is a live getter; spreading this object snapshots it.
   return {
     get host() { return captureHostEnv(); },
     retriever,

@@ -1,9 +1,10 @@
 // scripts/sync-domains.mjs: copy root domains/*.toml into one package's
 // domains/ dir, and refuse every target that the destructive rmSync must not
-// touch.
+// touch. Each case copies the script into a temp checkout, so the real
+// "root = one level above the script" path is the one under test.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -20,15 +21,17 @@ function fixture(t) {
   writeFileSync(path.join(root, "domains", "notes.txt"), "not a toml");
   mkdirSync(path.join(root, "apps", "cli"), { recursive: true });
   writeFileSync(path.join(root, "apps", "cli", "package.json"), '{"name":"@x/cli"}\n');
+  mkdirSync(path.join(root, "scripts"), { recursive: true });
+  copyFileSync(CLI, path.join(root, "scripts", "sync-domains.mjs"));
   return root;
 }
 
 function run(root, args) {
-  const result = spawnSync(process.execPath, [CLI, ...args], {
+  const script = path.join(root, "scripts", "sync-domains.mjs");
+  const result = spawnSync(process.execPath, [script, ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_SYNC_DOMAINS_ROOT: root },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -52,9 +55,10 @@ test("rejects a missing target", (t) => {
   assert.match(result.stderr, /missing target dir/);
 });
 
-test("rejects the repo root, the source dir, and a non-package target", (t) => {
+test("rejects the repo root, the source dir, and a target without a package", (t) => {
   const root = fixture(t);
-  for (const target of [".", "apps/cli/..", "domains", "apps/cli"]) {
+  mkdirSync(path.join(root, "apps", "nope"), { recursive: true });
+  for (const target of [".", "apps/cli/..", "domains", "apps/cli", "apps/nope/domains"]) {
     const result = run(root, [target]);
     assert.equal(result.status, 1, target + " should be refused");
     assert.match(result.stderr, /refusing target/, target);

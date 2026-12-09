@@ -5,8 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const selfRoot = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
-const root = resolve(process.env.ANS_SYNC_DOMAINS_ROOT || selfRoot);
+const root = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
 const src = join(root, "domains");
 const target = process.argv[2];
 

@@ -11,8 +11,6 @@ import { registerQueryKnowledge } from "./query-knowledge.tool.js";
 import { registerAnsChat } from "./ans-chat.tool.js";
 import type { ToolEngine } from "./engine-port.js";
 
-export type { ToolEngine } from "./engine-port.js";
-
 export interface ToolRegistry {
   name: KernelToolName;
   // #210: the third argument carries the process-level state the transport
