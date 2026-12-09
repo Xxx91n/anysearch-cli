@@ -186,10 +186,8 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
 
   // Adapters pass the already-resolved project root, or "" when the host named
   // no single project; an empty value stays unknown here.
-  // ponytail: the root is resolved a second time below with the global
-  // process.env, not the runner's io.env, so the two can disagree about
-  // ansHomeDir. Fix by trusting the given root as-is — a separate change, since
-  // it moves the resolution contract out of preheat.
+  // ponytail: the root is resolved a second time below — an extra realpath and
+  // per-level stat on every PreToolUse. Trusting the given root would drop it.
   const project = input.projectPath.trim()
     ? resolveHookProject(input.projectPath, process.env)
     : { root: null, source: "unknown" as const, reason: "the host did not name a project" };
