@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import { resolveConfigHome } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds } from "./hosts.js";
-import { fileToJson, operationJson, type HostJsonFile } from "./report.js";
+import { operationFiles, operationJson } from "./report.js";
 import {
   computePlan, planHasConflicts, planHasWrites,
   type HostPlan, type PlanMode,
@@ -115,25 +115,8 @@ export async function runHostOperation(
   }
   const finish = (code: number, nextSteps: string[] = []): HostRunResult => {
     if (opts.json) {
-      const files: HostJsonFile[] = plan.files.map((file) => {
-        const wrote = afterTexts.has(file.absPath);
-        const deleted = removedPaths.has(file.absPath);
-        // exists 只说「盘上现在有没有」：dry-run 不预演删除，计划动作看 units[].action。
-        let exists = observedExists.get(file.absPath) ?? file.exists;
-        if (wrote) exists = true;
-        else if (deleted) exists = false;
-        // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
-        // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
-        let afterText: string | null = null;
-        if (wrote) afterText = afterTexts.get(file.absPath) ?? null;
-        else if (dryRun) afterText = plannedTexts.get(file.absPath) ?? null;
-        return fileToJson(file, {
-          beforeText: file.currentText,
-          afterText,
-          exists,
-          ...(dryRun ? {} : { written: wrote || deleted }),
-          ...((wrote || deleted) && backups.has(file.absPath) ? { backup: backups.get(file.absPath) } : {}),
-        });
+      const files = operationFiles(plan, {
+        dryRun, afterTexts, plannedTexts, removedPaths, observedExists, backups,
       });
       out(JSON.stringify(operationJson({
         // 直接调库的测试没给 argv：字段省略，不给会跑偏的占位命令。
