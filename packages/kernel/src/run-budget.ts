@@ -450,8 +450,9 @@ export class RunBudgetCycle {
    * run never comes here: each request settles its own cost, and booking the
    * run's whole cost again would charge the same money twice.
    *
-   * False means a write failed, so a caller about to close the row must wait
-   * instead of calling it final.
+   * False means the write failed. Only the late path turns that into "row not
+   * final": the boundary settle stays fail-open (the fault goes to stderr) and
+   * the host still closes the row, as it always has.
    */
   private settleUsdUpTo(amount: number): boolean {
     const scope = this.books;
