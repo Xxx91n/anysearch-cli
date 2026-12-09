@@ -39,7 +39,6 @@ import {
   runHookProcess,
   type HookAdapter,
   type HookInvocation,
-  type HookOutput,
 } from "../adapter-runner.js";
 // routing card + MDC content imported from shared routing-card.ts module.
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD, ensureMdc } from "../routing-card.js";
@@ -106,9 +105,12 @@ function effectiveToolName(name: string, args: Record<string, unknown>): string 
   return typeof inner === "string" ? inner : name;
 }
 
+/** The only shapes Antigravity's tool events may print (strict protojson). */
+type AntigravityToolOutput = { decision: "allow" } | Record<string, never>;
+
 // Antigravity reads an empty PreToolUse as DENY, so every non-decision path
 // answers with an explicit allow there and {} elsewhere.
-function allowUnlessOtherEvent(inv: HookInvocation): HookOutput {
+function allowUnlessOtherEvent(inv: HookInvocation): AntigravityToolOutput {
   return inv.event === "PreToolUse" ? { decision: "allow" } : {};
 }
 

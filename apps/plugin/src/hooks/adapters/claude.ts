@@ -26,9 +26,8 @@ const claudeAdapter: HookAdapter = {
     if (inv.event === "PreToolUse") {
       return claudePreToolUseOutput(decision);
     }
-    // PostToolUse can rewrite the result through hookSpecificOutput.updatedToolOutput;
-    // this adapter only injects context, so the distilled summary goes to
-    // hookSpecificOutput.additionalContext. Top-level keys are silently dropped.
+    // This adapter only injects context, so the distilled summary goes to
+    // hookSpecificOutput.additionalContext; top-level keys are dropped.
     return postToolUseContext(decision);
   },
 };

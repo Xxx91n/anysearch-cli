@@ -175,10 +175,11 @@ export function readStandardTool(stdin: Record<string, unknown>): HookTool {
 }
 
 export function readStandardContext(stdin: Record<string, unknown>, io: HookIo): HookContext {
-  // stdin.cwd is the host's working tree; the hook process's own start
-  // directory is the fallback (the host spawns it there). The runner resolves
-  // the root, and one it cannot identify stays null — the hook then reports the
-  // capability as unavailable instead of borrowing another scope.
+  // stdin.cwd is the host's working tree. When the host sends none, the hook
+  // process's own start directory stands in (the host spawns it there) — the
+  // same fallback the pre-refactor adapters used. The runner resolves the
+  // project root from this path; a path with no Git root or .ans/config.toml
+  // resolves to null, and the hook then reports the capability as unavailable.
   const cwd = asText(stdin.cwd) || io.cwd;
   return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
 }
@@ -190,15 +191,24 @@ export const STANDARD_READERS = {
   readContext: readStandardContext,
 } satisfies Pick<HookAdapter, "readEvent" | "readTool" | "readContext">;
 
+/** The PostToolUse context envelope Claude and Codex share verbatim. */
+type PostToolUseContextOutput = {
+  hookSpecificOutput: {
+    hookEventName: "PostToolUse";
+    additionalContext: string;
+  };
+};
+
 /**
- * The PostToolUse context envelope Claude and Codex share verbatim: the
- * distilled summary rides hookSpecificOutput.additionalContext under the
- * PostToolUse event name. Nothing is written when there is no summary.
+ * The distilled summary rides hookSpecificOutput.additionalContext under the
+ * PostToolUse event name. Nothing is written when there is no summary. The
+ * literal keys are the hosts', not ours, so a typo fails at typecheck instead
+ * of being dropped silently.
  */
-export function postToolUseContext(decision: HookDecision): HookOutput {
+export function postToolUseContext(decision: HookDecision): PostToolUseContextOutput | null {
   return decision.distilledOutput
     ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: decision.distilledOutput } }
-    : undefined;
+    : null;
 }
 
 /** A stdin field read as text; anything else reads as "". */

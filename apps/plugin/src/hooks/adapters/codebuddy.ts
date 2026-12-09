@@ -25,6 +25,18 @@ type CodeBuddyHookSpecificOutput = {
   permissionDecisionReason?: string;
 };
 
+// PostToolUse rewrites the tool result through this literal key; a typo would be
+// dropped by the host without an error.
+type CodeBuddyPostToolUseOutput = {
+  hookSpecificOutput: { updatedToolOutput: string };
+};
+
+function codebuddyPostToolUseOutput(decision: HookDecision): CodeBuddyPostToolUseOutput | null {
+  return decision.distilledOutput
+    ? { hookSpecificOutput: { updatedToolOutput: decision.distilledOutput } }
+    : null;
+}
+
 const codebuddyAdapter: HookAdapter = {
   ...STANDARD_READERS,
   // Raw stdout goes straight into the host context (no envelope).
@@ -46,9 +58,7 @@ const codebuddyAdapter: HookAdapter = {
       }
       return Object.keys(hookSpecificOutput).length > 0 ? { hookSpecificOutput } : undefined;
     }
-    return decision.distilledOutput
-      ? { hookSpecificOutput: { updatedToolOutput: decision.distilledOutput } }
-      : undefined;
+    return codebuddyPostToolUseOutput(decision);
   },
 };
 
