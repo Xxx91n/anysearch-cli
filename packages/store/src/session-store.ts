@@ -35,7 +35,6 @@ import { SummaryAnchors, type ResumeAnchor } from "./summary-anchors.js";
 export type { ResumeAnchor } from "./summary-anchors.js";
 
 import { registerFreshnessFactorFunction, invalidateOldRecords } from "./time-decay.js";
-import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
 import type { MemoryExpandRequest, MemoryExpandResult } from "./retrieval-expand.js";
 import { fts5EscapeQuery } from "./fts5.js";
 import { MemoryFusion, type ArmProvenance, type MemoryHit } from "./memory-fusion.js";
@@ -69,6 +68,11 @@ import { extractRelations, parseLlmTriples, dedupeTriples, EDGE_PATTERN_ROWS, RE
 import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
 import type { EntityType, EntityCandidate } from "./entity.js";
 import { EntityResolution } from "./entity-resolution.js";
+import {
+  listQuarantinedMemories as readQuarantinedMemories,
+  resolveQuarantinedMemory as resolveQuarantineRow,
+  type QuarantinedMemory,
+} from "./quarantine.js";
 import {
   listRelations as readRelations,
   relationTelemetry as readRelationTelemetry,
@@ -144,20 +148,9 @@ export interface FetchHandleRow {
   title: string | null;
 }
 
-// equal-conflict review channel row (flag, don't silently pick).
-export interface QuarantinedMemory {
-  id: number;
-  sessionId: string;
-  entity: string | null;
-  url: string;
-  title: string | null;
-  snippet: string | null;
-  source: string | null;
-  createdAt: string;
-  evidence: number | null;
-  counterpartTitle: string | null; // live counterpart for the same entity, shown for judgment
-  counterpartSnippet: string | null;
-}
+// Equal-conflict review row lives with its SQL in ./quarantine.ts; re-exported
+// here so public imports stay put.
+export type { QuarantinedMemory } from "./quarantine.js";
 // Public T0 preference shapes; the implementation is in ./t0-preferences.ts.
 export type { T0PreferenceInput, T0PreferenceRow } from "./t0-preferences.js";
 
@@ -2156,42 +2149,11 @@ export class SqliteSessionStore implements SessionStore {
   // equal-conflict review channel. Zero new tables — the quarantine column
   // on retrieval_results is the ledger; keep/drop reuse the bi-temporal valid_until path.
   async listQuarantinedMemories(): Promise<QuarantinedMemory[]> {
-    // Left-join the live counterpart of the same entity so the reviewer sees both sides (atomcode: counterpart display is mandatory).
-    const rows = this.db
-      .prepare(
-        "SELECT q.id, q.session_id, q.entity, q.url, q.title, q.snippet, q.source, q.created_at, q.evidence," +
-          " c.title AS counterpart_title, c.snippet AS counterpart_snippet" +
-          " FROM retrieval_results q" +
-          " LEFT JOIN retrieval_results c ON c.session_id = q.session_id AND c.entity = q.entity AND c.id != q.id AND c.valid_until IS NULL AND c.quarantine IS NULL AND c.archived = 0" +
-          " WHERE q.quarantine = 'equal_conflict' ORDER BY q.created_at DESC"
-      )
-      .all() as Array<{ id: number; session_id: string; entity: string | null; url: string; title: string | null; snippet: string | null; source: string | null; created_at: string; evidence: number | null; counterpart_title: string | null; counterpart_snippet: string | null }>;
-    return rows.map((r) => ({ id: r.id, sessionId: r.session_id, entity: r.entity, url: r.url, title: r.title, snippet: r.snippet, source: r.source, createdAt: r.created_at, evidence: r.evidence, counterpartTitle: r.counterpart_title, counterpartSnippet: r.counterpart_snippet }));
+    return readQuarantinedMemories(this.db);
   }
 
   async resolveQuarantinedMemory(id: number, action: "keep" | "drop"): Promise<{ ok: boolean }> {
-    const row = this.db
-      .prepare("SELECT id, session_id, entity, content FROM retrieval_results WHERE id = ? AND quarantine = 'equal_conflict'")
-      .get(id) as { id: number; session_id: string; entity: string | null; content: string | null } | undefined;
-    if (!row) return { ok: false };
-    if (action === "keep") {
-      this.db.prepare("UPDATE retrieval_results SET quarantine = NULL WHERE id = ?").run(id);
-      // Kept value wins: close the live counterpart for the same entity (bi-temporal pattern).
-      //
-      // The same tier rule applies here. A kept snippet-only row must not
-      // close a page-body counterpart; the reviewer's "keep" gets rid of the
-      // quarantine flag, not of the stronger row's body. A kept content row
-      // still closes content or snippet counterparts.
-      const protect = hasPageBody(row) ? "" : NO_PAGE_BODY_SQL;
-      this.db
-        .prepare("UPDATE retrieval_results AS r SET valid_until = datetime('now') WHERE r.session_id = ? AND r.entity = ? AND r.id != ? AND r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0" + protect)
-        .run(row.session_id, row.entity, id);
-    } else {
-      this.db.prepare("UPDATE retrieval_results SET quarantine = 'resolved_drop' WHERE id = ?").run(id);
-      // dropped memories leave no entity-graph residue.
-      this.db.prepare("DELETE FROM memory_entity WHERE memory_id = ?").run(id);
-    }
-    return { ok: true };
+    return resolveQuarantineRow(this.db, id, action);
   }
 
   close(): void {
