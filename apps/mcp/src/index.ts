@@ -7,7 +7,7 @@ import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
-import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome } from "@anysearch-cli/store";
+import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome, runTeardown } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 
 // The /health version banner moved with the HTTP wiring into http.ts (#112),
@@ -84,6 +84,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   // 结束"在升级报告里会被读成"这个入口还在跑"。
   process.once(signal, () => {
     processRecord?.end();
+    runTeardown();
     try {
       process.kill(process.pid, signal);
     } catch {
@@ -97,7 +98,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
 // 信号之外还有正常退出：stdin 关了（宿主收回连接）、main() 跑完、被
 // TerminateProcess 之外的任何路径结束。少这一条，那些行会一直挂着没写结束，
 // 而"没写结束"在升级报告里会被读成"这个入口还在跑"。
-process.once("exit", () => { processRecord?.end(); });
+process.once("exit", () => { processRecord?.end(); runTeardown(); });
 
 main().catch((e) => {
   processRecord?.end();

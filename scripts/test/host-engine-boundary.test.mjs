@@ -6,7 +6,8 @@
 // module, a local re-export, or a namespace import. The only allowed startup
 // seams are kernel's `createHostEngine` and `createEngineForActiveDomain`.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ function lineAt(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
-/** Named import specifiers as `{ number, name }`, shared by imports and re-exports. */
+/** Named specifiers as strings (`type`/`as` stripped), shared by imports and re-exports. */
 function specifiers(clause) {
   return clause
     .split(",")
@@ -60,14 +61,24 @@ function namedImports(file) {
   return found;
 }
 
-/** `export { … } from "…"` also creates a new way in, so it counts. */
+/**
+ * `export { … } from "…"` and `export * from "…"` also create a new way in, so
+ * both count; the star form is checked against the kernel, the one module known
+ * to expose `createEngine` wholesale.
+ */
 function createEngineReExports(file) {
   const text = readFileSync(file, "utf8");
   const found = [];
-  const pattern = /\bexport\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
-  for (const match of text.matchAll(pattern)) {
+  const named = /\bexport\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
+  for (const match of text.matchAll(named)) {
     if (specifiers(match[1]).includes("createEngine")) {
       found.push({ file, line: lineAt(text, match.index), name: "createEngine" });
+    }
+  }
+  const star = /\bexport\s+\*\s+(?:as\s+\w+\s+)?from\s+["']([^"']+)["']/g;
+  for (const match of text.matchAll(star)) {
+    if (match[1] === KERNEL) {
+      found.push({ file, line: lineAt(text, match.index), name: "export *" });
     }
   }
   return found;
@@ -102,6 +113,19 @@ test("no host entry reaches createEngine directly", () => {
   assert.deepEqual(violations, [], "host entries must use the shared startup assembly");
 });
 
+test("a star export of the kernel counts as a way in", () => {
+  const dir = mkdtempSync(join(tmpdir(), "host-engine-guard-"));
+  try {
+    const file = join(dir, "leak.ts");
+    writeFileSync(file, 'export * from "@anysearch-cli/kernel";\n');
+    assert.equal(createEngineReExports(file).length, 1);
+    writeFileSync(file, 'export * as kernel from "@anysearch-cli/kernel";\n');
+    assert.equal(createEngineReExports(file).length, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("the scan really sees both host trees and their allowed imports", () => {
   const files = HOST_ROOTS.flatMap((root) => sourceFiles(join(repoRoot, root)));
   assert.ok(files.length > 20, "the scan found the host source trees (got " + files.length + " files)");
@@ -117,15 +141,17 @@ test("the scan really sees both host trees and their allowed imports", () => {
     "ans chat builds through createHostEngine",
   );
   assert.ok(
-    kernelImports.get("apps/cli/src/commands/search.ts")?.includes("createEngineForActiveDomain"),
-    "ans search builds through createEngineForActiveDomain",
+    namedImports(join(repoRoot, "apps/cli/src/commands/search.ts")).some(
+      (entry) => entry.module === "../db" && entry.name === "createCliEngineForActiveDomain",
+    ),
+    "ans search builds through the CLI engine shell",
   );
   assert.ok(
     kernelImports.get("apps/mcp/src/server.ts")?.includes("createEngineForActiveDomain"),
     "the MCP default engine builds through createEngineForActiveDomain",
   );
   assert.ok(
-    !(kernelImports.get("apps/cli/src/db.ts") ?? []).includes("createEngine"),
-    "the CLI's db.ts is only the domains-dir chain now",
+    kernelImports.get("apps/cli/src/db.ts")?.includes("createEngineForActiveDomain"),
+    "the CLI engine shell wraps createEngineForActiveDomain",
   );
 });

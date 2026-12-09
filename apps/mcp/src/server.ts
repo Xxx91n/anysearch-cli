@@ -32,7 +32,7 @@ export const PKG_VERSION: string =
 // createEngineForActiveDomain — split out of buildServer so a long-lived
 // transport can run it ONCE and reuse the result (#112), and #975 keeps the CLI
 // and MCP from drifting on domain naming, DB permissions and credential
-// handling. (The exit drain for the handles it registers is #976.)
+// handling. The MCP entry drains the handles this registers on exit.
 //
 // KNOWN LIMITATION (accepted with #112, not a regression fixed here):
 // createEngineForActiveDomain resolves ANS_DOMAIN at construction time, so this

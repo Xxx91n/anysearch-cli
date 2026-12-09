@@ -4,8 +4,8 @@
 import type { Mode } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, createEngineForActiveDomain, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport } from "@anysearch-cli/kernel";
-import { domainSearchDirs } from "../db";
+import { wireTaskBudget, isTaskBudgetRejectedError, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport } from "@anysearch-cli/kernel";
+import { createCliEngineForActiveDomain } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
 import { searchExitCode, formatProviderAbsentLine } from "./search-abstain";
@@ -158,11 +158,7 @@ export async function runSearch(args: string[]): Promise<number> {
   } else if (evalTimeoutRaw !== undefined) {
     timeoutOpts = { requestTimeoutMs: Number(evalTimeoutRaw) };
   }
-  const engine = createEngineForActiveDomain({
-    host,
-    domainsDirs: domainSearchDirs(host.env, host.cwd),
-    ...timeoutOpts,
-  });
+  const engine = createCliEngineForActiveDomain(timeoutOpts);
   if (requestTimeoutMs !== undefined && evalTimeoutRaw !== undefined) {
     process.stderr.write(
       "[ans search] --deadline " + requestTimeoutMs + " ms 优先，这次忽略 ANS_EVAL_REQUEST_TIMEOUT_MS=" +

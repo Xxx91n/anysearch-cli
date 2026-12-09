@@ -103,7 +103,6 @@ export * from "./tool-json-schemas";
 export * from "@anysearch-cli/retriever";
 
 export * from "./composition";
-// CLI/MCP 共用的启动装配。
 export * from "./host-engine";
 export * from "./llm-init";
 export * from "./llm-port";

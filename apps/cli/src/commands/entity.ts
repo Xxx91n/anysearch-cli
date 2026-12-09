@@ -7,9 +7,8 @@
 // from?); `unresolved` is where a record whose object could not be established
 // waits for a human instead of silently staying out of recall.
 
-import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import type { SqliteSessionStore } from "@anysearch-cli/store";
-import { domainSearchDirs } from "../db";
+import { createCliEngineForActiveDomain } from "../db";
 
 // The store surface this command drives. Taken from the concrete store rather
 // than the port: the port marks the #277 methods optional so hand-built mocks
@@ -57,11 +56,7 @@ function printHelp(): void {
 export async function runEntity(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") { printHelp(); return 0; }
-  const host = captureHostEnv();
-  const eng = createEngineForActiveDomain({
-    host,
-    domainsDirs: domainSearchDirs(host.env, host.cwd),
-  });
+  const eng = createCliEngineForActiveDomain();
   const store: EntityStore = eng.store;
 
   if (sub === "merge") {

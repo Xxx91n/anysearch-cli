@@ -46,7 +46,7 @@ export interface HostEngineOptions {
 /**
  * Build one engine from a frozen host. Both DB modes register their native
  * handles in the store's exit registry — an in-memory database still owns a
- * native handle. The CLI's exit path drains it; the MCP drain lands in #976.
+ * native handle. The CLI and MCP entries drain that registry on exit.
  */
 export function createHostEngine(opts: HostEngineOptions): CompositionResult {
   const { host } = opts;
@@ -80,12 +80,12 @@ export function createHostEngine(opts: HostEngineOptions): CompositionResult {
  * nobody declared a domain (#975).
  */
 export function createEngineForActiveDomain(
-  opts: Omit<HostEngineOptions, "domain" | "domainDeclared" | "db"> & { db?: "durable" },
+  opts: Omit<HostEngineOptions, "domain" | "domainDeclared" | "db">,
 ): CompositionResult {
   const active = resolveActiveDomain(opts.host.env);
   return createHostEngine({
     ...opts,
-    db: opts.db ?? "durable",
+    db: "durable",
     domain: active.name,
     domainDeclared: active.declared,
   });

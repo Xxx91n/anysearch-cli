@@ -2,9 +2,8 @@
 // Subcommands: list [--entity N] [--limit N] | backfill-relations [--apply] [--batch N] [--from-id N] [--limit N] [--reprocess]
 
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
-import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import type { SqliteSessionStore } from "@anysearch-cli/store";
-import { domainSearchDirs } from "../db";
+import { createCliEngineForActiveDomain } from "../db";
 
 // The store surface this command drives, taken from the concrete store.
 type RelationStore = Pick<SqliteSessionStore, "listRelations" | "backfillRelations">;
@@ -41,11 +40,7 @@ function intOpt(args: string[], flag: string, usage: string): { value?: number; 
 export async function runRelation(args: string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") { printHelp(); return 0; }
-  const host = captureHostEnv();
-  const eng = createEngineForActiveDomain({
-    host,
-    domainsDirs: domainSearchDirs(host.env, host.cwd),
-  });
+  const eng = createCliEngineForActiveDomain();
   const store: RelationStore = eng.store;
 
   if (sub === "list") {

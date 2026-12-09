@@ -106,18 +106,12 @@ export async function runChat(argv: string[]): Promise<number> {
   const host = captureHostEnv();
   const project = resolveProjectContext(host.cwd, host.env);
 
-  // Design: the main path uses the DURABLE store (ANS_DB_PATH, default
-  // ~/.ans/anysearch.db, #129) — an in-memory store would make the RAG adapter
-  // recall nothing at all ("connected but always empty" is harder to diagnose
-  // than no wiring). `createChatEngine` also serves the fallback, which drops
-  // to ":memory:" only after the durable DB failed to open and says so.
-  // #306: three states, not one `||`. A name the operator declared (env or the
-  // persisted selection) that cannot be resolved stops the command; the
-  // product's own "default" convention falling back is the legal behaviour it
-  // had before, and the engine says so on stderr.
-  // `active.declared` is what tells the engine whether a missing TOML is a fault
-  // or the product's own default convention; the engine refuses the first and
-  // falls back on the second, so this path does not re-decide it.
+  // Design: the main path uses the durable store; only a failed open falls
+  // back to ":memory:" (and says so).
+  // Design: a name the operator declared (env or the persisted selection) that
+  // cannot be resolved stops the command; the product's own "default"
+  // convention may fall back. `active.declared` carries that distinction into
+  // the engine, so this path does not re-decide it.
   const active = resolveActiveDomain(host.env);
   const domainName = active.name;
 

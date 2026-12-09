@@ -6,9 +6,9 @@
 // demote: d-i conflict / d-iii /forget / d-ii eviction at cap overflow (all land in quarantine, never drop).
 // Post-write: regenerates MEMORY.md projection (temp+fsync+rename, key-override merge global+project).
 
-import { captureHostEnv, createEngineForActiveDomain, writeProjection } from "@anysearch-cli/kernel";
+import { writeProjection } from "@anysearch-cli/kernel";
 import type { T0PreferenceInput } from "@anysearch-cli/store";
-import { domainSearchDirs } from "../db";
+import { createCliEngineForActiveDomain } from "../db";
 
 function printHelp(): void {
   process.stdout.write(
@@ -48,11 +48,7 @@ export async function runMemoryPreference(args: string[]): Promise<number> {
     }
   }
 
-  const host = captureHostEnv();
-  const eng = createEngineForActiveDomain({
-    host,
-    domainsDirs: domainSearchDirs(host.env, host.cwd),
-  });
+  const eng = createCliEngineForActiveDomain();
 
   if (sub === "list") {
     const rows = await eng.store.listPreferences(process.cwd());
