@@ -30,6 +30,9 @@
       ],
       "@anysearch-cli/plugin/capabilities": [
         "../../apps/plugin/src/capabilities.ts"
+      ],
+      "@anysearch-cli/plugin/host-catalog": [
+        "../../apps/plugin/src/host-catalog.ts"
       ]
     }
   },

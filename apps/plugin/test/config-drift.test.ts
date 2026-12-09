@@ -1,5 +1,5 @@
-// Generated-config drift — scripts/gen-claude-configs.mjs writes the Claude and
-// Codex templates plus the plugin skeleton from one spec. This check
+// Generated-config drift — scripts/gen-claude-configs.mjs writes the four host
+// hook templates plus the plugin skeleton from src/host-catalog.ts. This check
 // regenerates them into a temp dir and compares every emitted file with the
 // version committed in HEAD. The comparison contract lives in head-drift.ts,
 // shared with the capability-doc check; a file the generator emits but HEAD
@@ -10,11 +10,12 @@
 
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { assertGeneratedMatchesHead, headAvailable, packageGitDir } from "./head-drift.js";
+import { assertGeneratedMatchesHead, generatedFiles, headAvailable, packageGitDir } from "./head-drift.js";
 
 let passed = 0;
 let skipped = 0;
@@ -32,6 +33,24 @@ function test(name: string, fn: () => "skip" | void) {
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
 const PLUGIN_GIT_DIR = packageGitDir(REPO_ROOT, PLUGIN_ROOT);
+const GENERATOR = join(PLUGIN_ROOT, "scripts", "gen-claude-configs.mjs");
+
+/** Every file the generator must emit. Pinned so silently dropping a host fails here too. */
+const GENERATED_FILES = [
+  "configs/claude/hooks.json",
+  "configs/codex/hooks.json",
+  "configs/codebuddy/hooks.json",
+  "configs/antigravity/hooks.json",
+  "hooks/hooks.json",
+  ".claude-plugin/plugin.json",
+  ".mcp.json",
+];
+
+/** The workspace tsx loader, resolved through the package — the generator imports a .ts table. */
+function tsxLoader(): string {
+  const fromPackage = createRequire(join(PLUGIN_ROOT, "package.json"));
+  return pathToFileURL(fromPackage.resolve("tsx")).href;
+}
 
 test("generated configs match HEAD byte for byte", () => {
   if (!headAvailable(REPO_ROOT)) {
@@ -40,11 +59,16 @@ test("generated configs match HEAD byte for byte", () => {
   }
   const tmp = mkdtempSync(join(tmpdir(), "ans-gen-head-"));
   try {
-    const run = spawnSync(process.execPath, [join(PLUGIN_ROOT, "scripts", "gen-claude-configs.mjs")], {
+    const loader = tsxLoader();
+    const run = spawnSync(process.execPath, ["--import", loader, GENERATOR], {
+      cwd: PLUGIN_ROOT,
       encoding: "utf8",
+      timeout: 60_000,
       env: { ...process.env, ANS_GEN_OUT: tmp },
     });
-    assert.equal(run.status, 0, "generator must run clean: " + run.stderr.slice(0, 200));
+    assert.equal(run.status, 0, "generator must run clean: " + String(run.stderr || "").slice(0, 300));
+    assert.deepEqual(generatedFiles(tmp), [...GENERATED_FILES].sort(),
+      "the generator must emit all four host templates plus the Claude plugin skeleton");
     assertGeneratedMatchesHead(tmp, REPO_ROOT, PLUGIN_GIT_DIR, "pnpm -C apps/plugin gen:configs");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

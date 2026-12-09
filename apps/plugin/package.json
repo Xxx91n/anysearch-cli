@@ -10,6 +10,10 @@
       "types": "./src/capabilities.ts",
       "default": "./dist/capabilities.cjs"
     },
+    "./host-catalog": {
+      "types": "./src/host-catalog.ts",
+      "default": "./dist/host-catalog.cjs"
+    },
     "./hooks/core": {
       "types": "./src/hooks/core.ts",
       "default": "./dist/hooks/core.cjs"
@@ -61,7 +65,7 @@
   },
   "scripts": {
     "build": "pnpm run gen:configs && pnpm run gen:capability-docs && pnpm run build:server && pnpm run build:hooks",
-    "gen:configs": "node scripts/gen-claude-configs.mjs",
+    "gen:configs": "node --import tsx scripts/gen-claude-configs.mjs",
     "gen:capability-docs": "node --import tsx scripts/gen-capability-docs.mjs",
     "build:hooks": "node scripts/build-hooks.mjs",
     "build:server": "tsup",
@@ -89,6 +93,8 @@
   "files": [
     "dist",
     "src/capabilities.ts",
+    "src/host-catalog.ts",
+    "src/host-matchers.ts",
     "configs",
     "hooks",
     ".claude-plugin",
