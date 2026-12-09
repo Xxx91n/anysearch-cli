@@ -129,10 +129,10 @@ function isWriteAction(action: UnitPlan["action"]): action is "add" | "replace" 
 
 /** 本次方向真正会动文件的单元（add/replace 或 remove）。 */
 export function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPlan[] {
-  return file.units.filter((u) =>
-    isWriteAction(u.action) &&
-    (mode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace"),
-  );
+  return file.units.filter((u) => {
+    if (!isWriteAction(u.action)) return false;
+    return mode === "remove" ? u.action === "remove" : u.action !== "remove";
+  });
 }
 
 /** 写循环只会拿到 actingUnitsOf 过滤后的单元；走到这里还不是写动作就是内部错误，不能默认删。 */
