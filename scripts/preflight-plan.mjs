@@ -1,6 +1,7 @@
 // Work out which files a change carries, which of them are documentation,
 // which workspace packages the rest touches, and which packages have to run
-// because they use one of them.
+// because they use one of them — then turn that package list into the pnpm
+// command the gate runs.
 //
 // Design: seven modes, each printed differently by the caller — "incremental"
 // and "readers" run the packages the change can break; "full" runs everything
@@ -35,6 +36,24 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DEP_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+
+// Design: ask whether the plan carries a package list, not which mode it is —
+// every narrowed mode names its packages and "full" names none, so a new
+// narrowed mode needs no edit here, and anything unexpected still runs the whole
+// suite, the safe direction to be wrong in: running everything never fakes a
+// pass.
+/**
+ * The pnpm command a preflight run uses: the root "test" script for the whole
+ * suite, or turbo with one filter per selected package. The flags mirror the
+ * root script.
+ *
+ * @param {{ packages?: string[] }} plan
+ * @returns {string[]}
+ */
+export function commandArgs(plan) {
+  if (!plan.packages?.length) return ["test"];
+  return ["exec", "turbo", "run", "test", "--concurrency=2", ...plan.packages.map((pkg) => `--filter=${pkg}`)];
+}
 
 /**
  * Decide what a preflight run should do.

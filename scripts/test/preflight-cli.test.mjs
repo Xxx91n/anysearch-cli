@@ -14,12 +14,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { flushStreams } from "../preflight-flush.mjs";
 import { gitIn } from "../preflight-git.mjs";
-import { nodeTooOldToStripTypes } from "../preflight-node.mjs";
-import { outputLabel, reportRunOutput } from "../preflight-output.mjs";
-import { CLOSE_CAP_MS, DUMP_FLUSH_MS, FLUSH_MS } from "../preflight-timings.mjs";
-import { RETRY_LIMIT, writeStderr } from "../preflight-stderr.mjs";
+import {
+  CLOSE_CAP_MS,
+  DUMP_FLUSH_MS,
+  FLUSH_MS,
+  flushStreams,
+  nodeTooOldToStripTypes,
+  outputLabel,
+  reportRunOutput,
+  RETRY_LIMIT,
+  writeStderr,
+} from "../preflight-io.mjs";
 import { assertOwnRepo } from "./preflight-git-fixture.mjs";
 import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
 import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
@@ -1530,7 +1536,7 @@ test("a stream that never answers gives up at the cap", async () => {
 // clearTimeout leaves the in-process cases green, so only a process that had to
 // sit out the cap shows the difference.
 test("a finished flush does not keep the process alive", () => {
-  const module = new URL("../preflight-flush.mjs", import.meta.url).href;
+  const module = new URL("../preflight-io.mjs", import.meta.url).href;
   const script = [
     `import { flushStreams } from ${JSON.stringify(module)};`,
     "await flushStreams([{ write: (_chunk, done) => done() }], 1000);",

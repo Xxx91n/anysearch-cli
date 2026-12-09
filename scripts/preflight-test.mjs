@@ -50,15 +50,17 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveInstalled, resolveYaml } from "./check-workflows.mjs";
-import { flushStreams } from "./preflight-flush.mjs";
 import { localFiles, pushedFiles, PUSH_UNKNOWN } from "./preflight-change.mjs";
-import { commandArgs } from "./preflight-command.mjs";
 import { gitEnv } from "./preflight-git.mjs";
-import { nodeTooOldToStripTypes } from "./preflight-node.mjs";
-import { reportRunOutput } from "./preflight-output.mjs";
-import { CLOSE_CAP_MS, DUMP_FLUSH_MS } from "./preflight-timings.mjs";
-import { broken, planPreflight, strictPushGate } from "./preflight-plan.mjs";
-import { writeStderr } from "./preflight-stderr.mjs";
+import {
+  CLOSE_CAP_MS,
+  DUMP_FLUSH_MS,
+  flushStreams,
+  nodeTooOldToStripTypes,
+  reportRunOutput,
+  writeStderr,
+} from "./preflight-io.mjs";
+import { broken, commandArgs, planPreflight, strictPushGate } from "./preflight-plan.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
@@ -730,8 +732,8 @@ function readSuiteTimeout() {
   return seconds;
 }
 
-// Design: the flush lives in preflight-flush.mjs so a test can give it a fake
-// stream — preflight-stderr.mjs is there for the same reason.
+// Design: the flush lives in preflight-io.mjs so a test can give it a fake
+// stream — writeStderr is there for the same reason.
 async function exitAfterFlush(code) {
   await flushStreams([process.stdout, process.stderr]);
   process.exit(code);

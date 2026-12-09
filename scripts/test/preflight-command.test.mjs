@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandArgs } from "../preflight-command.mjs";
+import { commandArgs } from "../preflight-plan.mjs";
 
 test("the full suite uses the repo's pnpm test", () => {
   assert.deepEqual(commandArgs({ mode: "full" }), ["test"]);
