@@ -334,14 +334,13 @@ export async function runHostOperation(
       onProgress: appendPartial,
     });
     if (outcome.kind === "no-work") continue;
+    if (outcome.backup) backups.set(outcome.path, outcome.backup);
     if (outcome.kind === "written") {
-      if (outcome.backup) backups.set(outcome.path, outcome.backup);
       if (outcome.text !== undefined) afterTexts.set(outcome.path, outcome.text);
       if (outcome.removed) removedPaths.add(outcome.path);
       earlyChecks.set(outcome.path, outcome.check);
       continue;
     }
-    if (outcome.backup) backups.set(outcome.path, outcome.backup);
     if (outcome.kind === "stopped") {
       if (outcome.text !== undefined) afterTexts.set(outcome.path, outcome.text);
       if (outcome.check) earlyChecks.set(outcome.path, outcome.check);
@@ -376,7 +375,7 @@ export async function runHostOperation(
 
   // ---- 写后验证 ----
   let verified = true;
-  for (const file of plan.files) {
+  for (const [index, file] of plan.files.entries()) {
     const actingUnits = actingUnitsOf(file, effectiveMode);
     if (actingUnits.length === 0) continue;
     // 文件写完时就重读过；写循环对每个有动作的文件都存了一份结果。
@@ -387,9 +386,9 @@ export async function runHostOperation(
       human(`  ! ${file.absPath}：没拿到写后验证结果——这次不算验证通过\n`);
       continue;
     }
-    const record = fileRecords.find((r) => r.path === file.absPath);
+    const record = fileRecords[index];
     if (check.ok) {
-      if (record) record.verified = true;
+      record.verified = true;
       human(isFileRemoval(file, effectiveMode)
         ? `  ✓ ${file.absPath}：文件已删除\n`
         : `  ✓ ${file.absPath}：写后验证通过\n`);

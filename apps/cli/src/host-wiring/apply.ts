@@ -122,16 +122,24 @@ function applyUnit(
   }
 }
 
+/** 会写盘的三种动作；其余动作（unchanged / n/a / conflict / blocked）一律不算要动。 */
+function isWriteAction(action: UnitPlan["action"]): action is "add" | "replace" | "remove" {
+  return action === "add" || action === "replace" || action === "remove";
+}
+
 /** 本次方向真正会动文件的单元（add/replace 或 remove）。 */
 export function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPlan[] {
   return file.units.filter((u) =>
-    mode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace",
+    isWriteAction(u.action) && (mode === "remove" ? u.action === "remove" : u.action !== "remove"),
   );
 }
 
-/** 写入方向对一个单元该用哪种编辑动作；remove 之外的都按 remove 处理。 */
+/** 写循环只会拿到 actingUnitsOf 过滤后的单元；走到这里还不是写动作就是内部错误，不能默认删。 */
 function writeActionOf(unit: UnitPlan): "add" | "replace" | "remove" {
-  return unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
+  if (!isWriteAction(unit.action)) {
+    throw new Error(`writeActionOf: ${unit.action} 不是写动作（${unit.unit.id}）`);
+  }
+  return unit.action;
 }
 
 /** 这次方向是不是把整份文件删掉（instruction 宿主的规则档）。 */

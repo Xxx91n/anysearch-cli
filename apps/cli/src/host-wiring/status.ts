@@ -1,5 +1,5 @@
-// Design: status 的“算”在这里，只产结构化视图；人话由 render.ts 打印。唯一的
-// 输出口是文件末尾的 finishStatus。退出码、安装层、接线冲突、上次验证结论都在
+// Design: status 的“算”在这里，只产结构化视图；人话由 render.ts 打印。stdout 只有
+// finishStatus 一个出口，用法错走 stderr。退出码、安装层、接线冲突、上次验证结论都在
 // 这里定，渲染层没有第二套判断。
 
 import { existsSync } from "node:fs";

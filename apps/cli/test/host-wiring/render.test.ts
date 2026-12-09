@@ -104,7 +104,6 @@ function view(files: HostJsonFile[]): StatusView {
       entry: { host: "claude", files, verification },
     }],
     capability,
-    verification,
     registryProblems: new Map(),
     code: 0,
     nextSteps: [],
