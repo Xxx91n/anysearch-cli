@@ -5,7 +5,7 @@ import {
   captureHostEnv,
   createEngineForActiveDomain,
   type CompositionResult,
-  type HostEngineOptions,
+  type HostEnv,
 } from "@anysearch-cli/kernel";
 import { hostDomainsDirs } from "@anysearch-cli/store";
 
@@ -19,11 +19,13 @@ export function domainSearchDirs(env: NodeJS.ProcessEnv, cwd: string): string[] 
 }
 
 // Design: the CLI's engine for the active domain over its own domains chain;
-// the kernel owns the startup wiring.
+// the kernel owns the startup wiring. A caller that already froze a host passes
+// it in, so one command keeps one environment snapshot.
 export function createCliEngineForActiveDomain(
-  deadline?: Pick<HostEngineOptions, "requestTimeoutMs" | "requestTimeoutCapMs">,
+  opts: { host?: HostEnv; requestTimeoutMs?: number; requestTimeoutCapMs?: number } = {},
 ): CompositionResult {
-  const host = captureHostEnv();
+  const { host: provided, ...deadline } = opts;
+  const host = provided ?? captureHostEnv();
   return createEngineForActiveDomain({
     host,
     domainsDirs: domainSearchDirs(host.env, host.cwd),

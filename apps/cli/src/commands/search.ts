@@ -158,7 +158,7 @@ export async function runSearch(args: string[]): Promise<number> {
   } else if (evalTimeoutRaw !== undefined) {
     timeoutOpts = { requestTimeoutMs: Number(evalTimeoutRaw) };
   }
-  const engine = createCliEngineForActiveDomain(timeoutOpts);
+  const engine = createCliEngineForActiveDomain({ host, ...timeoutOpts });
   if (requestTimeoutMs !== undefined && evalTimeoutRaw !== undefined) {
     process.stderr.write(
       "[ans search] --deadline " + requestTimeoutMs + " ms 优先，这次忽略 ANS_EVAL_REQUEST_TIMEOUT_MS=" +

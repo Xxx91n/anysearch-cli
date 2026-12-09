@@ -3,9 +3,10 @@
 // The two hosts had already drifted on which domain name they pass and on
 // teardown when they wired `createEngine` themselves. Reaching it from a host
 // entry is the regression this guard stops — through a named import from any
-// module, a namespace import, a re-export, or an awaited `import()`. The only
-// allowed startup seams are kernel's `createHostEngine` and
-// `createEngineForActiveDomain`.
+// module, a namespace import, a re-export, or a literal `import()`. Kernel's
+// `createHostEngine` and `createEngineForActiveDomain` are the allowed seams;
+// CLI commands go through db.ts's `createCliEngineForActiveDomain`, which wraps
+// the latter.
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,14 +86,19 @@ function createEngineReExports(file) {
   return found;
 }
 
-/** An awaited `import("@anysearch-cli/kernel")` reaches the module like a static import. */
-function awaitedKernelImports(file) {
+/**
+ * A literal `import()` reaches the module without a static import — whether it
+ * is awaited at once or stored first. Type-only queries (`import("…").Type`,
+ * `typeof import("…")`) are erased at runtime and do not count; a non-literal
+ * module string is out of scope.
+ */
+function dynamicImports(file) {
   const text = readFileSync(file, "utf8");
   const found = [];
-  const pattern = /\bawait\s+import\s*\(\s*["']([^"']+)["']\s*\)/g;
+  const pattern = /(?<!typeof )\bimport\s*\(\s*["']([^"']+)["']\s*\)(?!\s*\.\s*[A-Z])/g;
   for (const match of text.matchAll(pattern)) {
     if (match[1] === KERNEL) {
-      found.push({ file, line: lineAt(text, match.index), name: "await import()" });
+      found.push({ file, line: lineAt(text, match.index), name: "import()" });
     }
   }
   return found;
@@ -119,11 +125,13 @@ test("no host entry reaches createEngine directly", () => {
   const violations = [
     ...files.flatMap(namedImports).filter((entry) => entry.name === "createEngine"),
     ...files.flatMap(createEngineReExports),
-    ...files.flatMap(awaitedKernelImports),
+    ...files.flatMap(dynamicImports),
     ...files.flatMap(namespaceUses),
-  ].map(
-    (entry) =>
-      `${repoPath(entry.file)}:${entry.line}: reaches createEngine; use createHostEngine or createEngineForActiveDomain`,
+  ].map((entry) =>
+    `${repoPath(entry.file)}:${entry.line}: ` +
+    (entry.name === "import()"
+      ? "dynamically imports @anysearch-cli/kernel; use a static import of the allowed seam"
+      : "reaches createEngine; use createHostEngine or createEngineForActiveDomain"),
   );
   assert.deepEqual(violations, [], "host entries must use the shared startup assembly");
 });
@@ -141,17 +149,27 @@ test("a star export of the kernel counts as a way in", () => {
   }
 });
 
-test("an awaited kernel import counts as a way in; a type-only one does not", () => {
+test("a literal kernel import() counts as a way in; type queries do not", () => {
   const dir = mkdtempSync(join(tmpdir(), "host-engine-guard-"));
   try {
     const file = join(dir, "leak.ts");
+    writeFileSync(file, 'const p = import("@anysearch-cli/kernel");\n');
+    assert.equal(dynamicImports(file).length, 1, "a stored import() is still a way in");
     writeFileSync(file, 'const kernel = await import("@anysearch-cli/kernel");\n');
-    assert.equal(awaitedKernelImports(file).length, 1);
+    assert.equal(dynamicImports(file).length, 1);
     writeFileSync(file, 'type T = import("@anysearch-cli/kernel").RetrievalObservationSink;\n');
-    assert.equal(awaitedKernelImports(file).length, 0, "a type-only import() is erased, not a runtime reach");
+    assert.equal(dynamicImports(file).length, 0, "a type-only import() is erased, not a runtime reach");
+    writeFileSync(file, 'const m = await import("@anysearch-cli/" + "kernel");\n');
+    assert.equal(dynamicImports(file).length, 0, "a non-literal module string is out of scope");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the MCP entry drains the teardown registry on both exit paths", () => {
+  const text = readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8");
+  const drains = [...text.matchAll(/processRecord\?\.end\(\);\s*runTeardown\(\);/g)];
+  assert.equal(drains.length, 2, "the signal branches and the exit hook both drain after ending the process record");
 });
 
 test("the scan really sees both host trees and their allowed imports", () => {
