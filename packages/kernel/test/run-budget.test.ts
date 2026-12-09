@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import type { BudgetCaps } from "@anysearch-cli/store";
 import type { BudgetLedgerPort } from "../src/ports";
 import { emptyUsageTotals, type UsageTotals } from "../src/usage";
-import { RunBudgetCycle, resolveTokenReserve, settleStreamUsage } from "../src/run-budget";
+import { RunBudgetCycle, resolveTokenReserve, settleStreamUsage, type BudgetForm } from "../src/run-budget";
 
 interface TokenWrite { reserved: number; actual: number }
 interface CallWrite { reserved: number; actual: number }
@@ -75,15 +75,17 @@ class FakeLedger implements BudgetLedgerPort {
 
 function cycle(
   ledger: FakeLedger,
-  over: { taskForm?: boolean; perCall?: boolean; questionWritten?: () => boolean } = {},
+  over: { form?: BudgetForm; questionWritten?: () => boolean } = {},
 ): RunBudgetCycle {
   return new RunBudgetCycle({
     scope: { taskId: "task-1", ledger },
-    taskForm: over.taskForm ?? false,
-    perCall: over.perCall ?? false,
+    form: over.form ?? "session",
     questionWritten: over.questionWritten ?? (() => true),
   });
 }
+
+/** The boundary estimate, as the runtime hands it over: computed only if booked. */
+const estimate = (inputTokens: number, outputReserveTokens: number) => () => ({ inputTokens, outputReserveTokens });
 
 function usage(totalTokens: number, costUsd = 0): UsageTotals {
   return { ...emptyUsageTotals(), totalTokens, costUsd };
@@ -102,7 +104,7 @@ test("a reserve the caps cannot cover refuses the run and mentions the session c
   ledger.reserveTokensResult = false;
   const budget = cycle(ledger);
 
-  const result = budget.reserveRun(1000, 12288);
+  const result = budget.reserveRun(estimate(1000, 12288));
 
   assert.equal(result.ok, false);
   if (result.ok) return;
@@ -116,9 +118,9 @@ test("a task-form reserve blames the task budget, and the #279 residue adds its 
   const ledger = new FakeLedger();
   ledger.reserveTokensResult = false;
   ledger.unowned = true;
-  const budget = cycle(ledger, { taskForm: true });
+  const budget = cycle(ledger, { form: "task" });
 
-  const result = budget.reserveRun(10, 20);
+  const result = budget.reserveRun(estimate(10, 20));
 
   assert.equal(result.ok, false);
   if (result.ok) return;
@@ -130,7 +132,7 @@ test("a taken reserve is released with the provider's own total, not the estimat
   const ledger = new FakeLedger();
   const budget = cycle(ledger);
 
-  assert.deepEqual(budget.reserveRun(1000, 500), { ok: true });
+  assert.deepEqual(budget.reserveRun(estimate(1000, 500)), { ok: true });
   budget.reserveCall();
   budget.complete(usage(700, 0.25), usage(50, 0.05));
 
@@ -143,8 +145,8 @@ test("a call quota rejection only stops a task-form run, and frees the token res
   const ledger = new FakeLedger();
   ledger.reserveCallsResult = false;
 
-  const task = cycle(ledger, { taskForm: true });
-  task.reserveRun(1000, 500);
+  const task = cycle(ledger, { form: "task" });
+  task.reserveRun(estimate(1000, 500));
   const stopped = task.reserveCall();
 
   assert.equal(stopped.stopRun, true);
@@ -156,7 +158,7 @@ test("a call quota rejection only stops a task-form run, and frees the token res
   const session = new FakeLedger();
   session.reserveCallsResult = false;
   const sessionBudget = cycle(session);
-  sessionBudget.reserveRun(1000, 500);
+  sessionBudget.reserveRun(estimate(1000, 500));
   const unbilled = sessionBudget.reserveCall();
 
   // Session form: the run continues, the call is simply not billed.
@@ -168,7 +170,7 @@ test("an abort without a usage report settles the reservation conservatively", (
   const ledger = new FakeLedger();
   const budget = cycle(ledger);
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   budget.reserveCall();
   budget.finalize({ abortedEarly: true, usageReported: false, promptStopped: true }, () => ({
     run: noUsage(),
@@ -184,7 +186,7 @@ test("a provider-reported zero after an abort settles as zero", () => {
   const ledger = new FakeLedger();
   const budget = cycle(ledger);
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   budget.reserveCall();
   budget.finalize({ abortedEarly: true, usageReported: true, promptStopped: true }, () => ({
     run: noUsage(),
@@ -199,7 +201,7 @@ test("a second finalize never settles the same spend twice", () => {
   const budget = cycle(ledger);
   const books = () => ({ run: usage(800, 0.5), compaction: noUsage() });
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   budget.reserveCall();
   budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: true }, books);
   budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: true }, books);
@@ -216,7 +218,7 @@ test("a late figure from a stalled stream adds only the delta", async () => {
   const run = usage(800, 0.4);
   const compaction = noUsage();
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   budget.reserveCall();
   let releasePrompt: () => void = () => {};
   const latePrompt = new Promise<void>((resolve) => { releasePrompt = resolve; });
@@ -246,7 +248,7 @@ test("drainLateSettlement reports a failed late write instead of calling the row
   const budget = cycle(ledger);
   const run = usage(800);
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   let releasePrompt: () => void = () => {};
   const latePrompt = new Promise<void>((resolve) => { releasePrompt = resolve; });
   budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: false, latePrompt }, () => ({
@@ -266,7 +268,7 @@ test("drainLateSettlement keeps a still-running tail pending for the next caller
   const budget = cycle(ledger);
   const run = usage(800);
 
-  budget.reserveRun(1000, 500);
+  budget.reserveRun(estimate(1000, 500));
   let releasePrompt: () => void = () => {};
   const latePrompt = new Promise<void>((resolve) => { releasePrompt = resolve; });
   budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: false, latePrompt }, () => ({
@@ -292,13 +294,12 @@ test("drainLateSettlement answers settled when no run left a tail", async () => 
 
 test("a run with no scope reserves nothing and never pretends to settle", async () => {
   const budget = new RunBudgetCycle({
-    taskForm: false,
-    perCall: false,
+    form: "session",
     questionWritten: () => true,
   });
 
   budget.reclaimDead();
-  assert.deepEqual(budget.reserveRun(1000, 500), { ok: true });
+  assert.deepEqual(budget.reserveRun(estimate(1000, 500)), { ok: true });
   // No ledger to refuse with: the call is simply unbilled.
   assert.deepEqual(budget.reserveCall(), { ok: false, stopRun: false });
   budget.complete(usage(700), usage(50));
@@ -309,13 +310,30 @@ test("a run with no scope reserves nothing and never pretends to settle", async 
   assert.equal(await budget.drainLateSettlement(1), "settled");
 });
 
+test("an unmetered run never computes the boundary estimate", () => {
+  const budget = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+  let estimated = 0;
+  assert.deepEqual(budget.reserveRun(() => {
+    estimated++;
+    return { inputTokens: 1, outputReserveTokens: 1 };
+  }), { ok: true });
+  assert.equal(estimated, 0);
+
+  const booked = cycle(new FakeLedger());
+  booked.reserveRun(() => {
+    estimated++;
+    return { inputTokens: 1, outputReserveTokens: 1 };
+  });
+  assert.equal(estimated, 1);
+});
+
 test("the dead-owner sweep runs for the session form only", () => {
   const session = new FakeLedger();
   cycle(session).reclaimDead();
   assert.equal(session.reclaimed, 1);
 
   const task = new FakeLedger();
-  cycle(task, { taskForm: true }).reclaimDead();
+  cycle(task, { form: "task" }).reclaimDead();
   assert.equal(task.reclaimed, 0);
 });
 
@@ -340,7 +358,7 @@ test("a failed cap refresh is reported, not thrown", () => {
 test("the question's reservation is only handed out once and only after the question is written", () => {
   const ledger = new FakeLedger();
   let written = false;
-  const budget = cycle(ledger, { taskForm: true, perCall: true, questionWritten: () => written });
+  const budget = cycle(ledger, { form: "task-per-call", questionWritten: () => written });
 
   assert.equal(budget.takeQuestionReservation(), undefined);
   let settled = 0;

@@ -1221,8 +1221,7 @@ export class PiAgentRuntime {
     // before it does.
     const budget = new RunBudgetCycle({
       ...(this.billingScope ? { scope: this.billingScope } : {}),
-      taskForm: taskBudget !== undefined,
-      perCall: perCallBudget !== undefined,
+      form: perCallBudget ? "task-per-call" : taskBudget ? "task" : "session",
       questionWritten: () => questionWritten,
     });
     this.lastRunBudget = budget;
@@ -1564,7 +1563,7 @@ export class PiAgentRuntime {
       enqueue: (record) => enqueueHitl(record, this.cwd),
       warn: writeStderrDiagnostic,
       state: this.admissionState,
-      probeDomain: () => this.domainProbe.atToolCall().verdict,
+      probeDomain: () => this.domainProbe.atToolCall(),
     });
     const settingsManager = sdk.SettingsManager.inMemory({
       compaction: {
@@ -1777,6 +1776,9 @@ export class PiAgentRuntime {
     budget.reclaimDead();
     if (domainProbe.epochChanged) {
       const applied = budget.applyCaps(domain.budget);
+      // Cleared only here: a run that stopped before this point keeps the epoch
+      // for the next boundary, which is what makes a mid-run TOML edit land.
+      this.domainProbe.consumeEpoch();
       // A per-call run's caps ARE its budget, so a failed refresh stops it
       // before the first paid request instead of running unbounded.
       if (!applied.ok && perCallBudget) {
@@ -1799,8 +1801,12 @@ export class PiAgentRuntime {
     // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
     // per-call maxTokens grows to roughly 1.5x the calibration value (8192) —
     // the same R≈1.5x trigger recorded in packages/store/src/domain-schema.ts.
-    const inputOccupancy = resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt);
-    const reserved = budget.reserveRun(inputOccupancy.tokens, resolveOutputReserveTokens(domain.budget));
+    // The estimate is handed over as a thunk: an unmetered run (no ledger at
+    // all) must not pay for a transcript estimate it will never reserve against.
+    const reserved = budget.reserveRun(() => ({
+      inputTokens: resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt).tokens,
+      outputReserveTokens: resolveOutputReserveTokens(domain.budget),
+    }));
     if (!reserved.ok) {
       // Cleanup BEFORE the yield, same reason as the call-quota stop below: a
       // consumer that returns at the error event never resumes code after the
@@ -2108,20 +2114,8 @@ export class PiAgentRuntime {
   }
 
   /**
-   * Give the late settlement a bounded window before closing the task row.
-   *
-   * A cancelled run whose provider stream never closed books the provider's real
-   * figure later, when the stream finally ends (#188). That write lands on the
-   * same task row, so a host that wants the row final before writing `ended_at`
-   * has to wait for it — but never unboundedly: the stream may never end.
-   *
-   * @param ms how long to wait. Small on purpose: cancellation must stay
-   *   snappy (#211), and a provider that never ends is not helped by a longer
-   *   wait. Default 250 ms.
-   * @returns "settled" when there is no late settlement or it finished inside
-   *   the window; "still-running" when the window closed with it on its way;
-   *   "failed" when the write itself failed — a caller must not report that as
-   *   a final row, because the spend was never booked.
+   * Drain the last run's late settlement before the caller closes the task row.
+   * Each state is documented on `RunBudgetCycle.drainLateSettlement`.
    */
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
     // The tail belongs to the run's own books; a runtime that never ran one has

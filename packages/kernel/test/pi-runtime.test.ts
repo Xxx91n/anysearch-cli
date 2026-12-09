@@ -1653,8 +1653,8 @@ function makeMockStreamFn(decision: string): any {
     // swaps the config this run obeys.
     writeFileSync(tomlPath, toml(100_000));
     utimesSync(tomlPath, Date.now() / 1000 + 2, Date.now() / 1000 + 2);
-    const probe = (runtime as any).domainProbe.atToolCall();
-    assert(probe.epochChanged, "#188: the mid-run reload sees the new file");
+    assert((runtime as any).domainProbe.atToolCall() === undefined,
+      "#188: the mid-run reload sees the new file and does not block");
 
     const resumed: any[] = [];
     for await (const ev of runtime.run("hello")) resumed.push(ev);
@@ -1816,7 +1816,7 @@ function makeMockStreamFn(decision: string): any {
     (runtime as any).domainProbe.atToolCall();
     writeFileSync(tomlPath, 'name = "rt"\n[rag\nadapter = "none"\n');
     utimesSync(tomlPath, Date.now() / 1000 + 4, Date.now() / 1000 + 4);
-    const verdict = (runtime as any).domainProbe.atToolCall().verdict;
+    const verdict = (runtime as any).domainProbe.atToolCall();
     assert(verdict?.block === true, "#306: a broken domain blocks the tool call");
     assert(verdict?.terminate === true, "#306: and stops the run instead of guessing");
   } finally {
@@ -1855,10 +1855,8 @@ function makeMockStreamFn(decision: string): any {
     (runtime as any).domainProbe.atToolCall(); // consume forceFirst
     writeFileSync(tomlPath, toml(200_000));
     utimesSync(tomlPath, Date.now() / 1000 + 4, Date.now() / 1000 + 4);
-    const probe = (runtime as any).domainProbe.atToolCall();
-    assert(probe.verdict === undefined, "#188: a healthy reload does not block the tool call");
-    assert(probe.epochChanged === true,
-      "#188: the mid-run reload is kept for the next run boundary");
+    assert((runtime as any).domainProbe.atToolCall() === undefined,
+      "#188: a healthy reload does not block the tool call");
     assert((runtime as any).opts.domain.config.budget?.tokenCap === 200_000,
       "#306: the reload swapped the config the next admission reads");
   } finally {

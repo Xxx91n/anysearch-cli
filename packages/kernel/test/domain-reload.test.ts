@@ -105,19 +105,19 @@ test("a mid-run reload leaves an epoch the next run boundary picks up", () => {
 
   assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: false });
 
-  assert.deepEqual(domain.atToolCall(), { epochChanged: true });
+  assert.equal(domain.atToolCall(), undefined);
   // The file did not change again, so only the remembered epoch can report it.
   assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: true });
+  // Reported, not consumed: a run that stops before refreshing keeps it.
+  assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: true });
+  domain.consumeEpoch();
   assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: false });
 });
 
 test("a tool call against an unreadable config is blocked and terminates the run", () => {
   const { probe: domain } = probe([{ kind: "failed", fault: "broken", reason: "TOML 解析失败" }]);
 
-  const answer = domain.atToolCall();
-
-  assert.equal(answer.epochChanged, false);
-  assert.deepEqual(answer.verdict, {
+  assert.deepEqual(domain.atToolCall(), {
     block: true,
     reason: "领域配置读不出来，先停手：TOML 解析失败。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
     terminate: true,
@@ -129,14 +129,16 @@ test("the epoch a reload reports reaches the ledger caps", () => {
   const ledger = new FakeLedger();
   const budget = new RunBudgetCycle({
     scope: { taskId: "task-1", ledger },
-    taskForm: true,
-    perCall: false,
+    form: "task",
     questionWritten: () => true,
   });
 
   const runStart = domain.atRunStart();
   assert.equal(runStart.ok && runStart.epochChanged, true);
-  if (runStart.ok && runStart.epochChanged) budget.applyCaps({ tokenCap: 4200 });
+  if (runStart.ok && runStart.epochChanged) {
+    budget.applyCaps({ tokenCap: 4200 });
+    domain.consumeEpoch();
+  }
 
   assert.equal(ledger.caps.length, 1);
   assert.equal((ledger.caps[0] as { tokenCap?: number }).tokenCap, 4200);

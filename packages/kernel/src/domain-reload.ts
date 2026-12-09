@@ -43,19 +43,13 @@ export type RunStartProbe =
   }
   | { ok: false; message: string };
 
-export interface ToolCallProbe {
-  /** A reload happened here; the next run boundary must refresh the ledger caps. */
-  epochChanged: boolean;
-  /** Present when the read failed and this call must not run. */
-  verdict?: ToolCallVerdict;
-}
-
 /** One domain probe per runtime: the epoch and the notice outlive a single run. */
 export class DomainProbe {
   /**
    * #188: a TOML change consumed mid-run by a tool call must still refresh the
-   * ledger caps, but the next run's reloader sees no new file change. Keep the
-   * detection until the next run boundary consumes it.
+   * ledger caps, but the next run's reloader sees no new file change. The flag
+   * survives run boundaries until that refresh actually ran — a run that stops
+   * early (budget fault, cancelled caller) must not swallow it.
    */
   private epochPending = false;
 
@@ -81,33 +75,37 @@ export class DomainProbe {
         this.deps.warn("[anysearch] 没指定领域，" + probe.reason + "，这次沿用上次读到的配置继续。\n");
       }
     }
-    const epochChanged = probe?.kind === "reloaded" || this.epochPending;
+    // Reported, not consumed: the caller clears it with `consumeEpoch()` once
+    // the caps were refreshed, so a run that stops in between keeps the epoch.
+    return { ok: true, epochChanged: probe?.kind === "reloaded" || this.epochPending };
+  }
+
+  /** The run boundary consumed the epoch: the ledger caps are now current. */
+  consumeEpoch(): void {
     this.epochPending = false;
-    return { ok: true, epochChanged };
   }
 
   /**
    * The per-call read: the allowlist this call would be checked against must
-   * still be known, so a failed read blocks the call and ends the run.
+   * still be known, so a failed read blocks the call and ends the run. A
+   * successful reload swapped the config and left the epoch for the next
+   * boundary; an absent or unchanged file decides nothing here.
    */
-  atToolCall(): ToolCallProbe {
+  atToolCall(): ToolCallVerdict | undefined {
     const probe = this.readNow();
     if (probe?.kind === "reloaded") {
       this.epochPending = true;
-      return { epochChanged: true };
+      return undefined;
     }
     if (probe?.kind === "failed" && !this.deps.legalAbsence(probe)) {
       return {
-        epochChanged: false,
-        verdict: {
-          block: true,
-          reason: "领域配置读不出来，先停手：" + probe.reason +
-            "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-          terminate: true,
-        },
+        block: true,
+        reason: "领域配置读不出来，先停手：" + probe.reason +
+          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
+        terminate: true,
       };
     }
-    return { epochChanged: false };
+    return undefined;
   }
 
   /**

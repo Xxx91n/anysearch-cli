@@ -1,17 +1,15 @@
 // The run-level budget books: what a run reserved, what it actually spent, and
 // the late write a cancelled run still owes the ledger.
 //
-// Pulled out of `PiAgentRuntime.runInternal()` (#973). The method used to carry
-// this as nine locals — reserved tokens, the settled watermark, the dollar
-// watermark, the per-call slot, the first model reservation, plus the ledger and
-// its id. The runtime still owns WHEN each step runs (abort the session, close
-// the run scope, then finalize) and what a refusal means for the run; this
-// module owns the ledger calls and the arithmetic.
+// Design: the runtime keeps WHEN each step runs (abort the session, close the run
+// scope, then finalize) and what a refusal means for the run — the books only
+// own the ledger calls and the arithmetic, so they can be tested without a PI
+// session or a real SQLite file.
 //
-// Design: money is settle-only and settles by delta. A figure that arrives after
-// the reservation was released — a stalled stream's final usage chunk — is
-// booked as the difference, and the recorded amount advances only after a
-// successful write. One "already settled" flag would silently drop that spend.
+// Design: money settles by delta — a figure that arrives after the reservation
+// was released is booked as the difference, and the written amount advances only
+// on success, because one "already settled" flag would silently drop a stalled
+// stream's late spend.
 
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
 import type { BudgetLedgerPort, TaskBudgetScope } from "./ports";
@@ -30,15 +28,29 @@ export interface UsageBooks {
   compaction: UsageTotals;
 }
 
+/**
+ * How a run's spend is booked:
+ * - `session`: the chat session's own row, reserved once for the run.
+ * - `task`: one execution's task row, reserved once for the run.
+ * - `task-per-call`: one execution's task row, each model request reserving its
+ *   own tokens instead (a task budget with `enforcePerCall`).
+ */
+export type BudgetForm = "session" | "task" | "task-per-call";
+
 export interface RunBudgetDeps {
   /** The scope every reserve and settle bills; absent means this run is unmetered. */
   scope?: TaskBudgetScope;
-  /** The scope is one execution's task budget, not the chat session's row. */
-  taskForm: boolean;
-  /** Each model request reserves its own tokens (task form with enforcePerCall). */
-  perCall: boolean;
+  form: BudgetForm;
   /** Whether the question reached the record; see `takeQuestionReservation`. */
   questionWritten: () => boolean;
+}
+
+/** What a boundary reservation needs: the occupancy and the output ceiling. */
+export interface RunReserveEstimate {
+  /** Input-side occupancy: the provider usage anchor, or an estimate on a cold start. */
+  inputTokens: number;
+  /** The output-side static limit ([budget].outputReserveTokens, default 12288). */
+  outputReserveTokens: number;
 }
 
 export type ReserveRunResult =
@@ -112,7 +124,12 @@ export class RunBudgetCycle {
     this.id = deps.scope?.taskId;
     // A per-call run books its requests individually; there is no run-level row
     // to reserve at the boundary or refresh.
-    this.billed = !!deps.scope && !deps.perCall;
+    this.billed = !!deps.scope && deps.form !== "task-per-call";
+  }
+
+  /** The scope is one execution's task budget, not the chat session's row. */
+  private get taskForm(): boolean {
+    return this.deps.form !== "session";
   }
 
   /**
@@ -140,7 +157,7 @@ export class RunBudgetCycle {
   reclaimDead(): void {
     // A task-scoped run bills its own row; the sweep exists for the session
     // form's inherited leftovers.
-    if (!this.billed || this.deps.taskForm) return;
+    if (!this.billed || this.taskForm) return;
     try {
       this.ledger!.reclaimDeadReservations?.(this.id!);
     } catch (e) {
@@ -175,8 +192,9 @@ export class RunBudgetCycle {
    * A ledger FAULT at reserve is not exhaustion (#200): it is reported and the
    * run continues unreserved, matching the fail-open budget contract.
    */
-  reserveRun(inputTokens: number, outputReserveTokens: number): ReserveRunResult {
+  reserveRun(estimate: () => RunReserveEstimate): ReserveRunResult {
     if (!this.billed) return { ok: true };
+    const { inputTokens, outputReserveTokens } = estimate();
     const reserveAmount = resolveTokenReserve(inputTokens, outputReserveTokens);
     try {
       if (!this.ledger!.reserveTokens(this.id!, reserveAmount)) {
@@ -209,7 +227,7 @@ export class RunBudgetCycle {
       return { ok: false, stopRun: false };
     }
     if (this.callReserved) return { ok: true, stopRun: false };
-    if (!this.deps.taskForm) return { ok: false, stopRun: false };
+    if (!this.taskForm) return { ok: false, stopRun: false };
     // The run never starts, so the token reservation taken above is released
     // with zero spend: no provider call exists to settle. The caller disposes
     // the session and closes the run scope BEFORE it yields the error.
@@ -329,8 +347,11 @@ export class RunBudgetCycle {
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
     const pending = this.lateSettlement;
     if (!pending) return "settled";
-    const { promise: expired, resolve: expire } = Promise.withResolvers<"still-running">();
-    const timer = setTimeout(() => expire("still-running"), ms);
+    // ES2022 libs (apps/mcp, apps/cli) have no Promise.withResolvers; keep the
+    // resolver-store shape so this shared source typechecks everywhere.
+    let expire: () => void = () => {};
+    const expired = new Promise<"still-running">((resolve) => { expire = () => resolve("still-running"); });
+    const timer = setTimeout(expire, ms);
     // A waiting caller must not be the reason a process stays alive.
     timer.unref?.();
     // A failed tail is no longer pending, and this method must never throw out
@@ -451,7 +472,7 @@ export class RunBudgetCycle {
     return "Token budget exhausted: this run needs " + reserveAmount +
       " tokens reserved (input " + inputTokens +
       " + output limit " + outputReserve + ") but " +
-      (this.deps.taskForm ? "this task's budget" : "the session cap") +
+      (this.taskForm ? "this task's budget" : "the session cap") +
       " cannot cover it. " +
       "The run was not started; raise [budget] tokenCap and retry (the next run re-reads the domain TOML)." + unownedHint;
   }
@@ -479,7 +500,9 @@ export function settleStreamUsage(
   settle: (usage?: ReportedUsage) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
+  // ES2022 libs (apps/mcp, apps/cli) have no Promise.withResolvers.
+  let resolve: () => void = () => {};
+  const promise = new Promise<void>((r) => { resolve = r; });
   let finished = false;
   let abortTimer: ReturnType<typeof setTimeout> | undefined;
   const finish = (message?: unknown) => {
@@ -490,7 +513,6 @@ export function settleStreamUsage(
     settle(hasUsage(message) ? message.usage : undefined);
     resolve();
   };
-  // Design: 中断后给服务端一点时间回报用量 — 没回报就按预留结算，避免卡住退出。
   const onAbort = () => { abortTimer = setTimeout(() => finish(), 1000); };
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();

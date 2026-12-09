@@ -490,7 +490,7 @@ async function main() {
 
     // #973: the tail lives on the run's own books, so the drain is installed
     // there. A runtime that never ran has no books and answers "settled".
-    const books = new RunBudgetCycle({ taskForm: false, perCall: false, questionWritten: () => true });
+    const books = new RunBudgetCycle({ form: "session", questionWritten: () => true });
     (runtime as any).lastRunBudget = books;
 
     // A tail that never ends: the window closes and the answer says "not yet".
