@@ -185,13 +185,14 @@ testAsync("unparseable stdin: exit 0, no output, no callbacks", async () => {
   assert.deepEqual(rec.calls, []);
 });
 
-testAsync("non-object JSON: silent exit 0 like unparseable stdin", async () => {
+testAsync("non-object JSON is read as an empty payload, not a crash", async () => {
   const rec = recorder();
   for (const payload of ["null", "42", "\"text\"", "[]"]) {
     const result = await runHook(fakeAdapter(rec), io(payload), fakeRuntime(rec));
     assert.deepEqual(result, { stdout: "", stderr: "", exitCode: 0 }, payload);
   }
-  assert.deepEqual(rec.calls, []);
+  assert.deepEqual(rec.calls.slice(0, 4), ["readEvent", "readTool", "readContext", "onStart"]);
+  assert.equal(rec.decisions.length, 0);
 });
 
 testAsync("non-ans tool: silent by default and no decision", async () => {
@@ -212,6 +213,17 @@ testAsync("non-ans tool: the adapter can keep the host's safe shape", async () =
   );
   assert.equal(result.stdout, '{"decision":"allow"}');
   assert.equal(rec.decisions.length, 0, "the gate stops before any decision");
+});
+
+testAsync("non-ans PostToolUse: the adapter answers and nothing is decided or indexed", async () => {
+  const rec = recorder();
+  const result = await runHook(
+    fakeAdapter(rec, { whenNotAnsTool: () => ({}) }),
+    io(JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Bash" })),
+    fakeRuntime(rec),
+  );
+  assert.equal(result.stdout, "{}");
+  assert.deepEqual(rec.calls, ["readEvent", "readTool", "readContext", "onStart"]);
 });
 
 testAsync("decision failure: stderr prefix + exit 0 + the adapter's safe shape", async () => {
@@ -250,6 +262,33 @@ testAsync("a throwing onError still returns the prefixed result", async () => {
     runtime,
   );
   assert.deepEqual(result, { stdout: "", stderr: HOOK_ERROR_PREFIX + "boom\n", exitCode: 0 });
+});
+
+testAsync("a failing stdin read still exits 0 with the prefix", async () => {
+  const rec = recorder();
+  const broken = {
+    async *[Symbol.asyncIterator]() {
+      throw new Error("stdin boom");
+    },
+  };
+  const result = await runHook(fakeAdapter(rec), { ...io(""), stdin: broken }, fakeRuntime(rec));
+  assert.deepEqual(result, { stdout: "", stderr: HOOK_ERROR_PREFIX + "stdin boom\n", exitCode: 0 });
+  assert.deepEqual(rec.calls, []);
+});
+
+testAsync("an unserializable adapter output keeps the prefix and the safe shape", async () => {
+  const rec = recorder();
+  const result = await runHook(
+    fakeAdapter(rec, {
+      onToolUse: () => ({ big: 1n }),
+      onError: () => ({ decision: "allow" }),
+    }),
+    io(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "search_web" })),
+    fakeRuntime(rec),
+  );
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, '{"decision":"allow"}');
+  assert.ok(result.stderr.startsWith(HOOK_ERROR_PREFIX), result.stderr);
 });
 
 testAsync("SessionStart: the adapter prints raw text and no tool pipeline runs", async () => {

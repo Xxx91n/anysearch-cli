@@ -92,17 +92,17 @@ export async function runHook(
   io: HookIo,
   runtime: HookRuntime = REAL_RUNTIME,
 ): Promise<HookRunResult> {
-  const input = typeof io.stdin === "string" ? io.stdin : await readStdin(io.stdin);
+  let input: string;
+  try {
+    input = typeof io.stdin === "string" ? io.stdin : await readStdin(io.stdin);
+  } catch (error) {
+    // A failed stdin read leaves nothing to dispatch; still fail open.
+    return { stdout: "", stderr: errorLine(error), exitCode: 0 };
+  }
 
   let stdin: Record<string, unknown>;
   try {
-    const parsed: unknown = JSON.parse(input);
-    // Fail-open: only a JSON object is a hook payload; null, arrays and
-    // scalars pass through like unparseable text.
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { stdout: "", stderr: "", exitCode: 0 };
-    }
-    stdin = parsed as Record<string, unknown>;
+    stdin = asRecord(JSON.parse(input));
   } catch {
     // Fail-open: unparseable stdin = pass through.
     return { stdout: "", stderr: "", exitCode: 0 };
@@ -119,16 +119,22 @@ export async function runHook(
   } catch (error) {
     // Fail-open: warn on stderr and exit 0. The adapter keeps the host's own
     // safe shape (Antigravity reads an empty PreToolUse as DENY, so it answers
-    // with an explicit allow there). Before normalization finishes there is no
-    // event to ask about, so the runner writes nothing.
-    const stderr = HOOK_ERROR_PREFIX + (error instanceof Error ? error.message : String(error)) + "\n";
+    // with an explicit allow there). A throw before normalization finishes has
+    // no event to ask about, so nothing is written — on Antigravity an empty
+    // PreToolUse still reads as allow.
     let output: HookOutput;
     try {
       output = inv ? adapter.onError?.(inv, error) : undefined;
     } catch {
       output = undefined;
     }
-    return { stdout: serialize(output), stderr, exitCode: 0 };
+    let stdout = "";
+    try {
+      stdout = serialize(output);
+    } catch {
+      stdout = "";
+    }
+    return { stdout, stderr: errorLine(error), exitCode: 0 };
   }
 }
 
@@ -235,13 +241,11 @@ function parseToolResponse(response: unknown): Record<string, unknown> {
 
 function serialize(output: HookOutput): string {
   if (output === null || output === undefined) return "";
-  if (typeof output === "string") return output;
-  try {
-    return JSON.stringify(output);
-  } catch {
-    // Fail-open: an unserializable adapter result must not crash the hook.
-    return "";
-  }
+  return typeof output === "string" ? output : JSON.stringify(output);
+}
+
+function errorLine(error: unknown): string {
+  return HOOK_ERROR_PREFIX + (error instanceof Error ? error.message : String(error)) + "\n";
 }
 
 async function readStdin(stream: AsyncIterable<string | Buffer>): Promise<string> {
