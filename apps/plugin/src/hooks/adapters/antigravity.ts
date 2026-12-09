@@ -2,8 +2,7 @@
 // Antigravity has no SessionStart equivalent; .mdc rule file
 // fallback still runs on every invocation.
 //
-// contract verified live against agy 1.2.5 headless
-// (evidence: .scratch/grill-round-68/evidence/t3-*):
+// contract verified live against agy 1.2.5 headless:
 // * hooks.json = named-hook map { "<name>": { "<Event>": [
 // { matcher, hooks: [{type:"command", command, timeout}] }] } };
 // the Gemini-legacy {hooks:{...}} wrapper FAILS to parse

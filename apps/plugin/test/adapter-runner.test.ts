@@ -204,15 +204,28 @@ testAsync("non-ans tool: silent by default and no decision", async () => {
 });
 
 testAsync("non-ans tool: the adapter can keep the host's safe shape", async () => {
-  const rec = recorder();
-  const payload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "run_command" });
-  const result = await runHook(
-    fakeAdapter(rec, { whenNotAnsTool: () => ({ decision: "allow" }) }),
-    io(payload),
-    fakeRuntime(rec),
-  );
-  assert.equal(result.stdout, '{"decision":"allow"}');
-  assert.equal(rec.decisions.length, 0, "the gate stops before any decision");
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ans-runner-")));
+  mkdirSync(join(dir, ".git"));
+  try {
+    const rec = recorder();
+    let seenProjectRoot: string | null | undefined;
+    const payload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "run_command", cwd: dir });
+    const result = await runHook(
+      fakeAdapter(rec, {
+        whenNotAnsTool: (inv) => {
+          seenProjectRoot = inv.projectRoot;
+          return { decision: "allow" };
+        },
+      }),
+      io(payload, { env: process.env }),
+      fakeRuntime(rec),
+    );
+    assert.equal(result.stdout, '{"decision":"allow"}');
+    assert.equal(seenProjectRoot, dir, "the project resolves before the gate, even for a non-ans tool");
+    assert.equal(rec.decisions.length, 0, "the gate stops before any decision");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 testAsync("non-ans PostToolUse: the adapter answers and nothing is decided or indexed", async () => {
