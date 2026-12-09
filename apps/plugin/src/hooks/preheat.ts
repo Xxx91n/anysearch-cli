@@ -184,12 +184,13 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
     return {};
   }
 
-  // Adapters pass the host's cwd, or "" when the host did not name a single
-  // project. An empty value stays unknown here: preheat must not reach for the
-  // hook process's own start directory. The root is resolved below from the
-  // given path.
-  // ponytail: this uses the global process.env; the runner's injected io.env
-  // does not reach here, so a test cannot fully control the environment.
+  // Adapters pass the already-resolved project root, or "" when the host did
+  // not name a single project. An empty value stays unknown here: preheat must
+  // not reach for the hook process's own start directory. The root is resolved
+  // a second time below from the given path.
+  // ponytail: that second pass uses the global process.env, not the runner's
+  // injected io.env. The two can disagree about ansHomeDir, so the same path can
+  // resolve to different roots in tests.
   const project = input.projectPath.trim()
     ? resolveHookProject(input.projectPath, process.env)
     : { root: null, source: "unknown" as const, reason: "the host did not name a project" };
