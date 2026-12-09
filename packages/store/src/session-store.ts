@@ -44,7 +44,7 @@ import {
   declareEntityAlias as declareAlias,
   resolveUnresolvedEntityMemory as resolveUnresolvedRow,
   listAliasRows,
-  resolveQueryObject as resolveQueryObjectFrom,
+  resolveQueryObject as readQueryObject,
   listUnresolvedEntityMemories as readUnresolvedMemories,
   type AliasJudgeFn,
   type AliasRow,
@@ -1276,9 +1276,8 @@ export class SqliteSessionStore implements SessionStore {
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
         try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
-        // The cross-script pass runs after this row lands and before the
-        // supersede check below, which reads the "object undetermined" mark to
-        // decide whether the old version may be closed (see ./entity-linker.ts).
+        // The cross-script pass is invoked by the caller after the write lands;
+        // see ./entity-linker.ts for why it cannot run inside the linking pass.
         try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {
@@ -1523,7 +1522,7 @@ export class SqliteSessionStore implements SessionStore {
    * whichever row ranked first. `searchMemory` applies the resolved case itself.
    */
   public resolveQueryObject(query: string): QueryObjectResolution {
-    return resolveQueryObjectFrom(this.liveEntities(), query);
+    return readQueryObject(this.liveEntities(), query);
   }
 
   // entity arm — read-only resolution (exact/containment, no mutation), arm-level valid_until+quarantine guard.

@@ -2,8 +2,8 @@
 // names become `memory_entity` rows, triples become edges, and cross-script
 // names get exactly one of the three answers the evidence supports.
 //
-// Design: one write pass — entity links, relation edges and the cross-script
-// name check read the same text and share the store's counters.
+// Design: the write path's entity side is one module — per-memory linking,
+// relation edges and the cross-script check share the store's counters.
 
 import type Database from "better-sqlite3";
 import { extractEntityCandidates, normalizeEntityName, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES, type EntityCandidate } from "./entity.js";
@@ -66,7 +66,7 @@ export class EntityLinker {
       linkedRefs.push({ id: entityId, name: c.name, nameNorm: refNorm, entityType: c.type, preKnown: known.has(refNorm) });
     }
     try { await this.linkRelations(memoryId, km, linkedRefs); } catch {} // fail-open, same discipline as link
-    // #277: the cross-script pass is NOT called here. It writes the
+    // The cross-script pass is NOT called here. It writes the
     // "object undetermined" mark, and adjudicateMemory still has to decide this
     // write's quarantine/supersede verdict — a mark written now would be
     // overwritten, or would close the old version of a row nobody can recall.

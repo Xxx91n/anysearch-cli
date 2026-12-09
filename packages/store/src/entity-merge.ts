@@ -1,9 +1,10 @@
 // Destructive entity merge and its review channel: combine, bounded unmerge,
 // alias undo, the candidate queue, and the report-only merge metrics.
 //
-// Design: the merge log is the shared protocol — combine writes the snapshot,
-// unmerge rolls it back and stamps undo/override rows, and the review queue
-// reuses combine for candidates. Combine and unmerge each run in one
+// Design: the merge log is the shared protocol — combine writes the snapshot;
+// unmerge rolls it back, marks the original row undone and writes two override
+// rows against re-merging. The review queue reuses combine for a candidate and
+// only appends an alias for a cross-script pair. Both writers run one
 // transaction; telemetry is report-only.
 
 import type Database from "better-sqlite3";

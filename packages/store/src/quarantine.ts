@@ -1,7 +1,7 @@
 // Equal-conflict review channel over `retrieval_results.quarantine`.
 //
-// Design: the pending queue and its keep/drop exit share the existing
-// `quarantine` column as one ledger.
+// Design: pending and keep/drop share the `quarantine` column, whose only
+// values here are equal_conflict, resolved_drop and entity_unresolved.
 
 import type Database from "better-sqlite3";
 import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
