@@ -1496,19 +1496,7 @@ export class SqliteSessionStore implements SessionStore {
 
   // ---- #277: cross-script entity correspondence (public surface) ----
 
-  /**
-   * Declare that two surface forms name the same object.
-   *
-   * This is the operator's path and it takes effect at once — no model call, no
-   * review. The other side is attached as an alias of whichever entity already
-   * exists; when neither exists yet, this refuses instead of inventing an object
-   * (the ticket does not ask this path to create entities).
-   *
-   * Why two arguments instead of a table: the ticket's requirement is
-   * traceability, and recording one row per declaration in `entity_merge_log`
-   * with evidence 'manual' is exactly that. `ans entity alias <a> <b>` is the
-   * CLI face.
-   */
+  /** Operator-declared alias; the declaration rules live in ./entity-alias.ts. */
   public declareEntityAlias(a: string, b: string): { ok: boolean; entityId?: number; logId?: number; error?: string } {
     return declareEntityAlias(this.db, a, b);
   }
@@ -1518,19 +1506,7 @@ export class SqliteSessionStore implements SessionStore {
     return listAliasRows(this.db, opts);
   }
 
-  /**
-   * Apply an operator-declared mapping table (`[entityAliases]` in the Active
-   * Domain TOML).
-   *
-   * Every name on one list is tied to one entity, so the whole list resolves to
-   * a single object. Nothing here calls a model and nothing waits for review:
-   * the operator wrote it down, and that is the evidence. Idempotent — applying
-   * the same table twice writes no second log row.
-   *
-   * Names already owned by two DIFFERENT live entities are skipped and reported:
-   * that is a genuine conflict (the same name claimed by two objects), and
-   * silently merging them would destroy one of them without a snapshot.
-   */
+  /** Apply the Active Domain's `[entityAliases]` table; the rules live in ./entity-alias.ts. */
   public applyDeclaredAliases(
     table: Record<string, string[]> | undefined,
   ): { applied: number; skipped: Array<{ group: string; reason: string }> } {
@@ -1542,14 +1518,7 @@ export class SqliteSessionStore implements SessionStore {
     return listUnresolvedEntityMemories(this.db);
   }
 
-  /**
-   * Resolve an "object undetermined" record by hand: `keep` clears the mark so
-   * the record takes part in recall again, `drop` leaves it out permanently.
-   *
-   * This is the exit the ticket requires for the mark — without it the flag
-   * would only ever accumulate, and a permanently excluded record is a silent
-   * data loss dressed as a safety feature.
-   */
+  /** keep/drop an "object undetermined" mark; the rules live in ./entity-alias.ts. */
   public resolveUnresolvedEntityMemory(id: number, action: "keep" | "drop"): { ok: boolean; error?: string } {
     return resolveUnresolvedEntityMemory(this.db, id, action);
   }

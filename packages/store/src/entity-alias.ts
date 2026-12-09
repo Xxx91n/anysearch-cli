@@ -296,8 +296,8 @@ export function undoAliasRow(db: Database.Database, logId: number): boolean {
  *
  * This is the operator's path and it takes effect at once — no model call, no
  * review. The other side is attached as an alias of whichever entity already
- * exists; when neither exists yet, this refuses instead of inventing an object
- * (the ticket does not ask this path to create entities).
+ * exists; when neither exists yet, one declared entity is created so the
+ * operator's mapping still lands.
  *
  * Why two arguments instead of a table: the ticket's requirement is
  * traceability, and recording one row per declaration in `entity_merge_log`

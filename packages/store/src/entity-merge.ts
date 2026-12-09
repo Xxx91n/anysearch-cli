@@ -7,10 +7,11 @@
 // queued candidate into the same combine call. Splitting them would duplicate
 // the snapshot shape and the override guard in two files.
 //
-// Design: every mutation runs in one better-sqlite3 transaction (the unmerge
-// and combine write their snapshot in the same transaction), and no
-// FTS-triggered table is touched inside it. The telemetry getter is report-only
-// and never gated.
+// Design: `combineEntities` and `unmergeEntity` each run in one better-sqlite3
+// transaction (the merge snapshot is written in the same transaction as the
+// redirect), and no FTS-triggered table is touched inside it. The alias undo
+// and the review decisions stay plain autocommit statements, like the write
+// paths they mirror; the telemetry getter is report-only and never gated.
 
 import type Database from "better-sqlite3";
 import { normalizeEntityName } from "./entity.js";

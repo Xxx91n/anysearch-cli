@@ -381,7 +381,7 @@ function stepStaticAssertions() {
       // The write-path edge extraction lives in its leaf now; the guard follows it
       // rather than requiring the facade to keep a dead private method.
       const linker = fs.readFileSync(path.join(ROOT, "packages/store/src/entity-linker.ts"), "utf8");
-      if (!linker.includes("linkRelations")) fail("1j: entity-linker.ts missing linkRelations");
+      if (!linker.includes("private async linkRelations(")) fail("1j: entity-linker.ts missing the private linkRelations method");
       const fusionSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/memory-fusion.ts"), "utf8");
       if (!fusionSrc.includes('label: "relation"')) fail("1j: memory-fusion.ts missing the fifth-arm label (RRF extraArms wiring)");
       const cliRel = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/relation.ts"), "utf8");

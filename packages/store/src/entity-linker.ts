@@ -27,7 +27,13 @@ import {
 import type { EntityResolution, EntityResolutionCounters } from "./entity-resolution.js";
 import { extractRelations, dedupeTriples, parseLlmTriples, type ExtractedTriple, type LinkedEntityRef } from "./relation.js";
 import type { RelationCounters } from "./relation-store.js";
-import type { KeyMemoryInput } from "./session-store.js";
+
+/** The key-memory fields this pass reads; local so the leaf never imports the facade. */
+export interface LinkMemoryInput {
+  title: string;
+  snippet: string;
+  entity?: string;
+}
 
 /** The store's entity counters this pass is allowed to bump. */
 export interface EntityLinkCounters extends EntityResolutionCounters {
@@ -49,7 +55,7 @@ export class EntityLinker {
   ) {}
 
   // Write-path linking: declared entity key (non-URL) + rule extraction; LLM backfill only on empty rules (fail-open).
-  async link(memoryId: number, km: KeyMemoryInput): Promise<void> {
+  async link(memoryId: number, km: LinkMemoryInput): Promise<void> {
     const text = (km.title ?? "") + " " + (km.snippet ?? "");
     // known set includes aliases — alias pass-through on the write path (Neo4j Keep Aliases).
     const known = new Set(this.entityResolution.liveEntities().flatMap((e) => [e.nameNorm, ...e.aliases]));
@@ -181,7 +187,7 @@ export class EntityLinker {
   }
 
   // Write-path extraction: rules first; LLM seam only when rules found nothing (fail-open).
-  private async linkRelations(memoryId: number, km: KeyMemoryInput, linked: LinkedEntityRef[]): Promise<void> {
+  private async linkRelations(memoryId: number, km: LinkMemoryInput, linked: LinkedEntityRef[]): Promise<void> {
     if (linked.length === 0) return;
     // ". " keeper: the rule pass splits on sentence boundaries, so title and snippet must join
     // with a period — a bare space merge lets a clause span backtrack across both fields.

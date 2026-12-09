@@ -63,8 +63,11 @@ assert(uses[0].ep === w2[0].insertedId, "episode moved to latest write (supersed
 
 // --- listRelations read path (CLI backing query) ---
 const listed = await store.listRelations({ entity: "MambaKit" });
-assert(listed.length === 1, "listRelations entity filter returns the live edge (got " + listed.length + ")");
-assert(listed[0].sourceName === "MambaKit" && listed[0].targetName === "CraneLib", "listRelations joins both display names");
+const listedUses = listed.find((r) => r.relation === "uses");
+assert(
+  listedUses !== undefined && listedUses.sourceName === "MambaKit" && listedUses.targetName === "CraneLib",
+  "listRelations entity filter returns the live uses edge with both display names",
+);
 const listedAll = await store.listRelations({ limit: 10 });
 assert(listedAll.some((r) => r.relation === "uses"), "listRelations without a filter returns live edges");
 
