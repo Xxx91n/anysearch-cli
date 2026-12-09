@@ -39,6 +39,8 @@ import {
 
 export type { HostRunOptions, HostWriteSeam, HostVerifyLevel, HostRunResult, HostStatusResult } from "./run-types.js";
 export { runHostStatus, runHostStatusLive } from "./status.js";
+export { closeInterruptedRecord } from "./recovery.js";
+export { renderPlan } from "./render.js";
 
 // ---------------------------------------------------------------------------
 // 主入口：connect / repair / remove / preview
