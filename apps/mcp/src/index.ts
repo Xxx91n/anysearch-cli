@@ -76,16 +76,16 @@ async function main() {
   }
 }
 
-// 两个退出路径（信号与正常退出）都先写结束、再排空 SQLite 句柄；信号路径随后
-// 把信号重新发给自己，退出码和以前一样。顺序与原因见 exit-drain.ts。
+// `end()` is a synchronous SQLite UPDATE: a lock held elsewhere can delay it up
+// to busy_timeout (5s). Exit-path order and the re-raise live in exit-drain.ts.
 registerExitDrain({
   getRecord: () => processRecord,
   reRaise: (signal) => {
     try {
       process.kill(process.pid, signal);
     } catch {
-      // Windows 上 SIGHUP 之类 re-raise 会抛 ENOSYS（没有这个默认行为）。结束已经
-      // 写下了，就按正常退出收场，别把一个干净结束变成失败退出。
+      // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
+      // record is already ended; exit cleanly instead of reporting a failure.
       process.exit(0);
     }
   },

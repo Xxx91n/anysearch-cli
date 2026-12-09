@@ -5,10 +5,11 @@
 // createHostEngine queued. The signal path re-raises so the exit code keeps the
 // signal's meaning.
 import { runTeardown } from "@anysearch-cli/store";
+import type { McpProcessRecord } from "./mcp-process.js";
 
 interface ExitDrainOptions {
   /** This process's task-registry record; `end()` runs before the drain. */
-  getRecord: () => { end: () => void } | undefined;
+  getRecord: () => McpProcessRecord | undefined;
   /** Re-send the signal to self so the exit code keeps the signal's meaning. */
   reRaise: (signal: NodeJS.Signals) => void;
 }
