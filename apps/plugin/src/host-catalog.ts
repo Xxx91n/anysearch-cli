@@ -48,6 +48,11 @@ export const CODEBUDDY_HOOK_UNITS: readonly HookUnit[] = [
   { event: "SessionStart", matcher: "*", command: "ans-hook-codebuddy", timeout: 5 },
 ];
 
+// Codex hooks — verified on codex-cli 0.142.5:
+// * official schema { "<Event>": [{ matcher, hooks: [{type,command,timeout}] }] }
+//   (the old {name,command,args} shape silently registers zero hooks).
+// * matcher is a FULL-MATCH regex — "mcp__anysearch__" never matches
+//   "mcp__anysearch__search_web"; use a suffix-anchored pattern.
 export const CODEX_HOOK_UNITS: readonly HookUnit[] = [
   { event: "PreToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 5 },
   { event: "PostToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 10 },
@@ -77,12 +82,16 @@ export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60
  * this group shape; each host's file shape still writes them differently.
  */
 export function hookGroup(unit: HookUnit): HookGroup {
-  const hook: CommandHook = { type: "command", command: unit.command, timeout: unit.timeout };
+  const hook = commandHook(unit);
   return unit.matcher === undefined ? { hooks: [hook] } : { matcher: unit.matcher, hooks: [hook] };
 }
 
+function commandHook(unit: HookUnit): CommandHook {
+  return { type: "command", command: unit.command, timeout: unit.timeout };
+}
+
 /** `{ hooks: { Event: [group] } }` — the settings-JSON wrapper Claude and CodeBuddy use, and the Codex template's JSON twin. */
-function settingsHooks(units: readonly HookUnit[]): { hooks: Record<string, HookGroup[]> } {
+function settingsHooks(units: readonly HookUnit[]): Record<string, unknown> {
   const hooks: Record<string, HookGroup[]> = {};
   for (const unit of units) (hooks[unit.event] ??= []).push(hookGroup(unit));
   return { hooks };
@@ -93,14 +102,10 @@ function settingsHooks(units: readonly HookUnit[]): { hooks: Record<string, Hook
  * invocation events are flat handlers, and that difference is the host's real
  * schema, not a shortcut.
  */
-export function antigravityHookMap(units: readonly HookUnit[] = ANTIGRAVITY_HOOK_UNITS): Record<string, unknown[]> {
+export function antigravityHookMap(): Record<string, unknown[]> {
   const hooks: Record<string, unknown[]> = {};
-  for (const unit of units) {
-    hooks[unit.event] = [
-      unit.matcher === undefined
-        ? { type: "command", command: unit.command, timeout: unit.timeout }
-        : hookGroup(unit),
-    ];
+  for (const unit of ANTIGRAVITY_HOOK_UNITS) {
+    hooks[unit.event] = [unit.matcher === undefined ? commandHook(unit) : hookGroup(unit)];
   }
   return hooks;
 }

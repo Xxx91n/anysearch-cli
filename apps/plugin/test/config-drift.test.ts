@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { assertGeneratedMatchesHead, headAvailable, packageGitDir } from "./head-drift.js";
+import { assertGeneratedMatchesHead, generatedFiles, headAvailable, packageGitDir } from "./head-drift.js";
 
 let passed = 0;
 let skipped = 0;
@@ -34,6 +34,17 @@ const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const REPO_ROOT = join(PLUGIN_ROOT, "..", "..");
 const PLUGIN_GIT_DIR = packageGitDir(REPO_ROOT, PLUGIN_ROOT);
 const GENERATOR = join(PLUGIN_ROOT, "scripts", "gen-claude-configs.mjs");
+
+/** Every file the generator must emit. Pinned so silently dropping a host fails here too. */
+const GENERATED_FILES = [
+  "configs/claude/hooks.json",
+  "configs/codex/hooks.json",
+  "configs/codebuddy/hooks.json",
+  "configs/antigravity/hooks.json",
+  "hooks/hooks.json",
+  ".claude-plugin/plugin.json",
+  ".mcp.json",
+];
 
 /** The workspace tsx loader, resolved through the package — the generator imports a .ts table. */
 function tsxLoader(): string {
@@ -56,6 +67,8 @@ test("generated configs match HEAD byte for byte", () => {
       env: { ...process.env, ANS_GEN_OUT: tmp },
     });
     assert.equal(run.status, 0, "generator must run clean: " + String(run.stderr || "").slice(0, 300));
+    assert.deepEqual(generatedFiles(tmp), [...GENERATED_FILES].sort(),
+      "the generator must emit all four host templates plus the Claude plugin skeleton");
     assertGeneratedMatchesHead(tmp, REPO_ROOT, PLUGIN_GIT_DIR, "pnpm -C apps/plugin gen:configs");
   } finally {
     rmSync(tmp, { recursive: true, force: true });

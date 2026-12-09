@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { WIRED_HOSTS } from "@anysearch-cli/plugin/host-catalog";
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import { wiringRoot } from "../../src/host-wiring/journal.js";
 import { produceHost } from "../../src/commands/doctor/host.js";
@@ -57,6 +58,12 @@ const DUPLICATE_SAME_FILE_ROW: HostDef = {
     },
   ],
 };
+
+test("wired 宿主和 plugin 的钩子模板一一对应", () => {
+  const wired = Object.values(HOSTS).filter((host) => host.tier === "wired").map((host) => host.id).sort();
+  assert.deepEqual(wired, [...WIRED_HOSTS].sort(),
+    "wired 宿主必须在 host-catalog 里有钩子数据，否则模板会漏一家");
+});
 
 test("每个宿主行都有写入单元（空 files 的行不进表）", () => {
   for (const host of Object.values(HOSTS)) {

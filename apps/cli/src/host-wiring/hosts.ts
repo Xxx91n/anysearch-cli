@@ -6,7 +6,6 @@
 
 import { renderCliSkillCommands, renderCliSkillTriggers } from "@anysearch-cli/plugin/capabilities";
 import {
-  ANTIGRAVITY_HOOK_UNITS,
   CLAUDE_HOOK_UNITS,
   CODEBUDDY_HOOK_UNITS,
   CODEX_HOOK_UNITS,
@@ -106,13 +105,20 @@ function tomlHookDefs(units: readonly HookUnit[]): UnitDef[] {
 const CLAUDE_HOOK_DEFS = settingsHookDefs(CLAUDE_HOOK_UNITS);
 const CODEBUDDY_HOOK_DEFS = settingsHookDefs(CODEBUDDY_HOOK_UNITS);
 
+// config.toml 的段序沿用重构前：SessionStart 在最前。模板 JSON 的键序只由
+// catalog 的单元顺序决定，两处互不影响。
+const CODEX_HOOK_DEFS = [
+  ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event === "SessionStart")),
+  ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event !== "SessionStart")),
+];
+
 /** Codex 用户 config.toml：MCP 注册 + 三个 [[hooks.<Event>]] 段（官方 schema、全匹配正则）。 */
 const CODEX_FILE_UNITS: UnitDef[] = [
   {
     type: "toml-named-table", id: "mcp:anysearch", name: "mcp_servers.anysearch",
     candidate: CODEX_MCP_CANDIDATE,
   },
-  ...tomlHookDefs(CODEX_HOOK_UNITS),
+  ...CODEX_HOOK_DEFS,
 ];
 
 /**
@@ -151,7 +157,7 @@ ${renderCliSkillCommands()}
 /** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
 const ANTIGRAVITY_NAMED_HOOKS: UnitDef = {
   type: "json-key", id: "named:anysearch", path: ["anysearch"],
-  candidate: antigravityHookMap(ANTIGRAVITY_HOOK_UNITS),
+  candidate: antigravityHookMap(),
 };
 
 // ---------------------------------------------------------------------------
