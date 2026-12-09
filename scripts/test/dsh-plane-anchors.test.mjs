@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dshPlaneMissing } from "../dsh-plane-anchors.mjs";
+import { stripComments } from "../strip-comments.mjs";
+
+const REAL = stripComments(readFileSync(
+  fileURLToPath(new URL("../../apps/dsh-plugin/src/index.ts", import.meta.url)),
+  "utf8",
+));
 
 const derived = [
   "KERNEL_TOOL_NAMES.map((wire) => ({",
@@ -26,6 +34,20 @@ test("rejects hand-written ans_ names even when the other anchors remain", () =>
     "ctx.tools.register(definition);",
   ].join("\n");
   assert.deepEqual(dshPlaneMissing(handWritten), ["ans_ prefix derivation"]);
+});
+
+test("the real dsh source passes the anchors", () => {
+  assert.deepEqual(dshPlaneMissing(REAL), []);
+});
+
+test("the real source fails when the ans_ derivation is replaced", () => {
+  const handWritten = REAL.replace("dsh: 'ans_' + wire,", "dsh: 'ans_search_web',");
+  assert.deepEqual(dshPlaneMissing(handWritten), ["ans_ prefix derivation"]);
+});
+
+test("accepts a template-literal prefix", () => {
+  const tpl = REAL.replace("dsh: 'ans_' + wire,", "dsh: `ans_${wire}`,");
+  assert.deepEqual(dshPlaneMissing(tpl), []);
 });
 
 test("names every missing anchor", () => {
