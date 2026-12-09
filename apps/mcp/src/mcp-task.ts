@@ -9,9 +9,10 @@
 // process record (#311); this module only owns the per-call task rows.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { isBudgetStopReason, type CompositionResult } from "@anysearch-cli/kernel";
+import { isBudgetStopReason } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, type RegisteredTask, type TaskRegistry } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
+import type { ToolEngine } from "./tools/index.js";
 
 /** The task this MCP tool call runs under. Read via `currentMcpTask()`. */
 export interface McpTaskIdentity {
@@ -82,7 +83,7 @@ function errText(e: unknown): string {
  * fail-open contract (a broken registry never breaks the tool).
  */
 function registerTask(
-  eng: CompositionResult,
+  eng: ToolEngine,
   kind: string,
 ): { task: RegisteredTask } | { refusal: AdmissionClosedError } | undefined {
   let registry: TaskRegistry | undefined;
@@ -117,7 +118,7 @@ function registerTask(
  * refusal means. An exported refusal field would be optional at every call site,
  * and one caller forgetting to look turns the admission gate off silently.
  */
-function trackMcpToolCall(eng: CompositionResult, toolName: string): Tracking {
+function trackMcpToolCall(eng: ToolEngine, toolName: string): Tracking {
   const kind = "mcp." + toolName;
   const registered = registerTask(eng, kind);
   if (registered && "refusal" in registered) return { refusal: registered.refusal, finish: () => false };
@@ -256,7 +257,7 @@ function attachCloseout<R>(
  * result looks identical to a real one.
  */
 export async function withMcpTask<R>(
-  eng: CompositionResult,
+  eng: ToolEngine,
   toolName: string,
   handler: () => Promise<R>,
 ): Promise<R> {

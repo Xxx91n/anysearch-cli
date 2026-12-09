@@ -9,7 +9,6 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
 import {
   lookupPiSessionRecord,
   resolvePiSessionDir,
@@ -67,7 +66,7 @@ import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.
 import type { AnsChatCacheEntry, McpToolState } from "../tool-state.js";
 import { llmSessionOptions, buildLlmSession } from "../llm-session.js";
 import { observeTool } from "./observation.js";
-import { hostSnapshot } from "./host-snapshot.js";
+import type { ToolEngine } from "./index.js";
 import { requestSignal } from "./signal.js";
 import { toolError, toolFailure } from "./failure.js";
 import { formatModelFailure, modelFailureLabel, redactForHost } from "./llm-failure.js";
@@ -91,7 +90,7 @@ export function resetAnsChatDegradedWarnings(): void {
 
 export function registerAnsChat(
   server: McpServer,
-  eng: CompositionResult,
+  eng: ToolEngine,
   state: McpToolState,
 ): void {
   // Design: cache key = provider+model+baseUrl+api+contextWindow (all wire-affecting config);
@@ -203,7 +202,7 @@ export function registerAnsChat(
       inputSchema: fromJsonSchema(KernelJsonSchemas.ans_chat),
     },
     async (args: unknown, ctx?: ServerContext) => {
-      const host = hostSnapshot(eng);
+      const host = eng.host;
       // Collect the resolver's warnings and surface them on the observation as
       // well as stderr, so a broken TOML or a dropped key is never invisible —
       // an otherwise-valid env config must not make a bad file read as "fine".

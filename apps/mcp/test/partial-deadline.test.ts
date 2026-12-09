@@ -11,7 +11,7 @@
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { noModelState } from "./helpers/no-model-state.js";
-import type { CompositionResult, Query } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -33,6 +33,7 @@ const fakeSpan: any = {
 function makeEngine(envelopes: FusedEnvelope[], requestTimeoutMs?: number, engineTimeoutMs?: number): CompositionResult {
   let i = 0;
   return {
+    host: captureHostEnv(),
     retriever: {
       search: async (_q: Query) => envelopes[Math.min(i++, envelopes.length - 1)],
       ...(engineTimeoutMs !== undefined ? { requestTimeoutMs: engineTimeoutMs } : {}),

@@ -26,7 +26,7 @@ import { noModelState } from "./helpers/no-model-state.js";
 import { registerQueryKnowledge } from "../src/tools/query-knowledge.tool.js";
 import { createMcpToolState } from "../src/tool-state.js";
 import { credentialFileNotice, PROVIDER_ERROR_HINTS } from "@anysearch-cli/kernel";
-import type { CompositionResult, Query } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, AttributionReport, ProviderErrorClass } from "@anysearch-cli/retriever";
 import { resolveLlmConfig, type SessionStore } from "@anysearch-cli/store";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -127,6 +127,7 @@ function makeEngine(
     return envelope;
   };
   return {
+    host: captureHostEnv(),
     store: okStore as unknown as SessionStore,
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
     providerBuildErrors: {},

@@ -1,6 +1,6 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
 import type { ObservationAttributes } from "@anysearch-cli/store";
+import type { ToolEngine } from "./index.js";
 import { mapMcpClientId } from "@anysearch-cli/store";
 import { currentMcpIdentity, requestClientInfoName } from "../mcp-context.js";
 
@@ -10,7 +10,7 @@ import { currentMcpIdentity, requestClientInfoName } from "../mcp-context.js";
 // protocol). Trace_id is generated per recordOperation (entry-process per MCP
 // tool call).
 export function observeTool<T>(
-  eng: CompositionResult,
+  eng: ToolEngine,
   toolName: string,
   ctx: ServerContext | undefined,
   // the callback receives the recordOperation span so tools can

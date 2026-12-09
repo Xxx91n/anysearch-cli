@@ -21,7 +21,7 @@ import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { noModelState } from "./helpers/no-model-state.js";
 import { stdioRpc } from "./helpers/mcp-harness.js";
 import { DEFAULT_REQUEST_TIMEOUT_MS, RetroaererdEngine } from "@anysearch-cli/kernel";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { SearchProvider, SearchRequest, ProviderEnvelope, FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 import type { AddressInfo } from "node:net";
@@ -122,6 +122,7 @@ function makeComposition() {
   } as unknown as SessionStore;
 
   const comp = {
+    host: captureHostEnv(),
     retriever: engine,
     store,
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },
@@ -136,6 +137,7 @@ function makeComposition() {
 // session is minted, so the stub's session id is never read.
 function makeHandlerComposition(provider: SearchProvider): CompositionResult {
   return {
+    host: captureHostEnv(),
     retriever: new RetroaererdEngine([provider]),
     store: {
       createSession: async (d: string) => ({ id: "cancel-handler", domain: d, createdAt: "" }),
@@ -152,6 +154,7 @@ async function main() {
     const signals: Array<AbortSignal | undefined> = [];
     let saves = 0;
     const eng = {
+      host: captureHostEnv(),
       retriever: {
         search: async (q: any) => {
           signals.push(q.signal);

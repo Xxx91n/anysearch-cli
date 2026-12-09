@@ -27,7 +27,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { SqliteSessionStore, type BudgetConfig } from "@anysearch-cli/store";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { toolDomainStop } from "../src/tools/task-budget.js";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -124,6 +124,7 @@ interface EngineOpts {
 
 function makeEngine(store: unknown, opts: EngineOpts = {}): CompositionResult {
   return {
+    host: captureHostEnv(),
     retriever: {
       search: async (): Promise<FusedEnvelope> => {
         opts.onSearch?.();

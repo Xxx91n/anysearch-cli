@@ -6,7 +6,7 @@
 //
 // Not a *.test.ts file — imported by the acceptance tests, never run directly.
 
-import type { CompositionResult, Query } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -47,5 +47,5 @@ export function createMockEngine(): CompositionResult {
   // config intentionally omitted: query_knowledge falls back to adapter "none",
   // ans_chat reads env (unset in the smoke) and returns the not-configured
   // error result.
-  return { retriever, store, observation, providerBuildErrors: {} } as unknown as CompositionResult;
+  return { host: captureHostEnv(), retriever, store, observation, providerBuildErrors: {} } as unknown as CompositionResult;
 }

@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { SqliteObservationStore, SqliteSessionStore, resolveLlmConfig } from "@anysearch-cli/store";
-import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
 import { createMcpToolState } from "../src/tool-state.js";
@@ -145,6 +145,7 @@ test("a half-written config stops with one task row and one observation, nothing
   const observationStore = new SqliteObservationStore(dbPath);
   try {
     const engine = {
+      host: captureHostEnv(),
       retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
       store: sessionStore,
       observation: observationStore,

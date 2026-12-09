@@ -13,7 +13,7 @@
 // whitelist / provider-secret binding guard. Offline, no network, no build.
 
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { resolveLlmConfig, writeUserCredential } from "@anysearch-cli/store";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
@@ -106,6 +106,7 @@ function harness(
     },
   });
   const engine = {
+    host: captureHostEnv(),
     retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
     observation: {
       recordOperation: async (op: any, cb: any) => {

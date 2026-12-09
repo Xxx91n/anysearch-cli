@@ -11,7 +11,7 @@
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult, Query } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, SufficiencySignal } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -72,6 +72,7 @@ function makeEngine(verdictFor: (call: number) => SufficiencySignal["verdict"]) 
     saveResults: async () => { }, saveAnchor: async () => { }, getAnchors: async () => [],
   } as unknown as SessionStore;
   const eng = {
+    host: captureHostEnv(),
     retriever,
     store,
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },

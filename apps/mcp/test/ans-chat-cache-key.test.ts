@@ -23,7 +23,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
 import { createMcpToolState } from "../src/tool-state.js";
 
@@ -73,6 +73,9 @@ function chatHarness(): ChatHandler {
     },
   } as unknown as McpServer;
   const engine = {
+    // This suite rewrites ANS_LLM_* between calls, so read the live env each
+    // time instead of pinning the first snapshot.
+    get host() { return captureHostEnv(); },
     // No store: resolves to single-shot memory wiring (no pipeline, no DB).
     retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
     observation: { recordOperation: async (_op: unknown, cb: (span: unknown) => unknown) => cb(undefined) },
