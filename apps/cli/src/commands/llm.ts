@@ -33,7 +33,7 @@ import {
   userConfigPath,
   projectConfigPath,
   writeUserLlmConfig,
-} from "../config-llm";
+} from "@anysearch-cli/store";
 import { MODELS_COMMAND, modelsCommand } from "./llm-text.js";
 
 /** The six file states, spelled exactly as the listing prints them (#579). */

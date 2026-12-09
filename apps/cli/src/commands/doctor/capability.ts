@@ -53,7 +53,7 @@ import {
   type LlmValueDiagnostic,
   type LlmValueDiagnosticKind,
   type ResolvedLlmConfig,
-} from "../../config-llm";
+} from "@anysearch-cli/store";
 import { MODELS_COMMAND, modelsCommand } from "../llm-text.js";
 import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";

@@ -41,7 +41,7 @@ import {
   userCredentialsPath,
   writeUserCredential,
   type LlmLayer,
-} from "../config-llm";
+} from "@anysearch-cli/store";
 import { cleanSecret, readSecret, SecretInputCancelled, type SecretInputIO } from "../secret-input";
 
 /**

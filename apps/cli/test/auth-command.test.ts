@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runAuth, AUTH_INTERNALS, AUTH_IO } from "../src/commands/auth";
-import { readUserCredentials, resolveLlmConfig, userCredentialsPath } from "../src/config-llm";
+import { readUserCredentials, resolveLlmConfig, userCredentialsPath } from "@anysearch-cli/store";
 import { credentialProtectionSeam } from "@anysearch-cli/store";
 
 const KEY = "sk-cli-entered-key-0123456789abcdef";

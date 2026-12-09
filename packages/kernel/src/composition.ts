@@ -1,5 +1,4 @@
 // Composition entry point: createEngine factory.
-// lifted from apps/cli/src/composition.ts to packages/kernel.
 // Both apps/cli and apps/mcp import from @anysearch-cli/kernel.
 // decision 3A: pure function, no state, domain-aware provider filtering.
 // decision 1A: returns RetrieverPort, not concrete RetroaererdEngine.

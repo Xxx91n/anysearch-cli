@@ -11,7 +11,7 @@
 
 import { resolveDbPath } from "@anysearch-cli/kernel";
 import { resolveSearchCredentials } from "@anysearch-cli/store";
-import { readUserCredentials, resolveConfigHome } from "../config-llm";
+import { readUserCredentials, resolveConfigHome } from "@anysearch-cli/store";
 import { errorText } from "../error-text";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";
