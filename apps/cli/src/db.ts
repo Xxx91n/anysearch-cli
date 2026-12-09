@@ -18,8 +18,8 @@ export function domainSearchDirs(env: NodeJS.ProcessEnv, cwd: string): string[] 
   return hostDomainsDirs(self, env, cwd);
 }
 
-// Design: maintenance commands get the engine for the active domain over the
-// CLI's own domains chain; the kernel owns the startup wiring.
+// Design: the CLI's engine for the active domain over its own domains chain;
+// the kernel owns the startup wiring.
 export function createCliEngineForActiveDomain(
   deadline?: Pick<HostEngineOptions, "requestTimeoutMs" | "requestTimeoutCapMs">,
 ): CompositionResult {
