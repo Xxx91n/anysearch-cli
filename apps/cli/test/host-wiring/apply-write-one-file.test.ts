@@ -200,3 +200,16 @@ test("writeOneFile 没有要动的单元：返回 no-work", () => {
   assert.equal(result.outcome.kind, "no-work");
   assert.equal(result.progress.length, 0);
 });
+
+test("writeOneFile 整文件移除失败：目录删不掉，保留备份、不记已写", () => {
+  const dir = caseDir();
+  const absPath = join(dir, "AGENTS.md");
+  mkdirSync(absPath);
+  const unit: UnitDef = { type: "whole-file", id: "doc:AGENTS.md", candidate: "new rules" };
+  const result = run(planFile(absPath, "old rules", [unit], "remove"), "remove");
+  assert.equal(result.outcome.kind, "failed");
+  assert.equal(result.record.written, false);
+  assert.ok(result.record.backup && existsSync(result.record.backup), "备份已建");
+  assert.equal(result.progress.length, 1, "备份后记一次 partial");
+  assert.ok(result.out.join("").includes("删除失败"));
+});

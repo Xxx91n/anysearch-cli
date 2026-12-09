@@ -2,16 +2,17 @@
 // 一句说清为什么拼不出来的提示。这里不 import run.ts 或 render.ts。
 
 import { samePath } from "@anysearch-cli/store";
+import type { HostOp } from "./journal.js";
 import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 
 /**
  * 一条 ans host 子命令的两种说法，一次算出来：
  * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
  * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
- * shortcut: 只认 process.cwd() 判断要不要补 --project；doctor 传的是 ctx.cwd，真要把它的提示接进来，得沿调用链把 cwd 传下来。
+ * shortcut: 只认 process.cwd() 判断要不要补 --project；调用方传的是它自己的 projectRoot。
  */
 export function hostCommandParts(
-  verb: string,
+  verb: HostOp | "preview" | "status",
   hostId: string,
   opts: { projectRoot: string; extra?: readonly string[] },
 ): { command?: string; hint: string } {

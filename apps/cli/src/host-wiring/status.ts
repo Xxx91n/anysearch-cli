@@ -1,5 +1,6 @@
-// Design: status 的“算”只产结构化视图，不碰 stdout；人话由 render.ts 打印。
-// 退出码、安装层、接线冲突、上次验证结论都在这里定，渲染层没有第二套判断。
+// Design: status 的“算”在这里，只产结构化视图；人话由 render.ts 打印。唯一的
+// 输出口是文件末尾的 finishStatus。退出码、安装层、接线冲突、上次验证结论都在
+// 这里定，渲染层没有第二套判断。
 
 import { existsSync } from "node:fs";
 import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
@@ -20,7 +21,7 @@ import { checksAllOk, interruptionFiles, interruptionReason, runVerifyChecks, ty
 import { renderStatusHuman } from "./render.js";
 import type { HostRunOptions, HostStatusResult } from "./run-types.js";
 
-export type HostStatusMode = "offline" | "live";
+type HostStatusMode = "offline" | "live";
 
 interface StatusContext {
   projectRoot: string;
@@ -151,7 +152,7 @@ export function aggregateVerification(
   };
 }
 
-export interface StatusViewHost {
+interface StatusViewHost {
   id: string;
   title: string;
   location: string;
@@ -167,7 +168,6 @@ export interface StatusView {
   install: HostStatusInstallBlock;
   hosts: StatusViewHost[];
   capability: HostStatusCapabilityBlock;
-  verification: HostStatusVerificationBlock;
   registryProblems: ReadonlyMap<string, string>;
   code: number;
   nextSteps: string[];
@@ -327,7 +327,6 @@ function buildStatusViewFrom(
     install,
     hosts: rendered,
     capability,
-    verification,
     registryProblems,
     code: attention ? 1 : 0,
     nextSteps,

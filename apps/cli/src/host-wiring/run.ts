@@ -21,7 +21,7 @@ import {
   type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import type { VerifyHostResult } from "./verify/index.js";
-import type { HostRunOptions, HostVerifyLevel, HostRunResult } from "./run-types.js";
+import type { HostRunOptions, HostRunResult } from "./run-types.js";
 import {
   actingUnitsOf, isFileRemoval, plannedAfterText, unchangedBaselines, writeOneFile,
   type FileVerifyResult,
@@ -319,8 +319,7 @@ export async function runHostOperation(
     | { kind: "post-rename"; path: string; remaining: HostPlan["files"] }
     | undefined;
   for (const [index, file] of plan.files.entries()) {
-    const record = fileRecords.find((r) => r.path === file.absPath);
-    if (!record) continue;
+    const record = fileRecords[index];
     const outcome = writeOneFile({
       file,
       mode: effectiveMode,
@@ -335,16 +334,19 @@ export async function runHostOperation(
       onProgress: appendPartial,
     });
     if (outcome.kind === "no-work") continue;
-    if (outcome.kind === "written" || outcome.kind === "stopped") {
+    if (outcome.kind === "written") {
       if (outcome.backup) backups.set(outcome.path, outcome.backup);
       if (outcome.text !== undefined) afterTexts.set(outcome.path, outcome.text);
       if (outcome.removed) removedPaths.add(outcome.path);
-      if (outcome.check) earlyChecks.set(outcome.path, outcome.check);
+      earlyChecks.set(outcome.path, outcome.check);
+      continue;
     }
-    if (outcome.kind === "stopped" || outcome.kind === "failed") {
+    if (outcome.backup) backups.set(outcome.path, outcome.backup);
+    if (outcome.kind === "stopped") {
+      if (outcome.text !== undefined) afterTexts.set(outcome.path, outcome.text);
+      if (outcome.check) earlyChecks.set(outcome.path, outcome.check);
       if (outcome.observedExists !== undefined) observedExists.set(outcome.path, outcome.observedExists);
     }
-    if (outcome.kind === "written") continue;
     failed = true;
     if (outcome.kind === "stopped") {
       stop = {

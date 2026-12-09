@@ -1,6 +1,5 @@
 // Design: 一个文件的落盘事务全在这里——写前重读、备份、编辑/删除、原子写、
 // 写后核对。出错时坏在哪一步由本文件如实报出；跨文件回滚不在职责内。
-// 对外只开放单文件事务、计划后文本和恢复判定需要的文件事实，其余助手留在模块内。
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -130,6 +129,11 @@ export function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): 
   );
 }
 
+/** 写入方向对一个单元该用哪种编辑动作；remove 之外的都按 remove 处理。 */
+function writeActionOf(unit: UnitPlan): "add" | "replace" | "remove" {
+  return unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
+}
+
 /** 这次方向是不是把整份文件删掉（instruction 宿主的规则档）。 */
 export function isFileRemoval(file: HostPlan["files"][number], mode: PlanMode): boolean {
   if (mode !== "remove") return false;
@@ -178,7 +182,7 @@ export function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode
   if (file.currentText === null && acting.length === 0) return null;
   let text = file.currentText ?? emptyTextFor(file.file.format);
   for (const unit of acting) {
-    const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
+    const action = writeActionOf(unit);
     const applied = applyUnit(text, unit, action, file.file.format);
     // 算不出计划后文本就不给 afterHash（字段省略），不编一个等于 beforeHash 的假哈希。
     if (!applied.ok) return null;
@@ -393,11 +397,10 @@ export type FileWriteOutcome =
     path: string;
     text?: string;
     backup?: string;
-    removed: boolean;
     check?: FileVerifyResult;
     observedExists?: boolean;
   }
-  | { kind: "failed"; path: string; backup?: string; observedExists?: boolean };
+  | { kind: "failed"; path: string; backup?: string };
 
 /**
  * 一个文件的落盘事务。四种结果：
@@ -446,7 +449,7 @@ export function writeOneFile(input: FileWriteInput): FileWriteOutcome {
   if (preWriteProblem) {
     out(preWriteProblem);
     return {
-      kind: "stopped", reason: "pre-write", path: file.absPath, removed: false,
+      kind: "stopped", reason: "pre-write", path: file.absPath,
       ...(observedExists !== undefined ? { observedExists } : {}),
     };
   }
@@ -483,8 +486,8 @@ export function writeOneFile(input: FileWriteInput): FileWriteOutcome {
   }
   // 逐单元应用。
   for (const unit of actingUnits) {
-    const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
-    const applied = applyUnit(currentText, unit, action as "add" | "replace" | "remove", file.file.format);
+    const action = writeActionOf(unit);
+    const applied = applyUnit(currentText, unit, action, file.file.format);
     if (!applied.ok) {
       out(`  ! ${file.absPath} → ${unit.unit.id}：编辑失败，这一步停了——${applied.message}\n`);
       return { kind: "failed", path: file.absPath, ...(backupPath ? { backup: backupPath } : {}) };
@@ -512,7 +515,6 @@ export function writeOneFile(input: FileWriteInput): FileWriteOutcome {
   record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
   record.afterHash = shortHash(currentText);
   record.written = true;
-  record.verified = false;
   // 每写完一个文件就重读验证：进程死在收尾前，partial 行里也只留下真验证过的
   // 单元基线，下一轮不会把没写对的候选当成「我们写过的」。
   const earlyCheck = verifyFile(file, expectedCanonicals(actingUnits, mode));
@@ -527,11 +529,10 @@ export function writeOneFile(input: FileWriteInput): FileWriteOutcome {
   const base = {
     path: file.absPath,
     text: currentText,
-    removed: false,
     check: earlyCheck,
     ...(backupPath ? { backup: backupPath } : {}),
   };
   return postRename
     ? { kind: "stopped", reason: "post-rename", ...base }
-    : { kind: "written", ...base };
+    : { kind: "written", removed: false, ...base };
 }

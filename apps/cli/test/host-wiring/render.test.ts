@@ -112,3 +112,12 @@ function view(files: HostJsonFile[]): StatusView {
     report,
   };
 }
+
+test("renderStatusHuman：能力来源未知与已知来源都如实说", () => {
+  const v = view([]);
+  v.capability.provider = { configured: true };
+  v.capability.model = { configured: true, source: "user" };
+  const text = renderStatusHuman(v);
+  assert.match(text, /模型 provider：已配置（来源未知）/);
+  assert.match(text, /模型 model：已配置（user 层）/);
+});

@@ -21,7 +21,7 @@ export function actionMark(action: UnitActionKind): string {
 /** 状态记号：在位 ✓、缺 ·，其余（~ 老版本、! 冲突/阻塞）沿用动作记号。 */
 const STATUS_MARK: Partial<Record<UnitActionKind, string>> = { unchanged: "✓", add: "·" };
 
-export function statusMark(action: UnitActionKind): string {
+function statusMark(action: UnitActionKind): string {
   return STATUS_MARK[action] ?? actionMark(action);
 }
 
@@ -150,13 +150,13 @@ export function renderVerifyChecks(checks: JournalCheck[], limitation?: string):
 }
 
 /** 能力层的 provider / model 文案：两处共用一份，别一边改一边漏。 */
-export function capabilityLabel(block: HostStatusCapabilityBlock["provider"]): string {
+function capabilityLabel(block: HostStatusCapabilityBlock["provider"]): string {
   if (!block.configured) return "未配置";
   if (block.source) return `已配置（${block.source} 层）`;
   return "已配置（来源未知）";
 }
 
-export function statusVerificationLine(
+function statusVerificationLine(
   hostId: string,
   block: HostStatusVerificationBlock,
   live: boolean,
