@@ -126,9 +126,10 @@
 
   The remaining risk: anything that still force-exits a process with live
   native state can abort again. The `macos-spillover-probe` job stays
-  as a non-blocking early-warning reporter, and `apps/mcp` / `apps/plugin`
-  close per connection without draining the registry on their own exit paths
-  (wire the same contract there if a crash is ever observed).
+  as a non-blocking early-warning reporter. `apps/mcp` drains the registry on
+  its signal and exit paths; `apps/plugin` closes per connection without
+  draining on its own exit path (wire the same contract there if a crash is ever
+  observed).
 - **`process.exit()` in tests is no longer a synchronous kill (#183)** — the
   `packages/store` test preload defers it to a natural exit (exit code
   preserved, 5s unref'd watchdog as the backstop). Code placed after

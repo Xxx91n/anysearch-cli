@@ -1,12 +1,11 @@
 // ans search: run a retrieval query through the retrieval engine.
-// decision 3A: uses createEngine factory, not inline wiring.
+// decision 3A: uses the kernel's host-engine assembly, not inline wiring.
 
 import type { Mode } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
-import { wireTaskBudget, isTaskBudgetRejectedError, DomainConstraintError, describeDomainFallback, resolveDomainConstraint, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport, type DomainConfigPort } from "@anysearch-cli/kernel";
-import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { createPersistentEngine } from "../db";
+import { wireTaskBudget, isTaskBudgetRejectedError, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport } from "@anysearch-cli/kernel";
+import { createCliEngineForActiveDomain } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
 import { searchExitCode, formatProviderAbsentLine } from "./search-abstain";
@@ -140,12 +139,11 @@ export async function runSearch(args: string[]): Promise<number> {
 
   const host = captureHostEnv();
 
-  // decision 3A: createEngine factory with domain filtering.
-  // #306: an unset ANS_DOMAIN is "nobody declared a domain" — the legal
-  // no-filtering default. A set one is a declaration, and createEngine stops
-  // the command when it cannot be honoured instead of fanning out to every
-  // provider with the operator's allowlist silently gone.
-  const active = resolveActiveDomain(host.env);
+  // decision 3A: the kernel's host assembly with domain filtering.
+  // #306: an unset ANS_DOMAIN is "nobody declared a domain" — the `default`
+  // convention still applies (`default.toml`, #975). A set name is a
+  // declaration, and the assembly stops the command when it cannot be honoured
+  // instead of fanning out with the operator's allowlist silently gone.
   // draft: ANS_PROVIDERS env-gated provider subset filter —
   // eval channel for arm-isolated measurement (the paired delta runner runs
   // ANS_PROVIDERS=anysearch to measure that arm alone). Absent = full fanout, unchanged.
@@ -160,7 +158,7 @@ export async function runSearch(args: string[]): Promise<number> {
   } else if (evalTimeoutRaw !== undefined) {
     timeoutOpts = { requestTimeoutMs: Number(evalTimeoutRaw) };
   }
-  const engine = createPersistentEngine(active.declaredName, { ...timeoutOpts, host });
+  const engine = createCliEngineForActiveDomain({ host, ...timeoutOpts });
   if (requestTimeoutMs !== undefined && evalTimeoutRaw !== undefined) {
     process.stderr.write(
       "[ans search] --deadline " + requestTimeoutMs + " ms 优先，这次忽略 ANS_EVAL_REQUEST_TIMEOUT_MS=" +
@@ -179,38 +177,14 @@ export async function runSearch(args: string[]): Promise<number> {
   }
   const { retriever, observation, store, config } = engine;
   // #304: this execution is its own task. The Active Domain's [budget] caps
-  // this run, not a session (a bare search has none). A declared budget that
-  // cannot be established stops before any provider request; an undeclared one
-  // travels a no-row scope and caps nothing.
+  // this run, not a session (a bare search has none).
   //
-  // Design: the budget comes from the same three-state answer `ans chat` and
-  // `ans consolidate` ask for, not from `config ?? load()` — an unset ANS_DOMAIN
-  // keeps the historical full fanout for provider selection but must not
-  // silently drop the default domain's declared cap, and reading that default
-  // TOML once here (rather than trusting the engine's own config, which is
-  // absent when nobody declared a domain) is what keeps the cap attached.
-  //
-  // The fatal branch is not redundant for a bare search: the engine only loads
-  // a domain when one was declared, so a BROKEN `default.toml` is invisible to
-  // it here. Refusing it is the point — treating it as "no budget" would ignore
-  // a declared cap while still fanning out to every provider.
-  // A declared domain was already resolved by the engine, and `config` is that
-  // exact schema — resolving again would read the TOML (and its base chain) a
-  // second time and could disagree with the copy the providers were built from.
-  // The undeclared case needs its own read: the engine loads nothing then, and
-  // the default domain's [budget] still has to be attached.
-  const defaultDomain = config
-    ? null
-    : resolveDomainConstraint({ name: active.name, declared: active.declared, dirs: engine.domainsDirs });
-  if (defaultDomain?.state === "failed" && defaultDomain.fatal) {
-    throw new DomainConstraintError(defaultDomain);
-  }
-  if (defaultDomain?.state === "failed") {
-    process.stderr.write("[warn] " + describeDomainFallback(defaultDomain) + "\n");
-  }
-  const budgetDomain: DomainConfigPort | undefined = config
-    ?? (defaultDomain?.state === "established" ? defaultDomain.schema as DomainConfigPort : undefined);
-  const budgetWiring = wireTaskBudget(store, currentCliTask()?.taskId, budgetDomain?.budget, {
+  // Design: take the budget from the engine's own `config` — since #975 the
+  // assembly loads `default.toml` even when nobody declared a domain, so a
+  // second TOML read here could only disagree with the schema its providers
+  // were built from. A broken default still stops the build inside the
+  // assembly; an absent one leaves this run unmetered.
+  const budgetWiring = wireTaskBudget(store, currentCliTask()?.taskId, config?.budget, {
     warn: (m) => process.stderr.write("[warn] " + m + "\n"),
     fallbackText: "this run is unmetered",
   });
@@ -236,7 +210,7 @@ export async function runSearch(args: string[]): Promise<number> {
         attributes: {
           "anysearch.command": "search",
           "anysearch.mode": mode,
-          "anysearch.domain": active.declaredName ?? "all",
+          "anysearch.domain": engine.domainName,
           "anysearch.source": "retrieved",
         },
       },

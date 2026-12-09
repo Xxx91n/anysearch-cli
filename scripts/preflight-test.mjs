@@ -96,6 +96,7 @@ function gateGroups() {
     { name: "PI version gate", files: ["scripts/test/check-pi-version.test.mjs"], shared: true },
     { name: "docs install check", files: ["scripts/test/check-docs-install.test.mjs"], shared: true },
     { name: "entry targets check", files: ["scripts/test/entry-targets.test.mjs"], shared: true },
+    { name: "host engine boundary", files: ["scripts/test/host-engine-boundary.test.mjs"], shared: true },
     { name: "packed manifest protocols", files: ["scripts/test/packed-manifest.test.mjs"], shared: true },
     { name: "gate script outcomes", files: ["scripts/test/gate-script.test.mjs"], shared: true },
     { name: "docs hygiene check", files: ["scripts/test/check-docs-hygiene.test.mjs"], shared: true },

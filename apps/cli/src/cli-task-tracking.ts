@@ -111,7 +111,7 @@ export function tryRegister<T>(write: () => T, label: string): T | undefined {
  *
  * The registry shares the durable DB (ANS_DB_PATH / ~/.ans/anysearch.db)
  * with the engine, on its own connection, opened with the same owner-only
- * hygiene createPersistentEngine applies. Opening it here means every command
+ * hygiene createHostEngine applies. Opening it here means every command
  * now touches the DB — including commands that never did — which is the cost
  * of uniform registration; it is bounded (one open + idempotent schema).
  */

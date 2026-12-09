@@ -18,14 +18,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
 import { captureHostEnv } from "@anysearch-cli/kernel";
 import { createChatEngine } from "../src/commands/chat.js";
-import { createEngineForActiveDomain } from "../src/db.js";
+import { createCliEngineForActiveDomain } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-649-deadline-"));
@@ -218,25 +218,43 @@ test("without --deadline, --json reports the 4s default and partial=false", asyn
   }
 });
 
-test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () => {
-  const engine = createEngineForActiveDomain();
+test("createCliEngineForActiveDomain (CLI shell) keeps 4000ms and the CLI domains chain", () => {
+  const engine = createCliEngineForActiveDomain();
   try {
     assert.equal(engine.requestTimeoutMs, 4000, "维护和查询命令不跟着程序入口拉长到 8000");
     assert.equal(engine.retriever.requestTimeoutMs, 4000, "底层引擎也保持 4000");
+    assert.ok(
+      engine.domainsDirs.includes(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "domains")),
+      "CLI 的装配壳按 CLI 的领域链找 TOML",
+    );
   } finally {
     (engine.store as { close?: () => void }).close?.();
     engine.observation.close();
   }
 });
 
-test("createChatEngine uses 8000ms and forwards domainDeclared on both persistent and memory paths", () => {
+test("createCliEngineForActiveDomain prefers the caller's frozen host over process.env", () => {
+  const providedDb = join(dir, "provided.db");
+  const host = { ...captureHostEnv(), env: { ...process.env, ANS_DB_PATH: providedDb } };
+  const engine = createCliEngineForActiveDomain({ host });
+  try {
+    assert.ok(existsSync(providedDb), "the provided host's ANS_DB_PATH is the one that opened");
+  } finally {
+    (engine.store as { close?: () => void }).close?.();
+    engine.observation.close();
+  }
+});
+
+test("createChatEngine uses 8000ms, forwards domainDeclared, and keeps the CLI domains chain", () => {
   const host = captureHostEnv();
+  const repoDomains = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "domains");
   for (const mode of ["persistent", "memory"] as const) {
     const engine = createChatEngine(mode, "deadline", { host, domainDeclared: false });
     try {
       assert.equal(engine.requestTimeoutMs, 8000, "ans chat (" + mode + ") 用 8000ms");
       assert.equal(engine.retriever.requestTimeoutMs, 8000, "ans chat (" + mode + ") 底层引擎也用 8000ms");
       assert.equal(engine.domainDeclared, false, "ans chat (" + mode + ") 透传 domainDeclared，不静默丢掉");
+      assert.ok(engine.domainsDirs.includes(repoDomains), "ans chat (" + mode + ") 按 CLI 的领域链找 TOML");
     } finally {
       (engine.store as { close?: () => void }).close?.();
       engine.observation.close();

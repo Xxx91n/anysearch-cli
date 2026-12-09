@@ -429,10 +429,14 @@ function stepStaticAssertions() {
         const conSeam = fs.readFileSync(path.join(ROOT, "packages/kernel/src/consolidation.ts"), "utf8");
         for (const tok of ["createConsolidationSeams", "classifyClaim", "costBasis"])
           if (!conSeam.includes(tok)) fail("1o: kernel consolidation.ts missing" + tok);
-        const dbHelper = fs.readFileSync(path.join(ROOT, "apps/cli/src/db.ts"), "utf8");
-        if (!/const dbPath = resolveDbPath\(host\.env\);/.test(dbHelper)
-          || !/createEngine\(\s*domain\s*,\s*\{[\s\S]*?\bdbPath\b/.test(dbHelper)) {
-          fail("1o: db.ts does not pass resolveDbPath(host.env) as createEngine's dbPath");
+        // #975: the durable-path wiring moved from apps/cli/src/db.ts into the
+        // shared host assembly; the tripwire follows it so it keeps guarding
+        // "the CLI and MCP pass a real dbPath", not a file that no longer wires.
+        const hostEngine = fs.readFileSync(path.join(ROOT, "packages/kernel/src/host-engine.ts"), "utf8");
+        if (!/const dbPath = opts\.db === "durable" \? resolveDbPath\(host\.env\) : undefined;/.test(hostEngine)
+          || !/createEngine\(\s*opts\.domain\s*,\s*\{[\s\S]*?\bdbPath\b/.test(hostEngine)
+          || !/ensureOwnerOnlyDb\(dbPath, host\.env\)/.test(hostEngine)) {
+          fail("1o: host-engine.ts does not pass resolveDbPath(host.env) as createEngine's dbPath");
         }
         const memCli = fs.readFileSync(path.join(ROOT, "apps/cli/src/commands/memory.ts"), "utf8");
         for (const tok of ["scanArchive", "applyArchive", "undoArchive", "--undo"])
