@@ -45,6 +45,7 @@ import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
 import { resolveServerToken } from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
+import { ANS_TOOL_TIMEOUTS } from './tool-timeouts.js';
 
 /** This package's version, read at runtime so the handshake cannot drift from package.json. */
 export function readPkgVersion(manifest: URL | string = new URL('../package.json', import.meta.url)): string {

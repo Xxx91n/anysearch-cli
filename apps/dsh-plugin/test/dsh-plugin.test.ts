@@ -9,7 +9,8 @@ import { createServer, type Server } from 'node:http';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply, name, inject, contextMessage, readPkgVersion, ANS_TOOL_TIMEOUTS } from '../src/index.js';
+import { apply, name, inject, contextMessage, readPkgVersion } from '../src/index.js';
+import { ANS_TOOL_TIMEOUTS } from '../src/tool-timeouts.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PostToolDecision, PreToolDecision } from '@deepseek-ai/dsh-tools';
 
