@@ -13,12 +13,12 @@
 // and never gated.
 
 import type Database from "better-sqlite3";
+import { normalizeEntityName } from "./entity.js";
 import {
   ALIAS_KIND_CROSS_SCRIPT,
   ALIAS_KIND_DECLARED,
   appendAlias,
   loadLiveEntities,
-  normalizeEntityName,
   undoAliasRow,
 } from "./entity-alias.js";
 
