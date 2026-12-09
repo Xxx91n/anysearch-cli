@@ -450,11 +450,10 @@ export class RunBudgetCycle {
    * run never comes here: each request settles its own cost, and booking the
    * run's whole cost again would charge the same money twice.
    *
-   * False means the write failed; only the late path reports that as `failed`.
-   *
-   * shortcut: 边界这条路上写失败只打一行 stderr，行照常收尾 —— 那笔美元先丢着：
-   * `settledUsd` 不推进，`spent_usd` 偏低。delta 按 `settledUsd` 算，之后任何一笔
-   * 金额不比它小的结算都会顺手补上。
+   * False means the write failed. The boundary path only logs it, so that money
+   * is dropped for now: `settledUsd` does not advance, `spent_usd` reads low, and
+   * a later settlement of at least that amount absorbs the gap (the delta is
+   * measured against `settledUsd`). Only the late path reports `failed`.
    */
   private settleUsdUpTo(amount: number): boolean {
     const scope = this.books;
