@@ -30,6 +30,7 @@ import { PROBE_CLEANUP_FAILED } from "./probe-process.mjs";
 import { runGateScript } from "./gate-script.mjs";
 import { entryTargetsOf, targetProblem } from "./entry-targets.mjs";
 import { protocolLeaks } from "./packed-manifest.mjs";
+import { assertNoDocGuardLeaks } from "./doc-guard-leak.mjs";
 import { verifyInstalledProduct } from "./verify-installed-product.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { readGainLedger, writeGainLedger, applyTier, applyResolution, mustFail, WARN_STREAK_LIMIT } from "./gain-ledger.mjs";
@@ -1277,6 +1278,8 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       const PACKAGED_APPS_AND_EXTENSIONS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin", "@anysearch-cli/embedding", "@anysearch-cli/dsh-plugin"];
       const EMBEDDING_CONSUMERS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin"];
       if (PACKAGED_APPS_AND_EXTENSIONS.includes(pkg.name)) {
+        // Only packages in the public publish set are scanned; build-time internal packages (kernel/store/retriever) are not published.
+        assertNoDocGuardLeaks(pkgDir, file, pkg.name, fail, report);
         const depKeys = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@anysearch-cli/"));
         if (depKeys.length) fail(`${file}: publish manifest still declares bundled deps in dependencies: ${depKeys.join(", ")} (bundled internals are devDependencies)`);
         if ((pkg.optionalDependencies ?? {})["@anysearch-cli/embedding"]) fail(`${file}: @anysearch-cli/embedding in optionalDependencies — must be peer+optional (bomb-prevention)`);
