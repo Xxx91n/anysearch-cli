@@ -9,7 +9,7 @@
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { resolveConfigHome, resolveLlmConfig, samePath } from "@anysearch-cli/store";
+import { resolveConfigHome, resolveLlmConfig } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds, binOnPath, type HostDef, type HostFileDef, type UnitDef } from "./hosts.js";
 import {
   fileToJson, operationJson, statusJson,
@@ -17,7 +17,7 @@ import {
   type HostStatusInstallBlock, type HostStatusInterruption, type HostStatusReport, type HostStatusVerificationBlock,
   type HostStatusWiringHost,
 } from "./report.js";
-import { PRODUCT_COMMANDS, quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
+import { PRODUCT_COMMANDS } from "../install-layout.js";
 import { writeJsoncPath, appendJsoncItem, removeJsoncPath, removeJsoncItem, findOurItems, readJsoncPath } from "./jsonc-edit.js";
 import {
   setTomlNamedTable, appendTomlArrayTable, removeTomlNamedTable, removeTomlArrayTable,
@@ -36,8 +36,9 @@ import {
 import { verifyHost, type VerifyHostResult, type VerifyIo } from "./verify/index.js";
 import { atomicRename } from "../fs-atomic.js";
 import type { HostRunOptions, HostWriteSeam, HostVerifyLevel, HostRunResult, HostStatusResult } from "./run-types.js";
+import { hostCommandParts, repairParts } from "./commands.js";
 import {
-  abandonedBlock, actionMark, capabilityLabel, closeoutFailedLine, FOREIGN_KEPT_PHRASE, foreignKeptLines,
+  abandonedBlock, actionMark, capabilityLabel, closeoutFailedLine, FOREIGN_KEPT_PHRASE, foreignKeptLines, interruptionNotice,
   INTERRUPTION_PHRASE, opLabelOf, preWriteBlockedLine, preWriteConflictLine,
   renderBlocked, renderPlan, renderVerifyChecks, statusMark, statusVerificationLine, UNTOUCHED_PHRASE,
 } from "./render.js";
@@ -472,47 +473,6 @@ export function closeInterruptedRecord(
     });
   }
   return verified;
-}
-
-/**
- * 一条 ans host 子命令的两种说法，一次算出来：
- * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
- * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
- * shortcut: 只认 process.cwd() 判断要不要补 --project；doctor 传的是 ctx.cwd，真要把它的提示接进来，得沿调用链把 cwd 传下来。
- */
-function hostCommandParts(
-  verb: string,
-  hostId: string,
-  opts: { projectRoot: string; extra?: readonly string[] },
-): { command?: string; hint: string } {
-  const base = [`ans host ${verb} ${hostId}`, ...(opts.extra ?? [])].join(" ");
-  if (samePath(opts.projectRoot, process.cwd())) return { command: base, hint: base };
-  if (unsafeArgForShell(opts.projectRoot)) {
-    return { hint: `${base}（在目标项目里跑；项目路径含 %，没法拼成可直接复制的命令）` };
-  }
-  const command = `${base} --project ${quoteForTargetShell(opts.projectRoot)}`;
-  return { command, hint: command };
-}
-
-/** status 的下一步：进程层失败时必须带 deep，否则重跑不到同一层。 */
-function repairParts(hostId: string, opts: { projectRoot: string; deep?: boolean }) {
-  return hostCommandParts("repair", hostId, {
-    projectRoot: opts.projectRoot,
-    extra: opts.deep ? ["--verify=deep"] : [],
-  });
-}
-
-/** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
- *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
-function interruptionNotice(
-  pending: JournalEntry,
-  hostId: string,
-  writes: boolean,
-  projectRoot: string,
-): string {
-  return writes
-    ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
-    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ${repairParts(hostId, { projectRoot }).hint} 收尾。\n`;
 }
 
 /** 该文件这次该动却没动：既没写，也没达到目标。 */

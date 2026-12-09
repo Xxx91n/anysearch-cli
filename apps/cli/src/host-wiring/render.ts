@@ -3,8 +3,9 @@
 
 import type { HostPlan, PlanMode, UnitActionKind } from "./plan.js";
 import { planConflictUnits } from "./plan.js";
-import { CHECK_LAYER_LABELS, checkDetailFirstLine, checkDetailLines, type HostOp, type JournalCheck } from "./journal.js";
+import { CHECK_LAYER_LABELS, checkDetailFirstLine, checkDetailLines, type HostOp, type JournalCheck, type JournalEntry } from "./journal.js";
 import type { HostStatusCapabilityBlock, HostStatusVerificationBlock } from "./report.js";
+import { repairParts } from "./commands.js";
 
 /** 单元动作的记号：+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突。 */
 export function actionMark(action: UnitActionKind): string {
@@ -109,6 +110,19 @@ const DETAIL_PREVIEW_CHARS = 300;
 
 function clipDetailLine(line: string): string {
   return line.length > DETAIL_PREVIEW_CHARS ? `${line.slice(0, DETAIL_PREVIEW_CHARS)}…` : line;
+}
+
+/** 中断记录那一行提示：有活要干时写完的新记录会把它收掉，没活干就只能先跑 repair。
+ *  dry-run 和真跑共用这一句——同一份现场不给两种说法。 */
+export function interruptionNotice(
+  pending: JournalEntry,
+  hostId: string,
+  writes: boolean,
+  projectRoot: string,
+): string {
+  return writes
+    ? `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）；本次写完会记一条新记录，把那次的收尾一起补掉。\n`
+    : `发现上次 ${pending.op} 没做完（${pending.ts} 开始的那次）——先跑 ${repairParts(hostId, { projectRoot }).hint} 收尾。\n`;
 }
 
 /**
