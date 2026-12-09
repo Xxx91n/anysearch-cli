@@ -211,6 +211,11 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "utf8",
     );
     fs.writeFileSync(
+      path.join(repo, "rel-guard.patch"),
+      "--- a/hooks/doc-guard.mjs\n+++ b/hooks/doc-guard.mjs\n@@ -1 +1 @@\n-a\n+b\n",
+      "utf8",
+    );
+    fs.writeFileSync(
       path.join(repo, "apps", "plugin", "sub-agents.patch"),
       "--- a/AGENTS.md\n+++ b/AGENTS.md\n@@ -1 +1 @@\n-# plugin\n+# changed\n",
       "utf8",
@@ -246,6 +251,7 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git apply not-yet-created.patch",
       "cd apps/plugin && git -C ../.. apply touch-readme.patch",
       "cd scripts && git apply ../touch-guard.patch",
+      "git apply --directory=scripts rel-guard.patch",
       "git -C scripts apply --include=scripts/hooks/doc-guard.mjs ../touch-guard.patch",
       "git -C . apply < touch-readme.patch",
       "cat touch-readme.patch | git apply",
@@ -326,12 +332,16 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "git status -sb",
       "git apply --help",
       "git apply --check touch-readme.patch",
+      "git apply --stat touch-readme.patch",
+      "git apply --directory=apps/plugin touch-readme.patch",
       "cd apps/plugin && git apply sub-agents.patch",
       "git -C apps/plugin apply sub-agents.patch",
       "patch --version",
+      "patch --dry-run -p1 < touch-readme.patch",
       "git mv foo.mjs scripts",
       "git checkout -b feat/new-branch",
       "truncate -s 0 -r README.md other.md",
+      "curl --remote-time https://example.com/README.md",
       "curl -s https://example.com/README.md",
       `git -C "${os.tmpdir()}" reset --hard HEAD`,
       "cd apps/plugin && patch -p1 < sub-agents.patch",
@@ -509,15 +519,27 @@ test("multi-byte UTF-8 cwd split across stdin chunks still matches protected roo
       });
       const outChunks = [];
       let errText = "";
+      let timer;
+      const timerId = setTimeout(() => {
+        child.kill();
+        reject(new Error("doc-guard chunked stdin test timed out"));
+      }, 5000);
+      child.stdin.on("error", () => {});
       child.stdout.on("data", (d) => outChunks.push(d));
       child.stderr.on("data", (d) => { errText += d.toString("utf8"); });
-      child.on("error", reject);
+      child.on("error", (err) => {
+        clearTimeout(timerId);
+        clearTimeout(timer);
+        reject(err);
+      });
       child.on("close", (code) => {
+        clearTimeout(timerId);
+        clearTimeout(timer);
         if (code !== 0) reject(new Error(`exit ${code}: ${errText}`));
         else resolve(Buffer.concat(outChunks).toString("utf8"));
       });
       child.stdin.write(payloadBuf.subarray(0, splitAt));
-      setTimeout(() => child.stdin.end(payloadBuf.subarray(splitAt)), 10);
+      timer = setTimeout(() => child.stdin.end(payloadBuf.subarray(splitAt)), 10);
     });
     assert.equal(JSON.parse(stdout).hookSpecificOutput.permissionDecision, "ask");
   } finally {
@@ -753,10 +775,16 @@ test("scripts/ship-gate.mjs wires assertNoDocGuardLeaks into publish-set tarball
   assert.match(shipGateSrc, /if\s*\(\s*PACKAGED_APPS_AND_EXTENSIONS\.includes\(pkg\.name\)\s*\)\s*\{[\s\S]*?assertNoDocGuardLeaks\(pkgDir/);
 });
 
-test("publishable files of workspace packages under apps/ and packages/ have zero doc-guard leaks", () => {
-  // Scans only each package's published `files` whitelist (plus `package.json`),
-  // or `src/` for build-time internal packages bundled into published apps.
-  // This avoids both hardcoded filename exemptions and false failures on unpacked local dev files.
+test("workspace packages' publishable files and src/ have zero doc-guard leaks", () => {
+  // Scans every package's `package.json`, `src/` (so CI pre-build runs still cover
+  // source compiled into dist/lib), and every `files` whitelist entry, without touching
+  // unpacked `test/` or local host configs.
+  const cliPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps", "cli", "package.json"), "utf8"));
+  assert.ok(
+    Array.isArray(cliPkg.files) && !cliPkg.files.some((f) => /^test(?:\/|$)/.test(String(f))),
+    "apps/cli must not publish test/",
+  );
+
   const stageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "doc-guard-pkg-files-"));
   try {
     for (const parent of ["apps", "packages"]) {
@@ -768,8 +796,6 @@ test("publishable files of workspace packages under apps/ and packages/ have zer
         if (!fs.existsSync(pkgJsonPath)) continue;
 
         const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, "utf8"));
-        // Always include `src` alongside `files` so CI (which runs scripts/test before build)
-        // still scans source trees that compile into dist/lib, while never touching test/.
         const entriesToScan = [
           ...new Set([
             "package.json",
@@ -784,7 +810,8 @@ test("publishable files of workspace packages under apps/ and packages/ have zer
 
         for (const rawEntry of entriesToScan) {
           const rel = String(rawEntry).replace(/^\.\//, "").replace(/\/+$/, "");
-          if (!rel || rel.includes("*")) continue;
+          if (!rel) continue;
+          assert.ok(!rel.includes("*"), `${parent}/${entry.name} files entry "${rawEntry}" uses unsupported glob`);
           const full = path.join(pkgDir, rel);
           if (!fs.existsSync(full)) continue;
           const stat = fs.statSync(full);
@@ -799,7 +826,7 @@ test("publishable files of workspace packages under apps/ and packages/ have zer
           }
         }
         leaks.push(...findDocGuardLeaks(singleFilesDir));
-        assert.deepEqual(leaks, [], `${parent}/${entry.name} publishable surface must not contain doc-guard files or references`);
+        assert.deepEqual(leaks, [], `${parent}/${entry.name} files/src must not contain doc-guard files or references`);
       }
     }
   } finally {

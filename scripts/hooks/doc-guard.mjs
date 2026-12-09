@@ -233,13 +233,6 @@ function matchProtectedOrAncestor(rawPath, baseDir, repoRoot) {
   return null;
 }
 
-function isPathWithin(targetPath, dirPath) {
-  const realTarget = realpathBestEffort(targetPath);
-  const realDir = realpathBestEffort(dirPath);
-  const rel = path.relative(realDir, realTarget);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
 function isInsideRepo(dirPath, repoRoot) {
   const info = normalizeRelativeToRoot(dirPath, repoRoot, repoRoot);
   return info !== null;
@@ -267,7 +260,7 @@ function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { fileBaseDir
       // In `git apply` from a subdirectory without `--directory`, Git also accepts
       // repo-root-relative paths that lie within `scopeDir` (e.g. `cd scripts && git apply`
       // with `a/scripts/hooks/doc-guard.mjs`), while ignoring root paths outside `scopeDir`.
-      if (!hit && scopeDir && isPathWithin(path.resolve(repoRoot, toPosixSlashes(candidate)), scopeDir)) {
+      if (!hit && scopeDir && normalizeRelativeToRoot(candidate, repoRoot, realpathBestEffort(scopeDir)) !== null) {
         hit = matchProtectedPath(candidate, repoRoot, repoRoot);
       }
       if (hit) matched.add(hit);
@@ -485,7 +478,7 @@ const PATCH_VALUE_FLAGS = new Set(["-p", "-F", "-g", "-r", "-B", "-Y", "-z", "-V
 const TRUNCATE_VALUE_FLAGS = new Set(["-s", "-r", "--size", "--reference"]);
 const GIT_APPLY_INFO_FLAGS = new Set(["-h", "--help"]);
 const GIT_APPLY_READONLY_FLAGS = new Set(["--check", "--stat", "--numstat", "--summary"]);
-const PATCH_INFO_FLAGS = new Set(["-h", "--help", "-v", "--version"]);
+const PATCH_INFO_FLAGS = new Set(["-h", "--help", "-v", "--version", "--dry-run", "-C", "--check"]);
 // Cap recursive subshell unwrapping (`bash -c`, `sh -c`, `eval`, etc.) to bound parsing cost.
 const MAX_SUBSHELL_DEPTH = 3;
 
@@ -774,30 +767,31 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
         for (const val of includeVals) {
           if (!isInsideRepo(applyDir, repoRoot)) break;
           let hit = matchProtectedOrAncestor(val, applyDir, repoRoot);
-          if (!hit && scopeDir && isPathWithin(path.resolve(repoRoot, toPosixSlashes(val)), scopeDir)) {
+          if (!hit && scopeDir && normalizeRelativeToRoot(val, repoRoot, realpathBestEffort(scopeDir)) !== null) {
             hit = matchProtectedOrAncestor(val, repoRoot, repoRoot);
           }
           if (hit) matched.add(hit);
         }
-        let sawPatchSource = false;
-        let hasUnscannablePatch = false;
+        const scanPatchSources = (sources, fileBaseDir) => {
+          let saw = false;
+          let unscannable = false;
+          for (const src of sources) {
+            saw = true;
+            if (!scanUnifiedDiffFile(src, applyDir, repoRoot, matched, { fileBaseDir, scopeDir })) {
+              unscannable = true;
+            }
+          }
+          return { saw, unscannable };
+        };
         for (const arg of patchArgs) {
-          sawPatchSource = true;
           const directHit = matchProtectedPath(arg, applyDir, repoRoot);
           if (directHit) matched.add(directHit);
-          if (!scanUnifiedDiffFile(arg, applyDir, repoRoot, matched, { fileBaseDir: gitDir, scopeDir })) {
-            hasUnscannablePatch = true;
-          }
         }
+        const fromArgs = scanPatchSources(patchArgs, gitDir);
         // Shell `<` redirection resolves relative to shell `cwd`, not `git -C` dir.
-        for (const inputPatch of inputTargets) {
-          sawPatchSource = true;
-          if (!scanUnifiedDiffFile(inputPatch, applyDir, repoRoot, matched, { fileBaseDir: cwd, scopeDir })) {
-            hasUnscannablePatch = true;
-          }
-        }
+        const fromRedir = scanPatchSources(inputTargets, cwd);
         // Piped stdin (`cat p.patch | git apply` or `git apply -`) or unreadable/uncreated patch files have unknown targets.
-        if ((readsStdin || !sawPatchSource || hasUnscannablePatch) && isInsideRepo(applyDir, repoRoot)) {
+        if ((readsStdin || !(fromArgs.saw || fromRedir.saw) || fromArgs.unscannable || fromRedir.unscannable) && isInsideRepo(applyDir, repoRoot)) {
           matched.add("<repo root>");
         }
       }
@@ -851,33 +845,20 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           positional.push(arg);
         }
       }
-      let sawPatchSource = false;
-      let hasUnscannablePatch = false;
-      for (const fileArg of inputFlagFiles) {
-        sawPatchSource = true;
-        if (!scanUnifiedDiffFile(fileArg, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
-          hasUnscannablePatch = true;
-        }
-      }
       // GNU `patch [options] [origfile [patchfile]]`: positional[0] is always the target
       // `origfile` (never a patch file); positional[1+] are patch files.
       if (positional.length >= 1) {
         const targetHit = matchProtectedPath(positional[0], patchDir, repoRoot);
         if (targetHit) matched.add(targetHit);
       }
-      for (const patchFileArg of positional.slice(1)) {
-        sawPatchSource = true;
-        if (!scanUnifiedDiffFile(patchFileArg, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
+      const patchSources = [...inputFlagFiles, ...positional.slice(1), ...inputTargets];
+      let hasUnscannablePatch = false;
+      for (const patchSrc of patchSources) {
+        if (!scanUnifiedDiffFile(patchSrc, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
           hasUnscannablePatch = true;
         }
       }
-      for (const inputPatch of inputTargets) {
-        sawPatchSource = true;
-        if (!scanUnifiedDiffFile(inputPatch, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
-          hasUnscannablePatch = true;
-        }
-      }
-      if ((!sawPatchSource || hasUnscannablePatch) && isInsideRepo(patchDir, repoRoot)) {
+      if ((patchSources.length === 0 || hasUnscannablePatch) && isInsideRepo(patchDir, repoRoot)) {
         matched.add("<repo root>");
       }
       continue;
@@ -997,7 +978,7 @@ function allowAndExit(policy) {
 async function readStdin() {
   const chunks = [];
   for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+    chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
