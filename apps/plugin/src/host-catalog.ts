@@ -44,12 +44,10 @@ export type HookGroup = {
 };
 
 /** What hookGroup renders: a matched hook without the event bookkeeping. */
-export type HookGroupSpec = {
-  matcher: string;
-  bin: string;
-  args?: readonly string[];
-  timeout: number;
-};
+type HookGroupInput = { matcher: string } & Omit<HookUnit, "event">;
+
+/** Matches the CLI's POSIX safe set; everything else is quoted. */
+const BARE_ARG = /^[A-Za-z0-9_./:@+=,-]+$/;
 
 export const CLAUDE_HOOK_UNITS: readonly MatchedHookUnit[] = [
   { event: "PreToolUse", matcher: claudeToolMatcher(), bin: "ans-hook-claude", timeout: 5 },
@@ -96,25 +94,28 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
 /**
- * Quote a token that would otherwise split or expand wrongly in the host's
- * shell. Plain values (`ans-hook-codex`, `--envelope`, event names) stay bare;
- * anything with whitespace or a host variable (the plugin root) is one quoted
- * argument after the host expands it.
+ * Quote one command token for the host's shell. Deliberately not named
+ * `shellArg`: the store and the CLI already have two helpers under that name
+ * with different rules. Anything outside the bare set is double-quoted, with
+ * backslash, double quote, and backtick escaped; `$` stays unescaped because
+ * the only variable we pass is the plugin root, which must expand.
  */
-function shellArg(arg: string): string {
-  return /[\s$]/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+function quoteHookArg(arg: string): string {
+  if (BARE_ARG.test(arg)) return arg;
+  const escaped = arg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`");
+  return '"' + escaped + '"';
 }
 
-function commandLine(spec: Pick<HookGroupSpec, "bin" | "args">): string {
-  return [spec.bin, ...(spec.args ?? [])].map(shellArg).join(" ");
+function commandLine(spec: Pick<HookUnit, "bin" | "args">): string {
+  return [spec.bin, ...(spec.args ?? [])].map(quoteHookArg).join(" ");
 }
 
-function commandHook(spec: Omit<HookGroupSpec, "matcher">): CommandHook {
+function commandHook(spec: Omit<HookUnit, "event">): CommandHook {
   return { type: "command", command: commandLine(spec), timeout: spec.timeout };
 }
 
 /** One settings hook group. Claude, CodeBuddy, and the Codex TOML value share it. */
-export function hookGroup(spec: HookGroupSpec): HookGroup {
+export function hookGroup(spec: HookGroupInput): HookGroup {
   return { matcher: spec.matcher, hooks: [commandHook(spec)] };
 }
 
