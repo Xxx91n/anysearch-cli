@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
 import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
@@ -228,14 +228,16 @@ test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () 
   }
 });
 
-test("createChatEngine uses 8000ms and forwards domainDeclared on both persistent and memory paths", () => {
+test("createChatEngine uses 8000ms, forwards domainDeclared, and keeps the CLI domains chain", () => {
   const host = captureHostEnv();
+  const repoDomains = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "domains");
   for (const mode of ["persistent", "memory"] as const) {
     const engine = createChatEngine(mode, "deadline", { host, domainDeclared: false });
     try {
       assert.equal(engine.requestTimeoutMs, 8000, "ans chat (" + mode + ") 用 8000ms");
       assert.equal(engine.retriever.requestTimeoutMs, 8000, "ans chat (" + mode + ") 底层引擎也用 8000ms");
       assert.equal(engine.domainDeclared, false, "ans chat (" + mode + ") 透传 domainDeclared，不静默丢掉");
+      assert.ok(engine.domainsDirs.includes(repoDomains), "ans chat (" + mode + ") 按 CLI 的领域链找 TOML");
     } finally {
       (engine.store as { close?: () => void }).close?.();
       engine.observation.close();

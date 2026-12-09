@@ -5,7 +5,6 @@ import type { Mode } from "@anysearch-cli/retriever";
 import { buildVerticalSpec, SEARCH_RESULT_PAGE, verticalSpecReject } from "@anysearch-cli/retriever";
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 import { wireTaskBudget, isTaskBudgetRejectedError, createEngineForActiveDomain, DEFAULT_REQUEST_TIMEOUT_MS, reportedDeadlineMs, captureHostEnv, assembleSearchReport, searchReportFallbacks, serializeCliSearchReport } from "@anysearch-cli/kernel";
-import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { domainSearchDirs } from "../db";
 import { currentCliTask } from "../cli-task-context";
 
@@ -145,7 +144,6 @@ export async function runSearch(args: string[]): Promise<number> {
   // convention still applies (`default.toml`, #975). A set name is a
   // declaration, and the assembly stops the command when it cannot be honoured
   // instead of fanning out with the operator's allowlist silently gone.
-  const active = resolveActiveDomain(host.env);
   // draft: ANS_PROVIDERS env-gated provider subset filter —
   // eval channel for arm-isolated measurement (the paired delta runner runs
   // ANS_PROVIDERS=anysearch to measure that arm alone). Absent = full fanout, unchanged.
@@ -216,7 +214,7 @@ export async function runSearch(args: string[]): Promise<number> {
         attributes: {
           "anysearch.command": "search",
           "anysearch.mode": mode,
-          "anysearch.domain": active.declaredName ?? "all",
+          "anysearch.domain": engine.domainName ?? "all",
           "anysearch.source": "retrieved",
         },
       },

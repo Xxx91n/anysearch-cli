@@ -251,5 +251,38 @@ assert(
   }
 }
 
+// #975: an unset ANS_DOMAIN still means the `default` convention. The CLI/MCP
+// drift this ticket removed was `declaredName`: MCP used to build no domain at
+// all, so `domainName` was undefined. It is `default` now, and the same TOML
+// applies.
+{
+  const home = mkdtempSync(join(tmpdir(), "ans-mcp-default-domain-"));
+  const keys = ["HOME", "USERPROFILE", "ANS_DOMAIN", "ANS_DB_PATH", "ANS_DOMAINS_DIR"] as const;
+  const saved: Record<string, string | undefined> = {};
+  for (const key of keys) saved[key] = process.env[key];
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  delete process.env.ANS_DOMAIN;
+  process.env.ANS_DB_PATH = join(home, "anysearch.db");
+  delete process.env.ANS_DOMAINS_DIR;
+  try {
+    const engine = createDefaultEngine();
+    try {
+      assert(engine.domainName === "default",
+        "MCP with no declared domain runs the `default` domain (got " + JSON.stringify(engine.domainName) + ")");
+      assert(engine.domainDeclared === false, "MCP: the default convention is not a declaration");
+    } finally {
+      engine.store.close?.();
+      engine.observation.close();
+    }
+  } finally {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 console.log("--- MCP server tests: " + passed + " passed, " + failed + " failed ---");
 if (failed > 0) process.exit(1);

@@ -7,8 +7,11 @@
 // undeclared domain meant two different engines. One function here, so a host
 // entry cannot pick the wiring half-right.
 
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   ensureOwnerOnlyDb,
+  hostDomainsDirs,
   registerTeardown,
   resolveSearchCredentials,
   type CredentialFileContents,
@@ -96,8 +99,21 @@ export function createEngineForActiveDomain(
   return createHostEngine({
     ...(opts ?? {}),
     host,
+    // The zero-argument shape is how the CLI maintenance commands build their
+    // engine. They have no host entry to hand in a chain, so keep the chain
+    // the CLI used before #975: kernel is inlined into each host bundle, which
+    // makes import.meta.url the host's own file (the repo checkout under tsx),
+    // exactly what hostDomainsDirs walks from.
+    ...(opts === undefined ? { domainsDirs: hostDomainsChain(host) } : {}),
     db: opts?.db ?? "durable",
     domain: active.name,
     domainDeclared: active.declared,
   });
+}
+
+function hostDomainsChain(host: HostEnv): string[] {
+  // dev runs under tsx and the published bundle is ESM, so import.meta.url is
+  // the only source; keep the __dirname branch for a CJS-inline build.
+  const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
+  return hostDomainsDirs(self, host.env, host.cwd);
 }

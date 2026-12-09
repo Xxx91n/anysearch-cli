@@ -5,15 +5,16 @@
 ### Changed
 
 - **新 `packages/kernel/src/host-engine.ts`**：`createHostEngine({ host, db, domainsDirs, credentialsFile, domain, domainDeclared, requestTimeoutMs, requestTimeoutCapMs })` 一处做完这些事：durable 库算路径并先收紧权限（显式传 `host.env`，不读 `process.env`）、`domainsDirs` 不传就走 kernel 默认链、凭据用调用方快照或每次搜索前重读（#714）、两种库都把 `store.close()` 和 `observation.close()` 注册进 store 的退出排空表。`createEngineForActiveDomain` 也搬进 kernel，固定传 `active.name` + `active.declared`。
-- **CLI**：删掉 `apps/cli/src/db.ts` 的 `createPersistentEngine` 和 `searchCredentialSeam`，文件只剩 `domainSearchDirs`；`ans chat` 改成一次 `createHostEngine`（持久和内存只差 `db` 参数）；`ans search` 和 5 个维护命令改走 kernel 的 `createEngineForActiveDomain`，并删掉搜索里那段「为了 budget 再读一次 default.toml」。
+- **CLI**：删掉 `apps/cli/src/db.ts` 的 `createPersistentEngine` 和 `searchCredentialSeam`，文件只剩 `domainSearchDirs`；`ans chat` 改成一次 `createHostEngine`（持久和内存只差 `db` 参数，两条路都按 CLI 的领域链找 TOML）；`ans search` 和 5 个维护命令改走 kernel 的 `createEngineForActiveDomain`，并删掉搜索里那段「为了 budget 再读一次 default.toml」。维护命令的零参形态仍走原来那条领域链（仓库根或安装包里的 `domains/`），不会丢 `default.toml`。
 - **MCP**：`createDefaultEngine` 只给 `host`、`domainsDirs` 和 8 秒预算，装配交给 kernel。
 - **行为变化**：没声明领域时，`ans search` 和 MCP 现在也加载 `domains/default.toml`。出厂那份三家全开、没有网址白名单，所以默认行为不变；改过 `default.toml` 的机器，provider 集合会跟着变。
 
 ### Tests
 
 - 新增 `packages/kernel/test/host-engine.test.ts`：durable 建目录 + 0700、memory 不落盘、凭据快照不再二次读文件、两种库都注册排空、未声明领域时 `domainName === "default"` 且 `default.toml` 生效。
-- 新增 `scripts/test/host-engine-boundary.test.mjs`：`apps/cli/src` 和 `apps/mcp/src` 直接 import `createEngine` 就红；已加进 `scripts/preflight-test.mjs` 的 shared 组。
-- `apps/cli/test/chat-credentials.test.ts` 改用 `createHostEngine`；`apps/cli/test/search-deadline.test.ts` 的 4000/8000 断言不变。
+- 新增 `apps/cli/test/host-engine-default-domain.test.ts`：没声明领域时 `ans search` 也按 `default.toml` 的网址白名单过滤；MCP 的 `server.test.ts` 钉住无域时 `domainName === "default"`。
+- 新增 `scripts/test/host-engine-boundary.test.mjs`：`apps/cli/src` 和 `apps/mcp/src` 只要通过 import、命名空间或路径 re-export 取到 `createEngine` 就红；已加进 `scripts/preflight-test.mjs` 的 shared 组。
+- `apps/cli/test/chat-credentials.test.ts` 改用 `createHostEngine`；`apps/cli/test/search-deadline.test.ts` 的 4000/8000 断言不变，并补上 chat 两条路共用 CLI 领域链的断言。
 
 ## 0.3.0 — 2026-12-07（发版一条 tag 跑完；检索、深研、记忆与宿主接线的一批改动）
 

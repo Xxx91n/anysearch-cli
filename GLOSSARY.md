@@ -29,7 +29,7 @@
 
 ## 检索与运行时
 
-- **统一装配入口**:启动时把信息源、存储、运行时拼到一起的入口，CLI、MCP、插件三处共用（代码里叫 `createEngine`）。
+- **统一装配入口**:启动时把信息源、存储、运行时拼到一起的入口，CLI 和 MCP 共用一份（代码里叫 `createHostEngine` / `createEngineForActiveDomain`；底层的纯工厂是 `createEngine`）。
   _Avoid_: Composition Root、组合根
 
 - **宿主环境**:启动装配时在宿主边界捕获并冻结的环境变量、工作目录和配置根快照（代码里叫 `HostEnv` / `captureHostEnv`）。
