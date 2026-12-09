@@ -471,7 +471,7 @@ test("a partially written domains directory never hides the old one", () => {
 test("the product's own checkout keeps its builtin domains where the build expects them", () => {
   const box = sandbox();
   try {
-    // `domains/` at the monorepo root is the builtin source `sync-domains.mjs`
+    // `domains/` at the monorepo root is the builtin source `scripts/sync-domains.mjs`
     // copies into the CLI package at build time. Renaming it into `.ans` breaks
     // the next build, and a package under that tree ships its own copy for the
     // same reason.
