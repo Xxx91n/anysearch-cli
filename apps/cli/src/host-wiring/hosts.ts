@@ -13,7 +13,7 @@ import {
   MCP_SERVER_CANDIDATE,
   antigravityHookMap,
   hookGroup,
-  type HookUnit,
+  type ToolHookUnit,
 } from "@anysearch-cli/plugin/host-catalog";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
@@ -83,7 +83,7 @@ export interface HostDef {
 // ---------------------------------------------------------------------------
 
 /** JSON settings 宿主（Claude、CodeBuddy）的 `hooks.<Event>` 数组单元。 */
-function settingsHookDefs(units: readonly HookUnit[]): UnitDef[] {
+function settingsHookDefs(units: readonly ToolHookUnit[]): UnitDef[] {
   return units.map((unit) => ({
     type: "json-hook-array",
     id: `hook:${unit.event}`,
@@ -93,7 +93,7 @@ function settingsHookDefs(units: readonly HookUnit[]): UnitDef[] {
 }
 
 /** Codex 的 `[[hooks.<Event>]]` TOML 数组表；值和 settings 组的形状相同。 */
-function tomlHookDefs(units: readonly HookUnit[]): UnitDef[] {
+function tomlHookDefs(units: readonly ToolHookUnit[]): UnitDef[] {
   return units.map((unit) => ({
     type: "toml-array-table",
     id: `hook:${unit.event}`,
@@ -105,21 +105,13 @@ function tomlHookDefs(units: readonly HookUnit[]): UnitDef[] {
 const CLAUDE_HOOK_DEFS = settingsHookDefs(CLAUDE_HOOK_UNITS);
 const CODEBUDDY_HOOK_DEFS = settingsHookDefs(CODEBUDDY_HOOK_UNITS);
 
-// Design: config.toml 的段序沿用重构前（SessionStart 在最前）——TOML 段序没有
-// 语义，保持旧序只是让写盘输出与重构前一致；模板 JSON 的键序另由 catalog 的
-// 单元顺序决定，两处互不影响。
-const CODEX_HOOK_DEFS = [
-  ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event === "SessionStart")),
-  ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event !== "SessionStart")),
-];
-
 /** Codex 用户 config.toml：MCP 注册 + 三个 [[hooks.<Event>]] 段（官方 schema、全匹配正则）。 */
 const CODEX_FILE_UNITS: UnitDef[] = [
   {
     type: "toml-named-table", id: "mcp:anysearch", name: "mcp_servers.anysearch",
     candidate: CODEX_MCP_CANDIDATE,
   },
-  ...CODEX_HOOK_DEFS,
+  ...tomlHookDefs(CODEX_HOOK_UNITS),
 ];
 
 /**

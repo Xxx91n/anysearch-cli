@@ -7,9 +7,11 @@
 // 不依赖用户当前项目、服务或密钥。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { WIRED_HOSTS } from "@anysearch-cli/plugin/host-catalog";
 import { isRecord } from "../../type-guards.js";
 
-export const SESSION_HOSTS = ["claude", "codex", "codebuddy", "antigravity"] as const;
+/** Wired hosts come from the plugin's host catalog; a fifth host gets its payload demands from this Record. */
+export const SESSION_HOSTS = WIRED_HOSTS;
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 
 export interface SessionPayload {

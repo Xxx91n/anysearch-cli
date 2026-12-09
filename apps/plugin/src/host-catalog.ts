@@ -2,8 +2,8 @@
 // host's own shape.
 // Design: the protocol data lives here and `hosts.ts` keeps only the write
 // mechanics (where the file goes, which format, which ownership rule). The
-// config generator reads these same units, so the shipped templates and what
-// `ans host connect` writes cannot drift apart.
+// config generator reads the same units, and config-drift.test.ts compares its
+// output with HEAD, so editing a template without regenerating turns red.
 // The four hosts do not share one schema: Claude and CodeBuddy take settings
 // JSON, Codex takes a TOML array table (the template is its JSON twin), and
 // Antigravity takes a named-hook map whose invocation events are flat handlers.
@@ -15,38 +15,46 @@ import {
   codexToolMatcher,
 } from "./host-matchers.js";
 
-/** One hook the host runs: event name, tool matcher, full command line, timeout. */
+/** One hook the host runs. */
 export interface HookUnit {
   event: string;
   /** Omitted on Antigravity's invocation events: they do not match a tool. */
   matcher?: string;
-  /** Command line the host runs: our bin plus any fixed args. */
-  command: string;
+  /** The bin the host runs, plus any fixed args after it. */
+  bin: string;
+  args?: readonly string[];
   timeout: number;
 }
 
-export interface CommandHook {
+/** A hook unit that matches a tool; the settings-shaped hosts only register these. */
+export type ToolHookUnit = HookUnit & { matcher: string };
+
+type CommandHook = {
   type: "command";
   command: string;
   timeout: number;
-}
+};
 
-/** Type alias, not an interface: only object literal types get the implicit index signature the TOML `Record<string, unknown>` candidates need. */
+/**
+ * One settings hook group. Type alias, not an interface: only object literal
+ * types get the implicit index signature the TOML `Record<string, unknown>`
+ * candidates need.
+ */
 export type HookGroup = {
   matcher?: string;
   hooks: CommandHook[];
 };
 
-export const CLAUDE_HOOK_UNITS: readonly HookUnit[] = [
-  { event: "PreToolUse", matcher: claudeToolMatcher(), command: "ans-hook-claude", timeout: 5 },
-  { event: "PostToolUse", matcher: claudeToolMatcher(), command: "ans-hook-claude", timeout: 10 },
-  { event: "SessionStart", matcher: "startup", command: "ans-hook-session-start --envelope", timeout: 5 },
+export const CLAUDE_HOOK_UNITS: readonly ToolHookUnit[] = [
+  { event: "PreToolUse", matcher: claudeToolMatcher(), bin: "ans-hook-claude", timeout: 5 },
+  { event: "PostToolUse", matcher: claudeToolMatcher(), bin: "ans-hook-claude", timeout: 10 },
+  { event: "SessionStart", matcher: "startup", bin: "ans-hook-session-start", args: ["--envelope"], timeout: 5 },
 ];
 
-export const CODEBUDDY_HOOK_UNITS: readonly HookUnit[] = [
-  { event: "PreToolUse", matcher: codebuddyToolMatcher(), command: "ans-hook-codebuddy", timeout: 5 },
-  { event: "PostToolUse", matcher: codebuddyToolMatcher(), command: "ans-hook-codebuddy", timeout: 10 },
-  { event: "SessionStart", matcher: "*", command: "ans-hook-codebuddy", timeout: 5 },
+export const CODEBUDDY_HOOK_UNITS: readonly ToolHookUnit[] = [
+  { event: "PreToolUse", matcher: codebuddyToolMatcher(), bin: "ans-hook-codebuddy", timeout: 5 },
+  { event: "PostToolUse", matcher: codebuddyToolMatcher(), bin: "ans-hook-codebuddy", timeout: 10 },
+  { event: "SessionStart", matcher: "*", bin: "ans-hook-codebuddy", timeout: 5 },
 ];
 
 // Codex hooks — verified on codex-cli 0.142.5:
@@ -54,18 +62,18 @@ export const CODEBUDDY_HOOK_UNITS: readonly HookUnit[] = [
 //   (the old {name,command,args} shape silently registers zero hooks).
 // * matcher is a FULL-MATCH regex — "mcp__anysearch__" never matches
 //   "mcp__anysearch__search_web"; use a suffix-anchored pattern.
-export const CODEX_HOOK_UNITS: readonly HookUnit[] = [
-  { event: "PreToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 5 },
-  { event: "PostToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 10 },
-  { event: "SessionStart", matcher: "startup", command: "ans-hook-session-start --envelope", timeout: 5 },
+export const CODEX_HOOK_UNITS: readonly ToolHookUnit[] = [
+  { event: "PreToolUse", matcher: codexToolMatcher(), bin: "ans-hook-codex", timeout: 5 },
+  { event: "PostToolUse", matcher: codexToolMatcher(), bin: "ans-hook-codex", timeout: 10 },
+  { event: "SessionStart", matcher: "startup", bin: "ans-hook-session-start", args: ["--envelope"], timeout: 5 },
 ];
 
-export const ANTIGRAVITY_HOOK_UNITS: readonly HookUnit[] = [
-  { event: "PreToolUse", matcher: antigravityToolMatcher(), command: "ans-hook-antigravity PreToolUse", timeout: 5 },
-  { event: "PostToolUse", matcher: antigravityToolMatcher(), command: "ans-hook-antigravity PostToolUse", timeout: 10 },
-  { event: "PreInvocation", command: "ans-hook-antigravity PreInvocation", timeout: 5 },
-  { event: "PostInvocation", command: "ans-hook-antigravity PostInvocation", timeout: 10 },
-  { event: "Stop", command: "ans-hook-antigravity Stop", timeout: 5 },
+const ANTIGRAVITY_HOOK_UNITS: readonly HookUnit[] = [
+  { event: "PreToolUse", matcher: antigravityToolMatcher(), bin: "ans-hook-antigravity", args: ["PreToolUse"], timeout: 5 },
+  { event: "PostToolUse", matcher: antigravityToolMatcher(), bin: "ans-hook-antigravity", args: ["PostToolUse"], timeout: 10 },
+  { event: "PreInvocation", bin: "ans-hook-antigravity", args: ["PreInvocation"], timeout: 5 },
+  { event: "PostInvocation", bin: "ans-hook-antigravity", args: ["PostInvocation"], timeout: 10 },
+  { event: "Stop", bin: "ans-hook-antigravity", args: ["Stop"], timeout: 5 },
 ];
 
 /**
@@ -78,38 +86,39 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 /** Codex registers MCP servers in `config.toml` and names its own timeout key. */
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
-/**
- * One settings hook group. Claude, CodeBuddy, and the Codex TOML value share
- * this group shape; each host's file shape still writes them differently.
- */
-export function hookGroup(unit: HookUnit): HookGroup {
-  const hook = commandHook(unit);
-  return unit.matcher === undefined ? { hooks: [hook] } : { matcher: unit.matcher, hooks: [hook] };
+function commandLine(unit: HookUnit): string {
+  return [unit.bin, ...(unit.args ?? [])].join(" ");
 }
 
 function commandHook(unit: HookUnit): CommandHook {
-  return { type: "command", command: unit.command, timeout: unit.timeout };
+  return { type: "command", command: commandLine(unit), timeout: unit.timeout };
 }
 
-/** The settings-JSON hook wrapper; a type alias (not an interface) so it keeps an implicit index signature for `Record<string, unknown>` consumers. */
-export type SettingsHooks = { hooks: Record<string, HookGroup[]> };
+/** One settings hook group. Claude, CodeBuddy, and the Codex TOML value share it. */
+export function hookGroup(unit: ToolHookUnit): HookGroup {
+  return { matcher: unit.matcher, hooks: [commandHook(unit)] };
+}
+
+/** Same alias-not-interface reason as HookGroup. */
+type SettingsHooks = { hooks: Record<string, HookGroup[]> };
 
 /** `{ hooks: { Event: [group] } }` — the settings-JSON wrapper Claude and CodeBuddy use, and the Codex template's JSON twin. */
-function settingsHooks(units: readonly HookUnit[]): SettingsHooks {
+function settingsHooks(units: readonly ToolHookUnit[]): SettingsHooks {
   const hooks: Record<string, HookGroup[]> = {};
   for (const unit of units) (hooks[unit.event] ??= []).push(hookGroup(unit));
   return { hooks };
 }
 
 /**
- * Antigravity's named-hook map. Tool events wrap the group in `hooks[]`;
- * invocation events are flat handlers, and that difference is the host's real
- * schema, not a shortcut.
+ * Antigravity's named-hook map: tool events wrap the group in `hooks[]`,
+ * invocation events are flat handlers.
  */
 export function antigravityHookMap(): Record<string, unknown[]> {
   const hooks: Record<string, unknown[]> = {};
   for (const unit of ANTIGRAVITY_HOOK_UNITS) {
-    hooks[unit.event] = [unit.matcher === undefined ? commandHook(unit) : hookGroup(unit)];
+    hooks[unit.event] = [
+      unit.matcher === undefined ? commandHook(unit) : hookGroup({ ...unit, matcher: unit.matcher }),
+    ];
   }
   return hooks;
 }

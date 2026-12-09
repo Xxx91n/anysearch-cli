@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLAUDE_HOOK_UNITS, HOST_HOOK_CONFIGS } from "../src/host-catalog.ts";
+import { CLAUDE_HOOK_UNITS, HOST_HOOK_CONFIGS, hookGroup } from "../src/host-catalog.ts";
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "package.json"), "utf8"));
@@ -27,25 +27,15 @@ const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "package.json"), "utf8"));
 const MCP_SERVER_NAME = "anysearch";
 const MCP_COMMAND = "ans-mcp"; // global bin of @anysearch-cli/mcp
 
-// The plugin skeleton runs the built hook files under the plugin root. Map the
-// catalog's bin to the file this package builds for it.
-const PLUGIN_TARGETS = {
-  "ans-hook-claude": "dist/hooks/adapters/claude.cjs",
-  "ans-hook-session-start": "dist/hooks/session-start.cjs",
-};
-
 // ---- emitters ---------------------------------------------------------------
 function pluginHooks() {
   const hooks = {};
   for (const unit of CLAUDE_HOOK_UNITS) {
-    const [bin, ...args] = unit.command.split(" ");
-    const target = PLUGIN_TARGETS[bin];
-    if (!target) throw new Error("no plugin build target for " + bin);
-    const command = `node "\${CLAUDE_PLUGIN_ROOT}/${target}"` + (args.length > 0 ? " " + args.join(" ") : "");
-    (hooks[unit.event] ??= []).push({
-      matcher: unit.matcher,
-      hooks: [{ type: "command", command, timeout: unit.timeout }],
-    });
+    const target = pkg.bin?.[unit.bin];
+    if (!target) throw new Error("package.json bin has no entry for " + unit.bin);
+    (hooks[unit.event] ??= []).push(
+      hookGroup({ ...unit, bin: "node", args: [`"\${CLAUDE_PLUGIN_ROOT}/${target}"`, ...(unit.args ?? [])] }),
+    );
   }
   return { hooks };
 }
