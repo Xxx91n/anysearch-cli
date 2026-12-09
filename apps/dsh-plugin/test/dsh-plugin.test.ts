@@ -10,6 +10,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { apply, name, inject, contextMessage, readPkgVersion } from '../src/index.js';
+import { ANS_TOOL_TIMEOUTS } from '../src/tool-timeouts.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PostToolDecision, PreToolDecision } from '@deepseek-ai/dsh-tools';
 
@@ -424,6 +425,16 @@ test('apply: registers all five ans_* tools natively on ctx.tools', () => {
   for (const n of ANS_NATIVE_NAMES) {
     assert.ok(ctx.tools.get(n), 'missing native registration for ' + n);
   }
+});
+
+test('native tools: per-tool budgets stay the fixed overrides', () => {
+  assert.deepEqual({ ...ANS_TOOL_TIMEOUTS }, {
+    search_web: 30_000,
+    research_web: 300_000,
+    recall_memory: 15_000,
+    query_knowledge: 60_000,
+    ans_chat: 300_000,
+  });
 });
 
 test('native tools: parameters projected verbatim from the kernel schema source', () => {

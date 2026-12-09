@@ -36,7 +36,7 @@ import type {
 import type { ContentBlock } from '@deepseek-ai/dsh-llm';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { KernelJsonSchemas, KernelToolDescriptions, type KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
+import { KernelJsonSchemas, KernelToolDescriptions, KERNEL_TOOL_NAMES, type KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
 import { ANS_PROJECT_HEADER, encodeProjectHeader } from '@anysearch-cli/kernel/wire-headers';
 import { isAnsTool, callServer, unwrapToolResponse, type HookDecision, type HookInput } from '@anysearch-cli/plugin/hooks/core';
 import { makePreToolUseDecision } from '@anysearch-cli/plugin/hooks/preheat';
@@ -45,6 +45,7 @@ import { DEFAULT_ROUTING_CARD } from '@anysearch-cli/plugin/hooks/routing-card';
 import { resolveServerToken } from '@anysearch-cli/plugin/hooks/server-token';
 import { resolveHookProject } from '@anysearch-cli/plugin/hooks/project-identity';
 import { indexToProject } from '@anysearch-cli/plugin/hooks/index-entries';
+import { ANS_TOOL_TIMEOUTS } from './tool-timeouts.js';
 
 /** This package's version, read at runtime so the handshake cannot drift from package.json. */
 export function readPkgVersion(manifest: URL | string = new URL('../package.json', import.meta.url)): string {
@@ -138,13 +139,11 @@ interface AnsNativeTool {
   readonly timeoutMs: number;
 }
 
-const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = [
-  { dsh: 'ans_search_web', wire: 'search_web', timeoutMs: 30_000 },
-  { dsh: 'ans_research_web', wire: 'research_web', timeoutMs: 300_000 },
-  { dsh: 'ans_recall_memory', wire: 'recall_memory', timeoutMs: 15_000 },
-  { dsh: 'ans_query_knowledge', wire: 'query_knowledge', timeoutMs: 60_000 },
-  { dsh: 'ans_ans_chat', wire: 'ans_chat', timeoutMs: 300_000 },
-];
+const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = KERNEL_TOOL_NAMES.map((wire) => ({
+  dsh: 'ans_' + wire,
+  wire,
+  timeoutMs: ANS_TOOL_TIMEOUTS[wire],
+}));
 
 /** ans-mcp HTTP transport base (POST {base}/mcp); `ans mcp --transport http` serves it. */
 const mcpBaseUrl = (): string => process.env.ANS_MCP_URL || 'http://127.0.0.1:3001';

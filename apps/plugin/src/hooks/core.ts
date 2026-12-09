@@ -7,6 +7,7 @@
 // outbound HTTP injects traceparent + x-anysearch-session-id so
 // the plugin server can extract (server path) the same IDs the host
 // intent produced. trace_id is per-hook-process; session_id is host stdin.
+import { KERNEL_TOOL_NAMES } from "@anysearch-cli/kernel/tool-json-schemas";
 import { buildPropagationHeaders } from "./propagation.js";
 
 export interface HookInput {
@@ -37,8 +38,10 @@ export interface HookDecision {
   }>;
 }
 
-// Pattern: matches any tool name ending with one of our ans_* tool names (handles platform prefixes).
-const ANS_TOOL_PATTERN = /(?:^|_|__)(?:search_web|research_web|recall_memory|query_knowledge|ans_chat)$/;
+// Pattern: matches any tool name ending with one of the kernel tool names.
+// A single `_` covers host prefixes like `mcp__anysearch__search_web`; tool
+// names are plain identifiers, so the alternation needs no escaping.
+const ANS_TOOL_PATTERN = new RegExp(`(?:^|_)(?:${KERNEL_TOOL_NAMES.join("|")})$`);
 
 export function isAnsTool(toolName: string): boolean {
   return ANS_TOOL_PATTERN.test(toolName);

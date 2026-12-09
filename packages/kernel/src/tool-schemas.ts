@@ -195,6 +195,12 @@ export const KernelToolSchemas = {
 
 export type KernelToolName = keyof typeof KernelToolSchemas;
 
+// Tool names in schema order. Adding a schema key adds a tool name: the hook
+// matcher, the dsh tool plane, and the capability-table test all move with it.
+export const KERNEL_TOOL_NAMES: readonly KernelToolName[] = Object.freeze(
+  Object.keys(KernelToolSchemas) as KernelToolName[],
+);
+
 // KernelToolDescriptions: model-facing tool copy — the second half of the tool
 // identity single-source . Consumed verbatim by apps/mcp
 // registerTool() descriptions AND by the dsh-plugin native ToolRuntime

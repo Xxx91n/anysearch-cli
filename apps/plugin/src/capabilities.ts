@@ -8,15 +8,19 @@
 // when to pick it. The renderers below turn rows into prose; generated files
 // are compared with HEAD, so a hand edit is caught after it is committed.
 // The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
-// hand-written guidance, not generated. Code-level matchers (the ans_* regex
-// in hooks/core.ts, the CLI's host-wiring matcher) are separate too.
+// hand-written guidance, not generated. The mcpTool values mirror the kernel
+// tool-name table (`KERNEL_TOOL_NAMES`); a test keeps the two sets equal, and
+// `mcpTool: KernelToolName` turns a typo into a type error. The hook matcher
+// in hooks/core.ts derives from that table too.
 //
 // Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
 // skill.
 
+import type { KernelToolName } from "@anysearch-cli/kernel/tool-json-schemas";
+
 export interface Capability {
   /** MCP tool name as the server registers it. */
-  mcpTool: string;
+  mcpTool: KernelToolName;
   /** CLI commands for the same job; absent when the CLI has no equivalent. */
   cliCommands?: readonly string[];
   /** One sentence: what it does. */

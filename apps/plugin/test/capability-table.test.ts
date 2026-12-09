@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { KERNEL_TOOL_NAMES } from "@anysearch-cli/kernel/tool-json-schemas";
 import {
   CAPABILITIES,
   renderCard,
@@ -28,8 +29,12 @@ function test(name: string, fn: () => void) {
 
 const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-test("five intents, every row complete", () => {
-  assert.equal(CAPABILITIES.length, 5, "the table describes exactly five intents");
+test("one row per kernel tool, no more no less", () => {
+  assert.deepEqual(
+    new Set(CAPABILITIES.map((capability) => capability.mcpTool)),
+    new Set(KERNEL_TOOL_NAMES),
+    "the table describes exactly the kernel tool names, no more no less",
+  );
   const tools = new Set<string>();
   for (const capability of CAPABILITIES) {
     assert.ok(capability.mcpTool.length > 0, "every row names an MCP tool");

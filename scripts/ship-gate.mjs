@@ -38,6 +38,10 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
+// stripComments is not a full tokenizer; the three files read here contain no
+// regex literal after a keyword, so its blind spot does not apply.
+import { stripComments } from "./strip-comments.mjs";
+import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
 import fs from "node:fs";
@@ -500,21 +504,24 @@ function stepStaticAssertions() {
     if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("package.json dsh.bundle.patch must point at./cordis.patch.yml");
     if (pkg.name !== "@anysearch-cli/dsh-plugin") fail("package.json name must stay @anysearch-cli/dsh-plugin");
     for (const f of ["lib", "cordis.patch.yml"]) {
-      if (!(pkg.files ?? []).includes(f)) fail(": package.json files must include" + f);
+      if (!(pkg.files ?? []).includes(f)) fail("package.json files must include " + f);
     }
     const patch = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "cordis.patch.yml"), "utf8");
     for (const tok of ["insert:", "anysearch-dsh-plugin"]) {
-      if (!patch.includes(tok)) fail(": cordis.patch.yml missing" + tok);
+      if (!patch.includes(tok)) fail("cordis.patch.yml missing " + tok);
     }
     // the bridge row is retired — a live mcp-anysearch row returning
     // is a regression (comment-level mentions documenting the retirement are ok).
     {
       const bridgeRowLive = patch.split("\n").some((l) => l.trimStart().startsWith("- id: mcp-anysearch") || /^\s*id:\s*mcp-anysearch/.test(l));
       if (bridgeRowLive) fail("cordis.patch.yml re-introduced a live mcp-anysearch row — bridge retired");
-      const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8");
-      for (const tok of ["ans_search_web", "ans_research_web", "ans_recall_memory", "ans_query_knowledge", "ans_ans_chat", "ctx.tools.register", "KernelJsonSchemas", "KernelToolDescriptions"]) {
-        if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing" + tok + " in src/index.ts");
-      }
+      const idx = stripComments(fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8"));
+      // The five names are derived from the kernel table, so the literal ans_*
+      // strings no longer live here. The dsh test pins the five registrations
+      // and their budgets; this gate checks code only, so comments cannot
+      // satisfy an anchor.
+      const missing = dshPlaneMissing(idx);
+      if (missing.length) fail("dsh-plugin native tool plane missing " + missing.join(", ") + " in src/index.ts");
     }
     report("pass", "/ dsh-plugin churn lint: zero runtime deps, publish-ready ESM bundle, plugin-only patch row, native ans_* plane wired");
   }
@@ -661,7 +668,7 @@ function stepStaticAssertions() {
     // Design: strip comments, then anchor on the ACTIVE declaration —
     // a commented-out stale declaration must never satisfy the gate while
     // the runner uses a wider list (CodeRabbit #73 review round 2).
-    const gcCodeOnly = gcSrc.split("\n").map((l) => l.replace(/(^|\s)\/\/.*$/, ""));
+    const gcCodeOnly = stripComments(gcSrc).split("\n");
     const activeLine = (re) => gcCodeOnly.filter((l) => re.test(l));
     // (a) the exclusion set exists as an export;
     if (activeLine(/^export const OFFLINE_EXCLUDED_GROUPS/).length === 0) fail("OFFLINE_EXCLUDED_GROUPS export missing");
@@ -1086,7 +1093,7 @@ function stepDocClaims() {
   report("info", "step 1c/9: engine request-deadline assertion");
   const eng = fs.readFileSync(path.join(ROOT, "packages", "kernel", "src", "engine.ts"), "utf8");
   // Strip line and block comments before matching, so prose can never satisfy a guard.
-  const code = eng.replace(/^\s*\/\/[^\n]*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const code = stripComments(eng);
   if (!/const DEFAULT_REQUEST_TIMEOUT_MS = 4000;/.test(code)) fail("engine request deadline drifted from 4000ms - update docs/limitations.md and this assertion");
   if (!/const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;/.test(code)) fail("engine timeout ceiling drifted from 2^31-1 - setTimeout clamps anything above it to an immediate fire");
   if (!/Promise\.race\([\s\S]{0,200}?\bdeadline\b[\s\S]{0,80}?\bcallerAborted\b/.test(code)) fail("engine fanout race no longer waits on the deadline and the caller abort");
