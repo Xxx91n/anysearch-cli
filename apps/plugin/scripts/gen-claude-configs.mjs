@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLAUDE_HOOK_UNITS, HOST_HOOK_CONFIGS, hookGroup } from "../src/host-catalog.ts";
+import { CLAUDE_HOOK_UNITS, HOST_HOOK_CONFIGS, PLUGIN_ROOT_PREFIX, hookGroup } from "../src/host-catalog.ts";
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "package.json"), "utf8"));
@@ -37,7 +37,7 @@ function pluginHooks() {
       hookGroup({
         matcher: unit.matcher,
         bin: "node",
-        args: [`\${CLAUDE_PLUGIN_ROOT}/${target}`, ...(unit.args ?? [])],
+        args: [PLUGIN_ROOT_PREFIX + target, ...(unit.args ?? [])],
         timeout: unit.timeout,
       }),
     );
