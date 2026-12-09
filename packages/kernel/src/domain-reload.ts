@@ -1,18 +1,15 @@
 // The live re-read of the Active Domain, at the two moments it decides
 // something: the run boundary and one tool call.
 //
-// Pulled out of `PiAgentRuntime.runInternal()` (#973). The runtime still owns
-// what a failed read means for the run it is in the middle of — a stop before
-// the first controlled call, a blocked tool call — and this module owns the
-// re-read itself, the once-per-runtime notice, and the "the TOML changed" epoch
-// a later budget refresh waits for.
+// Design: an unreadable declaration stops the run — "unchanged" and "could not
+// be read" are different answers (#306), so a failed read means the declaration
+// this run must obey cannot be confirmed. An undeclared domain whose TOML is
+// simply gone is the legal fallback, not a fault, and the runtime supplies that
+// predicate so this module never grows a second copy of it.
 //
-// Design: "unchanged" and "could not be read" are different answers (#306). A
-// failed read means the declaration this run is supposed to obey cannot be
-// confirmed, so the run stops before any controlled call instead of silently
-// continuing on the last copy the process happens to hold. An undeclared domain
-// whose TOML is simply gone is the legal fallback, not a fault — the runtime
-// supplies that predicate so this module never grows a second copy of it.
+// Design: the "TOML changed" epoch outlives the run it was noticed in, because a
+// mid-run edit must still refresh the ledger caps at the next boundary, and only
+// the caller that performed the refresh may clear it.
 
 import type { DomainReloadResult, DomainSchema } from "@anysearch-cli/store";
 import type { ToolCallVerdict } from "./tool-admission";

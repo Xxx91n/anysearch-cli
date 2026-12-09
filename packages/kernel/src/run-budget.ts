@@ -87,7 +87,7 @@ export interface FinalizeInput {
 export class RunBudgetCycle {
   private readonly ledger?: BudgetLedgerPort;
   private readonly id?: string;
-  /** The run-level books are the session form's; the task form books per call. */
+  /** Run-level books for the session form and a non-per-call task; a per-call task books each request. */
   private readonly billed: boolean;
 
   // Token dimension: what this run takes at the boundary, and how much of it

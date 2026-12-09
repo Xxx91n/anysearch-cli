@@ -329,7 +329,7 @@ export function reserveTaskModelCall(
       }
       reservedTokens = required;
     },
-    settle(usage?: { totalTokens?: number; cost?: { total?: number } }, started = true) {
+    settle(usage?: ReportedUsage, started = true) {
       // PI supplies a zero before the provider has reported usage. Keep the estimate in that case.
       const reportedTokens = usage?.totalTokens;
       const hasUsableTokens = typeof reportedTokens === "number" && Number.isFinite(reportedTokens) && reportedTokens > 0;
