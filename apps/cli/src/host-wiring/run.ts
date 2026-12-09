@@ -28,8 +28,8 @@ import {
 } from "./apply.js";
 import { hostCommandParts, repairParts } from "./commands.js";
 import {
-  appendChecksEntry, checksAllOk, closeInterruptedRecord, inspectInterruption, newEntryId,
-  pruneOldBackups, recordVerifyEntry, runVerifyChecks, verifyLayersOf,
+  checksAllOk, closeInterruptedRecord, inspectInterruption, newEntryId,
+  pruneOldBackups, recordChecks, runVerifyChecks, verifyLayersOf,
 } from "./recovery.js";
 import {
   abandonedBlock, closeoutFailedLine, FOREIGN_KEPT_PHRASE, foreignKeptLines, interruptionNotice,
@@ -229,7 +229,9 @@ export async function runHostOperation(
     // 也不把「重跑探测」伪装成一次新的文件操作。
     const finishIdempotent = async (): Promise<HostRunResult> => {
       const outcome = await probeAndReport();
-      recordVerifyEntry(effectiveMode, host.id, roots, outcome);
+      recordChecks(roots, {
+        id: newEntryId(), op: effectiveMode, host: host.id, status: "done", files: [],
+      }, outcome);
       return finish(checksAllOk(outcome.checks) ? 0 : 1);
     };
     // 文件已全部到位时也要收尾可能存在的中断记录（验证现状 + 补 done 行），
@@ -407,7 +409,7 @@ export async function runHostOperation(
   // checks 只记账，不参与上面的恢复判定；remove 方向没有要验的接线。
   // 单独补一行（同 id）：探针没跑完/进程被杀时，done 记录已经在盘上。
   const outcome = await probeAndReport();
-  appendChecksEntry(roots, finalEntry, outcome);
+  recordChecks(roots, finalEntry, outcome);
 
   // 写路径里没删的 foreign 条目也要点名：不然「移除完成」会让人以为清干净了。
   for (const line of foreignKept) human(line + "\n");

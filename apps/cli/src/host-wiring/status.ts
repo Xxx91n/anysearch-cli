@@ -186,7 +186,14 @@ export function buildStatusView(
   liveResults: ReadonlyMap<string, VerifyHostResult>,
 ): StatusView | null {
   const context = statusContext(hostIds, opts);
-  if (!context) return null;
+  return context ? buildStatusViewFrom(context, mode, liveResults) : null;
+}
+
+function buildStatusViewFrom(
+  context: StatusContext,
+  mode: HostStatusMode,
+  liveResults: ReadonlyMap<string, VerifyHostResult>,
+): StatusView {
   const { projectRoot, home, env, hosts, registryProblems } = context;
   const live = mode === "live";
   // 冲突、中断、验证失败都让脚本停下来；安装层缺 bin 仍只是环境信息。
@@ -375,6 +382,5 @@ export async function runHostStatusLive(
     ] as const));
     for (const [hostId, result] of results) liveResults.set(hostId, result);
   }
-  const view = buildStatusView(hostIds, opts, "live", liveResults);
-  return view ? finishStatus(view, opts) : { code: 2 };
+  return finishStatus(buildStatusViewFrom(context, "live", liveResults), opts);
 }

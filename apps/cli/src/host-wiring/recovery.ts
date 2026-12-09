@@ -166,7 +166,7 @@ export type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "sk
 type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files" | "units">;
 
 /** checks 单独补一行（同 id 或新 id 由 base 决定），不复制调用方的拼装逻辑。 */
-export function appendChecksEntry(
+export function recordChecks(
   roots: ReadonlySet<string>,
   base: JournalBase,
   outcome: VerifyOutcome,
@@ -187,18 +187,6 @@ export function appendChecksEntry(
     ...(outcome.skipped ? { skipped: outcome.skipped } : {}),
   };
   for (const root of roots) appendEntry(root, entry);
-}
-
-/** 没有写入的幂等路径：checks 另起一条 done 记录，不改基线（units 空）。 */
-export function recordVerifyEntry(
-  op: HostOp,
-  hostId: string,
-  roots: ReadonlySet<string>,
-  outcome: VerifyOutcome,
-): void {
-  appendChecksEntry(roots, {
-    id: newEntryId(), op, host: hostId, status: "done", files: [],
-  }, outcome);
 }
 
 /** 任一层 failed 或超时（超时本身由 verify 模块记 failed）都不退 0。 */

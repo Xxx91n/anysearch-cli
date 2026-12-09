@@ -20,7 +20,7 @@ import { actionMark, preWriteBlockedLine, preWriteConflictLine } from "./render.
 import type { HostWriteSeam } from "./run-types.js";
 
 /** 新建文件的起始文本：JSON 空对象、TOML 空串、markdown 也空串（整文件随后整份写入）。 */
-export function emptyTextFor(format: HostFileDef["format"]): string {
+function emptyTextFor(format: HostFileDef["format"]): string {
   switch (format) {
     case "jsonc": return "{}";
     case "toml": return "";
@@ -29,7 +29,7 @@ export function emptyTextFor(format: HostFileDef["format"]): string {
 }
 
 /** 单元应用（返回新文本或失败信息）。action 只有三种写动作。 */
-export function applyUnit(
+function applyUnit(
   text: string,
   unit: UnitPlan,
   action: "add" | "replace" | "remove",
@@ -138,7 +138,7 @@ export function isFileRemoval(file: HostPlan["files"][number], mode: PlanMode): 
 }
 
 /** 删完文件顺手收走空目录；目录里还有别的文件就留着，别动别人的东西。 */
-export function removeEmptyParent(absPath: string): void {
+function removeEmptyParent(absPath: string): void {
   try {
     rmdirSync(dirname(absPath));
   } catch {
@@ -188,7 +188,7 @@ export function plannedAfterText(file: HostPlan["files"][number], mode: PlanMode
 }
 
 /** rename 已经把文件换成新内容、异常发生在改名完成之后：不能再报成「写盘失败」。 */
-export class RenameLandedError extends Error {
+class RenameLandedError extends Error {
   constructor(cause: Error) {
     super(cause.message, { cause });
     this.name = "RenameLandedError";
@@ -215,7 +215,7 @@ function renameLanded(tmp: string, absPath: string, content: string): boolean {
  * （POSIX 上 rename 不继承权限，明改）；备份写入时同样给 0o600。这样别的
  * MCP 条目里可能带的密钥不会被一次接入放宽成全世界可读。
  */
-export function writeAtomic(absPath: string, content: string, entryId: string, seam: HostWriteSeam = {}): void {
+function writeAtomic(absPath: string, content: string, entryId: string, seam: HostWriteSeam = {}): void {
   mkdirSync(dirname(absPath), { recursive: true });
   const base = absPath.split(/[\\/]/).pop() ?? "file";
   const tmp = join(dirname(absPath), `.${base}.tmp-anshost-${entryId}`);
@@ -294,7 +294,7 @@ export function verifyFile(
 }
 
 /** 整文件移除的写后验证：目标就是「文件不在」，不在才算过。 */
-export function verifyRemovedFile(file: HostPlan["files"][number]): FileVerifyResult {
+function verifyRemovedFile(file: HostPlan["files"][number]): FileVerifyResult {
   const failedIds = new Set(file.file.units.map((unit) => unit.id));
   const read = readFileOutcome(file.absPath);
   if (!read.ok && read.missing) return { ok: true, problems: [], failedIds: new Set() };

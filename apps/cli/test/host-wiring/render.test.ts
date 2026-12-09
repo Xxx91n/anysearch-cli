@@ -47,7 +47,7 @@ test("renderBlocked：冲突行、别人条目、被放弃的改动各就位", (
 });
 
 test("renderVerifyChecks：detail 只印前三行，长行截断，限制单独一行", () => {
-  const detail = ["one", "two", "three", "four", "x".repeat(400)].join("\n");
+  const detail = ["one", "x".repeat(400), "two", "three", "four"].join("\n");
   const lines = renderVerifyChecks([{
     layer: "session", state: "failed", ms: 12, detail, provenance: "per-platform-verification",
   }], "探针目录有 .git");
