@@ -9,25 +9,18 @@
 // The pipeline (stdin, parse, project, gate, decisions, index, output, error)
 // lives in ../adapter-runner.ts. This file keeps only Codex's shapes.
 
-import { asRecord, asText, runHookProcess, type HookAdapter } from "../adapter-runner.js";
+import {
+  readStandardContext,
+  readStandardEvent,
+  readStandardTool,
+  runHookProcess,
+  type HookAdapter,
+} from "../adapter-runner.js";
 
 const codexAdapter: HookAdapter = {
-  readEvent(stdin) {
-    // prefer the real host field hook_event_name; event kept as fallback.
-    const event = stdin.hook_event_name ?? stdin.event;
-    return typeof event === "string" ? event : "";
-  },
-  readTool(stdin) {
-    return {
-      name: asText(stdin.tool_name),
-      input: asRecord(stdin.tool_input),
-      response: stdin.tool_response,
-    };
-  },
-  readContext(stdin, io) {
-    const cwd = asText(stdin.cwd) || io.cwd;
-    return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
-  },
+  readEvent: readStandardEvent,
+  readTool: readStandardTool,
+  readContext: readStandardContext,
   onToolUse(inv, decision) {
     if (inv.event === "PreToolUse") {
       // single envelope carrying every PreToolUse key — Codex honors

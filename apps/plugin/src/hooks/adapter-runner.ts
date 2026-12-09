@@ -1,11 +1,8 @@
 // Shared hook pipeline for the four host adapters.
 //
-// Design: the runner owns everything the hosts do the same way — read stdin,
-// parse it, normalize event / tool / project / session, gate on isAnsTool, run
-// the Pre/Post decision, index the Post output, serialize what the host gets,
-// and fail open with the error prefix. An adapter supplies only its own
-// shapes: where the event, tool and context live, what to print, and the
-// events no other host has (Antigravity's invocation hooks).
+// Design: the runner owns every step the four hosts share — the adapters had
+// copied the same stdin/parse/project/gate/decide/index/output/error pipeline
+// line for line, so a host now supplies only the shapes that actually differ.
 //
 // runHook returns the result instead of exiting, so tests can drive the whole
 // pipeline with a fake adapter. runHookProcess is the thin bin wrapper.
@@ -99,40 +96,40 @@ export async function runHook(
 
   let stdin: Record<string, unknown>;
   try {
-    stdin = asRecord(JSON.parse(input));
+    const parsed: unknown = JSON.parse(input);
+    // Fail-open: only a JSON object is a hook payload; null, arrays and
+    // scalars pass through like unparseable text.
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { stdout: "", stderr: "", exitCode: 0 };
+    }
+    stdin = parsed as Record<string, unknown>;
   } catch {
     // Fail-open: unparseable stdin = pass through.
     return { stdout: "", stderr: "", exitCode: 0 };
   }
 
-  const event = adapter.readEvent(stdin, io.argv);
-  const tool = adapter.readTool(stdin);
-  const ctx = adapter.readContext(stdin, io);
-  const projectRoot = ctx.projectPath ? resolveHookProject(ctx.projectPath, io.env).root : null;
-  const inv: HookInvocation = { stdin, event, tool, ctx, projectRoot };
-
-  let output: HookOutput;
-  let stderr = "";
+  let inv: HookInvocation | undefined;
   try {
-    adapter.onStart?.(inv);
-    if (event === "SessionStart" && adapter.sessionStart) {
-      output = adapter.sessionStart(inv);
-    } else if (event === "PreToolUse" || event === "PostToolUse") {
-      output = isAnsTool(tool.name)
-        ? await runToolUse(adapter, runtime, inv, event)
-        : adapter.whenNotAnsTool?.(inv);
-    } else {
-      output = adapter.onUnknownEvent?.(inv);
-    }
+    const event = adapter.readEvent(stdin, io.argv);
+    const tool = adapter.readTool(stdin);
+    const ctx = adapter.readContext(stdin, io);
+    const projectRoot = ctx.projectPath ? resolveHookProject(ctx.projectPath, io.env).root : null;
+    inv = { stdin, event, tool, ctx, projectRoot };
+    return { stdout: serialize(await dispatch(adapter, runtime, inv)), stderr: "", exitCode: 0 };
   } catch (error) {
-    // Fail-open: warn on stderr, exit 0, and let the adapter keep the host's
-    // own safe shape (Antigravity reads an empty PreToolUse as DENY, so it
-    // answers with an explicit allow there).
-    stderr = HOOK_ERROR_PREFIX + (error instanceof Error ? error.message : String(error)) + "\n";
-    output = adapter.onError?.(inv, error);
+    // Fail-open: warn on stderr and exit 0. The adapter keeps the host's own
+    // safe shape (Antigravity reads an empty PreToolUse as DENY, so it answers
+    // with an explicit allow there). Before normalization finishes there is no
+    // event to ask about, so the runner writes nothing.
+    const stderr = HOOK_ERROR_PREFIX + (error instanceof Error ? error.message : String(error)) + "\n";
+    let output: HookOutput;
+    try {
+      output = inv ? adapter.onError?.(inv, error) : undefined;
+    } catch {
+      output = undefined;
+    }
+    return { stdout: serialize(output), stderr, exitCode: 0 };
   }
-
-  return { stdout: serialize(output), stderr, exitCode: 0 };
 }
 
 /** Bin wrapper: the same stdin → runHook → write → exit for every host. */
@@ -146,6 +143,60 @@ export async function runHookProcess(adapter: HookAdapter): Promise<void> {
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   process.exit(result.exitCode);
+}
+
+// The stdin dialect Claude, Codex and CodeBuddy share: hook_event_name with a
+// legacy `event` fallback, snake_case tool fields, and cwd as the project path.
+// Each of those adapters still names all three readers; only the body lives here.
+export function readStandardEvent(stdin: Record<string, unknown>): string {
+  const event = stdin.hook_event_name ?? stdin.event;
+  return typeof event === "string" ? event : "";
+}
+
+export function readStandardTool(stdin: Record<string, unknown>): HookTool {
+  return {
+    name: asText(stdin.tool_name),
+    input: asRecord(stdin.tool_input),
+    response: stdin.tool_response,
+  };
+}
+
+export function readStandardContext(stdin: Record<string, unknown>, io: HookIo): HookContext {
+  // The project is resolved from the host's cwd; an unknown identity stays
+  // empty so the hook reports the capability as unavailable instead of
+  // borrowing another scope.
+  const cwd = asText(stdin.cwd) || io.cwd;
+  return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
+}
+
+/** A stdin field read as text; anything else reads as "". */
+export function asText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** A stdin field read as a plain object; arrays and scalars read as {}. */
+export function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+async function dispatch(
+  adapter: HookAdapter,
+  runtime: HookRuntime,
+  inv: HookInvocation,
+): Promise<HookOutput> {
+  adapter.onStart?.(inv);
+  const event = inv.event;
+  if (event === "SessionStart" && adapter.sessionStart) {
+    return adapter.sessionStart(inv);
+  }
+  if (event === "PreToolUse" || event === "PostToolUse") {
+    return isAnsTool(inv.tool.name)
+      ? await runToolUse(adapter, runtime, inv, event)
+      : adapter.whenNotAnsTool?.(inv);
+  }
+  return adapter.onUnknownEvent?.(inv);
 }
 
 async function runToolUse(
@@ -170,18 +221,6 @@ async function runToolUse(
   return adapter.onToolUse?.(inv, decision);
 }
 
-/** A stdin field read as text; anything else reads as "". */
-export function asText(value: unknown): string {
-  return typeof value === "string" ? value : "";
-}
-
-/** A stdin field read as a plain object; arrays and scalars read as {}. */
-export function asRecord(value: unknown): Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
 function parseToolResponse(response: unknown): Record<string, unknown> {
   const unwrapped = unwrapToolResponse(response);
   if (unwrapped.kind === "string") {
@@ -196,7 +235,13 @@ function parseToolResponse(response: unknown): Record<string, unknown> {
 
 function serialize(output: HookOutput): string {
   if (output === null || output === undefined) return "";
-  return typeof output === "string" ? output : JSON.stringify(output);
+  if (typeof output === "string") return output;
+  try {
+    return JSON.stringify(output);
+  } catch {
+    // Fail-open: an unserializable adapter result must not crash the hook.
+    return "";
+  }
 }
 
 async function readStdin(stream: AsyncIterable<string | Buffer>): Promise<string> {

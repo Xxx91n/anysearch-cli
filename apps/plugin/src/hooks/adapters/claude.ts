@@ -12,29 +12,19 @@
 // The pipeline (stdin, parse, project, gate, decisions, index, output, error)
 // lives in ../adapter-runner.ts. This file keeps only Claude's shapes.
 
-import { asRecord, asText, runHookProcess, type HookAdapter } from "../adapter-runner.js";
+import {
+  readStandardContext,
+  readStandardEvent,
+  readStandardTool,
+  runHookProcess,
+  type HookAdapter,
+} from "../adapter-runner.js";
 import { claudePreToolUseOutput } from "./claude-envelope.js";
 
 const claudeAdapter: HookAdapter = {
-  readEvent(stdin) {
-    // real Claude Code injects hook_event_name; keep event as legacy fallback.
-    const event = stdin.hook_event_name ?? stdin.event;
-    return typeof event === "string" ? event : "";
-  },
-  readTool(stdin) {
-    return {
-      name: asText(stdin.tool_name),
-      input: asRecord(stdin.tool_input),
-      response: stdin.tool_response,
-    };
-  },
-  readContext(stdin, io) {
-    // The project is resolved from the host's cwd; an unknown identity stays
-    // empty so the hook reports the capability as unavailable instead of
-    // borrowing another scope.
-    const cwd = asText(stdin.cwd) || io.cwd;
-    return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
-  },
+  readEvent: readStandardEvent,
+  readTool: readStandardTool,
+  readContext: readStandardContext,
   onToolUse(inv, decision) {
     if (inv.event === "PreToolUse") {
       // permissionDecision / additionalContext / updatedInput only count inside

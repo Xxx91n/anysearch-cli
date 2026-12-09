@@ -20,11 +20,6 @@ import type { HookDecision, HookInput } from "../src/hooks/core.js";
 let passed = 0;
 let failed = 0;
 
-function test(name: string, fn: () => void) {
-  try { fn(); passed++; console.log("  PASS " + name); }
-  catch (e) { failed++; console.error("  FAIL " + name + ": " + (e instanceof Error ? e.message : String(e))); }
-}
-
 async function testAsync(name: string, fn: () => Promise<void>) {
   try { await fn(); passed++; console.log("  PASS " + name); }
   catch (e) { failed++; console.error("  FAIL " + name + ": " + (e instanceof Error ? e.message : String(e))); }
@@ -190,6 +185,15 @@ testAsync("unparseable stdin: exit 0, no output, no callbacks", async () => {
   assert.deepEqual(rec.calls, []);
 });
 
+testAsync("non-object JSON: silent exit 0 like unparseable stdin", async () => {
+  const rec = recorder();
+  for (const payload of ["null", "42", "\"text\"", "[]"]) {
+    const result = await runHook(fakeAdapter(rec), io(payload), fakeRuntime(rec));
+    assert.deepEqual(result, { stdout: "", stderr: "", exitCode: 0 }, payload);
+  }
+  assert.deepEqual(rec.calls, []);
+});
+
 testAsync("non-ans tool: silent by default and no decision", async () => {
   const rec = recorder();
   const payload = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "ls" } });
@@ -224,6 +228,28 @@ testAsync("decision failure: stderr prefix + exit 0 + the adapter's safe shape",
   assert.equal(result.exitCode, 0);
   assert.equal(result.stderr, HOOK_ERROR_PREFIX + "boom\n");
   assert.equal(result.stdout, '{"decision":"allow"}');
+});
+
+testAsync("a throwing reader still exits 0 with the prefix and no stdout", async () => {
+  const rec = recorder();
+  const adapter = fakeAdapter(rec, {
+    readEvent() { throw new Error("read boom"); },
+  });
+  const result = await runHook(adapter, io("{}"), fakeRuntime(rec));
+  assert.deepEqual(result, { stdout: "", stderr: HOOK_ERROR_PREFIX + "read boom\n", exitCode: 0 });
+});
+
+testAsync("a throwing onError still returns the prefixed result", async () => {
+  const rec = recorder();
+  const runtime = fakeRuntime(rec, {
+    async makePreToolUseDecision() { throw new Error("boom"); },
+  });
+  const result = await runHook(
+    fakeAdapter(rec, { onError: () => { throw new Error("onError boom"); } }),
+    io(JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "search_web" })),
+    runtime,
+  );
+  assert.deepEqual(result, { stdout: "", stderr: HOOK_ERROR_PREFIX + "boom\n", exitCode: 0 });
 });
 
 testAsync("SessionStart: the adapter prints raw text and no tool pipeline runs", async () => {
