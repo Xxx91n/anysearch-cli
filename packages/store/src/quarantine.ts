@@ -1,7 +1,7 @@
 // Equal-conflict review channel over `retrieval_results.quarantine`.
 //
-// Design: pending and keep/drop share the `quarantine` column, whose only
-// values here are equal_conflict, resolved_drop and entity_unresolved.
+// Design: pending and keep/drop share the `quarantine` column; this file owns
+// equal_conflict / resolved_drop, while entity_unresolved lives in entity-alias.ts.
 
 import type Database from "better-sqlite3";
 import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";

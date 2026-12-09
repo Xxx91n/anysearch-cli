@@ -66,18 +66,18 @@ export class EntityLinker {
       linkedRefs.push({ id: entityId, name: c.name, nameNorm: refNorm, entityType: c.type, preKnown: known.has(refNorm) });
     }
     try { await this.linkRelations(memoryId, km, linkedRefs); } catch {} // fail-open, same discipline as link
-    // The cross-script pass is NOT called here. It writes the
-    // "object undetermined" mark, and adjudicateMemory still has to decide this
-    // write's quarantine/supersede verdict — a mark written now would be
-    // overwritten, or would close the old version of a row nobody can recall.
-    // Both write paths call it after their verdict instead.
+    // The cross-script pass is NOT called here. It writes the "object
+    // undetermined" mark, which the caller's supersede check reads to decide
+    // whether the old version may be closed. The caller invokes it after the
+    // row lands: before that check on the accept path, and after the
+    // equal-conflict flag on the quarantine path.
     // extraction overflow (capped out) enters the candidate review list — never silent loss.
     const overflow = candidates.slice(MAX_CANDIDATES + 1);
     this.entityTel.truncated += overflow.length;
     for (const c of overflow) this.entityResolution.logOverflowCandidate(c);
   }
 
-  // #277: relate the names in one material that the trigram tiers cannot.
+  // Relate the names in one material that the trigram tiers cannot.
   //
   // Two sources of evidence, in the order the ticket fixes:
   //   1. the material states it (`Acme（甲公司）`) — applied at once;
