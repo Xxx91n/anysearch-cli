@@ -508,8 +508,11 @@ function stepStaticAssertions() {
       const bridgeRowLive = patch.split("\n").some((l) => l.trimStart().startsWith("- id: mcp-anysearch") || /^\s*id:\s*mcp-anysearch/.test(l));
       if (bridgeRowLive) fail("cordis.patch.yml re-introduced a live mcp-anysearch row — bridge retired");
       const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8");
-      for (const tok of ["ans_search_web", "ans_research_web", "ans_recall_memory", "ans_query_knowledge", "ans_ans_chat", "ctx.tools.register", "KernelJsonSchemas", "KernelToolDescriptions"]) {
-        if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing" + tok + " in src/index.ts");
+      // #968: the five names are derived from the kernel table, so the literal
+      // ans_* strings no longer live here. The dsh test pins the five
+      // registrations; this gate checks the derivation and the per-tool budgets.
+      for (const tok of ["KERNEL_TOOL_NAMES", "dsh: 'ans_' + wire", "ANS_TOOL_TIMEOUTS", "30_000", "300_000", "15_000", "60_000", "ctx.tools.register", "KernelJsonSchemas", "KernelToolDescriptions"]) {
+        if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing " + tok + " in src/index.ts");
       }
     }
     report("pass", "/ dsh-plugin churn lint: zero runtime deps, publish-ready ESM bundle, plugin-only patch row, native ans_* plane wired");

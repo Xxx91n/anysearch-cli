@@ -196,11 +196,11 @@ export const KernelToolSchemas = {
 export type KernelToolName = keyof typeof KernelToolSchemas;
 
 // The name vocabulary on its own, in schema order.
-// Design: KERNEL_TOOL_NAMES is the protocol root — hook and host matchers
-// derive their alternations from it, and the dsh native tool plane derives
-// its wire names from it, so the capability table stays prose and the
-// dependency direction never runs from kernel to plugin.
-export const KERNEL_TOOL_NAMES = Object.keys(KernelToolSchemas) as readonly KernelToolName[];
+// Design: kernel owns the names — hook and host matchers, the dsh tool plane,
+// and the capability table all read this list; nothing depends back on plugin.
+export const KERNEL_TOOL_NAMES: readonly KernelToolName[] = Object.freeze(
+  Object.keys(KernelToolSchemas) as KernelToolName[],
+);
 
 // KernelToolDescriptions: model-facing tool copy — the second half of the tool
 // identity single-source . Consumed verbatim by apps/mcp

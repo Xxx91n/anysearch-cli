@@ -38,10 +38,10 @@ export interface HookDecision {
   }>;
 }
 
-// Pattern: matches any tool name ending with one of the kernel tool names
-// (handles platform prefixes). The alternation is derived from the kernel
-// name table, the same root the four host matchers use.
-const ANS_TOOL_PATTERN = new RegExp(`(?:^|_|__)(?:${KERNEL_TOOL_NAMES.join("|")})$`);
+// Pattern: matches any tool name ending with one of the kernel tool names.
+// A single `_` covers host prefixes like `mcp__anysearch__search_web`; tool
+// names are plain identifiers, so the alternation needs no escaping.
+const ANS_TOOL_PATTERN = new RegExp(`(?:^|_)(?:${KERNEL_TOOL_NAMES.join("|")})$`);
 
 export function isAnsTool(toolName: string): boolean {
   return ANS_TOOL_PATTERN.test(toolName);

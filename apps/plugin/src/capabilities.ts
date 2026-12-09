@@ -8,10 +8,10 @@
 // when to pick it. The renderers below turn rows into prose; generated files
 // are compared with HEAD, so a hand edit is caught after it is committed.
 // The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
-// hand-written guidance, not generated. Code-level matchers (the ans_* regex
-// in hooks/core.ts and the host matchers in host-matchers.ts) take their names
-// from the kernel tool-name table (`KERNEL_TOOL_NAMES`), not from this table;
-// this table is prose plus the CLI column.
+// hand-written guidance, not generated. The mcpTool values mirror the kernel
+// tool-name table (`KERNEL_TOOL_NAMES`); a test keeps the two sets equal. The
+// matchers in hooks/core.ts and host-matchers.ts derive from that table too,
+// so this table only carries the wording and the CLI column.
 //
 // Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
 // skill.

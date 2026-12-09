@@ -2,8 +2,7 @@
 // cyanheads/obsidian canonical pattern — one file per tool,
 // tools/index.ts aggregates, server.ts forEaches in order. Handler logic unchanged.
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
-import type { KernelToolName } from "@anysearch-cli/kernel/tool-json-schemas";
+import type { CompositionResult, KernelToolName } from "@anysearch-cli/kernel";
 import type { McpToolState } from "../tool-state.js";
 import { registerSearchWeb } from "./search-web.tool.js";
 import { registerResearchWeb } from "./research-web.tool.js";
