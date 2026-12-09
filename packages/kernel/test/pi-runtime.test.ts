@@ -4,7 +4,8 @@
 // ponytail: no test framework, assert-based demo.
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
-import { PiAgentRuntime, resetWiringWarnings, resolveContextOccupancy, type SessionWiring } from "../src/pi-runtime";
+import { PiAgentRuntime, resetWiringWarnings, type SessionWiring } from "../src/pi-runtime";
+import { resolveContextOccupancy } from "../src/turn-evidence";
 import { accumulateUsage, emptyUsageTotals } from "../src/usage";
 import { distillGap, adjudicateReuseCompress, consolidateState, FALLBACK_LOW_WATERMARK_TOKENS, resolveLowWatermark } from "../src/memory-pipeline";
 import { MemoryPipeline } from "../src/memory-pipeline";
