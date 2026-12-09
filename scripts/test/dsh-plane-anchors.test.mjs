@@ -14,13 +14,13 @@ test("the real dsh source passes the anchors", () => {
 });
 
 test("rejects hand-written ans_ names even when the other anchors remain", () => {
-  const handWritten = REAL.replace("dsh: 'ans_' + wire,", "dsh: 'ans_search_web',");
+  const handWritten = REAL.replace(/dsh:\s*['"`]ans_['"`]\s*\+\s*wire,/, "dsh: 'ans_search_web',");
   assert.notEqual(handWritten, REAL, "the source drifted: update this fixture");
   assert.deepEqual(dshPlaneMissing(handWritten), ["ans_ prefix derivation"]);
 });
 
 test("accepts a template-literal prefix", () => {
-  const tpl = REAL.replace("dsh: 'ans_' + wire,", "dsh: `ans_${wire}`,");
+  const tpl = REAL.replace(/dsh:\s*['"`]ans_['"`]\s*\+\s*wire,/, "dsh: `ans_${wire}`,");
   assert.notEqual(tpl, REAL, "the source drifted: update this fixture");
   assert.deepEqual(dshPlaneMissing(tpl), []);
 });
