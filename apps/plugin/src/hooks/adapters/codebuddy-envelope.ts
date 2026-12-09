@@ -1,9 +1,5 @@
-// CodeBuddy PostToolUse return value.
-//
-// Separate from the Claude/Codex postToolUseContext helper on purpose: this host
-// rewrites the result through updatedToolOutput and sends no hookEventName. The
-// key name is the host's, not ours; a wrong one is dropped without an error, so
-// it fails at typecheck or in the test.
+// CodeBuddy PostToolUse return value: updatedToolOutput, no hookEventName.
+// The key name is the host's; a wrong one is dropped silently.
 
 import type { HookDecision } from "../core.js";
 
