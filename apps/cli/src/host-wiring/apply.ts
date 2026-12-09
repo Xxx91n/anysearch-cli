@@ -1,6 +1,6 @@
 // Design: 一个文件的落盘事务全在这里——写前重读、备份、编辑/删除、原子写、
 // 写后核对。出错时坏在哪一步由本文件如实报出；跨文件回滚不在职责内。
-// 对外只开放写盘与计划后文本，其余助手留在模块内。
+// 对外只开放单文件事务、计划后文本和恢复判定需要的文件事实，其余助手留在模块内。
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,7 +15,8 @@ import {
   type HostPlan, type PlanMode, type UnitPlan,
 } from "./plan.js";
 import type { HostFileDef, UnitDef } from "./hosts.js";
-import type { HostOp } from "./journal.js";
+import { backupFile, shortHash, wiringRoot, type HostOp, type JournalFileRecord } from "./journal.js";
+import { actionMark, preWriteBlockedLine, preWriteConflictLine } from "./render.js";
 import type { HostWriteSeam } from "./run-types.js";
 
 /** 新建文件的起始文本：JSON 空对象、TOML 空串、markdown 也空串（整文件随后整份写入）。 */
@@ -364,4 +365,173 @@ export function readFileOutcome(absPath: string): FileReadOutcome {
  *  下面的逐单元验证，不会拿「不在」蒙混过去。 */
 export function removalAchieved(op: HostOp, present: boolean): boolean {
   return op === "remove" && !present;
+}
+
+export interface FileWriteInput {
+  file: HostPlan["files"][number];
+  mode: PlanMode;
+  entryId: string;
+  projectRoot: string;
+  home: string;
+  seam?: HostWriteSeam;
+  /** 这个文件在账本里的记录；本函数按步骤就地更新，没写完的文件保持原样。 */
+  record: JournalFileRecord;
+  /** 当前已确认的单元基线；记录方向不是 remove 时，验证通过的单元会写进来。 */
+  unitsAfter: Record<string, string>;
+  recordUnits: boolean;
+  out: (text: string) => void;
+  /** 备份后、删除后、写完验证后各调一次：调用方据此落 partial 账本。 */
+  onProgress: () => void;
+}
+
+export type FileWriteOutcome =
+  | { kind: "no-work" }
+  | { kind: "written"; path: string; text?: string; backup?: string; removed: boolean; check: FileVerifyResult }
+  | {
+    kind: "stopped";
+    reason: "pre-write" | "post-rename";
+    path: string;
+    text?: string;
+    backup?: string;
+    removed: boolean;
+    check?: FileVerifyResult;
+    observedExists?: boolean;
+  }
+  | { kind: "failed"; path: string; backup?: string; observedExists?: boolean };
+
+/**
+ * 一个文件的落盘事务。四种结果：
+ * - no-work：这个方向没有要动的单元；
+ * - written：写完（或删完）并已做写后核对；
+ * - stopped：写前现场对不上，或改名完成后才报错——调用方要停下后面的文件；
+ * - failed：编辑/删除/写盘失败。
+ * 账本更新和 onProgress 的时序在这里保住，调用方只做汇总和退出码。
+ */
+export function writeOneFile(input: FileWriteInput): FileWriteOutcome {
+  const { file, mode, entryId, projectRoot, home, seam, record, unitsAfter, recordUnits, out, onProgress } = input;
+  const actingUnits = actingUnitsOf(file, mode);
+  if (actingUnits.length === 0) return { kind: "no-work" };
+  let currentText = file.currentText ?? emptyTextFor(file.file.format);
+  // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
+  seam?.beforeWrite?.(file.absPath);
+  // Design: 每个文件写前都重读一次，不管计划时它在不在 — 计划读取后文件被
+  // 宿主/编辑器保存过，继续写会拿旧副本盖掉新内容；计划时不在、写前出现的
+  // 文件更糟：候选是照空文件算的，写下去就是静默覆盖。不一样就保留现场。
+  const now = readFileOutcome(file.absPath);
+  let observedExists: boolean | undefined;
+  let preWriteProblem: string | undefined;
+  if (now.ok) {
+    if (!file.exists) {
+      observedExists = true;
+      preWriteProblem = preWriteConflictLine(file.absPath, "写前发现文件出现了（计划时还没有）");
+    } else if (file.currentText !== null && now.text !== file.currentText) {
+      preWriteProblem = preWriteConflictLine(file.absPath, "写前发现内容变了（计划读取后有人保存过）");
+    }
+  } else if (!now.missing) {
+    // 读失败不一定是「锁/权限变了」：计划时没有的路径现在读不出来，是出现了
+    // 一个读不了的东西（权限 0000、目录）。补一次存在性判断，把话说准；两种都停。
+    if (!file.exists && existsSync(file.absPath)) {
+      observedExists = true;
+      preWriteProblem = preWriteConflictLine(file.absPath, `写前发现文件出现了（计划时还没有），但读不出来（${now.message}）`);
+    } else if (file.exists) {
+      preWriteProblem = preWriteBlockedLine(file.absPath, `文件可能被锁/权限变了（${now.message}）`, "，这个文件不动");
+    } else {
+      preWriteProblem = preWriteBlockedLine(file.absPath, `计划时没有，现在也读不出来（${now.message}）`);
+    }
+  } else if (file.exists) {
+    observedExists = false;
+    preWriteProblem = preWriteBlockedLine(file.absPath, "文件已经不在");
+  }
+  // 计划时不在、写前还是不在：照写不误（下面是新建）。
+  if (preWriteProblem) {
+    out(preWriteProblem);
+    return {
+      kind: "stopped", reason: "pre-write", path: file.absPath, removed: false,
+      ...(observedExists !== undefined ? { observedExists } : {}),
+    };
+  }
+  // 备份（原文件存在时）。
+  let backupPath: string | undefined;
+  if (file.exists && file.currentText !== null) {
+    const root = wiringRoot(file.file.scope, projectRoot, home);
+    backupPath = backupFile(root, entryId, file.absPath, file.currentText);
+    if (backupPath) {
+      record.backup = backupPath;
+      // 备份已经落盘就先进 journal：后面编辑/写盘失败也不会留下没人认领的备份。
+      onProgress();
+    }
+  }
+  // 整文件移除：删文件本身，不是把内容编辑成空；删完顺手收走空目录。
+  if (isFileRemoval(file, mode)) {
+    try {
+      unlinkSync(file.absPath);
+    } catch (e) {
+      out(`  ! ${file.absPath}：删除失败——${(e as Error).message}\n`);
+      return { kind: "failed", path: file.absPath, ...(backupPath ? { backup: backupPath } : {}) };
+    }
+    removeEmptyParent(file.absPath);
+    for (const unit of actingUnits) out(`  ${actionMark("remove")} ${unit.unit.id}：${unit.note}\n`);
+    record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
+    record.written = true;
+    const check = verifyRemovedFile(file);
+    record.verified = check.ok;
+    onProgress();
+    return {
+      kind: "written", path: file.absPath, removed: true, check,
+      ...(backupPath ? { backup: backupPath } : {}),
+    };
+  }
+  // 逐单元应用。
+  for (const unit of actingUnits) {
+    const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
+    const applied = applyUnit(currentText, unit, action as "add" | "replace" | "remove", file.file.format);
+    if (!applied.ok) {
+      out(`  ! ${file.absPath} → ${unit.unit.id}：编辑失败，这一步停了——${applied.message}\n`);
+      return { kind: "failed", path: file.absPath, ...(backupPath ? { backup: backupPath } : {}) };
+    }
+    currentText = applied.text;
+    out(`  ${actionMark(action)} ${unit.unit.id}：${unit.note}\n`);
+  }
+  // 原子写盘。
+  let postRename = false;
+  try {
+    writeAtomic(file.absPath, currentText, entryId, seam);
+  } catch (e) {
+    if (e instanceof RenameLandedError) {
+      // Design: 改名完成之后报错就停下，不装作成功 — 文件字节是对的，但过错在
+      // 哪儿还不知道；后面的文件先不写，这个文件按已写记账，重跑本命令可以续。
+      out(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${e.message}；查完这个错再跑一次本命令\n`);
+      postRename = true;
+    } else {
+      out(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
+      return { kind: "failed", path: file.absPath, ...(backupPath ? { backup: backupPath } : {}) };
+    }
+  }
+  // journal：该文件写完——按路径更新既有记录，未写文件仍在列表里。
+  record.backup = backupPath;
+  record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
+  record.afterHash = shortHash(currentText);
+  record.written = true;
+  record.verified = false;
+  // 每写完一个文件就重读验证：进程死在收尾前，partial 行里也只留下真验证过的
+  // 单元基线，下一轮不会把没写对的候选当成「我们写过的」。
+  const earlyCheck = verifyFile(file, expectedCanonicals(actingUnits, mode));
+  record.verified = earlyCheck.ok;
+  if (recordUnits) {
+    // 整文件有失败也保留同文件里验证通过的单元（失败的那些才不进基线）。
+    for (const unit of actingUnits) {
+      if (!earlyCheck.failedIds.has(unit.unit.id)) unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
+    }
+  }
+  onProgress();
+  const base = {
+    path: file.absPath,
+    text: currentText,
+    removed: false,
+    check: earlyCheck,
+    ...(backupPath ? { backup: backupPath } : {}),
+  };
+  return postRename
+    ? { kind: "stopped", reason: "post-rename", ...base }
+    : { kind: "written", ...base };
 }

@@ -7,7 +7,7 @@
 //   - 接线写入和默认 status 不读密钥；只有 status --live 会读用户凭据文件。
 //   - 写完重读验证：条目在不在、内容对不对，验证结果进 journal。
 
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolveConfigHome } from "@anysearch-cli/store";
 import { getHost, hostLocation, hostRegistryProblem, hostRootProblem, listHostIds } from "./hosts.js";
 import { fileToJson, operationJson, type HostJsonFile } from "./report.js";
@@ -16,16 +16,15 @@ import {
   type HostPlan, type PlanMode,
 } from "./plan.js";
 import {
-  appendEntry, BACKUP_DIR_NAME, backupFile,
-  probeInterruptedForHost, shortHash, wiringRoot,
+  appendEntry, BACKUP_DIR_NAME,
+  probeInterruptedForHost, wiringRoot,
   type JournalEntry, type HostOp, type JournalFileRecord,
 } from "./journal.js";
 import type { VerifyHostResult } from "./verify/index.js";
 import type { HostRunOptions, HostVerifyLevel, HostRunResult } from "./run-types.js";
 import {
-  actingUnitsOf, applyUnit, emptyTextFor, expectedCanonicals, isFileRemoval, plannedAfterText,
-  readFileOutcome, removeEmptyParent, RenameLandedError, unchangedBaselines,
-  verifyFile, verifyRemovedFile, writeAtomic, type FileVerifyResult,
+  actingUnitsOf, isFileRemoval, plannedAfterText, unchangedBaselines, writeOneFile,
+  type FileVerifyResult,
 } from "./apply.js";
 import { hostCommandParts, repairParts } from "./commands.js";
 import {
@@ -33,8 +32,8 @@ import {
   pruneOldBackups, recordVerifyEntry, runVerifyChecks, verifyLayersOf,
 } from "./recovery.js";
 import {
-  abandonedBlock, actionMark, closeoutFailedLine, FOREIGN_KEPT_PHRASE, foreignKeptLines, interruptionNotice,
-  INTERRUPTION_PHRASE, opLabelOf, preWriteBlockedLine, preWriteConflictLine,
+  abandonedBlock, closeoutFailedLine, FOREIGN_KEPT_PHRASE, foreignKeptLines, interruptionNotice,
+  INTERRUPTION_PHRASE, opLabelOf,
   renderBlocked, renderPlan, renderVerifyChecks, UNTOUCHED_PHRASE,
 } from "./render.js";
 
@@ -333,132 +332,37 @@ export async function runHostOperation(
     | { kind: "post-rename"; path: string; remaining: HostPlan["files"] }
     | undefined;
   for (const [index, file] of plan.files.entries()) {
-    const actingUnits = actingUnitsOf(file, effectiveMode);
-    if (actingUnits.length === 0) continue;
-    let currentText = file.currentText ?? emptyTextFor(file.file.format);
-    // 注入点放在写前重读之前：这里改盘要能被下面的比对抓住。
-    opts.write?.beforeWrite?.(file.absPath);
-    // Design: 每个文件写前都重读一次，不管计划时它在不在 — 计划读取后文件被
-    // 宿主/编辑器保存过，继续写会拿旧副本盖掉新内容；计划时不在、写前出现的
-    // 文件更糟：候选是照空文件算的，写下去就是静默覆盖。不一样就保留现场。
-    const now = readFileOutcome(file.absPath);
-    let preWriteProblem: string | undefined;
-    if (now.ok) {
-      if (!file.exists) {
-        observedExists.set(file.absPath, true);
-        preWriteProblem = preWriteConflictLine(file.absPath, "写前发现文件出现了（计划时还没有）");
-      } else if (file.currentText !== null && now.text !== file.currentText) {
-        preWriteProblem = preWriteConflictLine(file.absPath, "写前发现内容变了（计划读取后有人保存过）");
-      }
-    } else if (!now.missing) {
-      // 读失败不一定是「锁/权限变了」：计划时没有的路径现在读不出来，是出现了
-      // 一个读不了的东西（权限 0000、目录）。补一次存在性判断，把话说准；两种都停。
-      if (!file.exists && existsSync(file.absPath)) {
-        observedExists.set(file.absPath, true);
-        preWriteProblem = preWriteConflictLine(file.absPath, `写前发现文件出现了（计划时还没有），但读不出来（${now.message}）`);
-      } else if (file.exists) {
-        preWriteProblem = preWriteBlockedLine(file.absPath, `文件可能被锁/权限变了（${now.message}）`, "，这个文件不动");
-      } else {
-        preWriteProblem = preWriteBlockedLine(file.absPath, `计划时没有，现在也读不出来（${now.message}）`);
-      }
-    } else if (file.exists) {
-      observedExists.set(file.absPath, false);
-      preWriteProblem = preWriteBlockedLine(file.absPath, "文件已经不在");
-    }
-    // 计划时不在、写前还是不在：照写不误（下面是新建）。
-    if (preWriteProblem) {
-      human(preWriteProblem);
-      failed = true;
-      stop = { kind: "pre-write", path: file.absPath, remaining: plan.files.slice(index) };
-      break;
-    }
-    // 备份（原文件存在时）。
-    let backupPath: string | undefined;
-    if (file.exists && file.currentText !== null) {
-      const root = wiringRoot(file.file.scope, projectRoot, home);
-      backupPath = backupFile(root, entryId, file.absPath, file.currentText);
-      if (backupPath) backups.set(file.absPath, backupPath);
-      const record = fileRecords.find((r) => r.path === file.absPath);
-      if (record) record.backup = backupPath;
-      // 备份已经落盘就先进 journal：后面编辑/写盘失败也不会留下没人认领的备份。
-      if (backupPath) appendPartial();
-    }
-    // 整文件移除：删文件本身，不是把内容编辑成空；删完顺手收走空目录。
-    if (isFileRemoval(file, effectiveMode)) {
-      try {
-        unlinkSync(file.absPath);
-      } catch (e) {
-        human(`  ! ${file.absPath}：删除失败——${(e as Error).message}\n`);
-        failed = true;
-        break;
-      }
-      removeEmptyParent(file.absPath);
-      removedPaths.add(file.absPath);
-      for (const unit of actingUnits) human(`  ${actionMark("remove")} ${unit.unit.id}：${unit.note}\n`);
-      const record = fileRecords.find((r) => r.path === file.absPath);
-      if (record) {
-        record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
-        record.written = true;
-      }
-      const earlyCheck = verifyRemovedFile(file);
-      earlyChecks.set(file.absPath, earlyCheck);
-      if (record) record.verified = earlyCheck.ok;
-      appendPartial();
-      continue;
-    }
-    // 逐单元应用。
-    for (const unit of actingUnits) {
-      const action = unit.action === "add" || unit.action === "replace" ? unit.action : "remove";
-      const applied = applyUnit(currentText, unit, action as "add" | "replace" | "remove", file.file.format);
-      if (!applied.ok) {
-        human(`  ! ${file.absPath} → ${unit.unit.id}：编辑失败，这一步停了——${applied.message}\n`);
-        failed = true;
-        break;
-      }
-      currentText = applied.text;
-      const mark = actionMark(action);
-      human(`  ${mark} ${unit.unit.id}：${unit.note}\n`);
-    }
-    if (failed) break;
-    // 原子写盘。
-    try {
-      writeAtomic(file.absPath, currentText, entryId, opts.write);
-    } catch (e) {
-      if (e instanceof RenameLandedError) {
-        // Design: 改名完成之后报错就停下，不装作成功 — 文件字节是对的，但过错在
-        // 哪儿还不知道；后面的文件先不写，这个文件按已写记账，重跑本命令可以续。
-        human(`  ! ${file.absPath}：新内容已经写进文件了，但收尾时报错——${e.message}；查完这个错再跑一次本命令\n`);
-        stop = { kind: "post-rename", path: file.absPath, remaining: plan.files.slice(index + 1) };
-        failed = true;
-      } else {
-        human(`  ! ${file.absPath}：写盘失败——${(e as Error).message}\n`);
-        failed = true;
-        break;
-      }
-    }
-    afterTexts.set(file.absPath, currentText);
-    // journal：该文件写完（partial 行）——按路径更新既有记录，未写文件仍在列表里。
     const record = fileRecords.find((r) => r.path === file.absPath);
-    if (record) {
-      record.backup = backupPath;
-      record.beforeHash = file.currentText === null ? undefined : shortHash(file.currentText);
-      record.afterHash = shortHash(currentText);
-      record.written = true;
-      record.verified = false;
+    if (!record) continue;
+    const outcome = writeOneFile({
+      file,
+      mode: effectiveMode,
+      entryId,
+      projectRoot,
+      home,
+      seam: opts.write,
+      record,
+      unitsAfter,
+      recordUnits: recordsUnits,
+      out: human,
+      onProgress: appendPartial,
+    });
+    if (outcome.kind === "no-work") continue;
+    if (outcome.observedExists !== undefined) observedExists.set(file.absPath, outcome.observedExists);
+    if (outcome.backup) backups.set(file.absPath, outcome.backup);
+    if (outcome.text !== undefined) afterTexts.set(file.absPath, outcome.text);
+    if (outcome.removed) removedPaths.add(file.absPath);
+    if (outcome.check) earlyChecks.set(file.absPath, outcome.check);
+    if (outcome.kind === "written") continue;
+    failed = true;
+    if (outcome.kind === "stopped") {
+      stop = {
+        kind: outcome.reason,
+        path: outcome.path,
+        remaining: outcome.reason === "post-rename" ? plan.files.slice(index + 1) : plan.files.slice(index),
+      };
     }
-    // 每写完一个文件就重读验证：进程死在收尾前，partial 行里也只留下真验证过的
-    // 单元基线，下一轮不会把没写对的候选当成「我们写过的」。
-    const earlyCheck = verifyFile(file, expectedCanonicals(actingUnits, effectiveMode));
-    earlyChecks.set(file.absPath, earlyCheck);
-    if (record) record.verified = earlyCheck.ok;
-    if (recordsUnits) {
-      // 整文件有失败也保留同文件里验证通过的单元（失败的那些才不进基线）。
-      for (const unit of actingUnits) {
-        if (!earlyCheck.failedIds.has(unit.unit.id)) unitsAfter[unit.unit.id] = candidateCanonicalOf(unit.unit);
-      }
-    }
-    appendPartial();
-    if (stop) break;
+    break;
   }
 
   if (failed) {
