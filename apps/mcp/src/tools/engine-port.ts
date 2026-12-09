@@ -6,4 +6,4 @@ import type { CompositionResult } from "@anysearch-cli/kernel";
 // runChatTurn and research_web to runResearchRounds.
 export type ToolEngine = Pick<CompositionResult,
   "retriever" | "store" | "config" | "observation" | "ledger" | "host" |
-  "providerBuildErrors" | "credentialSources" | "domainsDirs">;
+  "requestTimeoutMs" | "providerBuildErrors" | "credentialSources" | "domainsDirs">;
