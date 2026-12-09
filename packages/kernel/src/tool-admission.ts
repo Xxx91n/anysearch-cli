@@ -94,7 +94,16 @@ export function createToolAdmission(
       if (decideHost(candidate.host, policy) !== "ask") continue;
       // The user wrote this host themselves; their own text is the permission.
       if (request.userText.includes(candidate.raw)) continue;
+      // A cancelled run must not queue a URL the user never reviewed: Ctrl-C
+      // during the prompt reaches the adapter as cannot-ask, which is not a
+      // denial and must not leave a `hitl.pending` row behind.
+      if (request.signal?.aborted) {
+        return { block: true, reason: "URL confirmation cancelled: " + candidate.raw, terminate: true };
+      }
       if (deps.ask && (await deps.ask(candidate.raw, request.signal)) === "yes") continue;
+      if (request.signal?.aborted) {
+        return { block: true, reason: "URL confirmation cancelled: " + candidate.raw, terminate: true };
+      }
       deps.enqueue({
         url: candidate.raw,
         host: candidate.host,

@@ -933,6 +933,31 @@ export class PiAgentRuntime {
     return failure.fault === "missing" && this.opts.domain.source?.declared === false;
   }
 
+  /**
+   * The live domain re-read before one tool call (#306). A failed re-read
+   * blocks the call: the allowlist it would be checked against can no longer
+   * be confirmed. A reload swaps the config this admission reads and marks the
+   * budget caps for the next run boundary.
+   */
+  private probeDomainForToolCall(): ToolCallVerdict | undefined {
+    const domainProbe = this.domainReloader ? this.domainReloader() : null;
+    if (domainProbe?.kind === "failed" && !this.legalAbsence(domainProbe)) {
+      return {
+        block: true,
+        reason: "领域配置读不出来，先停手：" + domainProbe.reason +
+          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
+        terminate: true,
+      };
+    }
+    if (domainProbe?.kind === "reloaded") {
+      this.opts.domain.config = domainProbe.schema as DomainConfigPort;
+      // The next run's mtime probe will see no change; remember this one so the
+      // budget caps still refresh at that run boundary.
+      this.pendingBudgetRefresh = true;
+    }
+    return undefined;
+  }
+
   private get sessionId(): string | undefined {
     const session = this.opts.session;
     return session.kind === "none" ? undefined : session.sessionId;
@@ -1589,28 +1614,7 @@ export class PiAgentRuntime {
       enqueue: (record) => enqueueHitl(record, this.cwd),
       warn: writeStderrDiagnostic,
       state: this.admissionState,
-      probeDomain: (): ToolCallVerdict | undefined => {
-        // lazy mtime-checked re-read. #306: a re-read that fails blocks this
-        // tool call outright — the allowlist this call would be checked against
-        // can no longer be confirmed, and "the old copy is probably fine" is
-        // exactly the guess the ticket rules out.
-        const domainProbe = this.domainReloader ? this.domainReloader() : null;
-        if (domainProbe?.kind === "failed" && !this.legalAbsence(domainProbe)) {
-          return {
-            block: true,
-            reason: "领域配置读不出来，先停手：" + domainProbe.reason +
-              "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-            terminate: true,
-          };
-        }
-        if (domainProbe?.kind === "reloaded") {
-          this.opts.domain.config = domainProbe.schema as DomainConfigPort;
-          // The next run's mtime probe will see no change; remember this one so
-          // the budget caps still refresh at that run boundary.
-          this.pendingBudgetRefresh = true;
-        }
-        return undefined;
-      },
+      probeDomain: () => this.probeDomainForToolCall(),
     });
     const settingsManager = sdk.SettingsManager.inMemory({
       compaction: {
@@ -1655,7 +1659,7 @@ export class PiAgentRuntime {
           input: event.input,
           toolName: event.toolName,
           userText: typeof input === "string" ? input : "",
-          signal: ctx.signal,
+          signal: ctx?.signal,
         });
       });
       // #103: accounting from the official message_end event. Absent usage stays

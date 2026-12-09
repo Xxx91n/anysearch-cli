@@ -120,6 +120,56 @@ test("a human yes lets the ask host through", async () => {
   assert.deepEqual(queued, []);
 });
 
+test("cancelling the run during confirmation blocks without queueing", async () => {
+  const controller = new AbortController();
+  let askSignal: AbortSignal | undefined;
+  const started = Promise.withResolvers<void>();
+  const { admit, queued } = admission({
+    readPolicy: () => policy({ allow: ["ok.example"] }),
+    ask: async (_url, signal) => {
+      askSignal = signal;
+      started.resolve();
+      if (!signal) return "cannot-ask";
+      if (!signal.aborted) {
+        const stopped = Promise.withResolvers<void>();
+        signal.addEventListener("abort", () => stopped.resolve(), { once: true });
+        await stopped.promise;
+      }
+      return "cannot-ask";
+    },
+  });
+  const call = admit({
+    toolName: "probe_fetch",
+    userText: "",
+    input: { url: "https://slow.example/x" },
+    signal: controller.signal,
+  });
+  await started.promise;
+  controller.abort();
+  const verdict = await call;
+  assert.equal(askSignal, controller.signal, "the prompt receives the run's signal");
+  assert.deepEqual(verdict, {
+    block: true,
+    reason: "URL confirmation cancelled: https://slow.example/x",
+    terminate: true,
+  });
+  assert.deepEqual(queued, [], "a cancelled confirmation must not leave a HITL row");
+});
+
+test("the URL policy is read on every call, not captured", async () => {
+  let reads = 0;
+  const { admit } = admission({
+    readPolicy: () => (++reads === 1 ? policy() : policy({ deny: ["late.example"] })),
+  });
+  const input = { url: "https://late.example/a" };
+  const first = await admit({ toolName: "probe_fetch", userText: "", input });
+  assert.equal(first, undefined, "the first policy allows the host");
+  const second = await admit({ toolName: "probe_fetch", userText: "", input });
+  assert.equal(second?.terminate, true, "the reloaded policy denies the same host");
+  assert.match(second?.reason ?? "", /URL rejected by trust boundary/);
+  assert.equal(reads, 2);
+});
+
 test("the built-in fetch tool admits its own handles, even a denied host", async () => {
   const { admit, asked } = admission({
     fetchRegistered: true,

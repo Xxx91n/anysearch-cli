@@ -1794,6 +1794,39 @@ function makeMockStreamFn(decision: string): any {
   }
 }
 
+// #306 mid-run: the tool-call probe must turn a failed re-read into a block +
+// terminate before any URL is judged against a policy it cannot confirm.
+{
+  const dir = mkdtempSync(join(tmpdir(), "ans-306-tool-probe-"));
+  try {
+    const tomlPath = join(dir, "rt.toml");
+    writeFileSync(tomlPath, [
+      'name = "rt"',
+      '[rag]',
+      'adapter = "none"',
+      '[skills]',
+      'active = ["search"]',
+      '[sources]',
+      'enabled = []',
+      '[hooks]',
+      'toolWhitelist = ["search"]',
+      '',
+    ].join("\n"));
+    const runtime = makeRuntime({
+      domain: { config: mockDomain, source: { file: tomlPath } },
+    });
+    // The first read consumes `forceFirst` while the file is still healthy.
+    (runtime as any).probeDomainForToolCall();
+    writeFileSync(tomlPath, 'name = "rt"\n[rag\nadapter = "none"\n');
+    utimesSync(tomlPath, Date.now() / 1000 + 4, Date.now() / 1000 + 4);
+    const verdict = (runtime as any).probeDomainForToolCall();
+    assert(verdict?.block === true, "#306: a broken domain blocks the tool call");
+    assert(verdict?.terminate === true, "#306: and stops the run instead of guessing");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* OS temp */ }
+  }
+}
+
 // #188 (CodeRabbit): a base TOML that lives only in a host-specific domains dir
 // must still resolve on the run-boundary re-read.
 {

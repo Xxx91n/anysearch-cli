@@ -103,7 +103,6 @@ export async function recordTurnEvidence(
   const totalTokens = resolveContextOccupancy(request.lastUsageTokens, conversation);
   const hasSearchTurn = request.toolResults.some((result) => String(result.toolName ?? "").includes("search"));
   let pending: PendingToolResultEnrichment | undefined;
-  // 3-line sequential call — evaluate -> applyTo -> consolidate.
   if (deps.gate && deps.pipeline) {
     try {
       // #259: hand the gate this run's cancellation scope, so a stop arriving
