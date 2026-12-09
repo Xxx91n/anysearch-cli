@@ -183,10 +183,11 @@ export async function runSearch(args: string[]): Promise<number> {
   // #304: this execution is its own task. The Active Domain's [budget] caps
   // this run, not a session (a bare search has none).
   //
-  // #975: the engine loads `default.toml` even when nobody declared a domain,
-  // so `config` is the exact schema its providers were built from — no second
-  // TOML read here that could disagree with it. A broken default still stops
-  // the build inside the assembly; an absent one leaves this run unmetered.
+  // Design: take the budget from the engine's own `config` — since #975 the
+  // assembly loads `default.toml` even when nobody declared a domain, so a
+  // second TOML read here could only disagree with the schema its providers
+  // were built from. A broken default still stops the build inside the
+  // assembly; an absent one leaves this run unmetered.
   const budgetDomain = config;
   const budgetWiring = wireTaskBudget(store, currentCliTask()?.taskId, budgetDomain?.budget, {
     warn: (m) => process.stderr.write("[warn] " + m + "\n"),

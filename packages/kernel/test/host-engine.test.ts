@@ -100,7 +100,13 @@ test("credentialsFile: the caller's parse is used and the file is not read again
         bindings: [{ provider: "exa", endpoint: null, apiKey: "only-in-the-caller-parse" }],
       },
     });
-    assert.equal(engine.credentialSources?.exa, "user", "the snapshot's key reached the arm");
+    const sources = engine.credentialSources;
+    assert.equal(sources?.status, "resolved");
+    assert.equal(
+      sources?.status === "resolved" ? sources.exa : undefined,
+      "user",
+      "the snapshot's key reached the arm",
+    );
     assert.equal(
       err.includes("not valid JSON"),
       false,

@@ -74,9 +74,10 @@ export function createChatEngine(
   return createHostEngine({
     host: opts.host,
     db: mode === "persistent" ? "durable" : "memory",
-    // The CLI's chain, both modes: a source checkout reads the committed
-    // repo-root TOMLs, an installed CLI its package copy. The old memory
-    // fallback used the bare kernel chain and drifted from the persistent path.
+    // Design: both modes use the CLI's domains chain — a source checkout reads
+    // the committed repo-root TOMLs, an installed CLI its package copy. The old
+    // memory fallback used the bare kernel chain and drifted from the
+    // persistent path; one chain keeps the fallback on the same domains.
     domainsDirs: domainSearchDirs(opts.host.env, opts.host.cwd),
     credentialsFile: opts.credentialsFile,
     domain,

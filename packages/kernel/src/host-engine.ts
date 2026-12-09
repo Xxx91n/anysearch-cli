@@ -1,11 +1,10 @@
 // Host-startup engine assembly: the one copy the CLI and MCP share.
 //
-// #975: `apps/cli/src/db.ts` and `apps/mcp/src/server.ts` each hand-wired the
-// same startup — DB path + owner-only permissions, the active domain, the
-// credential seam, the request budget, teardown — and had already drifted: the
-// CLI passed `active.name` while MCP passed `active.declaredName`, so an
-// undeclared domain meant two different engines. One function here, so a host
-// entry cannot pick the wiring half-right.
+// Design: build every host engine through `createHostEngine` — the CLI and MCP
+// had hand-wired the same startup (DB path + permissions, active domain,
+// credential seam, request budget, teardown) and drifted (`active.name` vs
+// `active.declaredName`, teardown only on the CLI), so one function keeps a new
+// host entry from picking the wiring half-right (#975).
 
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,11 +98,12 @@ export function createEngineForActiveDomain(
   return createHostEngine({
     ...(opts ?? {}),
     host,
-    // The zero-argument shape is how the CLI maintenance commands build their
-    // engine. They have no host entry to hand in a chain, so keep the chain
-    // the CLI used before #975: kernel is inlined into each host bundle, which
-    // makes import.meta.url the host's own file (the repo checkout under tsx),
-    // exactly what hostDomainsDirs walks from.
+    // Design: the zero-argument shape keeps the pre-#975 domains chain for the
+    // CLI maintenance commands — they have no host entry to pass one, and the
+    // kernel env/CWD chain would stop finding the shipped `default.toml` and
+    // run unfiltered. Kernel is inlined into each host bundle, so
+    // import.meta.url is the host's own file (the repo checkout under tsx),
+    // which is exactly what hostDomainsDirs walks from.
     ...(opts === undefined ? { domainsDirs: hostDomainsChain(host) } : {}),
     db: opts?.db ?? "durable",
     domain: active.name,

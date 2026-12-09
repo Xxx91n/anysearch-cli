@@ -95,16 +95,21 @@ test("no declared domain: ans search applies the default domain's allowlist", as
   const stub = await startFakeAnySearch(OFF_LIST);
   process.env.ANYSEARCH_ENDPOINT = stub.endpoint;
   try {
-    const r = await run(["q", "--json"]);
+    // Human output, not --json: an in-process stdout patch also catches the
+    // test runner's own writes, so JSON.parse is not safe here (same trap
+    // search-json-report.test.ts documents).
+    const r = await run(["q"]);
     assert.equal(r.code, 0, "abstain is a first-class success; got: " + r.err + r.out);
-    const doc = JSON.parse(r.out);
-    assert.equal(
-      doc.outcome,
-      "abstain",
-      "the off-list result was filtered by the default domain; got: " + JSON.stringify(doc.outcome),
+    assert.match(
+      r.out,
+      /abstain: no results within allowed default domain/,
+      "the off-list result was filtered by the default domain; got: " + r.out.slice(-400),
     );
-    assert.equal(doc.results.length, 0, "nothing passed the default domain's allowlist");
-    assert.ok(doc.abstain !== null && typeof doc.abstain === "object", "the abstain record names the gate");
+    assert.match(
+      r.out,
+      /pre-filtered 1, post-filtered 0, gate post/,
+      "the gate saw the result and dropped it; got: " + r.out.slice(-400),
+    );
   } finally {
     await stub.close();
   }

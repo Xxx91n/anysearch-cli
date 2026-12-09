@@ -52,7 +52,9 @@ function namespaceUses(file) {
   const found = [];
   const pattern = /\bimport\s+\*\s+as\s+(\w+)\s+from\s+["']@anysearch-cli\/kernel["']/g;
   for (const match of text.matchAll(pattern)) {
-    const at = text.indexOf(match[1] + ".createEngine");
+    // Word boundary after `createEngine`: `createEngineForActiveDomain` is the
+    // allowed seam, not a hit.
+    const at = text.search(new RegExp("\\b" + match[1] + "\\.createEngine\\b"));
     if (at >= 0) {
       found.push({ file, line: text.slice(0, at).split("\n").length, name: match[1] + ".createEngine" });
     }
