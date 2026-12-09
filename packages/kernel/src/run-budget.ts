@@ -13,7 +13,7 @@
 
 import { toBudgetCaps, type BudgetConfig } from "@anysearch-cli/store";
 import type { BudgetLedgerPort, TaskBudgetScope } from "./ports";
-import { reportBudgetFault, type ModelCallReservation, type ReportedUsage, type UsageTotals } from "./usage";
+import { reportBudgetFault, type ModelCallReservation, type ProviderUsage, type UsageTotals } from "./usage";
 
 /** The token reserve formula: input-side occupancy plus the output static limit. */
 export function resolveTokenReserve(inputTokens: number, outputReserveTokens: number): number {
@@ -328,6 +328,11 @@ export class RunBudgetCycle {
     if (this.billed && !input.promptStopped && input.latePrompt) this.scheduleLate(input.latePrompt, readUsage);
   }
 
+  /** Whether a late write this run scheduled is still in flight. */
+  hasLateSettlement(): boolean {
+    return this.lateSettlement !== undefined;
+  }
+
   /**
    * Give the late settlement a bounded window before closing the task row.
    *
@@ -480,7 +485,7 @@ export class RunBudgetCycle {
 
 /** What the books read off a stream's final message: its usage block. */
 interface StreamReport {
-  usage?: ReportedUsage;
+  usage?: ProviderUsage;
 }
 
 /** The result is PI's own message object; only its usage block is ours. */
@@ -497,7 +502,7 @@ function hasUsage(value: unknown): value is StreamReport {
  */
 export function settleStreamUsage(
   stream: { result?(): Promise<unknown> },
-  settle: (usage?: ReportedUsage) => void,
+  settle: (usage?: ProviderUsage) => void,
   signal?: AbortSignal,
 ): Promise<void> {
   // ES2022 libs (apps/mcp, apps/cli) have no Promise.withResolvers.

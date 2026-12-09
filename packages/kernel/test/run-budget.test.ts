@@ -27,6 +27,8 @@ class FakeLedger implements BudgetLedgerPort {
   readonly caps: BudgetCaps[] = [];
   reserveTokensResult = true;
   reserveCallsResult = true;
+  throwOnReserveTokens = false;
+  throwOnReserveCalls = false;
   unowned = false;
   failSettleTokens = false;
   failInitBudget = false;
@@ -35,6 +37,7 @@ class FakeLedger implements BudgetLedgerPort {
 
   reserveCalls(_id: string, count: number): boolean {
     this.ops.push(`reserveCalls:${count}`);
+    if (this.throwOnReserveCalls) throw new Error("ledger locked");
     return this.reserveCallsResult;
   }
   settleCalls(_id: string, reserved: number, actual: number): void {
@@ -43,6 +46,7 @@ class FakeLedger implements BudgetLedgerPort {
   }
   reserveTokens(_id: string, amount: number): boolean {
     this.ops.push(`reserveTokens:${amount}`);
+    if (this.throwOnReserveTokens) throw new Error("ledger locked");
     return this.reserveTokensResult;
   }
   settleTokens(_id: string, reserved: number, actual: number): void {
@@ -310,6 +314,46 @@ test("a run with no scope reserves nothing and never pretends to settle", async 
   assert.equal(await budget.drainLateSettlement(1), "settled");
 });
 
+test("a ledger fault at the boundary reserve fails open instead of refusing the run", () => {
+  const ledger = new FakeLedger();
+  ledger.throwOnReserveTokens = true;
+  const budget = cycle(ledger);
+
+  assert.deepEqual(budget.reserveRun(estimate(1000, 500)), { ok: true });
+  // Nothing was reserved, so the exit path has nothing to release.
+  budget.finalize({ abortedEarly: true, usageReported: false, promptStopped: true }, () => ({
+    run: noUsage(),
+    compaction: noUsage(),
+  }));
+  assert.deepEqual(ledger.tokenWrites, []);
+});
+
+test("a ledger fault at the call reserve keeps the run going", () => {
+  const ledger = new FakeLedger();
+  ledger.throwOnReserveCalls = true;
+  const budget = cycle(ledger, { form: "task" });
+
+  assert.deepEqual(budget.reserveCall(), { ok: false, stopRun: false });
+});
+
+test("a failed token settle is retried once on the exit path", () => {
+  const ledger = new FakeLedger();
+  const budget = cycle(ledger);
+
+  budget.reserveRun(estimate(1000, 500));
+  ledger.failSettleTokens = true;
+  budget.complete(usage(700), noUsage());
+  // The failed write left the reservation held, so the exit retries the whole
+  // release instead of recording spend with the reservation still in place.
+  ledger.failSettleTokens = false;
+  budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: true }, () => ({
+    run: usage(700),
+    compaction: noUsage(),
+  }));
+
+  assert.deepEqual(ledger.tokenWrites, [{ reserved: 1500, actual: 700 }]);
+});
+
 test("an unmetered run never computes the boundary estimate", () => {
   const budget = new RunBudgetCycle({ form: "session", questionWritten: () => true });
   let estimated = 0;
@@ -396,4 +440,22 @@ test("settleStreamUsage settles with no usage when the stream reports none", asy
   const settled: Array<unknown> = [];
   await settleStreamUsage({ result: () => Promise.reject(new Error("aborted")) }, (reported) => settled.push(reported));
   assert.deepEqual(settled, [undefined]);
+});
+
+test("an aborted stream settles once from the grace timer when the provider never reports", async () => {
+  // The 1s grace is production's: after an abort the server may still send its
+  // usage, and a provider that never does must not keep the run open.
+  const settled: Array<unknown> = [];
+  const controller = new AbortController();
+  controller.abort();
+  let resolveStream: (value: unknown) => void = () => {};
+  const stream = { result: () => new Promise<unknown>((resolve) => { resolveStream = resolve; }) };
+
+  await settleStreamUsage(stream, (reported) => settled.push(reported), controller.signal);
+
+  // No usage arrived, so the call settles at its reservation.
+  assert.deepEqual(settled, [undefined]);
+  resolveStream({ usage: { totalTokens: 5000 } });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(settled.length, 1, "a late report after the grace window must not settle twice");
 });

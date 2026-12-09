@@ -968,10 +968,11 @@ export class PiAgentRuntime {
    */
   private readonly domainProbe: DomainProbe;
   /**
-   * The books of the run that ran last. Kept past the run so a host can give the
-   * late settlement a bounded window before it closes the task row.
+   * Books of every run that still owes a late write. A host builds one runtime
+   * per run, but a reused runtime must not answer "settled" for spend an earlier
+   * cancelled run is still paying off.
    */
-  private lastRunBudget?: RunBudgetCycle;
+  private runBudgets: RunBudgetCycle[] = [];
   private pipeline?: MemoryPipeline;
   private gate?: SufficiencyEvaluator;
   // T2 #177: every internal retrieval (search tool, sufficiency rerounds) goes
@@ -1224,7 +1225,10 @@ export class PiAgentRuntime {
       form: perCallBudget ? "task-per-call" : taskBudget ? "task" : "session",
       questionWritten: () => questionWritten,
     });
-    this.lastRunBudget = budget;
+    // Keep an earlier run's books while its late write is still in flight: the
+    // drain reads every one of them, not just the newest.
+    this.runBudgets = this.runBudgets.filter((books) => books.hasLateSettlement());
+    this.runBudgets.push(budget);
 
     // #302: a declared task budget that could not be established stops the run
     // before any controlled call. S9 keeps three states apart — undeclared
@@ -2114,13 +2118,17 @@ export class PiAgentRuntime {
   }
 
   /**
-   * Drain the last run's late settlement before the caller closes the task row.
-   * Each state is documented on `RunBudgetCycle.drainLateSettlement`.
+   * Drain every run's late settlement before the caller closes the task row.
+   * Each state is documented on `RunBudgetCycle.drainLateSettlement`; the worst
+   * one wins, so a failed write is never reported as a final row.
    */
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
-    // The tail belongs to the run's own books; a runtime that never ran one has
-    // nothing in flight.
-    return this.lastRunBudget?.drainLateSettlement(ms) ?? "settled";
+    // A runtime that never ran has no books and nothing in flight.
+    if (this.runBudgets.length === 0) return "settled";
+    const states = await Promise.all(this.runBudgets.map((books) => books.drainLateSettlement(ms)));
+    this.runBudgets = this.runBudgets.filter((books) => books.hasLateSettlement());
+    if (states.includes("failed")) return "failed";
+    return states.includes("still-running") ? "still-running" : "settled";
   }
 
   /**

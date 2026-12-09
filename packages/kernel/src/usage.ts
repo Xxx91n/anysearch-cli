@@ -94,13 +94,7 @@ export function costSourceOf(totals: UsageTotals): CostSource {
  * instead of being presented as "reported zero".
  */
 export function accumulateUsage(totals: UsageTotals, message: unknown): void {
-  const msg = message as {
-    role?: string;
-    usage?: {
-      input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number;
-      cost?: { total?: number; totalFromProvider?: boolean };
-    };
-  } | undefined;
+  const msg = message as { role?: string; usage?: ProviderUsage } | undefined;
   if (!msg || msg.role !== "assistant" || !msg.usage) return;
   const input = Number(msg.usage.input) || 0;
   const output = Number(msg.usage.output) || 0;
@@ -286,10 +280,17 @@ export function reportBudgetFault(stage: string, e: unknown): void {
   } catch { /* stderr unavailable */ }
 }
 
-/** The usage block a provider reports for one call; absent means "not reported". */
-export interface ReportedUsage {
+/**
+ * The usage block a provider reports for one call. Every field is optional
+ * because providers differ: an absent dimension is "unknown", never zero.
+ */
+export interface ProviderUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
   totalTokens?: number;
-  cost?: { total?: number };
+  cost?: { total?: number; totalFromProvider?: boolean };
 }
 
 /** One in-flight model request's reservation: call slot plus token estimate. */
@@ -300,7 +301,7 @@ export interface ModelCallReservation {
    * Book the call. `started` false means the request never left, so the slot is
    * released with zero spend.
    */
-  settle(usage?: ReportedUsage, started?: boolean): void;
+  settle(usage?: ProviderUsage, started?: boolean): void;
 }
 
 /** Reserve one model request. Throws before dispatch if the budget cannot cover it. */
@@ -329,7 +330,7 @@ export function reserveTaskModelCall(
       }
       reservedTokens = required;
     },
-    settle(usage?: ReportedUsage, started = true) {
+    settle(usage?: ProviderUsage, started = true) {
       // PI supplies a zero before the provider has reported usage. Keep the estimate in that case.
       const reportedTokens = usage?.totalTokens;
       const hasUsableTokens = typeof reportedTokens === "number" && Number.isFinite(reportedTokens) && reportedTokens > 0;

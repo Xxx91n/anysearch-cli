@@ -491,7 +491,7 @@ async function main() {
     // #973: the tail lives on the run's own books, so the drain is installed
     // there. A runtime that never ran has no books and answers "settled".
     const books = new RunBudgetCycle({ form: "session", questionWritten: () => true });
-    (runtime as any).lastRunBudget = books;
+    (runtime as any).runBudgets = [books];
 
     // A tail that never ends: the window closes and the answer says "not yet".
     const stuck = new Promise<void>(() => { /* never settles */ });
@@ -519,6 +519,16 @@ async function main() {
       "drain: a rejected late write reports failed, not settled");
     assert((books as any).lateSettlement === undefined,
       "drain: the rejected tail is cleared too");
+
+    // #973: books from an earlier cancelled run are drained too — a reused
+    // runtime must not answer "settled" for spend still in flight.
+    const earlier = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (earlier as any).lateSettlement = new Promise<void>(() => { /* never settles */ });
+    (runtime as any).runBudgets = [earlier, books];
+    assert(await runtime.drainLateSettlement(30) === "still-running",
+      "drain: an earlier run's unanswered tail still reports still-running");
+    assert((runtime as any).runBudgets.length === 1,
+      "drain: only the book whose tail is still in flight is kept");
 
     // A tail that lands inside the window: settled, and the handle is cleared.
     let release: () => void = () => {};

@@ -37,6 +37,7 @@ import type { BudgetLedgerPort, SessionPort } from "./ports";
 import type { TaskBudgetWiring } from "./task-budget";
 import type { LlmSession } from "./llm-port";
 import { collectStream } from "./stream-collect";
+import type { ProviderUsage } from "./usage";
 import type { AliasJudgeFn, AliasJudgeVerdict } from "@anysearch-cli/store";
 
 /**
@@ -367,18 +368,9 @@ export function parseAliasReply(text: string, expected: number): AliasJudgeVerdi
 // maxTokens (8192 on a custom endpoint) and over-reserving on every cluster.
 const SUMMARY_OUTPUT_RESERVE_TOKENS = 1024;
 
-type RawUsage = {
-  input?: number;
-  output?: number;
-  cacheRead?: number;
-  cacheWrite?: number;
-  totalTokens?: number;
-  cost?: { total?: number; totalFromProvider?: boolean };
-};
-
 interface CompletionResult {
   text: string;
-  usage?: RawUsage;
+  usage?: ProviderUsage;
 }
 
 /** True when the model carries a real price table (catalog model, not a custom endpoint). */
@@ -447,7 +439,7 @@ async function completeText(
   }
 
   let text = "";
-  let usage: RawUsage | undefined;
+  let usage: ProviderUsage | undefined;
   // A fragment (error event, token cut-off, throw) is not a summary. A legacy
   // no-terminal stream is still stored here (accepted, truncated); the rebuild
   // path rejects it because a rebuilt summary must be complete.
@@ -459,7 +451,7 @@ async function completeText(
       session.apiKey ? { apiKey: session.apiKey } : {},
     ));
     text = collected.text;
-    usage = collected.usage as RawUsage | undefined;
+    usage = collected.usage as ProviderUsage | undefined;
     streamFailed = !collected.accepted;
   } finally {
     if (budget) {
@@ -917,7 +909,7 @@ export function createConsolidationSeams(
   let estimatedCalls = 0;
   let cacheReported = false;
 
-  const account = (raw: RawUsage | undefined): void => {
+  const account = (raw: ProviderUsage | undefined): void => {
     usage.calls += 1;
     if (!raw) {
       // Text came back but the provider sent no usage block: say so, never 0.
