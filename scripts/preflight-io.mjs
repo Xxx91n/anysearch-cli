@@ -106,9 +106,6 @@ export function reportRunOutput(handle, { write = writeStderr, finished } = {}) 
   write(`[preflight] ${outputLabel({ failed: handle.failed, finished })}: ${handle.file}`);
 }
 
-// Design: the node-version rule is a policy predicate, not I/O; it lives with
-// the gate's small helpers so the gate keeps one file for them.
-
 /**
  * True when a version string ("22.17.0", "v22.18.0") names a node too old to
  * import a .ts file without a flag, or cannot be read as a version at all — a
