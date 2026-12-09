@@ -18,7 +18,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -227,6 +227,18 @@ test("createCliEngineForActiveDomain (CLI shell) keeps 4000ms and the CLI domain
       engine.domainsDirs.includes(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "domains")),
       "CLI 的装配壳按 CLI 的领域链找 TOML",
     );
+  } finally {
+    (engine.store as { close?: () => void }).close?.();
+    engine.observation.close();
+  }
+});
+
+test("createCliEngineForActiveDomain prefers the caller's frozen host over process.env", () => {
+  const providedDb = join(dir, "provided.db");
+  const host = { ...captureHostEnv(), env: { ...process.env, ANS_DB_PATH: providedDb } };
+  const engine = createCliEngineForActiveDomain({ host });
+  try {
+    assert.ok(existsSync(providedDb), "the provided host's ANS_DB_PATH is the one that opened");
   } finally {
     (engine.store as { close?: () => void }).close?.();
     engine.observation.close();

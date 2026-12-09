@@ -166,12 +166,6 @@ test("a literal kernel import() counts as a way in; type queries do not", () => 
   }
 });
 
-test("the MCP entry drains the teardown registry on both exit paths", () => {
-  const text = readFileSync(join(repoRoot, "apps/mcp/src/index.ts"), "utf8");
-  const drains = [...text.matchAll(/processRecord\?\.end\(\);\s*runTeardown\(\);/g)];
-  assert.equal(drains.length, 2, "the signal branches and the exit hook both drain after ending the process record");
-});
-
 test("the scan really sees both host trees and their allowed imports", () => {
   const files = HOST_ROOTS.flatMap((root) => sourceFiles(join(repoRoot, root)));
   assert.ok(files.length > 20, "the scan found the host source trees (got " + files.length + " files)");

@@ -7,8 +7,9 @@ import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
 import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
-import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome, runTeardown } from "@anysearch-cli/store";
+import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
+import { registerExitDrain } from "./exit-drain.js";
 
 // The /health version banner moved with the HTTP wiring into http.ts (#112),
 // so this entry no longer needs the __PACKAGE_VERSION__ substitution.
@@ -75,16 +76,11 @@ async function main() {
   }
 }
 
-for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  // 写下结束，然后把这个信号重新发给自己：`once` 已经把处理函数摘掉了，所以这次
-  // 走的是默认行为——该被信号杀掉就还是被信号杀掉，退出码和以前一样。
-  //
-  // `end()` 是一次同步的 SQLite UPDATE，库被别的进程锁住时要等到 busy_timeout
-  //（5 秒）才会放弃：这段时间进程不会退出。换来的是这一行不会永远挂着——"没写
-  // 结束"在升级报告里会被读成"这个入口还在跑"。
-  process.once(signal, () => {
-    processRecord?.end();
-    runTeardown();
+// 两个退出路径（信号与正常退出）都先写结束、再排空 SQLite 句柄；信号路径随后
+// 把信号重新发给自己，退出码和以前一样。顺序与原因见 exit-drain.ts。
+registerExitDrain({
+  getRecord: () => processRecord,
+  reRaise: (signal) => {
     try {
       process.kill(process.pid, signal);
     } catch {
@@ -92,13 +88,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       // 写下了，就按正常退出收场，别把一个干净结束变成失败退出。
       process.exit(0);
     }
-  });
-}
-
-// 信号之外还有正常退出：stdin 关了（宿主收回连接）、main() 跑完、被
-// TerminateProcess 之外的任何路径结束。少这一条，那些行会一直挂着没写结束，
-// 而"没写结束"在升级报告里会被读成"这个入口还在跑"。
-process.once("exit", () => { processRecord?.end(); runTeardown(); });
+  },
+});
 
 main().catch((e) => {
   processRecord?.end();
