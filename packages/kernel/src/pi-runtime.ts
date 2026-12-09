@@ -59,7 +59,7 @@ import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
 import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration } from "./tool-admission";
 import { displaySourceUrl, recordTurnEvidence, resolveContextOccupancy, type PendingToolResultEnrichment } from "./turn-evidence";
 import { DomainProbe } from "./domain-reload";
-import { resolveTokenReserve, RunBudgetCycle, settleStreamUsage } from "./run-budget";
+import { resolveTokenReserve, RunBudgetCycle, settleStreamUsage, type BudgetForm } from "./run-budget";
 
 /** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
 function stripControl(text: string): string {
@@ -1025,7 +1025,6 @@ export class PiAgentRuntime {
       legalAbsence: (failure) => this.legalAbsence(failure),
       apply: (schema) => { opts.domain.config = schema as unknown as DomainConfigPort; },
       warn: (message) => writeStderrDiagnostic(message),
-      state: { warnedAbsent: false },
     });
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
@@ -1215,14 +1214,16 @@ export class PiAgentRuntime {
     const sessionId = this.sessionId;
     const taskBudget = this.taskBudget;
     const perCallBudget = this.enforcesTaskBudgetPerCall ? taskBudget : undefined;
-    // The run's budget books: everything this run reserves and settles. Created
-    // here so every later step — including the provider stream — reads one set
-    // of books. `questionWritten` is late-bound: the question reaches the record
-    // long after this point, and PI's startup compaction can call the model
-    // before it does.
+    // Declared before the books so the closure below never reads a binding that
+    // has not been initialized. PI writes the question before asking the model;
+    // startup compaction can call the model earlier.
+    let questionWritten = false;
+    let budgetForm: BudgetForm = "session";
+    if (taskBudget) budgetForm = "task";
+    if (perCallBudget) budgetForm = "task-per-call";
     const budget = new RunBudgetCycle({
       ...(this.billingScope ? { scope: this.billingScope } : {}),
-      form: perCallBudget ? "task-per-call" : taskBudget ? "task" : "session",
+      form: budgetForm,
       questionWritten: () => questionWritten,
     });
     // Keep an earlier run's books while its late write is still in flight: the
@@ -1364,7 +1365,6 @@ export class PiAgentRuntime {
     const sdkProviderId = "anysearch";
     const persistentDir = this.durableSessionDir && sessionId ? this.durableSessionDir : undefined;
     let sessionManager: import("@earendil-works/pi-coding-agent").SessionManager;
-    let questionWritten = false;
     let turnStarted = false;
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
@@ -1771,12 +1771,8 @@ export class PiAgentRuntime {
       return;
     }
 
-    // #275 / #188: release reservations whose owner is provably dead, then
-    // refresh the ledger caps if the domain TOML changed. The first probe on a
-    // new runtime always re-parses the file (forceFirst), because a per-request
-    // host may have built the runtime after the edit; later probes are
-    // mtime-gated, so this costs one parse and at most one initBudget upsert per
-    // runtime.
+    // Dead owners are swept before this run reserves, so their leftovers cannot
+    // make it look exhausted; a TOML change then refreshes the caps.
     budget.reclaimDead();
     if (domainProbe.epochChanged) {
       const applied = budget.applyCaps(domain.budget);
@@ -1795,18 +1791,13 @@ export class PiAgentRuntime {
       }
     }
 
-    // #188 (T9): reserve tokens at the agent_start boundary — before
-    // agent.prompt is invoked, so an exhausted budget stops the run instead of
-    // being discovered after a provider call. Formula = input-side occupancy
-    // (provider usage anchor when present, estimate on a cold start) + the
-    // output-side static limit ([budget].outputReserveTokens, default 12288).
+    // #188 (T9): reserve before `agent.prompt`, so an exhausted budget stops the
+    // run instead of being discovered after a provider call. The estimate is a
+    // thunk because an unmetered run must not pay for it.
     //
-    // #188: default 12288 is the measured output ceiling from the #186 prototype
-    // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
-    // per-call maxTokens grows to roughly 1.5x the calibration value (8192) —
-    // the same R≈1.5x trigger recorded in packages/store/src/domain-schema.ts.
-    // The estimate is handed over as a thunk: an unmetered run (no ledger at
-    // all) must not pay for a transcript estimate it will never reserve against.
+    // #188: the 12288 default is the measured output ceiling from the #186
+    // prototype (p95 9,309 / max 9,600); re-measure at ~1.5x maxTokens, the same
+    // trigger recorded in packages/store/src/domain-schema.ts.
     const reserved = budget.reserveRun(() => ({
       inputTokens: resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt).tokens,
       outputReserveTokens: resolveOutputReserveTokens(domain.budget),
@@ -2123,10 +2114,14 @@ export class PiAgentRuntime {
    * one wins, so a failed write is never reported as a final row.
    */
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
-    // A runtime that never ran has no books and nothing in flight.
-    if (this.runBudgets.length === 0) return "settled";
-    const states = await Promise.all(this.runBudgets.map((books) => books.drainLateSettlement(ms)));
-    this.runBudgets = this.runBudgets.filter((books) => books.hasLateSettlement());
+    // Snapshot BEFORE awaiting: a run that starts while the window is open adds
+    // its own books, and dropping those would re-create the very gap this exists
+    // for.
+    const books = this.runBudgets;
+    if (books.length === 0) return "settled";
+    const states = await Promise.all(books.map((run) => run.drainLateSettlement(ms)));
+    // Only this call's books are prunable, and only once their tail is done.
+    this.runBudgets = this.runBudgets.filter((run) => !books.includes(run) || run.hasLateSettlement());
     if (states.includes("failed")) return "failed";
     return states.includes("still-running") ? "still-running" : "settled";
   }

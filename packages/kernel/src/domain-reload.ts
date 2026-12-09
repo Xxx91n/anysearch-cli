@@ -8,11 +8,14 @@
 // predicate so this module never grows a second copy of it.
 //
 // Design: the "TOML changed" epoch outlives the run it was noticed in, because a
-// mid-run edit must still refresh the ledger caps at the next boundary, and only
-// the caller that performed the refresh may clear it.
+// mid-run edit must refresh the ledger caps at the next boundary; only the caller
+// that performed the refresh clears it.
 
 import type { DomainReloadResult, DomainSchema } from "@anysearch-cli/store";
 import type { ToolCallVerdict } from "./tool-admission";
+
+/** The one instruction both broken-config messages end with, so a doc edit is one edit. */
+const BROKEN_DOMAIN_HINT = "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。";
 
 export interface DomainProbeDeps {
   /** The live read; absent when the runtime has no domain file to re-read. */
@@ -25,8 +28,6 @@ export interface DomainProbeDeps {
   /** Swap the config every later read sees. */
   apply: (schema: DomainSchema) => void;
   warn: (message: string) => void;
-  /** Once-per-runtime flag for the absent-domain notice. */
-  state: { warnedAbsent: boolean };
 }
 
 export type RunStartProbe =
@@ -49,6 +50,8 @@ export class DomainProbe {
    * early (budget fault, cancelled caller) must not swallow it.
    */
   private epochPending = false;
+  /** One line, once, when an undeclared domain's TOML turns out to be absent. */
+  private warnedAbsent = false;
 
   constructor(private readonly deps: DomainProbeDeps) {}
 
@@ -61,14 +64,10 @@ export class DomainProbe {
     const probe = this.readNow();
     if (probe?.kind === "failed") {
       if (!this.deps.legalAbsence(probe)) {
-        return {
-          ok: false,
-          message: "领域配置读不出来，这次没跑：" + probe.reason +
-            "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-        };
+        return { ok: false, message: "领域配置读不出来，这次没跑：" + probe.reason + BROKEN_DOMAIN_HINT };
       }
-      if (!this.deps.state.warnedAbsent) {
-        this.deps.state.warnedAbsent = true;
+      if (!this.warnedAbsent) {
+        this.warnedAbsent = true;
         this.deps.warn("[anysearch] 没指定领域，" + probe.reason + "，这次沿用上次读到的配置继续。\n");
       }
     }
@@ -95,12 +94,7 @@ export class DomainProbe {
       return undefined;
     }
     if (probe?.kind === "failed" && !this.deps.legalAbsence(probe)) {
-      return {
-        block: true,
-        reason: "领域配置读不出来，先停手：" + probe.reason +
-          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-        terminate: true,
-      };
+      return { block: true, reason: "领域配置读不出来，先停手：" + probe.reason + BROKEN_DOMAIN_HINT, terminate: true };
     }
     return undefined;
   }

@@ -29,16 +29,14 @@ function probe(answers: DomainReloadResult[], over: {
 } = {}) {
   const applied: DomainSchema[] = [];
   const warnings: string[] = [];
-  const state = { warnedAbsent: false };
   const queue = [...answers];
   const instance = new DomainProbe({
     reload: () => queue.shift() ?? { kind: "unchanged" },
     legalAbsence: over.legalAbsence ?? (() => false),
     apply: (schema) => applied.push(schema),
     warn: (message) => warnings.push(message),
-    state,
   });
-  return { probe: instance, applied, warnings, state };
+  return { probe: instance, applied, warnings };
 }
 
 const reloaded = (schema: DomainSchema): DomainReloadResult => ({ kind: "reloaded", schema });
@@ -79,7 +77,7 @@ test("a failed read stops the run, and the stop fails the same way twice", () =>
 test("an undeclared domain whose file is gone continues, and says so once", () => {
   const legal = (failure: { fault: "missing" | "broken" }): boolean => failure.fault === "missing";
   const absent: DomainReloadResult = { kind: "failed", fault: "missing", reason: "没找到 active.toml" };
-  const { probe: domain, warnings, state } = probe([absent, absent], { legalAbsence: legal });
+  const { probe: domain, warnings } = probe([absent, absent], { legalAbsence: legal });
 
   assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: false });
   assert.deepEqual(domain.atRunStart(), { ok: true, epochChanged: false });
@@ -87,7 +85,6 @@ test("an undeclared domain whose file is gone continues, and says so once", () =
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /没指定领域/);
   assert.match(warnings[0], /沿用上次读到的配置继续/);
-  assert.equal(state.warnedAbsent, true);
 });
 
 test("a broken file is never a legal absence, even for an undeclared domain", () => {

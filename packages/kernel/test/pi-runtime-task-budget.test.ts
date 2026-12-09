@@ -496,6 +496,7 @@ async function main() {
     // A tail that never ends: the window closes and the answer says "not yet".
     const stuck = new Promise<void>(() => { /* never settles */ });
     (books as any).lateSettlement = stuck;
+    (books as any).latePending = true;
     const t0 = Date.now();
     const stuckResult = await runtime.drainLateSettlement(60);
     const elapsed = Date.now() - t0;
@@ -515,6 +516,7 @@ async function main() {
 
     // A tail whose write blew up: not "settled" — the spend was never booked.
     (books as any).lateSettlement = Promise.reject(new Error("probe late write failed"));
+    (books as any).latePending = true;
     assert(await runtime.drainLateSettlement(200) === "failed",
       "drain: a rejected late write reports failed, not settled");
     assert((books as any).lateSettlement === undefined,
@@ -524,6 +526,7 @@ async function main() {
     // runtime must not answer "settled" for spend still in flight.
     const earlier = new RunBudgetCycle({ form: "session", questionWritten: () => true });
     (earlier as any).lateSettlement = new Promise<void>(() => { /* never settles */ });
+    (earlier as any).latePending = true;
     (runtime as any).runBudgets = [earlier, books];
     assert(await runtime.drainLateSettlement(30) === "still-running",
       "drain: an earlier run's unanswered tail still reports still-running");
@@ -534,6 +537,7 @@ async function main() {
     let release: () => void = () => {};
     const landing = new Promise<void>((resolve) => { release = resolve; });
     (books as any).lateSettlement = landing;
+    (books as any).latePending = true;
     const waiting = runtime.drainLateSettlement(2000);
     release();
     assert(await waiting === "settled", "drain: a tail that lands inside the window reports settled");

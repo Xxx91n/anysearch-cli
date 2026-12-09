@@ -166,7 +166,7 @@ test("a call quota rejection only stops a task-form run, and frees the token res
   const unbilled = sessionBudget.reserveCall();
 
   // Session form: the run continues, the call is simply not billed.
-  assert.deepEqual(unbilled, { ok: false, stopRun: false });
+  assert.deepEqual(unbilled, { stopRun: false });
   assert.deepEqual(session.tokenWrites, []);
 });
 
@@ -237,14 +237,12 @@ test("a late figure from a stalled stream adds only the delta", async () => {
   releasePrompt();
 
   assert.equal(await budget.drainLateSettlement(1000), "settled");
-  // Only the 300 extra tokens are booked. The late tail settles the token
-  // dimension alone — that is what the run did before this extraction, and
-  // changing it is not this ticket's call.
+  // Only the difference is booked on either dimension: 300 tokens and $0.15.
   assert.deepEqual(ledger.tokenWrites, [
     { reserved: 1500, actual: 800 },
     { reserved: 0, actual: 300 },
   ]);
-  assert.deepEqual(ledger.usdWrites, [0.4]);
+  assert.deepEqual(ledger.usdWrites, [0.4, 0.15]);
 });
 
 test("drainLateSettlement reports a failed late write instead of calling the row final", async () => {
@@ -305,7 +303,7 @@ test("a run with no scope reserves nothing and never pretends to settle", async 
   budget.reclaimDead();
   assert.deepEqual(budget.reserveRun(estimate(1000, 500)), { ok: true });
   // No ledger to refuse with: the call is simply unbilled.
-  assert.deepEqual(budget.reserveCall(), { ok: false, stopRun: false });
+  assert.deepEqual(budget.reserveCall(), { stopRun: false });
   budget.complete(usage(700), usage(50));
   budget.finalize({ abortedEarly: true, usageReported: false, promptStopped: true }, () => ({
     run: usage(700),
@@ -333,7 +331,7 @@ test("a ledger fault at the call reserve keeps the run going", () => {
   ledger.throwOnReserveCalls = true;
   const budget = cycle(ledger, { form: "task" });
 
-  assert.deepEqual(budget.reserveCall(), { ok: false, stopRun: false });
+  assert.deepEqual(budget.reserveCall(), { stopRun: false });
 });
 
 test("a failed token settle is retried once on the exit path", () => {
