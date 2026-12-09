@@ -2,8 +2,8 @@
 //
 // The two hosts had already drifted on which domain name they pass and on
 // teardown when they wired `createEngine` themselves. Reaching it from a host
-// entry is the regression this guard stops — through the kernel import, through
-// a local re-export, or through a namespace import. The only allowed startup
+// entry is the regression this guard stops — through a named import from any
+// module, a local re-export, or a namespace import. The only allowed startup
 // seams are kernel's `createHostEngine` and `createEngineForActiveDomain`.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -29,7 +29,23 @@ function repoPath(file) {
   return relative(repoRoot, file).split(sep).join("/");
 }
 
-/** Every named import a file takes, with its module and 1-based line. */
+function lineAt(text, index) {
+  return text.slice(0, index).split("\n").length;
+}
+
+/** Named import specifiers as `{ number, name }`, shared by imports and re-exports. */
+function specifiers(clause) {
+  return clause
+    .split(",")
+    .map((raw) => raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim())
+    .filter(Boolean);
+}
+
+/**
+ * Every named import a file takes, with its module and 1-based line. Reaching
+ * `createEngine` through any module counts (a local forwarding module is still
+ * a way in); the allowed seams have different names, so the match is exact.
+ */
 function namedImports(file) {
   const text = readFileSync(file, "utf8");
   const found = [];
@@ -37,26 +53,37 @@ function namedImports(file) {
   // import above a kernel import must not lend its specifiers to this check.
   const pattern = /\bimport\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
   for (const match of text.matchAll(pattern)) {
-    const line = text.slice(0, match.index).split("\n").length;
-    for (const raw of match[1].split(",")) {
-      const name = raw.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0].trim();
-      if (name) found.push({ file, line, module: match[2], name });
+    for (const name of specifiers(match[1])) {
+      found.push({ file, line: lineAt(text, match.index), module: match[2], name });
     }
   }
   return found;
 }
 
-/** Namespace imports of the kernel plus any `alias.createEngine` use. */
+/** `export { … } from "…"` also creates a new way in, so it counts. */
+function createEngineReExports(file) {
+  const text = readFileSync(file, "utf8");
+  const found = [];
+  const pattern = /\bexport\s+(?:type\s+)?\{([^}]*)\}\s+from\s+["']([^"']+)["']/g;
+  for (const match of text.matchAll(pattern)) {
+    if (specifiers(match[1]).includes("createEngine")) {
+      found.push({ file, line: lineAt(text, match.index), name: "createEngine" });
+    }
+  }
+  return found;
+}
+
+/** Any `alias.createEngine` use behind a namespace import, whatever the module. */
 function namespaceUses(file) {
   const text = readFileSync(file, "utf8");
   const found = [];
-  const pattern = /\bimport\s+\*\s+as\s+(\w+)\s+from\s+["']@anysearch-cli\/kernel["']/g;
+  const pattern = /\bimport\s+\*\s+as\s+(\w+)\s+from\s+["']([^"']+)["']/g;
   for (const match of text.matchAll(pattern)) {
     // Word boundary after `createEngine`: `createEngineForActiveDomain` is the
-    // allowed seam, not a hit.
-    const at = text.search(new RegExp("\\b" + match[1] + "\\.createEngine\\b"));
-    if (at >= 0) {
-      found.push({ file, line: text.slice(0, at).split("\n").length, name: match[1] + ".createEngine" });
+    // allowed seam, not a hit. `g` reports every use, not just the first.
+    const use = new RegExp("\\b" + match[1] + "\\.createEngine\\b", "g");
+    for (const hit of text.matchAll(use)) {
+      found.push({ file, line: lineAt(text, hit.index), name: match[1] + ".createEngine" });
     }
   }
   return found;
@@ -66,6 +93,7 @@ test("no host entry reaches createEngine directly", () => {
   const files = HOST_ROOTS.flatMap((root) => sourceFiles(join(repoRoot, root)));
   const violations = [
     ...files.flatMap(namedImports).filter((entry) => entry.name === "createEngine"),
+    ...files.flatMap(createEngineReExports),
     ...files.flatMap(namespaceUses),
   ].map(
     (entry) =>
@@ -96,9 +124,8 @@ test("the scan really sees both host trees and their allowed imports", () => {
     kernelImports.get("apps/mcp/src/server.ts")?.includes("createEngineForActiveDomain"),
     "the MCP default engine builds through createEngineForActiveDomain",
   );
-  assert.deepEqual(
-    kernelImports.get("apps/cli/src/db.ts"),
-    [],
+  assert.ok(
+    !(kernelImports.get("apps/cli/src/db.ts") ?? []).includes("createEngine"),
     "the CLI's db.ts is only the domains-dir chain now",
   );
 });

@@ -106,11 +106,11 @@ export async function runChat(argv: string[]): Promise<number> {
   const host = captureHostEnv();
   const project = resolveProjectContext(host.cwd, host.env);
 
-  // Initialize retriever + domain over the DURABLE store (#129).
-  // Design: createHostEngine with `db: "durable"` (ANS_DB_PATH, default
-  // ~/.ans/anysearch.db) — the memory mode falls back to ":memory:", which
-  // would make the newly wired RAG adapter recall nothing at all ("connected
-  // but always empty" is harder to diagnose than no wiring).
+  // Design: the main path uses the DURABLE store (ANS_DB_PATH, default
+  // ~/.ans/anysearch.db, #129) — an in-memory store would make the RAG adapter
+  // recall nothing at all ("connected but always empty" is harder to diagnose
+  // than no wiring). `createChatEngine` also serves the fallback, which drops
+  // to ":memory:" only after the durable DB failed to open and says so.
   // #306: three states, not one `||`. A name the operator declared (env or the
   // persisted selection) that cannot be resolved stops the command; the
   // product's own "default" convention falling back is the legal behaviour it

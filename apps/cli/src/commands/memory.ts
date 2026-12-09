@@ -3,7 +3,8 @@
 // Serves 3 roles: pendingVectors cleanup, pre- upgrade backfill, future model re-embed.
 
 import type { SqliteSessionStore } from "@anysearch-cli/store";
-import { createEngineForActiveDomain } from "@anysearch-cli/kernel";
+import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
+import { domainSearchDirs } from "../db";
 
 /** 这条子命令的名字和完整命令只有这一处；doctor 的修复建议也从这里拼。 */
 export const BACKFILL_VECTORS_SUBCOMMAND = "backfill-vectors";
@@ -50,7 +51,11 @@ export async function runMemory(args: string[]): Promise<number> {
       process.stderr.write(BACKFILL_COMMAND + ": --limit must be a positive integer\n");
       return 2;
     }
-    const eng = createEngineForActiveDomain();
+    const host = captureHostEnv();
+    const eng = createEngineForActiveDomain({
+      host,
+      domainsDirs: domainSearchDirs(host.env, host.cwd),
+    });
     const store: MemoryStore = eng.store;
     const r = await store.backfillEmbeddings(dryRun, dryRun ? undefined : limit);
     const chunks = await store.backfillChunkVectors(dryRun, dryRun ? undefined : limit);
@@ -93,7 +98,11 @@ export async function runMemory(args: string[]): Promise<number> {
 
 
   if (sub === "forget") {
-    const eng = createEngineForActiveDomain();
+    const host = captureHostEnv();
+    const eng = createEngineForActiveDomain({
+      host,
+      domainsDirs: domainSearchDirs(host.env, host.cwd),
+    });
     const store: MemoryStore = eng.store;
     const ui = args.indexOf("--undo");
     if (ui >= 0) {

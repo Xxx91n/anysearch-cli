@@ -6,18 +6,15 @@
 // `active.declaredName`, teardown only on the CLI), so one function keeps a new
 // host entry from picking the wiring half-right (#975).
 
-import { dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   ensureOwnerOnlyDb,
-  hostDomainsDirs,
   registerTeardown,
   resolveSearchCredentials,
   type CredentialFileContents,
 } from "@anysearch-cli/store";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { createEngine, resolveDbPath, type CompositionResult } from "./composition";
-import { captureHostEnv, type HostEnv } from "./host-env";
+import type { HostEnv } from "./host-env";
 
 export interface HostEngineOptions {
   /** One frozen environment per assembly. */
@@ -48,8 +45,8 @@ export interface HostEngineOptions {
 
 /**
  * Build one engine from a frozen host. Both DB modes register their native
- * handles for the exit path — an in-memory database still owns a native handle,
- * so the CLI's drain and the MCP server's (#976) must close it the same way.
+ * handles in the store's exit registry — an in-memory database still owns a
+ * native handle. The CLI's exit path drains it; the MCP drain lands in #976.
  */
 export function createHostEngine(opts: HostEngineOptions): CompositionResult {
   const { host } = opts;
@@ -69,7 +66,7 @@ export function createHostEngine(opts: HostEngineOptions): CompositionResult {
     ...(opts.requestTimeoutCapMs !== undefined ? { requestTimeoutCapMs: opts.requestTimeoutCapMs } : {}),
   });
   registerTeardown(() => {
-    (result.store as { close?: () => void }).close?.();
+    result.store.close();
     result.observation.close();
   });
   return result;
@@ -81,39 +78,15 @@ export function createHostEngine(opts: HostEngineOptions): CompositionResult {
  * back stays legal. The name is always `active.name` (never the declared-only
  * spelling), so `ans search` and MCP also load `domains/default.toml` when
  * nobody declared a domain (#975).
- *
- * Two call shapes: a host entry passes its frozen `host` (and optionally the
- * CLI's domains chain); the maintenance commands, which have no host of their
- * own, call it with no arguments and the boundary constructor captures one.
  */
-export function createEngineForActiveDomain(): CompositionResult;
 export function createEngineForActiveDomain(
   opts: Omit<HostEngineOptions, "domain" | "domainDeclared" | "db"> & { db?: "durable" },
-): CompositionResult;
-export function createEngineForActiveDomain(
-  opts?: Omit<HostEngineOptions, "domain" | "domainDeclared" | "db"> & { db?: "durable" },
 ): CompositionResult {
-  const host = opts?.host ?? captureHostEnv();
-  const active = resolveActiveDomain(host.env);
+  const active = resolveActiveDomain(opts.host.env);
   return createHostEngine({
-    ...(opts ?? {}),
-    host,
-    // Design: the zero-argument shape keeps the pre-#975 domains chain for the
-    // CLI maintenance commands — they have no host entry to pass one, and the
-    // kernel env/CWD chain would stop finding the shipped `default.toml` and
-    // run unfiltered. Kernel is inlined into each host bundle, so
-    // import.meta.url is the host's own file (the repo checkout under tsx),
-    // which is exactly what hostDomainsDirs walks from.
-    ...(opts === undefined ? { domainsDirs: hostDomainsChain(host) } : {}),
-    db: opts?.db ?? "durable",
+    ...opts,
+    db: opts.db ?? "durable",
     domain: active.name,
     domainDeclared: active.declared,
   });
-}
-
-function hostDomainsChain(host: HostEnv): string[] {
-  // dev runs under tsx and the published bundle is ESM, so import.meta.url is
-  // the only source; keep the __dirname branch for a CJS-inline build.
-  const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
-  return hostDomainsDirs(self, host.env, host.cwd);
 }

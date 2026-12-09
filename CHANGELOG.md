@@ -5,7 +5,7 @@
 ### Changed
 
 - **新 `packages/kernel/src/host-engine.ts`**：`createHostEngine({ host, db, domainsDirs, credentialsFile, domain, domainDeclared, requestTimeoutMs, requestTimeoutCapMs })` 一处做完这些事：durable 库算路径并先收紧权限（显式传 `host.env`，不读 `process.env`）、`domainsDirs` 不传就走 kernel 默认链、凭据用调用方快照或每次搜索前重读（#714）、两种库都把 `store.close()` 和 `observation.close()` 注册进 store 的退出排空表。`createEngineForActiveDomain` 也搬进 kernel，固定传 `active.name` + `active.declared`。
-- **CLI**：删掉 `apps/cli/src/db.ts` 的 `createPersistentEngine` 和 `searchCredentialSeam`，文件只剩 `domainSearchDirs`；`ans chat` 改成一次 `createHostEngine`（持久和内存只差 `db` 参数，两条路都按 CLI 的领域链找 TOML）；`ans search` 和 5 个维护命令改走 kernel 的 `createEngineForActiveDomain`，并删掉搜索里那段「为了 budget 再读一次 default.toml」。维护命令的零参形态仍走原来那条领域链（仓库根或安装包里的 `domains/`），不会丢 `default.toml`。
+- **CLI**：删掉 `apps/cli/src/db.ts` 的 `createPersistentEngine` 和 `searchCredentialSeam`，文件只剩 `domainSearchDirs`；`ans chat` 改成一次 `createHostEngine`（持久和内存只差 `db` 参数，两条路都按 CLI 的领域链找 TOML）；`ans search` 和 5 个维护命令改走 kernel 的 `createEngineForActiveDomain`，并显式带上 CLI 的领域链（`domainSearchDirs`，和 search/chat 同一条），不会丢 `default.toml`；搜索里那段「为了 budget 再读一次 default.toml」删掉。`apps/cli/src/composition.ts` 随最后一个引用（chat）一起删掉——5 行纯 re-export，没人再 import。
 - **MCP**：`createDefaultEngine` 只给 `host`、`domainsDirs` 和 8 秒预算，装配交给 kernel。
 - **行为变化**：没声明领域时，`ans search` 和 MCP 现在也加载 `domains/default.toml`。出厂那份三家全开、没有网址白名单，所以默认行为不变；改过 `default.toml` 的机器，provider 集合会跟着变。`ans search` 操作记录里的 `anysearch.domain` 也从 `all` 改成实际领域名（没声明就是 `default`），和引擎自己的审计字段一致。
 

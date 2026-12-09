@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
 import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import { createChatEngine } from "../src/commands/chat.js";
+import { domainSearchDirs } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-649-deadline-"));
@@ -218,10 +219,18 @@ test("without --deadline, --json reports the 4s default and partial=false", asyn
 });
 
 test("createEngineForActiveDomain (entity/memory/relation) stays at 4000ms", () => {
-  const engine = createEngineForActiveDomain();
+  const host = captureHostEnv();
+  const engine = createEngineForActiveDomain({
+    host,
+    domainsDirs: domainSearchDirs(host.env, host.cwd),
+  });
   try {
     assert.equal(engine.requestTimeoutMs, 4000, "维护和查询命令不跟着程序入口拉长到 8000");
     assert.equal(engine.retriever.requestTimeoutMs, 4000, "底层引擎也保持 4000");
+    assert.ok(
+      engine.domainsDirs.includes(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "domains")),
+      "维护命令按 CLI 的领域链找 TOML",
+    );
   } finally {
     (engine.store as { close?: () => void }).close?.();
     engine.observation.close();

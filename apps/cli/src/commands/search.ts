@@ -188,8 +188,7 @@ export async function runSearch(args: string[]): Promise<number> {
   // second TOML read here could only disagree with the schema its providers
   // were built from. A broken default still stops the build inside the
   // assembly; an absent one leaves this run unmetered.
-  const budgetDomain = config;
-  const budgetWiring = wireTaskBudget(store, currentCliTask()?.taskId, budgetDomain?.budget, {
+  const budgetWiring = wireTaskBudget(store, currentCliTask()?.taskId, config?.budget, {
     warn: (m) => process.stderr.write("[warn] " + m + "\n"),
     fallbackText: "this run is unmetered",
   });
@@ -215,7 +214,7 @@ export async function runSearch(args: string[]): Promise<number> {
         attributes: {
           "anysearch.command": "search",
           "anysearch.mode": mode,
-          "anysearch.domain": engine.domainName ?? "all",
+          "anysearch.domain": engine.domainName,
           "anysearch.source": "retrieved",
         },
       },
