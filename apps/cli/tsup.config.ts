@@ -27,12 +27,13 @@ const cli: Options & { noExternal: string[] } = {
   esbuildOptions(options) {
     // The plugin's public default export is its built CJS barrel. Product
     // builds must resolve the source, even when that barrel is absent or old.
-    // The capabilities subpath needs its own exact alias: esbuild matches an
-    // alias as a prefix, so the root alias would turn it into
-    // `../plugin/src/index.ts/capabilities`.
+    // Each capabilities/host-catalog subpath needs its own exact alias:
+    // esbuild matches an alias as a prefix, so the root alias would turn it
+    // into `../plugin/src/index.ts/capabilities`.
     options.alias = {
       ...options.alias,
       "@anysearch-cli/plugin/capabilities": resolve("../plugin/src/capabilities.ts"),
+      "@anysearch-cli/plugin/host-catalog": resolve("../plugin/src/host-catalog.ts"),
       "@anysearch-cli/plugin": resolve("../plugin/src/index.ts"),
     };
   },

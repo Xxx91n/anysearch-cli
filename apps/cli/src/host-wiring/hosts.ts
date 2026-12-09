@@ -1,8 +1,21 @@
-// 宿主注册表：每个宿主的接线目标和候选条目。
-// 候选命令用完整安装自带的 bin（装一次就全有，不用另装全局插件包），各宿主
-// 的 schema、matcher、envelope 按真实协议保留，不做宿主间通用化。
+// 宿主注册表：每个宿主的写入位置和候选条目。
+// 协议形态（事件、matcher、命令、超时、MCP 注册）在
+// @anysearch-cli/plugin/host-catalog，这里只配「写到哪、什么格式、怎么认归属」；
+// 命令用完整安装自带的 bin（装一次就全有，不用另装全局插件包），各宿主的
+// schema、matcher、envelope 按真实协议保留，不做宿主间通用化。
 
 import { renderCliSkillCommands, renderCliSkillTriggers } from "@anysearch-cli/plugin/capabilities";
+import {
+  ANTIGRAVITY_HOOK_UNITS,
+  CLAUDE_HOOK_UNITS,
+  CODEBUDDY_HOOK_UNITS,
+  CODEX_HOOK_UNITS,
+  CODEX_MCP_CANDIDATE,
+  MCP_SERVER_CANDIDATE,
+  antigravityHookMap,
+  hookGroup,
+  type HookUnit,
+} from "@anysearch-cli/plugin/host-catalog";
 import type { JsoncPath } from "./jsonc-edit.js";
 import { accessSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
@@ -67,65 +80,39 @@ export interface HostDef {
 }
 
 // ---------------------------------------------------------------------------
-// 候选条目：与各宿主专文/仓库模板一致的固定形态
+// 候选条目：协议数据在 @anysearch-cli/plugin/host-catalog，这里只负责「写到哪」
 // ---------------------------------------------------------------------------
 
-/** Claude 项目 .mcp.json / CodeBuddy 项目 mcp.json 里的 MCP 注册（空 env 是故意的：子进程继承宿主环境，密钥不落文件）。 */
-const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
+/** JSON settings 宿主（Claude、CodeBuddy）的 `hooks.<Event>` 数组单元。 */
+function settingsHookDefs(units: readonly HookUnit[]): UnitDef[] {
+  return units.map((unit) => ({
+    type: "json-hook-array",
+    id: `hook:${unit.event}`,
+    path: ["hooks", unit.event],
+    candidate: hookGroup(unit),
+  }));
+}
 
-/** Claude Code 项目 .claude/settings.json 的三个 hook 事件（官方 schema；matcher 全量）。 */
-const CLAUDE_HOOK_UNITS: UnitDef[] = [
-  {
-    type: "json-hook-array", id: "hook:PreToolUse", path: ["hooks", "PreToolUse"],
-    candidate: { matcher: ".*", hooks: [{ type: "command", command: "ans-hook-claude", timeout: 5 }] },
-  },
-  {
-    type: "json-hook-array", id: "hook:PostToolUse", path: ["hooks", "PostToolUse"],
-    candidate: { matcher: ".*", hooks: [{ type: "command", command: "ans-hook-claude", timeout: 10 }] },
-  },
-  {
-    type: "json-hook-array", id: "hook:SessionStart", path: ["hooks", "SessionStart"],
-    candidate: { matcher: "startup", hooks: [{ type: "command", command: "ans-hook-session-start --envelope", timeout: 5 }] },
-  },
-];
+/** Codex 的 `[[hooks.<Event>]]` TOML 数组表；值和 settings 组的形状相同。 */
+function tomlHookDefs(units: readonly HookUnit[]): UnitDef[] {
+  return units.map((unit) => ({
+    type: "toml-array-table",
+    id: `hook:${unit.event}`,
+    name: `hooks.${unit.event}`,
+    candidate: hookGroup(unit),
+  }));
+}
 
-/** CodeBuddy 项目 .codebuddy/settings.json 的三个事件。
- * 命令用完整安装自带的 ans-hook-codebuddy bin（不用另装全局插件包）。 */
-const CODEBUDDY_MATCHER = "search_web|research_web|recall_memory|query_knowledge|ans_chat";
-const CODEBUDDY_HOOK_UNITS: UnitDef[] = [
-  {
-    type: "json-hook-array", id: "hook:PreToolUse", path: ["hooks", "PreToolUse"],
-    candidate: { matcher: CODEBUDDY_MATCHER, hooks: [{ type: "command", command: "ans-hook-codebuddy", timeout: 5 }] },
-  },
-  {
-    type: "json-hook-array", id: "hook:PostToolUse", path: ["hooks", "PostToolUse"],
-    candidate: { matcher: CODEBUDDY_MATCHER, hooks: [{ type: "command", command: "ans-hook-codebuddy", timeout: 10 }] },
-  },
-  {
-    type: "json-hook-array", id: "hook:SessionStart", path: ["hooks", "SessionStart"],
-    candidate: { matcher: "*", hooks: [{ type: "command", command: "ans-hook-codebuddy", timeout: 5 }] },
-  },
-];
+const CLAUDE_HOOK_DEFS = settingsHookDefs(CLAUDE_HOOK_UNITS);
+const CODEBUDDY_HOOK_DEFS = settingsHookDefs(CODEBUDDY_HOOK_UNITS);
 
 /** Codex 用户 config.toml：MCP 注册 + 三个 [[hooks.<Event>]] 段（官方 schema、全匹配正则）。 */
-const CODEX_MATCHER = ".*(search_web|research_web|recall_memory|query_knowledge|ans_chat)$";
-const CODEX_FILES_UNITS: UnitDef[] = [
+const CODEX_FILE_UNITS: UnitDef[] = [
   {
     type: "toml-named-table", id: "mcp:anysearch", name: "mcp_servers.anysearch",
-    candidate: { command: "ans-mcp", startup_timeout_sec: 60 },
+    candidate: CODEX_MCP_CANDIDATE,
   },
-  {
-    type: "toml-array-table", id: "hook:SessionStart", name: "hooks.SessionStart",
-    candidate: { matcher: "startup", hooks: [{ type: "command", command: "ans-hook-session-start --envelope", timeout: 5 }] },
-  },
-  {
-    type: "toml-array-table", id: "hook:PreToolUse", name: "hooks.PreToolUse",
-    candidate: { matcher: CODEX_MATCHER, hooks: [{ type: "command", command: "ans-hook-codex", timeout: 5 }] },
-  },
-  {
-    type: "toml-array-table", id: "hook:PostToolUse", name: "hooks.PostToolUse",
-    candidate: { matcher: CODEX_MATCHER, hooks: [{ type: "command", command: "ans-hook-codex", timeout: 10 }] },
-  },
+  ...tomlHookDefs(CODEX_HOOK_UNITS),
 ];
 
 /**
@@ -162,13 +149,9 @@ ${renderCliSkillCommands()}
 `;
 
 /** Antigravity CLI 用户 hooks.json：named-hook map，顶层 anysearch 键只是槽位，归属按内容判。 */
-const ANTIGRAVITY_MATCHER = "call_mcp_tool|.*ans_.*|.*search_web|.*research_web|.*recall_memory|.*query_knowledge";
-const ANTIGRAVITY_CANDIDATE = {
-  PreToolUse: [{ matcher: ANTIGRAVITY_MATCHER, hooks: [{ type: "command", command: "ans-hook-antigravity PreToolUse", timeout: 5 }] }],
-  PostToolUse: [{ matcher: ANTIGRAVITY_MATCHER, hooks: [{ type: "command", command: "ans-hook-antigravity PostToolUse", timeout: 10 }] }],
-  PreInvocation: [{ type: "command", command: "ans-hook-antigravity PreInvocation", timeout: 5 }],
-  PostInvocation: [{ type: "command", command: "ans-hook-antigravity PostInvocation", timeout: 10 }],
-  Stop: [{ type: "command", command: "ans-hook-antigravity Stop", timeout: 5 }],
+const ANTIGRAVITY_NAMED_HOOKS: UnitDef = {
+  type: "json-key", id: "named:anysearch", path: ["anysearch"],
+  candidate: antigravityHookMap(ANTIGRAVITY_HOOK_UNITS),
 };
 
 // ---------------------------------------------------------------------------
@@ -194,7 +177,7 @@ export const HOSTS: Record<string, HostDef> = {
       },
       {
         scope: "project", relPath: ".claude/settings.json", format: "jsonc",
-        units: CLAUDE_HOOK_UNITS,
+        units: CLAUDE_HOOK_DEFS,
       },
     ],
   },
@@ -214,7 +197,7 @@ export const HOSTS: Record<string, HostDef> = {
       },
       {
         scope: "project", relPath: ".codebuddy/settings.json", format: "jsonc",
-        units: CODEBUDDY_HOOK_UNITS,
+        units: CODEBUDDY_HOOK_DEFS,
       },
     ],
   },
@@ -230,7 +213,7 @@ export const HOSTS: Record<string, HostDef> = {
     files: [
       {
         scope: "user", userRoot: { env: "CODEX_HOME", fallback: ".codex" }, relPath: "config.toml", format: "toml",
-        units: CODEX_FILES_UNITS,
+        units: CODEX_FILE_UNITS,
       },
     ],
   },
@@ -245,7 +228,7 @@ export const HOSTS: Record<string, HostDef> = {
     files: [
       {
         scope: "user", relPath: ".gemini/antigravity-cli/hooks.json", format: "jsonc",
-        units: [{ type: "json-key", id: "named:anysearch", path: ["anysearch"], candidate: ANTIGRAVITY_CANDIDATE }],
+        units: [ANTIGRAVITY_NAMED_HOOKS],
       },
     ],
   },

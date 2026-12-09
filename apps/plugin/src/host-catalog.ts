@@ -1,0 +1,117 @@
+// Host catalog: what each wired host's hook and MCP wiring looks like, in that
+// host's own shape.
+// Design: the protocol data lives here and `hosts.ts` keeps only the write
+// mechanics (where the file goes, which format, which ownership rule). The
+// config generator reads these same units, so the shipped templates and what
+// `ans host connect` writes cannot drift apart.
+// The four hosts do not share one schema: Claude and CodeBuddy take settings
+// JSON, Codex takes a TOML array table (the template is its JSON twin), and
+// Antigravity takes a named-hook map whose invocation events are flat handlers.
+
+import {
+  antigravityToolMatcher,
+  claudeToolMatcher,
+  codebuddyToolMatcher,
+  codexToolMatcher,
+} from "./host-matchers.js";
+
+/** One hook the host runs: event name, tool matcher, full command line, timeout. */
+export interface HookUnit {
+  event: string;
+  /** Omitted on Antigravity's invocation events: they do not match a tool. */
+  matcher?: string;
+  /** Command line the host runs: our bin plus any fixed args. */
+  command: string;
+  timeout: number;
+}
+
+export interface CommandHook {
+  type: "command";
+  command: string;
+  timeout: number;
+}
+
+export interface HookGroup {
+  matcher?: string;
+  hooks: CommandHook[];
+}
+
+export const CLAUDE_HOOK_UNITS: readonly HookUnit[] = [
+  { event: "PreToolUse", matcher: claudeToolMatcher(), command: "ans-hook-claude", timeout: 5 },
+  { event: "PostToolUse", matcher: claudeToolMatcher(), command: "ans-hook-claude", timeout: 10 },
+  { event: "SessionStart", matcher: "startup", command: "ans-hook-session-start --envelope", timeout: 5 },
+];
+
+export const CODEBUDDY_HOOK_UNITS: readonly HookUnit[] = [
+  { event: "PreToolUse", matcher: codebuddyToolMatcher(), command: "ans-hook-codebuddy", timeout: 5 },
+  { event: "PostToolUse", matcher: codebuddyToolMatcher(), command: "ans-hook-codebuddy", timeout: 10 },
+  { event: "SessionStart", matcher: "*", command: "ans-hook-codebuddy", timeout: 5 },
+];
+
+export const CODEX_HOOK_UNITS: readonly HookUnit[] = [
+  { event: "PreToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 5 },
+  { event: "PostToolUse", matcher: codexToolMatcher(), command: "ans-hook-codex", timeout: 10 },
+  { event: "SessionStart", matcher: "startup", command: "ans-hook-session-start --envelope", timeout: 5 },
+];
+
+export const ANTIGRAVITY_HOOK_UNITS: readonly HookUnit[] = [
+  { event: "PreToolUse", matcher: antigravityToolMatcher(), command: "ans-hook-antigravity PreToolUse", timeout: 5 },
+  { event: "PostToolUse", matcher: antigravityToolMatcher(), command: "ans-hook-antigravity PostToolUse", timeout: 10 },
+  { event: "PreInvocation", command: "ans-hook-antigravity PreInvocation", timeout: 5 },
+  { event: "PostInvocation", command: "ans-hook-antigravity PostInvocation", timeout: 10 },
+  { event: "Stop", command: "ans-hook-antigravity Stop", timeout: 5 },
+];
+
+/**
+ * MCP registration in Claude's `.mcp.json` and CodeBuddy's `mcp.json`. The empty
+ * env is deliberate: the MCP child inherits the host environment, so keys stay
+ * out of the config file.
+ */
+export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
+
+/** Codex registers MCP servers in `config.toml` and names its own timeout key. */
+export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
+
+/**
+ * One settings hook group. Claude, CodeBuddy, and the Codex TOML value share
+ * this group shape; each host's file shape still writes them differently.
+ */
+export function hookGroup(unit: HookUnit): HookGroup {
+  const hook: CommandHook = { type: "command", command: unit.command, timeout: unit.timeout };
+  return unit.matcher === undefined ? { hooks: [hook] } : { matcher: unit.matcher, hooks: [hook] };
+}
+
+/** `{ hooks: { Event: [group] } }` — the settings-JSON wrapper Claude and CodeBuddy use, and the Codex template's JSON twin. */
+function settingsHooks(units: readonly HookUnit[]): { hooks: Record<string, HookGroup[]> } {
+  const hooks: Record<string, HookGroup[]> = {};
+  for (const unit of units) (hooks[unit.event] ??= []).push(hookGroup(unit));
+  return { hooks };
+}
+
+/**
+ * Antigravity's named-hook map. Tool events wrap the group in `hooks[]`;
+ * invocation events are flat handlers, and that difference is the host's real
+ * schema, not a shortcut.
+ */
+export function antigravityHookMap(units: readonly HookUnit[] = ANTIGRAVITY_HOOK_UNITS): Record<string, unknown[]> {
+  const hooks: Record<string, unknown[]> = {};
+  for (const unit of units) {
+    hooks[unit.event] = [
+      unit.matcher === undefined
+        ? { type: "command", command: unit.command, timeout: unit.timeout }
+        : hookGroup(unit),
+    ];
+  }
+  return hooks;
+}
+
+export const WIRED_HOSTS = ["claude", "codex", "codebuddy", "antigravity"] as const;
+export type WiredHost = (typeof WIRED_HOSTS)[number];
+
+/** The exact object each `configs/<host>/hooks.json` template holds. */
+export const HOST_HOOK_CONFIGS: Record<WiredHost, Record<string, unknown>> = {
+  claude: settingsHooks(CLAUDE_HOOK_UNITS),
+  codex: settingsHooks(CODEX_HOOK_UNITS),
+  codebuddy: settingsHooks(CODEBUDDY_HOOK_UNITS),
+  antigravity: { anysearch: antigravityHookMap() },
+};

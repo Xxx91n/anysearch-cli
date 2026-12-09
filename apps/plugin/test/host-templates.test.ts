@@ -1,14 +1,11 @@
 // Host template checks — one test per rule, covering all four shipped
 // configs/*/hooks.json at once.
 //
-// The templates are what a user copies into a host, and the `ans host connect`
-// candidates in apps/cli/src/host-wiring/hosts.ts are what the CLI writes.
-// Design: import HOSTS from apps/cli instead of copying the connect candidates —
-// the CLI already dev-depends on this package, so declaring the reverse would
-// close a build cycle; the merge gate runs both suites.
-// The two must describe the same hooks: same event, matcher, command and
-// timeout. They drifted apart before (codebuddy kept a `node "$(npm root -g)"`
-// command while hosts.ts used ans-hook-codebuddy), and no test compared them.
+// Design: read the expected hooks from src/host-catalog.ts, the same table the
+// generator writes the templates from and the CLI takes its connect candidates
+// from. The CLI's own write tests keep matcher literals (host-wiring.test.ts):
+// that is the on-disk contract, and importing the catalog there would compare
+// the table with itself.
 //
 // The comparison normalizes both sides to { event: [{ matcher?, hooks: [...] }] }:
 // the Codex candidates live in a TOML array table, the Antigravity template is
@@ -20,7 +17,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HOSTS } from "../../cli/src/host-wiring/hosts.ts";
+import { HOST_HOOK_CONFIGS, WIRED_HOSTS, type HookGroup, type WiredHost } from "../src/host-catalog.ts";
 
 let passed = 0;
 let failed = 0;
@@ -55,17 +52,22 @@ function templateHostIds(): string[] {
   return readdirSync(CONFIGS).filter((name) => existsSync(join(CONFIGS, name, "hooks.json"))).sort();
 }
 
-/** Event map of one template, whether it is `{hooks:{...}}` or a named-hook map `{"<name>":{...}}`. */
-function templateEvents(hostId: string): Record<string, unknown[]> {
-  const cfg = JSON.parse(readFileSync(join(CONFIGS, hostId, "hooks.json"), "utf8"));
-  if (cfg.hooks && typeof cfg.hooks === "object" && !Array.isArray(cfg.hooks)) return cfg.hooks;
-  const names = Object.keys(cfg);
-  assert.equal(names.length, 1, hostId + ": a named-hook map must hold exactly one hook name");
-  return cfg[names[0]];
+type Handler = { type: string; command: string; timeout: number };
+
+function isHookEventMap(value: unknown): value is Record<string, unknown[]> {
+  return !!value && typeof value === "object" && !Array.isArray(value) &&
+    Object.values(value).every((entries) => Array.isArray(entries) && entries.length > 0);
 }
 
-type Handler = { type: string; command: string; timeout: number };
-type HookGroup = { matcher?: string; hooks: Handler[] };
+/** Event map of one config, whether it is `{hooks:{...}}` or a named-hook map `{"<name>":{...}}`. */
+function configEvents(config: Record<string, unknown>, label: string): Record<string, unknown[]> {
+  if (isHookEventMap(config.hooks)) return config.hooks;
+  const names = Object.keys(config);
+  assert.equal(names.length, 1, label + ": a named-hook map must hold exactly one hook name");
+  const events = config[names[0]];
+  assert.ok(isHookEventMap(events), label + ": the named hook must map every event to entries");
+  return events;
+}
 
 /** Templates and candidates both use matcher groups with `hooks[]` for tool events and flat handlers for the rest. */
 function normalizeGroup(entry: any): HookGroup {
@@ -75,39 +77,22 @@ function normalizeGroup(entry: any): HookGroup {
   return { hooks: [entry] };
 }
 
+function hookGroups(config: Record<string, unknown>, label: string): Record<string, HookGroup[]> {
+  const out: Record<string, HookGroup[]> = {};
+  for (const [event, entries] of Object.entries(configEvents(config, label))) {
+    assert.ok(Array.isArray(entries) && entries.length > 0, label + "." + event + ": entries required");
+    out[event] = (entries as unknown[]).map(normalizeGroup);
+  }
+  return out;
+}
+
 function templateHookGroups(hostId: string): Record<string, HookGroup[]> {
-  const out: Record<string, HookGroup[]> = {};
-  for (const [event, entries] of Object.entries(templateEvents(hostId))) {
-    assert.ok(Array.isArray(entries) && entries.length > 0, hostId + "." + event + ": entries required");
-    out[event] = entries.map(normalizeGroup);
-  }
-  return out;
+  const cfg = JSON.parse(readFileSync(join(CONFIGS, hostId, "hooks.json"), "utf8"));
+  return hookGroups(cfg, "configs/" + hostId + "/hooks.json");
 }
 
-function isHookEventMap(value: unknown): value is Record<string, unknown[]> {
-  return !!value && typeof value === "object" && !Array.isArray(value) &&
-    Object.values(value).every((entries) => Array.isArray(entries) && entries.length > 0);
-}
-
-function candidateHookGroups(hostId: string): Record<string, HookGroup[]> {
-  const host = HOSTS[hostId];
-  assert.ok(host, "hosts.ts HOSTS has no " + hostId + " — the template would have nowhere to connect");
-  const out: Record<string, HookGroup[]> = {};
-  const add = (event: string, group: HookGroup) => (out[event] ??= []).push(group);
-  for (const file of host.files) {
-    for (const unit of file.units) {
-      if (unit.type === "json-hook-array") {
-        add(String(unit.path[unit.path.length - 1]), normalizeGroup(unit.candidate));
-      } else if (unit.type === "toml-array-table") {
-        add(unit.name.split(".").pop(), normalizeGroup(unit.candidate));
-      } else if (unit.type === "json-key" && isHookEventMap(unit.candidate)) {
-        for (const [event, entries] of Object.entries(unit.candidate)) {
-          for (const entry of entries) add(event, normalizeGroup(entry));
-        }
-      }
-    }
-  }
-  return out;
+function catalogHookGroups(hostId: WiredHost): Record<string, HookGroup[]> {
+  return hookGroups(HOST_HOOK_CONFIGS[hostId], "host-catalog " + hostId);
 }
 
 function eachHandler(visit: (hostId: string, event: string, handler: Handler) => void) {
@@ -119,8 +104,7 @@ function eachHandler(visit: (hostId: string, event: string, handler: Handler) =>
 }
 
 test("every wired host has a template, and every template has a wired host", () => {
-  const wired = Object.values(HOSTS).filter((host) => host.tier === "wired").map((host) => host.id).sort();
-  assert.deepEqual(templateHostIds(), wired,
+  assert.deepEqual(templateHostIds(), [...WIRED_HOSTS].sort(),
     "every wired host needs a template; instruction hosts have no hook template");
 });
 
@@ -147,10 +131,21 @@ test("every template command is the host's own adapter or bin", () => {
   });
 });
 
-test("shipped hook entries match the hosts.ts connect candidates", () => {
+test("shipped hook entries match the host catalog", () => {
   for (const hostId of templateHostIds()) {
-    assert.deepEqual(templateHookGroups(hostId), candidateHookGroups(hostId),
-      "configs/" + hostId + "/hooks.json and HOSTS." + hostId + " describe different hooks");
+    assert.deepEqual(templateHookGroups(hostId), catalogHookGroups(hostId as WiredHost),
+      "configs/" + hostId + "/hooks.json and the host catalog describe different hooks");
+  }
+});
+
+test("the catalog subpath is exported and published", () => {
+  const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "package.json"), "utf8"));
+  assert.deepEqual(pkg.exports["./host-catalog"], {
+    types: "./src/host-catalog.ts",
+    default: "./dist/host-catalog.cjs",
+  });
+  for (const file of ["src/host-catalog.ts", "src/host-matchers.ts"]) {
+    assert.ok(pkg.files.includes(file), file + " backs the catalog types; add it to files[] so the tarball carries it");
   }
 });
 

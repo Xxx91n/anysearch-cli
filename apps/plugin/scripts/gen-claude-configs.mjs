@@ -1,78 +1,50 @@
-// Single-source generator for the Claude Code integration artifacts.
+// Single-source generator for the host hook templates and the Claude plugin
+// skeleton.
 //
-// Emits, from ONE spec:
-// configs/claude/hooks.json — .claude/settings.json variant. Commands use
-// the package's global bin shims
-// (ans-hook-claude / ans-hook-session-start),
-// which resolve via PATH on every OS — no
-// absolute paths, no ${CLAUDE_PLUGIN_*} vars.
-// hooks/hooks.json — plugin-skeleton variant. Commands reference
-// ${CLAUDE_PLUGIN_ROOT}/dist/... (experimental:
-// CLAUDE_PLUGIN_ROOT expansion is broken on
-// Windows — upstream issue #16116).
+// Emits, from apps/plugin/src/host-catalog.ts:
+// configs/claude/hooks.json, configs/codex/hooks.json,
+// configs/codebuddy/hooks.json, configs/antigravity/hooks.json — the copies a
+// user pastes into each host, each in that host's own shape.
+// hooks/hooks.json — Claude plugin-skeleton variant. Commands reference
+// ${CLAUDE_PLUGIN_ROOT}/dist/... (experimental: CLAUDE_PLUGIN_ROOT expansion is
+// broken on Windows — upstream issue #16116).
 // .claude-plugin/plugin.json — plugin manifest (name required; hooks +
 // mcpServers point at the sibling files).
 // .mcp.json — plugin's MCP server wiring (ans-mcp bin).
 //
-// Regenerate after changing the spec: node scripts/gen-claude-configs.mjs
+// Run it through tsx: `pnpm -C apps/plugin gen:configs`.
 // Drift is caught by test/config-drift.test.ts: it regenerates into a temp dir
 // and compares every emitted file with the version in HEAD.
 
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CLAUDE_HOOK_UNITS, HOST_HOOK_CONFIGS } from "../src/host-catalog.ts";
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "package.json"), "utf8"));
 
-// ---- single source of truth -----------------------------------------------
-const HOOKS_SPEC = [
-  { event: "PreToolUse", matcher: ".*", target: "dist/hooks/adapters/claude.cjs", bin: "ans-hook-claude", timeout: 5 },
-  { event: "PostToolUse", matcher: ".*", target: "dist/hooks/adapters/claude.cjs", bin: "ans-hook-claude", timeout: 10 },
-  // --envelope selects the hookSpecificOutput output shape in session-start.cjs;
-  // why the hosts need it is documented there. Without the flag the bin prints
-  // bare additionalContext, which is what a host wired by hand gets.
-  { event: "SessionStart", matcher: "startup", target: "dist/hooks/session-start.cjs", bin: "ans-hook-session-start", args: "--envelope", timeout: 5 },
-];
-
-// Codex hooks spec — verified on codex-cli 0.142.5:
-// * official schema { "<Event>": [{ matcher, hooks: [{type,command,timeout}] }] }
-// (the old {name,command,args} shape silently registers zero hooks).
-// * matcher is a FULL-MATCH regex — "mcp__anysearch__" never matches
-// "mcp__anysearch__search_web"; use a suffix-anchored pattern.
-// * commands resolve via global bin shims (ans-hook-codex /
-// ans-hook-session-start); ${CODEX_PLUGIN_DIR} does not exist.
-const CODEX_ANS_MATCHER = ".*(search_web|research_web|recall_memory|query_knowledge|ans_chat)$";
-const CODEX_HOOKS_SPEC = [
-  { event: "PreToolUse", matcher: CODEX_ANS_MATCHER, bin: "ans-hook-codex", timeout: 5 },
-  { event: "PostToolUse", matcher: CODEX_ANS_MATCHER, bin: "ans-hook-codex", timeout: 10 },
-  { event: "SessionStart", matcher: "startup", bin: "ans-hook-session-start", args: "--envelope", timeout: 5 },
-];
 const MCP_SERVER_NAME = "anysearch";
 const MCP_COMMAND = "ans-mcp"; // global bin of @anysearch-cli/mcp
 
-// ---- emitters ---------------------------------------------------------------
-function settingsHooks(spec = HOOKS_SPEC) {
-  const hooks = {};
-  for (const h of spec) {
-    (hooks[h.event] ??= []).push({
-      matcher: h.matcher,
-      hooks: [{ type: "command", command: h.args ? `${h.bin} ${h.args}` : h.bin, timeout: h.timeout }],
-    });
-  }
-  return { hooks };
-}
+// The plugin skeleton runs the built hook files under the plugin root. Map the
+// catalog's bin to the file this package builds for it.
+const PLUGIN_TARGETS = {
+  "ans-hook-claude": "dist/hooks/adapters/claude.cjs",
+  "ans-hook-session-start": "dist/hooks/session-start.cjs",
+};
 
+// ---- emitters ---------------------------------------------------------------
 function pluginHooks() {
   const hooks = {};
-  for (const h of HOOKS_SPEC) {
-    (hooks[h.event] ??= []).push({
-      matcher: h.matcher,
-      hooks: [{
-        type: "command",
-        command: `node "\${CLAUDE_PLUGIN_ROOT}/${h.target}"${h.args ? ` ${h.args}` : ""}`,
-        timeout: h.timeout,
-      }],
+  for (const unit of CLAUDE_HOOK_UNITS) {
+    const [bin, ...args] = unit.command.split(" ");
+    const target = PLUGIN_TARGETS[bin];
+    if (!target) throw new Error("no plugin build target for " + bin);
+    const command = `node "\${CLAUDE_PLUGIN_ROOT}/${target}"` + (args.length > 0 ? " " + args.join(" ") : "");
+    (hooks[unit.event] ??= []).push({
+      matcher: unit.matcher,
+      hooks: [{ type: "command", command, timeout: unit.timeout }],
     });
   }
   return { hooks };
@@ -102,8 +74,10 @@ function pluginMcp() {
 // without touching the source tree).
 const OUT_ROOT = process.env.ANS_GEN_OUT || PLUGIN_ROOT;
 const out = [
-  ["configs/claude/hooks.json", settingsHooks()],
-  ["configs/codex/hooks.json", settingsHooks(CODEX_HOOKS_SPEC)],
+  ["configs/claude/hooks.json", HOST_HOOK_CONFIGS.claude],
+  ["configs/codex/hooks.json", HOST_HOOK_CONFIGS.codex],
+  ["configs/codebuddy/hooks.json", HOST_HOOK_CONFIGS.codebuddy],
+  ["configs/antigravity/hooks.json", HOST_HOOK_CONFIGS.antigravity],
   ["hooks/hooks.json", pluginHooks()],
   [".claude-plugin/plugin.json", pluginManifest()],
   [".mcp.json", pluginMcp()],
