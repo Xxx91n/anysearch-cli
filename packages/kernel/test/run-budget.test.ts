@@ -31,6 +31,7 @@ class FakeLedger implements BudgetLedgerPort {
   throwOnReserveCalls = false;
   unowned = false;
   failSettleTokens = false;
+  failSettleUsd = false;
   failInitBudget = false;
   reclaimed = 0;
   capsCleared = 0;
@@ -58,6 +59,7 @@ class FakeLedger implements BudgetLedgerPort {
     return true;
   }
   settleUsd(_id: string, _reserved: number, actual: number): void {
+    if (this.failSettleUsd) throw new Error("ledger locked");
     this.ops.push(`settleUsd:${actual}`);
     this.usdWrites.push(actual);
   }
@@ -287,6 +289,55 @@ test("drainLateSettlement keeps a still-running tail pending for the next caller
     { reserved: 1500, actual: 800 },
     { reserved: 0, actual: 100 },
   ]);
+});
+
+test("a failed late write keeps the books until a drain reports it once", async () => {
+  const ledger = new FakeLedger();
+  const budget = cycle(ledger);
+  const run = usage(800);
+
+  budget.reserveRun(estimate(1000, 500));
+  let releasePrompt: () => void = () => {};
+  const latePrompt = new Promise<void>((resolve) => { releasePrompt = resolve; });
+  budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: false, latePrompt }, () => ({
+    run,
+    compaction: noUsage(),
+  }));
+
+  ledger.failSettleTokens = true;
+  run.totalTokens = 900;
+  releasePrompt();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // The write failed and nobody has been told: these books must not be pruned.
+  assert.equal(budget.needsDrain(), true);
+  assert.equal(await budget.drainLateSettlement(1000), "failed");
+  assert.equal(budget.needsDrain(), false);
+  assert.equal(await budget.drainLateSettlement(1000), "settled");
+});
+
+test("a late dollar write that fails is reported, not silently dropped", async () => {
+  const ledger = new FakeLedger();
+  const budget = cycle(ledger);
+  const run = usage(800, 0.4);
+
+  budget.reserveRun(estimate(1000, 500));
+  let releasePrompt: () => void = () => {};
+  const latePrompt = new Promise<void>((resolve) => { releasePrompt = resolve; });
+  budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: false, latePrompt }, () => ({
+    run,
+    compaction: noUsage(),
+  }));
+
+  // Tokens land, dollars do not: the row is still not final.
+  ledger.failSettleUsd = true;
+  run.totalTokens = 900;
+  run.costUsd = 0.55;
+  releasePrompt();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(budget.needsDrain(), true);
+  assert.equal(await budget.drainLateSettlement(1000), "failed");
 });
 
 test("drainLateSettlement answers settled when no run left a tail", async () => {

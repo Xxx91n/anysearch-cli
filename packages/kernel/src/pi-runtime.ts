@@ -1225,8 +1225,8 @@ export class PiAgentRuntime {
       form: budgetForm,
       questionWritten: () => questionWritten,
     });
-    // Keep an earlier run's books while its late write is still in flight: the
-    // drain reads every one of them, not just the newest.
+    // Keep an earlier run's books while its late write is in flight, or failed
+    // and nobody has been told yet: the drain reads every one of them.
     this.runBudgets = this.runBudgets.filter((books) => books.needsDrain());
     this.runBudgets.push(budget);
 

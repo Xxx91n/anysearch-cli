@@ -309,7 +309,7 @@ export class RunBudgetCycle {
         reportBudgetFault("call settlement", e);
       }
     }
-    if (this.runLevel && !input.promptStopped && input.latePrompt) this.scheduleLate(input.latePrompt, readUsage);
+    if (this.books && !input.promptStopped && input.latePrompt) this.scheduleLate(input.latePrompt, readUsage);
   }
 
   /**
@@ -378,10 +378,13 @@ export class RunBudgetCycle {
     this.latePending = true;
     const settleDelta = (): void => {
       const usage = readUsage();
-      this.lateWriteFailed = !this.settleTokenDelta(usage.run.totalTokens + usage.compaction.totalTokens);
+      const tokensOk = this.settleTokenDelta(usage.run.totalTokens + usage.compaction.totalTokens);
       // The late chunk can carry dollars too; the delta makes this a no-op when
       // nothing new arrived.
-      this.settleUsdUpTo(usage.run.costUsd + usage.compaction.costUsd);
+      const usdOk = this.settleUsdUpTo(usage.run.costUsd + usage.compaction.costUsd);
+      // Both dimensions count: a swallowed dollar failure would let the book be
+      // pruned while that spend was never written.
+      this.lateWriteFailed = !tokensOk || !usdOk;
     };
     this.lateSettlement = prompt.then(settleDelta, settleDelta).then(
       // The write landed: a host that never drains must still see it as done,
@@ -446,17 +449,22 @@ export class RunBudgetCycle {
    * USD is settle-only and books only what has not been written yet. A per-call
    * run never comes here: each request settles its own cost, and booking the
    * run's whole cost again would charge the same money twice.
+   *
+   * False means a write failed, so a caller about to close the row must wait
+   * instead of calling it final.
    */
-  private settleUsdUpTo(amount: number): void {
+  private settleUsdUpTo(amount: number): boolean {
     const scope = this.books;
-    if (!scope) return;
+    if (!scope) return true;
     const delta = Math.round((amount - this.settledUsd) * 1e9) / 1e9;
-    if (!(delta > 0)) return;
+    if (!(delta > 0)) return true;
     try {
       scope.ledger.settleUsd(scope.id, 0, delta);
       this.settledUsd = amount;
+      return true;
     } catch (e) {
       reportBudgetFault("usd settlement", e);
+      return false;
     }
   }
 

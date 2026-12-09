@@ -547,6 +547,19 @@ async function main() {
       "drain: a run that started during the wait keeps its books for the next drain");
     (runtime as any).runBudgets = [books];
 
+    // #973: a late write that failed is reported once, then the book retires.
+    const failedBook = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (failedBook as any).lateSettlement = Promise.resolve();
+    (failedBook as any).lateWriteFailed = true;
+    (runtime as any).runBudgets = [failedBook];
+    assert(await runtime.drainLateSettlement(50) === "failed",
+      "drain: a late write that failed reports failed, not settled");
+    assert((runtime as any).runBudgets.length === 0,
+      "drain: the reported failure retires the book instead of keeping it forever");
+    assert(await runtime.drainLateSettlement(50) === "settled",
+      "drain: a reported failure is not repeated on the next call");
+    (runtime as any).runBudgets = [books];
+
     // A tail that lands inside the window: settled, and the handle is cleared.
     let release: () => void = () => {};
     const landing = new Promise<void>((resolve) => { release = resolve; });
