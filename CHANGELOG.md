@@ -1,3 +1,17 @@
+## Unreleased — #976: MCP 退出先写结束再关库，stdin 关闭也排空
+
+一句话说清：**`ans-mcp` 退出时先写进程记录的结束行，再把 SQLite 句柄关干净。`end()` 走的是登记表自己那条连接，而那条连接也在排空表里——先排空会把它关掉，结束行就永远写不进去。关 stdin、三个信号、启动失败三条路走同一个顺序。**
+
+### Changed
+
+- **`apps/mcp/src/exit-drain.ts`**：三条退出路共用 `drainExit()`——先 `processRecord.end()`，再 `runTeardown()`。和 CLI 退出路径同一顺序：记录写在前（它要用的登记表连接在排空表里），固定代价是库被锁时 `end()` 最多等 busy_timeout 5 秒，换来记录不丢。
+- **`apps/mcp/src/index.ts`**：`main().catch` 也先 `drainExit()` 再 `process.exit(1)`，不再单独调 `processRecord?.end()`。
+
+### Tests
+
+- 新增 `apps/mcp/test/shutdown.test.ts`（子进程 fixture `test/fixtures/shutdown-child.ts`）：真起 stdio 子进程，用 `createHostEngine` 装配、`registerMcpProcess` 开真实进程记录、`registerExitDrain` 接线；关 stdin 和 SIGTERM 两条路都断言 `pendingTeardowns() === 0`、排空时记录已结束，并在子进程退出后读库确认 `process_records.ended_at` 不是 NULL。
+- `apps/mcp/test/exit-drain.test.ts` 的断言改成先写结束、后排空。
+
 ## Unreleased — #975: CLI 和 MCP 共用一份引擎启动，领域统一按 name
 
 一句话说清：**以前 CLI 和 MCP 各写一遍引擎启动，连「没声明领域时叫什么」都对不上；现在两边都走 kernel 的 `createHostEngine` / `createEngineForActiveDomain`，`ans search` 和 MCP 没声明领域时也会读 `domains/default.toml`。**
