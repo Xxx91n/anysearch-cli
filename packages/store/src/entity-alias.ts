@@ -292,6 +292,130 @@ export function undoAliasRow(db: Database.Database, logId: number): boolean {
 }
 
 /**
+ * Declare that two surface forms name the same object.
+ *
+ * This is the operator's path and it takes effect at once — no model call, no
+ * review. The other side is attached as an alias of whichever entity already
+ * exists; when neither exists yet, this refuses instead of inventing an object
+ * (the ticket does not ask this path to create entities).
+ *
+ * Why two arguments instead of a table: the ticket's requirement is
+ * traceability, and recording one row per declaration in `entity_merge_log`
+ * with evidence 'manual' is exactly that. `ans entity alias <a> <b>` is the
+ * CLI face.
+ */
+export function declareEntityAlias(
+  db: Database.Database,
+  a: string,
+  b: string,
+): { ok: boolean; entityId?: number; logId?: number; error?: string } {
+  const aNorm = normalizeEntityName(a);
+  const bNorm = normalizeEntityName(b);
+  if (aNorm.length < 2 || bNorm.length < 2) return { ok: false, error: "both names need at least 2 characters" };
+  if (aNorm === bNorm) return { ok: false, error: "the two names are the same after normalization" };
+  const live = loadLiveEntities(db);
+  const aEntity = findEntityForForm(live, aNorm);
+  const bEntity = findEntityForForm(live, bNorm);
+  if (aEntity && bEntity && aEntity.id !== bEntity.id) {
+    return { ok: false, error: "both names already belong to different live entities; merge them with `ans entity merge <fromId> <toId>` instead" };
+  }
+  // #277: when neither name is known yet, the declaration still has to land.
+  // The rule extraction never produces a Han name (its identifier channel is
+  // Latin-only), so a knowledge base written entirely in Chinese has no entity
+  // row for 甲公司 at all — and refusing here would make the operator's own
+  // mapping unusable in exactly the case the ticket is about.
+  //
+  // The Latin side becomes the entity's name when it is available: it is the
+  // form the identity is usually first asserted with, and it keeps the display
+  // name readable.
+  let target = aEntity ?? bEntity;
+  if (!target) {
+    const display = scriptOf(a) === "latin" ? a : scriptOf(b) === "latin" ? b : a;
+    const norm = normalizeEntityName(display);
+    try {
+      const info = db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
+      target = { id: Number(info.lastInsertRowid), name: display, nameNorm: norm, type: "declared", aliases: [] };
+    } catch {
+      const again = findEntityForForm(loadLiveEntities(db), norm);
+      if (!again) return { ok: false, error: "could not create the entity for " + display };
+      target = again;
+    }
+  }
+  // Which name becomes the alias: the one that is not already one of this
+  // entity's own forms. Comparing against `nameNorm` alone was wrong the moment
+  // an alias existed — declaring 甲公司/阿克米 on an entity whose name is `acme`
+  // matched neither side and re-appended 甲公司, while 阿克米 was never stored.
+  const targetForms = new Set([target.nameNorm, ...target.aliases]);
+  const aliasNorm = targetForms.has(aNorm) ? bNorm : aNorm;
+  if (targetForms.has(aliasNorm)) {
+    // Both names already resolve here; the declaration is already in force.
+    const logId = logDeclaredAlias(db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended: false });
+    return { ok: true, entityId: target.id, logId };
+  }
+  const appended = appendAlias(db, target.id, aliasNorm);
+  const logId = logDeclaredAlias(db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended });
+  return { ok: true, entityId: target.id, logId };
+}
+
+/**
+ * Apply an operator-declared mapping table (`[entityAliases]` in the Active
+ * Domain TOML).
+ *
+ * Every name on one list is tied to one entity, so the whole list resolves to
+ * a single object. Nothing here calls a model and nothing waits for review:
+ * the operator wrote it down, and that is the evidence. Idempotent — applying
+ * the same table twice writes no second log row.
+ *
+ * Names already owned by two DIFFERENT live entities are skipped and reported:
+ * that is a genuine conflict (the same name claimed by two objects), and
+ * silently merging them would destroy one of them without a snapshot.
+ */
+export function applyDeclaredAliases(
+  db: Database.Database,
+  table: Record<string, string[]> | undefined,
+): { applied: number; skipped: Array<{ group: string; reason: string }> } {
+  const out: { applied: number; skipped: Array<{ group: string; reason: string }> } = { applied: 0, skipped: [] };
+  if (!table) return out;
+  for (const [group, names] of Object.entries(table)) {
+    if (!Array.isArray(names) || names.length < 2) continue;
+    const live = loadLiveEntities(db);
+    const owners = names
+      .map((n) => findEntityForForm(live, normalizeEntityName(n)))
+      .filter((e): e is LiveEntityRow => e !== undefined);
+    const distinct = new Set(owners.map((e) => e.id));
+    if (distinct.size > 1) {
+      out.skipped.push({ group, reason: "the names already belong to different live entities; merge them first with ans entity merge" });
+      continue;
+    }
+    // The entity this list resolves to: the one already known, or a new row
+    // named after the first name in the list (the operator's own ordering is
+    // the display order they chose).
+    let targetId = owners[0]?.id;
+    if (targetId === undefined) {
+      const display = names[0]!.trim();
+      const norm = normalizeEntityName(display);
+      try {
+        const info = db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
+        targetId = Number(info.lastInsertRowid);
+      } catch {
+        const again = findEntityForForm(loadLiveEntities(db), norm);
+        if (!again) { out.skipped.push({ group, reason: "could not create the entity for " + display }); continue; }
+        targetId = again.id;
+      }
+    }
+    for (const name of names) {
+      const norm = normalizeEntityName(name);
+      if (norm === normalizeEntityName(owners[0]?.nameNorm ?? names[0]!)) continue;
+      if (appendAlias(db, targetId, norm)) {
+        logDeclaredAlias(db, norm, targetId, "declared-config", { group });
+        out.applied += 1;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Which known object does this query name?
  *
  * A Latin form matches on a word boundary ("acme" must not match "acmes"),
@@ -439,6 +563,29 @@ export function listUnresolvedEntityMemories(db: Database.Database): UnresolvedE
       .get(r.session_id, "%\"memoryId\":" + r.id + "%") as { payload: string } | undefined)?.payload ?? "",
     createdAt: r.created_at,
   }));
+}
+
+/**
+ * Resolve an "object undetermined" record by hand: `keep` clears the mark so
+ * the record takes part in recall again, `drop` leaves it out permanently.
+ *
+ * This is the exit the ticket requires for the mark — without it the flag
+ * would only ever accumulate, and a permanently excluded record is a silent
+ * data loss dressed as a safety feature.
+ */
+export function resolveUnresolvedEntityMemory(
+  db: Database.Database,
+  id: number,
+  action: "keep" | "drop",
+): { ok: boolean; error?: string } {
+  const row = db
+    .prepare("SELECT id FROM retrieval_results WHERE id = ? AND quarantine = ?")
+    .get(id, UNRESOLVED_ENTITY_MARK) as { id: number } | undefined;
+  if (!row) return { ok: false, error: "record is not marked as object-undetermined" };
+  db
+    .prepare("UPDATE retrieval_results SET quarantine = ? WHERE id = ?")
+    .run(action === "keep" ? null : "resolved_drop", id);
+  return { ok: true };
 }
 
 /**

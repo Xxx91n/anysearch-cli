@@ -42,6 +42,9 @@ import { MemoryFusion, type ArmProvenance, type MemoryHit } from "./memory-fusio
 export type { ArmProvenance, MemoryHit } from "./memory-fusion.js";
 import { extractEntityCandidates, normalizeEntityName, scriptOf, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES } from "./entity.js";
 import {
+  applyDeclaredAliases,
+  declareEntityAlias,
+  resolveUnresolvedEntityMemory,
   findEntityForForm,
   appendAlias,
   logDeclaredAlias,
@@ -1723,52 +1726,7 @@ export class SqliteSessionStore implements SessionStore {
    * CLI face.
    */
   public declareEntityAlias(a: string, b: string): { ok: boolean; entityId?: number; logId?: number; error?: string } {
-    const aNorm = normalizeEntityName(a);
-    const bNorm = normalizeEntityName(b);
-    if (aNorm.length < 2 || bNorm.length < 2) return { ok: false, error: "both names need at least 2 characters" };
-    if (aNorm === bNorm) return { ok: false, error: "the two names are the same after normalization" };
-    const live = this.liveEntities();
-    const aEntity = findEntityForForm(live, aNorm);
-    const bEntity = findEntityForForm(live, bNorm);
-    if (aEntity && bEntity && aEntity.id !== bEntity.id) {
-      return { ok: false, error: "both names already belong to different live entities; merge them with `ans entity merge <fromId> <toId>` instead" };
-    }
-    // #277: when neither name is known yet, the declaration still has to land.
-    // The rule extraction never produces a Han name (its identifier channel is
-    // Latin-only), so a knowledge base written entirely in Chinese has no entity
-    // row for 甲公司 at all — and refusing here would make the operator's own
-    // mapping unusable in exactly the case the ticket is about.
-    //
-    // The Latin side becomes the entity's name when it is available: it is the
-    // form the identity is usually first asserted with, and it keeps the display
-    // name readable.
-    let target = aEntity ?? bEntity;
-    if (!target) {
-      const display = scriptOf(a) === "latin" ? a : scriptOf(b) === "latin" ? b : a;
-      const norm = normalizeEntityName(display);
-      try {
-        const info = this.db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
-        target = { id: Number(info.lastInsertRowid), name: display, nameNorm: norm, type: "declared", aliases: [] };
-      } catch {
-        const again = findEntityForForm(this.liveEntities(), norm);
-        if (!again) return { ok: false, error: "could not create the entity for " + display };
-        target = again;
-      }
-    }
-    // Which name becomes the alias: the one that is not already one of this
-    // entity's own forms. Comparing against `nameNorm` alone was wrong the moment
-    // an alias existed — declaring 甲公司/阿克米 on an entity whose name is `acme`
-    // matched neither side and re-appended 甲公司, while 阿克米 was never stored.
-    const targetForms = new Set([target.nameNorm, ...target.aliases]);
-    const aliasNorm = targetForms.has(aNorm) ? bNorm : aNorm;
-    if (targetForms.has(aliasNorm)) {
-      // Both names already resolve here; the declaration is already in force.
-      const logId = logDeclaredAlias(this.db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended: false });
-      return { ok: true, entityId: target.id, logId };
-    }
-    const appended = appendAlias(this.db, target.id, aliasNorm);
-    const logId = logDeclaredAlias(this.db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended });
-    return { ok: true, entityId: target.id, logId };
+    return declareEntityAlias(this.db, a, b);
   }
 
   /** Every alias and its stated reason; `pendingOnly` is the review queue. */
@@ -1792,45 +1750,7 @@ export class SqliteSessionStore implements SessionStore {
   public applyDeclaredAliases(
     table: Record<string, string[]> | undefined,
   ): { applied: number; skipped: Array<{ group: string; reason: string }> } {
-    const out: { applied: number; skipped: Array<{ group: string; reason: string }> } = { applied: 0, skipped: [] };
-    if (!table) return out;
-    for (const [group, names] of Object.entries(table)) {
-      if (!Array.isArray(names) || names.length < 2) continue;
-      const live = this.liveEntities();
-      const owners = names
-        .map((n) => findEntityForForm(live, normalizeEntityName(n)))
-        .filter((e): e is LiveEntityRow => e !== undefined);
-      const distinct = new Set(owners.map((e) => e.id));
-      if (distinct.size > 1) {
-        out.skipped.push({ group, reason: "the names already belong to different live entities; merge them first with ans entity merge" });
-        continue;
-      }
-      // The entity this list resolves to: the one already known, or a new row
-      // named after the first name in the list (the operator's own ordering is
-      // the display order they chose).
-      let targetId = owners[0]?.id;
-      if (targetId === undefined) {
-        const display = names[0]!.trim();
-        const norm = normalizeEntityName(display);
-        try {
-          const info = this.db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
-          targetId = Number(info.lastInsertRowid);
-        } catch {
-          const again = findEntityForForm(this.liveEntities(), norm);
-          if (!again) { out.skipped.push({ group, reason: "could not create the entity for " + display }); continue; }
-          targetId = again.id;
-        }
-      }
-      for (const name of names) {
-        const norm = normalizeEntityName(name);
-        if (norm === normalizeEntityName(owners[0]?.nameNorm ?? names[0]!)) continue;
-        if (appendAlias(this.db, targetId, norm)) {
-          logDeclaredAlias(this.db, norm, targetId, "declared-config", { group });
-          out.applied += 1;
-        }
-      }
-    }
-    return out;
+    return applyDeclaredAliases(this.db, table);
   }
 
   /** Records whose object could not be determined, with the reason. */
@@ -1847,14 +1767,7 @@ export class SqliteSessionStore implements SessionStore {
    * data loss dressed as a safety feature.
    */
   public resolveUnresolvedEntityMemory(id: number, action: "keep" | "drop"): { ok: boolean; error?: string } {
-    const row = this.db
-      .prepare("SELECT id FROM retrieval_results WHERE id = ? AND quarantine = ?")
-      .get(id, UNRESOLVED_ENTITY_MARK) as { id: number } | undefined;
-    if (!row) return { ok: false, error: "record is not marked as object-undetermined" };
-    this.db
-      .prepare("UPDATE retrieval_results SET quarantine = ? WHERE id = ?")
-      .run(action === "keep" ? null : "resolved_drop", id);
-    return { ok: true };
+    return resolveUnresolvedEntityMemory(this.db, id, action);
   }
 
   /**
