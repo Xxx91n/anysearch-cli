@@ -22,6 +22,7 @@
 // Design: repo-local configs only — only `.agents/hooks.json` and
 // `.claude/settings.json` are committed; user global host configs are untouched.
 // Design: shell inspection is a lightweight tripwire for accidental writes —
+// pre-execution patch scans read on-disk patch files before the command runs;
 // deterministic CI (`scripts/check-docs-hygiene.mjs`) remains the hard backstop.
 
 import fs from "node:fs";
@@ -232,22 +233,29 @@ function matchProtectedOrAncestor(rawPath, baseDir, repoRoot) {
   return null;
 }
 
+function isPathWithin(targetPath, dirPath) {
+  const realTarget = realpathBestEffort(targetPath);
+  const realDir = realpathBestEffort(dirPath);
+  const rel = path.relative(realDir, realTarget);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+}
+
 function isInsideRepo(dirPath, repoRoot) {
   const info = normalizeRelativeToRoot(dirPath, repoRoot, repoRoot);
   return info !== null;
 }
 
-function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoRoot = false, fileBaseDir = baseDir } = {}) {
-  if (!isInsideRepo(baseDir, repoRoot)) return;
+function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { fileBaseDir = baseDir, scopeDir = null } = {}) {
+  if (!isInsideRepo(baseDir, repoRoot)) return true;
   const patchFile = path.isAbsolute(toPosixSlashes(patchArg))
     ? path.resolve(toPosixSlashes(patchArg))
     : path.resolve(fileBaseDir, toPosixSlashes(patchArg));
   try {
     const stat = fs.statSync(patchFile);
-    if (!stat.isFile()) return;
+    if (!stat.isFile()) return false;
     if (stat.size > 1024 * 1024) {
-      process.stderr.write(`[doc-guard] patch file exceeds 1MB scan limit (${patchArg}); skipping scan.\n`);
-      return;
+      process.stderr.write(`[doc-guard] patch file exceeds 1MB scan limit (${patchArg}); requesting confirmation.\n`);
+      return false;
     }
     const body = fs.readFileSync(patchFile, "utf8");
     const diffPathRe = /^(?:\+\+\+|---)\s+(?:[ab]\/)?([^\t\r\n]+)|^rename (?:from|to)\s+([^\r\n]+)/gm;
@@ -255,14 +263,19 @@ function scanUnifiedDiffFile(patchArg, baseDir, repoRoot, matched, { preferRepoR
     while ((dm = diffPathRe.exec(body)) !== null) {
       const candidate = (dm[1] ?? dm[2] ?? "").trim();
       if (!candidate || candidate === "/dev/null") continue;
-      // `git apply` resolves patch paths from repo root; `patch` resolves from cwd.
-      const hit = preferRepoRoot
-        ? (matchProtectedPath(candidate, repoRoot, repoRoot) ?? matchProtectedPath(candidate, baseDir, repoRoot))
-        : matchProtectedPath(candidate, baseDir, repoRoot);
+      let hit = matchProtectedPath(candidate, baseDir, repoRoot);
+      // In `git apply` from a subdirectory without `--directory`, Git also accepts
+      // repo-root-relative paths that lie within `scopeDir` (e.g. `cd scripts && git apply`
+      // with `a/scripts/hooks/doc-guard.mjs`), while ignoring root paths outside `scopeDir`.
+      if (!hit && scopeDir && isPathWithin(path.resolve(repoRoot, toPosixSlashes(candidate)), scopeDir)) {
+        hit = matchProtectedPath(candidate, repoRoot, repoRoot);
+      }
       if (hit) matched.add(hit);
     }
+    return true;
   } catch {
-    process.stderr.write(`[doc-guard] cannot scan patch file (${patchArg}); skipping.\n`);
+    process.stderr.write(`[doc-guard] cannot scan patch file (${patchArg}); requesting confirmation.\n`);
+    return false;
   }
 }
 
@@ -313,6 +326,15 @@ function splitShellSegments(command) {
   const segments = [];
   let current = "";
   let quote = "";
+  let prevWasPipe = false;
+  const pushSegment = (nextIsPipe) => {
+    const text = current.trim();
+    if (text) {
+      segments.push({ text, inPipeline: prevWasPipe || nextIsPipe });
+    }
+    current = "";
+    prevWasPipe = nextIsPipe;
+  };
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
     if (quote) {
@@ -328,27 +350,29 @@ function splitShellSegments(command) {
       continue;
     }
     if ((ch === "\n" || ch === ";") && !isEscapedAt(command, i)) {
-      if (current.trim()) segments.push(current.trim());
-      current = "";
+      pushSegment(false);
       continue;
     }
     if (
       !isEscapedAt(command, i) &&
       ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|"))
     ) {
-      if (current.trim()) segments.push(current.trim());
-      current = "";
+      pushSegment(false);
       i++;
       continue;
     }
     if (ch === "|" && !isEscapedAt(command, i)) {
-      if (current.trim()) segments.push(current.trim());
-      current = "";
+      // `>|` is bash noclobber redirection, not a pipeline separator.
+      if (i > 0 && command[i - 1] === ">" && !isEscapedAt(command, i - 1)) {
+        current += ch;
+        continue;
+      }
+      pushSegment(true);
       continue;
     }
     current += ch;
   }
-  if (current.trim()) segments.push(current.trim());
+  pushSegment(false);
   return segments;
 }
 
@@ -456,10 +480,11 @@ const SCRIPT_WRITE_HINT = /\b(writeFile|writeFileSync|appendFile|appendFileSync|
 
 const GIT_GLOBAL_VALUE_FLAGS = new Set(["-c", "--git-dir", "--work-tree", "--namespace", "--config-env"]);
 const SUBSHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "cmd", "pwsh", "powershell"]);
-const APPLY_VALUE_FLAGS = new Set(["-p", "-C", "--directory", "--exclude", "--whitespace"]);
-const PATCH_VALUE_FLAGS = new Set(["-p", "-d", "-F", "-g", "-r", "-B", "-Y", "-z", "-V"]);
+const APPLY_VALUE_FLAGS = new Set(["-p", "-C", "--exclude", "--whitespace"]);
+const PATCH_VALUE_FLAGS = new Set(["-p", "-F", "-g", "-r", "-B", "-Y", "-z", "-V"]);
 const TRUNCATE_VALUE_FLAGS = new Set(["-s", "-r", "--size", "--reference"]);
 const GIT_APPLY_INFO_FLAGS = new Set(["-h", "--help"]);
+const GIT_APPLY_READONLY_FLAGS = new Set(["--check", "--stat", "--numstat", "--summary"]);
 const PATCH_INFO_FLAGS = new Set(["-h", "--help", "-v", "--version"]);
 // Cap recursive subshell unwrapping (`bash -c`, `sh -c`, `eval`, etc.) to bound parsing cost.
 const MAX_SUBSHELL_DEPTH = 3;
@@ -526,18 +551,19 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
     if (hit) matched.add(hit);
   };
 
-  for (const segment of splitShellSegments(command)) {
-    const trimmed = segment.trim();
+  for (const { text: trimmed, inPipeline } of splitShellSegments(command)) {
     if (!trimmed) continue;
 
-    // 1. Track simple `cd <dir>` so later segments resolve relative paths accurately.
+    // 1. Track simple `cd <dir>` only when outside a pipeline (pipeline segments run in subshells).
     const cdMatch = /^(?:cd|Set-Location)\s+(?:-[A-Za-z]+\s+)*("[^"]+"|'[^']+'|\S+)\s*$/i.exec(trimmed);
     if (cdMatch) {
-      const nextDir = cdMatch[1].replace(/^["']|["']$/g, "");
-      if (nextDir && nextDir !== "-") {
-        cwd = path.isAbsolute(toPosixSlashes(nextDir))
-          ? path.resolve(toPosixSlashes(nextDir))
-          : path.resolve(cwd, toPosixSlashes(nextDir));
+      if (!inPipeline) {
+        const nextDir = cdMatch[1].replace(/^["']|["']$/g, "");
+        if (nextDir && nextDir !== "-") {
+          cwd = path.isAbsolute(toPosixSlashes(nextDir))
+            ? path.resolve(toPosixSlashes(nextDir))
+            : path.resolve(cwd, toPosixSlashes(nextDir));
+        }
       }
       continue;
     }
@@ -588,7 +614,8 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           break;
         }
       }
-      // Non--c/-Command pwsh invocations (e.g. -File/-EncodedCommand) fall through to the inline-script literal hint; POSIX shells stop here.
+      // `pwsh -c` / `-Command` was unwrapped above; other pwsh forms (e.g. `-File`, `-EncodedCommand`)
+      // fall through only to the inline-script literal hint below, while POSIX shells stop here.
       if (rawCmd !== "pwsh" && rawCmd !== "powershell") continue;
     }
 
@@ -714,39 +741,63 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
         }
       } else if (sub === "apply") {
         if (subArgs.some((a) => GIT_APPLY_INFO_FLAGS.has(a))) continue;
-        let sawPatchSource = false;
+        // `--check`/`--stat`/`--numstat`/`--summary` are read-only unless `--apply` is also passed.
+        if (subArgs.some((a) => GIT_APPLY_READONLY_FLAGS.has(a)) && !subArgs.includes("--apply")) {
+          continue;
+        }
+        let directoryArg = null;
+        const includeVals = [];
+        const patchArgs = [];
         let readsStdin = false;
-        const checkInclude = (val) => {
-          if (!isInsideRepo(gitDir, repoRoot)) return;
-          const hit =
-            matchProtectedOrAncestor(val, repoRoot, repoRoot) ??
-            matchProtectedOrAncestor(val, gitDir, repoRoot);
-          if (hit) matched.add(hit);
-        };
         for (let i = 0; i < subArgs.length; i++) {
           const arg = subArgs[i];
-          if (arg === "--include" && subArgs[i + 1]) {
-            checkInclude(subArgs[++i]);
+          if (arg === "--directory" && subArgs[i + 1]) {
+            directoryArg = toPosixSlashes(subArgs[++i]);
+          } else if (arg.startsWith("--directory=")) {
+            directoryArg = toPosixSlashes(arg.slice("--directory=".length));
+          } else if (arg === "--include" && subArgs[i + 1]) {
+            includeVals.push(subArgs[++i]);
           } else if (arg.startsWith("--include=")) {
-            checkInclude(arg.slice("--include=".length));
+            includeVals.push(arg.slice("--include=".length));
           } else if (APPLY_VALUE_FLAGS.has(arg) && subArgs[i + 1]) {
             i++;
           } else if (arg === "-") {
             readsStdin = true;
           } else if (!arg.startsWith("-")) {
-            sawPatchSource = true;
-            const directHit = matchProtectedPath(arg, gitDir, repoRoot);
-            if (directHit) matched.add(directHit);
-            scanUnifiedDiffFile(arg, gitDir, repoRoot, matched, { preferRepoRoot: true });
+            patchArgs.push(arg);
+          }
+        }
+        const applyDir = directoryArg
+          ? (path.isAbsolute(directoryArg) ? path.resolve(directoryArg) : path.resolve(gitDir, directoryArg))
+          : gitDir;
+        const scopeDir = directoryArg ? null : gitDir;
+        for (const val of includeVals) {
+          if (!isInsideRepo(applyDir, repoRoot)) break;
+          let hit = matchProtectedOrAncestor(val, applyDir, repoRoot);
+          if (!hit && scopeDir && isPathWithin(path.resolve(repoRoot, toPosixSlashes(val)), scopeDir)) {
+            hit = matchProtectedOrAncestor(val, repoRoot, repoRoot);
+          }
+          if (hit) matched.add(hit);
+        }
+        let sawPatchSource = false;
+        let hasUnscannablePatch = false;
+        for (const arg of patchArgs) {
+          sawPatchSource = true;
+          const directHit = matchProtectedPath(arg, applyDir, repoRoot);
+          if (directHit) matched.add(directHit);
+          if (!scanUnifiedDiffFile(arg, applyDir, repoRoot, matched, { fileBaseDir: gitDir, scopeDir })) {
+            hasUnscannablePatch = true;
           }
         }
         // Shell `<` redirection resolves relative to shell `cwd`, not `git -C` dir.
         for (const inputPatch of inputTargets) {
           sawPatchSource = true;
-          scanUnifiedDiffFile(inputPatch, gitDir, repoRoot, matched, { preferRepoRoot: true, fileBaseDir: cwd });
+          if (!scanUnifiedDiffFile(inputPatch, applyDir, repoRoot, matched, { fileBaseDir: cwd, scopeDir })) {
+            hasUnscannablePatch = true;
+          }
         }
-        // Piped stdin (`cat p.patch | git apply` or `git apply -`) has unknown patch targets.
-        if ((readsStdin || !sawPatchSource) && isInsideRepo(gitDir, repoRoot)) {
+        // Piped stdin (`cat p.patch | git apply` or `git apply -`) or unreadable/uncreated patch files have unknown targets.
+        if ((readsStdin || !sawPatchSource || hasUnscannablePatch) && isInsideRepo(applyDir, repoRoot)) {
           matched.add("<repo root>");
         }
       }
@@ -774,28 +825,59 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
     }
     if (rawCmd === "patch") {
       if (args.some((a) => PATCH_INFO_FLAGS.has(a))) continue;
-      let sawPatchSource = false;
+      let patchDir = cwd;
+      const inputFlagFiles = [];
+      const positional = [];
       for (let i = 0; i < args.length; i++) {
         const arg = args[i];
-        if ((arg === "-i" || arg === "--input") && args[i + 1]) {
-          sawPatchSource = true;
-          scanUnifiedDiffFile(args[++i], cwd, repoRoot, matched);
+        if ((arg === "-d" || arg === "--directory") && args[i + 1]) {
+          const d = toPosixSlashes(args[++i]);
+          patchDir = path.isAbsolute(d) ? path.resolve(d) : path.resolve(patchDir, d);
+        } else if (arg.startsWith("-d") && arg.length > 2) {
+          const d = toPosixSlashes(arg.slice(2));
+          patchDir = path.isAbsolute(d) ? path.resolve(d) : path.resolve(patchDir, d);
+        } else if (arg.startsWith("--directory=")) {
+          const d = toPosixSlashes(arg.slice("--directory=".length));
+          patchDir = path.isAbsolute(d) ? path.resolve(d) : path.resolve(patchDir, d);
+        } else if ((arg === "-i" || arg === "--input") && args[i + 1]) {
+          inputFlagFiles.push(args[++i]);
+        } else if (arg.startsWith("-i") && arg.length > 2) {
+          inputFlagFiles.push(arg.slice(2));
         } else if (arg.startsWith("--input=")) {
-          sawPatchSource = true;
-          scanUnifiedDiffFile(arg.slice("--input=".length), cwd, repoRoot, matched);
+          inputFlagFiles.push(arg.slice("--input=".length));
         } else if (PATCH_VALUE_FLAGS.has(arg) && args[i + 1]) {
           i++;
         } else if (!arg.startsWith("-")) {
-          sawPatchSource = true;
-          checkToken(arg);
-          scanUnifiedDiffFile(arg, cwd, repoRoot, matched);
+          positional.push(arg);
+        }
+      }
+      let sawPatchSource = false;
+      let hasUnscannablePatch = false;
+      for (const fileArg of inputFlagFiles) {
+        sawPatchSource = true;
+        if (!scanUnifiedDiffFile(fileArg, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
+          hasUnscannablePatch = true;
+        }
+      }
+      // GNU `patch [options] [origfile [patchfile]]`: positional[0] is always the target
+      // `origfile` (never a patch file); positional[1+] are patch files.
+      if (positional.length >= 1) {
+        const targetHit = matchProtectedPath(positional[0], patchDir, repoRoot);
+        if (targetHit) matched.add(targetHit);
+      }
+      for (const patchFileArg of positional.slice(1)) {
+        sawPatchSource = true;
+        if (!scanUnifiedDiffFile(patchFileArg, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
+          hasUnscannablePatch = true;
         }
       }
       for (const inputPatch of inputTargets) {
         sawPatchSource = true;
-        scanUnifiedDiffFile(inputPatch, cwd, repoRoot, matched);
+        if (!scanUnifiedDiffFile(inputPatch, patchDir, repoRoot, matched, { fileBaseDir: cwd })) {
+          hasUnscannablePatch = true;
+        }
       }
-      if (!sawPatchSource && isInsideRepo(cwd, repoRoot)) {
+      if ((!sawPatchSource || hasUnscannablePatch) && isInsideRepo(patchDir, repoRoot)) {
         matched.add("<repo root>");
       }
       continue;
@@ -913,11 +995,11 @@ function allowAndExit(policy) {
 }
 
 async function readStdin() {
-  let text = "";
+  const chunks = [];
   for await (const chunk of process.stdin) {
-    text += chunk;
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
   }
-  return text;
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 async function main() {

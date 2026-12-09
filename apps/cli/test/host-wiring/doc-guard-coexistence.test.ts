@@ -20,6 +20,9 @@ const REPO_AGY_HOOKS = readFileSync(join(REPO_ROOT, ".agents", "hooks.json"), "u
 test("claude: 仓库 .claude/settings.json 的 doc-guard 与 ans host connect/doctor/remove 共存不冲突", async () => {
   const f = fixture();
   writeProjectFile(f.projectRoot, ".claude/settings.json", REPO_CLAUDE_SETTINGS);
+  const expectedClaude = parseJsonc(REPO_CLAUDE_SETTINGS);
+  assert.ok(expectedClaude.ok);
+  const expectedGuardGroup = (expectedClaude.value as any).hooks.PreToolUse[0];
 
   // 1. connect 成功，不报 mixed-group 冲突。
   const connectRes = await runHostOperation("connect", "claude", {
@@ -33,8 +36,10 @@ test("claude: 仓库 .claude/settings.json 的 doc-guard 与 ans host connect/do
   assert.ok(afterConnect.ok);
   const preHooks = (afterConnect.value as any).hooks.PreToolUse;
   assert.equal(preHooks.length, 2, "doc-guard 组和 ans-hook-claude 组应各自独立并存");
-  assert.equal(preHooks[0].hooks[0].command, "node scripts/hooks/doc-guard.mjs --host claude");
-  assert.equal(preHooks[1].hooks[0].command, "ans-hook-claude");
+  const connectGuardGroup = preHooks.find((g: any) => g.hooks?.some((h: any) => h.command === "node scripts/hooks/doc-guard.mjs --host claude"));
+  const connectAnsGroup = preHooks.find((g: any) => g.hooks?.some((h: any) => h.command === "ans-hook-claude"));
+  assert.deepEqual(connectGuardGroup, expectedGuardGroup, "connect 后 doc-guard 整组配置（含 matcher 与 timeout）应保持不变");
+  assert.ok(connectAnsGroup, "connect 后应存在独立的 ans-hook-claude 组");
 
   // 2. doctor 宿主层报告 claude 配置 ready。
   const entries = produceHost({
@@ -58,11 +63,14 @@ test("claude: 仓库 .claude/settings.json 的 doc-guard 与 ans host connect/do
   assert.ok(afterRemove.ok);
   const remaining = (afterRemove.value as any).hooks.PreToolUse;
   assert.equal(remaining.length, 1, "remove 后必须保留 doc-guard 组");
-  assert.equal(remaining[0].hooks[0].command, "node scripts/hooks/doc-guard.mjs --host claude");
+  assert.deepEqual(remaining[0], expectedGuardGroup, "remove 后 doc-guard 整组配置（含 matcher 与 timeout）应保持不变");
 });
 
 test("antigravity: repo-doc-guard 与 ans host connect/doctor/remove 共存且不误删", async () => {
   const f = fixture();
+  const expectedAgy = parseJsonc(REPO_AGY_HOOKS);
+  assert.ok(expectedAgy.ok);
+  const expectedRepoGuard = (expectedAgy.value as any)["repo-doc-guard"];
   // 项目级 .agents/hooks.json 与用户级 hooks.json 里同时存在 repo-doc-guard。
   writeProjectFile(f.projectRoot, ".agents/hooks.json", REPO_AGY_HOOKS);
   const userHooksPath = join(f.home, ".gemini", "antigravity-cli", "hooks.json");
@@ -79,7 +87,7 @@ test("antigravity: repo-doc-guard 与 ans host connect/doctor/remove 共存且�
 
   const afterConnect = parseJsonc(readFileSync(userHooksPath, "utf8"));
   assert.ok(afterConnect.ok);
-  assert.ok("repo-doc-guard" in (afterConnect.value as any), "repo-doc-guard 必须保留");
+  assert.deepEqual((afterConnect.value as any)["repo-doc-guard"], expectedRepoGuard, "connect 后用户级 repo-doc-guard 完整值必须保持不变");
   assert.ok("anysearch" in (afterConnect.value as any), "anysearch 应就位");
 
   // 2. doctor 宿主层报告 antigravity 配置 ready。
@@ -102,7 +110,7 @@ test("antigravity: repo-doc-guard 与 ans host connect/doctor/remove 共存且�
 
   const afterRemove = parseJsonc(readFileSync(userHooksPath, "utf8"));
   assert.ok(afterRemove.ok);
-  assert.ok("repo-doc-guard" in (afterRemove.value as any), "remove 后 repo-doc-guard 必须保留");
+  assert.deepEqual((afterRemove.value as any)["repo-doc-guard"], expectedRepoGuard, "remove 后用户级 repo-doc-guard 完整值必须保持不变");
   assert.ok(!("anysearch" in (afterRemove.value as any)), "remove 后 anysearch 应已移除");
   assert.equal(
     readFileSync(join(f.projectRoot, ".agents", "hooks.json"), "utf8"),
