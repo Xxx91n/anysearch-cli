@@ -1,5 +1,6 @@
 // Design: host-wiring 内部用的命令拼装——调用方拿到的要么是能直接复制的命令，要么是
-// 一句说清为什么拼不出来的提示。doctor 仍自己拼命令，不走这里；这里不 import run.ts 或 render.ts。
+// 一句说清为什么拼不出来的提示。这里不 import run.ts 或 render.ts。
+// TODO(后续): doctor/host.ts 还手写 6 处同样的命令且不带 --project，下一步收进来。
 
 import { samePath } from "@anysearch-cli/store";
 import type { HostOp } from "./journal.js";
@@ -9,8 +10,8 @@ import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
  * 一条 ans host 子命令的两种说法，一次算出来：
  * - command：能直接复制执行；项目路径含 cmd 会展开的 `%` 时没有。
  * - hint：人话兜底；没有 command 时说明在目标项目里跑、为什么拼不出来。
- * shortcut: 只拿 process.cwd() 和传入的 projectRoot 比；从别的目录传进来的
- * projectRoot 会被当成同一目录，漏掉 --project。
+ * shortcut: 省不省 --project 只看进程当前目录和 projectRoot 是不是同一处；
+ * 省掉时假定用户就在当前目录里粘，换到别的目录再跑会落到别的项目。
  */
 export function hostCommandParts(
   verb: HostOp | "preview" | "status",

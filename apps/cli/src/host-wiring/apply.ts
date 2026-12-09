@@ -130,7 +130,7 @@ function isWriteAction(action: UnitPlan["action"]): action is "add" | "replace" 
 /** 本次方向真正会动文件的单元（add/replace 或 remove）。 */
 export function actingUnitsOf(file: HostPlan["files"][number], mode: PlanMode): UnitPlan[] {
   return file.units.filter((u) =>
-    isWriteAction(u.action) && (mode === "remove" ? u.action === "remove" : u.action !== "remove"),
+    mode === "remove" ? u.action === "remove" : u.action === "add" || u.action === "replace",
   );
 }
 
