@@ -1,8 +1,10 @@
 // CodeBuddy PostToolUse return value.
 //
-// Design: one typed function with a test on the JSON we send — the host drops a
-// key it does not know without an error, so a wrong name has to fail at
-// typecheck or in the test, not silently in the host.
+// Design: kept separate from the Claude/Codex postToolUseContext helper — this
+// host rewrites the result through its own literal key (updatedToolOutput), and
+// the two shapes must be able to diverge. The key names are the host's, not
+// ours; a wrong one is dropped without an error, so it fails at typecheck or in
+// the test instead.
 
 import type { HookDecision } from "../core.js";
 
