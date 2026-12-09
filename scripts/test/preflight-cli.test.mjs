@@ -14,12 +14,18 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { flushStreams } from "../preflight-flush.mjs";
 import { gitIn } from "../preflight-git.mjs";
-import { nodeTooOldToStripTypes } from "../preflight-node.mjs";
-import { outputLabel, reportRunOutput } from "../preflight-output.mjs";
-import { CLOSE_CAP_MS, DUMP_FLUSH_MS, FLUSH_MS } from "../preflight-timings.mjs";
-import { RETRY_LIMIT, writeStderr } from "../preflight-stderr.mjs";
+import {
+  CLOSE_CAP_MS,
+  DUMP_FLUSH_MS,
+  FLUSH_MS,
+  flushStreams,
+  nodeTooOldToStripTypes,
+  outputLabel,
+  reportRunOutput,
+  RETRY_LIMIT,
+  writeStderr,
+} from "../preflight-io.mjs";
 import { assertOwnRepo } from "./preflight-git-fixture.mjs";
 import { EXPECTED_ROOT_READERS } from "./preflight-root-readers.mjs";
 import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
@@ -588,6 +594,15 @@ test("the node version gate blocks versions without default type stripping", () 
   // A bare major parses to a minor of 0, so it is judged by the 22.0 rule
   // rather than slipping through as NaN.
   assert.equal(nodeTooOldToStripTypes("22"), true);
+  // process.version carries a leading v; it names the same node, not an
+  // unknown one.
+  assert.equal(nodeTooOldToStripTypes("v22.18.0"), false);
+  assert.equal(nodeTooOldToStripTypes("v22.17.0"), true);
+  // A version it cannot read is "unknown", not "new enough": blocking is the
+  // safe direction, because a pass would let the .ts cases skip silently.
+  assert.equal(nodeTooOldToStripTypes("garbage"), true);
+  assert.equal(nodeTooOldToStripTypes("22.abc"), true);
+  assert.equal(nodeTooOldToStripTypes(undefined), true);
 });
 
 // The predicate alone would not prove the gate consults it: on a supported node
@@ -1530,7 +1545,7 @@ test("a stream that never answers gives up at the cap", async () => {
 // clearTimeout leaves the in-process cases green, so only a process that had to
 // sit out the cap shows the difference.
 test("a finished flush does not keep the process alive", () => {
-  const module = new URL("../preflight-flush.mjs", import.meta.url).href;
+  const module = new URL("../preflight-io.mjs", import.meta.url).href;
   const script = [
     `import { flushStreams } from ${JSON.stringify(module)};`,
     "await flushStreams([{ write: (_chunk, done) => done() }], 1000);",
