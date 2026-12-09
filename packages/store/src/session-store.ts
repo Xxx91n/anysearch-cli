@@ -44,8 +44,8 @@ import {
   declareEntityAlias as declareAlias,
   resolveUnresolvedEntityMemory as resolveUnresolvedRow,
   listAliasRows,
-  resolveQueryObject,
-  listUnresolvedEntityMemories,
+  resolveQueryObject as resolveQueryObjectFrom,
+  listUnresolvedEntityMemories as readUnresolvedMemories,
   type AliasJudgeFn,
   type AliasRow,
   type QueryObjectResolution,
@@ -1276,9 +1276,9 @@ export class SqliteSessionStore implements SessionStore {
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
         try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
-        // #277: the cross-script pass runs AFTER this write's verdict, never
-        // before it — the mark it writes would otherwise be overwritten by the
-        // quarantine/supersede decision below (see ./entity-linker.ts).
+        // The cross-script pass runs after this row lands and before the
+        // supersede check below, which reads the "object undetermined" mark to
+        // decide whether the old version may be closed (see ./entity-linker.ts).
         try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {
@@ -1310,7 +1310,7 @@ export class SqliteSessionStore implements SessionStore {
         try {
           this.db.prepare("UPDATE retrieval_results SET quarantine = ?, evidence = ? WHERE id = ?").run("equal_conflict", typeof km.evidence === "number" ? km.evidence : null, insertedId);
         } catch {}
-        // #277: after the equal-conflict verdict, not before it — otherwise this
+        // After the equal-conflict flag, not before it — otherwise this
         // pass's "undetermined" mark is overwritten by the line above, and a
         // reviewer choosing `keep` on the conflict would clear the quarantine and
         // put a record with no established object back into recall.
@@ -1508,7 +1508,7 @@ export class SqliteSessionStore implements SessionStore {
 
   /** Records whose object could not be determined, with the reason. */
   public listUnresolvedEntityMemories(): UnresolvedEntityMemory[] {
-    return listUnresolvedEntityMemories(this.db);
+    return readUnresolvedMemories(this.db);
   }
 
   /** keep/drop an "object undetermined" mark; the rules live in ./entity-alias.ts. */
@@ -1523,7 +1523,7 @@ export class SqliteSessionStore implements SessionStore {
    * whichever row ranked first. `searchMemory` applies the resolved case itself.
    */
   public resolveQueryObject(query: string): QueryObjectResolution {
-    return resolveQueryObject(this.liveEntities(), query);
+    return resolveQueryObjectFrom(this.liveEntities(), query);
   }
 
   // entity arm — read-only resolution (exact/containment, no mutation), arm-level valid_until+quarantine guard.

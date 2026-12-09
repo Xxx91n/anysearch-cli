@@ -2,9 +2,8 @@
 // names become `memory_entity` rows, triples become edges, and cross-script
 // names get exactly one of the three answers the evidence supports.
 //
-// Design: `link` and `linkRelations` are one extraction pass over the same
-// text; `crossScript` stays separate because it must run after the caller's
-// write verdict. Counters are borrowed by reference from the store.
+// Design: one write pass — entity links, relation edges and the cross-script
+// name check read the same text and share the store's counters.
 
 import type Database from "better-sqlite3";
 import { extractEntityCandidates, normalizeEntityName, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES, type EntityCandidate } from "./entity.js";

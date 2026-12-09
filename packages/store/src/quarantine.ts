@@ -1,8 +1,7 @@
 // Equal-conflict review channel over `retrieval_results.quarantine`.
 //
-// Design: listing and keep/drop stay together so the pending flag and its
-// review exit share one owner; the ledger is the existing `quarantine` column,
-// not a new table.
+// Design: the pending queue and its keep/drop exit share the existing
+// `quarantine` column as one ledger.
 
 import type Database from "better-sqlite3";
 import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
