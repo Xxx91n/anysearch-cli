@@ -1023,11 +1023,7 @@ export class PiAgentRuntime {
     this.domainProbe = new DomainProbe({
       ...(domainReloader ? { reload: domainReloader } : {}),
       legalAbsence: (failure) => this.legalAbsence(failure),
-      // The store's DomainSchema and the kernel's DomainConfigPort are the same
-      // sections seen from two packages, and they have never shared a type; the
-      // swap is a replacement, not a field-level read, so nothing here can drift
-      // silently. Unifying them is a ports-boundary change, not this one.
-      apply: (schema) => { opts.domain.config = schema as unknown as DomainConfigPort; },
+      apply: (schema) => { opts.domain.config = schema as DomainConfigPort; },
       warn: (message) => writeStderrDiagnostic(message),
     });
     // acceptance-4: the override switch is a strict enum at EVERY runtime
@@ -1218,9 +1214,8 @@ export class PiAgentRuntime {
     const sessionId = this.sessionId;
     const taskBudget = this.taskBudget;
     const perCallBudget = this.enforcesTaskBudgetPerCall ? taskBudget : undefined;
-    // Declared before the books so the closure below never reads a binding that
-    // has not been initialized. PI writes the question before asking the model;
-    // startup compaction can call the model earlier.
+    // Read live by the books below: the question reaches the record mid-run,
+    // while PI's startup compaction can already be asking the model.
     let questionWritten = false;
     let budgetForm: BudgetForm = "session";
     if (taskBudget) budgetForm = "task";
@@ -1799,9 +1794,10 @@ export class PiAgentRuntime {
     // run instead of being discovered after a provider call. The estimate is a
     // thunk because an unmetered run must not pay for it.
     //
-    // #188: the 12288 default is the measured output ceiling from the #186
-    // prototype (p95 9,309 / max 9,600); re-measure at ~1.5x maxTokens, the same
-    // trigger recorded in packages/store/src/domain-schema.ts.
+    // The 12288 default is the measured output ceiling from the #186 prototype
+    // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
+    // per-call maxTokens grows to roughly 1.5x the 8192 calibration value — the
+    // same trigger recorded in packages/store/src/domain-schema.ts.
     const reserved = budget.reserveRun(() => ({
       inputTokens: resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt).tokens,
       outputReserveTokens: resolveOutputReserveTokens(domain.budget),
@@ -2118,10 +2114,10 @@ export class PiAgentRuntime {
    * one wins, so a failed write is never reported as a final row.
    */
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
-    // Snapshot BEFORE awaiting: a run that starts while the window is open adds
-    // its own books, and dropping those would re-create the very gap this exists
-    // for.
-    const books = this.runBudgets;
+    // A real copy, taken BEFORE awaiting: a run that starts while the window is
+    // open adds its own books, and dropping those would re-create the very gap
+    // this exists for.
+    const books = [...this.runBudgets];
     if (books.length === 0) return "settled";
     const states = await Promise.all(books.map((run) => run.drainLateSettlement(ms)));
     // Only this call's books are prunable, and only once their tail is done.

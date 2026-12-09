@@ -352,6 +352,23 @@ test("a failed token settle is retried once on the exit path", () => {
   assert.deepEqual(ledger.tokenWrites, [{ reserved: 1500, actual: 700 }]);
 });
 
+test("a per-call run never books the run's own spend on top of each request", () => {
+  const ledger = new FakeLedger();
+  const budget = cycle(ledger, { form: "task-per-call" });
+
+  // Each request settles its own share through reserveTaskModelCall; booking the
+  // whole run here as well would charge the same money twice.
+  budget.reserveRun(estimate(1000, 500));
+  budget.reserveCall();
+  budget.complete(usage(700, 0.4), usage(50, 0.05));
+  budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: true }, () => ({
+    run: usage(700, 0.4),
+    compaction: usage(50, 0.05),
+  }));
+
+  assert.deepEqual(ledger.ops, []);
+});
+
 test("an unmetered run never computes the boundary estimate", () => {
   const budget = new RunBudgetCycle({ form: "session", questionWritten: () => true });
   let estimated = 0;

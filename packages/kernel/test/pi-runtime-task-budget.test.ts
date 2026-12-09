@@ -533,6 +533,20 @@ async function main() {
     assert((runtime as any).runBudgets.length === 1,
       "drain: only the book whose tail is still in flight is kept");
 
+    // #973: a run that starts while the drain is waiting keeps its books.
+    const waitingBook = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (waitingBook as any).lateSettlement = new Promise<void>(() => { /* never settles */ });
+    (waitingBook as any).latePending = true;
+    (runtime as any).runBudgets = [waitingBook];
+    const draining = runtime.drainLateSettlement(40);
+    const startedDuringDrain = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (runtime as any).runBudgets.push(startedDuringDrain);
+    assert(await draining === "still-running",
+      "drain: the book being waited on still reports still-running");
+    assert((runtime as any).runBudgets.includes(startedDuringDrain),
+      "drain: a run that started during the wait keeps its books for the next drain");
+    (runtime as any).runBudgets = [books];
+
     // A tail that lands inside the window: settled, and the handle is cleared.
     let release: () => void = () => {};
     const landing = new Promise<void>((resolve) => { release = resolve; });

@@ -5,7 +5,7 @@
 // finalize) and what a refusal means; this module keeps only the ledger calls and
 // the arithmetic, so the books are testable without a PI session or SQLite.
 //
-// Design: money settles by delta — a figure that arrives after the reservation
+// Design: money settles by delta. A figure that arrives after the reservation
 // was released is booked as the difference, and the written amount advances only
 // on success, so a stalled stream's late spend is neither dropped nor charged
 // twice.
@@ -31,8 +31,8 @@ export interface UsageBooks {
  * How a run's spend is booked:
  * - `session`: the chat session's own row, reserved once for the run.
  * - `task`: one execution's task row, reserved once for the run.
- * - `task-per-call`: one execution's task row, each model request reserving its
- *   own tokens instead (a task budget with `enforcePerCall`).
+ * - `task-per-call`: one execution's task row, each model request reserving and
+ *   settling its own share (a task budget with `enforcePerCall`).
  */
 export type BudgetForm = "session" | "task" | "task-per-call";
 
@@ -77,18 +77,26 @@ export interface FinalizeInput {
   latePrompt?: Promise<unknown>;
 }
 
+/** The ledger plus the id every call bills to. Absent means "unmetered". */
+interface BillingScope {
+  ledger: BudgetLedgerPort;
+  id: string;
+}
+
 /**
  * One run's budget books. Created at the run boundary, settled at the end, and
  * kept afterwards only so a host can drain the late write it scheduled.
  */
 export class RunBudgetCycle {
-  /**
-   * What every reserve and settle bills. Absent means the run is unmetered, and
-   * then no call site has a ledger to dereference.
-   */
-  private readonly billing?: { ledger: BudgetLedgerPort; id: string };
-  /** A per-call form books each request; the run boundary reserves nothing. */
-  private readonly perCall: boolean;
+  // Two facts about the books, resolved once: where to bill, and whether this
+  // run keeps run-level books at all. Every method gates on them, so a per-call
+  // form can never book the same spend a second time at the boundary.
+  private readonly scope?: BillingScope;
+  private readonly runLevel: boolean;
+  /** The scope is one execution's task budget, not the chat session's row. */
+  private readonly taskForm: boolean;
+  /** Whether the question reached the record; read when its reservation is claimed. */
+  private readonly questionWritten: () => boolean;
 
   // Token dimension: what this run takes at the boundary, and how much of it
   // has already been settled.
@@ -121,51 +129,43 @@ export class RunBudgetCycle {
   /** The exit path settles once; a second call must not book the same spend. */
   private finalized = false;
 
-  constructor(private readonly deps: RunBudgetDeps) {
-    this.billing = deps.scope ? { ledger: deps.scope.ledger, id: deps.scope.taskId } : undefined;
-    this.perCall = deps.form === "task-per-call";
-  }
-
-  /** The scope is one execution's task budget, not the chat session's row. */
-  private get taskForm(): boolean {
-    return this.deps.form !== "session";
-  }
-
-  /** The run boundary reserves and settles; a per-call or unmetered run does not. */
-  private get runLevel(): boolean {
-    return !!this.billing && !this.perCall;
+  constructor(deps: RunBudgetDeps) {
+    this.scope = deps.scope ? { ledger: deps.scope.ledger, id: deps.scope.taskId } : undefined;
+    this.runLevel = !!deps.scope && deps.form !== "task-per-call";
+    this.taskForm = deps.form !== "session";
+    this.questionWritten = deps.questionWritten;
   }
 
   /**
-   * #275: release reservations whose owner this machine can prove is gone. A run
-   * killed by SIGKILL never reaches its finally, so its leftover would keep
-   * eating the cap and later runs would be refused over nothing. Per owner (same
-   * host + dead pid), never "clear the session": a consolidation in another
-   * process holds reservations without the session lock. A fault is the usual
-   * fail-open budget fault — the reserve below then reports any real exhaustion.
+   * #275: release reservations whose owner this machine can prove is gone, so a
+   * run killed by SIGKILL cannot leave a phantom "exhausted" behind. Per owner
+   * (same host + dead pid), never "clear the session": a consolidation in another
+   * process holds reservations without the session lock.
    */
   reclaimDead(): void {
+    const scope = this.scope;
     // A task-scoped run bills its own row; the sweep exists for the session
     // form's inherited leftovers.
-    if (!this.billing || !this.runLevel || this.taskForm) return;
+    if (!scope || !this.runLevel || this.taskForm) return;
     try {
-      this.billing.ledger.reclaimDeadReservations?.(this.billing.id);
+      scope.ledger.reclaimDeadReservations?.(scope.id);
     } catch (e) {
       reportBudgetFault("reservation reclaim", e);
     }
   }
 
   /**
-   * #188: refresh the ledger caps from the budget now in force, because the
-   * registration sites (#187) sampled the domain once. A removed [budget]
-   * deactivates the row and keeps its spend history.
+   * Refresh the ledger caps from the budget now in force, because the
+   * registration sites sampled the domain once. A removed [budget] deactivates
+   * the row and keeps its spend history. A per-call run refreshes too: its caps
+   * are the budget each request is checked against.
    */
   applyCaps(budget: BudgetConfig | undefined): { ok: boolean } {
-    const billing = this.billing;
-    if (!billing) return { ok: true };
+    const scope = this.scope;
+    if (!scope) return { ok: true };
     try {
-      if (budget) billing.ledger.initBudget?.(billing.id, toBudgetCaps(budget));
-      else billing.ledger.clearBudgetCaps?.(billing.id);
+      if (budget) scope.ledger.initBudget?.(scope.id, toBudgetCaps(budget));
+      else scope.ledger.clearBudgetCaps?.(scope.id);
       return { ok: true };
     } catch (e) {
       reportBudgetFault("budget refresh", e);
@@ -174,19 +174,19 @@ export class RunBudgetCycle {
   }
 
   /**
-   * #188 (T9): reserve tokens before the prompt is sent, so an exhausted budget
+   * Reserve the run's tokens before the prompt is sent, so an exhausted budget
    * stops the run instead of being discovered after a provider call. A rejected
-   * reserve is the hard stop; a ledger FAULT is not exhaustion (#200) and the
-   * run continues unreserved, matching the fail-open budget contract.
+   * reserve is the hard stop; a ledger FAULT is not exhaustion and the run
+   * continues unreserved, matching the fail-open budget contract.
    */
   reserveRun(estimate: () => RunReserveEstimate): ReserveRunResult {
-    const billing = this.billing;
-    if (!billing || !this.runLevel) return { ok: true };
+    const scope = this.scope;
+    if (!scope || !this.runLevel) return { ok: true };
     const { inputTokens, outputReserveTokens } = estimate();
     const reserveAmount = resolveTokenReserve(inputTokens, outputReserveTokens);
     try {
-      if (!billing.ledger.reserveTokens(billing.id, reserveAmount)) {
-        return { ok: false, message: this.exhaustedText(billing, inputTokens, outputReserveTokens, reserveAmount) };
+      if (!scope.ledger.reserveTokens(scope.id, reserveAmount)) {
+        return { ok: false, message: this.exhaustedText(scope, inputTokens, outputReserveTokens, reserveAmount) };
       }
       this.reservedTokens = reserveAmount;
     } catch (e) {
@@ -196,16 +196,16 @@ export class RunBudgetCycle {
   }
 
   /**
-   * Per-call reserve, two forms (#178 / #302): the session form is a soft gate
-   * (the call goes unbilled, the token dimension is the hard stop), while a task
-   * form's declared quota stops the run before its first controlled call —
-   * "unbilled but running" is not an honest state for a declared budget.
+   * The run's one call slot. The session form is a soft gate: a rejection leaves
+   * the call unbilled and the run goes on (the token dimension is the hard stop
+   * there). A task form's declared quota stops the run before its first
+   * controlled call — "unbilled but running" is not an honest state for it.
    */
   reserveCall(): ReserveCallResult {
-    const billing = this.billing;
-    if (!billing || !this.runLevel) return { stopRun: false };
+    const scope = this.scope;
+    if (!scope || !this.runLevel) return { stopRun: false };
     try {
-      this.callReserved = billing.ledger.reserveCalls(billing.id, 1);
+      this.callReserved = scope.ledger.reserveCalls(scope.id, 1);
     } catch (e) {
       reportBudgetFault("reserve", e);
       this.callReserved = false;
@@ -231,7 +231,7 @@ export class RunBudgetCycle {
    * request gets its own reservation instead of consuming the question's.
    */
   takeQuestionReservation(): ModelCallReservation | undefined {
-    if (!this.deps.questionWritten()) return undefined;
+    if (!this.questionWritten()) return undefined;
     const reservation = this.firstReservation;
     this.firstReservation = undefined;
     return reservation;
@@ -250,11 +250,11 @@ export class RunBudgetCycle {
    * tokens and dollars settle on the same ledger.
    */
   complete(run: UsageTotals, compaction: UsageTotals): void {
-    const billing = this.billing;
-    if (!billing || !this.runLevel) return;
+    const scope = this.scope;
+    if (!scope || !this.runLevel) return;
     if (this.callReserved) {
       try {
-        billing.ledger.settleCalls(billing.id, 1, 1);
+        scope.ledger.settleCalls(scope.id, 1, 1);
         this.callSettled = true;
       } catch (e) {
         reportBudgetFault("call settlement", e);
@@ -270,8 +270,7 @@ export class RunBudgetCycle {
    *
    * An aborted run may never receive its final usage chunk. Missing usage is not
    * a genuine zero: keep the reservation as the conservative estimate, while a
-   * provider-reported zero still settles as zero. Money settles here too — the
-   * delta bookkeeping means the two paths can never charge the same spend twice.
+   * provider-reported zero still settles as zero.
    *
    * @param readUsage read at settlement time, not at call time: the books keep
    *   growing while a stalled stream finishes.
@@ -289,13 +288,13 @@ export class RunBudgetCycle {
       : usage.run.totalTokens + usage.compaction.totalTokens;
     this.settleTokens(actual);
     this.settleUsdUpTo(usage.run.costUsd + usage.compaction.costUsd);
-    const billing = this.billing;
-    if (billing && this.runLevel && this.callReserved && !this.callSettled) {
+    const scope = this.scope;
+    if (scope && this.runLevel && this.callReserved && !this.callSettled) {
       // A provider call happened if it reported usage, or if we aborted it
       // before the final chunk arrived.
       const actualCalls = input.usageReported || input.abortedEarly ? 1 : 0;
       try {
-        billing.ledger.settleCalls(billing.id, 1, actualCalls);
+        scope.ledger.settleCalls(scope.id, 1, actualCalls);
       } catch (e) {
         reportBudgetFault("call settlement", e);
       }
@@ -311,7 +310,7 @@ export class RunBudgetCycle {
   /**
    * Give the late settlement a bounded window before closing the task row: a
    * cancelled run's provider stream may still book its real figure, but it may
-   * also never end. Default 250 ms — cancellation must stay snappy (#211).
+   * also never end. Default 250 ms — cancellation must stay snappy.
    *
    * Returns "settled" (nothing pending, or it finished inside the window),
    * "still-running" (the window closed first; the tail stays pending) or
@@ -374,18 +373,19 @@ export class RunBudgetCycle {
   }
 
   /**
-   * #188: every path after a successful reservation must release it, even when
-   * the generator is closed early (CLI returns on the first error or timeout,
-   * stdout EPIPE, MCP client abort) or the provider reports zero usage —
-   * otherwise reserved_tokens leaks and healthy runs are later refused.
+   * Release the run's token reservation. Every path after a successful reserve
+   * must reach this, even when the generator is closed early (CLI returns on the
+   * first error or timeout, stdout EPIPE, MCP client abort) or the provider
+   * reports zero usage — otherwise reserved_tokens leaks and healthy runs are
+   * later refused.
    */
   private settleTokens(actual: number): void {
-    const billing = this.billing;
-    if (!billing || !this.runLevel || this.tokenSettled) return;
+    const scope = this.scope;
+    if (!scope || !this.runLevel || this.tokenSettled) return;
     this.tokenSettled = true;
     if (this.reservedTokens <= 0 && actual <= 0) return;
     try {
-      billing.ledger.settleTokens(billing.id, this.reservedTokens, actual);
+      scope.ledger.settleTokens(scope.id, this.reservedTokens, actual);
       this.settledTokens = actual;
     } catch (e) {
       // A failed settle leaves the reservation behind; let the exit path retry
@@ -396,13 +396,13 @@ export class RunBudgetCycle {
   }
 
   /**
-   * Late usage from a stalled prompt is added as a delta after the reservation
-   * was already released, so an exiting process cannot leave reserved_tokens
-   * behind. False means the write failed, so the host must not call the row final.
+   * Book the late delta after the reservation was already released, so an
+   * exiting process cannot leave reserved_tokens behind. False means the write
+   * failed, so the host must not call the row final.
    */
   private settleTokenDelta(finalActual: number): boolean {
-    const billing = this.billing;
-    if (!billing) return true;
+    const scope = this.scope;
+    if (!scope || !this.runLevel) return true;
     if (!this.tokenSettled) {
       // The release itself failed earlier; retry the full settle rather than
       // recording spend with the reservation still held.
@@ -412,7 +412,7 @@ export class RunBudgetCycle {
     const delta = Math.max(0, finalActual - this.settledTokens);
     if (delta <= 0) return true;
     try {
-      billing.ledger.settleTokens(billing.id, 0, delta);
+      scope.ledger.settleTokens(scope.id, 0, delta);
       this.settledTokens = finalActual;
       return true;
     } catch (e) {
@@ -421,13 +421,18 @@ export class RunBudgetCycle {
     }
   }
 
+  /**
+   * USD is settle-only and books only what has not been written yet. A per-call
+   * run never comes here: each request settles its own cost, and booking the
+   * run's whole cost again would charge the same money twice.
+   */
   private settleUsdUpTo(amount: number): void {
-    const billing = this.billing;
-    if (!billing) return;
+    const scope = this.scope;
+    if (!scope || !this.runLevel) return;
     const delta = Math.round((amount - this.settledUsd) * 1e9) / 1e9;
     if (!(delta > 0)) return;
     try {
-      billing.ledger.settleUsd(billing.id, 0, delta);
+      scope.ledger.settleUsd(scope.id, 0, delta);
       this.settledUsd = amount;
     } catch (e) {
       reportBudgetFault("usd settlement", e);
@@ -436,7 +441,7 @@ export class RunBudgetCycle {
 
   /** The refusal text for a reserve the caps cannot cover, including #279's hint. */
   private exhaustedText(
-    billing: { ledger: BudgetLedgerPort; id: string },
+    scope: BillingScope,
     inputTokens: number,
     outputReserve: number,
     reserveAmount: number,
@@ -446,7 +451,7 @@ export class RunBudgetCycle {
     // is a new session id, not a higher cap. Read-only probe; a fault omits it.
     let unownedHint = "";
     try {
-      if (billing.ledger.hasUnownedReservedTokens?.(billing.id)) {
+      if (scope.ledger.hasUnownedReservedTokens?.(scope.id)) {
         unownedHint = " Part of the reserved tokens is claimed by no owner row — likely a leftover from a pre-#275 build; start a new session to get a clean budget.";
       }
     } catch { /* read-only probe; omit the hint */ }
