@@ -5,6 +5,7 @@ import type { HostPlan, PlanMode, UnitActionKind } from "./plan.js";
 import { planConflictUnits } from "./plan.js";
 import { CHECK_LAYER_LABELS, checkDetailFirstLine, checkDetailLines, type HostOp, type JournalCheck, type JournalEntry } from "./journal.js";
 import type { HostStatusCapabilityBlock, HostStatusVerificationBlock } from "./report.js";
+import type { StatusView } from "./status.js";
 import { repairParts } from "./commands.js";
 
 /** 单元动作的记号：+ 新增 / ~ 更新 / - 移除 / = 不动 / · 无事 / ! 冲突。 */
@@ -170,4 +171,54 @@ export function statusVerificationLine(
   }).join("；");
   const limitation = block.limitation ? `；注意：${block.limitation}` : "";
   return `[宿主验证] ${hostId}：${live ? "本次实测" : "上次实测"} ${block.checkedAt ?? ""}；${checks}${limitation}`;
+}
+
+/** status 视图 → 人读文本；只拼字符串，退出码和 JSON 信封由 status.ts 管。 */
+export function renderStatusHuman(view: StatusView): string {
+  const lines: string[] = [];
+  const { install, capability } = view;
+  lines.push("[安装] 完整安装的接线命令（PATH 探测，只找文件不执行）：");
+  if (install.missing.length === 0) {
+    lines.push(`  ✓ 全部就位（${install.commands.length} 个 bin 都能找到）`);
+  } else {
+    lines.push(`  未找到：${install.missing.join("、")}（安装层不完整——不影响下面各层，如实分开说，也不改退出码）`);
+  }
+
+  for (const item of view.hosts) {
+    lines.push(`[接线] ${item.id}（${item.title}，${item.location}）：`);
+    if (item.wiring.registryProblem) {
+      lines.push(`  ! 注册表问题：${item.wiring.registryProblem}`);
+      continue;
+    }
+    if (item.interruption) {
+      const iv = item.interruption.view;
+      lines.push(`  ! 上次 ${iv.op} 中断（${iv.ts}）：${item.interruption.reason}——先跑 ${repairParts(item.id, { projectRoot: view.projectRoot }).hint} 续上`);
+    }
+    for (const file of item.entry.files) {
+      for (const unit of file.units) {
+        lines.push(`  ${statusMark(unit.action)} ${file.path} → ${unit.id}：${
+          unit.action === "unchanged" ? "在位（内容就是想要的）" : unit.note}`);
+      }
+    }
+  }
+
+  lines.push("[能力] 模型能力（独立于接线，缺配置不阻断接入；只看设没设，不显示值）：");
+  for (const item of capability.env) {
+    lines.push(`  · ${item.key}：${item.set ? "已设置" : "未设置"}`);
+  }
+  lines.push(`  · 模型 provider：${capabilityLabel(capability.provider)}`);
+  lines.push(`  · 模型 model：${capabilityLabel(capability.model)}`);
+  if (view.live) {
+    lines.push(view.registryProblems.size > 0
+      ? "  · --live 通常会读取用户凭据文件；这次注册表有问题，已经在读之前停下"
+      : "  · --live 会读取用户凭据文件，用来检查模型能力；只报告设没设，不显示密钥值");
+  } else {
+    lines.push("  · 默认离线只看设没设，不读密钥值；接线命令全程不读密钥值");
+  }
+
+  for (const item of view.hosts) {
+    lines.push(statusVerificationLine(item.id, item.entry.verification, view.live));
+  }
+  for (const step of view.verificationSteps) lines.push(`下一步：${step}`);
+  return lines.join("\n");
 }

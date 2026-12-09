@@ -160,7 +160,7 @@ export async function runVerifyChecks(
 }
 
 /** 一次探测带回来的结论：checks、环境限制、没跑的原因。 */
-type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
+export type VerifyOutcome = Pick<VerifyHostResult, "checks" | "limitation" | "skipped">;
 
 /** journal 行的公共字段；checks / limitation / skipped 只从 VerifyOutcome 来。 */
 type JournalBase = Pick<JournalEntry, "id" | "op" | "host" | "status" | "files" | "units">;
