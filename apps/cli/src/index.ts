@@ -21,8 +21,7 @@ import { runConsolidate } from "./commands/consolidate";
 import { runAccessChain } from "./commands/access-chain";
 import { runSwitchState } from "./commands/switch-state";
 import { runHitl } from "./commands/hitl";
-import { runHost } from "./commands/host";
-import { listHostIds } from "./host-wiring/hosts";
+import { runHost, HOST_HELP_LINE } from "./commands/host";
 import { describeAdmissionRefusal, runUpgrade } from "./commands/upgrade";
 import { rehydrateConfigEnv } from "./config-env";
 import { DEFAULT_REQUEST_TIMEOUT_MS } from "@anysearch-cli/kernel";
@@ -53,7 +52,7 @@ const help = [
   "  recommend Suggest a domain for a free-text task (top-3 + confidence, never auto-switches)",
   " domain Switch Active Domain (cc-persona TOML)",
   "  mcp       Start the anysearch MCP server (stdio or HTTP transport)",
-  "  host      接入/修复/移除宿主接线（" + listHostIds().join("·") + "；只动自家条目）",
+  HOST_HELP_LINE,
   " pref Manage T0 durable preferences (remember, pref review - /0025)",
   " memory Memory embeddings maintenance (" + BACKFILL_VECTORS_SUBCOMMAND + ")",
   " access-chain Access-events tamper-evidence chain bootstrap",

@@ -6,6 +6,9 @@ import { runHostOperation, runHostStatus, runHostStatusLive, type HostVerifyLeve
 import { HOSTS, hostLocation, listHostIds } from "../host-wiring/hosts.js";
 import { quoteForTargetShell, unsafeArgForShell } from "../install-layout.js";
 
+/** ans --help 的宿主行：与 host 子命令同一份宿主清单，加宿主只改注册表。 */
+export const HOST_HELP_LINE = `  host      接入/修复/移除宿主接线（${listHostIds().join("·")}；只动自家条目）`;
+
 export interface HostCommandOptions {
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
