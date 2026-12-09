@@ -46,7 +46,7 @@ export type HookGroup = {
 /** What hookGroup renders: a matched hook without the event bookkeeping. */
 type HookGroupInput = { matcher: string } & Omit<HookUnit, "event">;
 
-/** Matches the CLI's POSIX safe set; everything else is quoted. */
+/** The same POSIX safe set as apps/cli's `quoteForTargetShell`; change both together. */
 const BARE_ARG = /^[A-Za-z0-9_./:@+=,-]+$/;
 
 export const CLAUDE_HOOK_UNITS: readonly MatchedHookUnit[] = [
@@ -94,11 +94,9 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
 /**
- * Quote one command token for the host's shell. Deliberately not named
- * `shellArg`: the store and the CLI already have two helpers under that name
- * with different rules. Anything outside the bare set is double-quoted, with
- * backslash, double quote, and backtick escaped; `$` stays unescaped because
- * the only variable we pass is the plugin root, which must expand.
+ * Quote one command token for the host shell: anything outside the bare set is
+ * double-quoted, with backslash, double quote, and backtick escaped. `$` stays
+ * unescaped so a host variable can expand.
  */
 function quoteHookArg(arg: string): string {
   if (BARE_ARG.test(arg)) return arg;
