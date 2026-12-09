@@ -37,7 +37,7 @@ function toPlainJsonSchema(schema: unknown): JsonSchemaType {
 // tool-json-schemas) also carries the tool copy + name vocabulary so host
 // adapters consume the tool identity through one leaf without pulling the
 // kernel barrel (store/retriever/native deps stay out of zero-dep bundles).
-export { KernelToolDescriptions } from "./tool-schemas";
+export { KernelToolDescriptions, KERNEL_TOOL_NAMES } from "./tool-schemas";
 export type { KernelToolName };
 
 export const KernelJsonSchemas: Record<KernelToolName, JsonSchemaType> = {

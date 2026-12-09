@@ -195,6 +195,11 @@ export const KernelToolSchemas = {
 
 export type KernelToolName = keyof typeof KernelToolSchemas;
 
+// The name vocabulary on its own: hook and host matchers derive their
+// alternations from this, and the dsh native tool plane derives its wire
+// names from it. Insertion order is the order every consumer renders.
+export const KERNEL_TOOL_NAMES = Object.keys(KernelToolSchemas) as readonly KernelToolName[];
+
 // KernelToolDescriptions: model-facing tool copy — the second half of the tool
 // identity single-source . Consumed verbatim by apps/mcp
 // registerTool() descriptions AND by the dsh-plugin native ToolRuntime

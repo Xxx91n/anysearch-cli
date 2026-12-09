@@ -3,6 +3,7 @@
 // tools/index.ts aggregates, server.ts forEaches in order. Handler logic unchanged.
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { CompositionResult } from "@anysearch-cli/kernel";
+import type { KernelToolName } from "@anysearch-cli/kernel/tool-json-schemas";
 import type { McpToolState } from "../tool-state.js";
 import { registerSearchWeb } from "./search-web.tool.js";
 import { registerResearchWeb } from "./research-web.tool.js";
@@ -11,7 +12,7 @@ import { registerQueryKnowledge } from "./query-knowledge.tool.js";
 import { registerAnsChat } from "./ans-chat.tool.js";
 
 export interface ToolRegistry {
-  name: string;
+  name: KernelToolName;
   // #210: the third argument carries the process-level state the transport
   // entry created once. Every tool is handed it; the two that need it
   // (`ans_chat`'s cache, `research_web`'s next-question session) declare it
