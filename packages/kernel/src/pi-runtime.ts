@@ -1023,7 +1023,7 @@ export class PiAgentRuntime {
     this.domainProbe = new DomainProbe({
       ...(domainReloader ? { reload: domainReloader } : {}),
       legalAbsence: (failure) => this.legalAbsence(failure),
-      apply: (schema) => { opts.domain.config = schema as DomainConfigPort; },
+      apply: (schema) => { opts.domain.config = schema; },
       warn: (message) => writeStderrDiagnostic(message),
     });
     // acceptance-4: the override switch is a strict enum at EVERY runtime
@@ -1227,7 +1227,7 @@ export class PiAgentRuntime {
     });
     // Keep an earlier run's books while its late write is still in flight: the
     // drain reads every one of them, not just the newest.
-    this.runBudgets = this.runBudgets.filter((books) => books.hasLateSettlement());
+    this.runBudgets = this.runBudgets.filter((books) => books.needsDrain());
     this.runBudgets.push(budget);
 
     // #302: a declared task budget that could not be established stops the run
@@ -1794,10 +1794,8 @@ export class PiAgentRuntime {
     // run instead of being discovered after a provider call. The estimate is a
     // thunk because an unmetered run must not pay for it.
     //
-    // The 12288 default is the measured output ceiling from the #186 prototype
-    // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
-    // per-call maxTokens grows to roughly 1.5x the 8192 calibration value — the
-    // same trigger recorded in packages/store/src/domain-schema.ts.
+    // The default output reserve and its re-measure trigger live next to the
+    // constant: packages/store/src/domain-schema.ts, DEFAULT_OUTPUT_RESERVE_TOKENS.
     const reserved = budget.reserveRun(() => ({
       inputTokens: resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt).tokens,
       outputReserveTokens: resolveOutputReserveTokens(domain.budget),
@@ -2121,7 +2119,7 @@ export class PiAgentRuntime {
     if (books.length === 0) return "settled";
     const states = await Promise.all(books.map((run) => run.drainLateSettlement(ms)));
     // Only this call's books are prunable, and only once their tail is done.
-    this.runBudgets = this.runBudgets.filter((run) => !books.includes(run) || run.hasLateSettlement());
+    this.runBudgets = this.runBudgets.filter((run) => !books.includes(run) || run.needsDrain());
     if (states.includes("failed")) return "failed";
     return states.includes("still-running") ? "still-running" : "settled";
   }

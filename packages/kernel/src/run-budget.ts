@@ -137,16 +137,26 @@ export class RunBudgetCycle {
   }
 
   /**
+   * The run-level books: the scope when this form keeps them at all. Every
+   * boundary reserve and settle gates on this one value, so a per-call form
+   * cannot book the same spend twice. `applyCaps` reads `scope` directly — a
+   * per-call run still refreshes the caps its requests are checked against.
+   */
+  private get books(): BillingScope | undefined {
+    return this.runLevel ? this.scope : undefined;
+  }
+
+  /**
    * #275: release reservations whose owner this machine can prove is gone, so a
    * run killed by SIGKILL cannot leave a phantom "exhausted" behind. Per owner
    * (same host + dead pid), never "clear the session": a consolidation in another
    * process holds reservations without the session lock.
    */
   reclaimDead(): void {
-    const scope = this.scope;
+    const scope = this.books;
     // A task-scoped run bills its own row; the sweep exists for the session
     // form's inherited leftovers.
-    if (!scope || !this.runLevel || this.taskForm) return;
+    if (!scope || this.taskForm) return;
     try {
       scope.ledger.reclaimDeadReservations?.(scope.id);
     } catch (e) {
@@ -180,8 +190,8 @@ export class RunBudgetCycle {
    * continues unreserved, matching the fail-open budget contract.
    */
   reserveRun(estimate: () => RunReserveEstimate): ReserveRunResult {
-    const scope = this.scope;
-    if (!scope || !this.runLevel) return { ok: true };
+    const scope = this.books;
+    if (!scope) return { ok: true };
     const { inputTokens, outputReserveTokens } = estimate();
     const reserveAmount = resolveTokenReserve(inputTokens, outputReserveTokens);
     try {
@@ -202,8 +212,8 @@ export class RunBudgetCycle {
    * controlled call — "unbilled but running" is not an honest state for it.
    */
   reserveCall(): ReserveCallResult {
-    const scope = this.scope;
-    if (!scope || !this.runLevel) return { stopRun: false };
+    const scope = this.books;
+    if (!scope) return { stopRun: false };
     try {
       this.callReserved = scope.ledger.reserveCalls(scope.id, 1);
     } catch (e) {
@@ -250,8 +260,8 @@ export class RunBudgetCycle {
    * tokens and dollars settle on the same ledger.
    */
   complete(run: UsageTotals, compaction: UsageTotals): void {
-    const scope = this.scope;
-    if (!scope || !this.runLevel) return;
+    const scope = this.books;
+    if (!scope) return;
     if (this.callReserved) {
       try {
         scope.ledger.settleCalls(scope.id, 1, 1);
@@ -288,8 +298,8 @@ export class RunBudgetCycle {
       : usage.run.totalTokens + usage.compaction.totalTokens;
     this.settleTokens(actual);
     this.settleUsdUpTo(usage.run.costUsd + usage.compaction.costUsd);
-    const scope = this.scope;
-    if (scope && this.runLevel && this.callReserved && !this.callSettled) {
+    const scope = this.books;
+    if (scope && this.callReserved && !this.callSettled) {
       // A provider call happened if it reported usage, or if we aborted it
       // before the final chunk arrived.
       const actualCalls = input.usageReported || input.abortedEarly ? 1 : 0;
@@ -302,9 +312,12 @@ export class RunBudgetCycle {
     if (this.runLevel && !input.promptStopped && input.latePrompt) this.scheduleLate(input.latePrompt, readUsage);
   }
 
-  /** Whether a late write this run scheduled is still in flight. */
-  hasLateSettlement(): boolean {
-    return this.latePending;
+  /**
+   * Whether these books still owe the host an answer: a late write is in flight,
+   * or one failed and nobody has been told yet.
+   */
+  needsDrain(): boolean {
+    return this.latePending || this.lateWriteFailed;
   }
 
   /**
@@ -333,9 +346,17 @@ export class RunBudgetCycle {
       if (this.lateSettlement !== pending) return;
       this.lateSettlement = undefined;
       this.latePending = false;
+      // The failure was reported by the call that got here; a second drain must
+      // not repeat it, or the book would never be pruned.
+      this.lateWriteFailed = false;
     };
     const settled: Promise<"settled" | "failed"> = pending.then(
-      () => { clearIfStillOurs(); return this.lateWriteFailed ? "failed" : "settled"; },
+      () => {
+        // Read the failure BEFORE clearing it: clearing is what retires the book.
+        const state = this.lateWriteFailed ? "failed" : "settled";
+        clearIfStillOurs();
+        return state;
+      },
       () => { clearIfStillOurs(); return "failed"; },
     );
     try {
@@ -380,8 +401,8 @@ export class RunBudgetCycle {
    * later refused.
    */
   private settleTokens(actual: number): void {
-    const scope = this.scope;
-    if (!scope || !this.runLevel || this.tokenSettled) return;
+    const scope = this.books;
+    if (!scope || this.tokenSettled) return;
     this.tokenSettled = true;
     if (this.reservedTokens <= 0 && actual <= 0) return;
     try {
@@ -401,8 +422,8 @@ export class RunBudgetCycle {
    * failed, so the host must not call the row final.
    */
   private settleTokenDelta(finalActual: number): boolean {
-    const scope = this.scope;
-    if (!scope || !this.runLevel) return true;
+    const scope = this.books;
+    if (!scope) return true;
     if (!this.tokenSettled) {
       // The release itself failed earlier; retry the full settle rather than
       // recording spend with the reservation still held.
@@ -427,8 +448,8 @@ export class RunBudgetCycle {
    * run's whole cost again would charge the same money twice.
    */
   private settleUsdUpTo(amount: number): void {
-    const scope = this.scope;
-    if (!scope || !this.runLevel) return;
+    const scope = this.books;
+    if (!scope) return;
     const delta = Math.round((amount - this.settledUsd) * 1e9) / 1e9;
     if (!(delta > 0)) return;
     try {
