@@ -68,6 +68,7 @@ import { extractRelations, parseLlmTriples, dedupeTriples, EDGE_PATTERN_ROWS, RE
 import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
 import type { EntityType, EntityCandidate } from "./entity.js";
 import { EntityResolution } from "./entity-resolution.js";
+import { EntityLinker } from "./entity-linker.js";
 import {
   listQuarantinedMemories as readQuarantinedMemories,
   resolveQuarantinedMemory as resolveQuarantineRow,
@@ -559,6 +560,9 @@ export class SqliteSessionStore implements SessionStore {
   // Entity resolution (name -> id, alias queue, triples -> edges) lives in
   // ./entity-resolution.ts over this same connection.
   private readonly entityResolution: EntityResolution;
+  // The write path's entity pass lives in ./entity-linker.ts over this same
+  // connection. Built after `entityResolution`, whose resolution ladder it uses.
+  private readonly entityLinker: EntityLinker;
   // relation extraction + arm telemetry (report-only, never gated).
   // alert-on-silence — event write failures and bootstrap degradation are counted.
   private readonly accessEventTel: AccessEventTelemetry = { writeFailures: 0, bootstrapFailed: false };
@@ -817,6 +821,15 @@ export class SqliteSessionStore implements SessionStore {
     // not on the first anchor write (some call sites are fail-open).
     this.summaryAnchors = new SummaryAnchors(this.db);
     this.entityResolution = new EntityResolution(this.db, this.entityTel, this.relationTel);
+    this.entityLinker = new EntityLinker(
+      this.db,
+      this.entityResolution,
+      this.entityTel,
+      this.relationTel,
+      this.entityLlmFallback,
+      this.entityAliasJudge,
+      this.relationLlmFallback,
+    );
   }
 
   // chain an access event onto the hash chain. Head-read + insert run in one
@@ -1297,13 +1310,13 @@ export class SqliteSessionStore implements SessionStore {
         const info = this.stmts.saveResult.run(sessionId, url, km.title, km.snippet, km.source, null, entityKey, sourceLabel, km.traceId ?? null);
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
-        try { await this.linkEntities(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
+        try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
         // #277: the cross-script pass runs AFTER this write's verdict, never
         // before it. Run inside `linkEntities` it could mark the NEW row
         // "object undetermined" and the supersede below would then close the old
         // row anyway — leaving the entity with no live version at all, and no way
         // back even after a human resolves the mark.
-        try { await this.linkCrossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
+        try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {
             // Only close the old version when the new one will actually be
@@ -1330,7 +1343,7 @@ export class SqliteSessionStore implements SessionStore {
         const info = this.stmts.saveResult.run(sessionId, url, km.title, km.snippet, km.source, null, km.entity ?? url, sourceLabel, km.traceId ?? null);
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
-        try { await this.linkEntities(insertedId, km); } catch {} // fail-open
+        try { await this.entityLinker.link(insertedId, km); } catch {} // fail-open
         try {
           this.db.prepare("UPDATE retrieval_results SET quarantine = ?, evidence = ? WHERE id = ?").run("equal_conflict", typeof km.evidence === "number" ? km.evidence : null, insertedId);
         } catch {}
@@ -1338,7 +1351,7 @@ export class SqliteSessionStore implements SessionStore {
         // pass's "undetermined" mark is overwritten by the line above, and a
         // reviewer choosing `keep` on the conflict would clear the quarantine and
         // put a record with no established object back into recall.
-        try { await this.linkCrossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
+        try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         out.push({ action: "quarantine", reason: "equal_conflict", insertedId });
       }
     }
@@ -1504,154 +1517,6 @@ export class SqliteSessionStore implements SessionStore {
 
   private liveEntities(): LiveEntityRow[] {
     return this.entityResolution.liveEntities();
-  }
-
-  // Write-path linking: declared entity key (non-URL) + rule extraction; LLM backfill only on empty rules (fail-open).
-  private async linkEntities(memoryId: number, km: KeyMemoryInput): Promise<void> {
-    const text = (km.title ?? "") + " " + (km.snippet ?? "");
-    // known set includes aliases — alias pass-through on the write path (Neo4j Keep Aliases).
-    const known = new Set(this.liveEntities().flatMap((e) => [e.nameNorm, ...e.aliases]));
-    const candidates: EntityCandidate[] = [];
-    if (km.entity && !km.entity.includes("://")) candidates.push({ name: km.entity, type: "declared" });
-    for (const c of extractEntityCandidates(text, known, MAX_CANDIDATES * 2)) candidates.push(c); // 2x cap — overflow tail feeds the review list
-    if (candidates.length === 0 && this.entityLlmFallback) {
-      // LLM backfill (fail-open) — offline/no-key keeps rule output (here: empty).
-      try { const extra = await this.entityLlmFallback(text); if (extra) candidates.push(...extra); } catch {}
-    }
-    // relation extraction piggybacks this pass; preKnown marks entities that
-    // existed before this write (co-occurrence related_to edges only fire between two preKnown refs).
-    const linkedRefs: LinkedEntityRef[] = [];
-    for (const c of candidates.slice(0, MAX_CANDIDATES + 1)) { // 1 declared + MAX_CANDIDATES rule/LLM
-      const entityId = this.resolveEntity(c.name, c.type);
-      this.db.prepare("INSERT OR IGNORE INTO memory_entity (memory_id, entity_id) VALUES (?, ?)").run(memoryId, entityId);
-      const refNorm = normalizeEntityName(c.name);
-      linkedRefs.push({ id: entityId, name: c.name, nameNorm: refNorm, entityType: c.type, preKnown: known.has(refNorm) });
-    }
-    try { await this.linkRelations(memoryId, km, linkedRefs); } catch {} // fail-open, same discipline as linkEntities
-    // #277: the cross-script pass is NOT called here. It writes the
-    // "object undetermined" mark, and adjudicateMemory still has to decide this
-    // write's quarantine/supersede verdict — a mark written now would be
-    // overwritten, or would close the old version of a row nobody can recall.
-    // Both write paths call it after their verdict instead.
-    // extraction overflow (capped out) enters the candidate review list — never silent loss.
-    const overflow = candidates.slice(MAX_CANDIDATES + 1);
-    this.entityTel.truncated += overflow.length;
-    for (const c of overflow) this.logOverflowCandidate(c);
-  }
-
-  // #277: relate the names in one material that the trigram tiers cannot.
-  //
-  // Two sources of evidence, in the order the ticket fixes:
-  //   1. the material states it (`Acme（甲公司）`) — applied at once;
-  //   2. the model proposes it — queued for review, NOT applied.
-  //
-  // A material whose names cannot be tied to any single object is recorded as
-  // "object undetermined" instead of being linked to a guess: leaving a fact out
-  // is recoverable, attaching it to the wrong company is not.
-  private async linkCrossScript(memoryId: number, text: string): Promise<void> {
-    const live = this.liveEntities();
-    if (live.length === 0) return;
-    const { stated, candidates } = crossScriptPairsInText(text, live);
-
-    // 1) stated pairs: the material itself says these two names are one object.
-    //
-    // A pair that needs a merge is NOT settled — the two names belong to
-    // different live objects, so this material's object is still undetermined.
-    // Collect those and feed them into step 3; counting them only in telemetry
-    // would leave the material in default recall while its stated pair says the
-    // object cannot be resolved yet.
-    const unresolvedStated: Array<{ left: string; right: string }> = [];
-    for (const pair of stated) {
-      const chosen = this.applyStatedPair(pair, memoryId);
-      // Store the name the call actually chose, not the full match: a ladder
-      // suffix is what the entity table matched, and re-checking with the full
-      // match would fail to see it as settled.
-      if (chosen) unresolvedStated.push({ left: chosen, right: pair.han });
-    }
-
-    // 2) model proposals, only when something is actually unresolved.
-    if (candidates.length > 0 && this.entityAliasJudge) {
-      this.entityTel.crossScriptJudged += candidates.length;
-      let verdicts: AliasJudgeVerdict[] = [];
-      try {
-        verdicts = await this.entityAliasJudge(candidates);
-      } catch {
-        // Fail-open on the PROPOSAL, not on the outcome: an unreachable model
-        // must not block the write, and it must not turn "I could not ask" into
-        // "this material is fine either way". Passing no verdicts leaves every
-        // pair unestablished, so step 3 below treats them exactly like a null
-        // answer — otherwise the same material would be excluded when the model
-        // says "cannot tell" and stay in recall when the model is offline.
-        this.entityTel.crossScriptJudgeFailures += 1;
-        verdicts = [];
-      }
-      for (let i = 0; i < candidates.length; i++) {
-        const pair = candidates[i]!;
-        const verdict = verdicts[i];
-        // `same` must be an explicit true. A missing answer, a null answer or a
-        // thrown call all mean "not established" — never a silent yes.
-        if (verdict?.same !== true) continue;
-        this.queueModelAlias(pair, verdict);
-      }
-    }
-
-    // 3) an object that stays undetermined after all of the above is marked, not
-    //    guessed. Decided PER PAIR, not per material: a text that states one
-    //    mapping (`Acme（甲公司）`) and also mentions an unresolved second name
-    //    (`Globex/乙公司`) must still be marked for the second one — skipping the
-    //    whole material because one pair was stated is how an unresolved object
-    //    slips back into recall.
-    //
-    //    The entity table is re-read here: the judge is an await, and a
-    //    declaration landing meanwhile may already have settled one of these
-    //    pairs. Judging them against the snapshot taken before the call would
-    //    mark a material unresolved that is no longer ambiguous.
-    //
-    //    No `linked.length > 0` gate: a material that names an object but got no
-    //    entity link is exactly the case where nothing says which object it
-    //    belongs to — requiring a link would exempt the worst case of all.
-    if (candidates.length > 0 || unresolvedStated.length > 0) {
-      const fresh = this.liveEntities();
-      const stillInCandidates = candidates.filter((p) => {
-        const left = findEntityForForm(fresh, normalizeEntityName(p.left));
-        const right = findEntityForForm(fresh, normalizeEntityName(p.right));
-        return !(left && right && left.id === right.id);
-      });
-      // A stated pair that needed a merge is unresolved by definition: the two
-      // names still belong to different objects, so nothing says which one this
-      // material is about. Re-check against the fresh table so a declaration that
-      // landed during the judge call counts.
-      const stillStated = unresolvedStated.filter((p) => {
-        const left = findEntityForForm(fresh, normalizeEntityName(p.left));
-        const right = findEntityForForm(fresh, normalizeEntityName(p.right));
-        return !(left && right && left.id === right.id);
-      });
-      const still = [...stillStated, ...stillInCandidates];
-      if (still.length > 0) {
-        markMemoryUnresolved(
-          this.db,
-          memoryId,
-          "cross-script object not established: " + still.slice(0, 3).map((p) => p.left + " / " + p.right).join("; "),
-        );
-        this.entityTel.unresolvedMarked += 1;
-      }
-    }
-  }
-
-  private applyStatedPair(pair: { latin: string; han: string; latinSuffixes?: string[] }, memoryId: number): string | null {
-    return this.entityResolution.applyStatedPair(pair, memoryId);
-  }
-
-  private queueModelAlias(pair: AliasPairRequest, verdict: AliasJudgeVerdict): void {
-    this.entityResolution.queueModelAlias(pair, verdict);
-  }
-
-  private logOverflowCandidate(c: EntityCandidate): void {
-    this.entityResolution.logOverflowCandidate(c);
-  }
-
-  private resolveEntity(name: string, type: EntityType): number {
-    return this.entityResolution.resolveEntity(name, type);
   }
 
   // reversible merge undo — only alias-appends are undoable (candidate band never mutated anything).
