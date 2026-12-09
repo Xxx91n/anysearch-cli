@@ -105,8 +105,9 @@ function tomlHookDefs(units: readonly HookUnit[]): UnitDef[] {
 const CLAUDE_HOOK_DEFS = settingsHookDefs(CLAUDE_HOOK_UNITS);
 const CODEBUDDY_HOOK_DEFS = settingsHookDefs(CODEBUDDY_HOOK_UNITS);
 
-// config.toml 的段序沿用重构前：SessionStart 在最前。模板 JSON 的键序只由
-// catalog 的单元顺序决定，两处互不影响。
+// Design: config.toml 的段序沿用重构前（SessionStart 在最前）——TOML 段序没有
+// 语义，保持旧序只是让写盘输出与重构前一致；模板 JSON 的键序另由 catalog 的
+// 单元顺序决定，两处互不影响。
 const CODEX_HOOK_DEFS = [
   ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event === "SessionStart")),
   ...tomlHookDefs(CODEX_HOOK_UNITS.filter((unit) => unit.event !== "SessionStart")),

@@ -90,8 +90,11 @@ function commandHook(unit: HookUnit): CommandHook {
   return { type: "command", command: unit.command, timeout: unit.timeout };
 }
 
+/** The settings-JSON hook wrapper; a type alias (not an interface) so it keeps an implicit index signature for `Record<string, unknown>` consumers. */
+export type SettingsHooks = { hooks: Record<string, HookGroup[]> };
+
 /** `{ hooks: { Event: [group] } }` — the settings-JSON wrapper Claude and CodeBuddy use, and the Codex template's JSON twin. */
-function settingsHooks(units: readonly HookUnit[]): Record<string, unknown> {
+function settingsHooks(units: readonly HookUnit[]): SettingsHooks {
   const hooks: Record<string, HookGroup[]> = {};
   for (const unit of units) (hooks[unit.event] ??= []).push(hookGroup(unit));
   return { hooks };
