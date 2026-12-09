@@ -139,16 +139,6 @@ interface AnsNativeTool {
   readonly timeoutMs: number;
 }
 
-// Only the per-tool budget stays hand-written: names and the ans_ prefix are
-// derived from the kernel name table.
-export const ANS_TOOL_TIMEOUTS: Record<KernelToolName, number> = {
-  search_web: 30_000,
-  research_web: 300_000,
-  recall_memory: 15_000,
-  query_knowledge: 60_000,
-  ans_chat: 300_000,
-};
-
 const ANS_NATIVE_TOOLS: readonly AnsNativeTool[] = KERNEL_TOOL_NAMES.map((wire) => ({
   dsh: 'ans_' + wire,
   wire,
