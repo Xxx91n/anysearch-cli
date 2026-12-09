@@ -2,14 +2,13 @@
 // context-management mental model (context-mode style).
 // 5 MCP tools — search_web / research_web / recall_memory / query_knowledge / ans_chat.
 // factory pattern, era-agnostic, entry selects transport.
-// createEngine from @anysearch-cli/kernel.
+// Engine startup from kernel's host assembly (#975).
 // inputSchema wrapped via fromJsonSchema(KernelToolSchemas[name]) — SDK v2 path.
 // tools live in apps/mcp/src/tools/*, aggregated by tools/index.ts.
 
 import { McpServer } from "@modelcontextprotocol/server";
-import { captureHostEnv, createEngine, PROGRAM_REQUEST_TIMEOUT_MS, resolveDbPath, type CompositionResult } from "@anysearch-cli/kernel";
-import { hostDomainsDirs, ensureOwnerOnlyDb, resolveSearchCredentials } from "@anysearch-cli/store";
-import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { captureHostEnv, createEngineForActiveDomain, PROGRAM_REQUEST_TIMEOUT_MS, type CompositionResult } from "@anysearch-cli/kernel";
+import { hostDomainsDirs } from "@anysearch-cli/store";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMcpToolState, type McpToolState } from "./tool-state.js";
@@ -29,13 +28,15 @@ export const PKG_VERSION: string =
 // buildServer() -> createEngine() and opened two fresh better-sqlite3 handles
 // (SessionStore + ObservationStore), so the open-connection count grew with the
 // request count; stdio stays process-wide, unchanged.
-// createDefaultEngine: wraps the createEngine wiring (GLOSSARY) with
-// the MCP-side env/db/domainsDirs resolution, split out of buildServer so a
-// long-lived transport can run it ONCE and reuse the result (#112).
+// createDefaultEngine: the MCP host's one startup assembly, split out of
+// buildServer so a long-lived transport can run it ONCE and reuse the result
+// (#112). #975 moved the wiring itself into kernel's createEngineForActiveDomain
+// so the CLI and MCP cannot drift on domain naming, DB permissions, credentials
+// or teardown.
 //
 // KNOWN LIMITATION (accepted with #112, not a regression fixed here):
-// createEngine resolves ANS_DOMAIN at construction time, so this composition is
-// fixed for the process lifetime. A domain TOML that already exists keeps
+// createEngineForActiveDomain resolves ANS_DOMAIN at construction time, so this
+// composition is fixed for the process lifetime. A domain TOML that already exists keeps
 // hot-reloading on edit (the kernel reloader refreshes the schema), but one
 // created AFTER startup is never picked up: providers are selected from
 // sources.enabled and their weights are built once, so re-resolving the domain
@@ -46,31 +47,18 @@ export const PKG_VERSION: string =
 // filter only partially, which is worse than the current state.
 export function createDefaultEngine(): CompositionResult {
   const host = captureHostEnv();
-  // a cold HOME has no ~/.ans dir yet; tighten permissions before
-  // better-sqlite3 opens it (CWE-732, same as apps/cli/src/db.ts).
-  const dbPath = resolveDbPath(host.env);
-  ensureOwnerOnlyDb(dbPath);
-  // #306: the Active Domain is resolved the same way the CLI resolves it, so
-  // the domain post-filter + abstain contract is reachable on MCP. Reading
-  // ANS_DOMAIN alone was a fail-open: this server is long-lived and outlives
-  // the shell it was started from, so after `ans domain research` it kept
-  // fanning out with no allowlist while claiming nobody had declared a domain.
-  // Nobody declaring at all is still the legal no-filtering default; a declared
-  // name that cannot be established stops the build.
-  const active = resolveActiveDomain(host.env);
   // Shared CLI/MCP chain: a source checkout reads the committed repo-root
   // TOMLs; an installed ans-mcp uses the copy shipped inside its own package.
   const self = typeof __dirname !== "undefined" ? __dirname : dirname(fileURLToPath(import.meta.url));
-  const domainsDirs = hostDomainsDirs(self, host.env, host.cwd);
-  // #301: the same user credential file the CLI reads, so a GUI host that
-  // starts this server without a shell env still authenticates its search arms.
-  // #654: MCP tools use the shared 8s program budget.
-  return createEngine(active.declaredName, {
+  // #654: MCP tools use the shared 8s program budget. #306: the active domain
+  // is resolved by the same kernel rule the CLI uses — a declared name that
+  // cannot be established stops the build, the `default` convention falls back,
+  // and an undeclared domain still applies `default.toml` (#975). This server is
+  // long-lived and outlives the shell it was started from, so reading
+  // ANS_DOMAIN alone would be a fail-open.
+  return createEngineForActiveDomain({
     host,
-    dbPath,
-    domainsDirs,
-    domainDeclared: active.declared,
-    searchCredentials: resolveSearchCredentials,
+    domainsDirs: hostDomainsDirs(self, host.env, host.cwd),
     requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
   });
 }

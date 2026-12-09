@@ -7,7 +7,7 @@
 // from?); `unresolved` is where a record whose object could not be established
 // waits for a human instead of silently staying out of recall.
 
-import { createEngineForActiveDomain } from "../db";
+import { createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import type { SqliteSessionStore } from "@anysearch-cli/store";
 
 // The store surface this command drives. Taken from the concrete store rather

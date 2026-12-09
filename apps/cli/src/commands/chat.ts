@@ -9,11 +9,10 @@
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
-import { createPersistentEngine, searchCredentialSeam } from "../db";
-import { createEngine } from "../composition";
+import { domainSearchDirs } from "../db";
 import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
 import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList } from "./chat-session";
@@ -72,20 +71,17 @@ export function createChatEngine(
   domain: string | undefined,
   opts: { host: HostEnv; domainDeclared?: boolean; credentialsFile?: CredentialFileContents },
 ): CompositionResult {
-  const timeout = { requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS };
-  const host = opts.host;
-  if (mode === "memory") {
-    return createEngine(domain, {
-      host,
-      searchCredentials: searchCredentialSeam(opts.credentialsFile),
-      ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
-      ...timeout,
-    });
-  }
-  return createPersistentEngine(domain, {
-    ...opts,
-    host,
-    ...timeout,
+  return createHostEngine({
+    host: opts.host,
+    db: mode === "persistent" ? "durable" : "memory",
+    // The CLI's chain, both modes: a source checkout reads the committed
+    // repo-root TOMLs, an installed CLI its package copy. The old memory
+    // fallback used the bare kernel chain and drifted from the persistent path.
+    domainsDirs: domainSearchDirs(opts.host.env, opts.host.cwd),
+    credentialsFile: opts.credentialsFile,
+    domain,
+    ...(opts.domainDeclared !== undefined ? { domainDeclared: opts.domainDeclared } : {}),
+    requestTimeoutMs: PROGRAM_REQUEST_TIMEOUT_MS,
   });
 }
 
@@ -110,10 +106,10 @@ export async function runChat(argv: string[]): Promise<number> {
   const project = resolveProjectContext(host.cwd, host.env);
 
   // Initialize retriever + domain over the DURABLE store (#129).
-  // Design: use createPersistentEngine (ANS_DB_PATH, default
-  // ~/.ans/anysearch.db) instead of createEngine — the latter falls back to
-  // ":memory:", which would make the newly wired RAG adapter recall nothing at
-  // all ("connected but always empty" is harder to diagnose than no wiring).
+  // Design: createHostEngine with `db: "durable"` (ANS_DB_PATH, default
+  // ~/.ans/anysearch.db) — the memory mode falls back to ":memory:", which
+  // would make the newly wired RAG adapter recall nothing at all ("connected
+  // but always empty" is harder to diagnose than no wiring).
   // #306: three states, not one `||`. A name the operator declared (env or the
   // persisted selection) that cannot be resolved stops the command; the
   // product's own "default" convention falling back is the legal behaviour it

@@ -2,7 +2,7 @@
 // Subcommands: list [--entity N] [--limit N] | backfill-relations [--apply] [--batch N] [--from-id N] [--limit N] [--reprocess]
 
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
-import { createEngineForActiveDomain } from "../db";
+import { createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import type { SqliteSessionStore } from "@anysearch-cli/store";
 
 // The store surface this command drives, taken from the concrete store.

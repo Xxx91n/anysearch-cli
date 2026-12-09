@@ -3,7 +3,7 @@
 // Serves 3 roles: pendingVectors cleanup, pre- upgrade backfill, future model re-embed.
 
 import type { SqliteSessionStore } from "@anysearch-cli/store";
-import { createEngineForActiveDomain } from "../db";
+import { createEngineForActiveDomain } from "@anysearch-cli/kernel";
 
 /** 这条子命令的名字和完整命令只有这一处；doctor 的修复建议也从这里拼。 */
 export const BACKFILL_VECTORS_SUBCOMMAND = "backfill-vectors";

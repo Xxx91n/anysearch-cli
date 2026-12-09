@@ -23,9 +23,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
-import { captureHostEnv } from "@anysearch-cli/kernel";
+import { captureHostEnv, createEngineForActiveDomain } from "@anysearch-cli/kernel";
 import { createChatEngine } from "../src/commands/chat.js";
-import { createEngineForActiveDomain } from "../src/db.js";
 import { startFakeAnySearch } from "./helpers/fake-anysearch";
 
 const dir = mkdtempSync(join(tmpdir(), "ans-649-deadline-"));

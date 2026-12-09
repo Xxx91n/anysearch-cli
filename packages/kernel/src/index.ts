@@ -103,6 +103,8 @@ export * from "./tool-json-schemas";
 export * from "@anysearch-cli/retriever";
 
 export * from "./composition";
+// #975: the CLI/MCP host-startup assembly (one copy for both hosts).
+export * from "./host-engine";
 export * from "./llm-init";
 export * from "./llm-port";
 

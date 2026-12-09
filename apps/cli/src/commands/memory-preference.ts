@@ -6,8 +6,7 @@
 // demote: d-i conflict / d-iii /forget / d-ii eviction at cap overflow (all land in quarantine, never drop).
 // Post-write: regenerates MEMORY.md projection (temp+fsync+rename, key-override merge global+project).
 
-import { createEngineForActiveDomain } from "../db";
-import { writeProjection } from "@anysearch-cli/kernel";
+import { createEngineForActiveDomain, writeProjection } from "@anysearch-cli/kernel";
 import type { T0PreferenceInput } from "@anysearch-cli/store";
 
 function printHelp(): void {
