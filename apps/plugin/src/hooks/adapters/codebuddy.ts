@@ -12,20 +12,21 @@
 // The pipeline (stdin, parse, project, gate, decisions, index, output, error)
 // lives in ../adapter-runner.ts. This file keeps only CodeBuddy's shapes.
 
-import {
-  readStandardContext,
-  readStandardEvent,
-  readStandardTool,
-  runHookProcess,
-  type HookAdapter,
-} from "../adapter-runner.js";
+import { runHookProcess, STANDARD_READERS, type HookAdapter } from "../adapter-runner.js";
+import type { HookDecision } from "../core.js";
 // routing card imported from the shared module (one source, two outputs).
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD } from "../routing-card.js";
 
+// CodeBuddy PreToolUse envelope: no hookEventName field, and updatedInput is
+// never sent — neither is in the documented shape.
+type CodeBuddyHookSpecificOutput = {
+  additionalContext?: string;
+  permissionDecision?: HookDecision["permission"];
+  permissionDecisionReason?: string;
+};
+
 const codebuddyAdapter: HookAdapter = {
-  readEvent: readStandardEvent,
-  readTool: readStandardTool,
-  readContext: readStandardContext,
+  ...STANDARD_READERS,
   // Raw stdout goes straight into the host context (no envelope).
   // ponytail: no .mdc fallback here — CodeBuddy reads CODEBUDDY.md, and
   // forbids writing host rule files; the routing card text is the injection channel.
@@ -37,7 +38,7 @@ const codebuddyAdapter: HookAdapter = {
       // The envelope carries only the CodeBuddy-documented keys; live probe
       // confirmed no hookEventName field is required. updatedInput is
       // deliberately NOT emitted — not in the documented shape.
-      const hookSpecificOutput: Record<string, unknown> = {};
+      const hookSpecificOutput: CodeBuddyHookSpecificOutput = {};
       if (decision.additionalContext) hookSpecificOutput.additionalContext = decision.additionalContext;
       if (decision.permission) {
         hookSpecificOutput.permissionDecision = decision.permission;

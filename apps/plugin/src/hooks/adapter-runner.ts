@@ -82,6 +82,7 @@ export interface HookRuntime {
 export interface HookRunResult {
   stdout: string;
   stderr: string;
+  /** Always 0 today: every hook path is fail-open. Kept as the host-facing result shape. */
   exitCode: number;
 }
 
@@ -146,14 +147,20 @@ export async function runHookProcess(adapter: HookAdapter): Promise<void> {
     env: process.env,
     cwd: process.cwd(),
   });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
+  // Flush before exiting: process.exit() would drop whatever is still queued in
+  // a piped stdout, so a large distilled result would reach the host truncated.
+  await writeFlushed(process.stdout, result.stdout);
+  await writeFlushed(process.stderr, result.stderr);
   process.exit(result.exitCode);
+}
+
+function writeFlushed(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  if (!text) return Promise.resolve();
+  return new Promise((resolve) => stream.write(text, () => resolve()));
 }
 
 // The stdin dialect Claude, Codex and CodeBuddy share: hook_event_name with a
 // legacy `event` fallback, snake_case tool fields, and cwd as the project path.
-// Each of those adapters still names all three readers; only the body lives here.
 export function readStandardEvent(stdin: Record<string, unknown>): string {
   const event = stdin.hook_event_name ?? stdin.event;
   return typeof event === "string" ? event : "";
@@ -168,11 +175,30 @@ export function readStandardTool(stdin: Record<string, unknown>): HookTool {
 }
 
 export function readStandardContext(stdin: Record<string, unknown>, io: HookIo): HookContext {
-  // The project is resolved from the host's cwd; an unknown identity stays
-  // empty so the hook reports the capability as unavailable instead of
-  // borrowing another scope.
+  // stdin.cwd is the host's working tree; the hook process's own start
+  // directory is the fallback (the host spawns it there). The runner resolves
+  // the root, and one it cannot identify stays null — the hook then reports the
+  // capability as unavailable instead of borrowing another scope.
   const cwd = asText(stdin.cwd) || io.cwd;
   return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
+}
+
+/** The three readers every host on the standard stdin dialect binds. */
+export const STANDARD_READERS = {
+  readEvent: readStandardEvent,
+  readTool: readStandardTool,
+  readContext: readStandardContext,
+} satisfies Pick<HookAdapter, "readEvent" | "readTool" | "readContext">;
+
+/**
+ * The PostToolUse context envelope Claude and Codex share verbatim: the
+ * distilled summary rides hookSpecificOutput.additionalContext under the
+ * PostToolUse event name. Nothing is written when there is no summary.
+ */
+export function postToolUseContext(decision: HookDecision): HookOutput {
+  return decision.distilledOutput
+    ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: decision.distilledOutput } }
+    : undefined;
 }
 
 /** A stdin field read as text; anything else reads as "". */
@@ -249,7 +275,11 @@ function errorLine(error: unknown): string {
 }
 
 async function readStdin(stream: AsyncIterable<string | Buffer>): Promise<string> {
-  let input = "";
-  for await (const chunk of stream) input += chunk;
-  return input;
+  // Concatenate the raw bytes first: decoding each chunk on its own turns a
+  // multi-byte character split across chunks into replacement characters.
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }

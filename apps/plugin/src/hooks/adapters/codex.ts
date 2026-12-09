@@ -10,27 +10,34 @@
 // lives in ../adapter-runner.ts. This file keeps only Codex's shapes.
 
 import {
-  readStandardContext,
-  readStandardEvent,
-  readStandardTool,
+  postToolUseContext,
   runHookProcess,
+  STANDARD_READERS,
   type HookAdapter,
 } from "../adapter-runner.js";
+import type { HookDecision } from "../core.js";
+
+// Codex PreToolUse envelope: hookEventName is required and updatedInput is
+// never sent — the host has no such field.
+type CodexHookSpecificOutput = {
+  hookEventName: "PreToolUse";
+  additionalContext?: string;
+  permissionDecision?: HookDecision["permission"];
+  permissionDecisionReason?: string;
+};
 
 const codexAdapter: HookAdapter = {
-  readEvent: readStandardEvent,
-  readTool: readStandardTool,
-  readContext: readStandardContext,
+  ...STANDARD_READERS,
   onToolUse(inv, decision) {
     if (inv.event === "PreToolUse") {
       // single envelope carrying every PreToolUse key — Codex honors
       // hookSpecificOutput.{additionalContext, permissionDecision,
       // permissionDecisionReason}; bare top-level fields are ignored.
-      const hookSpecificOutput: Record<string, unknown> = { hookEventName: "PreToolUse" };
+      const hookSpecificOutput: CodexHookSpecificOutput = { hookEventName: "PreToolUse" };
       if (decision.additionalContext) hookSpecificOutput.additionalContext = decision.additionalContext;
       if (decision.permission) {
-        // Envelope deny verified on codex 0.142.5 (T1-B); bare fields and
-        // exit code 2 do not block. ask passes through; codex resolves it.
+        // Envelope deny verified on codex 0.142.5; bare fields and exit code 2
+        // do not block. ask passes through; codex resolves it.
         hookSpecificOutput.permissionDecision = decision.permission;
         if (decision.permissionReason) hookSpecificOutput.permissionDecisionReason = decision.permissionReason;
       }
@@ -38,9 +45,7 @@ const codexAdapter: HookAdapter = {
     }
     // PostToolUse context injection requires the envelope too —
     // bare { additionalContext } was dropped on the real host.
-    return decision.distilledOutput
-      ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: decision.distilledOutput } }
-      : undefined;
+    return postToolUseContext(decision);
   },
 };
 

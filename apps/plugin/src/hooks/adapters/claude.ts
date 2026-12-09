@@ -13,32 +13,23 @@
 // lives in ../adapter-runner.ts. This file keeps only Claude's shapes.
 
 import {
-  readStandardContext,
-  readStandardEvent,
-  readStandardTool,
+  postToolUseContext,
   runHookProcess,
+  STANDARD_READERS,
   type HookAdapter,
 } from "../adapter-runner.js";
 import { claudePreToolUseOutput } from "./claude-envelope.js";
 
 const claudeAdapter: HookAdapter = {
-  readEvent: readStandardEvent,
-  readTool: readStandardTool,
-  readContext: readStandardContext,
+  ...STANDARD_READERS,
   onToolUse(inv, decision) {
     if (inv.event === "PreToolUse") {
-      // permissionDecision / additionalContext / updatedInput only count inside
-      // hookSpecificOutput; the same keys at the top level are dropped.
       return claudePreToolUseOutput(decision);
     }
-    // PostToolUse can rewrite the result through hookSpecificOutput.updatedToolOutput
-    // (Claude Code hooks reference, §Decision control, checked 2026-11-23 — the
-    // 2.1.251 ER-2 finding was about the TOP-LEVEL key, which is still dropped).
-    // This adapter only injects context, so the distilled summary goes to
-    // hookSpecificOutput.additionalContext.
-    return decision.distilledOutput
-      ? { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: decision.distilledOutput } }
-      : undefined;
+    // PostToolUse can rewrite the result through hookSpecificOutput.updatedToolOutput;
+    // this adapter only injects context, so the distilled summary goes to
+    // hookSpecificOutput.additionalContext. Top-level keys are silently dropped.
+    return postToolUseContext(decision);
   },
 };
 

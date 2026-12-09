@@ -289,6 +289,23 @@ testAsync("a failing stdin read still exits 0 with the prefix", async () => {
   assert.deepEqual(rec.calls, []);
 });
 
+testAsync("stdin chunks split mid-character decode once", async () => {
+  const rec = recorder();
+  const payload = JSON.stringify({
+    hook_event_name: "PreToolUse",
+    tool_name: "search_web",
+    tool_input: { query: "中文查询" },
+  });
+  const bytes = Buffer.from(payload, "utf8");
+  const splitAt = bytes.indexOf(Buffer.from("中", "utf8")) + 1;
+  const stream = (async function* () {
+    yield bytes.subarray(0, splitAt);
+    yield bytes.subarray(splitAt);
+  })();
+  await runHook(fakeAdapter(rec), { ...io(""), stdin: stream }, fakeRuntime(rec));
+  assert.equal(rec.decisions[0].toolInput.query, "中文查询");
+});
+
 testAsync("an unserializable adapter output keeps the prefix and the safe shape", async () => {
   const rec = recorder();
   const result = await runHook(
