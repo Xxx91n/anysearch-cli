@@ -1276,9 +1276,8 @@ export class SqliteSessionStore implements SessionStore {
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
         try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
-        // The cross-script pass runs after the row lands and before the
-        // supersede check below, which reads the "object undetermined" mark
-        // to decide whether the old version may be closed (see ./entity-linker.ts).
+        // The cross-script pass must run before the supersede check below; the
+        // reason it cannot run inside the linking pass is in ./entity-linker.ts.
         try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {

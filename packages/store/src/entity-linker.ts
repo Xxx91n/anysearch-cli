@@ -79,7 +79,7 @@ export class EntityLinker {
 
   // Relate the names in one material that the trigram tiers cannot.
   //
-  // Two sources of evidence, in the order the ticket fixes:
+  // Two sources of evidence, in this order:
   //   1. the material states it (`Acme（甲公司）`) — applied at once;
   //   2. the model proposes it — queued for review, NOT applied.
   //
