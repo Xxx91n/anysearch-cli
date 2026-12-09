@@ -1,7 +1,6 @@
 // Work out which files a change carries, which of them are documentation,
 // which workspace packages the rest touches, and which packages have to run
-// because they use one of them — then turn that package list into the pnpm
-// command the gate runs.
+// because they use one of them.
 //
 // Design: seven modes, each printed differently by the caller — "incremental"
 // and "readers" run the packages the change can break; "full" runs everything
@@ -42,6 +41,7 @@ const DEP_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "op
 // narrowed mode needs no edit here, and anything unexpected still runs the whole
 // suite, the safe direction to be wrong in: running everything never fakes a
 // pass.
+
 /**
  * The pnpm command a preflight run uses: the root "test" script for the whole
  * suite, or turbo with one filter per selected package. The flags mirror the
