@@ -1023,6 +1023,10 @@ export class PiAgentRuntime {
     this.domainProbe = new DomainProbe({
       ...(domainReloader ? { reload: domainReloader } : {}),
       legalAbsence: (failure) => this.legalAbsence(failure),
+      // The store's DomainSchema and the kernel's DomainConfigPort are the same
+      // sections seen from two packages, and they have never shared a type; the
+      // swap is a replacement, not a field-level read, so nothing here can drift
+      // silently. Unifying them is a ports-boundary change, not this one.
       apply: (schema) => { opts.domain.config = schema as unknown as DomainConfigPort; },
       warn: (message) => writeStderrDiagnostic(message),
     });
