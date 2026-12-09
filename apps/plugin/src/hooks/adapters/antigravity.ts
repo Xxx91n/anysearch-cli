@@ -27,60 +27,29 @@
 // preheat/distill text is staged to
 // <artifactDirectoryPath>/anysearch-pending.jsonl and flushed as
 // ephemeralMessage injectSteps by the next invocation event.
+//
+// The pipeline (stdin, parse, project, gate, decisions, index, output, error)
+// lives in ../adapter-runner.ts. This file keeps Antigravity's own events,
+// allow-always rule, pending staging and .mdc fallback.
 
-import { isAnsTool, unwrapToolResponse } from "../core.js";
-import { HOOK_ERROR_PREFIX } from "@anysearch-cli/kernel/hook-error-prefix";
-import { resolveHookProject } from "../project-identity.js";
-import { indexToProject } from "../index-entries.js";
-import { makePostToolUseDecision } from "../distill.js";
-import { makePreToolUseDecision } from "../preheat.js";
 import { existsSync, readFileSync, mkdirSync, appendFileSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
-
+import { asRecord, asText, runHookProcess, type HookAdapter } from "../adapter-runner.js";
 // routing card + MDC content imported from shared routing-card.ts module.
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD, ensureMdc } from "../routing-card.js";
 
-interface AntigravityToolCall {
-  name?: string;
-  args?: Record<string, unknown>;
-}
-
-interface AntigravityHookStdin {
-  // Verified agy 1.2.5 camelCase fields.
-  conversationId?: string;
-  toolCall?: AntigravityToolCall;
-  stepIdx?: number;
-  invocationNum?: number;
-  initialNumSteps?: number;
-  executionNum?: number;
-  terminationReason?: string;
-  fullyIdle?: boolean;
-  error?: string;
-  workspacePaths?: string[];
-  transcriptPath?: string;
-  artifactDirectoryPath?: string;
-  modelName?: string;
-  // Legacy/cross-host fallbacks (kept so the adapter still tolerates
-  // Gemini-shaped or harness-injected payloads).
-  hook_event_name?: string;
-  event?: string;
-  tool_name?: string;
-  tool_input?: Record<string, unknown>;
-  tool_output?: Record<string, unknown>;
-  cwd?: string;
-  session_id?: string;
-}
+type HookStdin = Record<string, unknown>;
 
 // Pending-context staging: tool-event hooks cannot inject context on this
 // host (PreToolUse {} = deny; PostToolUse allows only {}), so preheat/distill
 // output is staged per-conversation and flushed by the next invocation hook
 // as ephemeralMessage injectSteps.
-function pendingPath(stdin: AntigravityHookStdin, cwd: string): string {
-  const dir = stdin.artifactDirectoryPath || join(cwd, ".antigravity");
+function pendingPath(stdin: HookStdin, cwd: string): string {
+  const dir = asText(stdin.artifactDirectoryPath) || join(cwd, ".antigravity");
   return join(dir, "anysearch-pending.jsonl");
 }
 
-function stagePending(stdin: AntigravityHookStdin, cwd: string, text: string): void {
+function stagePending(stdin: HookStdin, cwd: string, text: string): void {
   try {
     const p = pendingPath(stdin, cwd);
     mkdirSync(dirname(p), { recursive: true });
@@ -90,7 +59,7 @@ function stagePending(stdin: AntigravityHookStdin, cwd: string, text: string): v
   }
 }
 
-function flushPending(stdin: AntigravityHookStdin, cwd: string): string[] {
+function flushPending(stdin: HookStdin, cwd: string): string[] {
   const p = pendingPath(stdin, cwd);
   try {
     if (!existsSync(p)) return [];
@@ -107,11 +76,6 @@ function flushPending(stdin: AntigravityHookStdin, cwd: string): string[] {
   }
 }
 
-// Emit helpers — protojson-strict per event (verified legs).
-function emit(obj: unknown): void {
-  process.stdout.write(JSON.stringify(obj));
-}
-
 // MCP umbrella: agy dispatches MCP calls as toolCall.name="call_mcp_tool"
 // with the real tool name inside args. Unwrap before isAnsTool.
 function effectiveToolName(name: string, args: Record<string, unknown>): string {
@@ -120,101 +84,67 @@ function effectiveToolName(name: string, args: Record<string, unknown>): string 
   return typeof inner === "string" ? inner : name;
 }
 
-async function main(): Promise<void> {
-  let input = "";
-  for await (const chunk of process.stdin) input += chunk;
-
-  let stdin: AntigravityHookStdin;
-  try { stdin = JSON.parse(input); }
-  catch { process.exit(0); }
-
-  // Event via argv on the real host (stdin carries no hook_event_name).
-  const event = process.argv[2] || stdin.hook_event_name || stdin.event || "";
-  const toolName = effectiveToolName(stdin.toolCall?.name || stdin.tool_name || "", stdin.toolCall?.args || stdin.tool_input || {});
-  const toolInput = stdin.toolCall?.args || stdin.tool_input || {};
-  const sessionId = stdin.conversationId || stdin.session_id || "";
-  const workspacePaths = stdin.workspacePaths ?? [];
-  const cwd = stdin.cwd || workspacePaths[0] || process.cwd();
-  // Several workspaces and no explicit cwd means the project is not
-  // identifiable; the first one must not stand for all of them (S3).
-  const projectPath = stdin.cwd || (workspacePaths.length === 1 ? workspacePaths[0] : "");
-  const projectRoot = projectPath ? resolveHookProject(projectPath, process.env).root : null;
-
-  // generate .mdc on any hook invocation as fallback
-  // (SessionStart does not exist on this host). Antigravity rules live under
-  // .antigravity/rules/.
-  ensureMdc(cwd, ".antigravity");
-
-  try {
-    if (event === "PreToolUse") {
+const antigravityAdapter: HookAdapter = {
+  readEvent(stdin, argv) {
+    // Event via argv on the real host (stdin carries no hook_event_name).
+    return argv[0] || asText(stdin.hook_event_name) || asText(stdin.event);
+  },
+  readTool(stdin) {
+    const call = asRecord(stdin.toolCall);
+    const input = asRecord(call.args || stdin.tool_input);
+    const name = effectiveToolName(asText(call.name) || asText(stdin.tool_name), input);
+    // The real host sends no tool output on PostToolUse; tool_output is the
+    // legacy/cross-host fallback.
+    return { name, input, response: stdin.tool_output };
+  },
+  readContext(stdin, io) {
+    const workspaces = Array.isArray(stdin.workspacePaths)
+      ? stdin.workspacePaths.filter((p): p is string => typeof p === "string")
+      : [];
+    const cwd = asText(stdin.cwd) || workspaces[0] || io.cwd;
+    // Several workspaces and no explicit cwd means the project is not
+    // identifiable; the first one must not stand for all of them (S3).
+    const projectPath = asText(stdin.cwd) || (workspaces.length === 1 ? workspaces[0] : "");
+    return { cwd, sessionId: asText(stdin.conversationId) || asText(stdin.session_id), projectPath };
+  },
+  onStart(inv) {
+    // generate .mdc on any hook invocation as fallback
+    // (SessionStart does not exist on this host). Antigravity rules live under
+    // .antigravity/rules/.
+    ensureMdc(inv.ctx.cwd, ".antigravity");
+  },
+  onToolUse(inv, decision) {
+    if (inv.event === "PreToolUse") {
       // Verified: {} = deny, empty = allow, {decision:"allow"} = allow.
       // Always emit an explicit allow — this adapter never gates tools.
-      if (isAnsTool(toolName)) {
-        const decision = await makePreToolUseDecision({
-          event: "PreToolUse",
-          toolName,
-          toolInput,
-          projectPath: projectRoot ?? "",
-          sessionId,
-        });
-        if (decision.additionalContext) stagePending(stdin, cwd, decision.additionalContext);
-      }
-      emit({ decision: "allow" });
-      process.exit(0);
+      if (decision.additionalContext) stagePending(inv.stdin, inv.ctx.cwd, decision.additionalContext);
+      return { decision: "allow" };
     }
-
-    if (event === "PostToolUse") {
-      // Verified: PostToolUse stdin carries toolCall{name,args}+error but NO
-      // tool output — distill/index run on args only.
-      if (isAnsTool(toolName)) {
-        const un = unwrapToolResponse(stdin.tool_output);
-        let toolOutput: Record<string, unknown> = {};
-        if (un.kind === "string") {
-          try { toolOutput = JSON.parse(un.text!); } catch { toolOutput = { text: un.text }; }
-        } else if (un.kind === "object") {
-          toolOutput = un.object!;
-        }
-        const decision = makePostToolUseDecision({
-          event: "PostToolUse",
-          toolName,
-          toolInput,
-          toolOutput,
-          projectPath: projectRoot ?? "",
-          sessionId,
-        });
-
-        await indexToProject(projectRoot, toolName, decision.indexEntries, sessionId);
-
-        if (decision.distilledOutput) stagePending(stdin, cwd, decision.distilledOutput);
-      }
-      // Only compliant shape.
-      emit({});
-      process.exit(0);
+    // Verified: PostToolUse stdin carries toolCall{name,args}+error but NO
+    // tool output — distill/index run on args only. Only compliant shape is {}.
+    if (decision.distilledOutput) stagePending(inv.stdin, inv.ctx.cwd, decision.distilledOutput);
+    return {};
+  },
+  whenNotAnsTool(inv) {
+    return inv.event === "PreToolUse" ? { decision: "allow" } : {};
+  },
+  onUnknownEvent(inv) {
+    if (inv.event !== "PreInvocation" && inv.event !== "PostInvocation") return {};
+    // Context-injection channel: injectSteps.ephemeralMessage reaches the
+    // model (verified). Routing card rides the first invocation only —
+    // session-start equivalent on a host with no SessionStart event.
+    const steps: Array<{ ephemeralMessage: string }> = [];
+    if (inv.event === "PreInvocation" && inv.stdin.invocationNum === 0) {
+      steps.push({ ephemeralMessage: ROUTING_CARD });
     }
-
-    if (event === "PreInvocation" || event === "PostInvocation") {
-      // Context-injection channel: injectSteps.ephemeralMessage reaches the
-      // model (verified). Routing card rides the first invocation only —
-      // session-start equivalent on a host with no SessionStart event.
-      const steps: Array<{ ephemeralMessage: string }> = [];
-      if (event === "PreInvocation" && stdin.invocationNum === 0) {
-        steps.push({ ephemeralMessage: ROUTING_CARD });
-      }
-      for (const text of flushPending(stdin, cwd)) steps.push({ ephemeralMessage: text });
-      emit(steps.length ? { injectSteps: steps } : {});
-      process.exit(0);
-    }
-
-    // Stop / SessionStart (forward-compat) / unknown — emit {}.
-    emit({});
-    process.exit(0);
-  } catch (e) {
-    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
+    for (const text of flushPending(inv.stdin, inv.ctx.cwd)) steps.push({ ephemeralMessage: text });
+    return steps.length ? { injectSteps: steps } : {};
+  },
+  onError(inv) {
     // Fail-open must not block a tool call: PreToolUse {} would deny, so the
     // error path emits an explicit allow there and {} elsewhere.
-    emit(event === "PreToolUse" ? { decision: "allow" } : {});
-    process.exit(0);
-  }
-}
+    return inv.event === "PreToolUse" ? { decision: "allow" } : {};
+  },
+};
 
-main();
+void runHookProcess(antigravityAdapter);
