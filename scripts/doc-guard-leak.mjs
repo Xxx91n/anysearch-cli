@@ -14,7 +14,7 @@ const BINARY_EXT = /\.(?:node|png|jpe?g|gif|webp|ico|svgz|wasm|zip|tgz|gz|bz2|xz
 // Current shipped bundles are a few hundred KB; 20 MB is a fail-closed ceiling for unexpected huge files.
 const MAX_TEXT_SCAN_BYTES = 20 * 1024 * 1024;
 const FORBIDDEN_PATH_RE = /(?:^|[/\\])doc-guard(?:\.mjs)?$|(?:^|[/\\])\.agents[/\\]hooks\.json$|(?:^|[/\\])\.claude[/\\]settings\.json$/i;
-const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard/i;
+const FORBIDDEN_CONTENT_RE = /\bdoc-guard\.mjs\b|\brepo-doc-guard\b|scripts[/\\]hooks[/\\]doc-guard|\bANS_ALLOW_CORE_DOCS\b|Protected core repo file/i;
 
 function decodeTextBuffer(buf) {
   if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
@@ -27,8 +27,9 @@ function decodeTextBuffer(buf) {
     swapped.swap16();
     return swapped.toString("utf16le");
   }
-  // Skip non-BOM binary blobs containing NUL bytes so unexpected binaries do not false-fail.
-  if (buf.includes(0)) return null;
+  // Non-BOM buffers containing NUL bytes (e.g. BOM-less UTF-16 or mixed blobs):
+  // strip NUL bytes and scan ASCII signature strings so leaks cannot hide behind NULs.
+  if (buf.includes(0)) return buf.toString("latin1").replace(/\0/g, "");
   return buf.toString("utf8");
 }
 
@@ -81,6 +82,10 @@ export function findDocGuardLeaks(rootDir, options = {}) {
       const full = path.join(current, entry.name);
       const rel = path.relative(rootDir, full).replace(/\\/g, "/");
       if (entry.isDirectory()) {
+        if (FORBIDDEN_PATH_RE.test(rel)) {
+          problems.push(`${rel}: forbidden repo doc-guard directory leaked into product package`);
+          continue;
+        }
         pushDir(full, entry.name, rel);
         continue;
       }
@@ -125,7 +130,6 @@ export function findDocGuardLeaks(rootDir, options = {}) {
         continue;
       }
       const content = decodeTextBuffer(buf);
-      if (content === null) continue;
       const match = content.match(FORBIDDEN_CONTENT_RE);
       if (match) {
         problems.push(`${rel}: contains forbidden repo doc-guard reference (${match[0]})`);
@@ -140,7 +144,7 @@ export function findDocGuardLeaks(rootDir, options = {}) {
 export function assertNoDocGuardLeaks(pkgDir, file, pkgName, fail, report) {
   const leaks = findDocGuardLeaks(pkgDir);
   if (leaks.length > 0) {
-    fail(`${file}: ${leaks.join("; ")}`);
+    fail(`${file} (${pkgName}): ${leaks.join("; ")}`);
     return;
   }
   report("pass", `${pkgName} no doc-guard leak`);

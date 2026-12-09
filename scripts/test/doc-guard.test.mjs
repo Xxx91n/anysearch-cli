@@ -247,6 +247,9 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "cat touch-readme.patch | patch -p 1",
       "bash -c \"echo x > README.md\"",
       "bash -c \"echo x > \\\"README.md\\\"\"",
+      "echo x 2> README.md",
+      "echo x 12> README.md",
+      "truncate -s 0 README.md",
       "cmd /C \"echo x > README.md\"",
       "sh -c 'rm -rf scripts'",
       "env bash -c \"sed -i 's/a/b/' AGENTS.md\"",
@@ -312,6 +315,8 @@ test("shell commands: writes, ancestor removals, and git overwrites are caught; 
       "patch --version",
       "git mv foo.mjs scripts",
       "git checkout -b feat/new-branch",
+      "truncate -s 0 -r README.md other.md",
+      "curl --remote-time https://example.com/README.md",
       `git -C "${os.tmpdir()}" reset --hard HEAD`,
       "cd apps/plugin && patch -p1 < sub-agents.patch",
       "echo hi >> apps/plugin/AGENTS.md",
@@ -489,7 +494,7 @@ test("ANS_ALLOW_CORE_DOCS=1 bypasses guard on all 4 hosts", () => {
   }
 });
 
-test("malformed JSON, empty stdin, and unknown --host fail open with diagnostics", () => {
+test("malformed JSON and empty stdin fail open; unknown --host logs diagnostic and exits 0", () => {
   for (const badInput of ["{not-json", ""]) {
     const agyOut = runGuard({ host: "antigravity", payload: badInput });
     assert.deepEqual(JSON.parse(agyOut), { decision: "allow" });
@@ -592,6 +597,27 @@ test("findDocGuardLeaks catches leaked files, references, missing dirs, oversize
     const utf16BeProblems = findDocGuardLeaks(path.join(tmp, "bad-utf16be"));
     assert.equal(utf16BeProblems.length, 1);
     assert.match(utf16BeProblems[0], /doc-guard\.mjs/);
+
+    // Renamed/inlined doc-guard signature strings must be caught even without the filename.
+    fs.mkdirSync(path.join(tmp, "bad-sig", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-sig", "dist", "bundle.js"), 'if (env.ANS_ALLOW_CORE_DOCS === "1") {}\n', "utf8");
+    const sigProblems = findDocGuardLeaks(path.join(tmp, "bad-sig"));
+    assert.equal(sigProblems.length, 1);
+    assert.match(sigProblems[0], /ANS_ALLOW_CORE_DOCS/);
+
+    // BOM-less UTF-16 / NUL-bearing text file containing a forbidden signature must still be caught.
+    fs.mkdirSync(path.join(tmp, "bad-nul", "dist"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-nul", "dist", "no-bom.txt"), Buffer.from("ANS_ALLOW_CORE_DOCS", "utf16le"));
+    const nulProblems = findDocGuardLeaks(path.join(tmp, "bad-nul"));
+    assert.equal(nulProblems.length, 1);
+    assert.match(nulProblems[0], /ANS_ALLOW_CORE_DOCS/);
+
+    // Directory named `doc-guard` must be flagged even when its children are empty/innocuous.
+    fs.mkdirSync(path.join(tmp, "bad-dir", "scripts", "doc-guard"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "bad-dir", "scripts", "doc-guard", "noop.txt"), "hello\n", "utf8");
+    const dirProblems = findDocGuardLeaks(path.join(tmp, "bad-dir"));
+    assert.equal(dirProblems.length, 1);
+    assert.match(dirProblems[0], /forbidden repo doc-guard directory/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -651,7 +677,7 @@ test("assertNoDocGuardLeaks reports pass and fail paths", () => {
     );
     assert.equal(failEvents.length, 1);
     assert.equal(failEvents[0].kind, "fail");
-    assert.match(failEvents[0].msg, /bad\.tgz:.*repo-doc-guard/);
+    assert.match(failEvents[0].msg, /bad\.tgz \(@anysearch-cli\/cli\):.*repo-doc-guard/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -664,15 +690,25 @@ test("scripts/ship-gate.mjs wires assertNoDocGuardLeaks into publish-set tarball
 });
 
 test("real workspace packages under apps/ and packages/ have zero doc-guard leaks", () => {
+  // Uses the same default skipDirs as ship-gate.mjs (only node_modules/.git).
+  // The sole expected match in source trees is apps/cli's coexistence test, which
+  // is excluded from apps/cli/package.json's `files` publish whitelist.
+  const cliPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "apps", "cli", "package.json"), "utf8"));
+  assert.ok(
+    Array.isArray(cliPkg.files) && !cliPkg.files.some((f) => /^test(?:\/|$)/.test(String(f))),
+    "apps/cli must not publish test/",
+  );
+
   for (const parent of ["apps", "packages"]) {
     const parentDir = path.join(REPO_ROOT, parent);
     for (const entry of fs.readdirSync(parentDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const pkgDir = path.join(parentDir, entry.name);
       if (!fs.existsSync(path.join(pkgDir, "package.json"))) continue;
-      const leaks = findDocGuardLeaks(pkgDir, {
-        skipDirs: ["node_modules", ".git", "test"],
-      });
+      const rawLeaks = findDocGuardLeaks(pkgDir);
+      const leaks = parent === "apps" && entry.name === "cli"
+        ? rawLeaks.filter((line) => !line.startsWith("test/host-wiring/doc-guard-coexistence.test.ts:"))
+        : rawLeaks;
       assert.deepEqual(leaks, [], `${parent}/${entry.name} must not contain doc-guard files or references`);
     }
   }

@@ -414,13 +414,8 @@ function extractRedirections(segment) {
       continue;
     }
     if (ch === ">" && !isEscapedAt(segment, i)) {
-      // Trim optional standalone fd prefix (`1`, `2`, `&`) immediately before `>`.
-      if (stripped.length > 0 && /[0-9&]/.test(stripped[stripped.length - 1])) {
-        const prev = stripped.length >= 2 ? stripped[stripped.length - 2] : " ";
-        if (/\s/.test(prev)) {
-          stripped = stripped.slice(0, -1);
-        }
-      }
+      // Trim optional standalone fd prefix (`1`, `2`, `12`, `&`) immediately before `>`.
+      stripped = stripped.replace(/(?:^|\s)(?:[0-9]+|&)$/, (m) => (/\s/.test(m[0]) ? m[0] : ""));
       i++;
       if (segment[i] === ">" || segment[i] === "|") {
         i++;
@@ -463,8 +458,11 @@ const GIT_GLOBAL_VALUE_FLAGS = new Set(["-c", "--git-dir", "--work-tree", "--nam
 const SUBSHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "cmd", "pwsh", "powershell"]);
 const APPLY_VALUE_FLAGS = new Set(["-p", "-C", "--directory", "--exclude", "--whitespace"]);
 const PATCH_VALUE_FLAGS = new Set(["-p", "-d", "-F", "-g", "-r", "-B", "-Y", "-z", "-V"]);
+const TRUNCATE_VALUE_FLAGS = new Set(["-s", "-r", "--size", "--reference"]);
 const GIT_APPLY_INFO_FLAGS = new Set(["-h", "--help"]);
 const PATCH_INFO_FLAGS = new Set(["-h", "--help", "-v", "--version"]);
+// Cap recursive subshell unwrapping (`bash -c`, `sh -c`, `eval`, etc.) to bound parsing cost.
+const MAX_SUBSHELL_DEPTH = 3;
 
 // Extracts output targets from curl/wget flags, supporting separate (`-o file`),
 // attached (`-ofile`, `-sLofile`), long (`--output=file`), and URL basename fallback.
@@ -500,7 +498,7 @@ function extractDownloadTargets(args, { shortOut, longOut, shortRemote = null, l
         continue;
       }
     }
-    if (longRemote && (arg === longRemote || arg.startsWith(`${longRemote}-`))) {
+    if (longRemote && (arg === longRemote || arg === `${longRemote}-all`)) {
       useRemoteName = true;
     }
   }
@@ -515,7 +513,7 @@ function extractDownloadTargets(args, { shortOut, longOut, shortRemote = null, l
 }
 
 function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0) {
-  if (typeof command !== "string" || !command.trim() || depth > 3) return [];
+  if (typeof command !== "string" || !command.trim() || depth > MAX_SUBSHELL_DEPTH) return [];
   const matched = new Set();
   let cwd = initialCwd;
 
@@ -590,7 +588,7 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
           break;
         }
       }
-      // Fall through only for pwsh/powershell inline script hint; POSIX shells are done here.
+      // Non--c/-Command pwsh invocations (e.g. -File/-EncodedCommand) fall through to the inline-script literal hint; POSIX shells stop here.
       if (rawCmd !== "pwsh" && rawCmd !== "powershell") continue;
     }
 
@@ -647,7 +645,12 @@ function findProtectedTargetsInCommand(command, initialCwd, repoRoot, depth = 0)
 
     // 6. Destructive file/directory commands: rm / unlink / truncate / del / Remove-Item
     if (rawCmd === "rm" || rawCmd === "unlink" || rawCmd === "truncate" || rawCmd === "del" || rawCmd === "erase" || rawCmd === "remove-item") {
-      for (const arg of args) {
+      for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (rawCmd === "truncate" && TRUNCATE_VALUE_FLAGS.has(arg) && args[i + 1]) {
+          i++;
+          continue;
+        }
         if (!arg.startsWith("-")) checkDestructiveToken(arg);
       }
       continue;
@@ -956,7 +959,8 @@ async function main() {
 
     emitJson(policy.guardOutput(matched.join(", ")));
     process.exitCode = 0;
-  } catch {
+  } catch (err) {
+    process.stderr.write(`[doc-guard] internal error, failing open: ${err instanceof Error ? err.message : String(err)}\n`);
     allowAndExit(policy);
   }
 }

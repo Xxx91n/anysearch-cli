@@ -1278,7 +1278,7 @@ async function stepInstallVerify(tgzDir, tmpDir, { skipMatrix }) {
       const PACKAGED_APPS_AND_EXTENSIONS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin", "@anysearch-cli/embedding", "@anysearch-cli/dsh-plugin"];
       const EMBEDDING_CONSUMERS = ["@anysearch-cli/cli", "@anysearch-cli/mcp", "@anysearch-cli/plugin"];
       if (PACKAGED_APPS_AND_EXTENSIONS.includes(pkg.name)) {
-        // Only public publish packages are scanned; private internal packages pack test/ trees.
+        // Only packages in the public publish set are scanned; build-time internal packages (kernel/store/retriever) are not published.
         assertNoDocGuardLeaks(pkgDir, file, pkg.name, fail, report);
         const depKeys = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith("@anysearch-cli/"));
         if (depKeys.length) fail(`${file}: publish manifest still declares bundled deps in dependencies: ${depKeys.join(", ")} (bundled internals are devDependencies)`);
