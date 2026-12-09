@@ -510,9 +510,9 @@ function stepStaticAssertions() {
       const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8");
       // #968: the five names are derived from the kernel table, so the literal
       // ans_* strings no longer live here. The dsh test pins the five
-      // registrations; this gate only checks the structural anchors. The budget
-      // values are enforced by Record<KernelToolName, number> and tsc.
-      for (const tok of ["KERNEL_TOOL_NAMES", "'ans_' + wire", "ANS_TOOL_TIMEOUTS", "ctx.tools.register", "KernelJsonSchemas", "KernelToolDescriptions"]) {
+      // registrations and their budgets; this gate only checks code fragments,
+      // so a comment mentioning an anchor cannot satisfy it.
+      for (const tok of ["KERNEL_TOOL_NAMES.map", "'ans_' + wire", "ANS_TOOL_TIMEOUTS[wire]", "KernelJsonSchemas[t.wire]", "KernelToolDescriptions[t.wire]", "ctx.tools.register(definition)"]) {
         if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing " + tok + " in src/index.ts");
       }
     }

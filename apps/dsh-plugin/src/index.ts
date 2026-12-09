@@ -140,7 +140,7 @@ interface AnsNativeTool {
 
 // Only the per-tool budget stays hand-written: names and the ans_ prefix are
 // derived from the kernel name table.
-const ANS_TOOL_TIMEOUTS: Record<KernelToolName, number> = {
+export const ANS_TOOL_TIMEOUTS: Record<KernelToolName, number> = {
   search_web: 30_000,
   research_web: 300_000,
   recall_memory: 15_000,
