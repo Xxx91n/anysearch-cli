@@ -10,6 +10,7 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { PiAgentRuntime } from "../src/pi-runtime";
+import { RunBudgetCycle } from "../src/run-budget";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query } from "../src/ports";
 import { fakeRuntimeStore } from "./helpers/fake-store";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -487,9 +488,14 @@ async function main() {
     assert(await runtime.drainLateSettlement(50) === "settled",
       "drain: no late settlement reports settled at once");
 
+    // #973: the tail lives on the run's own books, so the drain is installed
+    // there. A runtime that never ran has no books and answers "settled".
+    const books = new RunBudgetCycle({ taskForm: false, perCall: false, questionWritten: () => true });
+    (runtime as any).lastRunBudget = books;
+
     // A tail that never ends: the window closes and the answer says "not yet".
     const stuck = new Promise<void>(() => { /* never settles */ });
-    (runtime as any).lateSettlement = stuck;
+    (books as any).lateSettlement = stuck;
     const t0 = Date.now();
     const stuckResult = await runtime.drainLateSettlement(60);
     const elapsed = Date.now() - t0;
@@ -502,26 +508,26 @@ async function main() {
     // proves the drain waited the window instead of returning early.
     assert(elapsed >= 50,
       "drain: the wait covered the caller's window (took " + elapsed + " ms)");
-    assert((runtime as any).lateSettlement === stuck,
+    assert((books as any).lateSettlement === stuck,
       "drain: a window that closed first keeps the tail — forgetting it would report settled for spend still in flight");
     assert(await runtime.drainLateSettlement(20) === "still-running",
       "drain: the same unanswered tail still reports still-running on a second call");
 
     // A tail whose write blew up: not "settled" — the spend was never booked.
-    (runtime as any).lateSettlement = Promise.reject(new Error("probe late write failed"));
+    (books as any).lateSettlement = Promise.reject(new Error("probe late write failed"));
     assert(await runtime.drainLateSettlement(200) === "failed",
       "drain: a rejected late write reports failed, not settled");
-    assert((runtime as any).lateSettlement === undefined,
+    assert((books as any).lateSettlement === undefined,
       "drain: the rejected tail is cleared too");
 
     // A tail that lands inside the window: settled, and the handle is cleared.
     let release: () => void = () => {};
     const landing = new Promise<void>((resolve) => { release = resolve; });
-    (runtime as any).lateSettlement = landing;
+    (books as any).lateSettlement = landing;
     const waiting = runtime.drainLateSettlement(2000);
     release();
     assert(await waiting === "settled", "drain: a tail that lands inside the window reports settled");
-    assert((runtime as any).lateSettlement === undefined,
+    assert((books as any).lateSettlement === undefined,
       "drain: a cleared tail is not waited on twice");
   }
 

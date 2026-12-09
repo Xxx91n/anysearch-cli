@@ -286,11 +286,28 @@ export function reportBudgetFault(stage: string, e: unknown): void {
   } catch { /* stderr unavailable */ }
 }
 
+/** The usage block a provider reports for one call; absent means "not reported". */
+export interface ReportedUsage {
+  totalTokens?: number;
+  cost?: { total?: number };
+}
+
+/** One in-flight model request's reservation: call slot plus token estimate. */
+export interface ModelCallReservation {
+  /** Raise the reservation when the prepared request turns out bigger than estimated. */
+  coverTokens(required: number): void;
+  /**
+   * Book the call. `started` false means the request never left, so the slot is
+   * released with zero spend.
+   */
+  settle(usage?: ReportedUsage, started?: boolean): void;
+}
+
 /** Reserve one model request. Throws before dispatch if the budget cannot cover it. */
 export function reserveTaskModelCall(
   { taskId, ledger }: TaskBudgetScope,
   estimate: number,
-) {
+): ModelCallReservation {
   if (!ledger.reserveCalls(taskId, 1)) throw new Error("Call budget exhausted.");
   try {
     if (!ledger.reserveTokens(taskId, estimate)) {

@@ -37,9 +37,10 @@ export {
   humanRequestPrompt,
   resetWiringWarnings,
   resolveReserveInputTokens,
-  resolveTokenReserve,
   resolveWiring,
 } from "./pi-runtime";
+// The token reserve formula and the run's budget books (#973).
+export { resolveTokenReserve, RunBudgetCycle, settleStreamUsage } from "./run-budget";
 export { BUILTIN_SEARCH_TOOL } from "./tool-admission";
 export { resolveContextOccupancy } from "./turn-evidence";
 export type {

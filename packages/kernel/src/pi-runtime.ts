@@ -33,7 +33,7 @@ import {
   type SessionLockWindows,
 } from "./session-lock";
 import { estimateTranscriptTokens, mapAssistantMessageEvent, omitPartialAnswerFromSummary } from "./message-text";
-import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type SummaryUsage } from "./usage";
+import { accumulateUsage, emptyUsageTotals, reportBudgetFault, reserveTaskModelCall, toRunUsage, type ModelCallReservation, type SummaryUsage } from "./usage";
 import { Type } from "@sinclair/typebox";
 import { appendFileSync, chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -48,7 +48,7 @@ import {
   type RetrievalContent,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
-import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult, type Message } from "@anysearch-cli/store";
+import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, type Message } from "@anysearch-cli/store";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
 import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline";
@@ -56,8 +56,10 @@ import { SufficiencyEvaluator } from "./sufficiency-gate";
 import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
-import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration, type ToolCallVerdict } from "./tool-admission";
+import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration } from "./tool-admission";
 import { displaySourceUrl, recordTurnEvidence, resolveContextOccupancy, type PendingToolResultEnrichment } from "./turn-evidence";
+import { DomainProbe } from "./domain-reload";
+import { resolveTokenReserve, RunBudgetCycle, settleStreamUsage } from "./run-budget";
 
 /** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
 function stripControl(text: string): string {
@@ -821,17 +823,6 @@ export function resolveReserveInputTokens(
   return { tokens, coldStart: true };
 }
 
-/**
- * Reserve amount = input-side occupancy + output-side static limit (#188).
- * Non-finite/negative inputs contribute 0 rather than poisoning the ledger
- * amount with NaN (better-sqlite3 would bind it as text/NULL).
- */
-export function resolveTokenReserve(inputTokens: number, outputReserveTokens: number): number {
-  const input = Number.isFinite(inputTokens) ? Math.max(0, inputTokens) : 0;
-  const output = Number.isFinite(outputReserveTokens) ? Math.max(0, outputReserveTokens) : 0;
-  return input + output;
-}
-
 // Design: same session -> one run at a time, different sessions in parallel —
 // one PI record has one writer, and two runs appending to it at once would
 // interleave entries. This queue is the in-process half; the cross-process
@@ -920,7 +911,6 @@ export class PiAgentRuntime {
   private readonly env: NodeJS.ProcessEnv;
   private readonly cwd: string;
   private readonly taskBudgetSettlements = new Set<Promise<void>>();
-  private readonly domainReloader: (() => DomainReloadResult) | null;
 
   /**
    * #306: an undeclared domain whose TOML is simply gone is the legal fallback,
@@ -931,40 +921,6 @@ export class PiAgentRuntime {
    */
   private legalAbsence(failure: { fault: "missing" | "broken" }): boolean {
     return failure.fault === "missing" && this.opts.domain.source?.declared === false;
-  }
-
-  /**
-   * Block when the live domain read cannot confirm the policy: the allowlist
-   * this call would be checked against is no longer known.
-   */
-  private probeDomainForToolCall(): ToolCallVerdict | undefined {
-    const probe = this.readDomainNow();
-    if (probe?.kind === "reloaded") {
-      // #188: the next run's mtime probe will see no change; remember this one
-      // so the budget caps still refresh at that run boundary.
-      this.pendingBudgetRefresh = true;
-    }
-    if (probe?.kind === "failed" && !this.legalAbsence(probe)) {
-      return {
-        block: true,
-        reason: "领域配置读不出来，先停手：" + probe.reason +
-          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-        terminate: true,
-      };
-    }
-    return undefined;
-  }
-
-  /**
-   * One live read for both gates — the run boundary and one tool call. A
-   * reload swaps the config every later read sees; a failed read is returned
-   * for the caller to judge, because a legal absence is not a fault.
-   */
-  private readDomainNow(): DomainReloadResult | null {
-    if (!this.domainReloader) return null;
-    const result = this.domainReloader();
-    if (result.kind === "reloaded") this.opts.domain.config = result.schema as DomainConfigPort;
-    return result;
   }
 
   private get sessionId(): string | undefined {
@@ -1006,19 +962,16 @@ export class PiAgentRuntime {
   }
   /** Shared with the per-run tool admission so the env notice prints once per runtime. */
   private readonly admissionState = { envWarned: false };
-  /** One line, once, when an undeclared domain's TOML turns out to be absent. */
-  private warnedDomainAbsent = false;
-  // #188: a TOML change consumed by beforeToolCall (mid-run) must still refresh
-  // the ledger caps, but the next run's reloader sees no new file change. Keep
-  // the detection until the next run boundary consumes it.
-  private pendingBudgetRefresh = false;
-  // The late token settlement a cancelled run schedules when its provider stream
-  // never closed. Kept here so a host can give it a bounded window before it
-  // closes the task row — without making the run itself wait on a stream that
-  // may never end.
-  private lateSettlement?: Promise<void>;
-  /** The last late settlement's write failed; `drainLateSettlement` reports it. */
-  private lateWriteFailed = false;
+  /**
+   * The live domain re-read, shared by every run: the epoch a mid-run reload
+   * leaves behind and the once-per-runtime absent notice both outlive one run.
+   */
+  private readonly domainProbe: DomainProbe;
+  /**
+   * The books of the run that ran last. Kept past the run so a host can give the
+   * late settlement a bounded window before it closes the task row.
+   */
+  private lastRunBudget?: RunBudgetCycle;
   private pipeline?: MemoryPipeline;
   private gate?: SufficiencyEvaluator;
   // T2 #177: every internal retrieval (search tool, sufficiency rerounds) goes
@@ -1063,9 +1016,16 @@ export class PiAgentRuntime {
     this.env = env;
     this.cwd = cwd;
     const domainSource = opts.domain.source;
-    this.domainReloader = domainSource?.file
+    const domainReloader = domainSource?.file
       ? createDomainReloader(domainSource.file, domainSource.dirs, { forceFirst: true, cwd, env })
       : null;
+    this.domainProbe = new DomainProbe({
+      ...(domainReloader ? { reload: domainReloader } : {}),
+      legalAbsence: (failure) => this.legalAbsence(failure),
+      apply: (schema) => { opts.domain.config = schema as unknown as DomainConfigPort; },
+      warn: (message) => writeStderrDiagnostic(message),
+      state: { warnedAbsent: false },
+    });
     // acceptance-4: the override switch is a strict enum at EVERY runtime
     // (server, hook, kernel), not just the plugin server. Misset -> throw at startup.
     parseEnvOverrideSwitch(env[ENV_ALLOW_OVERRIDE]);
@@ -1235,34 +1195,14 @@ export class PiAgentRuntime {
     const startTime = Date.now();
     const timedOut = () => Date.now() - startTime > timeoutMs;
 
-    // #188: re-read the Active Domain at the run boundary so a live TOML edit
-    // (budget raise, output-reserve override) takes effect on the next run
-    // instead of waiting for a process restart.
-    //
-    // #306: "unchanged" and "could not be read" are different answers now. A
-    // failed re-read means the declaration this run is supposed to obey cannot
-    // be confirmed, so the run stops before any controlled call instead of
-    // silently continuing on the last copy the process happens to hold.
-    const domainProbe = this.readDomainNow();
-    const domainFailure = domainProbe?.kind === "failed" ? domainProbe : null;
-    if (domainFailure && this.legalAbsence(domainFailure)) {
-      if (!this.warnedDomainAbsent) {
-        this.warnedDomainAbsent = true;
-        writeStderrDiagnostic(
-          "[anysearch] 没指定领域，" + domainFailure.reason + "，这次沿用上次读到的配置继续。\n",
-        );
-      }
-    }
-    if (domainFailure && !this.legalAbsence(domainFailure)) {
+    // #188/#306: re-read the Active Domain at the run boundary. A change swaps
+    // the config this run obeys; a failed read stops the run before any
+    // controlled call, unless an undeclared domain's file is simply absent.
+    const domainProbe = this.domainProbe.atRunStart();
+    if (!domainProbe.ok) {
       callerSignal?.removeEventListener("abort", onCallerAbort);
       stopRunScope("domain constraint fault");
-      yield {
-        type: "error",
-        message:
-          "领域配置读不出来，这次没跑：" + domainFailure.reason +
-          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-        reason: "domain-not-established",
-      };
+      yield { type: "error", message: domainProbe.message, reason: "domain-not-established" };
       return;
     }
 
@@ -1271,10 +1211,21 @@ export class PiAgentRuntime {
     // the local would be an unused binding.
     const domain = this.opts.domain.config;
     const { model, stream: streamFn } = this.opts.model;
-    const ledger = this.billingScope?.ledger;
     const sessionId = this.sessionId;
     const taskBudget = this.taskBudget;
     const perCallBudget = this.enforcesTaskBudgetPerCall ? taskBudget : undefined;
+    // The run's budget books: everything this run reserves and settles. Created
+    // here so every later step — including the provider stream — reads one set
+    // of books. `questionWritten` is late-bound: the question reaches the record
+    // long after this point, and PI's startup compaction can call the model
+    // before it does.
+    const budget = new RunBudgetCycle({
+      ...(this.billingScope ? { scope: this.billingScope } : {}),
+      taskForm: taskBudget !== undefined,
+      perCall: perCallBudget !== undefined,
+      questionWritten: () => questionWritten,
+    });
+    this.lastRunBudget = budget;
 
     // #302: a declared task budget that could not be established stops the run
     // before any controlled call. S9 keeps three states apart — undeclared
@@ -1412,7 +1363,6 @@ export class PiAgentRuntime {
     let sessionManager: import("@earendil-works/pi-coding-agent").SessionManager;
     let questionWritten = false;
     let turnStarted = false;
-    let firstModelReservation: ReturnType<typeof reserveTaskModelCall> | undefined;
     let partialAnswer: AssistantMessage | undefined;
     let partialText = "";
     let recordWriteError: Error | undefined;
@@ -1461,13 +1411,7 @@ export class PiAgentRuntime {
       return (streamFn as StreamFunction)(providerModel, context, options);
     };
     const providerStream = perCallBudget
-      ? this.budgetedModelStream(openProviderStream, perCallBudget, () => {
-        // Startup compaction has its own request. Keep this reservation for the question.
-        if (!questionWritten) return undefined;
-        const reserve = firstModelReservation;
-        firstModelReservation = undefined;
-        return reserve;
-      })
+      ? this.budgetedModelStream(openProviderStream, perCallBudget, () => budget.takeQuestionReservation())
       : openProviderStream;
     // The one place the PI SDK is loaded: a run is the only thing that needs it.
     const sdk = await loadPiCodingAgent("agent");
@@ -1620,7 +1564,7 @@ export class PiAgentRuntime {
       enqueue: (record) => enqueueHitl(record, this.cwd),
       warn: writeStderrDiagnostic,
       state: this.admissionState,
-      probeDomain: () => this.probeDomainForToolCall(),
+      probeDomain: () => this.domainProbe.atToolCall().verdict,
     });
     const settingsManager = sdk.SettingsManager.inMemory({
       compaction: {
@@ -1824,78 +1768,24 @@ export class PiAgentRuntime {
       return;
     }
 
-    // Design: runtime billing requires store + sessionId + ledger, the same
-    // gate MemoryPipeline uses — a half-wired runtime cannot touch
-    // budget_ledger, and both startup paths hand over the engine's ledger
-    // only after the session row exists (#178).
-    //
-    // A task-scoped budget is the new accounting form: the run bills its task,
-    // so resuming a conversation spends none of its history. The session form
-    // stays for callers that do not attach a task budget.
-    const billingLedger: BudgetLedgerPort | undefined = this.billingScope?.ledger;
-    const billingId = this.billingScope?.taskId;
-    const billingWired = !!this.billingScope && !perCallBudget;
-
-    // #275: release reservations whose owner this machine can prove is gone
-    // before this run reserves anything. A run killed by SIGKILL never reaches
-    // its finally, so its leftover would keep eating this session's cap and
-    // later runs would be refused as "budget exhausted" over nothing.
-    //
-    // The rule is per owner (same host + dead pid), not "clear the session": a
-    // consolidation running in another process holds reservations without the
-    // session lock, and clearing those would loosen its cap mid-run. A fault
-    // here is the usual fail-open budget fault — the reserve below then reports
-    // any real exhaustion.
-    //
-    // Design: the sweep runs at the run boundary rather than only at
-    // registration — a long-lived host reuses one ledger, so a leftover
-    // inherited at startup would otherwise stay until the process restarted.
-    //
-    // Not done here: clearing counter amounts that no owner row claims. Those
-    // are left by a pre-#275 build, and a build that old does not take the
-    // session lock either, so holding the lock cannot prove the writer is gone
-    // — clearing it would let a still-running old process and this run both
-    // spend against the cap. That upgrade window is tracked separately (#279).
-    if (billingWired && !taskBudget) {
-      try {
-        ledger!.reclaimDeadReservations?.(sessionId!);
-      } catch (e) {
-        reportBudgetFault("reservation reclaim", e);
-      }
-    }
-
-    // #188: if the domain TOML changed since the last run, refresh the ledger
-    // caps before reserving. The registration sites (#187) sample the domain
-    // once; a long-lived MCP process reuses its startup engine snapshot, so
-    // without this a cap raise would only take effect after a restart. A
-    // removed [budget] deactivates the row (spend history kept).
-    //
-    // The first probe on a new runtime always re-parses the file (forceFirst),
-    // because a per-request host may have built the runtime after the edit;
-    // later probes are mtime-gated, so this costs one parse and at most one
-    // initBudget upsert per runtime.
-    const budgetChanged = domainProbe?.kind === "reloaded" || this.pendingBudgetRefresh;
-    if (budgetChanged && this.billingScope) {
-      try {
-        if (domain.budget) {
-          billingLedger!.initBudget?.(billingId!, toBudgetCaps(domain.budget));
-        } else {
-          billingLedger!.clearBudgetCaps?.(billingId!);
-        }
-      } catch (e) {
-        reportBudgetFault("budget refresh", e);
-        if (perCallBudget) {
-          callerSignal?.removeEventListener("abort", cancelRun);
-          callerSignal?.removeEventListener("abort", onCallerAbort);
-          try { session.dispose(); } catch { /* already disposed */ }
-          stopRunScope("budget refresh failed");
-          yield { type: "error", message: "无法更新这次提问的任务预算。" };
-          return;
-        }
-      } finally {
-        // Clear only after the refresh attempt (CodeRabbit): a change consumed
-        // mid-run by beforeToolCall is applied once at the next run boundary.
-        this.pendingBudgetRefresh = false;
+    // #275 / #188: release reservations whose owner is provably dead, then
+    // refresh the ledger caps if the domain TOML changed. The first probe on a
+    // new runtime always re-parses the file (forceFirst), because a per-request
+    // host may have built the runtime after the edit; later probes are
+    // mtime-gated, so this costs one parse and at most one initBudget upsert per
+    // runtime.
+    budget.reclaimDead();
+    if (domainProbe.epochChanged) {
+      const applied = budget.applyCaps(domain.budget);
+      // A per-call run's caps ARE its budget, so a failed refresh stops it
+      // before the first paid request instead of running unbounded.
+      if (!applied.ok && perCallBudget) {
+        callerSignal?.removeEventListener("abort", cancelRun);
+        callerSignal?.removeEventListener("abort", onCallerAbort);
+        try { session.dispose(); } catch { /* already disposed */ }
+        stopRunScope("budget refresh failed");
+        yield { type: "error", message: "无法更新这次提问的任务预算。" };
+        return;
       }
     }
 
@@ -1905,166 +1795,33 @@ export class PiAgentRuntime {
     // (provider usage anchor when present, estimate on a cold start) + the
     // output-side static limit ([budget].outputReserveTokens, default 12288).
     //
-    // A rejected reserve is the hard stop: yield the
-    // structured error and return without starting the run — no done event, no
-    // settlement, no fabricated summary. Only this run stops; a later run after
-    // a TOML raise is unaffected — the run-boundary reloader re-reads the output
-    // reserve and refreshes the ledger caps from the same file.
-    //
-    // A ledger FAULT at reserve is not exhaustion (#200): report it and keep
-    // the run going unreserved, matching the fail-open budget contract.
-    let tokenReserved = 0;
-    if (billingWired) {
-      const inputOccupancy = resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt);
-      // #188: default 12288 is the measured output ceiling from the #186 prototype
-      // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
-      // per-call maxTokens grows to roughly 1.5x the calibration value (8192) —
-      // the same R≈1.5x trigger recorded in packages/store/src/domain-schema.ts.
-      const outputReserve = resolveOutputReserveTokens(domain.budget);
-      const reserveAmount = resolveTokenReserve(inputOccupancy.tokens, outputReserve);
-      try {
-        if (!billingLedger!.reserveTokens(billingId!, reserveAmount)) {
-          // #279: when the session holds reserved tokens that no owner row
-          // claims, the cap is being eaten by a pre-#275 build's leftover. That
-          // residue is deliberately not cleared (clearing it cannot prove the
-          // old writer is gone), so the actionable fix is restarting the
-          // session with a new id, not raising the cap. Read-only probe; a fault omits the
-          // hint and the rejection above still stands on its own.
-          let unownedHint = "";
-          try {
-            if (billingLedger!.hasUnownedReservedTokens?.(billingId!)) {
-              unownedHint = " Part of the reserved tokens is claimed by no owner row — likely a leftover from a pre-#275 build; start a new session to get a clean budget.";
-            }
-          } catch { /* read-only probe; omit the hint */ }
-          // Cleanup BEFORE the yield, same reason as the call-quota stop below:
-          // a consumer that returns at the error event never resumes code after
-          // the yield, and this branch sits before the main try/finally. The
-          // reservation was never taken here, so there is nothing to release —
-          // only the session needs disposing before the run is declared stopped.
-          try { session.dispose(); } catch { /* already disposed */ }
-          stopRunScope("budget rejected");
-          yield {
-            type: "error",
-            message:
-              "Token budget exhausted: this run needs " + reserveAmount +
-              " tokens reserved (input " + inputOccupancy.tokens +
-              " + output limit " + outputReserve + ") but " +
-              (taskBudget ? "this task's budget" : "the session cap") +
-              " cannot cover it. " +
-              "The run was not started; raise [budget] tokenCap and retry (the next run re-reads the domain TOML)." + unownedHint,
-            reason: "budget-rejected",
-          };
-          return;
-        }
-        tokenReserved = reserveAmount;
-      } catch (e) {
-        reportBudgetFault("token reserve", e);
-      }
+    // #188: default 12288 is the measured output ceiling from the #186 prototype
+    // (p95 9,309 / max 9,600 over 43 runs, 28% headroom). Re-measure when the
+    // per-call maxTokens grows to roughly 1.5x the calibration value (8192) —
+    // the same R≈1.5x trigger recorded in packages/store/src/domain-schema.ts.
+    const inputOccupancy = resolveReserveInputTokens(0, (agent as any).state?.messages ?? [], input, systemPrompt);
+    const reserved = budget.reserveRun(inputOccupancy.tokens, resolveOutputReserveTokens(domain.budget));
+    if (!reserved.ok) {
+      // Cleanup BEFORE the yield, same reason as the call-quota stop below: a
+      // consumer that returns at the error event never resumes code after the
+      // yield, and this branch sits before the main try/finally. Nothing was
+      // reserved here, so only the session needs disposing before the run is
+      // declared stopped.
+      try { session.dispose(); } catch { /* already disposed */ }
+      stopRunScope("budget rejected");
+      yield { type: "error", message: reserved.message, reason: "budget-rejected" };
+      return;
     }
 
-    // #188: every path after a successful reservation must release it, even
-    // when the generator is closed early (CLI returns on the first error or
-    // timeout, stdout EPIPE, MCP client abort) or the provider reports zero
-    // usage. Otherwise reserved_tokens leaks for the rest of the session and
-    // healthy runs are later rejected as "exhausted". The normal path settles
-    // with the provider-reported total; the finally fallback settles 0.
-    let tokenSettled = false;
-    let settledTokens = 0;
-    let callSettled = false;
-    // Money is settle-only and settles incrementally: the happy path books the
-    // run's spend, and a figure that arrives later (a stalled stream's final
-    // usage chunk) is booked as the delta. A single "already settled" flag
-    // would silently drop that late spend. The recorded amount advances only
-    // after a successful write, so a failed settle can be retried.
-    let settledUsd = 0;
-    const settleUsdUpTo = (amount: number): void => {
-      if (!billingWired) return;
-      const delta = Math.round((amount - settledUsd) * 1e9) / 1e9;
-      if (!(delta > 0)) return;
-      try {
-        billingLedger!.settleUsd(billingId!, 0, delta);
-        settledUsd = amount;
-      } catch (e) {
-        reportBudgetFault("usd settlement", e);
-      }
-    };
-    const settleTokenReserve = (actual: number): void => {
-      if (!billingWired || tokenSettled) return;
-      tokenSettled = true;
-      if (tokenReserved <= 0 && actual <= 0) return;
-      try {
-        billingLedger!.settleTokens(billingId!, tokenReserved, actual);
-        settledTokens = actual;
-      } catch (e) {
-        // A failed settle leaves the reservation behind; let the finally
-        // fallback retry once instead of dropping the release for good.
-        tokenSettled = false;
-        reportBudgetFault("token settlement", e);
-      }
-    };
-    // Late usage from a stalled prompt is added as a delta after the reservation
-    // was already released, so an exiting process cannot leave reserved_tokens
-    // behind. Returns false when the write failed, so the host can report that
-    // instead of claiming the row is final.
-    const settleTokenDelta = (finalActual: number): boolean => {
-      if (!billingWired) return true;
-      if (!tokenSettled) {
-        // The reservation release itself failed earlier; retry the full settle
-        // (release + actual) rather than recording spend with the reservation
-        // still held.
-        settleTokenReserve(finalActual);
-        return tokenSettled;
-      }
-      const delta = Math.max(0, finalActual - settledTokens);
-      if (delta <= 0) return true;
-      try {
-        billingLedger!.settleTokens(billingId!, 0, delta);
-        settledTokens = finalActual;
-        return true;
-      } catch (e) {
-        reportBudgetFault("token settlement", e);
-        return false;
-      }
-    };
-
-    // Per-call reserve, two forms (#178 / #302):
-    // - session form: a soft gate — a rejection lets the run continue and the
-    //   call is simply not billed (the token dimension is the hard stop there).
-    //   Kept unchanged for callers that attach no task budget.
-    // - task form: a declared call quota is enforced consistently (S5) — a
-    //   rejection stops this run before its first controlled call. The wiring
-    //   established a budget for exactly this execution, so "unbilled but
-    //   running" is not an honest state for it; raising [budget] callCap lets
-    //   the NEXT task through, since every task starts with a fresh budget.
-    let callReserved = false;
-    if (billingWired) {
-      try {
-        callReserved = billingLedger!.reserveCalls(billingId!, 1);
-        if (!callReserved && taskBudget) {
-          // Cleanup BEFORE the yield: a consumer that stops reading at the
-          // error event (the CLI returns 1 on the first error) runs the
-          // generator's `.return()` path, and code after a yielded error in a
-          // not-yet-entered try region never executes. Releasing the token
-          // reservation and disposing the session first means the task's
-          // budget row and the PI session record are already whole when the
-          // consumer walks away.
-          // The token reservation taken above is released with zero spend —
-          // the run never started, so no provider call exists to settle.
-          settleTokenReserve(0);
-          try { session.dispose(); } catch { /* already disposed */ }
-          stopRunScope("budget rejected");
-          yield {
-            type: "error",
-            message:
-              "Call budget exhausted: this run needs 1 call reserved but the task's call quota is used up. " +
-              "The run was not started; raise [budget] callCap and retry (the next run re-reads the domain TOML).",
-            reason: "budget-rejected",
-          };
-          return;
-        }
-      } catch (e) {
-        reportBudgetFault("reserve", e);
-      }
+    // Per-call reserve (#178 / #302). A task form's rejection is the hard stop:
+    // the cycle released the token reservation with zero spend before answering,
+    // and the session goes before the yield.
+    const callReserve = budget.reserveCall();
+    if (callReserve.stopRun) {
+      try { session.dispose(); } catch { /* already disposed */ }
+      stopRunScope("budget rejected");
+      yield { type: "error", message: callReserve.message, reason: "budget-rejected" };
+      return;
     }
 
     let promptPromise: Promise<void> | null = null;
@@ -2072,8 +1829,8 @@ export class PiAgentRuntime {
       if (perCallBudget) {
         // Design: 第一笔额度在写入问题前预留 — 没开始的提问不进入会话记录。
         const occupancy = resolveReserveInputTokens(0, agent.state.messages, input, systemPrompt);
-        firstModelReservation = reserveTaskModelCall(perCallBudget,
-          resolveTokenReserve(occupancy.tokens, resolveOutputReserveTokens(domain.budget)));
+        budget.setFirstReservation(reserveTaskModelCall(perCallBudget,
+          resolveTokenReserve(occupancy.tokens, resolveOutputReserveTokens(domain.budget))));
       }
       // #299: the run is about to reach the provider. Everything above could
       // still refuse it (cancelled caller, budget, missing record); from here
@@ -2129,36 +1886,12 @@ export class PiAgentRuntime {
       }
       if (callerCancelled) return;
 
-      // Budget settle at agent_end (amended #103/#188).
-      if (billingWired) {
-        // Design: a rejected per-call reserve is not settled — it was never
-        // recorded, so settling would fabricate a billable call.
-        // Design: each settlement attempt is independently fail-open and
-        // reported — a locked ledger must not fail an already-completed chat or
-        // skip message synchronization and the final event (CodeRabbit #200).
-        if (callReserved) {
-          try {
-            billingLedger!.settleCalls(billingId!, 1, 1);
-            callSettled = true;
-          } catch (e) {
-            reportBudgetFault("call settlement", e);
-          }
-        }
-        // #188: token settle stays "by actuals" — the reserved amount is
-        // released and the provider-reported total is recorded as spent, even
-        // when it exceeds the reservation. This runs unconditionally so a
-        // zero-usage run still releases its reservation. USD remains
-        // settle-only (no price table in kernel).
-        //
-        // PI's compaction is a real provider call that this run caused, so its
-        // tokens and dollars settle on the same ledger. Leaving them out would
-        // hide part of the run's spend behind the main call (#258).
-        // The memory pipeline's summary calls are drained and settled by
-        // flushMemory(), because they are still in flight when the run ends.
-        const settledTokensTotal = usageTotals.totalTokens + compactionUsage.totalTokens;
-        settleTokenReserve(settledTokensTotal);
-        settleUsdUpTo(usageTotals.costUsd + compactionUsage.costUsd);
-      }
+      // Budget settle at agent_end (amended #103/#188). PI's compaction is a
+      // real provider call this run caused, so its tokens and dollars settle on
+      // the same ledger (#258). The memory pipeline's own summary calls are
+      // drained and settled by flushMemory(), because they are still in flight
+      // when the run ends.
+      budget.complete(usageTotals, compactionUsage);
 
       // Design: sync only this run's finalized messages into the FTS5 store —
       // the PI record already owns the full history, so re-appending a resumed
@@ -2261,35 +1994,6 @@ export class PiAgentRuntime {
       // usage is recorded. If the provider is stalled, do not block the close:
       // settle once the prompt actually stops instead. A late write can fail if
       // the caller already closed the store; the normal fail-open path reports it.
-      let budgetFinalized = false;
-      const finalizeBudget = (): void => {
-        if (budgetFinalized) return;
-        budgetFinalized = true;
-        // An aborted run may never receive its final usage chunk. Missing usage
-        // is not a genuine zero: keep the reservation as the conservative
-        // estimate. A provider-reported zero still settles as zero. Compaction
-        // spend belongs to this run, so it settles here too.
-        const actual = (abortedEarly && !usageReported)
-          ? tokenReserved
-          : usageTotals.totalTokens + compactionUsage.totalTokens;
-        settleTokenReserve(actual);
-        // Money is settled on this path too. A cancelled or early-closed run
-        // still spent whatever the provider already reported, and skipping it
-        // here would leave that spend unrecorded whenever the happy path in
-        // runInternal never ran. settleUsdUpTo books only the difference, so the
-        // two paths can never charge the same spend twice.
-        settleUsdUpTo(usageTotals.costUsd + compactionUsage.costUsd);
-        if (billingWired && callReserved && !callSettled) {
-          // A provider call happened if it reported usage, or if we aborted it
-          // before the final chunk arrived.
-          const actualCalls = usageReported || abortedEarly ? 1 : 0;
-          try {
-            billingLedger!.settleCalls(billingId!, 1, actualCalls);
-          } catch (e) {
-            reportBudgetFault("call settlement", e);
-          }
-        }
-      };
       let promptStopped = !promptPromise;
       if (promptPromise && !callerCancelled) {
         await Promise.race([
@@ -2297,30 +2001,19 @@ export class PiAgentRuntime {
           new Promise<void>((resolve) => setTimeout(resolve, 1000)),
         ]);
       }
-      firstModelReservation?.settle(undefined, false);
-      finalizeBudget();
-      if (billingWired && !promptStopped) {
-        // #211: a cancelled run returns immediately — the caller is gone, so
-        // do not spend the bounded wait on a stream that may never settle.
-        // Provider still running: the reservation was released above; add only
-        // the later delta when the prompt finally stops (best-effort if the
-        // store is already closed).
-        //
-        // One tail per run, not a growing chain: both hosts build a runtime per
-        // run, so a later run replaces this reference rather than chaining onto
-        // a tree nobody waits for. The failure flag is what lets
-        // drainLateSettlement tell "settled" from a failed write.
-        this.lateWriteFailed = false;
-        const settleDelta = (): void => {
-          this.lateWriteFailed = !settleTokenDelta(usageTotals.totalTokens + compactionUsage.totalTokens);
-        };
-        this.lateSettlement = promptPromise!.then(settleDelta, settleDelta).then(
-          () => undefined,
-          // settleDelta does not throw; this only keeps a surprise rejection from
-          // becoming an unhandled one in a host that never drains.
-          () => { this.lateWriteFailed = true; },
-        );
-      }
+      // #188: settle what this run still owes, and hand the still-running prompt
+      // to the books so its late figure is booked when it finally ends (#211: a
+      // cancelled run returns immediately — the caller is gone, so it does not
+      // spend the bounded wait on a stream that may never settle).
+      budget.finalize(
+        {
+          abortedEarly,
+          usageReported,
+          promptStopped,
+          ...(promptPromise ? { latePrompt: promptPromise } : {}),
+        },
+        () => ({ run: usageTotals, compaction: compactionUsage }),
+      );
       // Release the session listeners; the JSONL record is already durable.
       try { session.dispose(); } catch { /* already disposed */ }
       // PI may still be waiting for a cancelled stream. Save text already
@@ -2375,7 +2068,7 @@ export class PiAgentRuntime {
   private budgetedModelStream(
     streamFn: StreamFunction,
     budget: TaskBudgetScope,
-    takeReservation?: () => ReturnType<typeof reserveTaskModelCall> | undefined,
+    takeReservation?: () => ModelCallReservation | undefined,
   ): StreamFunction {
     return (model, context, options) => {
       const signals = [AbortSignal.timeout(this.opts.run?.timeoutMs ?? DEFAULT_AGENT_TIMEOUT_MS)];
@@ -2407,35 +2100,11 @@ export class PiAgentRuntime {
         throw error;
       }
       // Design: 每次请求一结束就记账 — 后续请求按实际用量检查剩余额度。
-      const settlement = this.settleStreamUsage(stream, reservation.settle, signal);
+      const settlement = settleStreamUsage(stream, reservation.settle, signal);
       this.taskBudgetSettlements.add(settlement);
       void settlement.then(() => this.taskBudgetSettlements.delete(settlement));
       return stream;
     };
-  }
-
-  private settleStreamUsage(
-    stream: ReturnType<StreamFunction>,
-    settle: ReturnType<typeof reserveTaskModelCall>["settle"],
-    signal?: AbortSignal,
-  ): Promise<void> {
-    return new Promise(resolve => {
-      let finished = false;
-      let abortTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (message?: AssistantMessage) => {
-        if (finished) return;
-        finished = true;
-        clearTimeout(abortTimer);
-        signal?.removeEventListener("abort", onAbort);
-        settle(message?.usage);
-        resolve();
-      };
-      // Design: 中断后给服务端一点时间回报用量 — 没回报就按预留结算，避免卡住退出。
-      const onAbort = () => { abortTimer = setTimeout(() => finish(), 1000); };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted) onAbort();
-      void stream.result().then(finish, () => finish());
-    });
   }
 
   /**
@@ -2455,33 +2124,9 @@ export class PiAgentRuntime {
    *   a final row, because the spend was never booked.
    */
   async drainLateSettlement(ms = 250): Promise<"settled" | "still-running" | "failed"> {
-    const pending = this.lateSettlement;
-    if (!pending) return "settled";
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<"still-running">((resolve) => {
-      timer = setTimeout(() => resolve("still-running"), ms);
-      // A waiting caller must not be the reason a process stays alive.
-      timer.unref?.();
-    });
-    // A failed tail is no longer pending, and this method must never throw out
-    // of a closeout path. Clear only the tail THIS call captured: a later run
-    // may already have installed its own.
-    const clearIfStillOurs = (): void => {
-      if (this.lateSettlement === pending) this.lateSettlement = undefined;
-    };
-    const settled: Promise<"settled" | "failed"> = pending.then(
-      () => { clearIfStillOurs(); return this.lateWriteFailed ? "failed" : "settled"; },
-      () => { clearIfStillOurs(); return "failed"; },
-    );
-    try {
-      const state = await Promise.race([settled, expired]);
-      // An expired window keeps the reference: dropping it would let the next
-      // call answer "settled" for spend still in flight. The tail is cleared
-      // only when it actually settles (either way).
-      return state;
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    // The tail belongs to the run's own books; a runtime that never ran one has
+    // nothing in flight.
+    return this.lastRunBudget?.drainLateSettlement(ms) ?? "settled";
   }
 
   /**
