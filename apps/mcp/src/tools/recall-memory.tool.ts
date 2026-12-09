@@ -6,7 +6,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { MemoryRecallPort } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
 import { normalizeProjectPaths, recallProjectIndex, resolveRecallProjects } from "../project-index.js";

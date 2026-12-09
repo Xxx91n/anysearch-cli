@@ -38,13 +38,14 @@ import {
   formatConsolidateMaterialFeed,
   notableMaterialFeeds,
   formatConsolidateQuotes,
+  parseLlmFlags,
+  resolveLlmConfig,
   toBudgetCaps,
   type BudgetConfig,
   type ConsolidateReport,
 } from "@anysearch-cli/store";
 import { isPositiveWholeInt } from "@anysearch-cli/retriever/num";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { parseLlmFlags, resolveLlmConfig } from "@anysearch-cli/store";
 import { domainSearchDirs } from "../db";
 import { currentCliTask } from "../cli-task-context";
 import { mkdirSync } from "node:fs";

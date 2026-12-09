@@ -27,7 +27,7 @@ import {
 } from "@anysearch-cli/kernel";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { currentMcpTask } from "../mcp-task.js";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { createWarnOnce } from "../stderr.js";
 
 // A resident MCP server would print the degradation line on every call while
@@ -43,7 +43,7 @@ export function resetToolBudgetWarnings(): void {
 const warnDegraded = (message: string, key: string): void => warnOnce(key, message);
 
 /** Establish this call's task budget from the Active Domain's [budget]. */
-export function establishToolBudget(eng: ToolEngine): TaskBudgetWiring {
+function establishToolBudget(eng: ToolEngine): TaskBudgetWiring {
   return wireTaskBudget(eng.store, currentMcpTask()?.taskId, eng.config?.budget, {
     warn: warnDegraded,
     // A bare search has no session account: the fallback is not "session form".

@@ -66,7 +66,7 @@ import { createWarnOnce, writeRedactedDiagnostic, writeStderr } from "../stderr.
 import type { AnsChatCacheEntry, McpToolState } from "../tool-state.js";
 import { llmSessionOptions, buildLlmSession } from "../llm-session.js";
 import { observeTool } from "./observation.js";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { requestSignal } from "./signal.js";
 import { toolError, toolFailure } from "./failure.js";
 import { formatModelFailure, modelFailureLabel, redactForHost } from "./llm-failure.js";

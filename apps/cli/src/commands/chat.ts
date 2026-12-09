@@ -13,8 +13,7 @@ import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlm
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { domainSearchDirs } from "../db";
-import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "@anysearch-cli/store";
-import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
+import { credentialFileWarning, formatLlmConfigGap, isDomainSchemaError, loadDomainByNameIn, needsLlmSetupHint, readUserCredentials, resolveLlmConfig, resolveProjectContext, userConfigPath, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";

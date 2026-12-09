@@ -1,11 +1,12 @@
 // Ship the repo-root domains/*.toml into a package tarball so an installed
-// `ans` / `ans-mcp` resolves builtin domains (B1). The target directory is
+// `ans` / `ans-mcp` resolves builtin domains. The target directory is
 // root-relative: apps/cli/domains, apps/mcp/domains.
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const selfRoot = resolve(join(dirname(fileURLToPath(import.meta.url)), ".."));
+const root = resolve(process.env.ANS_SYNC_DOMAINS_ROOT || selfRoot);
 const src = join(root, "domains");
 const target = process.argv[2];
 
@@ -19,6 +20,19 @@ if (!existsSync(src)) {
 }
 
 const dst = resolve(root, target);
+// The next line is the script's one destructive step. Accept only a package's
+// own `domains/` directory, and never the repo root or the source we copy from.
+if (
+  dst === root
+  || dst === src
+  || !dst.startsWith(root + sep)
+  || basename(dst) !== "domains"
+  || !existsSync(join(dirname(dst), "package.json"))
+) {
+  console.error("sync-domains: refusing target, expected <package>/domains under the repo: " + dst);
+  process.exit(1);
+}
+
 rmSync(dst, { recursive: true, force: true });
 mkdirSync(dst, { recursive: true });
 let n = 0;

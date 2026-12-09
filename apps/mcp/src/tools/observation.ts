@@ -1,6 +1,6 @@
 import type { ServerContext } from "@modelcontextprotocol/server";
 import type { ObservationAttributes } from "@anysearch-cli/store";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { mapMcpClientId } from "@anysearch-cli/store";
 import { currentMcpIdentity, requestClientInfoName } from "../mcp-context.js";
 

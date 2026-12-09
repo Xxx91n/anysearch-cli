@@ -7,7 +7,7 @@
 // input validated by AJV.
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import {
   KernelJsonSchemas,
   KernelToolDescriptions,

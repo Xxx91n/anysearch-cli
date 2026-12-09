@@ -15,7 +15,7 @@ import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isT
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import type { McpToolState } from "../tool-state.js";
 import { observeTool } from "./observation.js";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { createResearchNextQuerySource } from "./research-next-query.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";

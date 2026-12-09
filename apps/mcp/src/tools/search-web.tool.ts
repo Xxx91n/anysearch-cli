@@ -9,7 +9,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { KernelJsonSchemas, KernelToolDescriptions, assembleSearchReport, envelopeArmLists, isDomainConstraintError, isTaskBudgetRejectedError, searchReportFallbacks, serializeSearchReport, type RunRecordPort, type SearchWebInput, type SessionPort } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import { observeTool } from "./observation.js";
-import type { ToolEngine } from "./index.js";
+import type { ToolEngine } from "./engine-port.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";
 import { withMcpTask } from "../mcp-task.js";

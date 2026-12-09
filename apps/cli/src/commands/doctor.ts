@@ -10,8 +10,7 @@
 // 模型不验。
 
 import { resolveDbPath } from "@anysearch-cli/kernel";
-import { resolveSearchCredentials } from "@anysearch-cli/store";
-import { readUserCredentials, resolveConfigHome } from "@anysearch-cli/store";
+import { readUserCredentials, resolveConfigHome, resolveSearchCredentials } from "@anysearch-cli/store";
 import { errorText } from "../error-text";
 import { DiagReport } from "../diagnostics";
 import { installedProduct } from "../build-identity";

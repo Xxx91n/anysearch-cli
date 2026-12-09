@@ -12,7 +12,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isBudgetStopReason } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, type RegisteredTask, type TaskRegistry } from "@anysearch-cli/store";
 import { createWarnOnce } from "./stderr.js";
-import type { ToolEngine } from "./tools/index.js";
+import type { ToolEngine } from "./tools/engine-port.js";
 
 /** The task this MCP tool call runs under. Read via `currentMcpTask()`. */
 export interface McpTaskIdentity {
