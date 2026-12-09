@@ -5,101 +5,48 @@
 // does NOT block tool calls. Deny must go through the envelope.
 // PreToolUse and PostToolUse supported; SessionStart is session-start.ts with
 // the --envelope flag (generated codex config passes it).
+//
+// The pipeline (stdin, parse, project, gate, decisions, index, output, error)
+// lives in ../adapter-runner.ts. This file keeps only Codex's shapes.
 
-import { isAnsTool, unwrapToolResponse } from "../core.js";
-import { HOOK_ERROR_PREFIX } from "@anysearch-cli/kernel/hook-error-prefix";
-import { resolveHookProject } from "../project-identity.js";
-import { indexToProject } from "../index-entries.js";
-import { makePostToolUseDecision } from "../distill.js";
-import { makePreToolUseDecision } from "../preheat.js";
+import {
+  postToolUseContext,
+  runHookProcess,
+  STANDARD_READERS,
+  type HookAdapter,
+} from "../adapter-runner.js";
+import type { HookDecision } from "../core.js";
 
-interface CodexHookStdin {
-  // prefer the real host field hook_event_name; event kept as fallback.
-  hook_event_name?: string;
-  event?: string;
-  tool_name?: string;
-  tool_input?: Record<string, unknown>;
-  tool_response?: Record<string, unknown>;
-  cwd?: string;
-  session_id?: string;
-}
+// Codex PreToolUse envelope: hookEventName is required and updatedInput is
+// never sent — the host has no such field.
+type CodexHookSpecificOutput = {
+  hookEventName: "PreToolUse";
+  additionalContext?: string;
+  permissionDecision?: HookDecision["permission"];
+  permissionDecisionReason?: string;
+};
 
-async function main(): Promise<void> {
-  let input = "";
-  for await (const chunk of process.stdin) input += chunk;
-
-  let stdin: CodexHookStdin;
-  try { stdin = JSON.parse(input); }
-  catch { process.exit(0); }
-
-  const event = stdin.hook_event_name ?? stdin.event ?? "";
-  const toolName = stdin.tool_name || "";
-  const cwd = stdin.cwd || process.cwd();
-  const projectRoot = resolveHookProject(cwd, process.env).root;
-
-  if (!isAnsTool(toolName)) process.exit(0);
-
-  try {
-    if (event === "PreToolUse") {
-      const decision = await makePreToolUseDecision({
-        event: "PreToolUse",
-        toolName,
-        toolInput: stdin.tool_input || {},
-        projectPath: projectRoot ?? "",
-        sessionId: stdin.session_id || "",
-      });
+const codexAdapter: HookAdapter = {
+  ...STANDARD_READERS,
+  onToolUse(inv, decision) {
+    if (inv.event === "PreToolUse") {
       // single envelope carrying every PreToolUse key — Codex honors
       // hookSpecificOutput.{additionalContext, permissionDecision,
       // permissionDecisionReason}; bare top-level fields are ignored.
-      const hookSpecificOutput: Record<string, unknown> = { hookEventName: "PreToolUse" };
+      const hookSpecificOutput: CodexHookSpecificOutput = { hookEventName: "PreToolUse" };
       if (decision.additionalContext) hookSpecificOutput.additionalContext = decision.additionalContext;
       if (decision.permission) {
-        // Envelope deny verified on codex 0.142.5 (T1-B); bare fields and
-        // exit code 2 do not block. ask passes through; codex resolves it.
+        // Envelope deny verified on codex 0.142.5; bare fields and exit code 2
+        // do not block. ask passes through; codex resolves it.
         hookSpecificOutput.permissionDecision = decision.permission;
         if (decision.permissionReason) hookSpecificOutput.permissionDecisionReason = decision.permissionReason;
       }
-      if (decision.additionalContext || decision.permission) {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput }));
-      }
-      process.exit(0);
-    } else if (event === "PostToolUse") {
-      // F-A5: same array-of-blocks tolerance as CodeBuddy/Claude — unwrap
-      // content-block envelopes before distilling (class defect).
-      const un = unwrapToolResponse(stdin.tool_response);
-      let toolOutput: Record<string, unknown> = {};
-      if (un.kind === "string") {
-        try { toolOutput = JSON.parse(un.text!); } catch { toolOutput = { text: un.text }; }
-      } else if (un.kind === "object") {
-        toolOutput = un.object!;
-      }
-      const decision = makePostToolUseDecision({
-        event: "PostToolUse",
-        toolName,
-        toolInput: stdin.tool_input || {},
-        toolOutput,
-        projectPath: projectRoot ?? "",
-        sessionId: stdin.session_id || "",
-      });
-
-      await indexToProject(projectRoot, toolName, decision.indexEntries, stdin.session_id || "");
-
-      // PostToolUse context injection requires the envelope too —
-      // bare { additionalContext } was dropped on the real host.
-      if (decision.distilledOutput) {
-        process.stdout.write(JSON.stringify({
-          hookSpecificOutput: {
-            hookEventName: "PostToolUse",
-            additionalContext: decision.distilledOutput,
-          },
-        }));
-      }
-      process.exit(0);
+      return decision.additionalContext || decision.permission ? { hookSpecificOutput } : undefined;
     }
-  } catch (e) {
-    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
-    process.exit(0);
-  }
-}
+    // PostToolUse context injection requires the envelope too —
+    // bare { additionalContext } was dropped on the real host.
+    return postToolUseContext(decision);
+  },
+};
 
-main();
+void runHookProcess(codexAdapter);

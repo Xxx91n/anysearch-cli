@@ -8,117 +8,47 @@
 // Windows: hook commands are forced through Git Bash.
 // Q5: only intercept the ans tools; fail-open — exit 0 on any error.
 // `hook_event_name ?? event` fallback so a legacy `event`-shaped host still works.
+//
+// The pipeline (stdin, parse, project, gate, decisions, index, output, error)
+// lives in ../adapter-runner.ts. This file keeps only CodeBuddy's shapes.
 
-import { isAnsTool, unwrapToolResponse } from "../core.js";
-import { HOOK_ERROR_PREFIX } from "@anysearch-cli/kernel/hook-error-prefix";
-import { resolveHookProject } from "../project-identity.js";
-import { indexToProject } from "../index-entries.js";
-import { makePostToolUseDecision } from "../distill.js";
-import { makePreToolUseDecision } from "../preheat.js";
+import { runHookProcess, STANDARD_READERS, type HookAdapter } from "../adapter-runner.js";
+import type { HookDecision } from "../core.js";
 // routing card imported from the shared module (one source, two outputs).
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD } from "../routing-card.js";
+import { codebuddyPostToolUseOutput } from "./codebuddy-envelope.js";
 
-interface CodeBuddyHookStdin {
-  hook_event_name?: string;
-  event?: string;
-  tool_name?: string;
-  tool_input?: Record<string, unknown>;
-  tool_response?: { content?: Array<{ text?: string }> } | Record<string, unknown> | string;
-  cwd?: string;
-  session_id?: string;
-}
+// CodeBuddy PreToolUse envelope: no hookEventName field, and updatedInput is
+// never sent — neither is in the documented shape.
+type CodeBuddyHookSpecificOutput = {
+  additionalContext?: string;
+  permissionDecision?: HookDecision["permission"];
+  permissionDecisionReason?: string;
+};
 
-async function main(): Promise<void> {
-  let input = "";
-  for await (const chunk of process.stdin) {
-    input += chunk;
-  }
-
-  let stdin: CodeBuddyHookStdin;
-  try {
-    stdin = JSON.parse(input);
-  } catch {
-    // Fail-open: unparseable stdin = pass through.
-    process.exit(0);
-  }
-
-  const event = stdin.hook_event_name ?? stdin.event ?? "";
-  const toolName = stdin.tool_name || "";
-  const cwd = stdin.cwd || process.cwd();
-  const projectRoot = resolveHookProject(cwd, process.env).root;
-
-  // SessionStart: raw stdout goes straight into the host context (no envelope).
+const codebuddyAdapter: HookAdapter = {
+  ...STANDARD_READERS,
+  // Raw stdout goes straight into the host context (no envelope).
   // ponytail: no .mdc fallback here — CodeBuddy reads CODEBUDDY.md, and
   // forbids writing host rule files; the routing card text is the injection channel.
-  if (event === "SessionStart") {
-    process.stdout.write(ROUTING_CARD);
-    process.exit(0);
-  }
-
-  // Q5: only intercept our tools.
-  if (!isAnsTool(toolName)) {
-    process.exit(0);
-  }
-
-  try {
-    if (event === "PreToolUse") {
-      const decision = await makePreToolUseDecision({
-        event: "PreToolUse",
-        toolName,
-        toolInput: stdin.tool_input || {},
-        projectPath: projectRoot ?? "",
-        sessionId: stdin.session_id || "",
-      });
+  sessionStart() {
+    return ROUTING_CARD;
+  },
+  onToolUse(inv, decision) {
+    if (inv.event === "PreToolUse") {
       // The envelope carries only the CodeBuddy-documented keys; live probe
       // confirmed no hookEventName field is required. updatedInput is
       // deliberately NOT emitted — not in the documented shape.
-      const hookSpecificOutput: Record<string, unknown> = {};
+      const hookSpecificOutput: CodeBuddyHookSpecificOutput = {};
       if (decision.additionalContext) hookSpecificOutput.additionalContext = decision.additionalContext;
       if (decision.permission) {
         hookSpecificOutput.permissionDecision = decision.permission;
         if (decision.permissionReason) hookSpecificOutput.permissionDecisionReason = decision.permissionReason;
       }
-      if (Object.keys(hookSpecificOutput).length > 0) {
-        process.stdout.write(JSON.stringify({ hookSpecificOutput }));
-      }
-      process.exit(0);
-    } else if (event === "PostToolUse") {
-      // CodeBuddy sends tool_response as an ARRAY of content blocks
-      // [{type:"text",text:"<json>"}] (verified live); accept the
-      // Claude object/string shapes too via the shared unwrapper.
-      let toolOutput: Record<string, unknown> = {};
-      const un = unwrapToolResponse(stdin.tool_response);
-      if (un.kind === "string") {
-        try { toolOutput = JSON.parse(un.text!); } catch { toolOutput = { text: un.text }; }
-      } else if (un.kind === "object") {
-        toolOutput = un.object!;
-      }
-
-      const decision = makePostToolUseDecision({
-        event: "PostToolUse",
-        toolName,
-        toolInput: stdin.tool_input || {},
-        toolOutput,
-        projectPath: projectRoot ?? "",
-        sessionId: stdin.session_id || "",
-      });
-
-      // Send to server for indexing (fail-open). A project-less hook does not index.
-      await indexToProject(projectRoot, toolName, decision.indexEntries, stdin.session_id || "");
-
-      // Return distilled output inside the envelope.
-      if (decision.distilledOutput) {
-        process.stdout.write(JSON.stringify({
-          hookSpecificOutput: { updatedToolOutput: decision.distilledOutput },
-        }));
-      }
-      process.exit(0);
+      return Object.keys(hookSpecificOutput).length > 0 ? { hookSpecificOutput } : undefined;
     }
-  } catch (e) {
-    // fail-open. stderr warn, exit 0, raw output passes through.
-    process.stderr.write(HOOK_ERROR_PREFIX + (e instanceof Error ? e.message : String(e)) + "\n");
-    process.exit(0);
-  }
-}
+    return codebuddyPostToolUseOutput(decision);
+  },
+};
 
-main();
+void runHookProcess(codebuddyAdapter);
