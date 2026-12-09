@@ -9,9 +9,9 @@
 // are compared with HEAD, so a hand edit is caught after it is committed.
 // The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
 // hand-written guidance, not generated. The mcpTool values mirror the kernel
-// tool-name table (`KERNEL_TOOL_NAMES`); a test keeps the two sets equal. The
-// hook matcher in hooks/core.ts derives from that table too, so this table
-// only carries the wording and the CLI column.
+// tool-name table (`KERNEL_TOOL_NAMES`); a test keeps the two sets equal, and
+// `mcpTool: KernelToolName` turns a typo into a type error. The hook matcher
+// in hooks/core.ts derives from that table too.
 //
 // Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
 // skill.
