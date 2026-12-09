@@ -49,6 +49,32 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/** Strip line and block comments, keeping line breaks and string literals intact. */
+function stripComments(src) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    const next = src[i + 1];
+    if (quote !== null) {
+      out += ch;
+      if (ch === "\\") { out += next ?? ""; i++; continue; }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { quote = ch; out += ch; continue; }
+    if (ch === "/" && next === "/") { while (i < src.length && src[i] !== "\n") i++; out += "\n"; continue; }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) { if (src[i] === "\n") out += "\n"; i++; }
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 // do NOT hardcode ".cmd". The standalone pnpm that pnpm/setup@v2
 // installs on CI ships pnpm.exe (no pnpm.cmd), while a corepack/npm install
 // ships pnpm.cmd. Bare "pnpm" lets cmd.exe resolve either via PATHEXT.
@@ -507,15 +533,18 @@ function stepStaticAssertions() {
     {
       const bridgeRowLive = patch.split("\n").some((l) => l.trimStart().startsWith("- id: mcp-anysearch") || /^\s*id:\s*mcp-anysearch/.test(l));
       if (bridgeRowLive) fail("cordis.patch.yml re-introduced a live mcp-anysearch row — bridge retired");
-      const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/\/\/.*$/gm, "");
+      const idx = stripComments(fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8"));
       // The five names are derived from the kernel table, so the literal ans_*
       // strings no longer live here. The dsh test pins the five registrations
       // and their budgets; this gate checks code only, so comments cannot
       // satisfy an anchor.
-      for (const tok of ["KERNEL_TOOL_NAMES", "ans_", "ANS_TOOL_TIMEOUTS[", "KernelJsonSchemas[", "KernelToolDescriptions[", "ctx.tools.register("]) {
+      for (const tok of ["KERNEL_TOOL_NAMES", "ANS_TOOL_TIMEOUTS[", "KernelJsonSchemas[", "KernelToolDescriptions[", "ctx.tools.register("]) {
         if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing " + tok + " in src/index.ts");
+      }
+      // The dsh name must be built from the wire name, not hand-written; cover
+      // both concatenation and template-literal spellings.
+      if (!/ans_\$\{wire\}|['"`]ans_['"`]\s*\+\s*wire/.test(idx)) {
+        fail(": dsh-plugin native tool plane missing the ans_ prefix derivation in src/index.ts");
       }
     }
     report("pass", "/ dsh-plugin churn lint: zero runtime deps, publish-ready ESM bundle, plugin-only patch row, native ans_* plane wired");
@@ -663,7 +692,7 @@ function stepStaticAssertions() {
     // Design: strip comments, then anchor on the ACTIVE declaration —
     // a commented-out stale declaration must never satisfy the gate while
     // the runner uses a wider list (CodeRabbit #73 review round 2).
-    const gcCodeOnly = gcSrc.split("\n").map((l) => l.replace(/(^|\s)\/\/.*$/, ""));
+    const gcCodeOnly = stripComments(gcSrc).split("\n");
     const activeLine = (re) => gcCodeOnly.filter((l) => re.test(l));
     // (a) the exclusion set exists as an export;
     if (activeLine(/^export const OFFLINE_EXCLUDED_GROUPS/).length === 0) fail("OFFLINE_EXCLUDED_GROUPS export missing");
@@ -1088,7 +1117,7 @@ function stepDocClaims() {
   report("info", "step 1c/9: engine request-deadline assertion");
   const eng = fs.readFileSync(path.join(ROOT, "packages", "kernel", "src", "engine.ts"), "utf8");
   // Strip line and block comments before matching, so prose can never satisfy a guard.
-  const code = eng.replace(/^\s*\/\/[^\n]*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  const code = stripComments(eng);
   if (!/const DEFAULT_REQUEST_TIMEOUT_MS = 4000;/.test(code)) fail("engine request deadline drifted from 4000ms - update docs/limitations.md and this assertion");
   if (!/const MAX_REQUEST_TIMEOUT_MS = 2_147_483_647;/.test(code)) fail("engine timeout ceiling drifted from 2^31-1 - setTimeout clamps anything above it to an immediate fire");
   if (!/Promise\.race\([\s\S]{0,200}?\bdeadline\b[\s\S]{0,80}?\bcallerAborted\b/.test(code)) fail("engine fanout race no longer waits on the deadline and the caller abort");
