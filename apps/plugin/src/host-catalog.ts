@@ -93,7 +93,11 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 /** Codex registers MCP servers in `config.toml` and names its own timeout key. */
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
-/** The only token prefix allowed to carry a shell variable; any other `$` is a data error, not something to expand. */
+/**
+ * The only token prefix allowed to carry a shell variable; any other `$` is a
+ * data error, not something to expand. The value ends with the path separator,
+ * so append a bare path after it.
+ */
 export const PLUGIN_ROOT_PREFIX = "${CLAUDE_PLUGIN_ROOT}/";
 
 /**
