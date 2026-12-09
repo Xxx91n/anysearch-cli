@@ -1827,6 +1827,48 @@ function makeMockStreamFn(decision: string): any {
   }
 }
 
+// #188 mid-run: a tool-call reload must mark the next run boundary so a raised
+// cap applies without a process restart.
+{
+  const dir = mkdtempSync(join(tmpdir(), "ans-188-tool-reload-"));
+  try {
+    const tomlPath = join(dir, "rt.toml");
+    const toml = (cap: number) => [
+      'name = "rt"',
+      '[rag]',
+      'adapter = "none"',
+      '[skills]',
+      'active = ["search"]',
+      '[sources]',
+      'enabled = []',
+      '[hooks]',
+      'toolWhitelist = ["search"]',
+      '[budget]',
+      'tokenCap = ' + cap,
+      'outputReserveTokens = 2048',
+      '',
+    ].join("\n");
+    writeFileSync(tomlPath, toml(100));
+    const runtime = makeRuntime({
+      domain: {
+        config: { ...mockDomain, budget: { tokenCap: 100, outputReserveTokens: 2048 } },
+        source: { file: tomlPath },
+      },
+    });
+    (runtime as any).probeDomainForToolCall(); // consume forceFirst
+    writeFileSync(tomlPath, toml(200_000));
+    utimesSync(tomlPath, Date.now() / 1000 + 4, Date.now() / 1000 + 4);
+    const verdict = (runtime as any).probeDomainForToolCall();
+    assert(verdict === undefined, "#188: a healthy reload does not block the tool call");
+    assert((runtime as any).pendingBudgetRefresh === true,
+      "#188: the mid-run reload is kept for the next run boundary");
+    assert((runtime as any).opts.domain.config.budget?.tokenCap === 200_000,
+      "#306: the reload swapped the config the next admission reads");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch { /* OS temp */ }
+  }
+}
+
 // #188 (CodeRabbit): a base TOML that lives only in a host-specific domains dir
 // must still resolve on the run-boundary re-read.
 {

@@ -934,9 +934,9 @@ export class PiAgentRuntime {
   }
 
   /**
-   * The live domain read before one tool call (#306). A read that cannot
-   * confirm the policy blocks the call; a reload also marks the budget caps
-   * for the next run boundary.
+   * A domain read that cannot confirm the policy blocks the call — the
+   * allowlist it would be checked against is no longer known. A successful
+   * reload is kept for the next run boundary's cap refresh (#306).
    */
   private probeDomainForToolCall(): ToolCallVerdict | undefined {
     const probe = this.readDomainNow();

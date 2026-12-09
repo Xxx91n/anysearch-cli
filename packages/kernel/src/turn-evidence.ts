@@ -103,10 +103,10 @@ export async function recordTurnEvidence(
   if (deps.gate && deps.pipeline) {
     try {
       // PI's turn signal and the run scope both count: a stop on either one
-      // stops the reround and its archive write (#259).
+      // stops the reround and its archive write.
       const env = await deps.gate.evaluate(
         messages,
-        AbortSignal.any([request.signal ?? request.runSignal, request.runSignal]),
+        request.signal ? AbortSignal.any([request.signal, request.runSignal]) : request.runSignal,
       );
       const enriched = deps.gate.applyTo(messages, env);
       if (env.enrichedEnvelope !== null && enriched !== messages) {
