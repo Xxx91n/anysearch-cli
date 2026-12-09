@@ -61,6 +61,13 @@ uses = edgesNow(true).filter((e) => e.relation === "uses");
 assert(uses.length === 1, "still exactly one live uses edge (supersede)");
 assert(uses[0].ep === w2[0].insertedId, "episode moved to latest write (supersede)");
 
+// --- listRelations read path (CLI backing query) ---
+const listed = await store.listRelations({ entity: "MambaKit" });
+assert(listed.length === 1, "listRelations entity filter returns the live edge (got " + listed.length + ")");
+assert(listed[0].sourceName === "MambaKit" && listed[0].targetName === "CraneLib", "listRelations joins both display names");
+const listedAll = await store.listRelations({ limit: 10 });
+assert(listedAll.some((r) => r.relation === "uses"), "listRelations without a filter returns live edges");
+
 // --- pattern guard: LLM seam proposing phrase authored_by phrase is schema-rejected ---
 const store2 = new SqliteSessionStore(dbPath, {
   relationLlmFallback: async () => JSON.stringify([{ subject: "Vaultor", relation: "authored_by", object: "MambaKit" }]),
