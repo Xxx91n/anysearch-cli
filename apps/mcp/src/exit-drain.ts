@@ -1,9 +1,13 @@
-// Design: both MCP exit paths end the process record before draining the store's
-// teardown registry — `end()` is a synchronous SQLite UPDATE that needs the
-// registry connection, and a row left open reads as "this entry is still
-// running" to an upgrade. The drain then closes the native handles
-// createHostEngine queued. The signal path re-raises so the exit code keeps the
-// signal's meaning.
+// Design: every MCP exit path ends the process record first, then drains the
+// store's teardown registry. `end()` writes through the task registry's own
+// connection, and that connection is opened through the tracked opener — it is
+// itself one of the handles `runTeardown()` closes. Draining first would close
+// it, `end()` would throw "The database connection is not open", and the row
+// would stay open ("this entry is still running") on every exit path. This is
+// the same order as the CLI's exit path (apps/cli/src/index.ts). The cost is a
+// synchronous SQLite UPDATE that a contended lock can delay up to busy_timeout
+// (5s) before the drain starts; losing the record is worse than a slow exit.
+// The signal path re-raises so the exit code keeps the signal's meaning.
 import { runTeardown } from "@anysearch-cli/store";
 import type { McpProcessRecord } from "./mcp-process.js";
 
@@ -14,7 +18,13 @@ interface ExitDrainOptions {
   reRaise: (signal: NodeJS.Signals) => void;
 }
 
-function drainExit(getRecord: ExitDrainOptions["getRecord"]): void {
+/**
+ * One exit sequence: end the record, then drain the registry.
+ *
+ * Exported because `main().catch` takes the same order before `process.exit(1)`
+ * — three ways out, one sequence.
+ */
+export function drainExit(getRecord: () => McpProcessRecord | undefined): void {
   getRecord()?.end();
   runTeardown();
 }

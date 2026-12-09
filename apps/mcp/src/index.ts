@@ -9,7 +9,7 @@ import { createMcpToolState } from "./tool-state.js";
 import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath, ensureAnsLayoutOrExit, resolveConfigHome } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
-import { registerExitDrain } from "./exit-drain.js";
+import { drainExit, registerExitDrain } from "./exit-drain.js";
 
 // The /health version banner moved with the HTTP wiring into http.ts (#112),
 // so this entry no longer needs the __PACKAGE_VERSION__ substitution.
@@ -76,8 +76,12 @@ async function main() {
   }
 }
 
-// `end()` is a synchronous SQLite UPDATE: a lock held elsewhere can delay it up
-// to busy_timeout (5s). Exit-path order and the re-raise live in exit-drain.ts.
+// Every way out ends the process record, then drains the store's native
+// handles: `end()` writes through the registry connection, which the drain
+// closes (the registry connection is itself tracked). `end()` is a synchronous
+// SQLite UPDATE that a contended lock can delay up to busy_timeout (5s), so this
+// order costs a slow exit when the DB is locked, but keeps the record from
+// going missing. The sequence and the re-raise live in exit-drain.ts.
 registerExitDrain({
   getRecord: () => processRecord,
   reRaise: (signal) => {
@@ -92,7 +96,8 @@ registerExitDrain({
 });
 
 main().catch((e) => {
-  processRecord?.end();
+  // Startup died: same sequence as the hooks, before the forced exit.
+  drainExit(() => processRecord);
   process.stderr.write("anysearch MCP server error: " + (e instanceof Error ? e.message : String(e)) + "\n");
   process.exit(1);
 });
