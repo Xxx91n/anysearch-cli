@@ -46,7 +46,7 @@ export type HookGroup = {
 /** What hookGroup renders: a matched hook without the event bookkeeping. */
 type HookGroupInput = { matcher: string } & Omit<HookUnit, "event">;
 
-/** The same POSIX safe set as apps/cli's `quoteForTargetShell`; change both together. */
+/** The POSIX safe set used by apps/cli's `quoteForTargetShell`; compare with that one before changing this. */
 const BARE_ARG = /^[A-Za-z0-9_./:@+=,-]+$/;
 
 export const CLAUDE_HOOK_UNITS: readonly MatchedHookUnit[] = [
@@ -94,9 +94,10 @@ export const MCP_SERVER_CANDIDATE = { command: "ans-mcp", args: [], env: {} };
 export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60 };
 
 /**
- * Quote one command token for the host shell: anything outside the bare set is
- * double-quoted, with backslash, double quote, and backtick escaped. `$` stays
- * unescaped so a host variable can expand.
+ * Quote one token by POSIX sh rules: anything outside the bare set gets double
+ * quotes, with backslash, double quote, and backtick escaped; `$` stays
+ * unescaped so a host variable can expand. The catalog ships bare tokens plus
+ * the plugin-root variable, so Windows shell rules are out of scope here.
  */
 function quoteHookArg(arg: string): string {
   if (BARE_ARG.test(arg)) return arg;
