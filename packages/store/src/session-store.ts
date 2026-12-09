@@ -40,9 +40,9 @@ import { fts5EscapeQuery } from "./fts5.js";
 import { MemoryFusion, type ArmProvenance, type MemoryHit } from "./memory-fusion.js";
 export type { ArmProvenance, MemoryHit } from "./memory-fusion.js";
 import {
-  applyDeclaredAliases,
-  declareEntityAlias,
-  resolveUnresolvedEntityMemory,
+  applyDeclaredAliases as applyAliasTable,
+  declareEntityAlias as declareAlias,
+  resolveUnresolvedEntityMemory as resolveUnresolvedRow,
   listAliasRows,
   resolveQueryObject,
   listUnresolvedEntityMemories,
@@ -138,8 +138,8 @@ export interface FetchHandleRow {
   title: string | null;
 }
 
-// Equal-conflict review row lives with its SQL in ./quarantine.ts; re-exported
-// here so public imports stay put.
+// Result types live with their leaf implementations; re-exported here so the
+// public import path stays unchanged.
 export type { QuarantinedMemory } from "./quarantine.js";
 // Public T0 preference shapes; the implementation is in ./t0-preferences.ts.
 export type { T0PreferenceInput, T0PreferenceRow } from "./t0-preferences.js";
@@ -350,12 +350,7 @@ export interface SessionStore {
 // covers case-insensitive / JSON-escape / whitespace-collapse / NFKC / bounded-base64 variants
 // at every write entry and both search exits. Blind spots: see ./secret.ts (top comment).
 
-// The merge/review rows and telemetry shape live with their SQL in
-// ./entity-merge.ts; re-exported here so public imports stay put.
 export type { EntityMergeTelemetry, EntityReviewRow } from "./entity-merge.js";
-
-// Relation list, backfill and telemetry shapes live beside their SQL in
-// ./relation-store.ts; the facade re-exports them so public imports stay put.
 export type { BackfillRelationsResult, RelationRow, RelationTelemetry } from "./relation-store.js";
 
 // access-event chain telemetry (observational zone; report-only, never gated).
@@ -1282,10 +1277,8 @@ export class SqliteSessionStore implements SessionStore {
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
         try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
         // #277: the cross-script pass runs AFTER this write's verdict, never
-        // before it. Run inside `linkEntities` it could mark the NEW row
-        // "object undetermined" and the supersede below would then close the old
-        // row anyway — leaving the entity with no live version at all, and no way
-        // back even after a human resolves the mark.
+        // before it — the mark it writes would otherwise be overwritten by the
+        // quarantine/supersede decision below (see ./entity-linker.ts).
         try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {
@@ -1498,7 +1491,7 @@ export class SqliteSessionStore implements SessionStore {
 
   /** Operator-declared alias; the declaration rules live in ./entity-alias.ts. */
   public declareEntityAlias(a: string, b: string): { ok: boolean; entityId?: number; logId?: number; error?: string } {
-    return declareEntityAlias(this.db, a, b);
+    return declareAlias(this.db, a, b);
   }
 
   /** Every alias and its stated reason; `pendingOnly` is the review queue. */
@@ -1510,7 +1503,7 @@ export class SqliteSessionStore implements SessionStore {
   public applyDeclaredAliases(
     table: Record<string, string[]> | undefined,
   ): { applied: number; skipped: Array<{ group: string; reason: string }> } {
-    return applyDeclaredAliases(this.db, table);
+    return applyAliasTable(this.db, table);
   }
 
   /** Records whose object could not be determined, with the reason. */
@@ -1520,7 +1513,7 @@ export class SqliteSessionStore implements SessionStore {
 
   /** keep/drop an "object undetermined" mark; the rules live in ./entity-alias.ts. */
   public resolveUnresolvedEntityMemory(id: number, action: "keep" | "drop"): { ok: boolean; error?: string } {
-    return resolveUnresolvedEntityMemory(this.db, id, action);
+    return resolveUnresolvedRow(this.db, id, action);
   }
 
   /**

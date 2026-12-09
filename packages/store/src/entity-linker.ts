@@ -2,18 +2,9 @@
 // names become `memory_entity` rows, triples become edges, and cross-script
 // names get exactly one of the three answers the evidence supports.
 //
-// Design: `link` and its private `linkRelations` stay together because they are
-// one extraction pass over the same text — running relations without the entity
-// links they resolve against would have nothing to join. `crossScript` is a
-// separate public method because it must run AFTER the caller's write verdict;
-// fusing it in would let the "object undetermined" mark be overwritten by the
-// quarantine/supersede decision (and close the last recallable version of a
-// fact).
-//
-// Design: counters are borrowed by reference from the store, never copied; the
-// store reports them through its telemetry and a copy would silently stop
-// counting. The `EntityResolution` instance is injected because it owns the
-// name-to-id ladder and the merge-review queue.
+// Design: `link` and `linkRelations` are one extraction pass over the same
+// text; `crossScript` stays separate because it must run after the caller's
+// write verdict. Counters are borrowed by reference from the store.
 
 import type Database from "better-sqlite3";
 import { extractEntityCandidates, normalizeEntityName, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES, type EntityCandidate } from "./entity.js";
@@ -25,10 +16,10 @@ import {
   type AliasJudgeVerdict,
 } from "./entity-alias.js";
 import type { EntityResolution, EntityResolutionCounters } from "./entity-resolution.js";
-import { extractRelations, dedupeTriples, parseLlmTriples, type ExtractedTriple, type LinkedEntityRef } from "./relation.js";
+import { extractRelations, dedupeTriples, parseLlmTriples, type LinkedEntityRef } from "./relation.js";
 import type { RelationCounters } from "./relation-store.js";
 
-/** The key-memory fields this pass reads; local so the leaf never imports the facade. */
+/** The key-memory fields this pass reads. */
 export interface LinkMemoryInput {
   title: string;
   snippet: string;

@@ -1,17 +1,10 @@
 // Destructive entity merge and its review channel: combine, bounded unmerge,
 // alias undo, the candidate queue, and the report-only merge metrics.
 //
-// Design: these belong together because they share one protocol — the merge
-// log. `combine` writes the snapshot that `unmerge` reads back, both stamp
-// `undo`/`override` rows against re-merging, and `resolveEntityReview` turns a
-// queued candidate into the same combine call. Splitting them would duplicate
-// the snapshot shape and the override guard in two files.
-//
-// Design: `combineEntities` and `unmergeEntity` each run in one better-sqlite3
-// transaction (the merge snapshot is written in the same transaction as the
-// redirect), and no FTS-triggered table is touched inside it. The alias undo
-// and the review decisions stay plain autocommit statements, like the write
-// paths they mirror; the telemetry getter is report-only and never gated.
+// Design: these share the merge log — `combine` writes the snapshot `unmerge`
+// reads back, both stamp `undo`/`override` rows against re-merging, and the
+// review queue turns a candidate into the same combine call. Combine and
+// unmerge each run in one transaction; the telemetry getter is report-only.
 
 import type Database from "better-sqlite3";
 import { normalizeEntityName } from "./entity.js";

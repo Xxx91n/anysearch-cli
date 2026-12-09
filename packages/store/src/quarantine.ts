@@ -1,11 +1,8 @@
 // Equal-conflict review channel over `retrieval_results.quarantine`.
 //
-// Design: this file owns the pending marker that is not about entities. A
-// quarantined write is a value conflict a human has to settle, and the ledger
-// is the existing `quarantine` column — no new table. Keeping the listing and
-// its keep/drop resolution together means the "kept value wins, dropped value
-// leaves no graph residue" rule has one home; entity linking and merges live
-// elsewhere because they answer a different question.
+// Design: listing and keep/drop stay together so the pending flag and its
+// review exit share one owner; the ledger is the existing `quarantine` column,
+// not a new table.
 
 import type Database from "better-sqlite3";
 import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
@@ -26,7 +23,7 @@ export interface QuarantinedMemory {
 }
 
 export async function listQuarantinedMemories(db: Database.Database): Promise<QuarantinedMemory[]> {
-  // Left-join the live counterpart of the same entity so the reviewer sees both sides (atomcode: counterpart display is mandatory).
+  // Left-join the live counterpart of the same entity so the reviewer sees both sides.
   const rows = db
     .prepare(
       "SELECT q.id, q.session_id, q.entity, q.url, q.title, q.snippet, q.source, q.created_at, q.evidence," +

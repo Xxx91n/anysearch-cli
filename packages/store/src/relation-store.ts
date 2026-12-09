@@ -1,15 +1,11 @@
 // Relation edge layer over the store's shared Database handle: the read-side
 // listing, the report-only telemetry gauge, and the keyset-paginated backfill.
 //
-// Design: these three are the only functions that run SQL against the edge
-// table, and they change together whenever its read shape or the backfill loop
-// changes. `relation.ts` stays pure text rules with no database import, so its
-// extraction tests keep running without SQLite.
-//
-// Design: the counter object is passed in by reference and never copied. The
-// write path bumps the same counters this module reports, and the backfill
-// retry restores a snapshot of them; a copy here would make a rolled-back
-// batch look counted.
+// Design: listing, telemetry and backfill change together whenever the edge
+// read shape or the backfill loop changes. `relation.ts` stays pure text rules
+// with no database import. The counter object is passed by reference and never
+// copied: the write path bumps the same counters, and the backfill retry
+// restores a snapshot of them.
 
 import type Database from "better-sqlite3";
 import { normalizeEntityName } from "./entity.js";
