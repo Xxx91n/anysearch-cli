@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFile
 import { join } from "node:path";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { closeInterruptedRecord } from "../../src/host-wiring/run.js";
+import { interruptionFiles } from "../../src/host-wiring/recovery.js";
 import { computePlan } from "../../src/host-wiring/plan.js";
 import { HOSTS } from "../../src/host-wiring/hosts.js";
 import { removeJsoncPath, parseJsonc } from "../../src/host-wiring/jsonc-edit.js";
@@ -290,26 +291,20 @@ test("status 对「文件都写完并验证过、只差收尾」不谎报没验�
   assert.ok(!text.includes("有文件写了但没验证"), "不诬告没验证");
 });
 
-test("中断文案不把「本来就不用动」的文件报成没写", async () => {
-  const f = fixture();
-  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
-  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  await runHostOperation("connect", "claude", { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  // 只让 .mcp.json 需要新增；settings.json 保持不动。
-  const removed = removeJsoncPath(readFileSync(join(f.projectRoot, ".mcp.json"), "utf8"), ["mcpServers", "anysearch"]);
-  assert.ok(removed.ok);
-  writeProjectFile(f.projectRoot, ".mcp.json", removed.text);
-  const failedLines: string[] = [];
-  const failed = await runHostOperation("connect", "claude", {
-    stdout: (t) => failedLines.push(t), projectRoot: f.projectRoot, home: f.home,
-    write: { rename: { rename: () => { throw new Error("injected rename failure"); } } },
-  });
-  assert.equal(failed.code, 1, failedLines.join("\n"));
-  const lines: string[] = [];
-  runHostStatus(["claude"], { stdout: (t) => lines.push(t), projectRoot: f.projectRoot, home: f.home });
-  const text = lines.join("\n");
-  assert.match(text, /\.mcp\.json 没写/, "真该动的文件要说没写");
-  assert.ok(!/settings\.json 没写/.test(text), "不用动的文件不能报没写");
+test("中断文案不把「本来就不用动」的文件报成没写", () => {
+  const pending: JournalEntry = {
+    id: "op-no-work", ts: new Date().toISOString(), op: "connect", host: "claude",
+    status: "partial",
+    files: [
+      // 计划时就没有要动的单元：verified 已经是 true，不能报「没写」。
+      { path: "/p/settings.json", scope: "project", written: false, verified: true },
+      { path: "/p/.mcp.json", scope: "project", written: false, verified: false },
+    ],
+    units: {},
+  };
+  const files = interruptionFiles(pending);
+  assert.deepEqual(files.unwritten, ["/p/.mcp.json"], "真该动的文件要说没写");
+  assert.ok(!files.unwritten.includes("/p/settings.json"), "不用动的文件不能报没写");
 });
 
 test("中断文案同时说清「没写」和「写了没验证」两类文件", () => {

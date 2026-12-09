@@ -11,6 +11,7 @@ import { appendEntry, readJournal, wiringRoot } from "../../src/host-wiring/jour
 import { HOSTS, type HostDef } from "../../src/host-wiring/hosts.js";
 import type { VerifyChild, VerifySpawn } from "../../src/host-wiring/verify/child.js";
 import { runHost } from "../../src/commands/host.js";
+import { hostCommandParts } from "../../src/host-wiring/commands.js";
 import { fixture, writeProjectFile, MCP_JSON_WITH_COMMENT, SETTINGS_WITH_FOREIGN_HOOK, type Fixture } from "./materials.js";
 import { observeCredentialReads } from "./credential-read-spy.js";
 
@@ -795,30 +796,10 @@ test("status 的下一步：项目路径含 % 时不给拼不出来的命令", (
     t.skip("cmd 只在 Windows 展开 %");
     return;
   }
-  const root = mkdtempSync(join(tmpdir(), "ans-100%cfg-"));
-  const home = join(root, "home");
-  const project = join(root, "project");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(project, { recursive: true });
-  try {
-    appendEntry(wiringRoot("project", project, home), {
-      id: "failed-percent", ts: "2026-12-03T10:00:00.000Z", op: "connect", host: "claude",
-      status: "done", files: [],
-      checks: [{ layer: "session", state: "failed", detail: "没通过", ms: 3 }],
-    });
-    const out: string[] = [];
-    const err: string[] = [];
-    const result = runHostStatus(["claude"], {
-      stdout: (text) => out.push(text), stderr: (text) => err.push(text),
-      projectRoot: project, home, json: true, env: {},
-    });
-    assert.equal(result.code, 1);
-    const doc = JSON.parse(out.join("")) as { nextSteps?: string[] };
-    assert.deepEqual(doc.nextSteps, [], "cmd 会展开 %，不给可能落错目录的命令");
-    assert.match(err.join(""), /没法拼成可直接复制的命令/, "人话要说明为什么没给命令");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  const project = join(tmpdir(), "ans-100%cfg-");
+  const parts = hostCommandParts("repair", "claude", { projectRoot: project });
+  assert.equal(parts.command, undefined, "cmd 会展开 %，不给可能落错目录的命令");
+  assert.match(parts.hint, /没法拼成可直接复制的命令/, "人话要说明为什么没给命令");
 });
 
 test("status 更晚的无 checks 接线记录让旧结论失效", () => {

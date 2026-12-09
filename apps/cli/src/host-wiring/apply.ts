@@ -384,20 +384,22 @@ export interface FileWriteInput {
   onProgress: () => void;
 }
 
-export type FileWriteOutcome =
-  | { kind: "no-work" }
-  | { kind: "written"; path: string; text?: string; backup?: string; removed: boolean; check: FileVerifyResult }
-  | {
-    kind: "stopped";
-    reason: "pre-write" | "post-rename";
-    path: string;
-    text?: string;
-    backup?: string;
-    removed: boolean;
-    check?: FileVerifyResult;
-    observedExists?: boolean;
-  }
-  | { kind: "failed"; path: string; backup?: string; observedExists?: boolean };
+export interface FileWriteOutcome {
+  kind: "no-work" | "written" | "stopped" | "failed";
+  path?: string;
+  /** stopped 才有的停下原因。 */
+  reason?: "pre-write" | "post-rename";
+  /** 真正写进去的文本（written / post-rename）。 */
+  text?: string;
+  /** 写前建的备份。 */
+  backup?: string;
+  /** written 时：整文件移除为 true。 */
+  removed?: boolean;
+  /** 写后核对结果。 */
+  check?: FileVerifyResult;
+  /** 写前重读看到的「盘上有没有」，计划之后又变了才有。 */
+  observedExists?: boolean;
+}
 
 /**
  * 一个文件的落盘事务。四种结果：

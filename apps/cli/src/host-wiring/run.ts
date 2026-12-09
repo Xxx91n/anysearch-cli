@@ -339,10 +339,11 @@ export async function runHostOperation(
     if (outcome.kind === "written") continue;
     failed = true;
     if (outcome.kind === "stopped") {
+      const reason = outcome.reason ?? "pre-write";
       stop = {
-        kind: outcome.reason,
-        path: outcome.path,
-        remaining: outcome.reason === "post-rename" ? plan.files.slice(index + 1) : plan.files.slice(index),
+        kind: reason,
+        path: outcome.path ?? file.absPath,
+        remaining: reason === "post-rename" ? plan.files.slice(index + 1) : plan.files.slice(index),
       };
     }
     break;

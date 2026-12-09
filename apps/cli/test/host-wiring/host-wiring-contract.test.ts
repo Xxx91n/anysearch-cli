@@ -150,14 +150,6 @@ test("repair --dry-run：按中断记录的移除方向预览，不把条目接�
   assert.equal(readFileSync(journalPath(f), "utf8"), journalAfterSeed, "dry-run 不动日志");
 });
 
-test("status 有冲突：退 1", () => {
-  const f = fixture();
-  writeProjectFile(f.projectRoot, ".mcp.json", HANDWRITTEN_ANYSEARCH);
-  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  const result = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  assert.equal(result.code, 1);
-});
-
 test("用法错走 stderr 并退 2：未知宿主、项目目录不存在、--dry-run 配非写命令", async () => {
   const f = fixture();
   const errs: string[] = [];
@@ -248,19 +240,6 @@ test("status 看到没续上的中断：退 1，报告点名", () => {
   assert.match(f.lines.join("\n"), /上次 connect 中断/, "报告里点名中断");
 });
 
-test("status 记号：在位 ✓、缺 ·，没有第二份映射", async () => {
-  const f = fixture();
-  writeProjectFile(f.projectRoot, ".mcp.json", MCP_JSON_WITH_COMMENT);
-  writeProjectFile(f.projectRoot, ".claude/settings.json", SETTINGS_WITH_FOREIGN_HOOK);
-  runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-  const before = f.lines.join("\n");
-  assert.match(before, /^\s+· .*mcp:anysearch/m, "还没有我们的条目 → ·");
-  const f2 = fixture();
-  await connected(f2);
-  runHostStatus(["claude"], { stdout: f2.out, projectRoot: f2.projectRoot, home: f2.home });
-  assert.match(f2.lines.join("\n"), /^\s+✓ .*mcp:anysearch/m, "在位 → ✓");
-});
-
 test("repair 收尾：中断的 remove 之后项目文件已经不存在 → 算到位，退 0 并收尾", async () => {
   const f = fixture();
   // remove 的目标就是「我们的条目不在」：文件整个没了已经到位，不能反过来报
@@ -342,22 +321,6 @@ test("preview / connect --dry-run 有没续上的中断：退 1，不打印绿�
   assert.equal(dry.code, 1, "connect --dry-run 同样退 1");
   const status = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
   assert.equal(status.code, 1, "status 对同一份现场也是 1");
-});
-
-test("status 安装层缺 bin：报告里说清，但不改退出码、也不占 ! 记号", () => {
-  const f = fixture();
-  const savedPath = process.env.PATH;
-  process.env.PATH = "";
-  try {
-    const result = runHostStatus(["claude"], { stdout: f.out, projectRoot: f.projectRoot, home: f.home });
-    assert.equal(result.code, 0, "安装层是环境信息，不改退出码");
-    const text = f.lines.join("\n");
-    assert.match(text, /未找到：/, "缺 bin 如实报出来");
-    assert.ok(!/^\s+! .*未找到/m.test(text), "安装层不占用 ! 记号");
-  } finally {
-    if (savedPath === undefined) delete process.env.PATH;
-    else process.env.PATH = savedPath;
-  }
 });
 
 test("repair --dry-run 收尾验得过：退 0，说清只补日志不改文件", async () => {

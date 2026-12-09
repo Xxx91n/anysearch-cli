@@ -122,7 +122,7 @@ function verificationFromHistory(
   return verificationFromEntry(history.entry);
 }
 
-function aggregateVerification(
+export function aggregateVerification(
   blocks: HostStatusVerificationBlock[],
   live: boolean,
 ): HostStatusVerificationBlock {
