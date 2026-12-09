@@ -96,8 +96,8 @@ export const CODEX_MCP_CANDIDATE = { command: "ans-mcp", startup_timeout_sec: 60
 /**
  * Quote one token by POSIX sh rules: anything outside the bare set gets double
  * quotes, with backslash, double quote, and backtick escaped; `$` stays
- * unescaped so a host variable can expand. The catalog ships bare tokens plus
- * the plugin-root variable, so Windows shell rules are out of scope here.
+ * unescaped because the generator passes the plugin-root token and it must
+ * expand.
  */
 function quoteHookArg(arg: string): string {
   if (BARE_ARG.test(arg)) return arg;
