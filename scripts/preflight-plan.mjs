@@ -1,6 +1,6 @@
 // Work out which files a change carries, which of them are documentation,
 // which workspace packages the rest touches, and which packages have to run
-// because they use one of them.
+// because they use one of them — and the command that runs them.
 //
 // Design: seven modes, each printed differently by the caller — "incremental"
 // and "readers" run the packages the change can break; "full" runs everything
@@ -43,7 +43,7 @@ const DEP_SECTIONS = ["dependencies", "devDependencies", "peerDependencies", "op
 // pass.
 
 /**
- * The pnpm command a preflight run uses: the root "test" script for the whole
+ * What to run for a plan's packages: the root "test" script for the whole
  * suite, or turbo with one filter per selected package. The flags mirror the
  * root script.
  *

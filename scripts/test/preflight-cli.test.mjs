@@ -594,10 +594,15 @@ test("the node version gate blocks versions without default type stripping", () 
   // A bare major parses to a minor of 0, so it is judged by the 22.0 rule
   // rather than slipping through as NaN.
   assert.equal(nodeTooOldToStripTypes("22"), true);
+  // process.version carries a leading v; it names the same node, not an
+  // unknown one.
+  assert.equal(nodeTooOldToStripTypes("v22.18.0"), false);
+  assert.equal(nodeTooOldToStripTypes("v22.17.0"), true);
   // A version it cannot read is "unknown", not "new enough": blocking is the
   // safe direction, because a pass would let the .ts cases skip silently.
   assert.equal(nodeTooOldToStripTypes("garbage"), true);
-  assert.equal(nodeTooOldToStripTypes("v22.18.0"), true);
+  assert.equal(nodeTooOldToStripTypes("22.abc"), true);
+  assert.equal(nodeTooOldToStripTypes(undefined), true);
 });
 
 // The predicate alone would not prove the gate consults it: on a supported node

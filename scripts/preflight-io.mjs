@@ -109,18 +109,15 @@ export function reportRunOutput(handle, { write = writeStderr, finished } = {}) 
 // Design: the node-version rule is a policy predicate, not I/O; it lives here
 // to keep the gate's small helpers in one file — the alternative was a seventh
 // ten-line file.
-//
-// Whether a node version can import the .ts validator the backfill group needs:
-// type stripping is on by default from 22.18 on the 22 line and from 23.6 on the
-// 23 line, so 23.0-23.5 still needs a flag. A pure function over the version
-// string, so the gate's threshold and the tests that pin it read the same rule.
 
 /**
- * True when `version` ("22.17.0") cannot import a .ts file without a flag, or
- * cannot be read as a version at all — an unknown version blocks, never passes.
+ * True when a version string ("22.17.0", "v22.18.0") names a node too old to
+ * import a .ts file without a flag, or cannot be read as a version at all — an
+ * unknown version blocks, never passes. A leading `v` is accepted.
  */
 export function nodeTooOldToStripTypes(version) {
-  const [major, minor = 0] = version.split(".").map(Number);
+  if (typeof version !== "string") return true;
+  const [major, minor = 0] = version.replace(/^v/, "").split(".").map(Number);
   if (!Number.isFinite(major) || !Number.isFinite(minor)) return true;
   return major < 22 || (major === 22 && minor < 18) || (major === 23 && minor < 6);
 }
