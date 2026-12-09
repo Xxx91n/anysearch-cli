@@ -175,11 +175,11 @@ export function readStandardTool(stdin: Record<string, unknown>): HookTool {
 }
 
 export function readStandardContext(stdin: Record<string, unknown>, io: HookIo): HookContext {
-  // stdin.cwd is the host's working tree. When the host sends none, the hook
-  // process's own start directory stands in (the host spawns it there) — the
-  // same fallback the pre-refactor adapters used. The runner resolves the
-  // project root from this path; a path with no Git root or .ans/config.toml
-  // resolves to null, and the hook then reports the capability as unavailable.
+  // stdin.cwd is the host's working tree. When the host omits it, the hook
+  // process's own start directory stands in (the host spawns the hook there) —
+  // the same fallback the pre-refactor adapters used. This picks the path the
+  // runner resolves; a path with no Git root or .ans/config.toml resolves to
+  // null, and the hook then reports the project capability as unavailable.
   const cwd = asText(stdin.cwd) || io.cwd;
   return { cwd, sessionId: asText(stdin.session_id), projectPath: cwd };
 }

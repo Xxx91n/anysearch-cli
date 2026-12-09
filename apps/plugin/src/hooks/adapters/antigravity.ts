@@ -38,7 +38,6 @@ import {
   asText,
   runHookProcess,
   type HookAdapter,
-  type HookInvocation,
 } from "../adapter-runner.js";
 // routing card + MDC content imported from shared routing-card.ts module.
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD, ensureMdc } from "../routing-card.js";
@@ -110,9 +109,8 @@ type AntigravityToolOutput = { decision: "allow" } | Record<string, never>;
 
 // Antigravity reads an empty PreToolUse as DENY, so every non-decision path
 // answers with an explicit allow there and {} elsewhere.
-function allowUnlessOtherEvent(inv: HookInvocation): AntigravityToolOutput {
-  return inv.event === "PreToolUse" ? { decision: "allow" } : {};
-}
+const ALLOW: AntigravityToolOutput = { decision: "allow" };
+const EMPTY: AntigravityToolOutput = {};
 
 const antigravityAdapter: HookAdapter = {
   readEvent(stdin, argv) {
@@ -152,15 +150,15 @@ const antigravityAdapter: HookAdapter = {
       // Verified: {} = deny, empty = allow, {decision:"allow"} = allow.
       // Always emit an explicit allow — this adapter never gates tools.
       if (decision.additionalContext) stagePending(s, inv.ctx.cwd, decision.additionalContext);
-      return allowUnlessOtherEvent(inv);
+      return ALLOW;
     }
     // Verified: PostToolUse stdin carries toolCall{name,args}+error but NO
     // tool output — distill/index run on args only. Only compliant shape is {}.
     if (decision.distilledOutput) stagePending(s, inv.ctx.cwd, decision.distilledOutput);
-    return allowUnlessOtherEvent(inv);
+    return EMPTY;
   },
   whenNotAnsTool(inv) {
-    return allowUnlessOtherEvent(inv);
+    return inv.event === "PreToolUse" ? ALLOW : EMPTY;
   },
   onUnknownEvent(inv) {
     if (inv.event !== "PreInvocation" && inv.event !== "PostInvocation") return {};
@@ -178,7 +176,7 @@ const antigravityAdapter: HookAdapter = {
   onError(inv) {
     // Fail-open must not block a tool call: PreToolUse {} would deny, so the
     // error path emits an explicit allow there and {} elsewhere.
-    return allowUnlessOtherEvent(inv);
+    return inv.event === "PreToolUse" ? ALLOW : EMPTY;
   },
 };
 

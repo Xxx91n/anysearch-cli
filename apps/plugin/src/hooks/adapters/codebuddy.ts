@@ -16,6 +16,7 @@ import { runHookProcess, STANDARD_READERS, type HookAdapter } from "../adapter-r
 import type { HookDecision } from "../core.js";
 // routing card imported from the shared module (one source, two outputs).
 import { DEFAULT_ROUTING_CARD as ROUTING_CARD } from "../routing-card.js";
+import { codebuddyPostToolUseOutput } from "./codebuddy-envelope.js";
 
 // CodeBuddy PreToolUse envelope: no hookEventName field, and updatedInput is
 // never sent — neither is in the documented shape.
@@ -24,18 +25,6 @@ type CodeBuddyHookSpecificOutput = {
   permissionDecision?: HookDecision["permission"];
   permissionDecisionReason?: string;
 };
-
-// PostToolUse rewrites the tool result through this literal key; a typo would be
-// dropped by the host without an error.
-type CodeBuddyPostToolUseOutput = {
-  hookSpecificOutput: { updatedToolOutput: string };
-};
-
-function codebuddyPostToolUseOutput(decision: HookDecision): CodeBuddyPostToolUseOutput | null {
-  return decision.distilledOutput
-    ? { hookSpecificOutput: { updatedToolOutput: decision.distilledOutput } }
-    : null;
-}
 
 const codebuddyAdapter: HookAdapter = {
   ...STANDARD_READERS,
