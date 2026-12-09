@@ -38,7 +38,10 @@ import { evalIntegrityCheck, SHIP_OVERRIDE_REASON_CODES } from "./eval-integrity
 import { GOLDEN_FILE, goldenShapeProblems, isLiveScope } from "./golden-shape.mjs";
 import { checkQuarantineRatchet } from "./quarantine-ratchet.mjs";
 import { discoverAllLocalActions, classifyLocalUsesRef, resolveYaml } from "./check-workflows.mjs";
+// stripComments is not a full tokenizer; the three files read here contain no
+// regex literal after a keyword, so its blind spot does not apply.
 import { stripComments } from "./strip-comments.mjs";
+import { dshPlaneMissing } from "./dsh-plane-anchors.mjs";
 import { LANES } from "./ci-changes.mjs";
 import { ansDbPath } from "./ans-home.mjs";
 import fs from "node:fs";
@@ -497,11 +500,11 @@ function stepStaticAssertions() {
     if (pkg.dsh?.bundle?.patch !== "./cordis.patch.yml") fail("package.json dsh.bundle.patch must point at./cordis.patch.yml");
     if (pkg.name !== "@anysearch-cli/dsh-plugin") fail("package.json name must stay @anysearch-cli/dsh-plugin");
     for (const f of ["lib", "cordis.patch.yml"]) {
-      if (!(pkg.files ?? []).includes(f)) fail(": package.json files must include" + f);
+      if (!(pkg.files ?? []).includes(f)) fail("package.json files must include " + f);
     }
     const patch = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "cordis.patch.yml"), "utf8");
     for (const tok of ["insert:", "anysearch-dsh-plugin"]) {
-      if (!patch.includes(tok)) fail(": cordis.patch.yml missing" + tok);
+      if (!patch.includes(tok)) fail("cordis.patch.yml missing " + tok);
     }
     // the bridge row is retired — a live mcp-anysearch row returning
     // is a regression (comment-level mentions documenting the retirement are ok).
@@ -513,14 +516,8 @@ function stepStaticAssertions() {
       // strings no longer live here. The dsh test pins the five registrations
       // and their budgets; this gate checks code only, so comments cannot
       // satisfy an anchor.
-      for (const tok of ["KERNEL_TOOL_NAMES", "ANS_TOOL_TIMEOUTS[", "KernelJsonSchemas[", "KernelToolDescriptions[", "ctx.tools.register("]) {
-        if (!idx.includes(tok)) fail("dsh-plugin native tool plane missing " + tok + " in src/index.ts");
-      }
-      // The dsh name must be built from the wire name, not hand-written; cover
-      // both concatenation and template-literal spellings.
-      if (!/ans_\$\{|['"`]ans_['"`]\s*\+/.test(idx)) {
-        fail("dsh-plugin native tool plane missing the ans_ prefix derivation in src/index.ts");
-      }
+      const missing = dshPlaneMissing(idx);
+      if (missing.length) fail("dsh-plugin native tool plane missing " + missing.join(", ") + " in src/index.ts");
     }
     report("pass", "/ dsh-plugin churn lint: zero runtime deps, publish-ready ESM bundle, plugin-only patch row, native ans_* plane wired");
   }

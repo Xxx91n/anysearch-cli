@@ -2,9 +2,9 @@
 // literals.
 // shortcut: this is not a full tokenizer. A regex literal is recognised only
 // when '/' follows an operator, a delimiter, or the start of the file; a
-// regex after a keyword (return /x/) is read as division. The three gated
-// files contain no such literal. Replace this with a real tokenizer before
-// using it as a security boundary.
+// regex after a keyword (return /x/) is read as division. Replace this with a
+// real tokenizer before using it as a security boundary.
+// The PI boundary scanner stays separate: it also collects import specifiers.
 export function stripComments(src) {
   let out = "";
   let quote = null;

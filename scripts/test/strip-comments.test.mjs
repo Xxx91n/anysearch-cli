@@ -21,3 +21,7 @@ test("keeps quotes inside a regex literal from opening a string", () => {
 test("keeps // inside a regex literal from opening a comment", () => {
   assert.equal(stripComments("const r = /a\\/\\/b/; // note"), "const r = /a\\/\\/b/; ");
 });
+
+test("does not enter regex state for division", () => {
+  assert.equal(stripComments("const a = b / c; // note"), "const a = b / c; ");
+});
