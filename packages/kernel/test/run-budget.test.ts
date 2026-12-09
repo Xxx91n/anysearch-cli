@@ -403,6 +403,23 @@ test("a failed token settle is retried once on the exit path", () => {
   assert.deepEqual(ledger.tokenWrites, [{ reserved: 1500, actual: 700 }]);
 });
 
+test("a failed dollar write is absorbed by the next settlement of at least that amount", () => {
+  const ledger = new FakeLedger();
+  const budget = cycle(ledger);
+  const books = () => ({ run: usage(700, 0.4), compaction: noUsage() });
+
+  budget.reserveRun(estimate(1000, 500));
+  ledger.failSettleUsd = true;
+  budget.complete(usage(700, 0.4), noUsage());
+  assert.deepEqual(ledger.usdWrites, [], "the failed write booked nothing");
+
+  ledger.failSettleUsd = false;
+  budget.finalize({ abortedEarly: false, usageReported: true, promptStopped: true }, books);
+
+  // settledUsd never advanced, so the exit path writes the whole figure again.
+  assert.deepEqual(ledger.usdWrites, [0.4]);
+});
+
 test("a per-call run never books the run's own spend on top of each request", () => {
   const ledger = new FakeLedger();
   const budget = cycle(ledger, { form: "task-per-call" });
