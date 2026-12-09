@@ -48,8 +48,7 @@ import {
   type RetrievalContent,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
-import { decideHost, hostCandidates } from "@anysearch-cli/retriever/url-decision";
-import { ENV_ALLOW_OVERRIDE, ENV_URL_ALLOWLIST, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult, type Message } from "@anysearch-cli/store";
+import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, toBudgetCaps, type DomainReloadResult, type Message } from "@anysearch-cli/store";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
 import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline";
@@ -57,6 +56,8 @@ import { SufficiencyEvaluator } from "./sufficiency-gate";
 import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
 import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
+import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration, type ToolCallVerdict } from "./tool-admission";
+import { displaySourceUrl, recordTurnEvidence, resolveContextOccupancy, type PendingToolResultEnrichment } from "./turn-evidence";
 
 /** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
 function stripControl(text: string): string {
@@ -471,9 +472,6 @@ function buildSystemPrompt(domain: DomainConfigPort): string {
   return prompts || "You are a helpful research assistant with web search capabilities.";
 }
 
-// Name of the kernel's built-in retrieval tool (createSearchTool).
-export const BUILTIN_SEARCH_TOOL = "search";
-
 // Filter AgentTools by domain skills.active + hooks.toolWhitelist.
 // Exported for the shipped-domain regression test (r19 T1, 2026-10-22).
 // Design: the skill→tool mapping is declarative ([skills.toolRequires]), not derived
@@ -771,16 +769,6 @@ export function resolveWiring(opts: PiAgentRuntimeOptions): RuntimeWiring {
   };
 }
 
-// #113: current-context occupancy for the L0 watermark. `lastUsageTokens` is
-// the provider-reported usage of the most recent assistant call; the estimate
-// adds messages appended after that call (tool results, user turns) — exactly
-// the lag window CodeRabbit flagged on PR #114. max() keeps a provider report
-// that is larger than the local estimate from being under-counted.
-export function resolveContextOccupancy(lastUsageTokens: number, messages: any[]): number {
-  const estimated = estimateTranscriptTokens(messages);
-  return Math.max(Number(lastUsageTokens) || 0, estimated);
-}
-
 /**
  * Input side of the pre-run token reserve (#188).
  *
@@ -927,11 +915,6 @@ function mapSessionEvent(event: any, buffer: AgentEvent[], state: { textSeen: bo
   return undefined;
 }
 
-function displaySourceUrl(result: NormalizedResult): string {
-  const sourceUrl = result.extra?.sourceUrl;
-  return typeof sourceUrl === "string" && sourceUrl ? sourceUrl : result.url;
-}
-
 export class PiAgentRuntime {
   private opts: PiAgentRuntimeOptions;
   private readonly env: NodeJS.ProcessEnv;
@@ -948,6 +931,40 @@ export class PiAgentRuntime {
    */
   private legalAbsence(failure: { fault: "missing" | "broken" }): boolean {
     return failure.fault === "missing" && this.opts.domain.source?.declared === false;
+  }
+
+  /**
+   * Block when the live domain read cannot confirm the policy: the allowlist
+   * this call would be checked against is no longer known.
+   */
+  private probeDomainForToolCall(): ToolCallVerdict | undefined {
+    const probe = this.readDomainNow();
+    if (probe?.kind === "reloaded") {
+      // #188: the next run's mtime probe will see no change; remember this one
+      // so the budget caps still refresh at that run boundary.
+      this.pendingBudgetRefresh = true;
+    }
+    if (probe?.kind === "failed" && !this.legalAbsence(probe)) {
+      return {
+        block: true,
+        reason: "领域配置读不出来，先停手：" + probe.reason +
+          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
+        terminate: true,
+      };
+    }
+    return undefined;
+  }
+
+  /**
+   * One live read for both gates — the run boundary and one tool call. A
+   * reload swaps the config every later read sees; a failed read is returned
+   * for the caller to judge, because a legal absence is not a fault.
+   */
+  private readDomainNow(): DomainReloadResult | null {
+    if (!this.domainReloader) return null;
+    const result = this.domainReloader();
+    if (result.kind === "reloaded") this.opts.domain.config = result.schema as DomainConfigPort;
+    return result;
   }
 
   private get sessionId(): string | undefined {
@@ -987,7 +1004,8 @@ export class PiAgentRuntime {
   private get includeAnswer(): boolean {
     return this.opts.run?.includeAnswer === true;
   }
-  private warnedEnvIgnored = false;
+  /** Shared with the per-run tool admission so the env notice prints once per runtime. */
+  private readonly admissionState = { envWarned: false };
   /** One line, once, when an undeclared domain's TOML turns out to be absent. */
   private warnedDomainAbsent = false;
   // #188: a TOML change consumed by beforeToolCall (mid-run) must still refresh
@@ -1225,10 +1243,7 @@ export class PiAgentRuntime {
     // failed re-read means the declaration this run is supposed to obey cannot
     // be confirmed, so the run stops before any controlled call instead of
     // silently continuing on the last copy the process happens to hold.
-    const domainProbe = this.domainReloader ? this.domainReloader() : null;
-    if (domainProbe?.kind === "reloaded") {
-      this.opts.domain.config = domainProbe.schema as DomainConfigPort;
-    }
+    const domainProbe = this.readDomainNow();
     const domainFailure = domainProbe?.kind === "failed" ? domainProbe : null;
     if (domainFailure && this.legalAbsence(domainFailure)) {
       if (!this.warnedDomainAbsent) {
@@ -1289,9 +1304,11 @@ export class PiAgentRuntime {
     const fetchState = this.wiring.fetch();
     const fetchStore = fetchState.store;
     const extraTools = this.opts.retrieval.tools || [];
-    const hostFetchCollision = fetchState.collision;
-    const fetchAllowed = fetchState.allowed;
-    const fetchRegistered = fetchState.registered;
+    const fetchRegistered = resolveFetchRegistration({
+      state: fetchState,
+      hasProviders: !!this.opts.retrieval.fetchProviders?.length,
+      warn: warnOnce,
+    });
     const searchTool = createSearchTool(this.scopedRetriever, this.opts.retrieval.span, (urls, results) => {
       saturation.record(urls);
       if (!this.includeAnswer) return;
@@ -1326,21 +1343,6 @@ export class PiAgentRuntime {
           }
           : {}),
       });
-    } else if (this.opts.retrieval.fetchProviders?.length) {
-      if (!fetchAllowed) {
-        warnOnce("fetch:domain",
-          "[anysearch] fetch tool NOT registered: domain tool policy excludes fetch (toolWhitelist / toolRequires)\n");
-      } else if (hostFetchCollision) {
-        warnOnce("fetch:collision",
-          "[anysearch] host tool named \"fetch\" wins; the internal fetch tool is not registered\n");
-      } else {
-        warnOnce("fetch:wiring",
-          "[anysearch] fetch tool NOT registered: a page-writing store and sessionId are required " +
-          "(savePage / saveFetchTickets / hasFetchTicket / searchRowForFetch)\n");
-      }
-    }
-    if (fetchAllowed && !this.opts.retrieval.fetchProviders?.length) {
-      warnOnce("fetch:source", "[anysearch] fetch tool NOT registered: no usable page-read provider (none enabled, or construction failed — see the fetch provider line on stderr)\n");
     }
     const allTools = [searchTool, ...(fetchTool ? [fetchTool] : []), ...extraTools];
     const activeTools = filterAgentTools(allTools, domain);
@@ -1378,7 +1380,7 @@ export class PiAgentRuntime {
     // rebuilds the request from the session record and may compact there, so
     // handing it a whole message array would resurrect history compaction just
     // removed; the `context` handler below applies this on top of the projection.
-    let pendingToolResultEnrichment: { toolCallId: string; text: string; urls: string[] } | null = null;
+    let pendingToolResultEnrichment: PendingToolResultEnrichment | null = null;
 
     // #913: the gate's rewritten tool result, applied to ONE request. The
     // pending value describes the turn that just ended, so it is consumed on
@@ -1608,6 +1610,18 @@ export class PiAgentRuntime {
       }
     }
     const piCompaction = this.opts.model.piCompaction ?? {};
+    // One admission per run: saturation and fetch registration are per-run
+    // facts; the env-override notice stays once per runtime through `state`.
+    const admit = createToolAdmission({
+      readPolicy: () => resolveDomainPolicy(this.opts.domain.config, this.env),
+      fetchRegistered,
+      saturation,
+      ...(human ? { ask: (url: string, signal?: AbortSignal) => human({ kind: "url-once", url }, signal) } : {}),
+      enqueue: (record) => enqueueHitl(record, this.cwd),
+      warn: writeStderrDiagnostic,
+      state: this.admissionState,
+      probeDomain: () => this.probeDomainForToolCall(),
+    });
     const settingsManager = sdk.SettingsManager.inMemory({
       compaction: {
         enabled: piCompaction.enabled ?? true,
@@ -1646,64 +1660,16 @@ export class PiAgentRuntime {
         preparation.messagesToSummarize = preparation.messagesToSummarize.map(omitPartialAnswerFromSummary);
         preparation.turnPrefixMessages = preparation.turnPrefixMessages.map(omitPartialAnswerFromSummary);
       });
-      pi.on("tool_call", async (event) => {
-        // saturation stop — block further searches, let the model answer.
-        if (event.toolName === BUILTIN_SEARCH_TOOL && saturation.exhausted()) {
-          return { block: true, reason: saturation.reason() };
-        }
-        // lazy mtime-checked re-read. #306: a re-read that fails blocks this
-        // tool call outright — the allowlist this call would be checked against
-        // can no longer be confirmed, and "the old copy is probably fine" is
-        // exactly the guess the ticket rules out.
-        const domainProbe = this.domainReloader ? this.domainReloader() : null;
-        if (domainProbe?.kind === "failed" && !this.legalAbsence(domainProbe)) {
-          return {
-            block: true,
-            reason: "领域配置读不出来，先停手：" + domainProbe.reason +
-              "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-            terminate: true,
-          };
-        }
-        if (domainProbe?.kind === "reloaded") {
-          this.opts.domain.config = domainProbe.schema as DomainConfigPort;
-          // The next run's mtime probe will see no change; remember this one so
-          // the budget caps still refresh at that run boundary.
-          this.pendingBudgetRefresh = true;
-        }
-        // The built-in fetch admits each handle itself, including m: handles
-        // that the generic URL scan cannot parse.
-        if (event.toolName === BUILTIN_FETCH_TOOL && fetchRegistered) return undefined;
-        const policy = resolveDomainPolicy(this.opts.domain.config, this.env);
-        if (policy.envHostsIgnored && !this.warnedEnvIgnored) {
-          this.warnedEnvIgnored = true;
-          writeStderrDiagnostic("[anysearch] " + ENV_URL_ALLOWLIST + " ignored; set " + ENV_ALLOW_OVERRIDE + "=1 to opt in\n");
-        }
-        // Deny is decided across every host before any ask or user-label
-        // shortcut: stopping at the first host that needs a question would let a
-        // denied site ride along behind it.
-        const candidates = hostCandidates(JSON.stringify(event.input ?? {}));
-        const denied = candidates.find((candidate) => decideHost(candidate.host, policy) === "deny");
-        if (denied) {
-          return { block: true, reason: "URL rejected by trust boundary: " + denied.raw, terminate: true };
-        }
-        for (const candidate of candidates) {
-          if (decideHost(candidate.host, policy) !== "ask") continue;
-          // The user wrote this host themselves; their own text is the permission.
-          if (typeof input === "string" && input.includes(candidate.raw)) continue;
-          if (human && (await human({ kind: "url-once", url: candidate.raw })) === "yes") continue;
-          enqueueHitl({
-            url: candidate.raw,
-            host: candidate.host,
-            toolName: String(event.toolName ?? "unknown"),
-            reason: "retrieved-derived URL blocked pending human review",
-          }, this.cwd);
-          return {
-            block: true,
-            reason: "Blocked retrieved-derived URL " + candidate.raw + " (queued for `ans hitl review`)",
-            terminate: true,
-          };
-        }
-        return undefined;
+      pi.on("tool_call", async (event, ctx) => {
+        // The prompt stops on either cancellation: PI aborting the call and
+        // the run's own teardown (#259).
+        const signal = ctx?.signal ? AbortSignal.any([runScope(), ctx.signal]) : runScope();
+        return admit({
+          input: event.input,
+          toolName: event.toolName,
+          userText: typeof input === "string" ? input : "",
+          signal,
+        });
       });
       // #103: accounting from the official message_end event. Absent usage stays
       // absent so a later report can say "unavailable" instead of "free".
@@ -1768,48 +1734,22 @@ export class PiAgentRuntime {
     // gate's rewritten tool result rides the official `context` event instead.
     // The install checks make a PI upgrade that breaks this slot fail loudly.
     const finishTurnCalls = attachPiAgentFinishTurn(agent, (sessionFinishTurn): FinishTurn => async (turn, signal) => {
-      // Design: an aborted run stops the turn loop before the cold memory path
-      // — no gate/consolidate anchor is written after cancellation.
-      if (signal?.aborted) return { action: "end" as const };
-      const messages = turn.context.messages;
-      const conversation = messages.filter((message) => message.role !== "system");
-      // #113: current context occupancy, not cumulative run spend.
-      const totalTokens = resolveContextOccupancy(usageTotals.lastTotalTokens, conversation);
-      const hasSearchTurn = turn.toolResults.some((result) => String(result.toolName ?? "").includes("search"));
-      // 3-line sequential call — evaluate -> applyTo -> consolidate.
-      if (this.gate && this.pipeline) {
-        try {
-          // #259: hand the gate this run's cancellation scope, so a stop arriving
-          // mid-evaluation (consumer closed the stream, timeout) stops the reround
-          // and its archive write instead of letting it run on unattended.
-          // Both signals count: PI's turn signal and the run scope. Honouring
-          // only one means a stop arriving on the other is ignored and the
-          // reround keeps running.
-          const env = await this.gate.evaluate(messages, AbortSignal.any([signal ?? runScope(), runScope()]));
-          const enriched = this.gate.applyTo(messages, env);
-          if (env.enrichedEnvelope !== null && enriched !== messages) {
-            // Keep just the rewritten tool-result text. The rest of the array is
-            // PI's business, and compaction may replace it before this is used.
-            const target = messages[env.targetMessageIndex] as any;
-            const replacement = (enriched[env.targetMessageIndex] as any)?.content;
-            const toolCallId = String(target?.toolCallId ?? "");
-            const text = Array.isArray(replacement)
-              ? replacement.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join("")
-              : "";
-            if (toolCallId && text) {
-              const urls: string[] = [];
-              for (const result of this.includeAnswer ? env.enrichedEnvelope.results ?? [] : []) {
-                const url = result && displaySourceUrl(result);
-                if (url) urls.push(url);
-              }
-              pendingToolResultEnrichment = { toolCallId, text, urls };
-            }
-          }
-          await this.pipeline.consolidate(enriched, totalTokens, env.hasRetrievalEvidence || hasSearchTurn);
-        } catch { /* fail-open: a memory fault must not end the turn */ }
-      } else if (this.pipeline) {
-        try { await this.pipeline.consolidate(messages, totalTokens, hasSearchTurn); } catch { /* fail-open */ }
-      }
+      const evidence = await recordTurnEvidence(
+        {
+          messages: turn.context.messages,
+          toolResults: turn.toolResults,
+          signal,
+          runSignal: runScope(),
+          lastUsageTokens: usageTotals.lastTotalTokens,
+          includeAnswer: this.includeAnswer,
+        },
+        {
+          ...(this.gate ? { gate: this.gate } : {}),
+          ...(this.pipeline ? { pipeline: this.pipeline } : {}),
+        },
+      );
+      if (evidence.kind === "end") return { action: "end" as const };
+      if (evidence.pending) pendingToolResultEnrichment = evidence.pending;
       // FinishTurn may resolve to void; the loop only reads a decision, so
       // normalize it to `undefined` before handing it back.
       const decision = await sessionFinishTurn(turn, signal);

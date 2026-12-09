@@ -542,6 +542,85 @@ async function main() {
     }
   }
 
+  // ---- #972: cancelling the run aborts the confirmation, writes no HITL row
+  {
+    const hitlDir = mkdtempSync(join(tmpdir(), "ans-972-cancel-prompt-"));
+    let executed = 0;
+    const customFetch: AgentTool = {
+      name: "fetch",
+      label: "Fetch",
+      description: "probe fetch",
+      parameters: Type.Object({ url: Type.String() }),
+      execute: async () => {
+        executed++;
+        return { content: [{ type: "text", text: "FETCH-EXECUTED" }], details: {} };
+      },
+    };
+    type ProbeDomain = DomainConfigPort & {
+      sources: DomainConfigPort["sources"] & { urlAllowlist?: string[]; urlDenylist?: string[] };
+    };
+    const domain: ProbeDomain = {
+      sources: { enabled: ["exa"], urlAllowlist: ["allowed.example"], urlDenylist: [] },
+      prompts: [],
+      skills: { active: ["search"] },
+      hooks: { toolWhitelist: ["search", "fetch"] },
+      rag: { adapter: "none" },
+    };
+    const asked = Promise.withResolvers<void>();
+    const caller = new AbortController();
+    let askSawAbort = false;
+    let turn = 0;
+    const provider = scriptedProvider(() => {
+      turn++;
+      if (turn === 1) {
+        return assistantMessage([{
+          type: "toolCall",
+          id: "f1",
+          name: "fetch",
+          arguments: { url: "https://slow.example/x" },
+        }], "toolUse");
+      }
+      return assistantMessage([{ type: "text", text: "answered" }], "stop");
+    });
+    const runtime = makeRuntime({
+      host: { cwd: hitlDir },
+      domain: { config: domain },
+      model: { model, stream: provider.fn },
+      retrieval: {
+        retriever: { async search() { return searchEnvelope; } },
+        tools: [customFetch],
+      },
+      human: async (_request, signal) => {
+        asked.resolve();
+        if (!signal) return "cannot-ask";
+        const stopped = Promise.withResolvers<void>();
+        // Integration test: the timer only bounds the failure path where PI
+        // does not forward the cancellation to the handler.
+        const timer = setTimeout(() => stopped.resolve(), 2000);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          stopped.resolve();
+        }, { once: true });
+        await stopped.promise;
+        askSawAbort = signal.aborted;
+        return "cannot-ask";
+      },
+      run: { signal: caller.signal },
+    });
+    try {
+      const events = drain(runtime.run("read this page"));
+      await asked.promise;
+      caller.abort("test cancellation");
+      await events;
+      assert(askSawAbort, "the run's cancellation reaches the confirmation prompt");
+      assert(executed === 0, "the cancelled tool call never runs");
+      assert(!existsSync(join(hitlDir, ".ans", "hitl.pending")),
+        "a cancelled confirmation leaves no HITL row");
+    } finally {
+      rmSync(hitlDir, { recursive: true, force: true });
+    }
+  }
+
   console.log("fetch-runtime.test.ts: " + passed + " passed, " + failed + " failed");
   if (failed > 0) process.exit(1);
 }

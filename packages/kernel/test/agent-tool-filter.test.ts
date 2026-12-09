@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDomainFromString } from "@anysearch-cli/store";
 import { fallbackAgentDomain } from "../src/fallback-domain";
-import { BUILTIN_SEARCH_TOOL, filterAgentTools, createSearchTool } from "../src/pi-runtime";
+import { filterAgentTools, createSearchTool } from "../src/pi-runtime";
+import { BUILTIN_SEARCH_TOOL } from "../src/tool-admission";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
 
 const retriever: RetrieverPort = { search: async () => ({ query: "", mode: "fast", results: [] }) as any };

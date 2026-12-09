@@ -25,7 +25,6 @@ export * from "./budget-error";
 // (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`) are test seams and
 // stay out of the package API (#901).
 export {
-  BUILTIN_SEARCH_TOOL,
   PLACEHOLDER_API_KEY,
   PiAgentRuntime,
   SEARCH_SATURATION_DEFAULTS,
@@ -37,11 +36,12 @@ export {
   filterAgentTools,
   humanRequestPrompt,
   resetWiringWarnings,
-  resolveContextOccupancy,
   resolveReserveInputTokens,
   resolveTokenReserve,
   resolveWiring,
 } from "./pi-runtime";
+export { BUILTIN_SEARCH_TOOL } from "./tool-admission";
+export { resolveContextOccupancy } from "./turn-evidence";
 export type {
   ArchiveStorePort,
   ArchiveWiring,

@@ -90,6 +90,7 @@ test("context carries messages without system, and its return reaches the reques
 
 test("tool_call carries the call shape and a block reaches the model as the error", async () => {
   const toolEvents: any[] = [];
+  let toolCallSignal: AbortSignal | undefined;
   let executed = 0;
   const tool: AgentTool = {
     ...contractTool("probe_tool", "PROBE-TOOL-RESULT"),
@@ -99,8 +100,9 @@ test("tool_call carries the call shape and a block reaches the model as the erro
     },
   } as any;
   const extension: ExtensionFactory = (pi) => {
-    pi.on("tool_call", (event) => {
+    pi.on("tool_call", (event, ctx) => {
       toolEvents.push(event);
+      toolCallSignal = ctx?.signal;
       return { block: true, reason: "CONTRACT-TOOL-BLOCK" };
     });
   };
@@ -132,6 +134,8 @@ test("tool_call carries the call shape and a block reaches the model as the erro
       input: { query: "contract" },
     });
     expectSame("a blocked tool never executed", executed, 0);
+    expectTrue("tool_call hands the handler an abort signal", toolCallSignal instanceof AbortSignal);
+    expectSame("the tool_call signal is live, not aborted", toolCallSignal?.aborted, false);
     expectIncludes("the block reason reached the next request as the tool error",
       transcriptText(harness.calls[1]?.context), "CONTRACT-TOOL-BLOCK");
   } finally {
