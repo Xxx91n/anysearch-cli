@@ -376,7 +376,7 @@ function stepStaticAssertions() {
       for (const tok of ["IF NOT EXISTS edges", "idx_edges_active_triple", "edge_patterns", "rules_version"])
         if (!sql.includes(tok)) fail("1j: schema.sql missing" + tok);
       const ss = fs.readFileSync(path.join(ROOT, "packages/store/src/session-store.ts"), "utf8");
-      for (const tok of ["relationArmRows", "backfillRelations", "relationTelemetry", "linkRelations"])
+      for (const tok of ["relationArmRows", "backfillRelations", "relationTelemetry"])
         if (!ss.includes(tok)) fail("1j: session-store.ts missing" + tok);
       const fusionSrc = fs.readFileSync(path.join(ROOT, "packages/store/src/memory-fusion.ts"), "utf8");
       if (!fusionSrc.includes('label: "relation"')) fail("1j: memory-fusion.ts missing the fifth-arm label (RRF extraArms wiring)");

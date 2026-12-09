@@ -35,37 +35,42 @@ import { SummaryAnchors, type ResumeAnchor } from "./summary-anchors.js";
 export type { ResumeAnchor } from "./summary-anchors.js";
 
 import { registerFreshnessFactorFunction, invalidateOldRecords } from "./time-decay.js";
-import { hasPageBody, NO_PAGE_BODY_SQL } from "./retrieval-content.js";
 import type { MemoryExpandRequest, MemoryExpandResult } from "./retrieval-expand.js";
 import { fts5EscapeQuery } from "./fts5.js";
 import { MemoryFusion, type ArmProvenance, type MemoryHit } from "./memory-fusion.js";
 export type { ArmProvenance, MemoryHit } from "./memory-fusion.js";
-import { extractEntityCandidates, normalizeEntityName, scriptOf, MAX_ENTITY_CANDIDATES as MAX_CANDIDATES } from "./entity.js";
 import {
-  findEntityForForm,
-  appendAlias,
-  logDeclaredAlias,
+  applyDeclaredAliases as applyAliasTable,
+  declareEntityAlias as declareAlias,
+  resolveUnresolvedEntityMemory as resolveUnresolvedRow,
   listAliasRows,
-  undoAliasRow,
-  resolveQueryObject,
-  crossScriptPairsInText,
-  markMemoryUnresolved,
-  listUnresolvedEntityMemories,
-  ALIAS_KIND_CROSS_SCRIPT,
-  ALIAS_KIND_DECLARED,
-  UNRESOLVED_ENTITY_MARK,
+  resolveQueryObject as readQueryObject,
+  listUnresolvedEntityMemories as readUnresolvedMemories,
   type AliasJudgeFn,
-  type AliasJudgeVerdict,
-  type AliasPairRequest,
   type AliasRow,
   type QueryObjectResolution,
   type LiveEntityRow,
   type UnresolvedEntityMemory,
 } from "./entity-alias.js";
-import { extractRelations, parseLlmTriples, dedupeTriples, EDGE_PATTERN_ROWS, RELATION_RULES_VERSION } from "./relation.js";
-import type { ExtractedTriple, LinkedEntityRef } from "./relation.js";
-import type { EntityType, EntityCandidate } from "./entity.js";
+import { EDGE_PATTERN_ROWS } from "./relation.js";
+import type { EntityCandidate } from "./entity.js";
 import { EntityResolution } from "./entity-resolution.js";
+import { EntityLinker } from "./entity-linker.js";
+import { EntityMerge, type EntityMergeTelemetry, type EntityReviewRow } from "./entity-merge.js";
+import {
+  listQuarantinedMemories as readQuarantinedMemories,
+  resolveQuarantinedMemory as resolveQuarantineRow,
+  type QuarantinedMemory,
+} from "./quarantine.js";
+import {
+  backfillRelations as runBackfillRelations,
+  listRelations as readRelations,
+  relationTelemetry as readRelationTelemetry,
+  type BackfillRelationsResult,
+  type RelationCounters,
+  type RelationRow,
+  type RelationTelemetry,
+} from "./relation-store.js";
 import { normalizeTrustDomain, normalizeUrlIdentity, parseWebUrl } from "@anysearch-cli/retriever";
 import { scanArchiveCandidates, applyArchive, undoArchive } from "./consolidate.js";
 import { consolidateMemoryRun, type ConsolidateRunDeps } from "./consolidate-run.js";
@@ -133,20 +138,9 @@ export interface FetchHandleRow {
   title: string | null;
 }
 
-// equal-conflict review channel row (flag, don't silently pick).
-export interface QuarantinedMemory {
-  id: number;
-  sessionId: string;
-  entity: string | null;
-  url: string;
-  title: string | null;
-  snippet: string | null;
-  source: string | null;
-  createdAt: string;
-  evidence: number | null;
-  counterpartTitle: string | null; // live counterpart for the same entity, shown for judgment
-  counterpartSnippet: string | null;
-}
+// Result types live with their leaf implementations; re-exported here so the
+// public import path stays unchanged.
+export type { QuarantinedMemory } from "./quarantine.js";
 // Public T0 preference shapes; the implementation is in ./t0-preferences.ts.
 export type { T0PreferenceInput, T0PreferenceRow } from "./t0-preferences.js";
 
@@ -356,78 +350,8 @@ export interface SessionStore {
 // covers case-insensitive / JSON-escape / whitespace-collapse / NFKC / bounded-base64 variants
 // at every write entry and both search exits. Blind spots: see ./secret.ts (top comment).
 
-// one unresolved candidate row in the entity review list.
-export interface EntityReviewRow {
-  id: number;
-  // #277: 'candidate' is the same-type fuzzy pair; 'cross_script' is a
-  // model-proposed mapping between a Chinese and a Latin name. The two need
-  // different wording in the review UI, so the kind travels.
-  kind: "candidate" | "cross_script";
-  sourceName: string;
-  targetEntityId: number;
-  targetName: string | null;
-  hitCount: number;
-  suggested: boolean; // hitCount >= 2 (escalation threshold; value subject to E4 calibration)
-  detail: string | null;
-  createdAt: string;
-}
-
-// six report-only merge metrics — five counters derived from entity_merge_log
-// plus one run-scoped truncation counter; review_pending is a gauge (queue depth).
-export interface EntityMergeTelemetry {
-  auto_merged: number;
-  unmerged: number;
-  review_pending: number;
-  confirmed: number;
-  rejected: number;
-  candidates_truncated: number;
-}
-
-// one live edge joined to both endpoint entity display names (relation list).
-export interface RelationRow {
-  id: number;
-  sourceEntityId: number;
-  sourceName: string;
-  relation: string;
-  targetEntityId: number;
-  targetName: string;
-  confidence: number;
-  episodeMemoryId: number | null;
-  rulesVersion: number;
-  createdAt: string;
-}
-
-// dry-run/apply report through the same shape. Dry-run executes the identical
-// apply pipeline inside a rolled-back transaction, so every counter is an exact prediction
-// never an upper bound. Exit code is a CLI concern (0/1/2).
-export interface BackfillRelationsResult {
-  apply: boolean;
-  scanned: number;
-  written: number;
-  dedupSkipped: number;
-  schemaRejected: number;
-  lastId: number;
-}
-
-// report-only relation telemetry. pendingEdges is a derived gauge (linked memories
-// lacking an edge episode row) — the backfill coverage signal, recomputed at read time.
-export interface RelationTelemetry {
-  ruleHits: number;
-  llmActivations: number;
-  llmFailures: number;
-  triplesWritten: number;
-  dedupSkipped: number;
-  // repeat-episode attempts against a live write-once related_to edge — NOT dedup
-  relatedToWriteOnce: number;
-  // Edges closed because the material supporting them was superseded, so the
-  // current material could re-establish the relation (#273 review). Counted
-  // apart from dedup: this is a replacement, not a duplicate.
-  supersededSupportClosed: number;
-  schemaRejected: number;
-  pendingEdges: number;
-  armQueries: number;
-  armHits: number;
-}
+export type { EntityMergeTelemetry, EntityReviewRow } from "./entity-merge.js";
+export type { BackfillRelationsResult, RelationRow, RelationTelemetry } from "./relation-store.js";
 
 // access-event chain telemetry (observational zone; report-only, never gated).
 export interface AccessEventTelemetry {
@@ -597,10 +521,16 @@ export class SqliteSessionStore implements SessionStore {
   // Entity resolution (name -> id, alias queue, triples -> edges) lives in
   // ./entity-resolution.ts over this same connection.
   private readonly entityResolution: EntityResolution;
+  // The write path's entity pass lives in ./entity-linker.ts over this same
+  // connection. Built after `entityResolution`, whose resolution ladder it uses.
+  private readonly entityLinker: EntityLinker;
+  // Destructive merge/undo/review over the same connection, with the shared
+  // telemetry object (only its truncation gauge is read).
+  private readonly entityMerge: EntityMerge;
   // relation extraction + arm telemetry (report-only, never gated).
   // alert-on-silence — event write failures and bootstrap degradation are counted.
   private readonly accessEventTel: AccessEventTelemetry = { writeFailures: 0, bootstrapFailed: false };
-  private readonly relationTel = { ruleHits: 0, llmActivations: 0, llmFailures: 0, triplesWritten: 0, dedupSkipped: 0, relatedToWriteOnce: 0, supersededSupportClosed: 0, schemaRejected: 0, armQueries: 0, armHits: 0 };
+  private readonly relationTel: RelationCounters = { ruleHits: 0, llmActivations: 0, llmFailures: 0, triplesWritten: 0, dedupSkipped: 0, relatedToWriteOnce: 0, supersededSupportClosed: 0, schemaRejected: 0, armQueries: 0, armHits: 0 };
   private stmts: {
     createSession: Database.Statement;
     ensureSession: Database.Statement;
@@ -855,6 +785,16 @@ export class SqliteSessionStore implements SessionStore {
     // not on the first anchor write (some call sites are fail-open).
     this.summaryAnchors = new SummaryAnchors(this.db);
     this.entityResolution = new EntityResolution(this.db, this.entityTel, this.relationTel);
+    this.entityLinker = new EntityLinker(
+      this.db,
+      this.entityResolution,
+      this.entityTel,
+      this.relationTel,
+      this.entityLlmFallback,
+      this.entityAliasJudge,
+      this.relationLlmFallback,
+    );
+    this.entityMerge = new EntityMerge(this.db, this.entityTel);
   }
 
   // chain an access event onto the hash chain. Head-read + insert run in one
@@ -1335,13 +1275,10 @@ export class SqliteSessionStore implements SessionStore {
         const info = this.stmts.saveResult.run(sessionId, url, km.title, km.snippet, km.source, null, entityKey, sourceLabel, km.traceId ?? null);
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
-        try { await this.linkEntities(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
-        // #277: the cross-script pass runs AFTER this write's verdict, never
-        // before it. Run inside `linkEntities` it could mark the NEW row
-        // "object undetermined" and the supersede below would then close the old
-        // row anyway — leaving the entity with no live version at all, and no way
-        // back even after a human resolves the mark.
-        try { await this.linkCrossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
+        try { await this.entityLinker.link(insertedId, km); } catch {} // entity linking fail-open, covers accept+supersede
+        // The cross-script pass must run before the supersede check below; the
+        // reason it cannot run inside the linking pass is in ./entity-linker.ts.
+        try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         if (target) {
           try {
             // Only close the old version when the new one will actually be
@@ -1368,15 +1305,15 @@ export class SqliteSessionStore implements SessionStore {
         const info = this.stmts.saveResult.run(sessionId, url, km.title, km.snippet, km.source, null, km.entity ?? url, sourceLabel, km.traceId ?? null);
         const insertedId = Number(info.lastInsertRowid);
         await this.embedWrite(insertedId, km.title ?? null, km.snippet ?? null);
-        try { await this.linkEntities(insertedId, km); } catch {} // fail-open
+        try { await this.entityLinker.link(insertedId, km); } catch {} // fail-open
         try {
           this.db.prepare("UPDATE retrieval_results SET quarantine = ?, evidence = ? WHERE id = ?").run("equal_conflict", typeof km.evidence === "number" ? km.evidence : null, insertedId);
         } catch {}
-        // #277: after the equal-conflict verdict, not before it — otherwise this
+        // After the equal-conflict flag, not before it — otherwise this
         // pass's "undetermined" mark is overwritten by the line above, and a
         // reviewer choosing `keep` on the conflict would clear the quarantine and
         // put a record with no established object back into recall.
-        try { await this.linkCrossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
+        try { await this.entityLinker.crossScript(insertedId, (km.title ?? "") + " " + (km.snippet ?? "")); } catch {} // fail-open
         out.push({ action: "quarantine", reason: "equal_conflict", insertedId });
       }
     }
@@ -1544,231 +1481,16 @@ export class SqliteSessionStore implements SessionStore {
     return this.entityResolution.liveEntities();
   }
 
-  // Write-path linking: declared entity key (non-URL) + rule extraction; LLM backfill only on empty rules (fail-open).
-  private async linkEntities(memoryId: number, km: KeyMemoryInput): Promise<void> {
-    const text = (km.title ?? "") + " " + (km.snippet ?? "");
-    // known set includes aliases — alias pass-through on the write path (Neo4j Keep Aliases).
-    const known = new Set(this.liveEntities().flatMap((e) => [e.nameNorm, ...e.aliases]));
-    const candidates: EntityCandidate[] = [];
-    if (km.entity && !km.entity.includes("://")) candidates.push({ name: km.entity, type: "declared" });
-    for (const c of extractEntityCandidates(text, known, MAX_CANDIDATES * 2)) candidates.push(c); // 2x cap — overflow tail feeds the review list
-    if (candidates.length === 0 && this.entityLlmFallback) {
-      // LLM backfill (fail-open) — offline/no-key keeps rule output (here: empty).
-      try { const extra = await this.entityLlmFallback(text); if (extra) candidates.push(...extra); } catch {}
-    }
-    // relation extraction piggybacks this pass; preKnown marks entities that
-    // existed before this write (co-occurrence related_to edges only fire between two preKnown refs).
-    const linkedRefs: LinkedEntityRef[] = [];
-    for (const c of candidates.slice(0, MAX_CANDIDATES + 1)) { // 1 declared + MAX_CANDIDATES rule/LLM
-      const entityId = this.resolveEntity(c.name, c.type);
-      this.db.prepare("INSERT OR IGNORE INTO memory_entity (memory_id, entity_id) VALUES (?, ?)").run(memoryId, entityId);
-      const refNorm = normalizeEntityName(c.name);
-      linkedRefs.push({ id: entityId, name: c.name, nameNorm: refNorm, entityType: c.type, preKnown: known.has(refNorm) });
-    }
-    try { await this.linkRelations(memoryId, km, linkedRefs); } catch {} // fail-open, same discipline as linkEntities
-    // #277: the cross-script pass is NOT called here. It writes the
-    // "object undetermined" mark, and adjudicateMemory still has to decide this
-    // write's quarantine/supersede verdict — a mark written now would be
-    // overwritten, or would close the old version of a row nobody can recall.
-    // Both write paths call it after their verdict instead.
-    // extraction overflow (capped out) enters the candidate review list — never silent loss.
-    const overflow = candidates.slice(MAX_CANDIDATES + 1);
-    this.entityTel.truncated += overflow.length;
-    for (const c of overflow) this.logOverflowCandidate(c);
-  }
-
-  // #277: relate the names in one material that the trigram tiers cannot.
-  //
-  // Two sources of evidence, in the order the ticket fixes:
-  //   1. the material states it (`Acme（甲公司）`) — applied at once;
-  //   2. the model proposes it — queued for review, NOT applied.
-  //
-  // A material whose names cannot be tied to any single object is recorded as
-  // "object undetermined" instead of being linked to a guess: leaving a fact out
-  // is recoverable, attaching it to the wrong company is not.
-  private async linkCrossScript(memoryId: number, text: string): Promise<void> {
-    const live = this.liveEntities();
-    if (live.length === 0) return;
-    const { stated, candidates } = crossScriptPairsInText(text, live);
-
-    // 1) stated pairs: the material itself says these two names are one object.
-    //
-    // A pair that needs a merge is NOT settled — the two names belong to
-    // different live objects, so this material's object is still undetermined.
-    // Collect those and feed them into step 3; counting them only in telemetry
-    // would leave the material in default recall while its stated pair says the
-    // object cannot be resolved yet.
-    const unresolvedStated: Array<{ left: string; right: string }> = [];
-    for (const pair of stated) {
-      const chosen = this.applyStatedPair(pair, memoryId);
-      // Store the name the call actually chose, not the full match: a ladder
-      // suffix is what the entity table matched, and re-checking with the full
-      // match would fail to see it as settled.
-      if (chosen) unresolvedStated.push({ left: chosen, right: pair.han });
-    }
-
-    // 2) model proposals, only when something is actually unresolved.
-    if (candidates.length > 0 && this.entityAliasJudge) {
-      this.entityTel.crossScriptJudged += candidates.length;
-      let verdicts: AliasJudgeVerdict[] = [];
-      try {
-        verdicts = await this.entityAliasJudge(candidates);
-      } catch {
-        // Fail-open on the PROPOSAL, not on the outcome: an unreachable model
-        // must not block the write, and it must not turn "I could not ask" into
-        // "this material is fine either way". Passing no verdicts leaves every
-        // pair unestablished, so step 3 below treats them exactly like a null
-        // answer — otherwise the same material would be excluded when the model
-        // says "cannot tell" and stay in recall when the model is offline.
-        this.entityTel.crossScriptJudgeFailures += 1;
-        verdicts = [];
-      }
-      for (let i = 0; i < candidates.length; i++) {
-        const pair = candidates[i]!;
-        const verdict = verdicts[i];
-        // `same` must be an explicit true. A missing answer, a null answer or a
-        // thrown call all mean "not established" — never a silent yes.
-        if (verdict?.same !== true) continue;
-        this.queueModelAlias(pair, verdict);
-      }
-    }
-
-    // 3) an object that stays undetermined after all of the above is marked, not
-    //    guessed. Decided PER PAIR, not per material: a text that states one
-    //    mapping (`Acme（甲公司）`) and also mentions an unresolved second name
-    //    (`Globex/乙公司`) must still be marked for the second one — skipping the
-    //    whole material because one pair was stated is how an unresolved object
-    //    slips back into recall.
-    //
-    //    The entity table is re-read here: the judge is an await, and a
-    //    declaration landing meanwhile may already have settled one of these
-    //    pairs. Judging them against the snapshot taken before the call would
-    //    mark a material unresolved that is no longer ambiguous.
-    //
-    //    No `linked.length > 0` gate: a material that names an object but got no
-    //    entity link is exactly the case where nothing says which object it
-    //    belongs to — requiring a link would exempt the worst case of all.
-    if (candidates.length > 0 || unresolvedStated.length > 0) {
-      const fresh = this.liveEntities();
-      const stillInCandidates = candidates.filter((p) => {
-        const left = findEntityForForm(fresh, normalizeEntityName(p.left));
-        const right = findEntityForForm(fresh, normalizeEntityName(p.right));
-        return !(left && right && left.id === right.id);
-      });
-      // A stated pair that needed a merge is unresolved by definition: the two
-      // names still belong to different objects, so nothing says which one this
-      // material is about. Re-check against the fresh table so a declaration that
-      // landed during the judge call counts.
-      const stillStated = unresolvedStated.filter((p) => {
-        const left = findEntityForForm(fresh, normalizeEntityName(p.left));
-        const right = findEntityForForm(fresh, normalizeEntityName(p.right));
-        return !(left && right && left.id === right.id);
-      });
-      const still = [...stillStated, ...stillInCandidates];
-      if (still.length > 0) {
-        markMemoryUnresolved(
-          this.db,
-          memoryId,
-          "cross-script object not established: " + still.slice(0, 3).map((p) => p.left + " / " + p.right).join("; "),
-        );
-        this.entityTel.unresolvedMarked += 1;
-      }
-    }
-  }
-
-  private applyStatedPair(pair: { latin: string; han: string; latinSuffixes?: string[] }, memoryId: number): string | null {
-    return this.entityResolution.applyStatedPair(pair, memoryId);
-  }
-
-  private queueModelAlias(pair: AliasPairRequest, verdict: AliasJudgeVerdict): void {
-    this.entityResolution.queueModelAlias(pair, verdict);
-  }
-
-  private logOverflowCandidate(c: EntityCandidate): void {
-    this.entityResolution.logOverflowCandidate(c);
-  }
-
-  private resolveEntity(name: string, type: EntityType): number {
-    return this.entityResolution.resolveEntity(name, type);
-  }
-
   // reversible merge undo — only alias-appends are undoable (candidate band never mutated anything).
   public undoEntityMerge(logId: number): boolean {
-    const log = this.db.prepare("SELECT id, kind, source_name, target_entity_id, undone FROM entity_merge_log WHERE id = ?").get(logId) as { id: number; kind: string; source_name: string; target_entity_id: number; undone: number } | undefined;
-    if (!log || log.undone !== 0) return false;
-    // #277: the cross-script kinds undo the same way an alias append does —
-    // take the alias back out of the entity. Decline, don't silently ignore, an
-    // unknown kind: the caller gets false and knows nothing happened.
-    if (log.kind !== "alias" && log.kind !== ALIAS_KIND_DECLARED && log.kind !== ALIAS_KIND_CROSS_SCRIPT) return false;
-    if (undoAliasRow(this.db, logId)) return true;
-    // A declared alias logged before its alias landed (a duplicate pair) has
-    // nothing to remove; marking it undone is still the honest state.
-    this.db.prepare("UPDATE entity_merge_log SET undone = 1 WHERE id = ?").run(logId);
-    return true;
+    return this.entityMerge.undoEntityMerge(logId);
   }
 
   // ---- #277: cross-script entity correspondence (public surface) ----
 
-  /**
-   * Declare that two surface forms name the same object.
-   *
-   * This is the operator's path and it takes effect at once — no model call, no
-   * review. The other side is attached as an alias of whichever entity already
-   * exists; when neither exists yet, this refuses instead of inventing an object
-   * (the ticket does not ask this path to create entities).
-   *
-   * Why two arguments instead of a table: the ticket's requirement is
-   * traceability, and recording one row per declaration in `entity_merge_log`
-   * with evidence 'manual' is exactly that. `ans entity alias <a> <b>` is the
-   * CLI face.
-   */
+  /** Operator-declared alias; the declaration rules live in ./entity-alias.ts. */
   public declareEntityAlias(a: string, b: string): { ok: boolean; entityId?: number; logId?: number; error?: string } {
-    const aNorm = normalizeEntityName(a);
-    const bNorm = normalizeEntityName(b);
-    if (aNorm.length < 2 || bNorm.length < 2) return { ok: false, error: "both names need at least 2 characters" };
-    if (aNorm === bNorm) return { ok: false, error: "the two names are the same after normalization" };
-    const live = this.liveEntities();
-    const aEntity = findEntityForForm(live, aNorm);
-    const bEntity = findEntityForForm(live, bNorm);
-    if (aEntity && bEntity && aEntity.id !== bEntity.id) {
-      return { ok: false, error: "both names already belong to different live entities; merge them with `ans entity merge <fromId> <toId>` instead" };
-    }
-    // #277: when neither name is known yet, the declaration still has to land.
-    // The rule extraction never produces a Han name (its identifier channel is
-    // Latin-only), so a knowledge base written entirely in Chinese has no entity
-    // row for 甲公司 at all — and refusing here would make the operator's own
-    // mapping unusable in exactly the case the ticket is about.
-    //
-    // The Latin side becomes the entity's name when it is available: it is the
-    // form the identity is usually first asserted with, and it keeps the display
-    // name readable.
-    let target = aEntity ?? bEntity;
-    if (!target) {
-      const display = scriptOf(a) === "latin" ? a : scriptOf(b) === "latin" ? b : a;
-      const norm = normalizeEntityName(display);
-      try {
-        const info = this.db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
-        target = { id: Number(info.lastInsertRowid), name: display, nameNorm: norm, type: "declared", aliases: [] };
-      } catch {
-        const again = findEntityForForm(this.liveEntities(), norm);
-        if (!again) return { ok: false, error: "could not create the entity for " + display };
-        target = again;
-      }
-    }
-    // Which name becomes the alias: the one that is not already one of this
-    // entity's own forms. Comparing against `nameNorm` alone was wrong the moment
-    // an alias existed — declaring 甲公司/阿克米 on an entity whose name is `acme`
-    // matched neither side and re-appended 甲公司, while 阿克米 was never stored.
-    const targetForms = new Set([target.nameNorm, ...target.aliases]);
-    const aliasNorm = targetForms.has(aNorm) ? bNorm : aNorm;
-    if (targetForms.has(aliasNorm)) {
-      // Both names already resolve here; the declaration is already in force.
-      const logId = logDeclaredAlias(this.db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended: false });
-      return { ok: true, entityId: target.id, logId };
-    }
-    const appended = appendAlias(this.db, target.id, aliasNorm);
-    const logId = logDeclaredAlias(this.db, aliasNorm, target.id, "manual", { declaredAs: [a, b], appended });
-    return { ok: true, entityId: target.id, logId };
+    return declareAlias(this.db, a, b);
   }
 
   /** Every alias and its stated reason; `pendingOnly` is the review queue. */
@@ -1776,85 +1498,21 @@ export class SqliteSessionStore implements SessionStore {
     return listAliasRows(this.db, opts);
   }
 
-  /**
-   * Apply an operator-declared mapping table (`[entityAliases]` in the Active
-   * Domain TOML).
-   *
-   * Every name on one list is tied to one entity, so the whole list resolves to
-   * a single object. Nothing here calls a model and nothing waits for review:
-   * the operator wrote it down, and that is the evidence. Idempotent — applying
-   * the same table twice writes no second log row.
-   *
-   * Names already owned by two DIFFERENT live entities are skipped and reported:
-   * that is a genuine conflict (the same name claimed by two objects), and
-   * silently merging them would destroy one of them without a snapshot.
-   */
+  /** Apply the Active Domain's `[entityAliases]` table; the rules live in ./entity-alias.ts. */
   public applyDeclaredAliases(
     table: Record<string, string[]> | undefined,
   ): { applied: number; skipped: Array<{ group: string; reason: string }> } {
-    const out: { applied: number; skipped: Array<{ group: string; reason: string }> } = { applied: 0, skipped: [] };
-    if (!table) return out;
-    for (const [group, names] of Object.entries(table)) {
-      if (!Array.isArray(names) || names.length < 2) continue;
-      const live = this.liveEntities();
-      const owners = names
-        .map((n) => findEntityForForm(live, normalizeEntityName(n)))
-        .filter((e): e is LiveEntityRow => e !== undefined);
-      const distinct = new Set(owners.map((e) => e.id));
-      if (distinct.size > 1) {
-        out.skipped.push({ group, reason: "the names already belong to different live entities; merge them first with ans entity merge" });
-        continue;
-      }
-      // The entity this list resolves to: the one already known, or a new row
-      // named after the first name in the list (the operator's own ordering is
-      // the display order they chose).
-      let targetId = owners[0]?.id;
-      if (targetId === undefined) {
-        const display = names[0]!.trim();
-        const norm = normalizeEntityName(display);
-        try {
-          const info = this.db.prepare("INSERT INTO entities (name, name_norm, entity_type) VALUES (?, ?, 'declared')").run(display, norm);
-          targetId = Number(info.lastInsertRowid);
-        } catch {
-          const again = findEntityForForm(this.liveEntities(), norm);
-          if (!again) { out.skipped.push({ group, reason: "could not create the entity for " + display }); continue; }
-          targetId = again.id;
-        }
-      }
-      for (const name of names) {
-        const norm = normalizeEntityName(name);
-        if (norm === normalizeEntityName(owners[0]?.nameNorm ?? names[0]!)) continue;
-        if (appendAlias(this.db, targetId, norm)) {
-          logDeclaredAlias(this.db, norm, targetId, "declared-config", { group });
-          out.applied += 1;
-        }
-      }
-    }
-    return out;
+    return applyAliasTable(this.db, table);
   }
 
   /** Records whose object could not be determined, with the reason. */
   public listUnresolvedEntityMemories(): UnresolvedEntityMemory[] {
-    return listUnresolvedEntityMemories(this.db);
+    return readUnresolvedMemories(this.db);
   }
 
-  /**
-   * Resolve an "object undetermined" record by hand: `keep` clears the mark so
-   * the record takes part in recall again, `drop` leaves it out permanently.
-   *
-   * This is the exit the ticket requires for the mark — without it the flag
-   * would only ever accumulate, and a permanently excluded record is a silent
-   * data loss dressed as a safety feature.
-   */
+  /** keep/drop an "object undetermined" mark; the rules live in ./entity-alias.ts. */
   public resolveUnresolvedEntityMemory(id: number, action: "keep" | "drop"): { ok: boolean; error?: string } {
-    const row = this.db
-      .prepare("SELECT id FROM retrieval_results WHERE id = ? AND quarantine = ?")
-      .get(id, UNRESOLVED_ENTITY_MARK) as { id: number } | undefined;
-    if (!row) return { ok: false, error: "record is not marked as object-undetermined" };
-    this.db
-      .prepare("UPDATE retrieval_results SET quarantine = ? WHERE id = ?")
-      .run(action === "keep" ? null : "resolved_drop", id);
-    return { ok: true };
+    return resolveUnresolvedRow(this.db, id, action);
   }
 
   /**
@@ -1864,275 +1522,35 @@ export class SqliteSessionStore implements SessionStore {
    * whichever row ranked first. `searchMemory` applies the resolved case itself.
    */
   public resolveQueryObject(query: string): QueryObjectResolution {
-    return resolveQueryObject(this.liveEntities(), query);
+    return readQueryObject(this.liveEntities(), query);
   }
 
   // entity arm — read-only resolution (exact/containment, no mutation), arm-level valid_until+quarantine guard.
   // ---- destructive merge execution (combine / unmerge / review list / telemetry) ----
 
-  // destructive redirect merge. Single better-sqlite3 transaction (deferred);
-  // snapshot is written in the SAME transaction as the redirect (acceptance requires it).
-  // No RETURNING and no FTS-triggered tables touched inside the transaction (better-sqlite3 #654).
+  // combine / unmerge / review / telemetry live in ./entity-merge.ts over this
+  // same connection; these methods only forward.
   public async combineEntities(fromId: number, toId: number): Promise<{ ok: boolean; logId?: number; error?: string }> {
-    const now = (this.db.prepare("SELECT datetime('now') as t").get() as { t: string }).t;
-    const tx = this.db.transaction((from: number, toIdArg: number): { ok: boolean; logId?: number; error?: string } => {
-      if (from === toIdArg) return { ok: false, error: "same entity id" };
-      const a = this.db.prepare("SELECT id, name, name_norm, entity_type, aliases, valid_until FROM entities WHERE id = ?").get(from) as
-        { id: number; name: string; name_norm: string; entity_type: string; aliases: string; valid_until: string | null } | undefined;
-      const b = this.db.prepare("SELECT id, name, name_norm, entity_type, aliases, valid_until FROM entities WHERE id = ?").get(toIdArg) as
-        { id: number; name: string; name_norm: string; entity_type: string; aliases: string; valid_until: string | null } | undefined;
-      if (!a || !b) return { ok: false, error: "entity not found" };
-      if (a.valid_until || b.valid_until) return { ok: false, error: "one side is already closed (tombstoned)" };
-      if (a.entity_type !== b.entity_type && a.entity_type !== "declared" && b.entity_type !== "declared")
-        return { ok: false, error: "type gate: cross-type merge rejected " };
-      const fromAliases = JSON.parse(a.aliases || "[]") as string[];
-      const toAliasesBefore = JSON.parse(b.aliases || "[]") as string[];
-      const redirected = (this.db.prepare("SELECT memory_id FROM memory_entity WHERE entity_id = ?").all(from) as Array<{ memory_id: number }>)
-        .map((r) => r.memory_id);
-      // Redirect, tolerating (memory_id, toId) pairs that already exist (UNIQUE(memory_id, entity_id)).
-      // memories linked to BOTH entities pre-merge are recorded in bothLinked —
-      // unmerge must restore the from-link WITHOUT dropping the target link.
-      const bothLinked: number[] = [];
-      for (const mid of redirected) {
-        const dup = this.db.prepare("SELECT 1 as x FROM memory_entity WHERE memory_id = ? AND entity_id = ?").get(mid, toIdArg) as { x: number } | undefined;
-        if (dup) {
-          bothLinked.push(mid);
-          this.db.prepare("DELETE FROM memory_entity WHERE memory_id = ? AND entity_id = ?").run(mid, from);
-        } else this.db.prepare("UPDATE memory_entity SET entity_id = ? WHERE memory_id = ? AND entity_id = ?").run(toIdArg, mid, from);
-      }
-      // Keep Aliases (Neo4j): the merged-away name_norm becomes an alias of the survivor.
-      const union = Array.from(new Set([...toAliasesBefore, ...fromAliases, a.name_norm]));
-      this.db.prepare("UPDATE entities SET aliases = ? WHERE id = ?").run(JSON.stringify(union), toIdArg);
-      this.db.prepare("UPDATE entities SET valid_until = ? WHERE id = ?").run(now, from);
-      // edges move with the merge. Self-loops and live-triple conflicts are
-      // closed, not redirected; pre-merge endpoints land in the snapshot for bounded unmerge.
-      const edgeRows = this.db
-        .prepare("SELECT id, source_entity_id, target_entity_id, relation FROM edges WHERE valid_until IS NULL AND (source_entity_id = ? OR target_entity_id = ?)")
-        .all(from, from) as Array<{ id: number; source_entity_id: number; target_entity_id: number; relation: string }>;
-      const redirectedEdges: Array<{ id: number; sourceWas: number; targetWas: number }> = [];
-      const closedDupEdgeIds: number[] = [];
-      for (const e of edgeRows) {
-        const ns = e.source_entity_id === from ? toIdArg : e.source_entity_id;
-        const nt = e.target_entity_id === from ? toIdArg : e.target_entity_id;
-        if (ns === nt) { closedDupEdgeIds.push(e.id); continue; }
-        const conflict = this.db
-          .prepare("SELECT id FROM edges WHERE source_entity_id = ? AND relation = ? AND target_entity_id = ? AND valid_until IS NULL AND id != ?")
-          .get(ns, e.relation, nt, e.id) as { id: number } | undefined;
-        if (conflict) { closedDupEdgeIds.push(e.id); continue; }
-        this.db.prepare("UPDATE edges SET source_entity_id = ?, target_entity_id = ? WHERE id = ?").run(ns, nt, e.id);
-        redirectedEdges.push({ id: e.id, sourceWas: e.source_entity_id, targetWas: e.target_entity_id });
-      }
-      for (const edgeId of closedDupEdgeIds) this.db.prepare("UPDATE edges SET valid_until = ? WHERE id = ?").run(now, edgeId);
-      const detail = JSON.stringify({
-        fromEntityId: from, fromName: a.name, fromNorm: a.name_norm, fromAliases,
-        toAliasesBefore, redirectedMemoryIds: redirected, bothLinkedIds: bothLinked, mergedAt: now,
-        redirectedEdges, closedDupEdgeIds,
-      });
-      const info = this.db.prepare("INSERT INTO entity_merge_log (kind, source_name, target_entity_id, detail) VALUES (?, ?, ?, ?)")
-        .run("merge", a.name_norm, toIdArg, detail);
-      return { ok: true, logId: Number(info.lastInsertRowid) };
-    });
-    try {
-      return tx(fromId, toId);
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.entityMerge.combineEntities(fromId, toId);
   }
 
-  // bounded unmerge — snapshot-driven redirect-back + revive + alias restore + override.
-  // Compensation semantics: writes that landed on the target AFTER the merge stay on it.
   public async unmergeEntity(logId: number): Promise<{ ok: boolean; error?: string }> {
-    const tx = this.db.transaction((id: number): { ok: boolean; error?: string } => {
-      const logRow = this.db.prepare("SELECT id, kind, source_name, target_entity_id, detail, undone FROM entity_merge_log WHERE id = ?").get(id) as
-        { id: number; kind: string; source_name: string; target_entity_id: number; detail: string | null; undone: number } | undefined;
-      if (!logRow || logRow.kind !== "merge" || logRow.undone !== 0) return { ok: false, error: "merge log not found (or already undone)" };
-      const snap = JSON.parse(logRow.detail ?? "{}") as {
-        fromEntityId?: number; fromNorm?: string; fromAliases?: string[]; toAliasesBefore?: string[]; redirectedMemoryIds?: number[]; bothLinkedIds?: number[];
-        redirectedEdges?: Array<{ id: number; sourceWas: number; targetWas: number }>; closedDupEdgeIds?: number[];
-      };
-      if (typeof snap.fromEntityId !== "number" || !snap.fromNorm || !snap.fromAliases || !snap.toAliasesBefore || !snap.redirectedMemoryIds)
-        return { ok: false, error: "snapshot incomplete — refusing unmerge (D2: snapshot is the only basis)" };
-      // Bounded: only memory rows from the snapshot are redirected back; post-merge rows stay.
-      const bothSet = new Set(snap.bothLinkedIds ?? []);
-      for (const mid of snap.redirectedMemoryIds) {
-        const curTarget = this.db.prepare("SELECT 1 as x FROM memory_entity WHERE memory_id = ? AND entity_id = ?").get(mid, logRow.target_entity_id) as { x: number } | undefined;
-        if (bothSet.has(mid)) {
-          // pre-merge this memory was linked to BOTH entities. Merge deleted the
-          // from-row and kept the target-row. Undo restores the from-link and keeps the target link.
-          const mem = this.db.prepare("SELECT id FROM retrieval_results WHERE id = ?").get(mid) as { id: number } | undefined;
-          if (mem) this.db.prepare("INSERT OR IGNORE INTO memory_entity (memory_id, entity_id) VALUES (?, ?)").run(mid, snap.fromEntityId);
-          continue;
-        }
-        if (curTarget) {
-          this.db.prepare("UPDATE memory_entity SET entity_id = ? WHERE memory_id = ? AND entity_id = ?").run(snap.fromEntityId, mid, logRow.target_entity_id);
-        } else if (!curTarget) {
-          // Row vanished (dedup'd away at merge time, or memory deleted) — restore if memory still exists.
-          const mem = this.db.prepare("SELECT id FROM retrieval_results WHERE id = ?").get(mid) as { id: number } | undefined;
-          if (mem) this.db.prepare("INSERT OR IGNORE INTO memory_entity (memory_id, entity_id) VALUES (?, ?)").run(mid, snap.fromEntityId);
-        }
-      }
-      // bounded edge restore — redirected edges return to the snapshot endpoints;
-      // closed duplicates revive only when no live row covers the same triple (conflict guard).
-      for (const e of snap.redirectedEdges ?? []) {
-        this.db.prepare("UPDATE edges SET source_entity_id = ?, target_entity_id = ? WHERE id = ?").run(e.sourceWas, e.targetWas, e.id);
-      }
-      for (const edgeId of snap.closedDupEdgeIds ?? []) {
-        const row = this.db.prepare("SELECT source_entity_id, relation, target_entity_id, valid_until FROM edges WHERE id = ?").get(edgeId) as
-          { source_entity_id: number; relation: string; target_entity_id: number; valid_until: string | null } | undefined;
-        if (!row || row.valid_until === null) continue;
-        const live = this.db
-          .prepare("SELECT id FROM edges WHERE source_entity_id = ? AND relation = ? AND target_entity_id = ? AND valid_until IS NULL")
-          .get(row.source_entity_id, row.relation, row.target_entity_id) as { id: number } | undefined;
-        if (!live) this.db.prepare("UPDATE edges SET valid_until = NULL WHERE id = ?").run(edgeId);
-      }
-      // Revive + restore aliases by whole-value overwrite (overlap-safe: no set subtraction).
-      this.db.prepare("UPDATE entities SET valid_until = NULL, aliases = ? WHERE id = ? AND valid_until IS NOT NULL").run(JSON.stringify(snap.fromAliases), snap.fromEntityId);
-      const target = this.db.prepare("SELECT valid_until, name_norm FROM entities WHERE id = ?").get(logRow.target_entity_id) as
-        { valid_until: string | null; name_norm: string } | undefined;
-      if (target && target.valid_until === null)
-        this.db.prepare("UPDATE entities SET aliases = ? WHERE id = ?").run(JSON.stringify(snap.toAliasesBefore), logRow.target_entity_id);
-      this.db.prepare("UPDATE entity_merge_log SET undone = 1 WHERE id = ?").run(id);
-      // Override guard (both directions): the pair must not auto-merge again.
-      this.db.prepare("INSERT INTO entity_merge_log (kind, source_name, target_entity_id, detail) VALUES (?, ?, ?, ?)")
-        .run("override", snap.fromNorm, logRow.target_entity_id, JSON.stringify({ unmergedLogId: id }));
-      this.db.prepare("INSERT INTO entity_merge_log (kind, source_name, target_entity_id, detail) VALUES (?, ?, ?, ?)")
-        .run("override", target ? target.name_norm : "", snap.fromEntityId, JSON.stringify({ unmergedLogId: id }));
-      return { ok: true };
-    });
-    try {
-      return tx(logId);
-    } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) };
-    }
+    return this.entityMerge.unmergeEntity(logId);
   }
 
-  // candidate review list — unresolved candidates, hit_count desc (Senzing escalation).
   public async listEntityReview(): Promise<EntityReviewRow[]> {
-    const rows = this.db
-      .prepare(
-        "SELECT l.id, l.kind, l.source_name, l.target_entity_id, l.hit_count, l.detail, l.created_at, e.name AS target_name" +
-        " FROM entity_merge_log l LEFT JOIN entities e ON e.id = l.target_entity_id" +
-        " WHERE l.kind IN ('candidate', ?) AND l.resolved IS NULL AND l.undone = 0" +
-        " ORDER BY l.hit_count DESC, l.created_at DESC"
-      )
-      .all(ALIAS_KIND_CROSS_SCRIPT) as Array<{ id: number; kind: string; source_name: string; target_entity_id: number; hit_count: number; detail: string | null; created_at: string; target_name: string | null }>;
-    return rows.map((r) => ({
-      id: r.id, kind: r.kind === ALIAS_KIND_CROSS_SCRIPT ? "cross_script" : "candidate",
-      sourceName: r.source_name, targetEntityId: r.target_entity_id, targetName: r.target_name,
-      hitCount: r.hit_count, suggested: r.hit_count >= 2, detail: r.detail, createdAt: r.created_at,
-    }));
+    return this.entityMerge.listEntityReview();
   }
 
-  // keep = execute the merge (writes resolved='confirmed'); drop = keep separate
-  // ('rejected'). Outcomes are written back to the log (report-only telemetry source).
   public async resolveEntityReview(id: number, action: "keep" | "drop"): Promise<{ ok: boolean; error?: string }> {
-    const row = this.db
-      .prepare("SELECT id, kind, source_name, target_entity_id, detail FROM entity_merge_log WHERE id = ? AND kind IN ('candidate', ?) AND resolved IS NULL AND undone = 0")
-      .get(id, ALIAS_KIND_CROSS_SCRIPT) as { id: number; kind: string; source_name: string; target_entity_id: number; detail: string | null } | undefined;
-    if (!row) return { ok: false, error: "candidate not found (or already resolved)" };
-    if (action === "drop") {
-      this.db.prepare("UPDATE entity_merge_log SET resolved = 'rejected' WHERE id = ?").run(id);
-      return { ok: true };
-    }
-    // #277: a model-proposed cross-script alias is applied by adding the alias,
-    // not by destroying a row. The entity pair here is "the variant" and "the
-    // object it belongs to", so a redirect merge would be both wrong and
-    // irreversible in the way the ticket warns about.
-    if (row.kind === ALIAS_KIND_CROSS_SCRIPT) {
-      // The target may have been merged away between the proposal and this
-      // confirmation. `appendAlias` matches by id alone, so it would happily
-      // write the alias onto a closed entity — where no read path looks — and
-      // this would report success. Check liveness first.
-      const target = this.db
-        .prepare("SELECT name_norm, aliases FROM entities WHERE id = ? AND valid_until IS NULL")
-        .get(row.target_entity_id) as { name_norm: string; aliases: string } | undefined;
-      if (!target) {
-        return { ok: false, error: "the target entity is no longer live (merged away) — re-run the consolidation or declare the alias with ans entity alias" };
-      }
-      const aliasNorm = normalizeEntityName(row.source_name);
-      // The proposed name may have been claimed by ANOTHER live object while the
-      // proposal waited (a human declaring it elsewhere). Appending it here would
-      // make one name belong to two live entities, and every later query about it
-      // would come back ambiguous. Refuse and let a human merge them.
-      const live = this.liveEntities();
-      const claimedBy = live.find((e) => e.id !== row.target_entity_id && (e.nameNorm === aliasNorm || e.aliases.includes(aliasNorm)));
-      if (claimedBy) {
-        return {
-          ok: false,
-          error: "the name is already bound to entity #" + claimedBy.id + " (" + claimedBy.name + "); merge the two objects first with ans entity merge",
-        };
-      }
-      if (!appendAlias(this.db, row.target_entity_id, aliasNorm)) {
-        // `appendAlias` returns false for two different situations, and they need
-        // different answers: the alias is already in place (a human declared the
-        // same mapping first — confirming is then a no-op, and reporting a fault
-        // would leave the proposal stuck in the queue forever), or it genuinely
-        // could not be written. Check which one this is instead of assuming the
-        // worse.
-        let present: string[] = [];
-        try { present = JSON.parse(target.aliases || "[]") as string[]; } catch { present = []; }
-        const alreadyThere = aliasNorm === target.name_norm || present.includes(aliasNorm);
-        if (!alreadyThere) {
-          return { ok: false, error: "alias could not be applied — resolve manually" };
-        }
-      }
-      this.db.prepare("UPDATE entity_merge_log SET resolved = 'confirmed' WHERE id = ?").run(id);
-      return { ok: true };
-    }
-    const detail = JSON.parse(row.detail ?? "{}") as { newEntityId?: number };
-    if (typeof detail.newEntityId !== "number")
-      return { ok: false, error: "no newEntityId in detail (truncated-tier candidate) — merge manually: ans entity merge <fromId> <toId>" };
-    const merged = await this.combineEntities(detail.newEntityId, row.target_entity_id);
-    if (!merged.ok) return { ok: false, error: merged.error };
-    this.db.prepare("UPDATE entity_merge_log SET resolved = 'confirmed' WHERE id = ?").run(id);
-    return { ok: true };
+    return this.entityMerge.resolveEntityReview(id, action);
   }
 
-  // six report-only merge metrics. Five counters are derived from the persistent merge
-  // log (survive restarts); review_pending is a gauge (queue depth); candidates_truncated is run-scoped
-  // in-memory (resets on restart — truncation is a transient signal, not ledger state).
-  // NEVER gated (Goodhart clause; n is far below statistical power).
   public entityMergeTelemetry(): EntityMergeTelemetry {
-    const count = (where: string): number => (this.db.prepare("SELECT COUNT(*) as n FROM entity_merge_log WHERE " + where).get() as { n: number }).n;
-    return {
-      auto_merged: count("kind = 'merge'"),
-      unmerged: count("kind = 'merge' AND undone = 1"),
-      review_pending: count("kind = 'candidate' AND resolved IS NULL AND undone = 0"),
-      confirmed: count("kind = 'candidate' AND resolved = 'confirmed'"),
-      rejected: count("kind = 'candidate' AND resolved = 'rejected'"),
-      candidates_truncated: this.entityTel.truncated,
-    };
+    return this.entityMerge.entityMergeTelemetry();
   }
 
   // ---- entity-relation edge layer ----
-
-  // Write-path extraction: rules first; LLM seam only when rules found nothing (fail-open).
-  private async linkRelations(memoryId: number, km: KeyMemoryInput, linked: LinkedEntityRef[]): Promise<void> {
-    if (linked.length === 0) return;
-    // ". " keeper: the rule pass splits on sentence boundaries, so title and snippet must join
-    // with a period — a bare space merge lets a clause span backtrack across both fields.
-    const text = (km.title ?? "") + ". " + (km.snippet ?? "");
-    let triples = extractRelations(text, linked);
-    this.relationTel.ruleHits += triples.filter((t) => t.sourceKind !== "llm").length;
-    if (triples.length === 0 && this.relationLlmFallback) {
-      this.relationTel.llmActivations += 1;
-      try {
-        const raw = await this.relationLlmFallback(text);
-        const parsed = raw ? parseLlmTriples(raw) : null;
-        if (parsed && parsed.length > 0) triples = dedupeTriples(parsed);
-        else this.relationTel.llmFailures += 1;
-      } catch {
-        this.relationTel.llmFailures += 1;
-      }
-    }
-    // contract: live-path inserts are single-statement autocommit ops (no explicit
-    // tx here) — safe under WAL single-writer + busy_timeout. Backfill paths wrap their own tx.
-    for (const t of triples) this.insertEdge(memoryId, t, linked);
-  }
-
-  private insertEdge(memoryId: number, t: ExtractedTriple, linked: LinkedEntityRef[]): void {
-    this.entityResolution.insertEdge(memoryId, t, linked);
-  }
 
   // fifth arm — the module answers from query-matched entities and their
   // 1-hop edge neighbors (live, non-quarantined rows), capped at 100.
@@ -2142,142 +1560,19 @@ export class SqliteSessionStore implements SessionStore {
 
   // relation list CLI backing query — live edges, optional single-entity filter.
   public async listRelations(opts?: { entity?: string; limit?: number }): Promise<RelationRow[]> {
-    const limit = opts?.limit ?? 50;
-    const base =
-      "SELECT e.id, e.source_entity_id, e.target_entity_id, e.relation, e.confidence, e.episode_memory_id, e.rules_version, e.created_at," +
-      " s.name AS source_name, t.name AS target_name FROM edges e" +
-      " JOIN entities s ON s.id = e.source_entity_id JOIN entities t ON t.id = e.target_entity_id" +
-      " WHERE e.valid_until IS NULL";
-    const rows = (opts?.entity
-      ? this.db.prepare(base + " AND (s.name_norm = ? OR t.name_norm = ?) ORDER BY e.created_at DESC LIMIT ?").all(normalizeEntityName(opts.entity), normalizeEntityName(opts.entity), limit)
-      : this.db.prepare(base + " ORDER BY e.created_at DESC LIMIT ?").all(limit)) as Array<{
-      id: number; source_entity_id: number; target_entity_id: number; relation: string; confidence: number;
-      episode_memory_id: number | null; rules_version: number; created_at: string; source_name: string; target_name: string;
-    }>;
-    return rows.map((r) => ({
-      id: r.id, sourceEntityId: r.source_entity_id, sourceName: r.source_name, relation: r.relation,
-      targetEntityId: r.target_entity_id, targetName: r.target_name, confidence: r.confidence,
-      episodeMemoryId: r.episode_memory_id, rulesVersion: r.rules_version, createdAt: r.created_at,
-    }));
+    return readRelations(this.db, opts);
   }
 
-  // idempotent keyset-paginated backfill (rules only — the LLM seam stays on the live
-  // write path). Covered rows skip unless --reprocess targets older rules_version rows (supersede).
-  // dry-run executes the IDENTICAL pipeline inside a rolled-back transaction, so
-  // written / dedupSkipped / schemaRejected are exact predictions (never upper bounds) and the
-  // edges table + telemetry counters are left untouched. fullRefresh is the dbt full-refresh
-  // safety net: rebuild the edges table from scratch, atomic with the scan loop.
+  // idempotent keyset-paginated backfill; the loop and its BUSY retry live in
+  // ./relation-store.ts. The edge writer is passed as a bound callback so the
+  // leaf never loses the resolution ladder's `this`.
   public async backfillRelations(opts: { apply: boolean; batch?: number; fromId?: number; limit?: number; reprocess?: boolean; fullRefresh?: boolean }): Promise<BackfillRelationsResult> {
-    // a partial window (--from-id/--limit) contradicts a full rebuild — reject the combination.
-    if (opts.fullRefresh && (opts.fromId !== undefined || opts.limit !== undefined)) {
-      throw new Error("backfillRelations: fullRefresh cannot be combined with fromId/limit (r88 guard)");
-    }
-    const batch = opts.batch ?? 200;
-    const maxRows = opts.limit ?? 100000;
-    const fromId0 = opts.fromId ?? 0;
-    const res: BackfillRelationsResult = { apply: opts.apply, scanned: 0, written: 0, dedupSkipped: 0, schemaRejected: 0, lastId: fromId0 };
-    const tel0 = { ...this.relationTel };
-    const dryRollback = Symbol("dry-run-rollback");
-    // Factored scan/process helpers shared by the dry-run and chunked-apply paths.
-    type ScanRow = { id: number; title: string | null; snippet: string | null; rules: number | null };
-    const scanBatch = (fromId: number): ScanRow[] =>
-      this.db
-        .prepare(
-          "SELECT r.id, r.title, r.snippet, MIN(e.rules_version) as rules FROM retrieval_results r" +
-          " LEFT JOIN edges e ON e.episode_memory_id = r.id AND e.valid_until IS NULL" +
-          " WHERE r.id > ? AND r.archived = 0 AND r.superseded_by IS NULL GROUP BY r.id ORDER BY r.id LIMIT ?"
-        )
-        .all(fromId, Math.min(batch, maxRows - res.scanned)) as ScanRow[];
-    const processRow = (row: ScanRow): void => {
-      res.lastId = row.id;
-      res.scanned += 1;
-      const stale = row.rules !== null && row.rules < RELATION_RULES_VERSION;
-      if (row.rules !== null && !(opts.reprocess && stale)) return; // already extracted at current version
-      const linked = (this.db
-        .prepare("SELECT e.id, e.name, e.name_norm as nameNorm, e.entity_type as entityType FROM memory_entity me JOIN entities e ON e.id = me.entity_id WHERE me.memory_id = ? AND e.valid_until IS NULL")
-        .all(row.id) as LinkedEntityRef[]).map((e) => ({ ...e, preKnown: true }));
-      if (linked.length === 0) return;
-      const text = (row.title ?? "") + " " + (row.snippet ?? "");
-      const triples = extractRelations(text, linked);
-      this.relationTel.ruleHits += triples.length;
-      for (const t of triples) this.insertEdge(row.id, t, linked);
-    };
-    if (!opts.apply) {
-      // Dry-run keeps the r87 single rolled-back transaction: counts are exact predictions.
-      const run = () => {
-        let fromId = fromId0;
-        if (opts.fullRefresh) this.db.exec("DELETE FROM edges");
-        for (;;) {
-          if (res.scanned >= maxRows) break;
-          const rows = scanBatch(fromId);
-          if (rows.length === 0) break;
-          for (const row of rows) processRow(row);
-          fromId = res.lastId;
-        }
-        throw dryRollback;
-      };
-      try {
-        this.db.transaction(run)();
-      } catch (e) {
-        if (e !== dryRollback) throw e;
-      }
-    } else {
-      // apply mode commits one IMMEDIATE transaction per batch, so concurrent live
-      // MCP writes wait within busy_timeout instead of blocking for the whole run. SQLITE_BUSY is
-      // retried with exponential backoff (50ms base, 5s cap, <=8 tries); SQLITE_BUSY_SNAPSHOT (the
-      // deferred-upgrade class) fails fast because retrying a stale snapshot is meaningless. A
-      // passive WAL checkpoint runs after each committed batch to bound WAL growth. Failed batch
-      // attempts restore res/telemetry counters before retry so a rolled-back batch never
-      // double-counts.
-      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-      const isBusyRetryable = (e: unknown): boolean => {
-        const code = (e as { code?: string })?.code ?? "";
-        return code.startsWith("SQLITE_BUSY") && code !== "SQLITE_BUSY_SNAPSHOT";
-      };
-      let fromId = fromId0;
-      let needsFullRefresh = !!opts.fullRefresh;
-      for (;;) {
-        if (res.scanned >= maxRows) break;
-        const snap = {
-          scanned: res.scanned, lastId: res.lastId, ruleHits: this.relationTel.ruleHits,
-          triplesWritten: this.relationTel.triplesWritten, dedupSkipped: this.relationTel.dedupSkipped,
-          schemaRejected: this.relationTel.schemaRejected, relatedToWriteOnce: this.relationTel.relatedToWriteOnce,
-          supersededSupportClosed: this.relationTel.supersededSupportClosed,
-        };
-        let more = false;
-        for (let attempt = 0; ; attempt++) {
-          try {
-            more = this.db
-              .transaction((fullRf: boolean) => {
-                if (fullRf) this.db.exec("DELETE FROM edges");
-                const rows = scanBatch(fromId);
-                if (rows.length === 0) return false;
-                for (const row of rows) processRow(row);
-                return true;
-              })
-              .immediate(needsFullRefresh);
-            break;
-          } catch (e) {
-            if (isBusyRetryable(e) && attempt < 8) {
-              Object.assign(res, { scanned: snap.scanned, lastId: snap.lastId });
-              Object.assign(this.relationTel, { ruleHits: snap.ruleHits, triplesWritten: snap.triplesWritten, dedupSkipped: snap.dedupSkipped, schemaRejected: snap.schemaRejected, relatedToWriteOnce: snap.relatedToWriteOnce, supersededSupportClosed: snap.supersededSupportClosed });
-              await sleep(Math.min(50 * 2 ** attempt, 5000));
-              continue;
-            }
-            throw e;
-          }
-        }
-        needsFullRefresh = false;
-        if (!more) break;
-        fromId = res.lastId;
-        this.db.pragma("wal_checkpoint(PASSIVE)");
-      }
-    }
-    res.dedupSkipped = this.relationTel.dedupSkipped - tel0.dedupSkipped;
-    res.schemaRejected = this.relationTel.schemaRejected - tel0.schemaRejected;
-    res.written = this.relationTel.triplesWritten - tel0.triplesWritten;
-    if (!opts.apply) Object.assign(this.relationTel, tel0); // dry-run leaves telemetry untouched
-    return res;
+    return runBackfillRelations(
+      this.db,
+      opts,
+      (memoryId, t, linked) => this.entityResolution.insertEdge(memoryId, t, linked),
+      this.relationTel,
+    );
   }
 
   // report-only. pendingEdges gauge = linked memories with no live edge episode row.
@@ -2287,51 +1582,17 @@ export class SqliteSessionStore implements SessionStore {
   }
 
   public relationTelemetry(): RelationTelemetry {
-    const pending = (this.db
-      .prepare("SELECT COUNT(*) as n FROM memory_entity me WHERE NOT EXISTS (SELECT 1 FROM edges e WHERE e.episode_memory_id = me.memory_id AND e.valid_until IS NULL)")
-      .get() as { n: number }).n;
-    return { ...this.relationTel, pendingEdges: pending };
+    return readRelationTelemetry(this.db, this.relationTel);
   }
 
   // equal-conflict review channel. Zero new tables — the quarantine column
   // on retrieval_results is the ledger; keep/drop reuse the bi-temporal valid_until path.
   async listQuarantinedMemories(): Promise<QuarantinedMemory[]> {
-    // Left-join the live counterpart of the same entity so the reviewer sees both sides (atomcode: counterpart display is mandatory).
-    const rows = this.db
-      .prepare(
-        "SELECT q.id, q.session_id, q.entity, q.url, q.title, q.snippet, q.source, q.created_at, q.evidence," +
-          " c.title AS counterpart_title, c.snippet AS counterpart_snippet" +
-          " FROM retrieval_results q" +
-          " LEFT JOIN retrieval_results c ON c.session_id = q.session_id AND c.entity = q.entity AND c.id != q.id AND c.valid_until IS NULL AND c.quarantine IS NULL AND c.archived = 0" +
-          " WHERE q.quarantine = 'equal_conflict' ORDER BY q.created_at DESC"
-      )
-      .all() as Array<{ id: number; session_id: string; entity: string | null; url: string; title: string | null; snippet: string | null; source: string | null; created_at: string; evidence: number | null; counterpart_title: string | null; counterpart_snippet: string | null }>;
-    return rows.map((r) => ({ id: r.id, sessionId: r.session_id, entity: r.entity, url: r.url, title: r.title, snippet: r.snippet, source: r.source, createdAt: r.created_at, evidence: r.evidence, counterpartTitle: r.counterpart_title, counterpartSnippet: r.counterpart_snippet }));
+    return readQuarantinedMemories(this.db);
   }
 
   async resolveQuarantinedMemory(id: number, action: "keep" | "drop"): Promise<{ ok: boolean }> {
-    const row = this.db
-      .prepare("SELECT id, session_id, entity, content FROM retrieval_results WHERE id = ? AND quarantine = 'equal_conflict'")
-      .get(id) as { id: number; session_id: string; entity: string | null; content: string | null } | undefined;
-    if (!row) return { ok: false };
-    if (action === "keep") {
-      this.db.prepare("UPDATE retrieval_results SET quarantine = NULL WHERE id = ?").run(id);
-      // Kept value wins: close the live counterpart for the same entity (bi-temporal pattern).
-      //
-      // The same tier rule applies here. A kept snippet-only row must not
-      // close a page-body counterpart; the reviewer's "keep" gets rid of the
-      // quarantine flag, not of the stronger row's body. A kept content row
-      // still closes content or snippet counterparts.
-      const protect = hasPageBody(row) ? "" : NO_PAGE_BODY_SQL;
-      this.db
-        .prepare("UPDATE retrieval_results AS r SET valid_until = datetime('now') WHERE r.session_id = ? AND r.entity = ? AND r.id != ? AND r.valid_until IS NULL AND r.quarantine IS NULL AND r.archived = 0" + protect)
-        .run(row.session_id, row.entity, id);
-    } else {
-      this.db.prepare("UPDATE retrieval_results SET quarantine = 'resolved_drop' WHERE id = ?").run(id);
-      // dropped memories leave no entity-graph residue.
-      this.db.prepare("DELETE FROM memory_entity WHERE memory_id = ?").run(id);
-    }
-    return { ok: true };
+    return resolveQuarantineRow(this.db, id, action);
   }
 
   close(): void {
