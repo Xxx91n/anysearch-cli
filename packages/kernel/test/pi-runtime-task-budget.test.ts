@@ -10,6 +10,7 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { PiAgentRuntime } from "../src/pi-runtime";
+import { RunBudgetCycle } from "../src/run-budget";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query } from "../src/ports";
 import { fakeRuntimeStore } from "./helpers/fake-store";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -487,9 +488,15 @@ async function main() {
     assert(await runtime.drainLateSettlement(50) === "settled",
       "drain: no late settlement reports settled at once");
 
+    // #973: the tail lives on the run's own books, so the drain is installed
+    // there. A runtime that never ran has no books and answers "settled".
+    const books = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (runtime as any).runBudgets = [books];
+
     // A tail that never ends: the window closes and the answer says "not yet".
     const stuck = new Promise<void>(() => { /* never settles */ });
-    (runtime as any).lateSettlement = stuck;
+    (books as any).lateSettlement = stuck;
+    (books as any).latePending = true;
     const t0 = Date.now();
     const stuckResult = await runtime.drainLateSettlement(60);
     const elapsed = Date.now() - t0;
@@ -502,26 +509,66 @@ async function main() {
     // proves the drain waited the window instead of returning early.
     assert(elapsed >= 50,
       "drain: the wait covered the caller's window (took " + elapsed + " ms)");
-    assert((runtime as any).lateSettlement === stuck,
+    assert((books as any).lateSettlement === stuck,
       "drain: a window that closed first keeps the tail — forgetting it would report settled for spend still in flight");
     assert(await runtime.drainLateSettlement(20) === "still-running",
       "drain: the same unanswered tail still reports still-running on a second call");
 
     // A tail whose write blew up: not "settled" — the spend was never booked.
-    (runtime as any).lateSettlement = Promise.reject(new Error("probe late write failed"));
+    (books as any).lateSettlement = Promise.reject(new Error("probe late write failed"));
+    (books as any).latePending = true;
     assert(await runtime.drainLateSettlement(200) === "failed",
       "drain: a rejected late write reports failed, not settled");
-    assert((runtime as any).lateSettlement === undefined,
+    assert((books as any).lateSettlement === undefined,
       "drain: the rejected tail is cleared too");
+
+    // #973: books from an earlier cancelled run are drained too — a reused
+    // runtime must not answer "settled" for spend still in flight.
+    const earlier = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (earlier as any).lateSettlement = new Promise<void>(() => { /* never settles */ });
+    (earlier as any).latePending = true;
+    (runtime as any).runBudgets = [earlier, books];
+    assert(await runtime.drainLateSettlement(30) === "still-running",
+      "drain: an earlier run's unanswered tail still reports still-running");
+    assert((runtime as any).runBudgets.length === 1,
+      "drain: only the book whose tail is still in flight is kept");
+
+    // #973: a run that starts while the drain is waiting keeps its books.
+    const waitingBook = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (waitingBook as any).lateSettlement = new Promise<void>(() => { /* never settles */ });
+    (waitingBook as any).latePending = true;
+    (runtime as any).runBudgets = [waitingBook];
+    const draining = runtime.drainLateSettlement(40);
+    const startedDuringDrain = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (runtime as any).runBudgets.push(startedDuringDrain);
+    assert(await draining === "still-running",
+      "drain: the book being waited on still reports still-running");
+    assert((runtime as any).runBudgets.includes(startedDuringDrain),
+      "drain: a run that started during the wait keeps its books for the next drain");
+    (runtime as any).runBudgets = [books];
+
+    // #973: a late write that failed is reported once, then the book retires.
+    const failedBook = new RunBudgetCycle({ form: "session", questionWritten: () => true });
+    (failedBook as any).lateSettlement = Promise.resolve();
+    (failedBook as any).lateWriteFailed = true;
+    (runtime as any).runBudgets = [failedBook];
+    assert(await runtime.drainLateSettlement(50) === "failed",
+      "drain: a late write that failed reports failed, not settled");
+    assert((runtime as any).runBudgets.length === 0,
+      "drain: the reported failure retires the book instead of keeping it forever");
+    assert(await runtime.drainLateSettlement(50) === "settled",
+      "drain: a reported failure is not repeated on the next call");
+    (runtime as any).runBudgets = [books];
 
     // A tail that lands inside the window: settled, and the handle is cleared.
     let release: () => void = () => {};
     const landing = new Promise<void>((resolve) => { release = resolve; });
-    (runtime as any).lateSettlement = landing;
+    (books as any).lateSettlement = landing;
+    (books as any).latePending = true;
     const waiting = runtime.drainLateSettlement(2000);
     release();
     assert(await waiting === "settled", "drain: a tail that lands inside the window reports settled");
-    assert((runtime as any).lateSettlement === undefined,
+    assert((books as any).lateSettlement === undefined,
       "drain: a cleared tail is not waited on twice");
   }
 
