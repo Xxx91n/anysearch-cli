@@ -19,8 +19,8 @@ if (!existsSync(src)) {
 }
 
 const dst = resolve(root, target);
-// The next line is the script's one destructive step. Accept only a package's
-// own `domains/` directory, and never the repo root or the source we copy from.
+// Verify the target before the destructive rmSync below: accept only a
+// package's own `domains/` directory, never the repo root or the copy source.
 if (
   dst === root
   || dst === src
