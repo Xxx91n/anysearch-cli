@@ -450,9 +450,12 @@ export class RunBudgetCycle {
    * run never comes here: each request settles its own cost, and booking the
    * run's whole cost again would charge the same money twice.
    *
-   * False means the write failed. Only the late path turns that into "row not
-   * final": the boundary settle stays fail-open (the fault goes to stderr) and
-   * the host still closes the row, as it always has.
+   * False means the write failed. Only the late path reports it, as `failed`
+   * from `drainLateSettlement`.
+   *
+   * shortcut: 边界这条路上写失败只打一行 stderr，行照常收尾 —— 那笔美元就此丢掉，
+   * `settledUsd` 不推进，`spent_usd` 会偏低，只有同一金额再结算一次才可能补上。
+   * 要让行「写失败就不许收尾」，得先把 drain 改成认没有句柄的失败。
    */
   private settleUsdUpTo(amount: number): boolean {
     const scope = this.books;
