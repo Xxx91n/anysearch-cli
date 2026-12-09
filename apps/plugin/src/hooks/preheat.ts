@@ -185,8 +185,9 @@ export async function makePreToolUseDecision(input: HookInput): Promise<HookDeci
   }
 
   // Adapters pass the resolved project root, or "" when the host did not name
-  // a single project. An empty value stays unknown: the hook process's own
-  // start directory must not stand in for the request's project (S3).
+  // a single project. An empty value stays unknown here: preheat must not reach
+  // for the hook process's own start directory. Adapters pick their fallback
+  // before calling.
   const project = input.projectPath.trim()
     ? resolveHookProject(input.projectPath, process.env)
     : { root: null, source: "unknown" as const, reason: "the host did not name a project" };
