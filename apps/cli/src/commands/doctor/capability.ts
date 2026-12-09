@@ -17,21 +17,6 @@ import {
   loadDomainByNameIn,
   loadDomainFromString,
   userCredentialsPath,
-  type DomainSchema,
-  type ResolvedSearchCredentials,
-  type SearchProviderId,
-} from "@anysearch-cli/store";
-import {
-  classifyProviderBuildError,
-  findCatalogModel,
-  isProviderName,
-  PROVIDER_CONSTRUCTORS,
-  resolveDomainConstraint,
-} from "@anysearch-cli/kernel";
-import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import { existsSync } from "node:fs";
-import { domainSearchDirs } from "../../db";
-import {
   apiValueProblems,
   BASE_URL_SOURCE,
   bindingCommand,
@@ -44,6 +29,9 @@ import {
   PROJECT_LLM_KEYS,
   REQUIRED_LLM_KEYS,
   resolveLlmConfig,
+  type DomainSchema,
+  type ResolvedSearchCredentials,
+  type SearchProviderId,
   type LlmConfigFileState,
   type LlmConfigFileStatus,
   type LlmFileDiagnostic,
@@ -53,7 +41,17 @@ import {
   type LlmValueDiagnostic,
   type LlmValueDiagnosticKind,
   type ResolvedLlmConfig,
-} from "../../config-llm";
+} from "@anysearch-cli/store";
+import {
+  classifyProviderBuildError,
+  findCatalogModel,
+  isProviderName,
+  PROVIDER_CONSTRUCTORS,
+  resolveDomainConstraint,
+} from "@anysearch-cli/kernel";
+import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
+import { existsSync } from "node:fs";
+import { domainSearchDirs } from "../../db";
 import { MODELS_COMMAND, modelsCommand } from "../llm-text.js";
 import type { DiagEntry, DiagState } from "../../diagnostics";
 import { MANAGED_SKILLS_REL_PATH, managedSkillsRoot, readInstalledSkillsReadOnly } from "../../skill-store";

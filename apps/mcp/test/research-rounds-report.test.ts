@@ -11,7 +11,7 @@ import test from "node:test";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { noModelState } from "./helpers/no-model-state.js";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult, Query } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult, type Query } from "@anysearch-cli/kernel";
 import type { FusedEnvelope, RoundReport } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -35,6 +35,7 @@ const fakeSpan = {
 function makeEngine(rounds: FusedEnvelope[]): CompositionResult {
   let call = 0;
   return {
+    host: captureHostEnv(),
     retriever: {
       requestTimeoutMs: 9000,
       search: async (_q: Query) => rounds[Math.min(call++, rounds.length - 1)],

@@ -11,11 +11,11 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type CompositionResult, type NextResearchQuery, type ResearchDepth } from "@anysearch-cli/kernel";
+import { KernelJsonSchemas, KernelToolDescriptions, isDomainConstraintError, isTaskBudgetRejectedError, reportedDeadlineMs, runResearchRounds, type NextResearchQuery, type ResearchDepth } from "@anysearch-cli/kernel";
 import { buildVerticalSpec } from "@anysearch-cli/retriever";
 import type { McpToolState } from "../tool-state.js";
-import { hostSnapshot } from "./host-snapshot.js";
 import { observeTool } from "./observation.js";
+import type { ToolEngine } from "./engine-port.js";
 import { createResearchNextQuerySource } from "./research-next-query.js";
 import { requestSignal } from "./signal.js";
 import { beginToolBudget, toolBudgetStop, toolDomainStop } from "./task-budget.js";
@@ -30,7 +30,7 @@ import {
 
 export function registerResearchWeb(
   server: McpServer,
-  eng: CompositionResult,
+  eng: ToolEngine,
   // #864: the next-question session is built from the same process-level state
   // ans_chat reads its config through. Required, not defaulted: a caller that
   // forgets it would resolve the operator's real `ANS_LLM_*` / TOML config, and
@@ -71,7 +71,7 @@ export function registerResearchWeb(
         // only when a round actually needs it — a brief call, or one that stops
         // for a full pool, never reads the config at all. No model means the
         // source answers null and the loop stops after round 1.
-        const host = hostSnapshot(eng);
+        const host = eng.host;
         let nextQuerySource: Promise<NextResearchQuery | null> | undefined;
         const nextQuery: NextResearchQuery = async (round) => {
           nextQuerySource ??= createResearchNextQuerySource(state, host);

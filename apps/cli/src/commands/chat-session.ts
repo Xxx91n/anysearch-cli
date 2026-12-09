@@ -1,6 +1,6 @@
 import type { ChatSessionPort, PiSessionRecordVerdict } from "@anysearch-cli/kernel";
 import { describePiSessionVerdict } from "@anysearch-cli/kernel";
-import { parseLlmFlags } from "../config-llm";
+import { parseLlmFlags } from "@anysearch-cli/store";
 
 export interface ChatOptions {
   query: string;

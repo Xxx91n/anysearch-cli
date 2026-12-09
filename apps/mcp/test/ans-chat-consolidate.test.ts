@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildServer } from "../src/server.js";
 import { SqliteSessionStore } from "@anysearch-cli/store";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { inMemoryRpc } from "./helpers/mcp-harness.js";
 
 // Offline by construction: the surrounding shell may carry a real endpoint, and
@@ -69,6 +69,7 @@ for (let i = 1; i <= 3; i++) {
 }
 
 const engine = {
+  host: captureHostEnv(),
   store,
   retriever: {
     search: async () => ({

@@ -22,14 +22,6 @@ import {
   REPAIR_COMMAND,
   removeUserCredential,
   repairUserCredentials,
-} from "@anysearch-cli/store";
-import {
-  isProbeProviderId,
-  probeProviderAuth,
-  type ProbeOutcome,
-  type ProbeProviderId,
-} from "@anysearch-cli/retriever/providers";
-import {
   displayEndpoint,
   KEY_SOURCE_LABELS,
   normalizeBindingEndpoint,
@@ -41,7 +33,13 @@ import {
   userCredentialsPath,
   writeUserCredential,
   type LlmLayer,
-} from "../config-llm";
+} from "@anysearch-cli/store";
+import {
+  isProbeProviderId,
+  probeProviderAuth,
+  type ProbeOutcome,
+  type ProbeProviderId,
+} from "@anysearch-cli/retriever/providers";
 import { cleanSecret, readSecret, SecretInputCancelled, type SecretInputIO } from "../secret-input";
 
 /**

@@ -39,7 +39,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/domains/**"
+        "$TURBO_ROOT$/domains/**",
+        "$TURBO_ROOT$/scripts/sync-domains.mjs"
       ],
       "outputs": [
         "dist/**",

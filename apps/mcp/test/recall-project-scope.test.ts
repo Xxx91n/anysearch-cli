@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { recallProjectIndex, resolveRecallProjects } from "../src/project-index.js";
-import { makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, makeHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
 import { allowlistHome } from "./helpers/recall-fixtures.js";
 import { samePath } from "@anysearch-cli/store";
@@ -449,6 +449,7 @@ test("shared research archive stays shared when the project index is unavailable
   try {
     const handlers: Record<string, (args: unknown) => Promise<any>> = {};
     const engine = {
+      host: captureHostEnv(),
       store: {
         searchMemory: async () => [
           { role: "user", content: "SHARED-RESEARCH-ROW", rank: 1, sessionId: "s1", rowid: 1 },

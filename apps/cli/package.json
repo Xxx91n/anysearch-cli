@@ -20,7 +20,7 @@
     "plugin"
   ],
   "scripts": {
-    "build": "node scripts/sync-domains.mjs && tsup && node scripts/build-product.mjs && node scripts/stamp-dist.mjs",
+    "build": "node ../../scripts/sync-domains.mjs apps/cli/domains && tsup && node scripts/build-product.mjs && node scripts/stamp-dist.mjs",
     "dev": "tsx src/index.ts",
     "lint": "tsc --noEmit",
     "pretest": "pnpm run build",

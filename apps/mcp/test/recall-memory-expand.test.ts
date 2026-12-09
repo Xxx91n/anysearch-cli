@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteSessionStore } from "@anysearch-cli/store";
+import { captureHostEnv } from "@anysearch-cli/kernel";
 import { registerRecallMemory } from "../src/tools/recall-memory.tool.js";
 
 type Handler = (args: unknown, ctx?: unknown) => Promise<{
@@ -42,6 +43,7 @@ function recallHandler(store: SqliteSessionStore, events: Array<{ name: string; 
     finish: () => {},
   };
   registerRecallMemory(fakeServer as never, {
+    host: captureHostEnv(),
     store,
     observation: { recordOperation: async (_o: unknown, cb: (span: unknown) => unknown) => cb(fakeSpan) },
   } as never);

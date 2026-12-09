@@ -28,6 +28,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import {
   RetroaererdEngine,
+  captureHostEnv,
   type CompositionResult,
   type DomainConfigPort,
 } from "@anysearch-cli/kernel";
@@ -114,6 +115,7 @@ function makeEngine(
 ): CompositionResult {
   const engine = new RetroaererdEngine([makeProvider(calls)]);
   return {
+    host: captureHostEnv(),
     retriever: engine,
     store: opts.store ?? new SqliteSessionStore(dbPath),
     observation: { recordOperation: async (_o: any, cb: any) => cb(fakeSpan) },

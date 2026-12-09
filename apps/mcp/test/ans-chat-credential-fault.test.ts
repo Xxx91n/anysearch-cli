@@ -20,7 +20,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import { credentialFileNotice } from "@anysearch-cli/kernel";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { resolveLlmConfig } from "@anysearch-cli/store";
@@ -119,6 +119,7 @@ function harness(
     },
   });
   const engine = {
+    host: captureHostEnv(),
     retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
     observation: { recordOperation: async (_op: unknown, cb: (span: typeof fakeSpan) => unknown) => cb(fakeSpan) },
     ...extraEngine,

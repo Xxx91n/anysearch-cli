@@ -14,7 +14,6 @@
 
 import { errorText } from "../error-text.js";
 import { findCatalogModel, isProviderName, PROVIDER_FACTORIES, PROVIDER_NAMES, API_KEYS, listCatalogModels, unknownProviderText } from "@anysearch-cli/kernel";
-import { modelEnvKeysFor } from "@anysearch-cli/store";
 import {
   type CredentialFileContents,
   type LlmConfigFileStatus,
@@ -24,6 +23,7 @@ import {
   displayEndpoint,
   KEY_SOURCE_LABELS,
   LLM_API_VALUES,
+  modelEnvKeysFor,
   readUserCredentials,
   resolveConfigHome,
   STORE_KEY_COMMAND,
@@ -33,7 +33,7 @@ import {
   userConfigPath,
   projectConfigPath,
   writeUserLlmConfig,
-} from "../config-llm";
+} from "@anysearch-cli/store";
 import { MODELS_COMMAND, modelsCommand } from "./llm-text.js";
 
 /** The six file states, spelled exactly as the listing prints them (#579). */

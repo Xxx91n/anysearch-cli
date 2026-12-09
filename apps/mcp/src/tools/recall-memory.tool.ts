@@ -3,10 +3,10 @@
 
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { CompositionResult, MemoryRecallPort } from "@anysearch-cli/kernel";
+import type { MemoryRecallPort } from "@anysearch-cli/kernel";
 import { KernelJsonSchemas, KernelToolDescriptions } from "@anysearch-cli/kernel";
 import { observeTool } from "./observation.js";
-import { hostSnapshot } from "./host-snapshot.js";
+import type { ToolEngine } from "./engine-port.js";
 import { withMcpTask } from "../mcp-task.js";
 import { toolError, toolJsonError } from "./failure.js";
 import { normalizeProjectPaths, recallProjectIndex, resolveRecallProjects } from "../project-index.js";
@@ -31,7 +31,7 @@ const EXPAND_ERROR_HINT: Record<MemoryExpandErrorCode, string> = {
   not_found: "no material row has this rowid",
 };
 
-export function registerRecallMemory(server: McpServer, eng: CompositionResult): void {
+export function registerRecallMemory(server: McpServer, eng: ToolEngine): void {
   server.registerTool(
     "recall_memory",
     {
@@ -128,7 +128,7 @@ export function registerRecallMemory(server: McpServer, eng: CompositionResult):
         let projectHits: Array<{ title: string; url: string; snippet: string; source: string; rank: number; createdAt: string; projectPath?: string }> = [];
         let projectIndexNote: string | undefined;
         let projectScope: string[] = [];
-        const host = hostSnapshot(eng);
+        const host = eng.host;
         const explicitProjects = normalizeProjectPaths(projectPaths ?? []);
         const needsFallback = hits.length < lim;
         // HTTP: the workspace named by x-ans-project; stdio leaves this

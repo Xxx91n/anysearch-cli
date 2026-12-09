@@ -16,7 +16,7 @@ import {
   resolveLlmConfig,
   userConfigPath,
   writeUserLlmConfig,
-} from "../src/config-llm.js";
+} from "@anysearch-cli/store";
 
 function fixture(files: { userToml?: string; projectToml?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), "ans-home-"));
@@ -357,7 +357,7 @@ test("kernel llm-init keeps zero env reads (LlmSession deep-module contract)", (
 // stand-in: only the home directory differs.
 // ---------------------------------------------------------------------------
 
-import { writeUserCredential, userCredentialsPath as credPath } from "../src/config-llm.js";
+import { writeUserCredential, userCredentialsPath as credPath } from "@anysearch-cli/store";
 
 test("the stored key authenticates the model when NO env variable exists (GUI case)", () => {
   const f = fixture({ userToml: '[llm]\nprovider = "openai"\nmodel = "gpt-5"\n' });

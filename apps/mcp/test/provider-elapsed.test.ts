@@ -15,7 +15,7 @@
 import { registerSearchWeb } from "../src/tools/search-web.tool.js";
 import { registerResearchWeb } from "../src/tools/research-web.tool.js";
 import { noModelState } from "./helpers/no-model-state.js";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import type { SessionStore } from "@anysearch-cli/store";
 
@@ -49,6 +49,7 @@ function envelope(fields: { elapsed: Record<string, number>; cancelled?: string[
 
 function engineWith(search: () => Promise<FusedEnvelope>): CompositionResult {
   return {
+    host: captureHostEnv(),
     retriever: { search },
     store: {
       createSession: async () => ({ id: "s", domain: "mcp", createdAt: "" }),

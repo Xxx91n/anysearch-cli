@@ -9,12 +9,10 @@
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type DomainConfigPort, type CompositionResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
-import type { DomainConfigPort, CompositionResult } from "@anysearch-cli/kernel";
 import { domainSearchDirs } from "../db";
-import { formatLlmConfigGap, needsLlmSetupHint, resolveLlmConfig, userConfigPath } from "../config-llm";
-import { credentialFileWarning, loadDomainByNameIn, isDomainSchemaError, readUserCredentials, resolveProjectContext, type CredentialFileContents } from "@anysearch-cli/store";
+import { credentialFileWarning, formatLlmConfigGap, isDomainSchemaError, loadDomainByNameIn, needsLlmSetupHint, readUserCredentials, resolveLlmConfig, resolveProjectContext, userConfigPath, type CredentialFileContents } from "@anysearch-cli/store";
 import { parseChatArgv, selectChatSession, formatChatList } from "./chat-session";
 import { currentCliTask } from "../cli-task-context";
 import { chooseChatCollision } from "./chat-collision";

@@ -21,7 +21,7 @@
 // No test framework (repo convention).
 
 import type { AddressInfo } from "node:net";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { createHttpApp } from "../src/http.js";
@@ -166,7 +166,7 @@ function createEngine(): CompositionResult {
   };
   const retriever = { search: async (): Promise<FusedEnvelope> => emptyEnvelope };
   const observation = { recordOperation: async (_o: unknown, cb: (span: unknown) => unknown) => cb(fakeSpan) };
-  return { retriever, store, observation } as unknown as CompositionResult;
+  return { get host() { return captureHostEnv(); }, retriever, store, observation } as unknown as CompositionResult;
 }
 
 async function startApp(app: ReturnType<typeof createHttpApp>) {

@@ -17,7 +17,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveLlmConfig } from "@anysearch-cli/store";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { createFauxCore, fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { registerAnsChat } from "../src/tools/ans-chat.tool.js";
@@ -136,6 +136,7 @@ function harness(
     },
   });
   const engine = {
+    host: captureHostEnv(),
     retriever: { search: async () => ({ results: [], answers: [], metadata: {} }) },
     observation: {
       recordOperation: async (op: { attributes?: Record<string, unknown> }, cb: (span: typeof fakeSpan) => unknown) => {

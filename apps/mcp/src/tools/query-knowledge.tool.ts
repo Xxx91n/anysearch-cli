@@ -7,7 +7,7 @@
 // input validated by AJV.
 import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import type { ToolEngine } from "./engine-port.js";
 import {
   KernelJsonSchemas,
   KernelToolDescriptions,
@@ -18,7 +18,7 @@ import {
 import { observeTool } from "./observation.js";
 import { withMcpTask } from "../mcp-task.js";
 
-export function registerQueryKnowledge(server: McpServer, eng: CompositionResult): void {
+export function registerQueryKnowledge(server: McpServer, eng: ToolEngine): void {
   // Per-connection registry, same pattern as MemoryPipeline.
   const rag = new RagAdapterRegistry({ store: eng.store });
 

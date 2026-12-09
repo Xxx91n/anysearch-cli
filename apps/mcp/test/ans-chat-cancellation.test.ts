@@ -17,7 +17,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CompositionResult } from "@anysearch-cli/kernel";
+import { captureHostEnv, type CompositionResult } from "@anysearch-cli/kernel";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { createHttpApp } from "../src/http.js";
 import { createMcpToolState, type AnsChatSessionFactory } from "../src/tool-state.js";
@@ -131,6 +131,7 @@ function makeEngine(rec: Recording): CompositionResult {
     settleUsd: () => { rec.usdSettles++; },
   };
   return {
+    host: captureHostEnv(),
     retriever: { search: async (): Promise<FusedEnvelope> => emptyEnvelope },
     store,
     ledger,
