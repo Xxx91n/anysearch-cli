@@ -1,6 +1,6 @@
 import type { KernelToolName } from '@anysearch-cli/kernel/tool-json-schemas';
 
-/** Per-tool IPC budget — retrieval/research/chat far exceed the 5s hook budget. */
+/** Milliseconds before the dsh tool call gives up, keyed by the five wire names. */
 export const ANS_TOOL_TIMEOUTS: Record<KernelToolName, number> = {
   search_web: 30_000,
   research_web: 300_000,

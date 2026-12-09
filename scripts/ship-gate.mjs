@@ -507,11 +507,13 @@ function stepStaticAssertions() {
     {
       const bridgeRowLive = patch.split("\n").some((l) => l.trimStart().startsWith("- id: mcp-anysearch") || /^\s*id:\s*mcp-anysearch/.test(l));
       if (bridgeRowLive) fail("cordis.patch.yml re-introduced a live mcp-anysearch row — bridge retired");
-      const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8").replace(/\/\/.*$/gm, "");
-      // #968: the five names are derived from the kernel table, so the literal
-      // ans_* strings no longer live here. The dsh test pins the five
-      // registrations and their budgets; this gate checks code fragments with
-      // comments stripped, so a comment cannot satisfy an anchor.
+      const idx = fs.readFileSync(path.join(ROOT, "apps", "dsh-plugin", "src", "index.ts"), "utf8")
+        .replace(/^\s*\/\/[^\n]*$/gm, "")
+        .replace(/\/\*[\s\S]*?\*\//g, "");
+      // The five names are derived from the kernel table, so the literal ans_*
+      // strings no longer live here. The dsh test pins the five registrations
+      // and their budgets; this gate checks code only, so a comment cannot
+      // satisfy an anchor.
       for (const tok of ["KERNEL_TOOL_NAMES", "'ans_' +", "ANS_TOOL_TIMEOUTS[", "KernelJsonSchemas[", "KernelToolDescriptions[", "ctx.tools.register("]) {
         if (!idx.includes(tok)) fail(": dsh-plugin native tool plane missing " + tok + " in src/index.ts");
       }
