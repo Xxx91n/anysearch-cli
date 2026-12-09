@@ -156,6 +156,27 @@ test("cancelling the run during confirmation blocks without queueing", async () 
   assert.deepEqual(queued, [], "a cancelled confirmation must not leave a HITL row");
 });
 
+test("an already-cancelled run never asks and queues nothing", async () => {
+  const { admit, queued } = admission({
+    readPolicy: () => policy({ allow: ["ok.example"] }),
+    ask: async () => {
+      assert.fail("a cancelled run must not ask");
+    },
+  });
+  const verdict = await admit({
+    toolName: "probe_fetch",
+    userText: "",
+    input: { url: "https://never-asked.example/x" },
+    signal: AbortSignal.abort(),
+  });
+  assert.deepEqual(verdict, {
+    block: true,
+    reason: "URL confirmation cancelled: https://never-asked.example/x",
+    terminate: true,
+  });
+  assert.deepEqual(queued, []);
+});
+
 test("the URL policy is read on every call, not captured", async () => {
   let reads = 0;
   const { admit } = admission({

@@ -934,28 +934,38 @@ export class PiAgentRuntime {
   }
 
   /**
-   * The live domain re-read before one tool call (#306). A failed re-read
-   * blocks the call: the allowlist it would be checked against can no longer
-   * be confirmed. A reload swaps the config this admission reads and marks the
-   * budget caps for the next run boundary.
+   * The live domain read before one tool call (#306). A read that cannot
+   * confirm the policy blocks the call; a reload also marks the budget caps
+   * for the next run boundary.
    */
   private probeDomainForToolCall(): ToolCallVerdict | undefined {
-    const domainProbe = this.domainReloader ? this.domainReloader() : null;
-    if (domainProbe?.kind === "failed" && !this.legalAbsence(domainProbe)) {
-      return {
-        block: true,
-        reason: "领域配置读不出来，先停手：" + domainProbe.reason +
-          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
-        terminate: true,
-      };
-    }
-    if (domainProbe?.kind === "reloaded") {
-      this.opts.domain.config = domainProbe.schema as DomainConfigPort;
+    const probe = this.readDomainNow();
+    if (probe?.kind === "reloaded") {
       // The next run's mtime probe will see no change; remember this one so the
       // budget caps still refresh at that run boundary.
       this.pendingBudgetRefresh = true;
     }
+    if (probe?.kind === "failed" && !this.legalAbsence(probe)) {
+      return {
+        block: true,
+        reason: "领域配置读不出来，先停手：" + probe.reason +
+          "。改回能读的 TOML 再试，或者用 ans domain 换一个领域。",
+        terminate: true,
+      };
+    }
     return undefined;
+  }
+
+  /**
+   * One live read for both gates — the run boundary and one tool call. A
+   * reload swaps the config every later read sees; a failed read is returned
+   * for the caller to judge, because a legal absence is not a fault.
+   */
+  private readDomainNow(): DomainReloadResult | null {
+    if (!this.domainReloader) return null;
+    const result = this.domainReloader();
+    if (result.kind === "reloaded") this.opts.domain.config = result.schema as DomainConfigPort;
+    return result;
   }
 
   private get sessionId(): string | undefined {
@@ -1234,10 +1244,7 @@ export class PiAgentRuntime {
     // failed re-read means the declaration this run is supposed to obey cannot
     // be confirmed, so the run stops before any controlled call instead of
     // silently continuing on the last copy the process happens to hold.
-    const domainProbe = this.domainReloader ? this.domainReloader() : null;
-    if (domainProbe?.kind === "reloaded") {
-      this.opts.domain.config = domainProbe.schema as DomainConfigPort;
-    }
+    const domainProbe = this.readDomainNow();
     const domainFailure = domainProbe?.kind === "failed" ? domainProbe : null;
     if (domainFailure && this.legalAbsence(domainFailure)) {
       if (!this.warnedDomainAbsent) {
@@ -1655,11 +1662,14 @@ export class PiAgentRuntime {
         preparation.turnPrefixMessages = preparation.turnPrefixMessages.map(omitPartialAnswerFromSummary);
       });
       pi.on("tool_call", async (event, ctx) => {
+        // The prompt stops on either cancellation: PI aborting the call and
+        // the run's own teardown (#259).
+        const signal = ctx?.signal ? AbortSignal.any([runScope(), ctx.signal]) : runScope();
         return admit({
           input: event.input,
           toolName: event.toolName,
           userText: typeof input === "string" ? input : "",
-          signal: ctx?.signal,
+          signal,
         });
       });
       // #103: accounting from the official message_end event. Absent usage stays

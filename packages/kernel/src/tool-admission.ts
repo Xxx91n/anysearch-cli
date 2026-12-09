@@ -97,13 +97,14 @@ export function createToolAdmission(
       // A cancelled run must not queue a URL the user never reviewed: Ctrl-C
       // during the prompt reaches the adapter as cannot-ask, which is not a
       // denial and must not leave a `hitl.pending` row behind.
+      let answer: "yes" | "no" | "cannot-ask" = "cannot-ask";
+      if (!request.signal?.aborted && deps.ask) {
+        answer = await deps.ask(candidate.raw, request.signal);
+      }
       if (request.signal?.aborted) {
         return { block: true, reason: "URL confirmation cancelled: " + candidate.raw, terminate: true };
       }
-      if (deps.ask && (await deps.ask(candidate.raw, request.signal)) === "yes") continue;
-      if (request.signal?.aborted) {
-        return { block: true, reason: "URL confirmation cancelled: " + candidate.raw, terminate: true };
-      }
+      if (answer === "yes") continue;
       deps.enqueue({
         url: candidate.raw,
         host: candidate.host,

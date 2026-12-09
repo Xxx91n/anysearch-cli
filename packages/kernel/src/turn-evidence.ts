@@ -67,11 +67,8 @@ export interface TurnEvidenceDeps {
   pipeline?: TurnEvidencePipeline;
 }
 
-// #113: current-context occupancy for the L0 watermark. `lastUsageTokens` is
-// the provider-reported usage of the most recent assistant call; the estimate
-// adds messages appended after that call (tool results, user turns) — exactly
-// the lag window CodeRabbit flagged on PR #114. max() keeps a provider report
-// that is larger than the local estimate from being under-counted.
+// The larger of the last provider report and the transcript estimate, so the
+// lag after that call is not under-counted (#113).
 export function resolveContextOccupancy(lastUsageTokens: number, messages: unknown[]): number {
   const estimated = estimateTranscriptTokens(messages);
   return Math.max(Number(lastUsageTokens) || 0, estimated);
@@ -105,12 +102,8 @@ export async function recordTurnEvidence(
   let pending: PendingToolResultEnrichment | undefined;
   if (deps.gate && deps.pipeline) {
     try {
-      // #259: hand the gate this run's cancellation scope, so a stop arriving
-      // mid-evaluation (consumer closed the stream, timeout) stops the reround
-      // and its archive write instead of letting it run on unattended.
-      // Both signals count: PI's turn signal and the run scope. Honouring
-      // only one means a stop arriving on the other is ignored and the
-      // reround keeps running.
+      // PI's turn signal and the run scope both count: a stop on either one
+      // stops the reround and its archive write (#259).
       const env = await deps.gate.evaluate(
         messages,
         AbortSignal.any([request.signal ?? request.runSignal, request.runSignal]),
