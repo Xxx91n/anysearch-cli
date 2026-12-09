@@ -446,18 +446,14 @@ export class RunBudgetCycle {
   }
 
   /**
-   * USD is settle-only and books only what has not been written yet. A per-call
-   * run never comes here: each request settles its own cost, and booking the
-   * run's whole cost again would charge the same money twice.
+   * USD is settle-only and books only what has not been written yet; see `books`
+   * for why a per-call run never reaches this.
    *
-   * False means the write failed. The boundary path only logs it: the gap is
-   * absorbed only if another settlement follows (`finalize()` retrying
-   * `complete()`, or a late tail), because the delta is measured against
-   * `settledUsd`. Otherwise that money is gone, `spent_usd` reads low, and the
-   * host still closes the row. Only the late path reports `failed`.
+   * False means the write failed: the boundary path only logs it, so that money
+   * is dropped unless a later settlement absorbs it (the delta is measured
+   * against `settledUsd`); only the late path reports `failed`.
    *
-   * shortcut: 边界结算写失败只打 stderr、行照常收尾；要让写失败拦住收尾，得让
-   * drain 认没有句柄的失败。
+   * shortcut: 边界结算写失败只打 stderr、行照常收尾；要让写失败拦住收尾，得让 drain 认没有句柄的失败。
    */
   private settleUsdUpTo(amount: number): boolean {
     const scope = this.books;
