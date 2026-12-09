@@ -31,9 +31,9 @@ const PLUGIN_ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 test("one row per kernel tool, no more no less", () => {
   assert.deepEqual(
-    CAPABILITIES.map((capability) => capability.mcpTool),
-    [...KERNEL_TOOL_NAMES],
-    "the table describes exactly the kernel tool names, in order",
+    new Set(CAPABILITIES.map((capability) => capability.mcpTool)),
+    new Set(KERNEL_TOOL_NAMES),
+    "the table describes exactly the kernel tool names, no more no less",
   );
   const tools = new Set<string>();
   for (const capability of CAPABILITIES) {

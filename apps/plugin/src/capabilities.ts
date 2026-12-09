@@ -9,9 +9,9 @@
 // are compared with HEAD, so a hand edit is caught after it is committed.
 // The rest of SKILL.md (frontmatter, When to use, Anti-patterns) is
 // hand-written guidance, not generated. Code-level matchers (the ans_* regex
-// in hooks/core.ts, the four host matchers) do not read this table; they
-// derive from the kernel tool-name table (`KERNEL_TOOL_NAMES`), which is the
-// runtime protocol root.
+// in hooks/core.ts and the host matchers in host-matchers.ts) take their names
+// from the kernel tool-name table (`KERNEL_TOOL_NAMES`), not from this table;
+// this table is prose plus the CLI column.
 //
 // Exported as `@anysearch-cli/plugin/capabilities` for the CLI's read-only
 // skill.

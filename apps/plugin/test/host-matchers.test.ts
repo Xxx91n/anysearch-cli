@@ -1,7 +1,7 @@
 // Host matcher contract: the four wired hosts speak different matcher
-// languages, and the CLI writes these exact strings into their config files.
-// Pin the whole string per host — a "contains a tool name" check would let a
-// wrong prefix or anchor through.
+// languages, and the shipped configs carry these exact strings. Pin the whole
+// string per host — a "contains a tool name" check would let a wrong prefix or
+// anchor through.
 
 import assert from "node:assert/strict";
 import {

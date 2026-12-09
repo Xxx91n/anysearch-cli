@@ -1,6 +1,9 @@
 // Tool matchers for the four wired hosts, derived from the kernel tool-name
-// table. The hosts do not share one matcher language, so each function writes
-// only that host's real shape; do not merge them into one generic matcher.
+// table.
+// Design: one small function per host, each writing only that host's real
+// matcher shape — a single generic matcher would branch on the host name and
+// hide the protocol differences (Codex full-match anchors, Antigravity's
+// call_mcp_tool prefix).
 
 import { KERNEL_TOOL_NAMES } from "@anysearch-cli/kernel/tool-json-schemas";
 
