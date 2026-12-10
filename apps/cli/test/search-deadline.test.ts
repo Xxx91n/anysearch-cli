@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runSearch } from "../src/commands/search.js";
+import { HOST_HELP_LINE } from "../src/commands/host.js";
 import { captureHostEnv } from "@anysearch-cli/kernel";
 import { createChatEngine } from "../src/commands/chat.js";
 import { createCliEngineForActiveDomain } from "../src/db.js";
@@ -152,6 +153,7 @@ test("ans --help names --deadline <ms>, its bounds, and the default", async () =
   assert.match(r.out, /--deadline=<ms>/, "the help also names the equals form; got: " + r.out.slice(0, 1200));
   assert.match(r.out, /500\D+60000/, "the help names the range; got: " + r.out.slice(0, 1200));
   assert.match(r.out, /default 4000/, "the help names the default");
+  assert.ok(r.out.includes(HOST_HELP_LINE), "top-level help still prints the derived host line");
 });
 
 test("--deadline=500 cuts a slow arm too", async () => {

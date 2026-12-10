@@ -4,15 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { HOSTS, listHostIds } from "../../src/host-wiring/hosts.js";
-import { runHost } from "../../src/commands/host.js";
+import { HOST_HELP_LINE, runHost } from "../../src/commands/host.js";
 import { runHostOperation, runHostStatus } from "./run-without-probes.js";
 import { fixture } from "./materials.js";
-
-const appsCli = fileURLToPath(new URL("../..", import.meta.url));
 
 const HOSTS_SECTION = [
   "  claude                   Claude Code（项目级：.mcp.json + .claude/settings.json）",
@@ -96,12 +92,9 @@ test("preview / status 的宿主标题只有一层括号", async () => {
 });
 
 test("ans --help 顶层宿主清单同样派生", () => {
-  const result = spawnSync(process.execPath, ["--import", "tsx", join(appsCli, "src/index.ts"), "--help"], {
-    cwd: appsCli, encoding: "utf8", timeout: 30000,
-  });
-  assert.equal(result.status, 0, result.stderr || String(result.error));
+  // 顶层帮助直接引用同一行常量：不再 spawn 整个 CLI，只断言清单来自注册表。
   assert.ok(
-    result.stdout.includes(`接入/修复/移除宿主接线（${listHostIds().join("·")}；只动自家条目）`),
-    result.stdout,
+    HOST_HELP_LINE.includes(`接入/修复/移除宿主接线（${listHostIds().join("·")}；只动自家条目）`),
+    HOST_HELP_LINE,
   );
 });

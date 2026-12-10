@@ -12,7 +12,7 @@
 
 import type { HostOp, JournalCheck } from "./journal.js";
 import { shortHash } from "./journal.js";
-import type { FilePlan, UnitActionKind } from "./plan.js";
+import type { FilePlan, HostPlan, UnitActionKind } from "./plan.js";
 import { HOST_REASONS, type HostReason } from "./reasons.js";
 import { PKG_VERSION } from "../version.js";
 
@@ -194,6 +194,39 @@ export function fileToJson(
       note: unit.note,
     })),
   };
+}
+
+export interface OperationFilesFacts {
+  dryRun: boolean;
+  afterTexts: ReadonlyMap<string, string>;
+  plannedTexts: ReadonlyMap<string, string | null>;
+  removedPaths: ReadonlySet<string>;
+  observedExists: ReadonlyMap<string, boolean>;
+  backups: ReadonlyMap<string, string>;
+}
+
+/** 操作结果 → JSON 文件条目。调用方只给事实，字段规则留在这里一份。 */
+export function operationFiles(plan: HostPlan, facts: OperationFilesFacts): HostJsonFile[] {
+  return plan.files.map((file) => {
+    const wrote = facts.afterTexts.has(file.absPath);
+    const deleted = facts.removedPaths.has(file.absPath);
+    // exists 只说「盘上现在有没有」：dry-run 不预演删除，计划动作看 units[].action。
+    let exists = facts.observedExists.get(file.absPath) ?? file.exists;
+    if (wrote) exists = true;
+    else if (deleted) exists = false;
+    // 真跑只认真实写过的文件；dry-run 才按计划后文本算。没写到的文件不给
+    // afterHash——退了 1、盘上什么都没变，不能让脚本以为改动已经落盘。
+    let afterText: string | null = null;
+    if (wrote) afterText = facts.afterTexts.get(file.absPath) ?? null;
+    else if (facts.dryRun) afterText = facts.plannedTexts.get(file.absPath) ?? null;
+    return fileToJson(file, {
+      beforeText: file.currentText,
+      afterText,
+      exists,
+      ...(facts.dryRun ? {} : { written: wrote || deleted }),
+      ...((wrote || deleted) && facts.backups.has(file.absPath) ? { backup: facts.backups.get(file.absPath) } : {}),
+    });
+  });
 }
 
 export function summarizeFiles(files: HostJsonFile[]): HostJsonSummary {
