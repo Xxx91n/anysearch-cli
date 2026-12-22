@@ -14,6 +14,9 @@ coverage-smoke/
 .codex-tmp/
 .codegraph/
 
+# Graphify 代码图谱产物（本地生成、增量更新，不提交）
+graphify-out/
+
 # omx runtime
 .omx/
 
