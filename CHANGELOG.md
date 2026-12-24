@@ -1,3 +1,15 @@
+## Unreleased — #997: fetch 的工具描述提前说清页数预算
+
+一句话说清：**模型不用撞墙才知道页数上限：`fetch` 的描述里直接写了「一次提问最多几页」，数字取自执行时切页用的同一个常量；同时说明读页结果开头有 `pagesRead` / `pagesRemaining`，超预算的句柄会进 `skipped` 且原因是 `page_budget`。空参数的早退本身不带这两个字段，描述也照实说了。**
+
+### Changed
+
+- **`packages/kernel/src/fetch-tool.ts`**：描述新增页数预算一段，`FETCH_LIMITS.maxPages` 插值，不手写数字；写明读页结果里两个计数字段的名字、`skipped` 的 `page_budget` 原因，以及早退（工具已停、参数错误、整批被拒）只回一句话、不带字段。payload 里 `pagesRead` / `pagesRemaining` 挪到最前，将来头部截断先切正文，不会切掉这两个数。
+
+### Tests
+
+- `packages/kernel/test/fetch-tool.test.ts`：钉住 payload 前两个键是 `pagesRead` / `pagesRemaining`；描述里的页数等于实际切页用的预算（`page_budget` 出现的那次读取）；描述提到两个字段名和 `page_budget`；参数错误的结果不带 `pagesRead`。
+
 ## Unreleased — #976: MCP 退出先写结束再关库，stdin 关闭也排空
 
 一句话说清：**`ans-mcp` 退出时先写进程记录的结束行，再把 SQLite 句柄关干净。`end()` 走的是登记表自己那条连接，而那条连接也在排空表里——先排空会把它关掉，结束行就永远写不进去。关 stdin、三个信号、启动失败三条路走同一个顺序。**
