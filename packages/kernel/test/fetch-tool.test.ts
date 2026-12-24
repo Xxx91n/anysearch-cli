@@ -154,7 +154,7 @@ async function main() {
       });
       const body = envelope(result);
       assert(Object.keys(body).slice(0, 2).join(",") === "pagesRead,pagesRemaining",
-        "the two budget counters lead the payload so a head truncation cannot cut them");
+        "the output contract puts the two budget counters ahead of the page bodies");
       assert(provider.calls.length === 1, "two handles go upstream in one batch");
       assert(body.pages.length === 2, "both handles return a page");
       assert(body.pages.every((p) => p.text.length === 100 && p.truncated === true),
@@ -415,6 +415,8 @@ async function main() {
       const stillQuota = await tool.execute("t13b", { handles: ["https://" + urls[10]!] });
       assert(rawText(stillQuota).includes("读页到上限"),
         "a page-budget block does not advance the empty streak");
+      assert(rawText(stillQuota).includes("新页"),
+        "the budget message counts new pages too, so it cannot contradict the description");
       const quotaAgain = await tool.execute("t13c", { handles: ["https://" + urls[10]!] });
       assert(rawText(quotaAgain).includes("读页到上限"),
         "a second page-budget block is still quota, not a soft stop");

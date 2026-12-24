@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **`packages/kernel/src/fetch-tool.ts`**：描述新增页数预算一段，`FETCH_LIMITS.maxPages` 插值，不手写数字；写明只算新页（同一轮重读免费）、两个计数字段、`skipped` 的两种原因（`page_budget` / `call_budget`），以及早回（工具已停、参数错误、整批被拒、信任流程）是纯文本、不带字段。payload 里 `pagesRead` / `pagesRemaining` 挪到最前：正文才是长的部分，将来谁按头部截这段 JSON，先切正文。`FetchRunState` 新增 `pagesRemaining` getter，切页用的 `remaining` 和给模型看的那个数从此同一个来源，不会各算一遍。
+- **`packages/kernel/src/fetch-tool.ts`**：描述新增页数预算一段，`FETCH_LIMITS.maxPages` 插值，不手写数字；写明只算新页（同一轮重读免费）、两个计数字段、`skipped` 的两种原因（`page_budget` / `call_budget`）。撞上限时那句 `PAGE_BUDGET_MESSAGE` 一起改成「最多读 N 个新页」，跟描述一个口径。payload 里 `pagesRead` / `pagesRemaining` 挪到最前，注释按输出契约写：正文才是长的部分，要截从正文那头截。`FetchRunState` 新增 `pagesRemaining` getter，切页用的 `remaining` 和给模型看的那个数从此同一个来源。
 
 ### Tests
 
