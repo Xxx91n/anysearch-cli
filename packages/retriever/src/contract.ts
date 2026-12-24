@@ -237,9 +237,24 @@ export type WebFusionSnapshot = FusionProvenance & {
 // HTTP 404 on a session-id request → session-expired (the spec-MUST
 // re-initialize retry already fired once).
 
-// Quota wording shared by every path that reads a provider message, including
-// the adapters that classify a reply body themselves.
-export const QUOTA_EXHAUSTED_TEXT = "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|(?:余额|额度|配额|次数)[^，。\\n]{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)";
+// Frequency wording shared by the quota wall and the Chinese throttle rules.
+const CHINESE_FREQUENCY_TEXT = "(?:频率|频次)";
+const CHINESE_FREQUENCY_LIMIT_TEXT = "(?:超限|限制)";
+const QUOTA_CONTEXT_TEXT = "请?(?:本月|套餐|升级|额度)";
+// Clause gap: a short connector run that never crosses punctuation (either
+// width) or a newline, so words from different clauses cannot pair up. Rules
+// that need a single comma add [，,]? explicitly at that seam.
+const CLAUSE_GAP = "[^，。,.\\n]";
+
+// Quota wording read by the shared classifier. Frequency + 超限/限制 only
+// counts as a quota wall when a quota context word is nearby; otherwise
+// CHINESE_THROTTLE_TEXT treats it as a transient throttle.
+const QUOTA_EXHAUSTED_TEXT = [
+  "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits",
+  `(?:余额|额度|配额|次数)${CLAUSE_GAP}{0,10}[，,]?${CLAUSE_GAP}{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)`,
+  `${QUOTA_CONTEXT_TEXT}[，,]?${CLAUSE_GAP}{0,12}${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}`,
+  `${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}${CLAUSE_GAP}{0,12}[，,]?${QUOTA_CONTEXT_TEXT}`,
+].join("|");
 const QUOTA_EXHAUSTED_RE = new RegExp(QUOTA_EXHAUSTED_TEXT, "i");
 
 // AnySearch ends the free quota with a sign-up/issued-key reply instead of
@@ -311,10 +326,34 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // digits). The separator must stay `\s*(?:[:=]\s*)?`: written as
 // `\s*[:=]?\s*`, the two whitespace runs backtrack into each other, and the
 // scan slows quadratically as the input grows more spaces.
-// This is a module-level /g constant: use it through matchAll only. An
-// exec/test elsewhere would move its lastIndex, and the next matchAll
-// would start mid-string and lose codes — silently.
+// The module-level /g regex is used through matchAll only. An exec/test
+// elsewhere would move its lastIndex, and the next matchAll would start
+// mid-string and lose codes — silently.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
+
+// Throttle wording shared by every path that reads a provider message,
+// including the AnySearch adapter that classifies a reply body itself.
+const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
+// Chinese throttle wording: bare 限流, an action word near 频繁 (up to 4/2
+// connector characters such as 过于/太/很/地, never crossing punctuation or a
+// newline), or an optional action word with 频率/频次 + 过高/太快/超限/限制.
+// Frequency + 超限/限制 with a quota context word is a quota wall; see
+// QUOTA_EXHAUSTED_TEXT.
+const CHINESE_THROTTLE_ACTION = "(?:请求|访问|操作)";
+const CHINESE_THROTTLE_TEXT = [
+  "限流",
+  `${CHINESE_THROTTLE_ACTION}[，,]?${CLAUSE_GAP}{0,4}频繁`,
+  `频繁[，,]?${CLAUSE_GAP}{0,2}${CHINESE_THROTTLE_ACTION}`,
+  `${CHINESE_THROTTLE_ACTION}?[，,]?${CHINESE_FREQUENCY_TEXT}[，,]?${CLAUSE_GAP}{0,4}(?:过高|太快|${CHINESE_FREQUENCY_LIMIT_TEXT})`,
+].join("|");
+export const RATE_LIMIT_TEXT = ENGLISH_THROTTLE_TEXT + "|" + CHINESE_THROTTLE_TEXT;
+const ENGLISH_THROTTLE_RE = new RegExp(ENGLISH_THROTTLE_TEXT, "i");
+const CHINESE_THROTTLE_RE = new RegExp(CHINESE_THROTTLE_TEXT);
+
+// Network faults share `transient` with 5xx and rate limits.
+const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
+
+const HTTP_5XX_RE = /HTTP 5[0-9][0-9]/;
 
 // Classifies the String(err) seam form — Error names ride inside the string
 // ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
@@ -323,8 +362,12 @@ const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 // A declared class wins; with none, or a declared "unknown", the words in the
 // message decide. Upstream reply text is part of those words, so word matching
 // stays a guess rather than a boundary.
-export function classifyProviderError(errText: string, providerErrorClass?: ProviderErrorClass): ProviderErrorClass {
-  if (providerErrorClass && providerErrorClass !== "unknown") return providerErrorClass;
+//
+// `rateLimit` marks a `transient` result that is a throttle (429 or rate-limit
+// wording) rather than a 5xx/network fault, so callers can tell the two apart
+// without re-reading the text.
+export function readProviderError(errText: string, providerErrorClass?: ProviderErrorClass): { cls: ProviderErrorClass; rateLimit: boolean } {
+  if (providerErrorClass && providerErrorClass !== "unknown") return { cls: providerErrorClass, rateLimit: false };
   const t = String(errText);
   const http = (code: string) => t.includes("HTTP " + code);
   // An SDK keeps the status on the error object, so providerErrorText writes it
@@ -342,20 +385,30 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   // sent, while the standard envelope means the key is valid but out of
   // credits. Only the structured challenge marks say which.
   const x402Challenge = /X402_PAYMENT_REQUIRED|x402Version|maxTimeoutSeconds/i.test(t);
-  if (/SessionExpiredError|session terminated/i.test(t)) return "session-expired";
-  if (statusOf("401") || statusOf("403") || x402Challenge || /invalid_api_key|invalid api key|unauthorized|forbidden/i.test(t)) return "permanent-auth";
+  if (/SessionExpiredError|session terminated/i.test(t)) return { cls: "session-expired", rateLimit: false };
+  if (statusOf("401") || statusOf("403") || x402Challenge || /invalid_api_key|invalid api key|unauthorized|forbidden/i.test(t)) return { cls: "permanent-auth", rateLimit: false };
   // Design: an explicit auth fault outranks the free-quota wall, which in turn
   // outranks the retry shapes.
-  if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return "free-quota-exhausted";
-  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || statusOf("429") || /rate.?limit|too many requests/i.test(t) || /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i.test(t)) return "transient";
+  if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return { cls: "free-quota-exhausted", rateLimit: false };
+  // Transport/status shapes stay transient even when the body also says quota.
+  if (HTTP_5XX_RE.test(t) || statusFamily("5") || NETWORK_FAULT_RE.test(t)) return { cls: "transient", rateLimit: false };
+  // English throttle wording is an explicit throttle signal and outranks quota
+  // wording ("too many requests: daily quota reached" stays transient).
+  if (statusOf("429") || ENGLISH_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
   // The key is valid but the plan is used up: rotating the key or retrying
-  // does nothing, the owner must top up. Checked after the retryable shapes so
-  // a 429/5xx that also says "usage limit" stays transient; a 402 without the
-  // x402 marks is the keyed request's quota wall.
-  if (is402 || QUOTA_EXHAUSTED_RE.test(t)) return "quota-exhausted";
-  if (/malformed|Search Results|unexpected Content-Type|no result object|reply id mismatch|carried no reply|isError|no text content/i.test(t)) return "permanent-protocol";
-  if (/HTTP 4[0-9][0-9]/.test(t) || statusFamily("4")) return "permanent-protocol";
-  return "unknown";
+  // does nothing, the owner must top up; a 402 without the x402 marks is the
+  // keyed request's quota wall.
+  if (is402 || QUOTA_EXHAUSTED_RE.test(t)) return { cls: "quota-exhausted", rateLimit: false };
+  // Chinese throttle wording is checked after quota wording: a quota wall can
+  // mention 限流 or 请求频繁 ("本月额度已用完，请求被限流").
+  if (CHINESE_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
+  if (/malformed|Search Results|unexpected Content-Type|no result object|reply id mismatch|carried no reply|isError|no text content/i.test(t)) return { cls: "permanent-protocol", rateLimit: false };
+  if (/HTTP 4[0-9][0-9]/.test(t) || statusFamily("4")) return { cls: "permanent-protocol", rateLimit: false };
+  return { cls: "unknown", rateLimit: false };
+}
+
+export function classifyProviderError(errText: string, providerErrorClass?: ProviderErrorClass): ProviderErrorClass {
+  return readProviderError(errText, providerErrorClass).cls;
 }
 
 // A numeric HTTP status an SDK kept on the error object, if it kept one.

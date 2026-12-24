@@ -9,7 +9,7 @@
 // 端点与协议版本都在 PROVIDER_FACTS.anysearch 那一格，适配器、探针都从那里取。
 
 import type { Mode, SearchProvider, SearchRequest, NormalizedResult, ProviderEnvelope, ProviderErrorClass } from "../contract";
-import { canonicalizeVertical, classifyProviderError, isExplicitAuthFault, providerErrorMarker, QUOTA_EXHAUSTED_TEXT, PROVISIONING_REPLY_TEXT, withProviderErrorClass } from "../contract";
+import { canonicalizeVertical, classifyProviderError, isExplicitAuthFault, providerErrorMarker, PROVISIONING_REPLY_TEXT, RATE_LIMIT_TEXT, withProviderErrorClass } from "../contract";
 import { redactSecrets } from "../redact";
 import { AnySearchMcpClient, toolResultBodyText, toolResultErrorText, toolResultText, type McpToolResult } from "./anysearch-mcp";
 import { PROVIDER_FACTS } from "./provider-facts";
@@ -56,13 +56,9 @@ function parseSearchMarkdown(md: string): { results: NormalizedResult[]; elapsed
   return { results, elapsedMs: em ? Number(em[1]) : undefined };
 }
 
-// True throttle signals: upstream is asking us to slow down. Checked first, so
-// "too many requests: daily quota reached" stays a throttle.
-const THROTTLE_NOTICE = /rate.?limit|too many requests|限流|频繁/i;
-
-// Same quota list as contract.ts; the adapter adds nothing, so a sentence does
-// not change class just because it arrived through a different path.
-const QUOTA_EXHAUSTED_NOTICE = new RegExp(QUOTA_EXHAUSTED_TEXT, "i");
+// True throttle signals: upstream is asking us to slow down. Shared with
+// contract.ts's classifier, which sees the same wording through the error seam.
+const THROTTLE_NOTICE = new RegExp(RATE_LIMIT_TEXT, "i");
 
 // A polite "retry later" can ride along with a used-up plan; it only becomes a
 // retry signal when no throttle or quota words are present.
@@ -86,15 +82,17 @@ const PROVISIONING_NOTICE = new RegExp(PROVISIONING_REPLY_TEXT, "i");
 
 // Name a reply failure by its text. The class it returns is carried by the
 // caller's error object; the marker in the message is only for a human.
-function replyFailurePrefix(md: string): ReplyFailure | undefined {
+function replyFailurePrefix(md: string, classifier: ProviderErrorClass): ReplyFailure | undefined {
   if (PROVISIONING_NOTICE.test(md)) {
     return { cls: "free-quota-exhausted", prefix: "free quota exhausted: upstream returned a sign-up/issued-key reply instead of results" };
   }
+  // The shared classifier already settled the throttle/quota overlap; follow
+  // its class instead of re-ordering the same words here.
+  if (classifier === "quota-exhausted") {
+    return { cls: "quota-exhausted", prefix: "quota exhausted: upstream says the account's quota is used up" };
+  }
   if (THROTTLE_NOTICE.test(md)) {
     return { cls: "transient", prefix: "rate limited: upstream returned a rate-limit notice instead of results" };
-  }
-  if (QUOTA_EXHAUSTED_NOTICE.test(md)) {
-    return { cls: "quota-exhausted", prefix: "quota exhausted: upstream says the account's quota is used up" };
   }
   if (RETRY_NOTICE.test(md)) {
     return { cls: "transient", prefix: "rate limited: upstream returned a retry-later notice instead of results" };
@@ -108,7 +106,7 @@ function replyFailurePrefix(md: string): ReplyFailure | undefined {
 // isError path falls back to `classifier`, a plain reply text is malformed).
 function readReply(md: string): ReplyReading {
   const classifier = classifyProviderError(md);
-  const guessed = replyFailurePrefix(md);
+  const guessed = replyFailurePrefix(md, classifier);
   if (!guessed) return { classifier };
   if (isExplicitAuthFault(classifier)) {
     return { classifier, failure: { cls: classifier, prefix: "auth fault: upstream rejected the credential" } };

@@ -421,6 +421,15 @@
   every host has to learn, and the action it would carry (add a key) is the one
   the current sentence already gives. The sentence is shared by all three
   providers, so this stays a wording note, not an Exa branch.
+- **Exa's free MCP rate limit can arrive as an `isError` reply, not only HTTP 429** —
+  the free endpoint answers HTTP 200 with `result.isError: true` and the text
+  `You've hit Exa's free MCP rate limit. Sign in to a free Exa account for
+  dedicated rate limits, free starter credits, and access to all Exa MCP tools.
+  No payment method required.` (seen live 2026-12-24 on the CI probe). The
+  classifier reads the `rate limit` wording as `transient` — the same class as
+  the 429 shape, not `free-quota-exhausted` — and the online probe skips it as
+  an external throttle instead of failing the lane; 5xx and connection faults
+  stay red. Pinned by `packages/retriever/test/provider-error-class.test.ts`.
 - **Exa without a key is a narrower arm, not the same search** — with no key,
   `createExaProvider` hands back the free-quota arm, which posts one
   `tools/call` to Exa's own MCP endpoint instead of going through `exa-js`.

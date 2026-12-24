@@ -494,6 +494,16 @@ async function main() {
     "daily quota reached, please top up",
     "exceeded your quota",
     "usage limit reached",
+    "本月额度已用完，请求被限流",
+    "为避免频繁请求，本月额度已用完，请升级套餐",
+    "本月额度,已用完",
+    "本月,请求频率已超限",
+    "本月请求频率已超限，请升级套餐",
+    "请求频率超限，本月无法继续",
+    "请求频率超限,本月无法继续",
+    "请求频率超限，请升级套餐",
+    "请求频率超限,请升级套餐",
+    "请求频次超限，请升级套餐",
   ]) {
     const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text }] } });
     const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
@@ -830,6 +840,25 @@ async function main() {
     "Too many requests: daily quota reached for this key, retry after 60s",
     "本月剩余额度 3 次，已触发限流",
     "请求过于频繁，已触发限流，请稍后再试",
+    "请求,过于频繁，请稍后再试",
+    "频繁,请求，请稍后再试",
+    "请求频率,过高，请稍后再试",
+    "请求,频率过高，请稍后再试",
+    "请求太频繁，请稍后再试",
+    "访问很频繁，请稍后再试",
+    "已限制频繁请求，请稍后再试",
+    "请求频率过高，请稍后再试",
+    "访问频率过高，请稍后再试",
+    "访问频率超限，请稍后再试",
+    "请求频率已被限制，请稍后再试",
+    "请求频次过高，请稍后再试",
+    "访问频次超限",
+    "频率超限，请稍后再试",
+    "频次过高，请稍后再试",
+    "请求频率超限，超出部分按额度计费",
+    "请求频率超限,超出部分按额度计费",
+    "请求被限流，请稍后再试",
+    "您的账号已被限流",
   ]) {
     const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text } ] } });
     const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
@@ -839,6 +868,21 @@ async function main() {
       try { await p.search(REQ, SIG); } catch (e) { msg = String(e); }
       assert(msg.includes("rate limited"), "rate-limit notice -> rate limited error (" + text.slice(0, 24) + "; got " + msg.slice(0, 80) + ")");
       assert(classifyProviderError(msg) === "transient", "rate-limit notice classifies transient (" + text.slice(0, 24) + ")");
+    } finally { f.restore(); }
+  }
+
+  // 17b. A polite "don't refresh too often" line is not a throttle signal:
+  // bare 频繁 used to classify transient and make the adapter report rate limited.
+  {
+    const text = "结果仅供参考，请勿频繁刷新";
+    const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+    const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
+    try {
+      const p = new AnySearchProvider("as_sk_valid", "https://api.anysearch.com/mcp");
+      let msg = "";
+      try { await p.search(REQ, SIG); } catch (e) { msg = String(e); }
+      assert(!msg.includes("rate limited"), "a non-throttle 频繁 line is not rate limited (got " + msg.slice(0, 80) + ")");
+      assert(classifyProviderError(msg) === "permanent-protocol", "a non-throttle 频繁 line reads as malformed, not transient (got " + msg.slice(0, 80) + ")");
     } finally { f.restore(); }
   }
 

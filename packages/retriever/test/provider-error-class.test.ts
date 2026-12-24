@@ -73,6 +73,48 @@ const cases: Array<[string, string]> = [
   // Exa's short-window 429 stays transient (#449): a throttle, not a used-up
   // allowance, and #455 deliberately left that classification alone.
   ["Error: Exa MCP tools/call JSON-RPC error -32000: rate limit exceeded (retry-after=1)", "transient"],
+  // Exa's free MCP rate limit can arrive as HTTP 200 + isError text instead of
+  // a 429 status; the rate-limit wording still classifies transient.
+  ["Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.", "transient"],
+  // The throttle wording is shared with the AnySearch adapter: Chinese notices
+  // classify transient too, not unknown. A quota wall that also says 限流/频繁
+  // stays quota-exhausted; English throttle wording still outranks quota words.
+  ["Error: 请求过于频繁，请稍后再试", "transient"],
+  ["Error: 请求,过于频繁，请稍后再试", "transient"],
+  ["Error: 频繁,请求，请稍后再试", "transient"],
+  ["Error: 请求频率,过高，请稍后再试", "transient"],
+  ["Error: 请求,频率过高，请稍后再试", "transient"],
+  ["Error: 请求太频繁，请稍后再试", "transient"],
+  ["Error: 访问很频繁，请稍后再试", "transient"],
+  ["Error: 已限制频繁请求，请稍后再试", "transient"],
+  ["Error: 请求频率过高，请稍后再试", "transient"],
+  ["Error: 访问频率过高，请稍后再试", "transient"],
+  ["Error: 访问频率超限，请稍后再试", "transient"],
+  ["Error: 请求频率已被限制，请稍后再试", "transient"],
+  ["Error: 请求频次过高，请稍后再试", "transient"],
+  ["Error: 访问频次超限", "transient"],
+  ["Error: 频率超限，请稍后再试", "transient"],
+  ["Error: 频次过高，请稍后再试", "transient"],
+  ["Error: 请求频率超限，超出部分按额度计费", "transient"],
+  ["Error: 请求频率超限,超出部分按额度计费", "transient"],
+  ["Error: 访问频繁，请稍后再试", "transient"],
+  ["Error: 请求被限流，请稍后再试", "transient"],
+  ["Error: 您的账号已被限流", "transient"],
+  ["Error: 本月剩余额度 3 次，已触发限流", "transient"],
+  ["Error: Too many requests: daily quota reached for this key, retry after 60s", "transient"],
+  ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
+  ["Error: 本月额度,已用完", "quota-exhausted"],
+  ["Error: 本月,请求频率已超限", "quota-exhausted"],
+  ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
+  // Frequency + 超限/限制 is a plan quota wall only with a quota context word.
+  ["Error: 本月请求频率已超限，请升级套餐", "quota-exhausted"],
+  ["Error: 请求频率超限，本月无法继续", "quota-exhausted"],
+  ["Error: 请求频率超限,本月无法继续", "quota-exhausted"],
+  ["Error: 请求频率超限，请升级套餐", "quota-exhausted"],
+  ["Error: 请求频率超限,请升级套餐", "quota-exhausted"],
+  ["Error: 请求频次超限，请升级套餐", "quota-exhausted"],
+  // A bare 频繁 is not a throttle signal: a polite refresh warning stays unknown.
+  ["Error: 结果仅供参考，请勿频繁刷新", "unknown"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is
   // transient — the key is valid; retry later.
   ["Error: AnySearch MCP tools/call rate limited: upstream returned a rate-limit/quota notice instead of results (retry later)", "transient"],
