@@ -12,7 +12,7 @@
 // stream. No test framework (repo convention: assert-based, run via
 // `node --import tsx --test`).
 
-import { PiAgentRuntime, createSearchTool } from "../src/pi-runtime";
+import { PiAgentRuntime, SearchSaturation, createSearchTool } from "../src/pi-runtime";
 import type { AgentEvent } from "../src/runtime";
 import type { BudgetLedgerPort, DomainConfigPort, RetrieverPort, Query } from "../src/ports";
 import type { FusedEnvelope } from "@anysearch-cli/retriever";
@@ -374,7 +374,7 @@ async function main() {
         return { query: q.query, mode: q.mode || "fast", results: [], answers: [] } as any;
       },
     };
-    const tool = createSearchTool(retriever);
+    const tool = createSearchTool(retriever, undefined, undefined, undefined, false, new SearchSaturation());
     await tool.execute("search-call", { query: "forwarded" }, caller.signal);
     caller.abort("cancelled after the tool call");
     assert(seen.length === 1, "4: the internal search tool queried the retriever once");
