@@ -16,7 +16,9 @@ adapter = "none"
 toolWhitelist = ["search", "fetch"]
 
 # Research tier: the parent spec makes this section's presence the switch.
-# This domain also whitelists fetch, so the kernel injects the research
-# protocol and its search caps use the built-in 12 / 2 unless overridden.
+# The kernel injects the research protocol once its own fetch tool is actually
+# registered (this whitelist allows it, the host has page-read providers, the
+# store can save pages and tickets, and no host tool collides on the name), and
+# the search caps use the built-in 12 / 2 unless overridden.
 # Keys, bounds and defaults: docs/domains.md, "Research Quotas".
 [research]

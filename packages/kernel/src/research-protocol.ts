@@ -2,7 +2,7 @@
 // the run's configured search caps and the page budget.
 // Design: keep this a zero-import leaf that receives the supply numbers from
 // the caller — importing FETCH_LIMITS or SEARCH_SATURATION_DEFAULTS here would
-// form an ESM cycle with pi-runtime. Acceptance: #998.
+// form an ESM cycle with pi-runtime.
 
 /** Demand side: what a full research pass asks of the model before supply caps. */
 export const RESEARCH_QUOTA = Object.freeze({

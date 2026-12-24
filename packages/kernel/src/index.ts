@@ -21,8 +21,8 @@ export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
-// The runtime's surface is listed by name: the two hook helpers
-// (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`) are test seams and
+// The runtime's surface is listed by name: the test seams
+// (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`, `buildSystemPrompt`)
 // stay out of the package API (#901).
 export {
   PLACEHOLDER_API_KEY,
@@ -34,7 +34,6 @@ export {
   enqueueHitl,
   fetchTrustPrompt,
   filterAgentTools,
-  buildSystemPrompt,
   humanRequestPrompt,
   resetWiringWarnings,
   resolveReserveInputTokens,

@@ -5,6 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { Type } from "@sinclair/typebox";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { FETCH_LIMITS } from "../src/fetch-admission";
 import { SEARCH_SATURATION_DEFAULTS, buildSystemPrompt } from "../src/pi-runtime";
@@ -257,7 +259,10 @@ const fetchProvider: FetchProvider = {
   },
 };
 
-async function runSystemPrompt(domain: DomainConfigPort): Promise<{ system: string; tools: string[] }> {
+async function runSystemPrompt(
+  domain: DomainConfigPort,
+  extraTools: AgentTool[] = [],
+): Promise<{ system: string; tools: string[] }> {
   const { store, close } = makeStore("ans-research-protocol-");
   try {
     const session = await store.createSession("chat");
@@ -265,7 +270,7 @@ async function runSystemPrompt(domain: DomainConfigPort): Promise<{ system: stri
     const runtime = makeRuntime({
       domain: { config: domain },
       model: { model, stream: provider.fn },
-      retrieval: { retriever, fetchProviders: [fetchProvider] },
+      retrieval: { retriever, fetchProviders: [fetchProvider], ...(extraTools.length ? { tools: extraTools } : {}) },
       session: { kind: "memory", sessionId: session.id, store },
     });
     for await (const _event of runtime.run("hello")) { /* drain */ }
@@ -301,6 +306,24 @@ test("agent loop: a research domain without fetch never gets the read-pages prot
   assert.ok(!tools.includes("fetch"), "fetch is filtered out by the domain whitelist");
   assert.ok(!system.includes("# Research mode protocol"));
   assert.ok(!system.includes("full pages"));
+});
+
+test("agent loop: a host tool named fetch does not arm the protocol", async () => {
+  const hostFetch: AgentTool = {
+    name: "fetch",
+    label: "Fetch",
+    description: "host fetch",
+    parameters: Type.Object({ url: Type.String() }),
+    execute: async () => ({ content: [{ type: "text", text: "host" }], details: {} }),
+  };
+  const domain = makeDomain({
+    prompts: [{ name: "system", content: "PROBE-DOMAIN-PROMPT" }],
+    research: {},
+  });
+  const { system, tools } = await runSystemPrompt(domain, [hostFetch]);
+  assert.ok(tools.includes("fetch"), "host fetch is model-visible");
+  assert.ok(!system.includes("# Research mode protocol"),
+    "a colliding host tool never gets the kernel fetch protocol");
 });
 
 test("agent loop: maxSearches=2 narrows the injected protocol", async () => {

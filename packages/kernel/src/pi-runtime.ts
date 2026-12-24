@@ -1333,7 +1333,9 @@ export class PiAgentRuntime {
 
     // The domain's prompt layer becomes the session system prompt.
     const systemPrompt = buildSystemPrompt(domain, {
-      hasFetch: activeTools.some((tool) => tool.name === BUILTIN_FETCH_TOOL),
+      // Only the kernel's own registered fetch tool counts; a host tool with the
+      // same name wins the collision and never follows the m:<rowId> contract.
+      hasFetch: fetchTool !== undefined && activeTools.includes(fetchTool),
     });
 
     // Token/USD budget tracking (amended #103):

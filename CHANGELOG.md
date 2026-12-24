@@ -5,13 +5,13 @@
 ### Changed
 
 - **新 `packages/kernel/src/research-protocol.ts`**：零 import 纯函数。`RESEARCH_QUOTA` 是需求侧，`researchQuota(supply)` 按供给侧收窄（`angles = min(3, maxSearches, maxPages)`、`pagesPerAngle = floor(maxPages / angles)`、`reads = min(4, worstPages, maxPages)`），`researchProtocolText(supply)` 生成协议全文，数字全部来自配额结果；`worstPages <= maxPages` 由构造保证。
-- **`packages/kernel/src/pi-runtime.ts`**：`buildSystemPrompt(domain, { hasFetch })` 只在领域声明 `[research]` 且过滤后的工具里有 `fetch` 时追加协议，默认域/文档域保持原样。
+- **`packages/kernel/src/pi-runtime.ts`**：`buildSystemPrompt(domain, { hasFetch })` 只在领域声明 `[research]` 且内核自己的 `fetch` 工具已注册并留在过滤后的工具集里时追加协议（宿主同名工具不算），默认域/文档域保持原样。
 - **`packages/kernel/src/index.ts`**：导出 `research-protocol`。
 - **`domains/research.toml`、`docs/domains.md`**：更新注释与说明，写清协议注入条件和算术收窄。
 
 ### Tests
 
-- 新增 `packages/kernel/test/research-protocol.test.ts`：默认/未武装领域提示逐字节不变；协议数字随供给常量变化；角度 × 每角度页数在配额边界都不超过总页数；`maxSearches=2` 时角度与搜索数收窄；没有 `fetch` 时不注入读页要求；真实 PI 压缩后下一轮系统提示仍带协议。
+- 新增 `packages/kernel/test/research-protocol.test.ts`：默认/未武装领域提示逐字节不变；协议数字随供给常量变化；角度 × 每角度页数在配额边界都不超过总页数；`maxSearches=2` 时角度与搜索数收窄；没有 `fetch` 或宿主挂同名 `fetch` 工具时不注入读页要求；真实 PI 压缩后下一轮系统提示仍带协议。
 
 ## Unreleased — #997: fetch 的工具描述提前说清页数预算
 
