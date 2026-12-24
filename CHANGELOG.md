@@ -11,7 +11,7 @@
 
 ### Tests
 
-- 新增 `packages/kernel/test/research-protocol.test.ts`：默认/未武装领域提示逐字节不变；协议数字随供给常量变化；角度 × 每角度页数在配额边界都不超过总页数；`maxSearches=2` 时角度与搜索数收窄；没有 `fetch` 或宿主挂同名 `fetch` 工具时不注入读页要求；真实 PI 压缩后下一轮系统提示仍带协议。
+- 新增 `packages/kernel/test/research-protocol.test.ts`：默认/未武装领域提示逐字节不变；协议数字随供给常量变化；角度 × 每角度页数在配额边界都不超过总页数；`maxSearches=2` 时角度与搜索数收窄；没有 `fetch` 或宿主挂同名 `fetch` 工具时不注入读页要求；真实 PI 压缩后下一轮系统提示仍带协议；源文件断言协议叶子没有 `import` / re-export。
 
 ## Unreleased — #997: fetch 的工具描述提前说清页数预算
 

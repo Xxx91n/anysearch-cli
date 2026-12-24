@@ -4,6 +4,7 @@
 // protocol in the system prompt after compaction.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Type } from "@sinclair/typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -13,6 +14,12 @@ import { SEARCH_SATURATION_DEFAULTS, buildSystemPrompt } from "../src/pi-runtime
 import { researchProtocolText, researchQuota } from "../src/research-protocol";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
 import { makeDomain, makeRuntime, makeStore } from "./helpers/runtime";
+
+test("research-protocol stays a zero-import leaf", () => {
+  const source = readFileSync(new URL("../src/research-protocol.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /^\s*import\b/m, "the protocol leaf must not import anything");
+  assert.doesNotMatch(source, /^\s*export\s+[^;]*\bfrom\s/m, "the protocol leaf must not re-export anything");
+});
 
 const baseSupply = {
   maxSearches: SEARCH_SATURATION_DEFAULTS.maxCalls,
