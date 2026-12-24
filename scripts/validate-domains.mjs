@@ -106,6 +106,13 @@ function lineOf(src, needle) {
   return src.slice(0, idx).split("\n").length;
 }
 
+// A section written as a top-level key (`research = 0`) has no `[research]`
+// header to point at, so the header lookup returns 0 and the gate would report
+// "file:0". Fall back to the bare key name there; a real header still wins.
+function sectionLine(src, name) {
+  return lineOf(src, "[" + name + "]") || lineOf(src, name);
+}
+
 for (const file of files) {
   const abs = path.join(DOMAINS_DIR, file);
   const src = fs.readFileSync(abs, "utf8");
@@ -146,7 +153,7 @@ for (const file of files) {
   const c = doc.compaction;
   if (c !== undefined) {
     if (typeof c !== "object" || c === null || Array.isArray(c)) {
-      fail(`${file}:${lineOf(src, "[compaction]")} [compaction] must be a table`);
+      fail(`${file}:${sectionLine(src, "compaction")} [compaction] must be a table`);
     }
     // #493: a misspelled key used to be indistinguishable from "not set".
     // Mirrors packages/store/src/domain-schema.ts validate(); this script has no
@@ -208,7 +215,7 @@ for (const file of files) {
   const b = doc.budget;
   if (b !== undefined) {
     if (typeof b !== "object" || b === null || Array.isArray(b)) {
-      fail(`${file}:${lineOf(src, "[budget]")} [budget] must be a table`);
+      fail(`${file}:${sectionLine(src, "budget")} [budget] must be a table`);
     }
     const BUDGET_KEYS = ["tokenCap", "usdCap", "callCap", "outputReserveTokens"];
     for (const k of Object.keys(b)) {
@@ -225,17 +232,19 @@ for (const file of files) {
     }
   }
 
-  // #996: [research] — optional section; its presence arms research mode, so an
-  // empty section is legal. Mirrors packages/store/src/domain-schema.ts
-  // validate(); this script has no TS dependency, so the key list and the two
-  // bounds live twice (keep both sides in sync — the sync test drives both).
+  // #996: [research] — optional section, both keys optional, so an empty one is
+  // legal. Mirrors packages/store/src/domain-schema.ts validate(); this script
+  // has no TS dependency, so the bounds live here too (keep both sides in sync —
+  // the sync test drives both). The key list is derived from the bounds, the way
+  // store's RESEARCH_CONFIG_KEYS is derived from RESEARCH_LIMITS: two parallel
+  // lists drift, and the keys are nothing but the bounds' names.
   const r = doc.research;
   if (r !== undefined) {
     if (typeof r !== "object" || r === null || Array.isArray(r)) {
-      fail(`${file}:${lineOf(src, "[research]")} [research] must be a table`);
+      fail(`${file}:${sectionLine(src, "research")} [research] must be a table`);
     }
-    const RESEARCH_KEYS = ["maxSearches", "maxNoNewStreak"];
     const RESEARCH_BOUNDS = { maxSearches: { min: 1, max: 50 }, maxNoNewStreak: { min: 1, max: 10 } };
+    const RESEARCH_KEYS = Object.keys(RESEARCH_BOUNDS);
     const unknownResearchKeys = Object.keys(r).filter((k) => !RESEARCH_KEYS.includes(k));
     if (unknownResearchKeys.length > 0) {
       fail(`${file}:${lineOf(src, unknownResearchKeys[0])} research unknown key(s) ${unknownResearchKeys.map((k) => JSON.stringify(k)).join(", ")} — supported keys: ${RESEARCH_KEYS.join(", ")}`);

@@ -36,7 +36,7 @@ AnySearch distinguishes between "no domain was requested" and "a domain was requ
 
 ## Research Quotas (`[research]`)
 
-An optional `[research]` section sets how much searching `ans chat` may do in a run. Both caps are optional integers; leaving one out keeps the built-in value, so an empty section runs exactly the defaults.
+An optional `[research]` section sets how much searching a chat turn may do — the same caps apply to `ans chat` and to the MCP `ans_chat` tool, since both drive the same agent loop. Both caps are optional integers; leaving one out keeps the built-in value, so an empty section runs exactly the defaults.
 
 ```toml
 [research]
@@ -47,9 +47,11 @@ maxNoNewStreak = 2     # integer 1..10, default 2
 - `maxSearches` — how many searches one run may execute before further search calls are refused.
 - `maxNoNewStreak` — how many consecutive searches that bring no new URLs are tolerated before the run is told to answer from what it has.
 
-Both the domain schema and `scripts/validate-domains.mjs` reject a misspelled key and an out-of-range value, naming the field and the allowed range (`research.maxSearches=51 must be an integer in 1..50`). An undeclared section keeps the built-in 12 / 2 exactly, so `default` and `docs` run as before. A derived domain that declares `[research]` restates the whole policy: the section replaces the base's, it does not merge field by field — the same rule as `[compaction]` and `[budget]`.
+An undeclared section keeps the built-in 12 / 2 exactly, so `default` and `docs` run as before. A derived domain that declares `[research]` restates the whole policy: the section replaces the base's, it does not merge field by field — the same rule as `[compaction]` and `[budget]`.
 
-This section only moves the quota today: declaring it does not, on its own, change what the model is told. The research protocol text and the per-run ledger are separate work.
+The two caps are the only runtime effect today: declaring the section does not, on its own, change what the model is told. The protocol text is #998 and the ledger line is #1000 / #1001. What the parent spec makes of the section's presence — the research-tier switch those two read — is not wired yet, which is why `domains/research.toml` ships it empty.
+
+Both the domain schema and `scripts/validate-domains.mjs` reject a misspelled key and an out-of-range value, naming the field and the allowed range (`research.maxSearches=51 must be an integer in 1..50`).
 
 ## Two-Step URL Filtering
 

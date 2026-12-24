@@ -24,9 +24,11 @@ export function parseDomainToml(toml: string): RawDomain {
     hooks: obj.hooks,
     compaction: obj.compaction,
     budget: obj.budget,
-    // #996: `[research]` is the research-mode switch, so it must be copied here
-    // or the domain can never turn it on — the failure `[entityAliases]` lived
-    // with (declared in the type, merged in resolve(), never parsed).
+    // #996: without this line the section parses clean and then vanishes —
+    // resolve() and validate() only see what this whitelist forwards, so a
+    // `[research]` written in a domain TOML would silently keep the defaults.
+    // `[entityAliases]` still lives with exactly that (typed, merged, read by
+    // the consolidate command, never copied here).
     research: obj.research,
   };
 }

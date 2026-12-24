@@ -56,7 +56,7 @@ try {
   // `includes` would pass even if the typo itself were never named — match the
   // quoted key for that row.
   const researchCases: Array<{ label: string; rule: string; accepted: boolean; field: string }> = [
-    { label: "an empty section arms the tier and is legal", rule: "", accepted: true, field: "" },
+    { label: "an empty section is legal (both caps stay default)", rule: "", accepted: true, field: "" },
     { label: "maxSearches 1 is legal", rule: "maxSearches = 1\n", accepted: true, field: "" },
     { label: "maxSearches 50 is legal", rule: "maxSearches = 50\n", accepted: true, field: "" },
     { label: "maxNoNewStreak 10 is legal", rule: "maxNoNewStreak = 10\n", accepted: true, field: "" },
@@ -138,15 +138,14 @@ try {
     }
   }
 
-  // The [research] key list carries the same drift risk as [compaction]'s.
+  // The [research] key list carries the same drift risk as [compaction]'s. The
+  // script derives its list from RESEARCH_BOUNDS, the same way store derives
+  // RESEARCH_CONFIG_KEYS from RESEARCH_LIMITS, so read the bounds' names.
   {
     const src = readFileSync(script, "utf8");
-    const match = src.match(/const RESEARCH_KEYS = \[([^\]]*)\]/);
-    assert(match !== null, "script declares its research key list (a rewrite of that line means updating this test)");
-    const scriptKeys = (match?.[1] ?? "")
-      .split(",")
-      .map((k) => k.trim().replace(/^"|"$/g, ""))
-      .filter(Boolean);
+    const match = src.match(/const RESEARCH_BOUNDS = \{([^\n]*)\};/);
+    assert(match !== null, "script declares its research bounds (a rewrite of that line means updating this test)");
+    const scriptKeys = [...(match?.[1] ?? "").matchAll(/(\w+)\s*:\s*\{\s*min\s*:/g)].map((m) => m[1]!);
     assert(
       JSON.stringify([...scriptKeys].sort()) === JSON.stringify([...RESEARCH_CONFIG_KEYS].sort()),
       "script and store name the same research keys (script: " + scriptKeys.join(", ") + ")",

@@ -138,9 +138,9 @@ export interface DomainConfigPort {
   // not a copy of its shape — restating the fields here is what let
   // sufficiencyMaxRerounds drift (#493).
   compaction?: CompactionConfig;
-  // #996: declared [research] caps. They drive `ans chat`'s search budget and
-  // its consecutive no-new-result streak; both optional, so absent means
-  // today's 12 / 2.
+  // #996: declared [research] caps. They drive the agent loop's search budget
+  // and its consecutive no-new-result streak (both `ans chat` and MCP
+  // `ans_chat`); both optional, so absent means today's 12 / 2.
   research?: ResearchConfig;
 }
 

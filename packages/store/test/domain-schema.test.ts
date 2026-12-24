@@ -413,11 +413,11 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
   }
 }
 
-// #996: [research] — its presence is the research-mode switch, the two caps are
-// optional. The whole chain is asserted from the TOML down to validate(),
-// because the loader copies keys by whitelist: a field that exists in the type
-// and merges in resolve() is still unsettable if the parser drops it (exactly
-// what [entityAliases] lived with).
+// #996: [research] — two optional caps, both absent means today's 12 / 2. The
+// whole chain is asserted from the TOML down to validate(), because the loader
+// copies keys by whitelist: a field that exists in the type and merges in
+// resolve() is still unsettable if the parser drops it (exactly what
+// [entityAliases] lived with).
 {
   const head = 'name = "res"\n[rag]\nadapter = "x"\n';
   const err = (toml: string): string => {
@@ -429,8 +429,9 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
   assert("research.maxNoNewStreak reaches the resolved schema", armed.research?.maxNoNewStreak === 3);
 
   // An empty section declares nothing, so both caps stay unset — which is what
-  // makes it the same run as no section at all. Asserting `!== undefined` here
-  // would pin an internal representation no user can observe.
+  // makes it the same run as no section at all. (The shipped research.toml
+  // declares exactly this, per the parent spec; nothing in this ticket reads the
+  // section's presence — that switch arrives with the protocol in #998.)
   const empty = loadDomainFromString(head + "[research]\n");
   assert("an empty [research] section sets no caps", empty.research?.maxSearches === undefined && empty.research?.maxNoNewStreak === undefined);
 

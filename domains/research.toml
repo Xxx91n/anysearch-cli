@@ -15,7 +15,8 @@ adapter = "none"
 # 宿主接了读页源、store 也能写正文才会注册 fetch；声明 skills.toolRequires 时把 fetch 列进去。
 toolWhitelist = ["search", "fetch"]
 
-# Search quota for this domain: 1..50 searches (default 12) and 1..10 empty
-# rounds in a row (default 2). Both keys are optional, so an empty section here
-# runs exactly the built-in numbers.
+# Research tier: the parent spec makes this section's presence the switch, and
+# #998 reads it to inject the protocol text. Nothing reads presence yet, and
+# both caps stay at the built-in 12 / 2 until someone sets them. Keys, bounds
+# and defaults: docs/domains.md, "Research Quotas".
 [research]

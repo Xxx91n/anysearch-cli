@@ -17,8 +17,9 @@ export interface DomainSchema {
   rag: { adapter: string; config?: Record<string, unknown> };
   hooks: { toolWhitelist: string[] };
   compaction?: CompactionConfig;
-  // #996: the two search caps `ans chat` honors. Both are optional and fall
-  // back to today's 12 / 2, so an empty section is the same run as no section.
+  // #996: the two search caps every chat turn honors (`ans chat` and MCP
+  // `ans_chat` share the agent loop). Both are optional and fall back to
+  // today's 12 / 2, so an empty section is the same run as no section.
   research?: ResearchConfig;
   // #187: optional budget declaration. Absent section = no budget row =
   // unmetered (pass). Within a declared section, an absent cap means "no cap"
