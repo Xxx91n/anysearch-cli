@@ -80,27 +80,22 @@ const KEY_FIELD_GLOBAL = new RegExp(KEY_FIELD_SOURCE, "gi");
 // classifier, which sees the same text through the error seam.
 const PROVISIONING_NOTICE = new RegExp(PROVISIONING_REPLY_TEXT, "i");
 
-const FREE_QUOTA_PREFIX = "free quota exhausted: upstream returned a sign-up/issued-key reply instead of results";
-const THROTTLE_PREFIX = "rate limited: upstream returned a rate-limit notice instead of results";
-const QUOTA_PREFIX = "quota exhausted: upstream says the account's quota is used up";
-const RETRY_PREFIX = "rate limited: upstream returned a retry-later notice instead of results";
-
 // Name a reply failure by its text. The class it returns is carried by the
 // caller's error object; the marker in the message is only for a human.
 function replyFailurePrefix(md: string, classifier: ProviderErrorClass): ReplyFailure | undefined {
   if (PROVISIONING_NOTICE.test(md)) {
-    return { cls: "free-quota-exhausted", prefix: FREE_QUOTA_PREFIX };
+    return { cls: "free-quota-exhausted", prefix: "free quota exhausted: upstream returned a sign-up/issued-key reply instead of results" };
   }
   // The shared classifier already settled the throttle/quota overlap; follow
   // its class instead of re-ordering the same words here.
   if (classifier === "quota-exhausted") {
-    return { cls: "quota-exhausted", prefix: QUOTA_PREFIX };
+    return { cls: "quota-exhausted", prefix: "quota exhausted: upstream says the account's quota is used up" };
   }
   if (THROTTLE_NOTICE.test(md)) {
-    return { cls: "transient", prefix: THROTTLE_PREFIX };
+    return { cls: "transient", prefix: "rate limited: upstream returned a rate-limit notice instead of results" };
   }
   if (RETRY_NOTICE.test(md)) {
-    return { cls: "transient", prefix: RETRY_PREFIX };
+    return { cls: "transient", prefix: "rate limited: upstream returned a retry-later notice instead of results" };
   }
   return undefined;
 }

@@ -846,6 +846,21 @@ async function main() {
     } finally { f.restore(); }
   }
 
+  // 17b. A polite "don't refresh too often" line is not a throttle signal:
+  // bare 频繁 used to classify transient and make the adapter report rate limited.
+  {
+    const text = "结果仅供参考，请勿频繁刷新";
+    const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+    const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
+    try {
+      const p = new AnySearchProvider("as_sk_valid", "https://api.anysearch.com/mcp");
+      let msg = "";
+      try { await p.search(REQ, SIG); } catch (e) { msg = String(e); }
+      assert(!msg.includes("rate limited"), "a non-throttle 频繁 line is not rate limited (got " + msg.slice(0, 80) + ")");
+      assert(classifyProviderError(msg) === "permanent-protocol", "a non-throttle 频繁 line reads as malformed, not transient (got " + msg.slice(0, 80) + ")");
+    } finally { f.restore(); }
+  }
+
   // 18. an HTTP fault keeps the upstream's own reason: a bare status code tells
   // neither the model nor a bug report anything.
   {

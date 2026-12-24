@@ -87,6 +87,8 @@ const cases: Array<[string, string]> = [
   ["Error: Too many requests: daily quota reached for this key, retry after 60s", "transient"],
   ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
   ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
+  // A bare 频繁 is not a throttle signal: a polite refresh warning stays unknown.
+  ["Error: 结果仅供参考，请勿频繁刷新", "unknown"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is
   // transient — the key is valid; retry later.
   ["Error: AnySearch MCP tools/call rate limited: upstream returned a rate-limit/quota notice instead of results (retry later)", "transient"],

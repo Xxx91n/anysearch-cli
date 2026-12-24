@@ -237,9 +237,8 @@ export type WebFusionSnapshot = FusionProvenance & {
 // HTTP 404 on a session-id request → session-expired (the spec-MUST
 // re-initialize retry already fired once).
 
-// Quota wording shared by every path that reads a provider message, including
-// the adapters that classify a reply body themselves.
-export const QUOTA_EXHAUSTED_TEXT = "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|(?:余额|额度|配额|次数)[^，。\\n]{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)";
+// Quota wording read by the shared classifier.
+const QUOTA_EXHAUSTED_TEXT = "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|(?:余额|额度|配额|次数)[^，。\\n]{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)";
 const QUOTA_EXHAUSTED_RE = new RegExp(QUOTA_EXHAUSTED_TEXT, "i");
 
 // AnySearch ends the free quota with a sign-up/issued-key reply instead of
@@ -319,14 +318,10 @@ const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself.
 const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
-const CHINESE_THROTTLE_TEXT = "限流|频繁";
+const CHINESE_THROTTLE_TEXT = "限流|(?:请求|访问|操作)(?:过于)?频繁";
 export const RATE_LIMIT_TEXT = ENGLISH_THROTTLE_TEXT + "|" + CHINESE_THROTTLE_TEXT;
 const ENGLISH_THROTTLE_RE = new RegExp(ENGLISH_THROTTLE_TEXT, "i");
 const CHINESE_THROTTLE_RE = new RegExp(CHINESE_THROTTLE_TEXT);
-// English throttle wording is an explicit throttle signal and outranks quota
-// wording ("too many requests: daily quota reached" stays transient). Chinese
-// throttle wording is checked after quota wording: a quota wall can mention
-// 限流/频繁 ("本月额度已用完，请求被限流").
 
 // Network faults share `transient` with 5xx and rate limits.
 const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
@@ -370,11 +365,15 @@ export function readProviderError(errText: string, providerErrorClass?: Provider
   if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return { cls: "free-quota-exhausted", rateLimit: false };
   // Transport/status shapes stay transient even when the body also says quota.
   if (HTTP_5XX_RE.test(t) || statusFamily("5") || NETWORK_FAULT_RE.test(t)) return { cls: "transient", rateLimit: false };
+  // English throttle wording is an explicit throttle signal and outranks quota
+  // wording ("too many requests: daily quota reached" stays transient).
   if (statusOf("429") || ENGLISH_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
   // The key is valid but the plan is used up: rotating the key or retrying
   // does nothing, the owner must top up; a 402 without the x402 marks is the
   // keyed request's quota wall.
   if (is402 || QUOTA_EXHAUSTED_RE.test(t)) return { cls: "quota-exhausted", rateLimit: false };
+  // Chinese throttle wording is checked after quota wording: a quota wall can
+  // mention 限流 or 请求频繁 ("本月额度已用完，请求被限流").
   if (CHINESE_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
   if (/malformed|Search Results|unexpected Content-Type|no result object|reply id mismatch|carried no reply|isError|no text content/i.test(t)) return { cls: "permanent-protocol", rateLimit: false };
   if (/HTTP 4[0-9][0-9]/.test(t) || statusFamily("4")) return { cls: "permanent-protocol", rateLimit: false };
