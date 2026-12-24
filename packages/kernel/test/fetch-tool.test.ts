@@ -393,6 +393,8 @@ async function main() {
       assert(/pagesRead/.test(tool.description) && /pagesRemaining/.test(tool.description)
         && /page_budget/.test(tool.description),
         "the description names the budget fields and the skipped reason");
+      assert(/snippet/.test(tool.description),
+        "the description says the fields live in the payload inside snippet, where the model actually reads them");
 
       await tool.execute("t11", { handles: urls.slice(0, 5).map((url) => "https://" + url) });
       const second = await tool.execute("t12", { handles: urls.slice(5, 10).map((url) => "https://" + url) });
