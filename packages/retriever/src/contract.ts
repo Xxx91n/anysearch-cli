@@ -237,10 +237,10 @@ export type WebFusionSnapshot = FusionProvenance & {
 // HTTP 404 on a session-id request → session-expired (the spec-MUST
 // re-initialize retry already fired once).
 
-// Quota wording read by the shared classifier. Frequency + 超限/限制 is a
-// plan quota wall ("本月请求频率已超限，请升级套餐"); frequency + 过高/太快
-// stays a transient throttle in CHINESE_THROTTLE_TEXT.
-const QUOTA_EXHAUSTED_TEXT = "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|(?:余额|额度|配额|次数)[^，。\\n]{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)|频率[^，。\\n]{0,4}(?:超限|限制)";
+// Quota wording read by the shared classifier. Frequency + 超限/限制 only
+// counts as a quota wall when a quota context word (本月/套餐/升级/额度) is
+// nearby; otherwise CHINESE_THROTTLE_TEXT treats it as a transient throttle.
+const QUOTA_EXHAUSTED_TEXT = "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|(?:余额|额度|配额|次数)[^，。\\n]{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)|(?:本月|套餐|升级|额度)[^，。\\n]{0,12}(?:频率|频次)[^，。\\n]{0,4}(?:超限|限制)|(?:频率|频次)[^，。\\n]{0,4}(?:超限|限制)[^。\\n]{0,12}(?:套餐|升级|额度)";
 const QUOTA_EXHAUSTED_RE = new RegExp(QUOTA_EXHAUSTED_TEXT, "i");
 
 // AnySearch ends the free quota with a sign-up/issued-key reply instead of
@@ -320,22 +320,17 @@ const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself.
 const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
-// Chinese throttle wording, with the phrases pinned by
-// provider-error-class.test.ts / anysearch.test.ts:
-//   限流: 请求被限流 / 您的账号已被限流 / 已触发限流
-//   <action>…频繁: 请求过于频繁 / 请求太频繁 / 访问很频繁 / 访问频繁
-//   频繁…<action>: 已限制频繁请求
-//   <action>?频率(过高|太快): 请求频率过高 / 访问频率过高
-// The {0,4}/{0,2} windows allow a few connector characters (过于/太/很/地)
-// without crossing punctuation or a newline, so words from different clauses
-// cannot pair up. 频率 + 超限/限制 is a plan quota wall, handled by
-// QUOTA_EXHAUSTED_TEXT so the quota branch wins first.
+// Chinese throttle wording: bare 限流, an action word near 频繁 (up to 4/2
+// connector characters such as 过于/太/很/地, never crossing punctuation or a
+// newline), or an action word with 频率/频次 + 过高/太快/超限/限制. Frequency
+// + 超限/限制 with a quota context word (本月/套餐/升级/额度) is a plan quota
+// wall and is matched by QUOTA_EXHAUSTED_TEXT first.
 const CHINESE_THROTTLE_ACTION = "(?:请求|访问|操作)";
 const CHINESE_THROTTLE_TEXT = [
   "限流",
   `${CHINESE_THROTTLE_ACTION}[^，。\\n]{0,4}频繁`,
   `频繁[^，。\\n]{0,2}${CHINESE_THROTTLE_ACTION}`,
-  `${CHINESE_THROTTLE_ACTION}?频率(?:过高|太快)`,
+  `${CHINESE_THROTTLE_ACTION}?(?:频率|频次)[^，。\\n]{0,4}(?:过高|太快|超限|限制)`,
 ].join("|");
 export const RATE_LIMIT_TEXT = ENGLISH_THROTTLE_TEXT + "|" + CHINESE_THROTTLE_TEXT;
 const ENGLISH_THROTTLE_RE = new RegExp(ENGLISH_THROTTLE_TEXT, "i");
