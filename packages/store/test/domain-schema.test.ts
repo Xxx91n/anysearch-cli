@@ -382,6 +382,35 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
     arrayRejected = (e as Error).message.includes("compaction must be a table");
   }
   assert("compaction as an array rejected", arrayRejected);
+
+  // Falsy non-table sections are malformed, not "not written". resolve() used
+  // to drop them on truthiness, so the store accepted a file the release script
+  // rejected — the two entry points disagreed on the same bytes.
+  const falsy: Array<[string, string]> = [
+    ["compaction = 0", "compaction must be a table"],
+    ["compaction = false", "compaction must be a table"],
+    ["compaction = \"x\"", "compaction must be a table"],
+    ["budget = 0", "budget must be a table"],
+    ["budget = false", "budget must be a table"],
+    ["budget = []", "budget must be a table"],
+  ];
+  for (const [line, expected] of falsy) {
+    const msg = err('name = "falsy"\n' + line + '\n[rag]\nadapter = "x"\n');
+    assert(line + " rejected as a table", msg.includes(expected));
+  }
+  // [entityAliases] has the same falsy-shape rule, but the loader's whitelist
+  // still does not copy that key (#277's own hole, not this ticket's), so the
+  // assertion has to enter at resolve(), which is where the Truthiness drop used
+  // to happen.
+  for (const bad of [0, false, []] as unknown[]) {
+    let named = false;
+    try {
+      validate(resolve({ name: "ea", rag: { adapter: "x" }, entityAliases: bad } as unknown as RawDomain, () => undefined));
+    } catch (e) {
+      named = (e as Error).message.includes("entityAliases must be a table of name lists");
+    }
+    assert("entityAliases = " + JSON.stringify(bad) + " reaches validate() and is named", named);
+  }
 }
 
 // #996: [research] — its presence is the research-mode switch, the two caps are

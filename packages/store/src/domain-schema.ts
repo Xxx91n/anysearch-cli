@@ -237,18 +237,20 @@ export function resolve(
     if (d.sources?.vertical) sourcesVertical = d.sources.vertical;
     if (d.rag?.adapter) { ragAdapter = d.rag.adapter; ragConfig = d.rag.config; }
     if (d.hooks?.toolWhitelist) hooksWhitelist = d.hooks.toolWhitelist;
-    if (d.compaction) compaction = d.compaction;
+    // `!== undefined` for every closed section — `compaction = 0`, `budget =
+    // false`, `entityAliases = []` is a malformed section, and dropping it read
+    // as "not set", so validate() never got to name it while the release-gate
+    // script rejected the same file. Carry the bad value through instead.
+    if (d.compaction !== undefined) compaction = d.compaction;
     // budget — whole-section replace like compaction: a derived domain that
     // declares [budget] restates the full policy. Omitted caps become "no cap",
     // so a partial child DOES replace (and can loosen) the parent's caps; this
     // is the explicit-restate contract used by [compaction], not a field merge.
-    if (d.budget) budget = d.budget;
-    // `!== undefined`, not truthiness: `research = 0` / `false` / `[1,2]` is a
-    // malformed section, and silently dropping it would read as "not set" —
-    // the very shape validate() exists to reject, and the shape the release-gate
-    // script already rejects. Carry the bad value through so validate() names it.
+    if (d.budget !== undefined) budget = d.budget;
+    // Same `!== undefined` rule as the sections above: `research = 0` / `false` /
+    // `[1,2]` is a malformed section, not "not written".
     if (d.research !== undefined) research = d.research;
-    if (d.entityAliases) entityAliases = d.entityAliases;
+    if (d.entityAliases !== undefined) entityAliases = d.entityAliases;
     if (d.name) name = d.name;
     if (d.description) description = d.description;
   }
@@ -265,7 +267,7 @@ export function resolve(
     compaction,
     budget,
     research,
-    ...(entityAliases ? { entityAliases } : {}),
+    ...(entityAliases !== undefined ? { entityAliases } : {}),
   };
 }
 
