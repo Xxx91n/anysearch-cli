@@ -114,9 +114,9 @@ export interface ToolPort {
 
 // DomainConfigPort: provides the active domain tool whitelist.
 // decision 4C: mirrors the domain sections the kernel consumes — the five
-// whole-section replacements (prompts/skills/sources/rag/hooks) plus budget and
-// compaction; settings and base stay store-side, and entityAliases is read by
-// `ans consolidate`, not here. sources declares only enabled/weights:
+// whole-section replacements (prompts/skills/sources/rag/hooks) plus budget,
+// compaction and research; settings and base stay store-side, and entityAliases
+// is read by `ans consolidate`, not here. sources declares only enabled/weights:
 // urlAllowlist and urlDenylist are read through a cast in pi-runtime, while
 // vertical is read off DomainSchema, which declares it.
 export interface DomainConfigPort {
