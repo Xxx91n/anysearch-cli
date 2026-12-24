@@ -80,6 +80,10 @@ const cases: Array<[string, string]> = [
   // classify transient too, not unknown. A quota wall that also says 限流/频繁
   // stays quota-exhausted; English throttle wording still outranks quota words.
   ["Error: 请求过于频繁，请稍后再试", "transient"],
+  ["Error: 请求,过于频繁，请稍后再试", "transient"],
+  ["Error: 频繁,请求，请稍后再试", "transient"],
+  ["Error: 请求频率,过高，请稍后再试", "transient"],
+  ["Error: 请求,频率过高，请稍后再试", "transient"],
   ["Error: 请求太频繁，请稍后再试", "transient"],
   ["Error: 访问很频繁，请稍后再试", "transient"],
   ["Error: 已限制频繁请求，请稍后再试", "transient"],
@@ -99,6 +103,8 @@ const cases: Array<[string, string]> = [
   ["Error: 本月剩余额度 3 次，已触发限流", "transient"],
   ["Error: Too many requests: daily quota reached for this key, retry after 60s", "transient"],
   ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
+  ["Error: 本月额度,已用完", "quota-exhausted"],
+  ["Error: 本月,请求频率已超限", "quota-exhausted"],
   ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
   // Frequency + 超限/限制 is a plan quota wall only with a quota context word.
   ["Error: 本月请求频率已超限，请升级套餐", "quota-exhausted"],

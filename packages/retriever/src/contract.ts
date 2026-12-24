@@ -242,7 +242,8 @@ const CHINESE_FREQUENCY_TEXT = "(?:频率|频次)";
 const CHINESE_FREQUENCY_LIMIT_TEXT = "(?:超限|限制)";
 const QUOTA_CONTEXT_TEXT = "请?(?:本月|套餐|升级|额度)";
 // Clause gap: a short connector run that never crosses punctuation (either
-// width) or a newline, so words from different clauses cannot pair up.
+// width) or a newline, so words from different clauses cannot pair up. Rules
+// that need a single comma add [，,]? explicitly at that seam.
 const CLAUSE_GAP = "[^，。,.\\n]";
 
 // Quota wording read by the shared classifier. Frequency + 超限/限制 only
@@ -250,8 +251,8 @@ const CLAUSE_GAP = "[^，。,.\\n]";
 // CHINESE_THROTTLE_TEXT treats it as a transient throttle.
 const QUOTA_EXHAUSTED_TEXT = [
   "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits",
-  `(?:余额|额度|配额|次数)${CLAUSE_GAP}{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)`,
-  `${QUOTA_CONTEXT_TEXT}${CLAUSE_GAP}{0,12}${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}`,
+  `(?:余额|额度|配额|次数)${CLAUSE_GAP}{0,10}[，,]?${CLAUSE_GAP}{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)`,
+  `${QUOTA_CONTEXT_TEXT}[，,]?${CLAUSE_GAP}{0,12}${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}`,
   `${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}${CLAUSE_GAP}{0,12}[，,]?${QUOTA_CONTEXT_TEXT}`,
 ].join("|");
 const QUOTA_EXHAUSTED_RE = new RegExp(QUOTA_EXHAUSTED_TEXT, "i");
@@ -341,9 +342,9 @@ const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
 const CHINESE_THROTTLE_ACTION = "(?:请求|访问|操作)";
 const CHINESE_THROTTLE_TEXT = [
   "限流",
-  `${CHINESE_THROTTLE_ACTION}${CLAUSE_GAP}{0,4}频繁`,
-  `频繁${CLAUSE_GAP}{0,2}${CHINESE_THROTTLE_ACTION}`,
-  `${CHINESE_THROTTLE_ACTION}?${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}(?:过高|太快|${CHINESE_FREQUENCY_LIMIT_TEXT})`,
+  `${CHINESE_THROTTLE_ACTION}[，,]?${CLAUSE_GAP}{0,4}频繁`,
+  `频繁[，,]?${CLAUSE_GAP}{0,2}${CHINESE_THROTTLE_ACTION}`,
+  `${CHINESE_THROTTLE_ACTION}?[，,]?${CHINESE_FREQUENCY_TEXT}[，,]?${CLAUSE_GAP}{0,4}(?:过高|太快|${CHINESE_FREQUENCY_LIMIT_TEXT})`,
 ].join("|");
 export const RATE_LIMIT_TEXT = ENGLISH_THROTTLE_TEXT + "|" + CHINESE_THROTTLE_TEXT;
 const ENGLISH_THROTTLE_RE = new RegExp(ENGLISH_THROTTLE_TEXT, "i");
