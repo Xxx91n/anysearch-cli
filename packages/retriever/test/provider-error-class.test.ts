@@ -80,6 +80,9 @@ const cases: Array<[string, string]> = [
   // classify transient too, not unknown. A quota wall that also says 限流/频繁
   // stays quota-exhausted; English throttle wording still outranks quota words.
   ["Error: 请求过于频繁，请稍后再试", "transient"],
+  ["Error: 请求太频繁，请稍后再试", "transient"],
+  ["Error: 访问很频繁，请稍后再试", "transient"],
+  ["Error: 已限制频繁请求，请稍后再试", "transient"],
   ["Error: 访问频繁，请稍后再试", "transient"],
   ["Error: 请求被限流，请稍后再试", "transient"],
   ["Error: 您的账号已被限流", "transient"],

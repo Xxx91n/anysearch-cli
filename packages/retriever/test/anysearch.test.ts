@@ -832,6 +832,9 @@ async function main() {
     "Too many requests: daily quota reached for this key, retry after 60s",
     "本月剩余额度 3 次，已触发限流",
     "请求过于频繁，已触发限流，请稍后再试",
+    "请求太频繁，请稍后再试",
+    "访问很频繁，请稍后再试",
+    "已限制频繁请求，请稍后再试",
     "请求被限流，请稍后再试",
     "您的账号已被限流",
   ]) {
