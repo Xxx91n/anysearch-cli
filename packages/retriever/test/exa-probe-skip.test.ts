@@ -14,6 +14,7 @@ expect(shouldSkipExaProbeError("Error: upstream refused (status=429)"), true, "s
 expect(shouldSkipExaProbeError("Error: upstream refused (statusCode: 429)"), true, "statusCode: 429 skips");
 expect(shouldSkipExaProbeError("Error: 请求过于频繁，请稍后再试"), true, "Chinese throttle wording skips");
 expect(shouldSkipExaProbeError("Error: 请求太频繁，请稍后再试"), true, "Chinese 太频繁 wording skips");
+expect(shouldSkipExaProbeError("Error: 请求频率过高，请稍后再试"), true, "Chinese frequency wording skips");
 expect(shouldSkipExaProbeError("Error: 请求被限流，请稍后再试"), true, "Chinese rate-limit wording skips");
 expect(shouldSkipExaProbeError("Error: 您的账号已被限流"), true, "Chinese account rate-limit wording skips");
 expect(shouldSkipExaProbeError("Error: 本月剩余额度 3 次，已触发限流"), true, "Chinese quota-remaining rate-limit wording skips");

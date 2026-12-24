@@ -318,7 +318,7 @@ const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself.
 const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
-const CHINESE_THROTTLE_TEXT = "限流|(?:请求|访问|操作)(?:过于|太|很)?频繁|频繁(?:请求|访问|操作)";
+const CHINESE_THROTTLE_TEXT = "限流|(?:请求|访问|操作)[^，。\\n]{0,4}频繁|频繁[^，。\\n]{0,2}(?:请求|访问|操作)|(?:请求|访问|操作)?(?:频率|频次)(?:过高|太快|超限|限制)";
 export const RATE_LIMIT_TEXT = ENGLISH_THROTTLE_TEXT + "|" + CHINESE_THROTTLE_TEXT;
 const ENGLISH_THROTTLE_RE = new RegExp(ENGLISH_THROTTLE_TEXT, "i");
 const CHINESE_THROTTLE_RE = new RegExp(CHINESE_THROTTLE_TEXT);
