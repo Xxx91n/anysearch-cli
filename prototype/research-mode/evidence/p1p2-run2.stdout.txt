@@ -1,0 +1,349 @@
+searches: 7 | angles: 7 | full reads: 10 | gaps: fetch 已达「每问 10 页」硬上限，角度③（Claude Code / Codex / Cursor 官方文档）只能用检索摘要，无原文全文；m:78/85/88/94 正文有响应截断，仅读到前半
+
+# AI Coding Agent 长期记忆技术路线调研（2025–2026）
+
+## 0. 一句话结论
+
+2025–2026 年这个领域已经**不再争论「要不要记忆」，而是分裂成两条互不兼容的工程路线**：
+
+- **路线 A「文件即记忆」**（商业产品主线）：记忆 = 仓库里可版本化的 Markdown（`AGENTS.md` / `CLAUDE.md` / `.cursor/rules`）+ agent 自己写的本地笔记目录 + 会话内 compaction。**优点是显式、可 review、可 diff、跨厂商可移植；成本是每轮重复注入 token，且要靠人维护。**
+- **路线 B「抽取即记忆」**（开源框架与论文主线）：记忆 = 从历史中抽取的事实/实体图，按相关性检索回来（mem0 向量+LLM 抽取、Zep/Graphiti 双时态知识图谱、Letta 的有状态 runtime）。**优点是自动、可查询历史真值；成本是工程重、延迟更高、抽取质量决定上限。**
+
+学术侧则给出了唯一能证伪的第三条判据：**记忆必须用「跨任务序列 + 遗忘率 + 前后向迁移」来度量**，而不是用对话回忆分数（LoCoMo）冒充。
+
+---
+
+## 1. 角度① 学术：评测口径已经跑在工程前面
+
+| 工作 | 它到底测什么 | 对工程的含义 |
+|---|---|---|
+| **SWE-Bench-CL**（arXiv:2507.00014）【原文已读 m:21】 | 把 SWE-Bench Verified 的 issue 按**时间排序**成序列，让 agent 连续解，衡量经验积累、跨任务迁移、**抗灾难性遗忘**；给出遗忘率、前/后向迁移、工具使用效率、Composite CL Score、CL-F-beta；做了 memory-enabled vs memory-disabled 对照；配套 LangGraph 交互式评测框架 + FAISS 语义记忆模块，代码开源（agents-never-forget） | **这是目前最贴近「编码 agent 长期记忆」的评测范式**：证明「记忆有用」必须表现为后向迁移为正、遗忘为负向改善，而不是「答对了历史问题」 |
+| **LongMemEval**（ICLR 2025）【m:7】 | 五类长期记忆能力 + indexing / retrieval / reading 三阶段分解 | 提供了**归因框架**：记忆系统失败到底是「没存进去」「没检索到」还是「检索到了没读懂」——工程排障必用 |
+| **MemoryArena**【m:16】 | 多会话 agentic 记忆评测；明确指出 **LoCoMo 已饱和 ≠ agentic 场景可用** | 直接否掉了拿 LoCoMo 分数做营销的合法性；多会话+工具调用的记忆是另一个难度量级 |
+| **MemCoder**【m:38】 | 从 commit 历史蒸馏 **intent-to-code** 的结构化长期知识，在 SWE-bench Verified 上验证 | 代表了「**从仓库演化史里挖记忆**」这条被低估的路线：代码库本身就是最干净的长期记忆源 |
+| **Agentic Workflow Context Management (2026)**【m:26】 | 编码 agent 的持久记忆综述视角 | 把「上下文管理」与「长期记忆」区分开：compaction 解决会话内不遗忘，不等于跨会话记忆 |
+
+**关键结论（学术侧）**：
+1. 记忆的收益必须用**迁移与遗忘**度量（SWE-Bench-CL 口径）；用回忆准确率度量会系统性高估。
+2. 记忆的失败要分阶段归因（LongMemEval 口径），否则优化方向全靠猜。
+3. **空白**：没有公开 benchmark 同时覆盖「真实仓库 + 数月时间跨度 + 多 agent 共享记忆 + 记忆冲突消解」。这是 2026 年最明显的研究缺口。
+
+---
+
+## 2. 角度② 开源：三种架构赌注
+
+【以下主要依据 m:76 三强横评、m:88 论文精读、m:94 Graphiti README，均已读；m:78 榜单数据、m:85 编码场景专项只读到前半部分】
+
+| 方案 | 做法 | 优点 | 缺点 | 延迟量级 |
+|---|---|---|---|---|
+| **mem0** | 最简抽象：extract-and-retrieve 记忆层，向量库 + LLM 抽取事实，套在任意 LLM 调用前；可选混合知识图谱 | 集成最轻（"一个下午上线"）、框架支持最广、速度最快 | 只有「相关记忆」列表，无历史真值查询；事实冲突靠覆盖，难以回答「当时是什么」 | p50 ~80ms【m:76】 |
+| **Letta**（MemGPT 路线，arXiv:2310.08560） | 有状态 agent **runtime**：把记忆做成结构化分层（core / archival / recall blocks），agent 自己管理 context paging | 记忆是 agent 的一等公民，可自编辑、可分层治理；长任务连贯性强 | 不是「接上去的库」而是「换 runtime」，迁移成本最高；延迟随层级变化 | 随层级变化【m:76】 |
+| **Zep + Graphiti**（arXiv:2501.13956） | **双时态（bi-temporal）时序知识图谱**：按 episode 增量抽实体与事实，每条边打 4 个时间戳（valid time + transaction time） | 能回答「X 日时为真的命题」，天然处理事实过期与冲突审计；Zep 平台底层，p95 <200ms【m:86】；Graphiti 开源 20k+ stars【m:94】 | 图构建与遍历工程重，成本高于向量；抽取错了会污染结构化图谱 | ~150ms（图遍历）【m:76】 |
+
+**评测口径陷阱（重要）**：mem0 宣称的 ~90% 是**记忆压缩率**，A-Mem 的 85–93% 是**每次记忆操作的 token 消耗**——两者与任务完成率不可横比。任何横评表若把这些数字排在一列，基本不可信。
+
+**开源侧的共识**：需要「数周至数月连贯世界模型」的 agent → Zep/Graphiti；只想给现有 agent 加一层最轻的记忆 → mem0；愿意把 agent 生命周期交给 runtime 管理 → Letta。
+
+---
+
+## 3. 角度③ 商业产品：文件优先 + 自写笔记 + compaction 三层
+
+【本节全部依据检索摘要，未能读到官方原文全文——见第 6 节缺口说明】
+
+**Anthropic（Claude Code）**：官方文档开篇即定调「**每个 Claude Code 会话都从全新上下文窗口开始**」，跨会话靠两套互补机制：`CLAUDE.md`（人写的指令/规则，项目/用户/组织级）+ **auto memory**（Claude 自己写的经验笔记，按仓库作用域、跨 worktree 共享，本地会话默认开启）【m:152 / m:155 / m:163 / m:241 摘要】。存储为纯 Markdown，`/memory` 可查看编辑，`MEMORY.md` 建议 200 行内【m:241】。
+API 侧另有 **memory tool**：给 Claude 一个 `/memories` 目录，由模型主动发起 create/read/update/delete，**你的应用负责真正执行**——即「客户端侧记忆文件系统」，检索是 agent 驱动的，不是向量检索【m:164 / m:167 摘要】。上下文侧有 **compaction** 三件套：按 token 阈值（默认 150,000）、按需、以及 Managed Agents 常开【m:166 / m:168 / m:170 摘要】。
+
+**OpenAI（Codex）**：两层。`AGENTS.md` 是**你写的**，启动时构建一次指令链，全局 `~/.codex/AGENTS.md` → 项目 → 子目录逐层覆盖，默认上限 32 KiB（`project_doc_max_bytes`）【m:206 / m:209 摘要】。**Memories 是默认关闭的**本地召回层，后台把历史会话蒸馏为 summaries / durable entries / recent inputs / supporting evidence，落在 `~/.codex/memories/`（新 profile 用 `memories_v2/`），注入后续会话【m:214 / m:223 / m:231 / m:232 摘要】。提供三级开关：`features.memories`、`memories.use_memories`、`memories.generate_memories`【m:229】；2026-07 的 PR #31804 将其从 experimental 转为 stable，但**保持 `default_enabled: false`**【m:227】。官方明确的态度是：**把 memories 当"有用的召回层"，必需的团队规范仍须写进 AGENTS.md 或入库文档**【m:214】。
+
+**Cursor**：官方规则文档四类——项目规则（`.cursor/rules/*.mdc`，入库、可按路径 glob 限定、可手动调用或按相关性自动注入）、用户规则、团队规则、`AGENTS.md`；并直言「**LLM 在不同补全之间不保留记忆；规则在 prompt 层提供持久可复用上下文，注入到模型上下文起始处**」【m:136 摘要】。自动记忆 Memories 曾于 1.0 引入、1.2 GA，**在 2.1（2025 年 11 月）被移除**，此后 Agent 聊天不再有原生自写记忆，需靠 Rules + MCP memory server 补【m:135 / m:149 / m:137 摘要】。
+
+**三家对照（m:137 摘要）**
+
+| | 你写的指令 | agent 自写的记忆 | 默认状态 |
+|---|---|---|---|
+| Claude Code | `CLAUDE.md`（managed/user/project/local）、`.claude/rules/`、`AGENTS.md` | Auto memory | **开**（本地会话） |
+| Codex | `AGENTS.md`、`AGENTS.override.md` | Memories（`~/.codex/memories/`） | **关**（opt-in） |
+| Cursor | `.cursor/rules/*.mdc`、`AGENTS.md`、User/Team Rules | 2.1 起 Agent 聊天无；仅云端 Automations/Projects 有 | 自动记忆**已移除** |
+
+一个值得注意的共同点：**三家都把「必需规范」和「自动记忆」严格分层**——自动记忆是"召回辅助"，不是"规则载体"。Cursor 干脆把自动记忆删了，Anthropic 保留但可 `/memory` 全量查看，OpenAI 保留但默认关闭并要求用户自己承担开关责任。这背后的教训是：**agent 自写记忆的错误率在工程场景里不可接受到可以替代人工指令**。
+
+---
+
+## 4. 四条载体路线的取舍（综合三角度）
+
+| 载体 | 代表 | 优点 | 缺点 | 适用场景 |
+|---|---|---|---|---|
+| **指令文件**（人写 Markdown） | `AGENTS.md`、`CLAUDE.md`、`.cursor/rules` | 入库可 review/diff、跨厂商可移植（AGENTS.md 已成事实标准）、无检索延迟 | 每轮重复注入（token 成本线性增长）；靠人维护，会腐化；只装"稳定知识" | 团队规范、构建命令、架构约束、踩坑清单 |
+| **agent 自写笔记** | Claude auto memory、Codex Memories | 零人工、能从纠错中学习 | 默认开关各家相反；单机不迁移；不可审计；易积累过期结论 | 个人偏好、本机环境细节、反复被纠正的习惯 |
+| **抽取式记忆层** | mem0 | 集成最轻、最快、框架支持最广 | 无历史真值查询；冲突靠覆盖 | 客服/助手类，通用 LLM 应用加记忆 |
+| **时序知识图谱** | Zep / Graphiti | 双时态可审计、能回答"当时是什么"、抗事实漂移 | 工程重、构建成本高、抽取错误会污染图 | 长周期、需要世界模型一致性的 agent（跨月项目、合规审计） |
+| **上下文压缩/分页** | compaction、MemGPT paging | 长会话不中断 | **不是长期记忆**，有损且会话结束即失效 | 单次超长任务（重构、迁移） |
+
+---
+
+## 5. 选型建议（按场景）
+
+1. **日常编码助手（单人/小团队）**：指令文件打底（`AGENTS.md`，一个仓库一个，保持短）→ 打开厂商自写记忆用于个人偏好 → 不要自建记忆系统。成本最低、收益/复杂度比最高。
+2. **需要跨月一致性的项目 agent**（长期维护、多人协作）：指令文件存"规范"，**Zep/Graphiti 存"决策与历史真值"**——只有双时态能回答「上周我们为什么改掉了这个重试策略」。这是 mem0 的向量检索做不到的。
+3. **要给已有产品加记忆的团队**：先做 LongMemEval 式的**三阶段归因**（存/取/读），再决定上 mem0（轻）还是自建。别先选框架再找问题。
+4. **想衡量「记忆有没有用」**：用 SWE-Bench-CL 口径（遗忘率 + 前后向迁移 + memory-on/off 对照），不要用 LoCoMo 分数。
+5. **不要做的事**：把 secret 写进 memory（OpenAI 文档明确要求不要存敏感信息【m:228 摘要】）；把自动记忆当规则唯一来源（三家官方都反对）；把记忆压缩率当效果指标。
+
+---
+
+## 6. 已读来源（原文全文）
+
+| 句柄 | 来源 | 覆盖内容 |
+|---|---|---|
+| **m:21** | arXiv:2507.00014 — SWE-Bench-CL | 时间序 issue 序列、遗忘/迁移指标、LangGraph + FAISS 记忆模块、Composite CL Score |
+| **m:7** | LongMemEval（ICLR 2025） | 五能力 + indexing/retrieval/reading 三阶段 |
+| **m:16** | MemoryArena | 多会话 agentic 记忆评测；LoCoMo 饱和警告 |
+| **m:26** | Agentic Workflow Context Management (2026) | 编码 agent 持久记忆与上下文管理的边界 |
+| **m:38** | MemCoder | 从 commit 历史蒸馏 intent-to-code 长期知识，SWE-bench Verified |
+| **m:76** | apiscout.dev — Zep vs Mem0 vs Letta（2026） | 三强架构赌注、延迟、查询模型差异、TL;DR 定位 |
+| **m:78** | Best AI Agent Memory Frameworks | 框架榜单/许可/分数（**正文截断，仅前半**） |
+| **m:85** | Mem0 vs Letta vs Zep for Coding Agents | 编码场景专项对比（**正文截断，仅前半**） |
+| **m:94** | Graphiti GitHub README | 开源时序 KG 库定位、20k+ stars、Zep 底层 |
+| **m:88** | Zep/Graphiti 论文精读笔记 | 分层图结构、双时态四时间戳、上下文压缩（**正文截断，仅前半**） |
+
+**仅检索摘要、未读原文（角度③及部分补充）**：m:152 / m:155 / m:163 / m:241（Claude Code memory 官方及解读）、m:164 / m:167（Anthropic memory tool）、m:166 / m:168 / m:170（compaction）、m:136（Cursor Rules 官方）、m:135 / m:137 / m:149（Cursor Memories 移除与三家对照）、m:206 / m:209（Codex AGENTS.md）、m:214 / m:223 / m:227 / m:229 / m:231 / m:232 / m:238（Codex Memories 官方与实现细节）、m:86（Zep 时序 KG 产品页）。
+
+**缺口与未核实项**：
+1. **fetch 已达每问 10 页硬上限（`page_budget`），角度③无一篇原文全文**——所有 Claude Code / Codex / Cursor 细节均来自检索摘要，日期与开关名（如 `compact_20260112`、`memories_v2`）应以官方页面复核。
+2. m:78 / m:85 / m:88 / m:94 因响应截断只读到前半部分，其中 LongMemEval/榜单具体分数未完整核验。
+3. 多个第三方页面称 **Cursor 在 2026 年末更名为/并入 "Grok Build"、官方 rules 文档重定向**（m:140、m:143、m:145）——**未经官方原文核实，报告中未采信**。
+4. 「双时态四时间戳」细节出自论文精读二手笔记（m:88 前半 + m:86），未直达 arXiv:2501.13956 原文。
+5. 未覆盖：MCP 生态里的第三方记忆服务器（官方支持度、鉴权模型）、以及多 agent 共享记忆的一致性方案。
+
+来源
+- https://aclanthology.org/2024.acl-long.747/
+- https://mnemoverse.com/docs/research/ai-memory-landscape-2026
+- https://arxiv.org/html/2402.17753
+- https://arxiv.org/html/2507.05257v4
+- https://proceedings.iclr.cc/paper_files/paper/2025/hash/d813d324dbf0598bbdc9c8e79740ed01-Abstract-Conference.html
+- https://memu.pro/blog/long-term-agent-memory
+- https://arxiv.org/html/2410.10813v2
+- https://mrpeppersdev.github.io/agent-infrastructure-landscape/benchmarks
+- https://arxiv.org/abs/2511.17208
+- https://www.cognee.ai/agent-memory-evaluation-datasets-benchmarks
+- https://arxiv.org/html/2511.17208v2
+- https://arxiv.org/html/2610.05343v1
+- https://arxiv.org/abs/2510.18866
+- https://arxiv.org/html/2601.14287v2
+- https://arxiv.org/html/2510.18866
+- https://arxiv.org/pdf/2602.16313
+- https://arxiv.org/abs/2509.21212
+- https://arxiv.org/html/2602.11243v1
+- https://arxiv.org/pdf/2508.19828v4
+- https://arxiv.org/pdf/2410.10813
+- https://arxiv.org/abs/2507.00014
+- https://medium.com/@mrsandelin/the-first-controlled-benchmark-of-ai-memory-in-coding-agents-8e0bb776d39e
+- http://arxiv.org/pdf/2507.00014
+- https://argosbrain.com/papers/longmemcode-benchmark
+- https://arxiv.org/abs/2510.01353
+- https://baeseokjae.github.io/posts/agentic-workflow-context-management-2026
+- https://ar5iv.labs.arxiv.org/html/2510.01353
+- https://www.stompy.ai/stompy-memory-benchmark-report.pdf
+- https://aclanthology.org/2025.acl-long.964/
+- https://arxiv.org/pdf/2605.12493v1
+- https://arxiv.org/abs/2502.13791
+- https://freedium-mirror.cfd/https://medium.com/@mrsandelin/the-first-controlled-benchmark-of-ai-memory-in-coding-agents-8e0bb776d39e
+- https://aclanthology.org/2025.acl-long.964.pdf
+- https://github.com/TsinghuaC3I/Awesome-Memory-for-Agents
+- https://arxiv.org/abs/2511.13998v1
+- https://bayesiansapien.github.io/cere-bro/agentic-systems/2026-05-13-longmemeval-v2
+- https://arxiv.org/html/2509.09614v1
+- https://arxiv.org/html/2603.13258v1
+- https://arxiv.org/abs/2506.21605
+- https://zeuikli.github.io/cc-workspace-docs/research/papers/2026-04-21-recall-to-forgetting-long-term-memory-benchmark-2604-20006
+- https://proceedings.iclr.cc/paper_files/paper/2025/file/d813d324dbf0598bbdc9c8e79740ed01-Paper-Conference.pdf
+- https://memro.co/blog/longmemeval-benchmark.html
+- https://membase.com/blog/longmemeval-locomo
+- https://xiaowu0162.github.io/long-mem-eval/
+- https://www.youtube.com/watch?v=rhCLhfH4vws&xstg=CAMSBhUDzO3xHw%3D%3D
+- https://www.sentra.app/articles/longmemeval-benchmark
+- https://xiaowu0162.github.io/publications/13_longmemeval/
+- https://github.com/RichardWang11/LongMemEval
+- https://github.com/xiaowu0162/LongMemEval
+- https://medium.com/@membase/longmemeval-and-locomo-how-ai-memory-benchmarks-work-and-how-to-read-the-scores-cb490be5463a
+- https://faultline.ca/wiki-longmemeval.html
+- https://github.com/Fengzdadi/memory-bench-registry/blob/main/benchmarks/longmemeval.yaml
+- https://raw.githubusercontent.com/xiaowu0162/longmemeval/main/README.md
+- https://deepwiki.com/xiaowu0162/LongMemEval/2-benchmark-dataset
+- https://counterparts.ai/benchmarks/longmemeval
+- http://arxiv.org/abs/2410.10813v2
+- https://github.com/Xubqpanda/LongMemEval
+- https://memhouse.org/blog/how-to-read-agent-memory-benchmarks
+- https://mnemoverse.com/docs/research/evaluation/evaluating-agent-memory
+- https://trags.ai/research/benchmarking-memory
+- https://memverdict.com/benchmarks/longmemeval/
+- https://context-core.dev/blogs/benchmarks-honestly-explained
+- https://github.com/xiaowu0162/longmemeval
+- https://podex.burnbar.ai/memory/podex-memory-benchmark-report.pdf
+- https://yash-raw.github.io/Mem-101/landscape/benchmarks/longmemeval/
+- https://memorysync.io/blog/locomo-and-longmemeval-explained
+- https://membase.com/research
+- https://huggingface.co/datasets/MemoryAsModality/LongMemEval-eval
+- https://www.emergentmind.com/topics/locomo-and-longmemeval-_s-benchmarks
+- https://huggingface.co/datasets/MemoryAsModality/LongMemEval/blob/main/README.md
+- https://becomer.net/benchmarks.html
+- https://apiscout.dev/guides/zep-vs-mem0-vs-letta-agent-memory-api-2026
+- https://coworker.ai/blog/mem0-vs-zep-vs-letta
+- https://baeseokjae.github.io/posts/best-ai-agent-memory-frameworks-2026
+- https://futurepicker.com/en/ai-agent-memory-systems-letta-mem0-zep-2026-en
+- https://plur.ai/blog/mem0-vs-letta-vs-zep
+- https://dev.to/xinchen03/mem0-vs-minta-vs-letta-vs-zep-ai-memory-systems-compared-2026-2k86
+- https://baeseokjae.github.io/posts/agent-memory-architecture-guide-2026
+- https://zarviz.com/blog/mem0-vs-zep-vs-letta
+- https://rywalker.com/research/mem0
+- https://dev.to/open-agentic-brain-and-memory/mem0-vs-letta-vs-zep-for-coding-agents-an-honest-comparison-plus-the-coding-specific-option-they-3ofb
+- https://www.getzep.com/ai-agents/temporal-knowledge-graph
+- https://aviavni.github.io/database-learning-path/topics/38-graphrag-agent-memory/reading-zep-graphiti.html
+- https://zzqdeco.github.io/blog/graphiti-zep-temporal-knowledge-graph-agent-memory-paper-reading
+- https://desty.github.io/study-graphrag/en/part3/08-temporal-graphiti
+- https://bits-bytes-nn.github.io/paper-reviews/retrieval-augmented-generation/2025/01/20/zep-a-temporal-knowledge-graph-architecture-for-agent-memory.html
+- https://tin10g.github.io/posts/论文阅读-zep-a-temporal-knowledge-graph-architecture-for-agent-memory
+- https://github.com/aexy-io/graphzep
+- https://gaos6e.github.io/AI-Agent-Engineer/en/agent-memory/03-memory-storage-and-indexing-architecture
+- https://github.com/getzep/graphiti
+- https://github.com/graphrag/graphiti/blob/main/README.md
+- https://arxiv.org/abs/2207.09964
+- https://past.dev/glossary/temporal-knowledge-graph
+- https://www.sciengine.com/doi/10.3778/j.issn.1673-9418.2406089
+- https://doi.org/10.1109/dsc67331.2025.00019
+- https://renezander.com/guides/temporal-knowledge-graph
+- https://arxiv.org/abs/2403.04782
+- https://www.getlockstep.dev/glossary/temporal-knowledge-graph
+- https://hdl.handle.net/11250/2773742
+- https://tokrepo.com/en/workflows/graphiti-temporal-ai-knowledge-graph-zep-1c08f869
+- https://doi.org/10.1016/j.knosys.2024.112454
+- https://callsphere.ai/blog/vw3g-zep-memory-v2-temporal-knowledge-graph-graphiti-2026
+- https://dl.acm.org/doi/10.24963/ijcai.2023/734
+- https://www.slideshare.net/slideshow/a-temporal-knowledge-graph-architecture-for-ai-agent-memory-pdf/279387671
+- https://research-portal.uu.nl/en/publications/towards-temporal-knowledge-graph-embeddings-with-arbitrary-time-p/
+- https://forum.letta.com/t/agent-memory-solutions-letta-vs-mem0-vs-zep-vs-cognee
+- https://arxiv.org/html/2308.02457
+- https://github.com/ever-works/awesome-vector-databases/blob/master/details/temporal-knowledge-graph.md
+- https://www.mdpi.com/2076-3417/14/19/8871
+- https://www.getzep.com/blog/beyond-static-knowledge-graphs
+- https://dl.acm.org/doi/fullHtml/10.1145/3184558.3191637
+- https://www.sentra.app/articles/bi-temporal-ai-memory
+- https://doi.org/10.1109/dsc53577.2021.00047
+- https://ceur-ws.org/Vol-4118/paper6.pdf
+- https://www.cognee.ai/temporal-knowledge-graph
+- https://arxiv.org/html/2403.04782
+- https://ortelian.com/notes/what-is-a-temporal-knowledge-graph
+- https://arxiv.org/abs/2308.02457
+- https://www.emergentmind.com/topics/temporal-knowledge-graphs
+- https://arxiv.org/abs/2512.16487
+- https://hgres.org/hgraph
+- http://fcst.ceaj.org/CN/Y2025/V19/I2/295
+- https://exabase.io/glossary/temporal-knowledge-graph
+- https://superkind.ai/ai-lexicon/temporal-knowledge-graph
+- https://agexs.dev/docs/guides/cursor-memory
+- https://www.cognee.ai/cursor-memory
+- https://cursor.com/cn/docs/rules
+- https://www.maximem.ai/blog/claude-code-memory
+- https://past.dev/blog/cursor-memory
+- https://docs.arantic.com/cursor/rules
+- https://www.knowman.io/guides/cursor-memory
+- https://github.com/ai-infra-curriculum/ai-agent-guidebook/blob/main/guides/cursor/rules-and-context.md
+- https://valta.si/blog/cursor-memory-between-sessions
+- https://noteheld.com/guides/cursor-agents-md
+- https://www.snipara.com/cursor-persistent-memory
+- https://grok.com/help/customization/rules
+- https://cairn.ink/learn/cursor-persistent-memory
+- https://cursor.com/ru/docs/rules
+- https://cursor.com/changelog/0-45-x
+- https://blog.memoryplugin.com/cursor-memory
+- https://portableagentcontext.com/docs/cursor-rules/
+- https://agenticstandardcontact-byte.github.io/agentic-architect/learn/cursor-rules-dotnet.html
+- https://code.claude.com/docs/en/memory
+- https://panchmukesh.in/claude-memory-internals.html
+- https://support.claude.com/en/articles/14553240-give-claude-context-claude-md-and-better-prompts
+- https://www.memorylake.ai/en/blogs/clear-claude-code-memory
+- https://code.claude.com/docs/en/glossary
+- https://code.minimax.cn/docs/techblog/mcode-notes-03-compaction-memory.md
+- https://code.claude.com/docs/en/context-window
+- https://joeyyu23.github.io/claude-code-handbook/en/book2-advanced/17-memory-architecture
+- https://code.claude.com/docs/en/how-claude-code-works
+- https://rememorio.github.io/blog/claude-code/en/memory-layer
+- https://code.claude.com/docs/en/prompt-caching
+- https://roughworks.ca/blog/claude-code-memory
+- https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool
+- https://www.cognee.ai/claude-code-memory
+- https://platform.claude.com/docs/en/build-with-claude/compaction
+- https://diaozxin007.github.io/reading-claude-code/en/memory/03-api-memory-tool.html
+- https://platform.claude.com/docs/en/build-with-claude/compaction-threshold
+- https://moveros.dev/guides/claude-md-vs-claude-code-memory
+- https://platform.claude.com/docs/en/build-with-claude/compaction-on-demand
+- https://dev.to/scottcrawford/why-claude-code-forgets-everything-and-how-to-fix-it-5d58
+- https://www.memorylake.ai/zh/blogs/clear-claude-code-memory
+- https://blog.terenceluk.com/2026/08/claude-memory-explained.html
+- https://platform.claude.com/cookbook/tool-use-context-engineering-context-engineering-tools
+- https://sarthak-r.github.io/learning/lessons/claude-memory.html
+- https://platform.claude.com/docs/en/managed-agents/memory
+- https://aiwiki.ai/wiki/claude_memory/raw
+- https://platform.claude.com/cookbook/tool-use-memory-cookbook
+- https://www.memorylake.ai/en/blogs/what-is-claude-code-auto-memory
+- https://academy.claude.com/courses/give-claude-the-right-context/add-the-memory-tool-to-a-long-running-agent
+- https://www.atlaso.ai/vs/claude-memory
+- https://code.claude.com/docs/en/claude-directory
+- https://code.claude.com/docs/llms.txt
+- https://tomrochette.com/agents/memory/file-based-agent-memory/
+- https://getspace.sh/articles/claude-code-memory
+- https://aiwiki.ai/wiki/claude_memory
+- https://claude.md#use-claude-code-everywhere
+- https://10u.dev/claude-code-memory/
+- https://claude-for.com/guides/how-do-i-set-up-claude-code-memory
+- https://support.claude.com/en/articles/14553240-give-claude-context-claude-md-and-better-prompts.md
+- https://happy-program-zero.github.io/claude-code-memory-claude-md-vs-auto-memory
+- https://github.com/FreekMencke/claude-kb/blob/main/topics/kb-memory.md
+- https://docs.claude.com/en/docs/claude-code/memory
+- https://academy.claude.com/courses/claude-code-101/the-claude-md-file
+- https://www.turboai.dev/blog/claude-code-memory-guide
+- https://www.linkedin.com/pulse/stop-re-explaining-your-code-ai-claude-finally-has-memory-indrani-k-qloke
+- https://softwaredepth.com/ai/claude-code-project-memory
+- https://www.quidproquo.cc/posts/tech/deep-dive/2026-03-28-claude-code-claude-md-agents-md-guide-en
+- https://joeyyu23.github.io/claude-code-handbook/en/book1-getting-started/14-claude-md
+- https://blog.mikecodeur.com/post/claude-code-memory-guide-en
+- https://agentway.dev/en/claudecode/claude-md
+- https://claude-wiki.com/how-claude-remembers-your-project.html
+- https://quidproquo.cc/posts/tech/deep-dive/2026-03-28-claude-code-claude-md-agents-md-guide-en/
+- https://fast.io/resources/claude-code-memory-context-guide
+- https://learn.chatgpt.com/docs/agent-configuration/agents-md
+- https://tokenrip.com/blog/codex-memory
+- https://docs.arantic.com/codex/agents-md
+- https://www.cognee.ai/codex-memory
+- https://learn.chatgpt.com/docs/cli/slash-commands.md
+- https://medium.com/@membase/codex-memory-how-to-add-persistent-memory-to-codex-cli-d372d11dca31
+- https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex.md
+- https://elephant.broker/answers/codex-memory
+- https://learn.chatgpt.com/docs/customization/memories
+- https://membase.com/blog/codex-memory
+- https://learn.chatgpt.com/docs/customization/overview
+- https://memoryrouter.ai/blog/codex-persistent-memory
+- https://learn.chatgpt.com/docs/glossary
+- https://supermemory.ai/guides/codex-memory-across-sessions
+- https://learn.chatgpt.com/docs/config-file/config-reference
+- https://www.a79.ai/articles/does-codex-have-memory
+- https://github.com/openai/codex/blob/main/codex-rs/memories/README.md
+- https://past.dev/blog/codex-memory
+- https://learn.chatgpt.com/docs/config-file/config-reference.md
+- https://blog.memoryplugin.com/does-codex-remember-past-conversations
+- https://kipt.me/guides/codex-memories
+- https://github.com/openai/codex/pull/31804
+- https://note.com/codex_studio/n/n2d89a68794cd?hl=en
+- https://noteheld.com/guides/codex-memory
+- https://help.openai.com/en/articles/8590148-memory-in-chatgpt?silentLogin=done
+- https://safeguard.sh/resources/blog/codex-memories-off-by-default-what-they-store
+- https://traversaal.ai/blog/codex-memory-v2-what-it-remembers-where-it-is-stored-and-how-to-turn-it-on-or-wi
+- https://antiburn.com/guides/codex/features-memories/
+- https://harnessnotes.com/memory
+- https://github.com/openai/codex/issues/19195
+- https://aiopsschool.com/blog/codex-save-context-memory-with-codex-a-complete-guide-codex-memories
+- https://community.openai.com/t/when-will-the-memory-function-be-restored/1445253
+- https://www.memorylake.ai/en/blogs/turn-on-codex-local-memories
+- https://platform.openai.com/codex/customization/memories
+- https://note.com/ai_gyaru_lab/n/nd2ca3b38b1de?hl=en
+- https://kitquarry.com/articles/claude-code-cursor-codex-memory

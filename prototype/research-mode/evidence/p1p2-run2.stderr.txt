@@ -1,0 +1,59 @@
+[session] 6874b7c0-d4b4-412d-8351-7ba4825bd840
+[提示] 无法确定当前项目，不能自动选择最近会话。
+
+[tool: search] {"query":"long-term memory for AI coding agents 2025 paper benchmark","mode":"deep"}
+
+[search: long-term memory for AI coding agents 2025 paper benchmark]
+
+[tool: search] {"query":"agent memory benchmark evaluation LoCoMo LongMemEval 2025 arxiv","mode":"deep"}
+
+[search: agent memory benchmark evaluation LoCoMo LongMemEval 2025 arxiv]
+[result: search]
+[search done]
+[result: search]
+[search done]
+
+[tool: fetch] {"handles":["m:21","m:7","m:26","m:16","m:38"],"maxCharacters":4000}
+[result: fetch]
+
+[tool: search] {"mode":"deep","query":"mem0 vs Zep vs Letta memory architecture open source comparison 2026"}
+
+[search: mem0 vs Zep vs Letta memory architecture open source comparison 2026]
+
+[tool: search] {"mode":"deep","query":"Graphiti temporal knowledge graph memory agent github Zep bitemporal"}
+
+[search: Graphiti temporal knowledge graph memory agent github Zep bitemporal]
+[result: search]
+[search done]
+[result: search]
+[search done]
+
+[tool: fetch] {"handles":["m:76","m:78","m:85","m:94","m:88"],"maxCharacters":4000}
+[result: fetch]
+
+[tool: search] {"mode":"deep","query":"Cursor rules .cursor/rules persistent memory docs AGENTS.md project context"}
+
+[search: Cursor rules .cursor/rules persistent memory docs AGENTS.md project context]
+
+[tool: search] {"mode":"deep","query":"Anthropic Claude Code memory CLAUDE.md documentation compaction Anthropic memory tool API"}
+
+[search: Anthropic Claude Code memory CLAUDE.md documentation compaction Anthropic memory tool API]
+[result: search]
+[search done]
+[result: search]
+[search done]
+[anysearch] summary rebuild for anchor 25 did not complete: some recorded sources were replaced and their line has no current version; the recorded material is over the 12000-character budget, so part of it was not included; this session has no stored user turn, so the original task cannot be recovered
+
+[tool: fetch] {"handles":["m:152","m:164","m:174","m:136","m:137"],"maxCharacters":4000}
+[result: fetch]
+[anysearch] summary rebuild for anchor 26 did not complete: some recorded sources were replaced and their line has no current version; the recorded material is over the 12000-character budget, so part of it was not included; this session has no stored user turn, so the original task cannot be recovered
+
+[tool: search] {"mode":"deep","query":"OpenAI Codex AGENTS.md memories feature docs persistent context between sessions"}
+
+[search: OpenAI Codex AGENTS.md memories feature docs persistent context between sessions]
+[result: search]
+[search done]
+[summary] anchor 25 still suspended (incomplete): some recorded sources were replaced and their line has no current version; the recorded material is over the 12000-character budget, so part of it was not included; this session has no stored user turn, so the original task cannot be recovered
+[summary] anchor 26 still suspended (incomplete): some recorded sources were replaced and their line has no current version; the recorded material is over the 12000-character budget, so part of it was not included; this session has no stored user turn, so the original task cannot be recovered
+[usage] memory-summary calls=7 in=43760 out=33650 total=79458 costUsd=0 MISSING=summary cost (estimated)
+[usage] memory-adjudication calls=6 in=11513 out=350 total=16343 costUsd=0 MISSING=adjudication cost (estimated)

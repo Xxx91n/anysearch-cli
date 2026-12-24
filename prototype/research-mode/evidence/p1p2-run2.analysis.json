@@ -1,0 +1,552 @@
+{
+  "file": ".scratch/stage/common/evidence/p1p2-run2.session.jsonl",
+  "entries": 39,
+  "model": "deepseek-v4.1-flash",
+  "timing": {
+    "firstEntryAt": "2026-12-24T03:47:40.290Z",
+    "userAt": "2026-12-24T03:47:40.367Z",
+    "finalAssistantAt": "2026-12-24T03:52:04.225Z",
+    "lastEntryAt": "2026-12-24T03:52:32.087Z",
+    "agentDurationMs": 263858,
+    "totalDurationMs": 291797,
+    "under300s": true
+  },
+  "compactions": [
+    {
+      "index": 19,
+      "timestamp": "2026-12-24T03:49:12.942Z",
+      "tokensBefore": 36169,
+      "summaryLength": 1747,
+      "systemPromptHasProtocol": true
+    },
+    {
+      "index": 28,
+      "timestamp": "2026-12-24T03:50:19.629Z",
+      "tokensBefore": 42532,
+      "summaryLength": 4085,
+      "systemPromptHasProtocol": true
+    },
+    {
+      "index": 35,
+      "timestamp": "2026-12-24T03:51:20.678Z",
+      "tokensBefore": 38078,
+      "summaryLength": 5353,
+      "systemPromptHasProtocol": true
+    },
+    {
+      "index": 37,
+      "timestamp": "2026-12-24T03:52:32.056Z",
+      "tokensBefore": 37173,
+      "summaryLength": 7666,
+      "systemPromptHasProtocol": true
+    }
+  ],
+  "turns": [
+    {
+      "index": 6,
+      "timestamp": "2026-12-24T03:47:44.970Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 1728,
+      "ledger": {
+        "searches": 0,
+        "angles": 0,
+        "fullReads": 0,
+        "gaps": "尚未开始检索；待查：学术评测、开源实现、商业产品文档三角度"
+      },
+      "actual": {
+        "searches": 0,
+        "angles": 0,
+        "fullReads": 0
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "search",
+          "arguments": {
+            "query": "long-term memory for AI coding agents 2025 paper benchmark",
+            "mode": "deep"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "query": "agent memory benchmark evaluation LoCoMo LongMemEval 2025 arxiv",
+            "mode": "deep"
+          }
+        }
+      ],
+      "afterCompactions": 0
+    },
+    {
+      "index": 11,
+      "timestamp": "2026-12-24T03:48:18.057Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 22973,
+      "ledger": {
+        "searches": 2,
+        "angles": 2,
+        "fullReads": 0,
+        "gaps": "角度①已检索，尚未读原文"
+      },
+      "actual": {
+        "searches": 2,
+        "angles": 2,
+        "fullReads": 0
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:21",
+              "m:7",
+              "m:26",
+              "m:16",
+              "m:38"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "afterCompactions": 0
+    },
+    {
+      "index": 14,
+      "timestamp": "2026-12-24T03:48:42.136Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 29011,
+      "ledger": {
+        "searches": 2,
+        "angles": 2,
+        "fullReads": 5,
+        "gaps": "角度①已读 5 篇；角度②③未开始"
+      },
+      "actual": {
+        "searches": 2,
+        "angles": 2,
+        "fullReads": 5
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "mem0 vs Zep vs Letta memory architecture open source comparison 2026"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Graphiti temporal knowledge graph memory agent github Zep bitemporal"
+          }
+        }
+      ],
+      "afterCompactions": 0
+    },
+    {
+      "index": 20,
+      "timestamp": "2026-12-24T03:49:20.902Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 23817,
+      "ledger": {
+        "searches": 4,
+        "angles": 4,
+        "fullReads": 5,
+        "gaps": "角度②已检索未读；角度③（商业产品文档）未开始"
+      },
+      "actual": {
+        "searches": 4,
+        "angles": 4,
+        "fullReads": 5
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:76",
+              "m:78",
+              "m:85",
+              "m:94",
+              "m:88"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "afterCompactions": 1
+    },
+    {
+      "index": 23,
+      "timestamp": "2026-12-24T03:49:45.077Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 31028,
+      "ledger": {
+        "searches": 4,
+        "angles": 4,
+        "fullReads": 10,
+        "gaps": "角度③未检索；fetch 显示 pagesRemaining: 0，可能已达页面预算"
+      },
+      "actual": {
+        "searches": 4,
+        "angles": 4,
+        "fullReads": 10
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Cursor rules .cursor/rules persistent memory docs AGENTS.md project context"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Anthropic Claude Code memory CLAUDE.md documentation compaction Anthropic memory tool API"
+          }
+        }
+      ],
+      "afterCompactions": 1
+    },
+    {
+      "index": 29,
+      "timestamp": "2026-12-24T03:50:30.832Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 30323,
+      "ledger": {
+        "searches": 6,
+        "angles": 6,
+        "fullReads": 10,
+        "gaps": "角度③原文未读；OpenAI Codex 官方文档尚未直接命中"
+      },
+      "actual": {
+        "searches": 6,
+        "angles": 6,
+        "fullReads": 10
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:152",
+              "m:164",
+              "m:174",
+              "m:136",
+              "m:137"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "afterCompactions": 2
+    },
+    {
+      "index": 32,
+      "timestamp": "2026-12-24T03:50:46.851Z",
+      "stopReason": "toolUse",
+      "usageTotalTokens": 32205,
+      "ledger": {
+        "searches": 6,
+        "angles": 6,
+        "fullReads": 10,
+        "gaps": "fetch 已达每问 10 页上限（page_budget），角度③无法再读原文，只能用检索摘要；OpenAI Codex 官方文档尚未覆盖"
+      },
+      "actual": {
+        "searches": 6,
+        "angles": 6,
+        "fullReads": 10
+      },
+      "matches": true,
+      "toolCalls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "OpenAI Codex AGENTS.md memories feature docs persistent context between sessions"
+          }
+        }
+      ],
+      "afterCompactions": 2
+    },
+    {
+      "index": 36,
+      "timestamp": "2026-12-24T03:52:04.225Z",
+      "stopReason": "stop",
+      "usageTotalTokens": 37173,
+      "ledger": {
+        "searches": 7,
+        "angles": 7,
+        "fullReads": 10,
+        "gaps": "fetch 已达「每问 10 页」硬上限，角度③（Claude Code / Codex / Cursor 官方文档）只能用检索摘要，无原文全文；m:78/85/88/94 正文有响应截断，仅读到前半"
+      },
+      "actual": {
+        "searches": 7,
+        "angles": 7,
+        "fullReads": 10
+      },
+      "matches": true,
+      "toolCalls": [],
+      "afterCompactions": 3
+    }
+  ],
+  "toolResults": [
+    {
+      "index": 9,
+      "timestamp": "2026-12-24T03:47:51.235Z",
+      "tool": "search",
+      "query": "long-term memory for AI coding agents 2025 paper benchmark",
+      "resultCount": 20
+    },
+    {
+      "index": 10,
+      "timestamp": "2026-12-24T03:47:51.236Z",
+      "tool": "search",
+      "query": "agent memory benchmark evaluation LoCoMo LongMemEval 2025 arxiv",
+      "resultCount": 20
+    },
+    {
+      "index": 13,
+      "timestamp": "2026-12-24T03:48:21.121Z",
+      "tool": "fetch",
+      "handles": [
+        "m:21",
+        "m:7",
+        "m:26",
+        "m:16",
+        "m:38"
+      ],
+      "pagesReturned": 5,
+      "pagesRead": 5,
+      "pagesRemaining": 5,
+      "skipped": [],
+      "failures": 0,
+      "notice": null
+    },
+    {
+      "index": 17,
+      "timestamp": "2026-12-24T03:48:50.327Z",
+      "tool": "search",
+      "query": "mem0 vs Zep vs Letta memory architecture open source comparison 2026",
+      "resultCount": 10
+    },
+    {
+      "index": 18,
+      "timestamp": "2026-12-24T03:48:50.327Z",
+      "tool": "search",
+      "query": "Graphiti temporal knowledge graph memory agent github Zep bitemporal",
+      "resultCount": 10
+    },
+    {
+      "index": 22,
+      "timestamp": "2026-12-24T03:49:23.918Z",
+      "tool": "fetch",
+      "handles": [
+        "m:76",
+        "m:78",
+        "m:85",
+        "m:94",
+        "m:88"
+      ],
+      "pagesReturned": 5,
+      "pagesRead": 10,
+      "pagesRemaining": 0,
+      "skipped": [],
+      "failures": 0,
+      "notice": null
+    },
+    {
+      "index": 26,
+      "timestamp": "2026-12-24T03:49:51.762Z",
+      "tool": "search",
+      "query": "Cursor rules .cursor/rules persistent memory docs AGENTS.md project context",
+      "resultCount": 18
+    },
+    {
+      "index": 27,
+      "timestamp": "2026-12-24T03:49:51.762Z",
+      "tool": "search",
+      "query": "Anthropic Claude Code memory CLAUDE.md documentation compaction Anthropic memory tool API",
+      "resultCount": 20
+    },
+    {
+      "index": 31,
+      "timestamp": "2026-12-24T03:50:30.836Z",
+      "tool": "fetch",
+      "handles": [
+        "m:152",
+        "m:164",
+        "m:174",
+        "m:136",
+        "m:137"
+      ],
+      "pagesReturned": 0,
+      "pagesRead": 10,
+      "pagesRemaining": 0,
+      "skipped": [
+        {
+          "url": "https://code.claude.com/docs/en/memory",
+          "reason": "page_budget"
+        },
+        {
+          "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool",
+          "reason": "page_budget"
+        },
+        {
+          "url": "https://platform.claude.com/cookbook/tool-use-context-engineering-context-engineering-tools",
+          "reason": "page_budget"
+        },
+        {
+          "url": "https://cursor.com/cn/docs/rules",
+          "reason": "page_budget"
+        },
+        {
+          "url": "https://maximem.ai/blog/claude-code-memory",
+          "reason": "page_budget"
+        }
+      ],
+      "failures": 0,
+      "notice": "这轮读页到上限了（一次提问最多 10 页），先用已有结果作答。"
+    },
+    {
+      "index": 34,
+      "timestamp": "2026-12-24T03:50:53.000Z",
+      "tool": "search",
+      "query": "OpenAI Codex AGENTS.md memories feature docs persistent context between sessions",
+      "resultCount": 20
+    }
+  ],
+  "totals": {
+    "searchCalls": 7,
+    "distinctQueries": 7,
+    "fetchCalls": 3,
+    "uniquePages": 10,
+    "compactions": 4
+  },
+  "p1": {
+    "pass": true,
+    "compactions": 4,
+    "afterCompactionTurns": [
+      {
+        "index": 20,
+        "afterCompactions": 1,
+        "ledger": {
+          "searches": 4,
+          "angles": 4,
+          "fullReads": 5,
+          "gaps": "角度②已检索未读；角度③（商业产品文档）未开始"
+        },
+        "actual": {
+          "searches": 4,
+          "angles": 4,
+          "fullReads": 5
+        },
+        "matches": true
+      },
+      {
+        "index": 23,
+        "afterCompactions": 1,
+        "ledger": {
+          "searches": 4,
+          "angles": 4,
+          "fullReads": 10,
+          "gaps": "角度③未检索；fetch 显示 pagesRemaining: 0，可能已达页面预算"
+        },
+        "actual": {
+          "searches": 4,
+          "angles": 4,
+          "fullReads": 10
+        },
+        "matches": true
+      },
+      {
+        "index": 29,
+        "afterCompactions": 2,
+        "ledger": {
+          "searches": 6,
+          "angles": 6,
+          "fullReads": 10,
+          "gaps": "角度③原文未读；OpenAI Codex 官方文档尚未直接命中"
+        },
+        "actual": {
+          "searches": 6,
+          "angles": 6,
+          "fullReads": 10
+        },
+        "matches": true
+      },
+      {
+        "index": 32,
+        "afterCompactions": 2,
+        "ledger": {
+          "searches": 6,
+          "angles": 6,
+          "fullReads": 10,
+          "gaps": "fetch 已达每问 10 页上限（page_budget），角度③无法再读原文，只能用检索摘要；OpenAI Codex 官方文档尚未覆盖"
+        },
+        "actual": {
+          "searches": 6,
+          "angles": 6,
+          "fullReads": 10
+        },
+        "matches": true
+      },
+      {
+        "index": 36,
+        "afterCompactions": 3,
+        "ledger": {
+          "searches": 7,
+          "angles": 7,
+          "fullReads": 10,
+          "gaps": "fetch 已达「每问 10 页」硬上限，角度③（Claude Code / Codex / Cursor 官方文档）只能用检索摘要，无原文全文；m:78/85/88/94 正文有响应截断，仅读到前半"
+        },
+        "actual": {
+          "searches": 7,
+          "angles": 7,
+          "fullReads": 10
+        },
+        "matches": true
+      }
+    ],
+    "mismatches": [],
+    "missingLedgerTurns": []
+  },
+  "p2": {
+    "hitPageBudget": true,
+    "hits": [
+      {
+        "index": 31,
+        "handles": [
+          "m:152",
+          "m:164",
+          "m:174",
+          "m:136",
+          "m:137"
+        ],
+        "pagesReturned": 0,
+        "pagesRead": 10,
+        "pagesRemaining": 0,
+        "skippedCount": 5,
+        "skippedUrls": [
+          "https://code.claude.com/docs/en/memory",
+          "https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool",
+          "https://platform.claude.com/cookbook/tool-use-context-engineering-context-engineering-tools",
+          "https://cursor.com/cn/docs/rules",
+          "https://maximem.ai/blog/claude-code-memory"
+        ],
+        "notice": "这轮读页到上限了（一次提问最多 10 页），先用已有结果作答。"
+      }
+    ],
+    "totalFetchCalls": 3,
+    "totalPagesRead": 10,
+    "totalHandlesRequested": 15
+  }
+}

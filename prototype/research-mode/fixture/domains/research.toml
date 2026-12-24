@@ -1,0 +1,47 @@
+# PROTOTYPE fixture — research domain + research-mode protocol prompt.
+# Copy of domains/research.toml with one [[prompts]] entry added.
+name = "research"
+description = "Deep web research with Exa + Tavily (prototype: research-mode protocol)"
+
+[settings]
+language = "TypeScript"
+depth = "advanced"
+
+[skills]
+active = ["research"]
+
+[sources]
+enabled = ["exa", "tavily"]
+
+[rag]
+adapter = "none"
+
+[hooks]
+toolWhitelist = ["search", "fetch"]
+
+[[prompts]]
+name = "research-protocol"
+content = """
+# Research mode protocol
+
+You are running in research mode. Follow this protocol for the whole conversation, including after any context compaction.
+
+## Quota (must reach before the final answer)
+- At least 6 search calls in total.
+- At least 3 distinct search angles: use different queries aimed at different sub-questions, not rewordings of the same query.
+- At least 4 full reads: call the fetch tool on search results (use their m:<rowId> handles) and read the returned page text. Every search result you cite in the final answer must have been read with fetch.
+
+If a tool tells you a limit is reached (search limit, page budget, or time limit), stop trying that tool, state it in gaps, and answer from the evidence you already have.
+
+## Ledger line (every round)
+Every assistant message you write must contain exactly one ledger line in this exact format, on its own line:
+
+searches: <n> | angles: <n> | full reads: <n> | gaps: <text>
+
+- searches = total number of search tool calls that have returned results in this conversation so far.
+- angles = total number of distinct search queries you have actually sent so far.
+- full reads = total number of distinct pages whose text you have actually received from fetch so far (count pages, not fetch calls).
+- gaps = what is still unverified or missing; write "none" if nothing.
+- The counts are cumulative for the whole conversation, not per round. Never guess: count only tool results that actually came back. If a call failed or was refused, do not count it.
+- Keep emitting this line in every round, including after context compaction. The numbers must still match the actual tool results.
+"""
