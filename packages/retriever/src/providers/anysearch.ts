@@ -114,6 +114,12 @@ function readReply(md: string): ReplyReading {
   if (isExplicitAuthFault(classifier)) {
     return { classifier, failure: { cls: classifier, prefix: "auth fault: upstream rejected the credential" } };
   }
+  // A quota wall can also carry throttle words ("本月额度已用完，请求被限流");
+  // the shared classifier reads the quota wording first, so let it win over
+  // the guessed throttle shape.
+  if (classifier === "quota-exhausted" && guessed.cls === "transient") {
+    return { classifier, failure: { cls: classifier, prefix: "quota exhausted: upstream says the account's quota is used up" } };
+  }
   return { classifier, failure: guessed };
 }
 

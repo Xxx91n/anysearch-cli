@@ -77,11 +77,14 @@ const cases: Array<[string, string]> = [
   // a 429 status; the rate-limit wording still classifies transient.
   ["Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.", "transient"],
   // The throttle wording is shared with the AnySearch adapter: Chinese notices
-  // classify transient too, not unknown.
+  // classify transient too, not unknown. A quota wall that also says 限流/频繁
+  // stays quota-exhausted; English throttle wording still outranks quota words.
   ["Error: 请求过于频繁，请稍后再试", "transient"],
   ["Error: 访问频繁，请稍后再试", "transient"],
+  ["Error: 请求被限流，请稍后再试", "transient"],
+  ["Error: 您的账号已被限流", "transient"],
   ["Error: 本月剩余额度 3 次，已触发限流", "transient"],
-  // A bare 频繁 or 限流 would also match quota walls; the shared wording stays explicit.
+  ["Error: Too many requests: daily quota reached for this key, retry after 60s", "transient"],
   ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
   ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is

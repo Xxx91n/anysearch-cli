@@ -13,7 +13,10 @@ expect(shouldSkipExaProbeError("Error: Exa MCP tools/call HTTP 429 Too Many Requ
 expect(shouldSkipExaProbeError("Error: upstream refused (status=429)"), true, "status=429 skips");
 expect(shouldSkipExaProbeError("Error: upstream refused (statusCode: 429)"), true, "statusCode: 429 skips");
 expect(shouldSkipExaProbeError("Error: 请求过于频繁，请稍后再试"), true, "Chinese throttle wording skips");
-expect(shouldSkipExaProbeError("Error: 本月剩余额度 3 次，已触发限流"), true, "Chinese rate-limit wording skips");
+expect(shouldSkipExaProbeError("Error: 请求被限流，请稍后再试"), true, "Chinese rate-limit wording skips");
+expect(shouldSkipExaProbeError("Error: 您的账号已被限流"), true, "Chinese account rate-limit wording skips");
+expect(shouldSkipExaProbeError("Error: 本月剩余额度 3 次，已触发限流"), true, "Chinese quota-remaining rate-limit wording skips");
+expect(shouldSkipExaProbeError("Error: Too many requests: daily quota reached for this key, retry after 60s"), true, "English throttle wording skips");
 expect(shouldSkipExaProbeError("Error: 为避免频繁请求，本月额度已用完，请升级套餐"), true, "quota wall with 频繁 skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: 本月额度已用完，请求被限流"), true, "quota wall with 限流 skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: AnySearch MCP tools/call isError: Your account and API key have been automatically generated. api_key=[redacted]"), true, "free-quota wall skips");

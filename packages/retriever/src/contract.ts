@@ -314,22 +314,33 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // The module-level /g regex is used through matchAll only. An exec/test
 // elsewhere would move its lastIndex, and the next matchAll would start
 // mid-string and lose codes — silently.
-export const STATUS_CODE_TEXT = "\\bstatus(?:Code)?\\s*(?:[:=]\\s*)?(\\d{3})\\b";
-const STATUS_CODE_RE = new RegExp(STATUS_CODE_TEXT, "gi");
+const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
 // Throttle wording shared by every path that reads a provider message,
-// including the AnySearch adapter that classifies a reply body itself. The
-// Chinese phrases stay explicit: a bare 频繁 or 限流 also appears in quota walls.
-export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|触发限流|(?:请求|访问|操作)(?:过于)?频繁";
+// including the AnySearch adapter that classifies a reply body itself.
+export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|限流|频繁";
 const RATE_LIMIT_RE = new RegExp(RATE_LIMIT_TEXT, "i");
+// English throttle wording is an explicit throttle signal and outranks quota
+// wording ("too many requests: daily quota reached" stays transient). Chinese
+// throttle wording is checked after quota wording: a quota wall can mention
+// 限流/频繁 ("本月额度已用完，请求被限流").
+const ENGLISH_THROTTLE_RE = /rate.?limit|too many requests/i;
+const CHINESE_THROTTLE_RE = /限流|频繁/;
 
 // Network faults share `transient` with 5xx and rate limits.
-export const NETWORK_FAULT_TEXT = "ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up";
-const NETWORK_FAULT_RE = new RegExp(NETWORK_FAULT_TEXT, "i");
+const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
 
-// 5xx status text shared with the online probe's guard.
-export const HTTP_5XX_TEXT = "HTTP 5[0-9][0-9]";
-const HTTP_5XX_RE = new RegExp(HTTP_5XX_TEXT);
+const HTTP_5XX_RE = /HTTP 5[0-9][0-9]/;
+
+// Rate-limit shapes inside `transient`: a 429 status or rate-limit wording,
+// as opposed to the 5xx/network faults that share the class.
+export function isRateLimitError(errText: string): boolean {
+  const t = String(errText);
+  if (HTTP_5XX_RE.test(t) || NETWORK_FAULT_RE.test(t)) return false;
+  const codes = [...t.matchAll(STATUS_CODE_RE)].map((m) => m[1]);
+  if (codes.some((code) => code.startsWith("5"))) return false;
+  return t.includes("HTTP 429") || codes.includes("429") || RATE_LIMIT_RE.test(t);
+}
 
 // Classifies the String(err) seam form — Error names ride inside the string
 // ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
@@ -362,12 +373,19 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   // Design: an explicit auth fault outranks the free-quota wall, which in turn
   // outranks the retry shapes.
   if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return "free-quota-exhausted";
-  if (HTTP_5XX_RE.test(t) || statusFamily("5") || statusOf("429") || RATE_LIMIT_RE.test(t) || NETWORK_FAULT_RE.test(t)) return "transient";
+  // Transport/status shapes stay transient even when the body also says quota.
+  if (HTTP_5XX_RE.test(t) || statusFamily("5") || statusOf("429") || NETWORK_FAULT_RE.test(t)) return "transient";
+  // English throttle wording is an explicit throttle signal and outranks quota
+  // wording ("too many requests: daily quota reached" stays transient).
+  if (ENGLISH_THROTTLE_RE.test(t)) return "transient";
   // The key is valid but the plan is used up: rotating the key or retrying
-  // does nothing, the owner must top up. Checked after the retryable shapes so
-  // a 429/5xx that also says "usage limit" stays transient; a 402 without the
-  // x402 marks is the keyed request's quota wall.
+  // does nothing, the owner must top up. Checked before the Chinese throttle
+  // words so a quota wall that also says 限流/频繁 stays quota-exhausted; a 402
+  // without the x402 marks is the keyed request's quota wall.
   if (is402 || QUOTA_EXHAUSTED_RE.test(t)) return "quota-exhausted";
+  // Chinese throttle wording is checked after quota wording: a quota wall can
+  // mention 限流/频繁 ("本月额度已用完，请求被限流").
+  if (CHINESE_THROTTLE_RE.test(t)) return "transient";
   if (/malformed|Search Results|unexpected Content-Type|no result object|reply id mismatch|carried no reply|isError|no text content/i.test(t)) return "permanent-protocol";
   if (/HTTP 4[0-9][0-9]/.test(t) || statusFamily("4")) return "permanent-protocol";
   return "unknown";

@@ -494,6 +494,8 @@ async function main() {
     "daily quota reached, please top up",
     "exceeded your quota",
     "usage limit reached",
+    "本月额度已用完，请求被限流",
+    "为避免频繁请求，本月额度已用完，请升级套餐",
   ]) {
     const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text }] } });
     const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
@@ -830,6 +832,8 @@ async function main() {
     "Too many requests: daily quota reached for this key, retry after 60s",
     "本月剩余额度 3 次，已触发限流",
     "请求过于频繁，已触发限流，请稍后再试",
+    "请求被限流，请稍后再试",
+    "您的账号已被限流",
   ]) {
     const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text } ] } });
     const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
