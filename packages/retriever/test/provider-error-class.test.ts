@@ -1,7 +1,7 @@
 // provider-error-class taxonomy — eval artifacts record an
 // error CATEGORY beside the failed flag, never the flag alone. Table-driven
 // over the String(err) seam form ("Name: message").
-import { classifyProviderError, isRateLimitError, providerErrorClassOf, providerErrorText, retryAfterSeconds, withProviderErrorClass } from "../src/contract";
+import { classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, withProviderErrorClass } from "../src/contract";
 import { keylessLimitErrorFromEnvelope } from "@tavily/core";
 
 let passed = 0, failed = 0;
@@ -76,6 +76,10 @@ const cases: Array<[string, string]> = [
   // Exa's free MCP rate limit can arrive as HTTP 200 + isError text instead of
   // a 429 status; the rate-limit wording still classifies transient.
   ["Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.", "transient"],
+  // The throttle wording is shared with the AnySearch adapter: Chinese notices
+  // classify transient too, not unknown.
+  ["Error: 请求过于频繁，请稍后再试", "transient"],
+  ["Error: 本月剩余额度 3 次，已触发限流", "transient"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is
   // transient — the key is valid; retry later.
   ["Error: AnySearch MCP tools/call rate limited: upstream returned a rate-limit/quota notice instead of results (retry later)", "transient"],
@@ -142,20 +146,6 @@ function expectValue<T>(got: T, want: T, label: string) {
   // The seam appends the SDK's own value; a number the body mentioned first
   // must not win over it.
   expectValue(retryAfterSeconds("Error: body said retry after 2 seconds (retry-after=3600)"), 3600, "the appended SDK wait outranks the body text");
-}
-
-// The online probe skips rate-limit shapes inside `transient` while keeping
-// 5xx/connection faults red.
-{
-  const exaIsError = "Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.";
-  expectValue(isRateLimitError(exaIsError), true, "Exa's isError rate-limit text reads as a rate limit");
-  expectValue(isRateLimitError("Error: Exa MCP tools/call HTTP 429 Too Many Requests"), true, "HTTP 429 reads as a rate limit");
-  expectValue(isRateLimitError("Error: upstream refused (status=429)"), true, "status=429 reads as a rate limit");
-  expectValue(isRateLimitError("Error: AnySearch MCP tools/call rate limited: upstream returned a rate-limit notice instead of results"), true, "rate-limit wording reads as a rate limit");
-  expectValue(isRateLimitError("Error: Exa MCP tools/call HTTP 500 Internal Server Error"), false, "5xx stays out of the rate-limit skip");
-  expectValue(isRateLimitError("Error: upstream exploded (status=503)"), false, "status=503 stays out of the rate-limit skip");
-  expectValue(isRateLimitError("TypeError: fetch failed"), false, "a connection fault stays out of the rate-limit skip");
-  expectValue(isRateLimitError("Error: Exa MCP tools/call isError: query too short"), false, "a protocol error stays out of the rate-limit skip");
 }
 
 // #717: the old `\s*[:=]?\s*` shape was quadratic when the separator was

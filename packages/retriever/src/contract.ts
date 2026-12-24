@@ -316,38 +316,13 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // would start mid-string and lose codes — silently.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
-// The retry shapes inside `transient`. Rate-limit wording and network faults
-// share the class with 5xx; the online probe skips the rate-limit shapes (an
-// external throttle is not code breakage) while keeping 5xx/connection faults
-// red.
-const RATE_LIMIT_RE = /rate.?limit|too many requests/i;
+// Throttle wording shared by every path that reads a provider message,
+// including the AnySearch adapter that classifies a reply body itself.
+export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|限流|频繁";
+const RATE_LIMIT_RE = new RegExp(RATE_LIMIT_TEXT, "i");
+
+// Network faults share `transient` with 5xx and rate limits.
 const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
-
-function statusMatchers(t: string) {
-  const http = (code: string) => t.includes("HTTP " + code);
-  // An SDK keeps the status on the error object, so providerErrorText writes it
-  // into the text as `status=<n>`; read that form too, not just "HTTP 403".
-  const codes = new Set<string>();
-  for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
-  const statusOf = (code: string) => http(code) || codes.has(code);
-  // The structured status for a whole family (`status=500` is a 5xx).
-  const statusFamily = (lead: string) => {
-    for (const code of codes) if (code[0] === lead) return true;
-    return false;
-  };
-  return { statusOf, statusFamily };
-}
-
-// Rate-limit shapes inside `transient`: a 429 status or rate-limit wording,
-// as opposed to the 5xx/network faults that share the class. The online probe
-// skips these (an external throttle is not code breakage) while keeping
-// 5xx/connection failures red.
-export function isRateLimitError(errText: string): boolean {
-  const t = String(errText);
-  const { statusOf, statusFamily } = statusMatchers(t);
-  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || NETWORK_FAULT_RE.test(t)) return false;
-  return statusOf("429") || RATE_LIMIT_RE.test(t);
-}
 
 // Classifies the String(err) seam form — Error names ride inside the string
 // ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
@@ -359,7 +334,17 @@ export function isRateLimitError(errText: string): boolean {
 export function classifyProviderError(errText: string, providerErrorClass?: ProviderErrorClass): ProviderErrorClass {
   if (providerErrorClass && providerErrorClass !== "unknown") return providerErrorClass;
   const t = String(errText);
-  const { statusOf, statusFamily } = statusMatchers(t);
+  const http = (code: string) => t.includes("HTTP " + code);
+  // An SDK keeps the status on the error object, so providerErrorText writes it
+  // into the text as `status=<n>`; read that form too, not just "HTTP 403".
+  const codes = new Set<string>();
+  for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
+  const statusOf = (code: string) => http(code) || codes.has(code);
+  // The structured status for a whole family (`status=500` is a 5xx).
+  const statusFamily = (lead: string) => {
+    for (const code of codes) if (code[0] === lead) return true;
+    return false;
+  };
   const is402 = statusOf("402") || /payment required/i.test(t);
   // A 402 is one of two things: the x402 payment challenge means no key was
   // sent, while the standard envelope means the key is valid but out of

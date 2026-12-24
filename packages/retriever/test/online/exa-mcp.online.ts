@@ -4,7 +4,9 @@
 // EXA_API_KEY（在线车道可能给别的探针配了 key）。
 
 import { createExaProvider } from "../../src/providers/exa";
-import { classifyProviderError, isRateLimitError, providerErrorText } from "../../src/contract";
+import { classifyProviderError, providerErrorText, RATE_LIMIT_TEXT } from "../../src/contract";
+
+const RATE_LIMIT_RE = new RegExp(RATE_LIMIT_TEXT, "i");
 
 let passed = 0, failed = 0;
 function assert(cond: boolean, msg: string) {
@@ -15,14 +17,15 @@ function assert(cond: boolean, msg: string) {
 async function main() {
   const provider = createExaProvider("");
   assert(provider.modes.join(",") === "fast,index,deep", "the probe drives the free-quota arm, not the REST one");
-  // 额度墙和对端限流不算代码坏：仓库的分类器已经认得这些回法（402 / 额度文案 /
-  // 429 / 限流文案），别再拿错误串字面对。其余（协议错、5xx、连不上）照旧算红。
+  // 额度墙和对端限流不算代码坏：分类器判出额度墙，或 transient 里命中限流文案 /
+  // 429（且不是 5xx）就跳过。其余（协议错、5xx、连不上）照旧算红。
   const env = await provider
     .search({ query: "cloudflare workers", mode: "fast", maxResults: 3 }, AbortSignal.timeout(30000))
     .catch((error: unknown) => {
       const text = providerErrorText(error);
       const cls = classifyProviderError(text);
-      if (cls === "free-quota-exhausted" || cls === "quota-exhausted" || (cls === "transient" && isRateLimitError(text))) return null;
+      const rateLimited = cls === "transient" && !/HTTP 5[0-9][0-9]/.test(text) && (/HTTP 429/.test(text) || RATE_LIMIT_RE.test(text));
+      if (cls === "free-quota-exhausted" || cls === "quota-exhausted" || rateLimited) return null;
       throw error;
     });
   if (env === null) {

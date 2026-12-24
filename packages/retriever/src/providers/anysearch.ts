@@ -9,7 +9,7 @@
 // 端点与协议版本都在 PROVIDER_FACTS.anysearch 那一格，适配器、探针都从那里取。
 
 import type { Mode, SearchProvider, SearchRequest, NormalizedResult, ProviderEnvelope, ProviderErrorClass } from "../contract";
-import { canonicalizeVertical, classifyProviderError, isExplicitAuthFault, providerErrorMarker, QUOTA_EXHAUSTED_TEXT, PROVISIONING_REPLY_TEXT, withProviderErrorClass } from "../contract";
+import { canonicalizeVertical, classifyProviderError, isExplicitAuthFault, providerErrorMarker, QUOTA_EXHAUSTED_TEXT, PROVISIONING_REPLY_TEXT, RATE_LIMIT_TEXT, withProviderErrorClass } from "../contract";
 import { redactSecrets } from "../redact";
 import { AnySearchMcpClient, toolResultBodyText, toolResultErrorText, toolResultText, type McpToolResult } from "./anysearch-mcp";
 import { PROVIDER_FACTS } from "./provider-facts";
@@ -57,8 +57,9 @@ function parseSearchMarkdown(md: string): { results: NormalizedResult[]; elapsed
 }
 
 // True throttle signals: upstream is asking us to slow down. Checked first, so
-// "too many requests: daily quota reached" stays a throttle.
-const THROTTLE_NOTICE = /rate.?limit|too many requests|限流|频繁/i;
+// "too many requests: daily quota reached" stays a throttle. Shared with
+// contract.ts's classifier, which sees the same wording through the error seam.
+const THROTTLE_NOTICE = new RegExp(RATE_LIMIT_TEXT, "i");
 
 // Same quota list as contract.ts; the adapter adds nothing, so a sentence does
 // not change class just because it arrived through a different path.
