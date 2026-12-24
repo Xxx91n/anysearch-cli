@@ -1,8 +1,8 @@
 // Research mode protocol: the quota the model is told to reach, derived from
 // the run's configured search caps and the page budget.
 // Design: keep this a zero-import leaf that receives the supply numbers from
-// the caller — importing FETCH_LIMITS or SEARCH_SATURATION_DEFAULTS here would
-// form an ESM cycle with pi-runtime.
+// the caller — importing SEARCH_SATURATION_DEFAULTS from pi-runtime here would
+// form an ESM cycle.
 
 /** Demand side: what a full research pass asks of the model before supply caps. */
 export const RESEARCH_QUOTA = Object.freeze({
