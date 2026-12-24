@@ -317,8 +317,9 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
 // Throttle wording shared by every path that reads a provider message,
-// including the AnySearch adapter that classifies a reply body itself.
-export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|限流|频繁";
+// including the AnySearch adapter that classifies a reply body itself. The
+// Chinese phrases stay explicit: a bare 频繁 also appears in quota walls.
+export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|限流|(?:请求|访问|操作)(?:过于)?频繁";
 const RATE_LIMIT_RE = new RegExp(RATE_LIMIT_TEXT, "i");
 
 // Network faults share `transient` with 5xx and rate limits.
