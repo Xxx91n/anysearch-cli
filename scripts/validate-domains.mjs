@@ -97,6 +97,7 @@ const KNOWN_TOP = new Set([
   "hooks",
   "compaction",
   "budget",
+  "research",
 ]);
 
 function lineOf(src, needle) {
@@ -220,6 +221,33 @@ for (const file of files) {
       }
       if (k !== "usdCap" && !Number.isInteger(v)) {
         fail(`${file}:${lineOf(src, k)} budget.${k} must be an integer >= 0`);
+      }
+    }
+  }
+
+  // #996: [research] — optional section; its presence arms research mode, so an
+  // empty section is legal. Mirrors packages/store/src/domain-schema.ts
+  // validate(); this script has no TS dependency, so the key list and the two
+  // bounds live twice (keep both sides in sync — the sync test drives both).
+  const r = doc.research;
+  if (r !== undefined) {
+    if (typeof r !== "object" || r === null || Array.isArray(r)) {
+      fail(`${file}:${lineOf(src, "[research]")} [research] must be a table`);
+    }
+    const RESEARCH_KEYS = ["maxSearches", "maxNoNewStreak"];
+    const RESEARCH_BOUNDS = { maxSearches: { min: 1, max: 50 }, maxNoNewStreak: { min: 1, max: 10 } };
+    const unknownResearchKeys = Object.keys(r).filter((k) => !RESEARCH_KEYS.includes(k));
+    if (unknownResearchKeys.length > 0) {
+      fail(`${file}:${lineOf(src, unknownResearchKeys[0])} research unknown key(s) ${unknownResearchKeys.map((k) => JSON.stringify(k)).join(", ")} — supported keys: ${RESEARCH_KEYS.join(", ")}`);
+    }
+    for (const k of RESEARCH_KEYS) {
+      const v = r[k];
+      if (v === undefined) continue;
+      const bounds = RESEARCH_BOUNDS[k];
+      if (typeof v !== "number" || !Number.isInteger(v) || v < bounds.min || v > bounds.max) {
+        // Echo strings quoted: a bare 6 reads as the valid number being rejected.
+        const shown = typeof v === "string" ? JSON.stringify(v) : String(v);
+        fail(`${file}:${lineOf(src, k)} research.${k}=${shown} must be an integer in ${bounds.min}..${bounds.max}`);
       }
     }
   }

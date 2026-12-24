@@ -4,7 +4,7 @@
 
 import type { FusedEnvelope, SearchRequest, SourceTraceLabel } from "@anysearch-cli/retriever";
 import type {
-  BudgetConfig, BudgetCaps, CompactionConfig,
+  BudgetConfig, BudgetCaps, CompactionConfig, ResearchConfig,
   Session, ChatSessionEntry, MemoryHit, ResumeAnchor, T0PreferenceRow, TaskBudgetLedger,
 } from "@anysearch-cli/store";
 export type { T0PreferenceRow, T0PreferenceInput } from "@anysearch-cli/store";
@@ -138,6 +138,10 @@ export interface DomainConfigPort {
   // not a copy of its shape — restating the fields here is what let
   // sufficiencyMaxRerounds drift (#493).
   compaction?: CompactionConfig;
+  // #996: declared [research] section. Its PRESENCE arms research mode; the two
+  // optional caps drive `ans chat`'s search budget and its consecutive
+  // no-new-result streak. Absent = today's 12 / 2 and no protocol.
+  research?: ResearchConfig;
 }
 
 // BudgetLedgerPort: per-call reserve-then-settle interface.

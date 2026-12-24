@@ -384,5 +384,71 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
   assert("compaction as an array rejected", arrayRejected);
 }
 
+// #996: [research] — its presence is the research-mode switch, the two caps are
+// optional. The whole chain is asserted from the TOML down to validate(),
+// because the loader copies keys by whitelist: a field that exists in the type
+// and merges in resolve() is still unsettable if the parser drops it (exactly
+// what [entityAliases] lived with).
+{
+  const head = 'name = "res"\n[rag]\nadapter = "x"\n';
+  const err = (toml: string): string => {
+    try { loadDomainFromString(toml); return ""; } catch (e) { return (e as Error).message; }
+  };
+
+  const armed = loadDomainFromString(head + "[research]\nmaxSearches = 6\nmaxNoNewStreak = 3\n");
+  assert("research.maxSearches reaches the resolved schema", armed.research?.maxSearches === 6);
+  assert("research.maxNoNewStreak reaches the resolved schema", armed.research?.maxNoNewStreak === 3);
+
+  const empty = loadDomainFromString(head + "[research]\n");
+  assert("an empty [research] section still arms the tier", empty.research !== undefined);
+  assert("an empty [research] section leaves both caps unset", empty.research?.maxSearches === undefined && empty.research?.maxNoNewStreak === undefined);
+
+  const absent = loadDomainFromString(head);
+  assert("no [research] section stays undefined (tier stays off)", absent.research === undefined);
+
+  // Bounds: 1..50 for searches, 1..10 for the streak, integers only.
+  for (const bad of ["0", "51", "2.5", "-1", '"6"', "nan", "true"]) {
+    const msg = err(head + "[research]\nmaxSearches = " + bad + "\n");
+    assert("research.maxSearches " + bad + " rejected naming field and range",
+      msg.includes("research.maxSearches") && msg.includes("1..50"));
+  }
+  for (const bad of ["0", "11", "1.5", '"2"']) {
+    const msg = err(head + "[research]\nmaxNoNewStreak = " + bad + "\n");
+    assert("research.maxNoNewStreak " + bad + " rejected naming field and range",
+      msg.includes("research.maxNoNewStreak") && msg.includes("1..10"));
+  }
+  for (const ok of ["maxSearches = 1", "maxSearches = 50", "maxNoNewStreak = 1", "maxNoNewStreak = 10"]) {
+    let accepted = true;
+    try { loadDomainFromString(head + "[research]\n" + ok + "\n"); } catch { accepted = false; }
+    assert("research " + ok + " accepted", accepted);
+  }
+
+  // A typo used to read as "not set" — the same hole [compaction] closed in #493.
+  const typo = err(head + "[research]\nmaxSearch = 6\n");
+  assert("unknown research key rejected naming the key", typo.includes('unknown key(s) "maxSearch"'));
+  assert("unknown research key lists the supported keys", typo.includes("supported keys: maxSearches, maxNoNewStreak"));
+
+  let arrayRejected = false;
+  try { loadDomainFromString('name = "res"\nresearch = [1, 2]\n[rag]\nadapter = "x"\n'); } catch (e) {
+    arrayRejected = (e as Error).message.includes("research must be a table");
+  }
+  assert("research as an array rejected", arrayRejected);
+
+  // Whole-section replace, like [compaction] / [budget]: a derived domain that
+  // declares [research] restates the policy instead of merging cap by cap.
+  const rBase: RawDomain = { name: "rb", rag: { adapter: "x" }, research: { maxSearches: 40, maxNoNewStreak: 8 } };
+  const rChild = resolve(
+    { name: "rc", base: "rb", rag: { adapter: "x" }, research: { maxSearches: 4 } } as RawDomain,
+    (n) => n === "rb" ? rBase : undefined,
+  );
+  assert("research whole-section replace (base maxNoNewStreak does NOT merge)",
+    rChild.research?.maxSearches === 4 && rChild.research?.maxNoNewStreak === undefined);
+  const rInherit = resolve(
+    { name: "ri", base: "rb", rag: { adapter: "x" } } as RawDomain,
+    (n) => n === "rb" ? rBase : undefined,
+  );
+  assert("research inherits from base when derived omits it", rInherit.research?.maxSearches === 40);
+}
+
 console.log(`Domain schema tests: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

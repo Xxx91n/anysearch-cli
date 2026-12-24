@@ -4,10 +4,6 @@
 name = "docs"
 description = "Technical-docs retrieval: MCP spec / TypeScript tsconfig / pnpm settings (first-party corpus)"
 
-[settings]
-language = "TypeScript"
-depth = "docs"
-
 [skills]
 active = ["search", "doctor"]
 

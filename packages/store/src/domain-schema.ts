@@ -17,6 +17,9 @@ export interface DomainSchema {
   rag: { adapter: string; config?: Record<string, unknown> };
   hooks: { toolWhitelist: string[] };
   compaction?: CompactionConfig;
+  // #996: the research-mode switch. The section's PRESENCE arms the tier; the
+  // two caps inside are optional and fall back to today's 12 / 2.
+  research?: ResearchConfig;
   // #187: optional budget declaration. Absent section = no budget row =
   // unmetered (pass). Within a declared section, an absent cap means "no cap"
   // for that dimension — only an explicit 0 closes the dimension completely.
@@ -97,6 +100,28 @@ export interface CompactionConfig {
   sufficiencyMaxRerounds?: number;
 }
 
+// #996: `[research]` — its presence arms research mode, so an empty section is
+// legal and means "both caps at their default". The two numbers are the search
+// budget `ans chat` enforces (`maxSearches` → the call cap) and how many
+// no-new-result rounds in a row it tolerates (`maxNoNewStreak`).
+//
+// The bounds are written once here; scripts/validate-domains.mjs restates them
+// (no TS dependency there) and the sync test drives both sides over the same
+// TOML. 50 searches is the ceiling because every search bills a provider call;
+// 10 empty rounds is the ceiling because each one already means the model is
+// re-asking the same evidence.
+export const RESEARCH_CONFIG_KEYS = ["maxSearches", "maxNoNewStreak"];
+
+export const RESEARCH_LIMITS: Record<string, { min: number; max: number }> = {
+  maxSearches: { min: 1, max: 50 },
+  maxNoNewStreak: { min: 1, max: 10 },
+};
+
+export interface ResearchConfig {
+  maxSearches?: number;
+  maxNoNewStreak?: number;
+}
+
 // Raw TOML shape (before resolution/inheritance)
 export interface RawDomain {
   name?: string;
@@ -111,6 +136,7 @@ export interface RawDomain {
   compaction?: CompactionConfig;
   budget?: BudgetConfig;
   entityAliases?: EntityAliasConfig;
+  research?: ResearchConfig;
 }
 
 // Deep-merge two values. Objects merge recursively; everything else replaces.
@@ -180,6 +206,9 @@ export function resolve(
   let hooksWhitelist: string[] = [];
   let compaction: CompactionConfig | undefined;
   let budget: BudgetConfig | undefined;
+  // #996: whole-section replace like [compaction] / [budget] — a derived domain
+  // that declares [research] restates the whole policy.
+  let research: ResearchConfig | undefined;
   // #277: whole-section replace like [budget]. A derived domain that declares
   // [entityAliases] restates the full mapping — merging pairs field by field
   // would make "remove a pair" impossible to express.
@@ -213,6 +242,7 @@ export function resolve(
     // so a partial child DOES replace (and can loosen) the parent's caps; this
     // is the explicit-restate contract used by [compaction], not a field merge.
     if (d.budget) budget = d.budget;
+    if (d.research) research = d.research;
     if (d.entityAliases) entityAliases = d.entityAliases;
     if (d.name) name = d.name;
     if (d.description) description = d.description;
@@ -229,6 +259,7 @@ export function resolve(
     hooks: { toolWhitelist: hooksWhitelist },
     compaction,
     budget,
+    research,
     ...(entityAliases ? { entityAliases } : {}),
   };
 }
@@ -385,6 +416,27 @@ export function validate(schema: DomainSchema): void {
       // config mistake.
       if (key !== "usdCap" && !Number.isInteger(value))
         throw new Error("Domain schema: budget." + key + " must be an integer >= 0");
+    }
+  }
+  // #996: [research] shape. Unknown keys are fail-fast for the same reason as
+  // [compaction]: a typo would read as "not set" and quietly keep the default,
+  // so the operator would believe a cap took effect that never did.
+  const research = schema.research;
+  if (research !== undefined) {
+    if (typeof research !== "object" || research === null || Array.isArray(research))
+      throw new Error("Domain schema: research must be a table");
+    const unknownResearchKeys = Object.keys(research as Record<string, unknown>).filter((k) => !RESEARCH_CONFIG_KEYS.includes(k));
+    if (unknownResearchKeys.length > 0)
+      throw new Error("Domain schema: research unknown key(s) " + unknownResearchKeys.map((k) => JSON.stringify(k)).join(", ") + " — supported keys: " + RESEARCH_CONFIG_KEYS.join(", "));
+    for (const key of RESEARCH_CONFIG_KEYS) {
+      const value = (research as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      const bound = RESEARCH_LIMITS[key];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < bound.min || value > bound.max) {
+        // Echo strings quoted: a bare 6 would read as the valid number being rejected.
+        const shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+        throw new Error("Domain schema: research." + key + "=" + shown + " must be an integer in " + bound.min + ".." + bound.max);
+      }
     }
   }
   // #277: [entityAliases] shape. Every value must be a list of 2+ names: a

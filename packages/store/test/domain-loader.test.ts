@@ -119,6 +119,19 @@ toolWhitelist = ["ctx_execute", "shell_command"]
   }
   assert(threw, "loadDomainFromString throws on missing name");
 
+  // 4b. #996: parseDomainToml must actually copy [research]. This is the exact
+  // shape that left [entityAliases] unsettable: type + resolve() present, the
+  // parser's whitelist missing.
+  {
+    const researchToml = 'name = "r"\n[rag]\nadapter = "none"\n[research]\nmaxSearches = 7\n';
+    const parsed = parseDomainToml(researchToml);
+    assert(parsed.research?.maxSearches === 7, "parseDomainToml copies [research] (not just the type)");
+    const resolved = loadDomainFromString(researchToml);
+    assert(resolved.research?.maxSearches === 7, "loadDomainFromString keeps [research] end to end");
+    assert(parseDomainToml('name = "p"\n[rag]\nadapter = "none"\n').research === undefined,
+      "parseDomainToml leaves research undefined when the section is absent");
+  }
+
   // 5. validate - missing rag.adapter should throw
   threw = false;
   try {
@@ -169,6 +182,33 @@ async function testLoadByName() {
     assert(!schema.skills.active.includes("atomcode-research"), "research drops the removed atomcode skill");
   } catch (e: any) {
     assert(false, "loadDomainByName research: " + e.message);
+  }
+
+  // #996: the loader copies keys by whitelist, so a key it forgets is invisible
+  // to every later stage. Assert the shipped research domain both arms the tier
+  // and carries no dead [settings] keys a reader would trust.
+  try {
+    const schema = loadDomainByName("research", REPO_ROOT);
+    assert(schema.research !== undefined, "research.toml declares [research] (the tier switch survives the parser)");
+    assert(schema.research?.maxSearches === undefined && schema.research?.maxNoNewStreak === undefined,
+      "research.toml leaves both caps to the defaults");
+    assert(schema.settings.depth === undefined, "research.toml drops the unread settings.depth key");
+    assert(schema.settings.language === undefined, "research.toml drops the unread settings.language key");
+  } catch (e) {
+    assert(false, "loadDomainByName research [research]: " + (e instanceof Error ? e.message : String(e)));
+  }
+
+  // The other two shipped domains must stay off the tier — declaring the section
+  // is the switch, so their output stays byte-identical to before.
+  for (const name of ["default", "docs"]) {
+    try {
+      const schema = loadDomainByName(name, REPO_ROOT);
+      assert(schema.research === undefined, name + ".toml declares no [research] section");
+      assert(schema.settings.language === undefined, name + ".toml drops the unread settings.language key");
+      assert(schema.settings.depth === undefined, name + ".toml drops the unread settings.depth key");
+    } catch (e) {
+      assert(false, "loadDomainByName " + name + " dead keys: " + (e instanceof Error ? e.message : String(e)));
+    }
   }
 
   // Non-existent domain should throw with available list.

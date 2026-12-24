@@ -24,6 +24,10 @@ export function parseDomainToml(toml: string): RawDomain {
     hooks: obj.hooks,
     compaction: obj.compaction,
     budget: obj.budget,
+    // #996: `[research]` is the research-mode switch, so it must be copied here
+    // or the domain can never turn it on — the failure `[entityAliases]` lived
+    // with (declared in the type, merged in resolve(), never parsed).
+    research: obj.research,
   };
 }
 

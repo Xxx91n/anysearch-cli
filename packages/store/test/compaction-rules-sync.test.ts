@@ -2,13 +2,15 @@
 // no TS dependency, so nothing but review kept the two sides agreeing. This
 // drives both entry points over the same TOML and requires the same verdict —
 // a drift now fails the suite instead of surfacing when someone writes a domain.
+// #996 adds [research] to the same contract: the script's key list and both
+// bounds are restated there, so the same drift risk applies.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDomainFromString } from "../src/domain-loader";
-import { COMPACTION_CONFIG_KEYS } from "../src/domain-schema";
+import { COMPACTION_CONFIG_KEYS, RESEARCH_CONFIG_KEYS } from "../src/domain-schema";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const script = resolve(here, "../../../scripts/validate-domains.mjs");
@@ -44,6 +46,63 @@ try {
     assert(storeAccepted === c.accepted, "store: " + c.label + " (got " + storeAccepted + ")");
     assert(scriptAccepted === c.accepted, "script: " + c.label + " (got exit " + run.status + ")");
     assert(storeAccepted === scriptAccepted, "both entry points agree: " + c.label);
+  }
+
+  // #996: [research] — same contract, second section. The store validates it and
+  // the release script must reach the same verdict on the same file.
+  const researchPrefix = 'name = "sync"\n[rag]\nadapter = "none"\n[research]\n';
+  // `field` is the token both sides must name when they reject the case. The
+  // supported-keys tail mentions `maxSearches` on a typo too, so a loose
+  // `includes` would pass even if the typo itself were never named — match the
+  // quoted key for that row.
+  const researchCases: Array<{ label: string; rule: string; accepted: boolean; field: string }> = [
+    { label: "an empty section arms the tier and is legal", rule: "", accepted: true, field: "" },
+    { label: "maxSearches 1 is legal", rule: "maxSearches = 1\n", accepted: true, field: "" },
+    { label: "maxSearches 50 is legal", rule: "maxSearches = 50\n", accepted: true, field: "" },
+    { label: "maxNoNewStreak 10 is legal", rule: "maxNoNewStreak = 10\n", accepted: true, field: "" },
+    { label: "maxSearches 0 is rejected", rule: "maxSearches = 0\n", accepted: false, field: "research.maxSearches" },
+    { label: "maxSearches 51 is rejected", rule: "maxSearches = 51\n", accepted: false, field: "research.maxSearches" },
+    { label: "maxSearches 2.5 is rejected", rule: "maxSearches = 2.5\n", accepted: false, field: "research.maxSearches" },
+    { label: 'maxSearches "6" is rejected', rule: 'maxSearches = "6"\n', accepted: false, field: "research.maxSearches" },
+    { label: "maxNoNewStreak 0 is rejected", rule: "maxNoNewStreak = 0\n", accepted: false, field: "research.maxNoNewStreak" },
+    { label: "maxNoNewStreak 11 is rejected", rule: "maxNoNewStreak = 11\n", accepted: false, field: "research.maxNoNewStreak" },
+    { label: "a misspelled key is rejected", rule: "maxSearch = 6\n", accepted: false, field: 'unknown key(s) "maxSearch"' },
+  ];
+  for (const c of researchCases) {
+    const toml = researchPrefix + c.rule;
+    write(toml);
+
+    let storeAccepted = true;
+    let storeMessage = "";
+    try { loadDomainFromString(toml); } catch (e) { storeAccepted = false; storeMessage = (e as Error).message; }
+
+    const run = spawnSync(process.execPath, [script, dir], { encoding: "utf8" });
+    const scriptAccepted = run.status === 0;
+
+    assert(storeAccepted === c.accepted, "store: [research] " + c.label + " (got " + storeAccepted + ")");
+    assert(scriptAccepted === c.accepted, "script: [research] " + c.label + " (got exit " + run.status + ")");
+    assert(storeAccepted === scriptAccepted, "both entry points agree: [research] " + c.label);
+    // The rejection has to name the field in both places.
+    if (!c.accepted) {
+      const out = String(run.stdout ?? "");
+      assert(storeMessage.includes(c.field), "store names the offending field: " + c.label + " (" + storeMessage + ")");
+      assert(out.includes(c.field), "script names the offending field: " + c.label + " (" + out.trim() + ")");
+    }
+  }
+
+  // The [research] key list carries the same drift risk as [compaction]'s.
+  {
+    const src = readFileSync(script, "utf8");
+    const match = src.match(/const RESEARCH_KEYS = \[([^\]]*)\]/);
+    assert(match !== null, "script declares its research key list (a rewrite of that line means updating this test)");
+    const scriptKeys = (match?.[1] ?? "")
+      .split(",")
+      .map((k) => k.trim().replace(/^"|"$/g, ""))
+      .filter(Boolean);
+    assert(
+      JSON.stringify([...scriptKeys].sort()) === JSON.stringify([...RESEARCH_CONFIG_KEYS].sort()),
+      "script and store name the same research keys (script: " + scriptKeys.join(", ") + ")",
+    );
   }
 
   // The key list carries the same drift risk as the bound: a field added to the

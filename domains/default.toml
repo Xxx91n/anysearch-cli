@@ -2,9 +2,6 @@
 name = "default"
 description = "Default domain with all search providers"
 
-[settings]
-language = "TypeScript"
-
 [skills]
 active = ["search", "doctor"]
 

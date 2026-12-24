@@ -236,6 +236,19 @@ export function applyToolResultEnrichment(
 // search calls are blocked and the model is told to answer from what it has.
 export const SEARCH_SATURATION_DEFAULTS = { maxCalls: 12, maxNoNewStreak: 2 } as const;
 
+// #996: the domain's `[research]` caps over today's defaults. A domain that
+// declares the section arms research mode and may move either number; anything
+// it leaves out keeps the constant above, so an empty section is the same run
+// as no section at all.
+export function resolveSearchLimits(
+  research?: { maxSearches?: number; maxNoNewStreak?: number },
+): { maxCalls: number; maxNoNewStreak: number } {
+  return {
+    maxCalls: research?.maxSearches ?? SEARCH_SATURATION_DEFAULTS.maxCalls,
+    maxNoNewStreak: research?.maxNoNewStreak ?? SEARCH_SATURATION_DEFAULTS.maxNoNewStreak,
+  };
+}
+
 export class SearchSaturation {
   private readonly seen = new Set<string>();
   private calls = 0;
@@ -1251,7 +1264,7 @@ export class PiAgentRuntime {
     }
 
     // Build tools: search tool + any extra tools, filtered by domain.
-    const saturation = new SearchSaturation();
+    const saturation = new SearchSaturation(resolveSearchLimits(domain.research));
     const sources = new Set<string>();
     // Decide fetch registration before search or user tickets are written, so
     // no handle exists for a tool the model cannot call.
