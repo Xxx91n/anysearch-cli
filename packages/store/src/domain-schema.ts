@@ -101,10 +101,11 @@ export interface CompactionConfig {
   sufficiencyMaxRerounds?: number;
 }
 
-// #996: `[research]` — the two search caps `ans chat` enforces: `maxSearches`
-// is the call cap, `maxNoNewStreak` is how many no-new-result rounds in a row it
-// tolerates. Both are optional, so an empty section is legal and means "both at
-// their default". Neither number arms anything on its own.
+// #996: `[research]` — the two search caps a chat turn enforces (`ans chat` and
+// MCP `ans_chat` share the agent loop): `maxSearches` is the call cap,
+// `maxNoNewStreak` is how many no-new-result rounds in a row it tolerates. Both
+// are optional, so an empty section is legal and means "both at their default".
+// Neither number arms anything on its own.
 //
 // The bounds are the one declaration; the key list is derived from them, because
 // two parallel lists drift and the keys are nothing but the bounds' names.

@@ -106,11 +106,19 @@ function lineOf(src, needle) {
   return src.slice(0, idx).split("\n").length;
 }
 
+// `lineOf` is a substring scan, so it cannot find a top-level `research = 0`:
+// the first hit would be the word in a comment or a description string, and the
+// gate would blame that line. Anchor the key at the start of its own line.
+function keyLine(src, name) {
+  const m = src.match(new RegExp("^[ \\t]*" + name + "[ \\t]*=", "m"));
+  return m ? src.slice(0, m.index).split("\n").length : 0;
+}
+
 // A section written as a top-level key (`research = 0`) has no `[research]`
 // header to point at, so the header lookup returns 0 and the gate would report
-// "file:0". Fall back to the bare key name there; a real header still wins.
+// "file:0". Fall back to the key's own line there; a real header still wins.
 function sectionLine(src, name) {
-  return lineOf(src, "[" + name + "]") || lineOf(src, name);
+  return lineOf(src, "[" + name + "]") || keyLine(src, name);
 }
 
 for (const file of files) {

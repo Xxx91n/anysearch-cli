@@ -116,6 +116,26 @@ try {
     assert(out.includes(c.field), "script rejects " + c.label + " naming the problem (" + out.trim() + ")");
   }
 
+  // The reported line has to be the offending one. `lineOf` is a substring scan,
+  // so a top-level `research = 0` in a file whose header comment says "research"
+  // used to be blamed on that comment (or, before the fallback, on line 0).
+  {
+    const toml = [
+      "# Research domain — this comment mentions research and budget on purpose.",
+      'name = "sync"',
+      'description = "a budget-aware research domain"',
+      "research = 0",
+      '[rag]',
+      'adapter = "none"',
+      "",
+    ].join("\n");
+    write(toml);
+    const run = spawnSync(process.execPath, [script, dir], { encoding: "utf8" });
+    const out = String(run.stdout ?? "");
+    assert(run.status === 1, "script rejects the deep top-level key (got exit " + run.status + ")");
+    assert(out.includes("sync.toml:4 "), "script blames line 4, the offending key (" + out.trim() + ")");
+  }
+
   for (const c of researchCases) {
     const toml = researchPrefix + c.rule;
     write(toml);
