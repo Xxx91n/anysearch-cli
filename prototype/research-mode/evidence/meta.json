@@ -1,0 +1,16 @@
+{
+  "model": "deepseek-v4.1-flash",
+  "provider": "openai",
+  "baseUrl": "https://amr-link.open-design.ai/v1",
+  "api": "chat",
+  "llmSessionContextWindowWithoutOverride": null,
+  "piRuntimeFallbackWithoutOverride": 128000,
+  "llmSessionContextWindowWithOverride": 40000,
+  "piRuntimeContextWindowUsed": 40000,
+  "compaction": { "reserveTokens": 16384, "keepRecentTokens": 20000 },
+  "compactionThresholdAtWindow40000": 23616,
+  "fetchLimits": { "maxPages": 10, "maxUrlsPerCall": 5, "maxCharacters": 4000 },
+  "searchSaturation": { "maxCalls": 12, "maxNoNewStreak": 2 },
+  "runTimeoutMs": 300000,
+  "note": "Custom endpoint (ANS_LLM_BASE_URL set): createLlmSession takes the custom branch and does not read the pi-ai catalog, so LlmSession.contextWindow is undefined by default and pi-runtime falls back to 128000. ANS_LLM_CONTEXT_WINDOW=40000 was set only to make PI compact within one run; the constants above were not changed."
+}

@@ -1,0 +1,284 @@
+{
+  "file": ".scratch/stage/common/evidence/p1p2-run2.session.jsonl",
+  "batches": [
+    {
+      "assistantIndex": 6,
+      "assistantAt": "2026-12-24T03:47:44.970Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "query": "long-term memory for AI coding agents 2025 paper benchmark",
+            "mode": "deep"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "query": "agent memory benchmark evaluation LoCoMo LongMemEval 2025 arxiv",
+            "mode": "deep"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:47:44.985Z",
+          "id": "call_00_z0e23qroaqgt5bnmm03ckolj",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:47:44.987Z",
+          "id": "call_01_gk7a3545mb5d3v52zn2zbmv4",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:47:51.235Z",
+          "toolCallId": "call_00_z0e23qroaqgt5bnmm03ckolj",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:47:51.236Z",
+          "toolCallId": "call_01_gk7a3545mb5d3v52zn2zbmv4",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 2,
+      "wallMs": 6251,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 11,
+      "assistantAt": "2026-12-24T03:48:18.057Z",
+      "calls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:21",
+              "m:7",
+              "m:26",
+              "m:16",
+              "m:38"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:48:18.059Z",
+          "id": "call_00_dn6gmn1c9kmq93cppn1bxrqa",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:48:21.121Z",
+          "toolCallId": "call_00_dn6gmn1c9kmq93cppn1bxrqa",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 3062,
+      "parallelByStartSpread": false
+    },
+    {
+      "assistantIndex": 14,
+      "assistantAt": "2026-12-24T03:48:42.136Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "mem0 vs Zep vs Letta memory architecture open source comparison 2026"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Graphiti temporal knowledge graph memory agent github Zep bitemporal"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:48:42.144Z",
+          "id": "call_00_r3kse2boei5k482f6l54odxm",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:48:42.145Z",
+          "id": "call_01_5u6lxb1s9w41ljxwzpgrjts8",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:48:50.327Z",
+          "toolCallId": "call_00_r3kse2boei5k482f6l54odxm",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:48:50.327Z",
+          "toolCallId": "call_01_5u6lxb1s9w41ljxwzpgrjts8",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 1,
+      "wallMs": 8183,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 20,
+      "assistantAt": "2026-12-24T03:49:20.902Z",
+      "calls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:76",
+              "m:78",
+              "m:85",
+              "m:94",
+              "m:88"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:49:20.905Z",
+          "id": "call_00_hu4c8vh0089znl8uehkuj32r",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:49:23.918Z",
+          "toolCallId": "call_00_hu4c8vh0089znl8uehkuj32r",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 3013,
+      "parallelByStartSpread": false
+    },
+    {
+      "assistantIndex": 23,
+      "assistantAt": "2026-12-24T03:49:45.077Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Cursor rules .cursor/rules persistent memory docs AGENTS.md project context"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Anthropic Claude Code memory CLAUDE.md documentation compaction Anthropic memory tool API"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:49:45.087Z",
+          "id": "call_00_v6lcibr7uph3mtz09yw11je6",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:49:45.088Z",
+          "id": "call_01_f35gr3l5jdbzus4eqa9x2w4d",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:49:51.762Z",
+          "toolCallId": "call_00_v6lcibr7uph3mtz09yw11je6",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:49:51.762Z",
+          "toolCallId": "call_01_f35gr3l5jdbzus4eqa9x2w4d",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 1,
+      "wallMs": 6675,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 29,
+      "assistantAt": "2026-12-24T03:50:30.832Z",
+      "calls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:152",
+              "m:164",
+              "m:174",
+              "m:136",
+              "m:137"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:50:30.834Z",
+          "id": "call_00_vnfxvczerrhx0pk6ysct7qkn",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:50:30.836Z",
+          "toolCallId": "call_00_vnfxvczerrhx0pk6ysct7qkn",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 2,
+      "parallelByStartSpread": false
+    },
+    {
+      "assistantIndex": 32,
+      "assistantAt": "2026-12-24T03:50:46.851Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "OpenAI Codex AGENTS.md memories feature docs persistent context between sessions"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:50:46.852Z",
+          "id": "call_00_qwkpnt13scexv85k9la1xbpz",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:50:53.000Z",
+          "toolCallId": "call_00_qwkpnt13scexv85k9la1xbpz",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 6148,
+      "parallelByStartSpread": false
+    }
+  ]
+}
