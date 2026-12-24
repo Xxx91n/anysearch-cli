@@ -1,0 +1,418 @@
+[
+  {
+    "scenario": "search-only-3",
+    "retrieverCalls": 3,
+    "retrieverTiming": {
+      "maxConcurrent": 3,
+      "wallMs": 311,
+      "sumMs": 925,
+      "calls": [
+        {
+          "query": "alpha",
+          "start": 1798084427711,
+          "end": 1798084428016
+        },
+        {
+          "query": "beta",
+          "start": 1798084427711,
+          "end": 1798084428020
+        },
+        {
+          "query": "gamma",
+          "start": 1798084427711,
+          "end": 1798084428022
+        }
+      ]
+    },
+    "toolCalls": [
+      {
+        "name": "search",
+        "at": 2450
+      },
+      {
+        "name": "search",
+        "at": 2452
+      },
+      {
+        "name": "search",
+        "at": 2452
+      }
+    ],
+    "toolResults": [
+      {
+        "name": "search",
+        "at": 2762
+      },
+      {
+        "name": "search",
+        "at": 2763
+      },
+      {
+        "name": "search",
+        "at": 2765
+      }
+    ],
+    "archiveRows": 9,
+    "searchTickets": 9,
+    "envelopeResultCounts": [
+      3,
+      3,
+      3
+    ],
+    "envelopeArchiveIds": 9,
+    "distinctArchiveIds": 9,
+    "mainModelCalls": 2,
+    "summaryModelCalls": 0
+  },
+  {
+    "scenario": "search+fetch-3+1",
+    "retrieverCalls": 3,
+    "retrieverTiming": {
+      "maxConcurrent": 1,
+      "wallMs": 1680,
+      "sumMs": 1677,
+      "calls": [
+        {
+          "query": "alpha",
+          "start": 1798084428570,
+          "end": 1798084429092
+        },
+        {
+          "query": "beta",
+          "start": 1798084429093,
+          "end": 1798084429932
+        },
+        {
+          "query": "gamma",
+          "start": 1798084429934,
+          "end": 1798084430250
+        }
+      ]
+    },
+    "fetchCalls": 1,
+    "fetchTiming": {
+      "maxConcurrent": 1,
+      "wallMs": 304,
+      "sumMs": 304,
+      "calls": [
+        {
+          "urls": [
+            "https://example.com/user-page"
+          ],
+          "start": 1798084430258,
+          "end": 1798084430562
+        }
+      ]
+    },
+    "toolCalls": [
+      {
+        "name": "search",
+        "at": 78
+      },
+      {
+        "name": "search",
+        "at": 601
+      },
+      {
+        "name": "search",
+        "at": 1442
+      },
+      {
+        "name": "fetch",
+        "at": 1760
+      }
+    ],
+    "toolResults": [
+      {
+        "name": "search",
+        "at": 601
+      },
+      {
+        "name": "search",
+        "at": 1441
+      },
+      {
+        "name": "search",
+        "at": 1759
+      },
+      {
+        "name": "fetch",
+        "at": 2078
+      }
+    ]
+  },
+  {
+    "scenario": "saturation-cap-11-then-3",
+    "retrieverCalls": 14,
+    "expectedStrictCap": 12,
+    "overshoot": 2,
+    "toolResults": [
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "executed"
+    ],
+    "queries": [
+      "s1",
+      "s2",
+      "s3",
+      "s4",
+      "s5",
+      "s6",
+      "s7",
+      "s8",
+      "s9",
+      "s10",
+      "s11",
+      "s12",
+      "s13",
+      "s14"
+    ],
+    "mainModelCalls": 6,
+    "decisions": [
+      {
+        "turn": 0,
+        "matched": false,
+        "returned": [
+          "s1",
+          "s2",
+          "s3"
+        ],
+        "lastRole": "user",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"saturation cap test\"}]"
+      },
+      {
+        "turn": 1,
+        "matched": false,
+        "returned": [
+          "s4",
+          "s5",
+          "s6"
+        ],
+        "lastRole": "toolResult",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"{\\\"schema\\\":\\\"anysearch://schemas/retrieval-content/1\\\",\\\"version\\\":1,\\\"url\\\":\\\"search://envelop"
+      },
+      {
+        "turn": 2,
+        "matched": false,
+        "returned": [
+          "s7",
+          "s8",
+          "s9"
+        ],
+        "lastRole": "toolResult",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"{\\\"schema\\\":\\\"anysearch://schemas/retrieval-content/1\\\",\\\"version\\\":1,\\\"url\\\":\\\"search://envelop"
+      },
+      {
+        "turn": 3,
+        "matched": false,
+        "returned": [
+          "s10",
+          "s11"
+        ],
+        "lastRole": "toolResult",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"{\\\"schema\\\":\\\"anysearch://schemas/retrieval-content/1\\\",\\\"version\\\":1,\\\"url\\\":\\\"search://envelop"
+      },
+      {
+        "turn": 4,
+        "matched": false,
+        "returned": [
+          "s12",
+          "s13",
+          "s14"
+        ],
+        "lastRole": "toolResult",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"{\\\"schema\\\":\\\"anysearch://schemas/retrieval-content/1\\\",\\\"version\\\":1,\\\"url\\\":\\\"search://envelop"
+      },
+      {
+        "turn": 5,
+        "matched": false,
+        "returned": "final",
+        "lastRole": "toolResult",
+        "lastHead": "[{\"type\":\"text\",\"text\":\"{\\\"schema\\\":\\\"anysearch://schemas/retrieval-content/1\\\",\\\"version\\\":1,\\\"url\\\":\\\"search://envelop"
+      }
+    ],
+    "debug": [
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s1\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s2\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s3\"}"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_1_0\",\"title\":\"s1\",\"snippet\":\"{\\\"query\\\":\\\"s1\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_1_1\",\"title\":\"s2\",\"snippet\":\"{\\\"query\\\":\\\"s2\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_1_2\",\"title\":\"s3\",\"snippet\":\"{\\\"query\\\":\\\"s3\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s4\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s5\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s6\"}"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_2_0\",\"title\":\"s4\",\"snippet\":\"{\\\"query\\\":\\\"s4\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_2_1\",\"title\":\"s5\",\"snippet\":\"{\\\"query\\\":\\\"s5\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_2_2\",\"title\":\"s6\",\"snippet\":\"{\\\"query\\\":\\\"s6\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s7\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s8\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s9\"}"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_3_0\",\"title\":\"s7\",\"snippet\":\"{\\\"query\\\":\\\"s7\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_3_1\",\"title\":\"s8\",\"snippet\":\"{\\\"query\\\":\\\"s8\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_3_2\",\"title\":\"s9\",\"snippet\":\"{\\\"query\\\":\\\"s9\\\",\\\"mode\\\":\\\"fast\\\",\\"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s10\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s11\"}"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_4_0\",\"title\":\"s10\",\"snippet\":\"{\\\"query\\\":\\\"s10\\\",\\\"mode\\\":\\\"fast\\\""
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_4_1\",\"title\":\"s11\",\"snippet\":\"{\\\"query\\\":\\\"s11\\\",\\\"mode\\\":\\\"fast\\\""
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s12\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s13\"}"
+      },
+      {
+        "type": "tool_call",
+        "name": "search",
+        "text": "{\"query\":\"s14\"}"
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_5_0\",\"title\":\"s12\",\"snippet\":\"{\\\"query\\\":\\\"s12\\\",\\\"mode\\\":\\\"fast\\\""
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_5_1\",\"title\":\"s13\",\"snippet\":\"{\\\"query\\\":\\\"s13\\\",\\\"mode\\\":\\\"fast\\\""
+      },
+      {
+        "type": "tool_result",
+        "name": "search",
+        "text": "{\"schema\":\"anysearch://schemas/retrieval-content/1\",\"version\":1,\"url\":\"search://envelope/call_5_2\",\"title\":\"s14\",\"snippet\":\"{\\\"query\\\":\\\"s14\\\",\\\"mode\\\":\\\"fast\\\""
+      }
+    ]
+  },
+  {
+    "scenario": "saturation-no-new-1-then-3",
+    "retrieverCalls": 4,
+    "expectedStrictStreakStop": 2,
+    "overshoot": 2,
+    "toolResults": [
+      "executed",
+      "executed",
+      "executed",
+      "executed",
+      "blocked"
+    ],
+    "queries": [
+      "n1",
+      "n2",
+      "n3",
+      "n4"
+    ]
+  },
+  {
+    "scenario": "archive-stress-4x3x20",
+    "retrieverCalls": 12,
+    "expectedRows": 240,
+    "archiveRows": 240,
+    "searchTickets": 240,
+    "envelopeResultCounts": 12,
+    "envelopeArchiveIds": 240,
+    "distinctArchiveIds": 240,
+    "missingIds": 0
+  }
+]

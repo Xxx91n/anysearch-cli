@@ -1,0 +1,66 @@
+{
+  "file": ".scratch/stage/p3/evidence/real-run.session.jsonl",
+  "batches": [
+    {
+      "assistantIndex": 6,
+      "assistantAt": "2026-12-24T03:54:11.566Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "query": "TypeScript 5.9 release notes"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "query": "Node.js 24 release notes"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "query": "pnpm 11 release notes"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:54:11.577Z",
+          "id": "call_00_parbgn1cwr0w8alny51tmghc",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:54:11.578Z",
+          "id": "call_01_0cnnl7zmkg547t47mjtwf5hs",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:54:11.579Z",
+          "id": "call_02_d5zdr423qd1zlealqtqrlhgy",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:54:14.565Z",
+          "toolCallId": "call_00_parbgn1cwr0w8alny51tmghc",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:54:14.565Z",
+          "toolCallId": "call_01_0cnnl7zmkg547t47mjtwf5hs",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:54:14.566Z",
+          "toolCallId": "call_02_d5zdr423qd1zlealqtqrlhgy",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 2,
+      "wallMs": 2989,
+      "parallelByStartSpread": true
+    }
+  ]
+}

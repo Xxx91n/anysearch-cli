@@ -1,0 +1,364 @@
+{
+  "file": "C:/Users/Administrator/.capy/work/proto-research-mode/p1p2-run1/pi-sessions/2026-12-24T03-40-20-181Z_ans-24e2e113668df0cec7f942fbe20caa27.jsonl",
+  "batches": [
+    {
+      "assistantIndex": 6,
+      "assistantAt": "2026-12-24T03:40:25.127Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "query": "long-term memory LLM coding agent 2025 paper benchmark",
+            "mode": "deep"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "query": "agent memory benchmark evaluation 2025 MemBench LoCoMo long-term memory LLM agents",
+            "mode": "deep"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:40:25.137Z",
+          "id": "call_00_700tg9bhgf5ymb1e89t0weie",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:40:25.139Z",
+          "id": "call_01_qq1qnunz8pzku3jy5vpi69dh",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:40:33.168Z",
+          "toolCallId": "call_00_700tg9bhgf5ymb1e89t0weie",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:40:33.169Z",
+          "toolCallId": "call_01_qq1qnunz8pzku3jy5vpi69dh",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 2,
+      "wallMs": 8032,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 11,
+      "assistantAt": "2026-12-24T03:40:55.648Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "coding agent experience memory reusable skill library paper 2026 software engineering agent memory架构"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "MemGPT MemOS A-Mem memory architecture taxonomy survey agent memory operating system paging"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:40:55.660Z",
+          "id": "call_00_2tt85oq3yrzngoqb9wm9bgvv",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:40:55.661Z",
+          "id": "call_01_7zni30ej74j9ctpswltwx9a0",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:41:03.677Z",
+          "toolCallId": "call_00_2tt85oq3yrzngoqb9wm9bgvv",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:41:03.678Z",
+          "toolCallId": "call_01_7zni30ej74j9ctpswltwx9a0",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 1,
+      "wallMs": 8018,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 16,
+      "assistantAt": "2026-12-24T03:41:12.913Z",
+      "calls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:68",
+              "m:73",
+              "m:74",
+              "m:10",
+              "m:57"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:41:12.916Z",
+          "id": "call_00_moeui4jriodo3barc5rdl1ef",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:41:15.612Z",
+          "toolCallId": "call_00_moeui4jriodo3barc5rdl1ef",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 2696,
+      "parallelByStartSpread": false
+    },
+    {
+      "assistantIndex": 20,
+      "assistantAt": "2026-12-24T03:41:35.363Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "mem0 Letta Zep Graphiti comparison architecture long-term memory open source 2026"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "deep",
+            "query": "Graphiti temporal knowledge graph bi-temporal Zep architecture documentation github"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:41:35.369Z",
+          "id": "call_00_0wk4dsxko9d4rwg2ubo6yldx",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:41:35.369Z",
+          "id": "call_01_36ej9z5mj93mwbz0ahzpf3um",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:41:43.477Z",
+          "toolCallId": "call_00_0wk4dsxko9d4rwg2ubo6yldx",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:41:43.478Z",
+          "toolCallId": "call_01_36ej9z5mj93mwbz0ahzpf3um",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 8109,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 26,
+      "assistantAt": "2026-12-24T03:42:36.995Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "fast",
+            "query": "site:docs.mem0.ai memory types graph memory extraction update pipeline overview"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "fast",
+            "query": "site:docs.letta.com memory blocks archival memory sleep-time agents"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:42:36.998Z",
+          "id": "call_00_lkfqk2zo3r0sfc96jf69zkg8",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:42:36.999Z",
+          "id": "call_01_xyz1ekmqt310nvf4qpjj6tg5",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:42:40.608Z",
+          "toolCallId": "call_00_lkfqk2zo3r0sfc96jf69zkg8",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:42:40.609Z",
+          "toolCallId": "call_01_xyz1ekmqt310nvf4qpjj6tg5",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 1,
+      "wallMs": 3611,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 32,
+      "assistantAt": "2026-12-24T03:43:19.398Z",
+      "calls": [
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:126",
+              "m:143",
+              "m:150",
+              "m:175",
+              "m:82"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:43:19.399Z",
+          "id": "call_00_z61pqfshtdu8b37slwnc4qbi",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:43:22.041Z",
+          "toolCallId": "call_00_z61pqfshtdu8b37slwnc4qbi",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 0,
+      "wallMs": 2642,
+      "parallelByStartSpread": false
+    },
+    {
+      "assistantIndex": 35,
+      "assistantAt": "2026-12-24T03:43:46.114Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "fast",
+            "query": "Anthropic Claude Code memory CLAUDE.md documentation memory tool context editing"
+          }
+        },
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "fast",
+            "query": "Cursor docs rules .cursor/rules memories AGENTS.md documentation"
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:43:46.119Z",
+          "id": "call_00_f9xem76w7ek9xyfymne8mrbe",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:43:46.120Z",
+          "id": "call_01_j6zie9abezgurufp9o99yzdt",
+          "name": "search"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:43:48.599Z",
+          "toolCallId": "call_00_f9xem76w7ek9xyfymne8mrbe",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:43:48.600Z",
+          "toolCallId": "call_01_j6zie9abezgurufp9o99yzdt",
+          "name": "search"
+        }
+      ],
+      "startSpreadMs": 1,
+      "wallMs": 2481,
+      "parallelByStartSpread": true
+    },
+    {
+      "assistantIndex": 41,
+      "assistantAt": "2026-12-24T03:44:33.190Z",
+      "calls": [
+        {
+          "name": "search",
+          "arguments": {
+            "mode": "fast",
+            "query": "OpenAI Responses API conversation state previous_response_id Agents SDK sessions memory documentation"
+          }
+        },
+        {
+          "name": "fetch",
+          "arguments": {
+            "handles": [
+              "m:189",
+              "m:191",
+              "m:205",
+              "m:209"
+            ],
+            "maxCharacters": 4000
+          }
+        }
+      ],
+      "started": [
+        {
+          "at": "2026-12-24T03:44:33.191Z",
+          "id": "call_00_x65q06mrqa0ljfrx599y2fkr",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:44:35.336Z",
+          "id": "call_01_9rkna0592klwij1xxc7cojzn",
+          "name": "fetch"
+        }
+      ],
+      "results": [
+        {
+          "at": "2026-12-24T03:44:35.335Z",
+          "toolCallId": "call_00_x65q06mrqa0ljfrx599y2fkr",
+          "name": "search"
+        },
+        {
+          "at": "2026-12-24T03:44:35.338Z",
+          "toolCallId": "call_01_9rkna0592klwij1xxc7cojzn",
+          "name": "fetch"
+        }
+      ],
+      "startSpreadMs": 2145,
+      "wallMs": 2147,
+      "parallelByStartSpread": false
+    }
+  ]
+}

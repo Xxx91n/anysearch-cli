@@ -1,0 +1,22 @@
+[session] cf66f0d6-5fbc-487c-af6c-343a000c83ef
+[提示] 无法确定当前项目，不能自动选择最近会话。
+
+[tool: search] {"query":"TypeScript 5.9 release notes"}
+
+[search: TypeScript 5.9 release notes]
+
+[tool: search] {"query":"Node.js 24 release notes"}
+
+[search: Node.js 24 release notes]
+
+[tool: search] {"query":"pnpm 11 release notes"}
+
+[search: pnpm 11 release notes]
+[result: search]
+[search done]
+[result: search]
+[search done]
+[result: search]
+[search done]
+[usage] memory-summary calls=1 in=2739 out=2217 total=4956 costUsd=0 MISSING=summary cache usage,summary cost (estimated)
+[usage] memory-adjudication calls=1 in=1471 out=19 total=1490 costUsd=0 MISSING=adjudication cache usage,adjudication cost (estimated)

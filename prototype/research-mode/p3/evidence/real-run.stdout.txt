@@ -1,0 +1,62 @@
+三条搜索已并行完成（未调用 fetch）。来源包括官方博客/文档：TypeScript 5.9（devblogs/微软官方与 typescriptlang 手册，2025-08-01 发布）、Node.js 24.0.0（nodejs.org 官方发布博客）、pnpm 11.0（pnpm.io 官方发布说明 + GitHub Release）。
+
+**一句话总结：** TypeScript 5.9 最重要的是引入了 `import defer`（延迟模块求值）这一新的导入原语，并配套精简了 `tsc --init` 生成的默认配置；Node.js 24 最重要的是把 V8 升到 13.6（带来 `Float16Array`、`RegExp.escape`、`Error.isError` 等）并内置 npm 11、让 `AsyncLocalStorage` 默认走 `AsyncContextFrame`；pnpm 11 最重要的是把供应链防护变成默认行为（`minimumReleaseAge` 默认 1 天、默认阻断 exotic 子依赖），同时要求 Node.js 22+ 且自身转为纯 ESM、store 索引改用单个 SQLite 数据库。
+
+一点可信度提示：TypeScript 5.9 的搜索结果里混入了两条内容可疑的站点（如 `typescriptdocs.com`、`byteiota.com`），声称 5.9 于 2026 年 Q1 发布并默认开启 `--strictInference`，这与官方公告（2025-08-01）不符，我在总结中采信了官方来源；如需，我可以再取官方页面逐条核对特性清单。
+
+来源
+- https://pnpm.io/blog/releases/11.0
+- https://github.com/pnpm/pnpm/releases/tag/v11.0.0
+- https://pnpm.io/blog/releases/11.1
+- https://releases.sh/pnpm
+- https://daily.dev/posts/pnpm-11-cuts-the-npm-umbilical-cord-vhucinbuf
+- https://pnpm.io/blog/releases/11.23
+- https://releases.sh/release/rel_KootKv3hoCoz9qTv4DvKr-pnpm-11-0
+- https://socket.dev/blog/pnpm-11-adds-new-supply-chain-protection-defaults
+- https://pnpm.io/blog/releases/11.11-11.14
+- https://pnpm.io/blog/releases/11.4
+- https://pnpm.io/ko/blog/page/6
+- https://www.pnpm.cn/en/migration
+- https://www.pnpm.cn/en/blog/releases/11.0
+- https://github.com/pnpm/pnpm/releases/tag/v11.11.0
+- https://github.com/pnpm/pnpm/releases/tag/v11.0.0-rc.0
+- https://www.infoq.com/news/2026/04/pnpm-11-rc-release?topicPageSponsorship=483dc278-6d84-4bcc-bc03-7214db09cc0f
+- https://github.com/pnpm/pnpm/compare/v10.34.3...v11.0.0
+- https://www.tslang.org/release-notes/typescript-5-9
+- https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-9.html
+- https://github.com/zhongsp/TypeScript/blob/dev/zh/release-notes/typescript-5.9.md
+- https://devblogs.microsoft.com/typescript/announcing-typescript-5-9/
+- https://typescript.net.cn/docs/handbook/release-notes/typescript-5-9.html
+- https://devblogs.microsoft.com/typescript/announcing-typescript-5-9-rc/
+- https://www.ntcompatible.com/story/typescript-59-released
+- https://www.infoq.com/news/2025/08/typescript-5-9-released/
+- https://github.com/microsoft/TypeScript/releases/tag/v5.9.2
+- https://devblogs.microsoft.com/typescript/announcing-typescript-5-9
+- https://typescriptdocs.com/release-notes/typescript-5-9
+- https://www.linkedin.com/posts/mohamadreza-golbaba_announcing-typescript-59-typescript-activity-7357515000623591424-Uqwq
+- https://blog.logrocket.com/upgrade-to-typescript-5-9/
+- https://typescript.lang.tw/docs/handbook/release-notes/typescript-5-9.html
+- https://github.com/microsoft/TypeScript-Website/blob/v2/packages/documentation/copy/en/release-notes/TypeScript%205.9.md
+- https://byteiota.com/typescript-59-import-defer-lazy-imports
+- https://codexguild.com/kb/kb-typescript-5-9-changes
+- https://ts.nodejs.cn/docs/handbook/release-notes/typescript-5-9.html
+- https://medium.com/@onix_react/whats-new-in-typescript-5-9-128880e237c6
+- https://docs.redhat.com/en/documentation/red_hat_build_of_node.js/24/html-single/release_notes_for_node.js_24/index
+- https://github.com/nodejs/node/blob/main/doc/changelogs/CHANGELOG_V24.md
+- https://nodejs.org/id/blog/release/v24.0.0
+- https://nodejs.org/en/blog/release/v24.24.0
+- https://radixweb.com/blog/what-is-new-in-nodejs-24
+- https://nodejs.org/en/blog/release/v24.0.0
+- https://www.dedimarco.com/en/blog/nodejs-24-lts-guide-complet
+- https://nodejs.org/en/blog/release/v24.18.0
+- https://github.com/nodejs/nodejs.org/blob/main/apps/site/pages/en/blog/release/v24.0.0.md
+- https://www.linuxcompatible.org/story/node-v2400-released
+- https://nodejs.org/en/blog/release/v24.14.0
+- https://medium.com/@vivekgs2007/node-js-24-new-features-and-examples-086fb322e216
+- https://nodejs.org/en/blog/release/v24.12.0
+- https://versionlog.com/nodejs/24/
+- https://www.siddhatech.com/new-features-nodejs-24-release
+- https://github.com/nodejs/node/releases/tag/v24.15.0
+- https://docs.redhat.com/fr/documentation/red_hat_build_of_node.js/24/html-single/release_notes_for_node.js_24/index
+- https://nodejs.org/pt-br/blog/release/v24.6.0
+- https://nodesource.com/blog/Node.js-version-24
