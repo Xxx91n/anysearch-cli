@@ -129,6 +129,10 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
 - **429 的形状**：HTTP 429 + `application/json` + JSON-RPC 错误码 `-32000`。分类是 `transient`——这是短窗口
   限速，等一秒真能通，不归 `free-quota-exhausted`。适配器不重试；响应头里有 `retry-after`（秒数或 HTTP
   日期都认）就挂到错误对象上，引擎记进 `providerErrorRetryAfterSeconds`。`X-RateLimit-Reset` 不读。
+- **isError 形状的限流**：HTTP 200 + `result.isError: true`，正文是
+  `You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.`
+  （2026-12-24 CI 探针实测）。分类仍是 `transient`（正文里的 `rate limit` 命中限流文案），不是
+  `free-quota-exhausted`；在线探针按限流跳过，不把外部限流当代码坏。
 - **限速数字**：官方 changelog（2026-02-02，<https://exa.ai/docs/changelog>）公布的是 **3 QPS / 每天 150 次每 IP**。开源实现
   `api/mcp.ts` 的 `initializeRateLimiters` 里那两个数是环境变量默认值（`RATE_LIMIT_QPS || "2"`、
   `RATE_LIMIT_DAILY || "50"`），线上由服务端配置覆盖——**别把 2 / 50 当实际值**，#447 当初记的就是

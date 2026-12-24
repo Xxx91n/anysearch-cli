@@ -316,16 +316,14 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // would start mid-string and lose codes — silently.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 
-// Classifies the String(err) seam form — Error names ride inside the string
-// ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
-// matcher sees name and message at once.
-//
-// A declared class wins; with none, or a declared "unknown", the words in the
-// message decide. Upstream reply text is part of those words, so word matching
-// stays a guess rather than a boundary.
-export function classifyProviderError(errText: string, providerErrorClass?: ProviderErrorClass): ProviderErrorClass {
-  if (providerErrorClass && providerErrorClass !== "unknown") return providerErrorClass;
-  const t = String(errText);
+// The retry shapes inside `transient`. Rate-limit wording and network faults
+// share the class with 5xx; the online probe skips the rate-limit shapes (an
+// external throttle is not code breakage) while keeping 5xx/connection faults
+// red.
+const RATE_LIMIT_RE = /rate.?limit|too many requests/i;
+const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
+
+function statusMatchers(t: string) {
   const http = (code: string) => t.includes("HTTP " + code);
   // An SDK keeps the status on the error object, so providerErrorText writes it
   // into the text as `status=<n>`; read that form too, not just "HTTP 403".
@@ -337,6 +335,31 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
     for (const code of codes) if (code[0] === lead) return true;
     return false;
   };
+  return { statusOf, statusFamily };
+}
+
+// Rate-limit shapes inside `transient`: a 429 status or rate-limit wording,
+// as opposed to the 5xx/network faults that share the class. The online probe
+// skips these (an external throttle is not code breakage) while keeping
+// 5xx/connection failures red.
+export function isRateLimitError(errText: string): boolean {
+  const t = String(errText);
+  const { statusOf, statusFamily } = statusMatchers(t);
+  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || NETWORK_FAULT_RE.test(t)) return false;
+  return statusOf("429") || RATE_LIMIT_RE.test(t);
+}
+
+// Classifies the String(err) seam form — Error names ride inside the string
+// ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
+// matcher sees name and message at once.
+//
+// A declared class wins; with none, or a declared "unknown", the words in the
+// message decide. Upstream reply text is part of those words, so word matching
+// stays a guess rather than a boundary.
+export function classifyProviderError(errText: string, providerErrorClass?: ProviderErrorClass): ProviderErrorClass {
+  if (providerErrorClass && providerErrorClass !== "unknown") return providerErrorClass;
+  const t = String(errText);
+  const { statusOf, statusFamily } = statusMatchers(t);
   const is402 = statusOf("402") || /payment required/i.test(t);
   // A 402 is one of two things: the x402 payment challenge means no key was
   // sent, while the standard envelope means the key is valid but out of
@@ -347,7 +370,7 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   // Design: an explicit auth fault outranks the free-quota wall, which in turn
   // outranks the retry shapes.
   if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return "free-quota-exhausted";
-  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || statusOf("429") || /rate.?limit|too many requests/i.test(t) || /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i.test(t)) return "transient";
+  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || statusOf("429") || RATE_LIMIT_RE.test(t) || NETWORK_FAULT_RE.test(t)) return "transient";
   // The key is valid but the plan is used up: rotating the key or retrying
   // does nothing, the owner must top up. Checked after the retryable shapes so
   // a 429/5xx that also says "usage limit" stays transient; a 402 without the
