@@ -36,7 +36,7 @@ AnySearch distinguishes between "no domain was requested" and "a domain was requ
 
 ## Research Quotas (`[research]`)
 
-An optional `[research]` section sets how much searching `ans chat` may do in a run. **Declaring the section is the switch**; the two caps inside are optional integers that fall back to the built-in values.
+An optional `[research]` section sets how much searching `ans chat` may do in a run. Both caps are optional integers; leaving one out keeps the built-in value, so an empty section runs exactly the defaults.
 
 ```toml
 [research]
@@ -49,7 +49,7 @@ maxNoNewStreak = 2     # integer 1..10, default 2
 
 Both the domain schema and `scripts/validate-domains.mjs` reject a misspelled key and an out-of-range value, naming the field and the allowed range (`research.maxSearches=51 must be an integer in 1..50`). An undeclared section keeps the built-in 12 / 2 exactly, so `default` and `docs` run as before. A derived domain that declares `[research]` restates the whole policy: the section replaces the base's, it does not merge field by field — the same rule as `[compaction]` and `[budget]`.
 
-This section only moves the quota today. The research protocol text and the per-run ledger that a full research mode needs are separate work.
+This section only moves the quota today: declaring it does not, on its own, change what the model is told. The research protocol text and the per-run ledger are separate work.
 
 ## Two-Step URL Filtering
 

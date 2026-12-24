@@ -8,7 +8,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai";
 import { loadDomainFromString } from "@anysearch-cli/store";
-import type { FusedEnvelope } from "@anysearch-cli/retriever";
 import { PiAgentRuntime, SearchSaturation, SEARCH_SATURATION_DEFAULTS, resolveSearchLimits } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort, Query } from "../src/ports";
 import { makeRuntime } from "./helpers/runtime";
@@ -63,11 +62,13 @@ test("agent loop: a domain TOML's [research].maxSearches really caps the run", a
     const retriever: RetrieverPort = {
       async search(q: Query) {
         calls++;
+        // Fresh URL every call, so the streak never fires first and the cap is
+        // what stops the loop.
         return {
           results: [{ url: "https://example.com/" + calls, title: "R" + calls, snippet: "S", source: "tavily" }],
           answers: [],
           metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 1, outcome: "empty" },
-        } as FusedEnvelope;
+        };
       },
     };
     const faux = createFauxCore({ provider: "faux", models: [{ id: "faux-1" }] });

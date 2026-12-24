@@ -138,9 +138,9 @@ export interface DomainConfigPort {
   // not a copy of its shape — restating the fields here is what let
   // sufficiencyMaxRerounds drift (#493).
   compaction?: CompactionConfig;
-  // #996: declared [research] section. Its PRESENCE arms research mode; the two
-  // optional caps drive `ans chat`'s search budget and its consecutive
-  // no-new-result streak. Absent = today's 12 / 2 and no protocol.
+  // #996: declared [research] caps. They drive `ans chat`'s search budget and
+  // its consecutive no-new-result streak; both optional, so absent means
+  // today's 12 / 2.
   research?: ResearchConfig;
 }
 

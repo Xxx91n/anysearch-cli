@@ -48,7 +48,7 @@ import {
   type RetrievalContent,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
-import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, type Message } from "@anysearch-cli/store";
+import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, type Message, type ResearchConfig } from "@anysearch-cli/store";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
 import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline";
@@ -236,12 +236,12 @@ export function applyToolResultEnrichment(
 // search calls are blocked and the model is told to answer from what it has.
 export const SEARCH_SATURATION_DEFAULTS = { maxCalls: 12, maxNoNewStreak: 2 } as const;
 
-// #996: the domain's `[research]` caps over today's defaults. A domain that
-// declares the section arms research mode and may move either number; anything
-// it leaves out keeps the constant above, so an empty section is the same run
-// as no section at all.
+// #996: the domain's `[research]` caps over today's defaults. Either number may
+// be overridden; anything absent keeps the constant above, so an empty section
+// is the same run as no section at all. (Presence alone does nothing yet — the
+// protocol and ledger that a full research mode needs are #998 / #1000.)
 export function resolveSearchLimits(
-  research?: { maxSearches?: number; maxNoNewStreak?: number },
+  research?: ResearchConfig,
 ): { maxCalls: number; maxNoNewStreak: number } {
   return {
     maxCalls: research?.maxSearches ?? SEARCH_SATURATION_DEFAULTS.maxCalls,

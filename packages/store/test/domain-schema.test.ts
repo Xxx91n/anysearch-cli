@@ -399,12 +399,14 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
   assert("research.maxSearches reaches the resolved schema", armed.research?.maxSearches === 6);
   assert("research.maxNoNewStreak reaches the resolved schema", armed.research?.maxNoNewStreak === 3);
 
+  // An empty section declares nothing, so both caps stay unset — which is what
+  // makes it the same run as no section at all. Asserting `!== undefined` here
+  // would pin an internal representation no user can observe.
   const empty = loadDomainFromString(head + "[research]\n");
-  assert("an empty [research] section still arms the tier", empty.research !== undefined);
-  assert("an empty [research] section leaves both caps unset", empty.research?.maxSearches === undefined && empty.research?.maxNoNewStreak === undefined);
+  assert("an empty [research] section sets no caps", empty.research?.maxSearches === undefined && empty.research?.maxNoNewStreak === undefined);
 
   const absent = loadDomainFromString(head);
-  assert("no [research] section stays undefined (tier stays off)", absent.research === undefined);
+  assert("no [research] section sets no caps either", absent.research === undefined);
 
   // Bounds: 1..50 for searches, 1..10 for the streak, integers only.
   for (const bad of ["0", "51", "2.5", "-1", '"6"', "nan", "true"]) {
@@ -428,11 +430,13 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
   assert("unknown research key rejected naming the key", typo.includes('unknown key(s) "maxSearch"'));
   assert("unknown research key lists the supported keys", typo.includes("supported keys: maxSearches, maxNoNewStreak"));
 
-  let arrayRejected = false;
-  try { loadDomainFromString('name = "res"\nresearch = [1, 2]\n[rag]\nadapter = "x"\n'); } catch (e) {
-    arrayRejected = (e as Error).message.includes("research must be a table");
+  // A section that is not a table at all. `0` and `false` used to be dropped by
+  // resolve()'s truthiness check, so they read as "not set" while the release
+  // script rejected them — the two entry points disagreed on the same file.
+  for (const bad of ["[1, 2]", "0", "false", '"x"']) {
+    const msg = err('name = "res"\nresearch = ' + bad + '\n[rag]\nadapter = "x"\n');
+    assert("research = " + bad + " rejected as a table", msg.includes("research must be a table"));
   }
-  assert("research as an array rejected", arrayRejected);
 
   // Whole-section replace, like [compaction] / [budget]: a derived domain that
   // declares [research] restates the policy instead of merging cap by cap.

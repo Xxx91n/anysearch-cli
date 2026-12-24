@@ -68,6 +68,32 @@ try {
     { label: "maxNoNewStreak 11 is rejected", rule: "maxNoNewStreak = 11\n", accepted: false, field: "research.maxNoNewStreak" },
     { label: "a misspelled key is rejected", rule: "maxSearch = 6\n", accepted: false, field: 'unknown key(s) "maxSearch"' },
   ];
+  // A section that is not a table. These are written as a top-level key, so they
+  // arrive through a different code path than the rows above; the two entry
+  // points must still agree, which they did not before resolve() stopped
+  // dropping falsy sections.
+  // Store says "research must be a table"; the script says "[research] must be a
+  // table". Match the shared tail so each side keeps its own wording.
+  const researchTableCases: Array<{ label: string; toml: string; accepted: boolean; field: string }> = [
+    { label: "a string section is rejected", toml: 'research = "x"\n', accepted: false, field: "must be a table" },
+    { label: "an array section is rejected", toml: "research = [1, 2]\n", accepted: false, field: "must be a table" },
+    { label: "a zero section is rejected", toml: "research = 0\n", accepted: false, field: "must be a table" },
+    { label: "a false section is rejected", toml: "research = false\n", accepted: false, field: "must be a table" },
+  ];
+  for (const c of researchTableCases) {
+    // The bad key is top-level, so it must sit before `[rag]` or it becomes a
+    // key inside that table and tests nothing.
+    const toml = 'name = "sync"\n' + c.toml + '[rag]\nadapter = "none"\n';
+    write(toml);
+    let storeAccepted = true;
+    let storeMessage = "";
+    try { loadDomainFromString(toml); } catch (e) { storeAccepted = false; storeMessage = (e as Error).message; }
+    const run = spawnSync(process.execPath, [script, dir], { encoding: "utf8" });
+    const out = String(run.stdout ?? "");
+    assert(storeAccepted === c.accepted, "store: " + c.label + " (got " + storeAccepted + ")");
+    assert(out.includes(c.field), "script: " + c.label + " names the problem (" + out.trim() + ")");
+    assert(storeMessage.includes(c.field), "store: " + c.label + " names the problem (" + storeMessage + ")");
+  }
   for (const c of researchCases) {
     const toml = researchPrefix + c.rule;
     write(toml);

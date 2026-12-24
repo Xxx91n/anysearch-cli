@@ -171,7 +171,9 @@ async function testLoadByName() {
     assert(false, "loadDomainByName default: " + e.message);
   }
 
-  // Load research.toml — should have 2 sources (exa + tavily only).
+  // Load research.toml — should have 2 sources (exa + tavily only), and #996:
+  // it declares [research] with both caps left to the built-in 12 / 2, while
+  // dropping the [settings] keys nothing ever read.
   try {
     const schema = loadDomainByName("research", REPO_ROOT);
     assert(schema.name === "research", "loadDomainByName: name = research");
@@ -180,30 +182,20 @@ async function testLoadByName() {
     assert(schema.sources.enabled.includes("tavily"), "research includes tavily");
     assert(!schema.sources.enabled.includes("anysearch"), "research excludes anysearch");
     assert(!schema.skills.active.includes("atomcode-research"), "research drops the removed atomcode skill");
-  } catch (e: any) {
-    assert(false, "loadDomainByName research: " + e.message);
-  }
-
-  // #996: the loader copies keys by whitelist, so a key it forgets is invisible
-  // to every later stage. Assert the shipped research domain both arms the tier
-  // and carries no dead [settings] keys a reader would trust.
-  try {
-    const schema = loadDomainByName("research", REPO_ROOT);
-    assert(schema.research !== undefined, "research.toml declares [research] (the tier switch survives the parser)");
     assert(schema.research?.maxSearches === undefined && schema.research?.maxNoNewStreak === undefined,
-      "research.toml leaves both caps to the defaults");
+      "research.toml's [research] sets no caps, so the run keeps 12 / 2");
     assert(schema.settings.depth === undefined, "research.toml drops the unread settings.depth key");
     assert(schema.settings.language === undefined, "research.toml drops the unread settings.language key");
   } catch (e) {
-    assert(false, "loadDomainByName research [research]: " + (e instanceof Error ? e.message : String(e)));
+    assert(false, "loadDomainByName research: " + (e instanceof Error ? e.message : String(e)));
   }
 
-  // The other two shipped domains must stay off the tier — declaring the section
-  // is the switch, so their output stays byte-identical to before.
+  // The other two shipped domains declare no [research] caps and drop the same
+  // dead [settings] keys, so their runs stay byte-identical to before.
   for (const name of ["default", "docs"]) {
     try {
       const schema = loadDomainByName(name, REPO_ROOT);
-      assert(schema.research === undefined, name + ".toml declares no [research] section");
+      assert(schema.research === undefined, name + ".toml declares no [research] caps");
       assert(schema.settings.language === undefined, name + ".toml drops the unread settings.language key");
       assert(schema.settings.depth === undefined, name + ".toml drops the unread settings.depth key");
     } catch (e) {
