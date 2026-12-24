@@ -9,6 +9,7 @@ import { SqliteSessionStore } from "@anysearch-cli/store";
 import type { FetchEnvelope, FetchProvider, FetchRequest, FusedEnvelope } from "@anysearch-cli/retriever";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { createFetchTool, type FetchStorePort } from "../src/fetch-tool";
+import { FETCH_LIMITS } from "../src/fetch-admission";
 import { createSearchTool } from "../src/pi-runtime";
 import type { RetrieverPort } from "../src/ports";
 import type { BudgetLedgerPort } from "../src/ports";
@@ -152,6 +153,8 @@ async function main() {
         maxCharacters: 100,
       });
       const body = envelope(result);
+      assert(Object.keys(body).slice(0, 2).join(",") === "pagesRead,pagesRemaining",
+        "the output contract puts the two budget counters ahead of the page bodies");
       assert(provider.calls.length === 1, "two handles go upstream in one batch");
       assert(body.pages.length === 2, "both handles return a page");
       assert(body.pages.every((p) => p.text.length === 100 && p.truncated === true),
@@ -387,6 +390,13 @@ async function main() {
       await tickets("user", urls);
       const provider = new FakeProvider((batch) => pageEnvelope(batch, "page body"));
       const tool = makeTool(provider, ["allowed.example"]);
+      assert(/pagesRead/.test(tool.description) && /pagesRemaining/.test(tool.description)
+        && /page_budget/.test(tool.description) && /call_budget/.test(tool.description),
+        "the description names the budget fields and both skipped reasons");
+      assert(/snippet/.test(tool.description),
+        "the description says the fields live in the payload inside snippet, where the model actually reads them");
+      assert(/new pages/.test(tool.description),
+        "the description counts new pages only, since a page already read costs no budget");
 
       await tool.execute("t11", { handles: urls.slice(0, 5).map((url) => "https://" + url) });
       const second = await tool.execute("t12", { handles: urls.slice(5, 10).map((url) => "https://" + url) });
@@ -394,12 +404,19 @@ async function main() {
       const third = await tool.execute("t13", { handles: ["https://" + urls[10]!] });
       const thirdBody = envelope(third);
       assert(thirdBody.pages.length === 0, "the eleventh page is not fetched");
+      const statedPages = /at most (\d+) new pages/.exec(tool.description)?.[1];
+      assert(statedPages !== undefined && Number(statedPages) === FETCH_LIMITS.maxPages,
+        "the description states the same page budget the read loop slices with");
+      assert(Number(statedPages) === thirdBody.pagesRead,
+        "that stated budget is the count at which the next page got skipped");
       assert(thirdBody.skipped.length === 1 && thirdBody.skipped[0].reason === "page_budget",
         "the over-budget URL is reported as skipped");
       assert(provider.calls.length === 2, "only the in-budget batches call upstream");
       const stillQuota = await tool.execute("t13b", { handles: ["https://" + urls[10]!] });
       assert(rawText(stillQuota).includes("读页到上限"),
         "a page-budget block does not advance the empty streak");
+      assert(rawText(stillQuota).includes("新页"),
+        "the budget message counts new pages too, so it cannot contradict the description");
       const quotaAgain = await tool.execute("t13c", { handles: ["https://" + urls[10]!] });
       assert(rawText(quotaAgain).includes("读页到上限"),
         "a second page-budget block is still quota, not a soft stop");
@@ -421,6 +438,8 @@ async function main() {
       await tool.execute("t15", { handles: ["https://allowed.example/e2"] });
       const stopped = await tool.execute("t16", { handles: ["https://allowed.example/e3"] });
       assert(rawText(stopped).includes("连续 2 次没拿到新内容"), "the third call is soft-stopped");
+      assert(!rawText(stopped).includes("pagesRead"),
+        "a stopped call answers with a sentence, not the budget fields");
       assert(provider.calls.length === 2, "a soft-stopped call does not reach upstream");
     }
 
@@ -433,6 +452,8 @@ async function main() {
       const second = await tool.execute("t18", { handles: ["https://blocked.example/2"] });
       assert(rawText(second).includes("禁止列表"), "the stopped batch still names why each URL was refused");
       assert(rawText(second).includes("连续 2 次整批网址都没被放行"), "the second fully rejected batch stops reads");
+      assert(!rawText(second).includes("pagesRead"),
+        "an all-rejected call answers with refusals, not the budget fields");
       const third = await tool.execute("t19", { handles: ["https://blocked.example/3"] });
       assert(rawText(third).includes("连续 2 次整批网址都没被放行"), "later calls stay stopped");
       assert(provider.calls.length === 0, "no rejected batch reaches upstream");
@@ -962,6 +983,8 @@ async function main() {
       });
       assert(rawText(tooMany).includes("1–5 个"), "more than five handles is rejected");
       assert(provider.calls.length === 0, "invalid parameters never reach upstream");
+      assert(!rawText(empty).includes("pagesRead") && !rawText(tooMany).includes("pagesRead"),
+        "a parameter error does not carry the budget fields, as the description says");
     }
 
     // ---- 9. site-limited guidance + session TOFU ---------------------------
