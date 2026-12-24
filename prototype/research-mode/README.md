@@ -18,7 +18,7 @@
   3. 角度③ 5 页：`pagesRead=10`，`pagesRemaining=0`，`skipped=5`，`pages=0`，`notice="这轮读页到上限了（一次提问最多 10 页），先用已有结果作答。"`。
 - 被跳过的 5 页：`code.claude.com/docs/en/memory`、`platform.claude.com/.../memory-tool`、`platform.claude.com/cookbook/...`、`cursor.com/cn/docs/rules`、`maximem.ai/blog/claude-code-memory`。
 - 总请求 15 页，实际读 10 页，缺 5 页。
-- 搜索返回量：每次 search 返回 10–20 条结果（7 次搜索共约 130 条），"每个搜索结果都读原文"在 10 页上限下不可能；模型实际按每个角度挑 5 页，仍然超了 5 页。
+- 搜索返回量：每次 search 返回 10–20 条结果（7 次搜索共 118 条），"每个搜索结果都读原文"在 10 页上限下不可能；模型实际按每个角度挑 5 页，仍然超了 5 页。
 - 时长：user 03:47:40.367 → 最终 assistant 03:52:04.225 = 263.858 秒，< 300 秒；总记录到 03:52:32.087（含 post-run 压缩/收尾）= 291.797 秒。
 
 ## 证据
