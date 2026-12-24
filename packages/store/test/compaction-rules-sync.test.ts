@@ -94,6 +94,28 @@ try {
     assert(out.includes(c.field), "script: " + c.label + " names the problem (" + out.trim() + ")");
     assert(storeMessage.includes(c.field), "store: " + c.label + " names the problem (" + storeMessage + ")");
   }
+  // The same falsy-section hole lived in [compaction] and [budget]: resolve()
+  // dropped them on truthiness, so the store read "not set" while this script
+  // rejected the same file. Both entry points must now agree.
+  const falsySectionCases: Array<{ label: string; toml: string; field: string }> = [
+    { label: "compaction = 0", toml: "compaction = 0\n", field: "must be a table" },
+    { label: "compaction = false", toml: "compaction = false\n", field: "must be a table" },
+    { label: "budget = 0", toml: "budget = 0\n", field: "must be a table" },
+    { label: "budget = []", toml: "budget = []\n", field: "must be a table" },
+  ];
+  for (const c of falsySectionCases) {
+    // Top-level key, so it must sit before [rag] or it lands inside that table.
+    const toml = 'name = "sync"\n' + c.toml + '[rag]\nadapter = "none"\n';
+    write(toml);
+    let storeMessage = "";
+    try { loadDomainFromString(toml); } catch (e) { storeMessage = (e as Error).message; }
+    const run = spawnSync(process.execPath, [script, dir], { encoding: "utf8" });
+    const out = String(run.stdout ?? "");
+    assert(storeMessage.includes(c.field), "store rejects " + c.label + " naming the problem (" + storeMessage + ")");
+    assert(run.status === 1, "script rejects " + c.label + " (got exit " + run.status + ")");
+    assert(out.includes(c.field), "script rejects " + c.label + " naming the problem (" + out.trim() + ")");
+  }
+
   for (const c of researchCases) {
     const toml = researchPrefix + c.rule;
     write(toml);
