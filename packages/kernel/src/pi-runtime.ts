@@ -253,11 +253,11 @@ export function resolveSearchLimits(
 // #999: reserve → settle → release keeps parallel search batches under the cap.
 // Design: the slot is taken inside the search tool's execute, not in the
 // admission hook, because admission has block paths that never reach execute and
-// a slot taken there would leak. PI runs a pure-search batch in parallel and
-// starts the next turn only after every result lands, so inFlight back to zero
-// is one round for the no-new streak; fetch-bearing batches are serialized by PI
-// and keep the old per-search counting. A trailing release closes the round too,
-// or a mixed batch's fresh flag would leak into the next.
+// a slot taken there would leak. PI prepares every call in a parallel batch
+// before executing any, and starts the next turn only after every result lands,
+// so inFlight back to zero is one round for the no-new streak; batches PI runs
+// sequentially (fetch present) keep the old per-search counting. A trailing
+// release closes the round too, or a mixed batch's fresh flag would leak.
 export class SearchSaturation {
   private readonly seen = new Set<string>();
   private callsDone = 0;
@@ -476,8 +476,6 @@ export function createSearchTool(
       ], { description: SEARCH_MODE_DESCRIPTION })),
     }),
     execute: async (_toolCallId: string, params: any, signal?: AbortSignal) => {
-      // Design: reserve here, not in admission — a slot taken before
-      // admission's block paths would leak.
       if (!saturation.reserve()) {
         return {
           content: [{ type: "text", text: saturation.reason() }],
