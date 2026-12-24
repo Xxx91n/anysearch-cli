@@ -39,7 +39,7 @@ test("the real search AgentTool satisfies PI's ToolDefinition boundary", async (
     searched++;
     return originalSearch(query);
   };
-  const tool = createSearchTool(retriever as any, undefined, undefined, undefined, false, new SearchSaturation());
+  const tool = createSearchTool(retriever as any, new SearchSaturation());
   const harness = await createContractHarness({
     tools: [tool],
     toolNames: ["search"],

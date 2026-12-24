@@ -18,7 +18,7 @@ import { BUILTIN_SEARCH_TOOL } from "../src/tool-admission";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
 
 const retriever: RetrieverPort = { search: async () => ({ query: "", mode: "fast", results: [] }) as any };
-const search = createSearchTool(retriever, undefined, undefined, undefined, false, new SearchSaturation());
+const search = createSearchTool(retriever, new SearchSaturation());
 const extra = (name: string) => ({ ...search, name, label: name }) as typeof search;
 const domain = (toolWhitelist: string[], skills?: Partial<DomainConfigPort["skills"]>): DomainConfigPort => ({
   sources: { enabled: [] }, prompts: [], skills: { active: ["search"], ...skills }, hooks: { toolWhitelist }, rag: { adapter: "none" },

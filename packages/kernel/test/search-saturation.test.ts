@@ -108,7 +108,7 @@ test("createSearchTool: a refused call returns the same stop sentence and failur
   const s = new SearchSaturation({ maxCalls: 1, maxNoNewStreak: 2 });
   const failing = createSearchTool(
     { async search() { throw new Error("provider exploded"); } },
-    undefined, undefined, undefined, false, s,
+    s,
   );
   await assert.rejects(() => failing.execute("call-fail", { query: "boom" }, undefined));
   assert.deepEqual([s.calls, s.inFlight, s.noNewStreak], [0, 0, 0], "a thrown search releases its slot and counts nothing");
@@ -120,7 +120,7 @@ test("createSearchTool: a refused call returns the same stop sentence and failur
       if (q.signal?.aborted) throw new Error("Operation aborted");
       throw new Error("the aborted signal was not forwarded");
     } },
-    undefined, undefined, undefined, false, s,
+    s,
   );
   await assert.rejects(() => cancelled.execute("call-abort", { query: "cancel me" }, aborted.signal));
   assert.deepEqual([s.calls, s.inFlight, s.noNewStreak], [0, 0, 0], "a cancelled search leaves no slot behind");
@@ -135,7 +135,7 @@ test("createSearchTool: a refused call returns the same stop sentence and failur
         metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 1, outcome: "empty" },
       };
     } },
-    undefined, undefined, undefined, false, s,
+    s,
   );
   await ok.execute("call-ok", { query: "one allowed" });
   assert.equal(searched, 1);

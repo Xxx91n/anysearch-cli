@@ -374,7 +374,7 @@ async function main() {
         return { query: q.query, mode: q.mode || "fast", results: [], answers: [] } as any;
       },
     };
-    const tool = createSearchTool(retriever, undefined, undefined, undefined, false, new SearchSaturation());
+    const tool = createSearchTool(retriever, new SearchSaturation());
     await tool.execute("search-call", { query: "forwarded" }, caller.signal);
     caller.abort("cancelled after the tool call");
     assert(seen.length === 1, "4: the internal search tool queried the retriever once");

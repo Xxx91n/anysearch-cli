@@ -128,7 +128,7 @@ async function main() {
       };
       const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
       const searchTool = createSearchTool(
-        retriever, undefined, undefined, { store, sessionId: session.id }, true, new SearchSaturation(),
+        retriever, new SearchSaturation(), undefined, undefined, { store, sessionId: session.id }, true,
       );
       const searchResult = await searchTool.execute("s1", { query: "a page" });
       const searchEnvelopeOut = JSON.parse(rawText(searchResult)) as { snippet: string };
@@ -236,11 +236,11 @@ async function main() {
       };
       const searchTool = createSearchTool(
         { async search() { return sharedEnvelope; } },
+        new SearchSaturation(),
         undefined,
         undefined,
         { store, sessionId: session.id },
         true,
-        new SearchSaturation(),
       );
       const searchResult = await searchTool.execute("s2", { query: "shared" });
       const searchOut = JSON.parse(rawText(searchResult)) as { snippet: string };

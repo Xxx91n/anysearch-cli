@@ -250,17 +250,14 @@ export function resolveSearchLimits(
   };
 }
 
-// #999: three phases so parallel searches cannot slip past the cap.
-// Design: search saturation is reserve → settle → release, with the slot taken
-// inside the search tool's execute — the admission hook has block paths that
-// never reach execute, so a slot taken there would leak. reserve() checks
-// completed + in-flight against maxCalls; settle() completes a normal return and
-// folds its fresh URLs into the round; release() frees the slot without counting.
-// Design: the no-new streak counts ROUNDS, not calls — PI runs a whole tool batch
-// in parallel and starts the next turn only after every result lands, so
-// inFlight reaching zero is the real round boundary (and a trailing release
-// closes the round too, or a mixed batch's fresh flag would leak into the next).
-// A batch of three empty searches therefore burns one streak slot, not three.
+// #999: reserve → settle → release keeps parallel search batches under the cap.
+// Design: the slot is taken inside the search tool's execute, not in the
+// admission hook, because admission has block paths that never reach execute and
+// a slot taken there would leak. PI runs a pure-search batch in parallel and
+// starts the next turn only after every result lands, so inFlight back to zero
+// is one round for the no-new streak; fetch-bearing batches are serialized by PI
+// and keep the old per-search counting. A trailing release closes the round too,
+// or a mixed batch's fresh flag would leak into the next.
 export class SearchSaturation {
   private readonly seen = new Set<string>();
   private callsDone = 0;
@@ -298,7 +295,7 @@ export class SearchSaturation {
     if (this.inFlightCount === 0) this.finishRound();
   }
 
-  /** One search in its own round; the width-1 shorthand the serial callers use. */
+  /** Width-1 helper: reserve then settle, matching one search in its own round. */
   record(urls: string[]): void {
     if (!this.reserve()) return;
     this.settle(urls);
@@ -454,6 +451,7 @@ function stampArchiveRowIds(envelope: any, ids: Array<number | null> | undefined
 // The LLM sees this as a tool it can call to search the web.
 export function createSearchTool(
   retriever: RetrieverPort,
+  saturation: SearchSaturation,
   span?: RetrievalObservationSink,
   onResults?: (urls: string[], results: NormalizedResult[]) => void,
   // #259: the archive writer for this session, or absent when the runtime has
@@ -461,7 +459,6 @@ export function createSearchTool(
   archive?: { store: ArchiveStorePort; sessionId: string },
   /** Stamp m: handles and write tickets only when the fetch tool is registered. */
   fetchRegistered = false,
-  saturation: SearchSaturation,
 ): AgentTool {
   return {
     name: BUILTIN_SEARCH_TOOL,
@@ -479,9 +476,8 @@ export function createSearchTool(
       ], { description: SEARCH_MODE_DESCRIPTION })),
     }),
     execute: async (_toolCallId: string, params: any, signal?: AbortSignal) => {
-      // Design: reserve inside execute, never in the admission hook — admission
-      // has block paths that never reach execute, so a slot taken there would
-      // leak. Reserve and release live in this function, so none can escape.
+      // Design: reserve here, not in admission — a slot taken before
+      // admission's block paths would leak.
       if (!saturation.reserve()) {
         return {
           content: [{ type: "text", text: saturation.reason() }],
@@ -1362,13 +1358,13 @@ export class PiAgentRuntime {
       hasProviders: !!this.opts.retrieval.fetchProviders?.length,
       warn: warnOnce,
     });
-    const searchTool = createSearchTool(this.scopedRetriever, this.opts.retrieval.span, (_urls, results) => {
+    const searchTool = createSearchTool(this.scopedRetriever, saturation, this.opts.retrieval.span, (_urls, results) => {
       if (!this.includeAnswer) return;
       for (const result of results) {
         const url = displaySourceUrl(result);
         if (url) sources.add(url);
       }
-    }, this.archive, fetchRegistered, saturation);
+    }, this.archive, fetchRegistered);
     let fetchTool: AgentTool | undefined;
     const human = this.opts.human;
     if (fetchRegistered && this.archive && fetchStore) {

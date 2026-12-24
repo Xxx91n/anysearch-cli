@@ -45,7 +45,7 @@ maxNoNewStreak = 2     # integer 1..10, default 2
 ```
 
 - `maxSearches` — how many searches one run may execute before further search calls are refused.
-- `maxNoNewStreak` — how many consecutive searches that bring no new URLs are tolerated before the run is told to answer from what it has.
+- `maxNoNewStreak` — how many consecutive search rounds that bring no new URLs are tolerated before the run is told to answer from what it has.
 
 An undeclared section keeps the built-in 12 / 2 exactly, so `default` and `docs` run as before. A derived domain that declares `[research]` restates the whole policy: the section replaces the base's, it does not merge field by field — the same rule as `[compaction]` and `[budget]`.
 
