@@ -311,19 +311,25 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // digits). The separator must stay `\s*(?:[:=]\s*)?`: written as
 // `\s*[:=]?\s*`, the two whitespace runs backtrack into each other, and the
 // scan slows quadratically as the input grows more spaces.
-// This is a module-level /g constant: use it through matchAll only. An
-// exec/test elsewhere would move its lastIndex, and the next matchAll
-// would start mid-string and lose codes — silently.
-const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
+// The module-level /g regex is used through matchAll only. An exec/test
+// elsewhere would move its lastIndex, and the next matchAll would start
+// mid-string and lose codes — silently.
+export const STATUS_CODE_TEXT = "\\bstatus(?:Code)?\\s*(?:[:=]\\s*)?(\\d{3})\\b";
+const STATUS_CODE_RE = new RegExp(STATUS_CODE_TEXT, "gi");
 
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself. The
-// Chinese phrases stay explicit: a bare 频繁 also appears in quota walls.
-export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|限流|(?:请求|访问|操作)(?:过于)?频繁";
+// Chinese phrases stay explicit: a bare 频繁 or 限流 also appears in quota walls.
+export const RATE_LIMIT_TEXT = "rate.?limit|too many requests|触发限流|(?:请求|访问|操作)(?:过于)?频繁";
 const RATE_LIMIT_RE = new RegExp(RATE_LIMIT_TEXT, "i");
 
 // Network faults share `transient` with 5xx and rate limits.
-const NETWORK_FAULT_RE = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up/i;
+export const NETWORK_FAULT_TEXT = "ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|timed? ?out|socket hang up";
+const NETWORK_FAULT_RE = new RegExp(NETWORK_FAULT_TEXT, "i");
+
+// 5xx status text shared with the online probe's guard.
+export const HTTP_5XX_TEXT = "HTTP 5[0-9][0-9]";
+const HTTP_5XX_RE = new RegExp(HTTP_5XX_TEXT);
 
 // Classifies the String(err) seam form — Error names ride inside the string
 // ("SessionExpiredError: AnySearch MCP tools/call HTTP 404 ..."), so the
@@ -356,7 +362,7 @@ export function classifyProviderError(errText: string, providerErrorClass?: Prov
   // Design: an explicit auth fault outranks the free-quota wall, which in turn
   // outranks the retry shapes.
   if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return "free-quota-exhausted";
-  if (/HTTP 5[0-9][0-9]/.test(t) || statusFamily("5") || statusOf("429") || RATE_LIMIT_RE.test(t) || NETWORK_FAULT_RE.test(t)) return "transient";
+  if (HTTP_5XX_RE.test(t) || statusFamily("5") || statusOf("429") || RATE_LIMIT_RE.test(t) || NETWORK_FAULT_RE.test(t)) return "transient";
   // The key is valid but the plan is used up: rotating the key or retrying
   // does nothing, the owner must top up. Checked after the retryable shapes so
   // a 429/5xx that also says "usage limit" stays transient; a 402 without the

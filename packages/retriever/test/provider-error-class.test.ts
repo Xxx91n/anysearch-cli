@@ -81,8 +81,9 @@ const cases: Array<[string, string]> = [
   ["Error: 请求过于频繁，请稍后再试", "transient"],
   ["Error: 访问频繁，请稍后再试", "transient"],
   ["Error: 本月剩余额度 3 次，已触发限流", "transient"],
-  // A bare 频繁 would also match quota walls; the shared wording stays explicit.
+  // A bare 频繁 or 限流 would also match quota walls; the shared wording stays explicit.
   ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
+  ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is
   // transient — the key is valid; retry later.
   ["Error: AnySearch MCP tools/call rate limited: upstream returned a rate-limit/quota notice instead of results (retry later)", "transient"],
