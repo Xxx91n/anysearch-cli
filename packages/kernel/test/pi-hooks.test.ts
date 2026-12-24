@@ -136,7 +136,7 @@ test("the package re-exports every pi-runtime value except the test seams", asyn
     import("../src/pi-runtime"),
     import("../src/index"),
   ]);
-  const helpers = ["attachPiAgentFinishTurn", "applyToolResultEnrichment"];
+  const helpers = ["attachPiAgentFinishTurn", "applyToolResultEnrichment", "buildSystemPrompt"];
   const missing = Object.keys(runtime).filter((name) => !helpers.includes(name) && !(name in api));
   expectSame("every value export stays reachable from the package entry", missing, []);
 });

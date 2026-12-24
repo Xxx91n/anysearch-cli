@@ -49,7 +49,7 @@ maxNoNewStreak = 2     # integer 1..10, default 2
 
 An undeclared section keeps the built-in 12 / 2 exactly, so `default` and `docs` run as before. A derived domain that declares `[research]` restates the whole policy: the section replaces the base's, it does not merge field by field — the same rule as `[compaction]` and `[budget]`.
 
-The two caps are the only runtime effect today: declaring the section does not, on its own, change what the model is told. The protocol text is #998 and the ledger line is #1000 / #1001. What the parent spec makes of the section's presence — the research-tier switch those two read — is not wired yet, which is why `domains/research.toml` ships it empty.
+Declaring `[research]` also switches on the research protocol in the model's system prompt, but only when the kernel's own `fetch` tool is registered and survives the domain filter. A search-only domain never gets the read-pages requirement, and a domain without `[research]` (`default`, `docs`) gets exactly the same system prompt bytes as before. Every number in the protocol text comes from the built-in demand table (`RESEARCH_QUOTA`), these caps and the fetch page limits (`maxPages` / `maxUrlsPerCall`); the protocol narrows the number of angles and searches to fit the caps, and derives the per-angle page allowance so the worst-case page demand never exceeds `maxPages`. The ledger line is #1000 / #1001.
 
 Both the domain schema and `scripts/validate-domains.mjs` reject a misspelled key and an out-of-range value, naming the field and the allowed range (`research.maxSearches=51 must be an integer in 1..50`).
 

@@ -1,3 +1,18 @@
+## Unreleased — #998: 研究档位的协议按配额算术自洽，压缩后仍在
+
+一句话说清：**`ANS_DOMAIN=research` 的系统提示多出一段研究协议：至少覆盖几个角度、每角度最多读几页、最多搜几次、读不到把缺口写进 gaps。所有数字都由 `[research]` 配额和 `FETCH_LIMITS` 算出来，角度数 × 每角度页数由构造保证不超过总页数；没声明 `[research]` 或没有 `fetch` 工具的领域，系统提示一个字节都不变。**
+
+### Changed
+
+- **新 `packages/kernel/src/research-protocol.ts`**：零 import 纯函数。`RESEARCH_QUOTA` 是需求侧，`researchQuota(supply)` 按供给侧收窄（`angles = min(3, maxSearches, maxPages)`、`pagesPerAngle = floor(maxPages / angles)`、`reads = min(4, worstPages, maxPages)`），`researchProtocolText(supply)` 生成协议全文，数字全部来自配额结果；`worstPages <= maxPages` 由构造保证。
+- **`packages/kernel/src/pi-runtime.ts`**：`buildSystemPrompt(domain, { hasFetch })` 只在领域声明 `[research]` 且内核自己的 `fetch` 工具已注册并留在过滤后的工具集里时追加协议（宿主同名工具不算），默认域/文档域保持原样。
+- **`packages/kernel/src/index.ts`**：导出 `research-protocol`。
+- **`domains/research.toml`、`docs/domains.md`**：更新注释与说明，写清协议注入条件和算术收窄。
+
+### Tests
+
+- 新增 `packages/kernel/test/research-protocol.test.ts`：默认/未武装领域提示逐字节不变；协议数字随供给常量变化；角度 × 每角度页数在配额边界都不超过总页数；`maxSearches=2` 时角度与搜索数收窄；没有 `fetch` 或宿主挂同名 `fetch` 工具时不注入读页要求；真实 PI 压缩后下一轮系统提示仍带协议；源文件断言协议叶子没有 `import` / re-export。
+
 ## Unreleased — #997: fetch 的工具描述提前说清页数预算
 
 一句话说清：**模型不用撞墙才知道页数上限：`fetch` 的描述里直接写了「一次提问最多读几个新页」（数字取自执行时切页用的同一个常量，也写明重读已读过的页不花预算），并说明读的结果里带 `pagesRead` / `pagesRemaining`、超预算的句柄进 `skipped` 且原因是 `page_budget`（额度被砍断那半用 `call_budget`）。早回的那几种情况本来就不带字段，描述照实说。**

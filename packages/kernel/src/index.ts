@@ -21,8 +21,8 @@ export * from "./search-report";
 // The typed budget refusal the retrieval path throws, so the CLI and the
 // MCP search tools can name it instead of matching the message text.
 export * from "./budget-error";
-// The runtime's surface is listed by name: the two hook helpers
-// (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`) are test seams and
+// The runtime's surface is listed by name: the test seams
+// (`attachPiAgentFinishTurn`, `applyToolResultEnrichment`, `buildSystemPrompt`)
 // stay out of the package API (#901).
 export {
   PLACEHOLDER_API_KEY,
@@ -135,6 +135,7 @@ export * from "./attribution-schema";
 // the model-facing schema), then the multi-round loop itself, then the prompt
 // and parse for a host model that writes the next question.
 export * from "./research-depth";
+export * from "./research-protocol";
 export * from "./research-rounds";
 export * from "./research-next-query";
 

@@ -55,11 +55,12 @@ import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline"
 import { SufficiencyEvaluator } from "./sufficiency-gate";
 import { SEARCH_MODE_DESCRIPTION } from "./tool-schemas";
 import { BUILTIN_FETCH_TOOL, createFetchTool, type FetchStorePort, type FetchTrustRequest } from "./fetch-tool";
-import { extractUserUrlTickets, searchHandle } from "./fetch-admission";
+import { FETCH_LIMITS, extractUserUrlTickets, searchHandle } from "./fetch-admission";
 import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration } from "./tool-admission";
 import { displaySourceUrl, recordTurnEvidence, resolveContextOccupancy, type PendingToolResultEnrichment } from "./turn-evidence";
 import { DomainProbe } from "./domain-reload";
 import { resolveTokenReserve, RunBudgetCycle, settleStreamUsage, type BudgetForm } from "./run-budget";
+import { researchProtocolText } from "./research-protocol";
 
 /** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
 function stripControl(text: string): string {
@@ -238,8 +239,8 @@ export const SEARCH_SATURATION_DEFAULTS = { maxCalls: 12, maxNoNewStreak: 2 } as
 
 // #996: the domain's `[research]` caps over today's defaults. Either number may
 // be overridden; anything absent keeps the constant above, so an empty section
-// is the same run as no section at all. (Presence alone does nothing yet — the
-// protocol and ledger that a full research mode needs are #998 / #1000.)
+// is the same run as no section at all. Presence also arms the research
+// protocol when the domain exposes fetch (#998); the ledger is #1000.
 export function resolveSearchLimits(
   research?: ResearchConfig,
 ): { maxCalls: number; maxNoNewStreak: number } {
@@ -482,9 +483,25 @@ export function createSearchTool(
 }
 
 // Build systemPrompt from domain prompts layer.
-function buildSystemPrompt(domain: DomainConfigPort): string {
+// Design: a declared `[research]` section arms the research tier only when the
+// filtered tool set includes `fetch` — keying on fetch alone would arm the
+// shipped default/docs domains (all three whitelist fetch), and a search-only
+// domain must not be told to read pages; every unarmed domain keeps the exact
+// prompt bytes it had before #998.
+export function buildSystemPrompt(
+  domain: DomainConfigPort,
+  options: { hasFetch?: boolean } = {},
+): string {
   const prompts = domain.prompts.map(p => p.content).join("\n\n");
-  return prompts || "You are a helpful research assistant with web search capabilities.";
+  const base = prompts || "You are a helpful research assistant with web search capabilities.";
+  if (!domain.research || !options.hasFetch) return base;
+  const limits = resolveSearchLimits(domain.research);
+  return base + "\n\n" + researchProtocolText({
+    maxSearches: limits.maxCalls,
+    maxNoNewStreak: limits.maxNoNewStreak,
+    maxPages: FETCH_LIMITS.maxPages,
+    maxUrlsPerCall: FETCH_LIMITS.maxUrlsPerCall,
+  });
 }
 
 // Filter AgentTools by domain skills.active + hooks.toolWhitelist.
@@ -1315,7 +1332,11 @@ export class PiAgentRuntime {
     const activeTools = filterAgentTools(allTools, domain);
 
     // The domain's prompt layer becomes the session system prompt.
-    const systemPrompt = buildSystemPrompt(domain);
+    const systemPrompt = buildSystemPrompt(domain, {
+      // Only the kernel's own registered fetch tool counts; a host tool with the
+      // same name wins the collision and never follows the m:<rowId> contract.
+      hasFetch: fetchTool !== undefined && activeTools.includes(fetchTool),
+    });
 
     // Token/USD budget tracking (amended #103):
     // accumulated from message_end events, settled at the end of the run.
