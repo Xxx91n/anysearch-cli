@@ -496,6 +496,7 @@ async function main() {
     "usage limit reached",
     "本月额度已用完，请求被限流",
     "为避免频繁请求，本月额度已用完，请升级套餐",
+    "本月请求频率已超限，请升级套餐",
   ]) {
     const body = (id: unknown) => JSON.stringify({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text }] } });
     const f = installFetch((c) => c.body?.method === "tools/call" ? { body: body(c.body.id) } : stdHandler(c));
@@ -836,7 +837,7 @@ async function main() {
     "访问很频繁，请稍后再试",
     "已限制频繁请求，请稍后再试",
     "请求频率过高，请稍后再试",
-    "访问频率超限，请稍后再试",
+    "访问频率过高，请稍后再试",
     "请求被限流，请稍后再试",
     "您的账号已被限流",
   ]) {

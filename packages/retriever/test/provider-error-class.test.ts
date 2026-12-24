@@ -84,7 +84,7 @@ const cases: Array<[string, string]> = [
   ["Error: 访问很频繁，请稍后再试", "transient"],
   ["Error: 已限制频繁请求，请稍后再试", "transient"],
   ["Error: 请求频率过高，请稍后再试", "transient"],
-  ["Error: 访问频率超限，请稍后再试", "transient"],
+  ["Error: 访问频率过高，请稍后再试", "transient"],
   ["Error: 访问频繁，请稍后再试", "transient"],
   ["Error: 请求被限流，请稍后再试", "transient"],
   ["Error: 您的账号已被限流", "transient"],
@@ -92,6 +92,8 @@ const cases: Array<[string, string]> = [
   ["Error: Too many requests: daily quota reached for this key, retry after 60s", "transient"],
   ["Error: 为避免频繁请求，本月额度已用完，请升级套餐", "quota-exhausted"],
   ["Error: 本月额度已用完，请求被限流", "quota-exhausted"],
+  // Frequency + 超限/限制 is a plan quota wall, not a transient throttle.
+  ["Error: 本月请求频率已超限，请升级套餐", "quota-exhausted"],
   // A bare 频繁 is not a throttle signal: a polite refresh warning stays unknown.
   ["Error: 结果仅供参考，请勿频繁刷新", "unknown"],
   // r19 T2 (STOP-20 regression): a rate-limit/quota notice in the reply body is
