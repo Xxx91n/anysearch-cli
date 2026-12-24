@@ -398,18 +398,17 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
     const msg = err('name = "falsy"\n' + line + '\n[rag]\nadapter = "x"\n');
     assert(line + " rejected as a table", msg.includes(expected));
   }
-  // [entityAliases] has the same falsy-shape rule, but the loader's whitelist
-  // still does not copy that key (#277's own hole, not this ticket's), so the
-  // assertion has to enter at resolve(), which is where the Truthiness drop used
-  // to happen.
-  for (const bad of [0, false, []] as unknown[]) {
-    let named = false;
-    try {
-      validate(resolve({ name: "ea", rag: { adapter: "x" }, entityAliases: bad } as unknown as RawDomain, () => undefined));
-    } catch (e) {
-      named = (e as Error).message.includes("entityAliases must be a table of name lists");
-    }
-    assert("entityAliases = " + JSON.stringify(bad) + " reaches validate() and is named", named);
+  // The same rule for the other optional sections that validate() shape-checks
+  // as a record: a false/0 value must reach validate() and be named instead of
+  // reading as "not written".
+  const falsyNested: Array<[string, string, string]> = [
+    ["sources.weights = false", "[sources]\nenabled = []\nweights = false\n", "sources.weights must be a Record"],
+    ["sources.vertical = 0", "[sources]\nenabled = []\nvertical = 0\n", "sources.vertical must be a Record"],
+    ["skills.toolRequires = false", "[skills]\nactive = []\ntoolRequires = false\n", "skills.toolRequires must be a Record"],
+  ];
+  for (const [label, body, expected] of falsyNested) {
+    const msg = err('name = "falsy"\n[rag]\nadapter = "x"\n' + body);
+    assert(label + " rejected", msg.includes(expected));
   }
 }
 

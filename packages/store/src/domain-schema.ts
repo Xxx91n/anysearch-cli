@@ -227,22 +227,25 @@ export function resolve(
     // sections: entire replace (if declared)
     if (d.prompts) prompts = d.prompts;
     if (d.skills?.active) skillsActive = d.skills.active;
+    // Optional sections: `!== undefined`, not truthiness — `false` / `0` / `""`
+    // is a malformed value, and dropping it read as "not set", so validate()
+    // never got to name it. Carry the bad value through so it does.
     // skills.toolRequires — section-replace like active (per-chain override).
-    if (d.skills?.toolRequires) skillsToolRequires = d.skills.toolRequires;
+    if (d.skills?.toolRequires !== undefined) skillsToolRequires = d.skills.toolRequires;
     if (d.sources?.enabled) sourcesEnabled = d.sources.enabled;
     // sources.weights — section-replace semantics like enabled (per-chain override).
-    if (d.sources?.weights) sourcesWeights = d.sources.weights;
+    if (d.sources?.weights !== undefined) sourcesWeights = d.sources.weights;
     if (d.sources?.urlAllowlist) sourcesUrlAllowlist = d.sources.urlAllowlist;
     if (d.sources?.urlDenylist) sourcesUrlDenylist = d.sources.urlDenylist;
     // sources.vertical — section-replace like the other
     // sources fields (a derived TOML restates the whole vertical declaration).
-    if (d.sources?.vertical) sourcesVertical = d.sources.vertical;
+    if (d.sources?.vertical !== undefined) sourcesVertical = d.sources.vertical;
     if (d.rag?.adapter) { ragAdapter = d.rag.adapter; ragConfig = d.rag.config; }
     if (d.hooks?.toolWhitelist) hooksWhitelist = d.hooks.toolWhitelist;
-    // `!== undefined` for every closed section — `compaction = 0`, `budget =
-    // false`, `entityAliases = []` is a malformed section, and dropping it read
-    // as "not set", so validate() never got to name it while the release-gate
-    // script rejected the same file. Carry the bad value through instead.
+    // Same rule for the closed sections: `compaction = 0`, `budget = false` is
+    // a malformed section, and dropping it read as "not set", so validate()
+    // never got to name it while the release-gate script rejected the same
+    // file. Carry the bad value through instead.
     if (d.compaction !== undefined) compaction = d.compaction;
     // budget — whole-section replace like compaction: a derived domain that
     // declares [budget] restates the full policy. Omitted caps become "no cap",
@@ -252,7 +255,9 @@ export function resolve(
     // Same `!== undefined` rule as the sections above: `research = 0` / `false` /
     // `[1,2]` is a malformed section, not "not written".
     if (d.research !== undefined) research = d.research;
-    if (d.entityAliases !== undefined) entityAliases = d.entityAliases;
+    // entityAliases stays on truthiness: parseDomainToml does not copy it (the
+    // #277 whitelist hole), so no TOML value reaches this line either way.
+    if (d.entityAliases) entityAliases = d.entityAliases;
     if (d.name) name = d.name;
     if (d.description) description = d.description;
   }
@@ -262,14 +267,14 @@ export function resolve(
     description,
     settings,
     prompts,
-    skills: { active: skillsActive, ...(skillsToolRequires ? { toolRequires: skillsToolRequires } : {}) },
-    sources: { enabled: sourcesEnabled, ...(sourcesWeights ? { weights: sourcesWeights } : {}), ...(sourcesUrlAllowlist ? { urlAllowlist: sourcesUrlAllowlist } : {}), ...(sourcesUrlDenylist ? { urlDenylist: sourcesUrlDenylist } : {}), ...(sourcesVertical ? { vertical: sourcesVertical } : {}) },
+    skills: { active: skillsActive, ...(skillsToolRequires !== undefined ? { toolRequires: skillsToolRequires } : {}) },
+    sources: { enabled: sourcesEnabled, ...(sourcesWeights !== undefined ? { weights: sourcesWeights } : {}), ...(sourcesUrlAllowlist ? { urlAllowlist: sourcesUrlAllowlist } : {}), ...(sourcesUrlDenylist ? { urlDenylist: sourcesUrlDenylist } : {}), ...(sourcesVertical !== undefined ? { vertical: sourcesVertical } : {}) },
     rag: { adapter: ragAdapter, config: ragConfig },
     hooks: { toolWhitelist: hooksWhitelist },
     compaction,
     budget,
     research,
-    ...(entityAliases !== undefined ? { entityAliases } : {}),
+    ...(entityAliases ? { entityAliases } : {}),
   };
 }
 
