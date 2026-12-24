@@ -391,10 +391,12 @@ async function main() {
       const provider = new FakeProvider((batch) => pageEnvelope(batch, "page body"));
       const tool = makeTool(provider, ["allowed.example"]);
       assert(/pagesRead/.test(tool.description) && /pagesRemaining/.test(tool.description)
-        && /page_budget/.test(tool.description),
-        "the description names the budget fields and the skipped reason");
+        && /page_budget/.test(tool.description) && /call_budget/.test(tool.description),
+        "the description names the budget fields and both skipped reasons");
       assert(/snippet/.test(tool.description),
         "the description says the fields live in the payload inside snippet, where the model actually reads them");
+      assert(/new pages/.test(tool.description),
+        "the description counts new pages only, since a page already read costs no budget");
 
       await tool.execute("t11", { handles: urls.slice(0, 5).map((url) => "https://" + url) });
       const second = await tool.execute("t12", { handles: urls.slice(5, 10).map((url) => "https://" + url) });
@@ -402,7 +404,7 @@ async function main() {
       const third = await tool.execute("t13", { handles: ["https://" + urls[10]!] });
       const thirdBody = envelope(third);
       assert(thirdBody.pages.length === 0, "the eleventh page is not fetched");
-      const statedPages = /at most (\d+) pages/.exec(tool.description)?.[1];
+      const statedPages = /at most (\d+) new pages/.exec(tool.description)?.[1];
       assert(statedPages !== undefined && Number(statedPages) === FETCH_LIMITS.maxPages,
         "the description states the same page budget the read loop slices with");
       assert(Number(statedPages) === thirdBody.pagesRead,

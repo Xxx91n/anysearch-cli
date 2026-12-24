@@ -1,14 +1,14 @@
 ## Unreleased — #997: fetch 的工具描述提前说清页数预算
 
-一句话说清：**模型不用撞墙才知道页数上限：`fetch` 的描述里直接写了「一次提问最多几页」，数字取自执行时切页用的同一个常量；同时说明 `snippet` 里那份结果 JSON 开头就是 `pagesRead` / `pagesRemaining`，超预算的句柄会进 `skipped` 且原因是 `page_budget`。早退路径本来就不带这两个字段，描述也照实说了。**
+一句话说清：**模型不用撞墙才知道页数上限：`fetch` 的描述里直接写了「一次提问最多读几个新页」（数字取自执行时切页用的同一个常量，也写明重读已读过的页不花预算），并说明读的结果里带 `pagesRead` / `pagesRemaining`、超预算的句柄进 `skipped` 且原因是 `page_budget`（额度被砍断那半用 `call_budget`）。早回的那几种情况本来就不带字段，描述照实说。**
 
 ### Changed
 
-- **`packages/kernel/src/fetch-tool.ts`**：描述新增页数预算一段，`FETCH_LIMITS.maxPages` 插值，不手写数字；写明 `snippet` 里 payload 开头就是两个计数字段、`skipped` 的 `page_budget` 原因，以及早退（工具已停、参数错误、整批被拒、信任流程）回纯文本、不带字段。payload 里 `pagesRead` / `pagesRemaining` 挪到最前，将来头部截断先切正文，不会切掉这两个数。
+- **`packages/kernel/src/fetch-tool.ts`**：描述新增页数预算一段，`FETCH_LIMITS.maxPages` 插值，不手写数字；写明只算新页（同一轮重读免费）、两个计数字段、`skipped` 的两种原因（`page_budget` / `call_budget`），以及早回（工具已停、参数错误、整批被拒、信任流程）是纯文本、不带字段。payload 里 `pagesRead` / `pagesRemaining` 挪到最前：正文才是长的部分，将来谁按头部截这段 JSON，先切正文。`FetchRunState` 新增 `pagesRemaining` getter，切页用的 `remaining` 和给模型看的那个数从此同一个来源，不会各算一遍。
 
 ### Tests
 
-- `packages/kernel/test/fetch-tool.test.ts`：钉住 payload 前两个键是 `pagesRead` / `pagesRemaining`；描述里的页数等于实际切页用的预算（`page_budget` 出现的那次读取）；描述提到两个字段名、`page_budget` 和 `snippet`；参数错误、软停、整批被拒的结果都不带 `pagesRead`。
+- `packages/kernel/test/fetch-tool.test.ts`：钉住 payload 前两个键是 `pagesRead` / `pagesRemaining`；描述里的页数等于实际切页用的预算（`page_budget` 出现的那次读取）；描述提到两个字段名、`page_budget`、`call_budget`、`snippet`，并说清只算新页；参数错误、软停、整批被拒的结果都不带 `pagesRead`。
 
 ## Unreleased — #976: MCP 退出先写结束再关库，stdin 关闭也排空
 
