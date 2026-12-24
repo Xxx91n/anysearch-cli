@@ -119,6 +119,19 @@ toolWhitelist = ["ctx_execute", "shell_command"]
   }
   assert(threw, "loadDomainFromString throws on missing name");
 
+  // 4b. #996: parseDomainToml must actually copy [research]. This is the exact
+  // shape that left [entityAliases] unsettable: type + resolve() present, the
+  // parser's whitelist missing.
+  {
+    const researchToml = 'name = "r"\n[rag]\nadapter = "none"\n[research]\nmaxSearches = 7\n';
+    const parsed = parseDomainToml(researchToml);
+    assert(parsed.research?.maxSearches === 7, "parseDomainToml copies [research] (not just the type)");
+    const resolved = loadDomainFromString(researchToml);
+    assert(resolved.research?.maxSearches === 7, "loadDomainFromString keeps [research] end to end");
+    assert(parseDomainToml('name = "p"\n[rag]\nadapter = "none"\n').research === undefined,
+      "parseDomainToml leaves research undefined when the section is absent");
+  }
+
   // 5. validate - missing rag.adapter should throw
   threw = false;
   try {
@@ -158,7 +171,9 @@ async function testLoadByName() {
     assert(false, "loadDomainByName default: " + e.message);
   }
 
-  // Load research.toml — should have 2 sources (exa + tavily only).
+  // Load research.toml — should have 2 sources (exa + tavily only), and #996:
+  // it declares [research] with both caps left to the built-in 12 / 2, while
+  // dropping the [settings] keys nothing ever read.
   try {
     const schema = loadDomainByName("research", REPO_ROOT);
     assert(schema.name === "research", "loadDomainByName: name = research");
@@ -167,8 +182,25 @@ async function testLoadByName() {
     assert(schema.sources.enabled.includes("tavily"), "research includes tavily");
     assert(!schema.sources.enabled.includes("anysearch"), "research excludes anysearch");
     assert(!schema.skills.active.includes("atomcode-research"), "research drops the removed atomcode skill");
-  } catch (e: any) {
-    assert(false, "loadDomainByName research: " + e.message);
+    assert(schema.research?.maxSearches === undefined && schema.research?.maxNoNewStreak === undefined,
+      "research.toml's [research] sets no caps, so the run keeps 12 / 2");
+    assert(schema.settings.depth === undefined, "research.toml drops the unread settings.depth key");
+    assert(schema.settings.language === undefined, "research.toml drops the unread settings.language key");
+  } catch (e) {
+    assert(false, "loadDomainByName research: " + (e instanceof Error ? e.message : String(e)));
+  }
+
+  // The other two shipped domains declare no [research] caps and drop the same
+  // dead [settings] keys, so their runs stay byte-identical to before.
+  for (const name of ["default", "docs"]) {
+    try {
+      const schema = loadDomainByName(name, REPO_ROOT);
+      assert(schema.research === undefined, name + ".toml declares no [research] caps");
+      assert(schema.settings.language === undefined, name + ".toml drops the unread settings.language key");
+      assert(schema.settings.depth === undefined, name + ".toml drops the unread settings.depth key");
+    } catch (e) {
+      assert(false, "loadDomainByName " + name + " dead keys: " + (e instanceof Error ? e.message : String(e)));
+    }
   }
 
   // Non-existent domain should throw with available list.

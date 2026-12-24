@@ -17,6 +17,10 @@ export interface DomainSchema {
   rag: { adapter: string; config?: Record<string, unknown> };
   hooks: { toolWhitelist: string[] };
   compaction?: CompactionConfig;
+  // #996: the two search caps every chat turn honors (`ans chat` and MCP
+  // `ans_chat` share the agent loop). Both are optional and fall back to
+  // today's 12 / 2, so an empty section is the same run as no section.
+  research?: ResearchConfig;
   // #187: optional budget declaration. Absent section = no budget row =
   // unmetered (pass). Within a declared section, an absent cap means "no cap"
   // for that dimension — only an explicit 0 closes the dimension completely.
@@ -97,6 +101,30 @@ export interface CompactionConfig {
   sufficiencyMaxRerounds?: number;
 }
 
+// #996: `[research]` — the two search caps a chat turn enforces (`ans chat` and
+// MCP `ans_chat` share the agent loop): `maxSearches` is the call cap,
+// `maxNoNewStreak` is how many no-new-result rounds in a row it tolerates. Both
+// are optional, so an empty section is legal and means "both at their default".
+// Neither number arms anything on its own.
+//
+// The bounds are the one declaration; the key list is derived from them, because
+// two parallel lists drift and the keys are nothing but the bounds' names.
+// scripts/validate-domains.mjs restates the bounds (no TS dependency there) and
+// the sync test drives both sides over the same TOML. 50 searches is the ceiling
+// because every search bills a provider call; 10 empty rounds is the ceiling
+// because each one already means the model is re-asking the same evidence.
+export const RESEARCH_LIMITS = {
+  maxSearches: { min: 1, max: 50 },
+  maxNoNewStreak: { min: 1, max: 10 },
+} as const;
+
+export const RESEARCH_CONFIG_KEYS: readonly string[] = Object.keys(RESEARCH_LIMITS);
+
+export interface ResearchConfig {
+  maxSearches?: number;
+  maxNoNewStreak?: number;
+}
+
 // Raw TOML shape (before resolution/inheritance)
 export interface RawDomain {
   name?: string;
@@ -111,6 +139,7 @@ export interface RawDomain {
   compaction?: CompactionConfig;
   budget?: BudgetConfig;
   entityAliases?: EntityAliasConfig;
+  research?: ResearchConfig;
 }
 
 // Deep-merge two values. Objects merge recursively; everything else replaces.
@@ -180,6 +209,9 @@ export function resolve(
   let hooksWhitelist: string[] = [];
   let compaction: CompactionConfig | undefined;
   let budget: BudgetConfig | undefined;
+  // #996: whole-section replace like [compaction] / [budget] — a derived domain
+  // that declares [research] restates the whole policy.
+  let research: ResearchConfig | undefined;
   // #277: whole-section replace like [budget]. A derived domain that declares
   // [entityAliases] restates the full mapping — merging pairs field by field
   // would make "remove a pair" impossible to express.
@@ -195,24 +227,36 @@ export function resolve(
     // sections: entire replace (if declared)
     if (d.prompts) prompts = d.prompts;
     if (d.skills?.active) skillsActive = d.skills.active;
+    // Optional sections: `!== undefined`, not truthiness — `false` / `0` / `""`
+    // is a malformed value, and dropping it read as "not set", so validate()
+    // never got to name it. Carry the bad value through so it does.
     // skills.toolRequires — section-replace like active (per-chain override).
-    if (d.skills?.toolRequires) skillsToolRequires = d.skills.toolRequires;
+    if (d.skills?.toolRequires !== undefined) skillsToolRequires = d.skills.toolRequires;
     if (d.sources?.enabled) sourcesEnabled = d.sources.enabled;
     // sources.weights — section-replace semantics like enabled (per-chain override).
-    if (d.sources?.weights) sourcesWeights = d.sources.weights;
+    if (d.sources?.weights !== undefined) sourcesWeights = d.sources.weights;
     if (d.sources?.urlAllowlist) sourcesUrlAllowlist = d.sources.urlAllowlist;
     if (d.sources?.urlDenylist) sourcesUrlDenylist = d.sources.urlDenylist;
     // sources.vertical — section-replace like the other
     // sources fields (a derived TOML restates the whole vertical declaration).
-    if (d.sources?.vertical) sourcesVertical = d.sources.vertical;
+    if (d.sources?.vertical !== undefined) sourcesVertical = d.sources.vertical;
     if (d.rag?.adapter) { ragAdapter = d.rag.adapter; ragConfig = d.rag.config; }
     if (d.hooks?.toolWhitelist) hooksWhitelist = d.hooks.toolWhitelist;
-    if (d.compaction) compaction = d.compaction;
+    // Same rule for the closed sections: `compaction = 0`, `budget = false` is
+    // a malformed section, and dropping it read as "not set", so validate()
+    // never got to name it while the release-gate script rejected the same
+    // file. Carry the bad value through instead.
+    if (d.compaction !== undefined) compaction = d.compaction;
     // budget — whole-section replace like compaction: a derived domain that
     // declares [budget] restates the full policy. Omitted caps become "no cap",
     // so a partial child DOES replace (and can loosen) the parent's caps; this
     // is the explicit-restate contract used by [compaction], not a field merge.
-    if (d.budget) budget = d.budget;
+    if (d.budget !== undefined) budget = d.budget;
+    // Same `!== undefined` rule as the sections above: `research = 0` / `false` /
+    // `[1,2]` is a malformed section, not "not written".
+    if (d.research !== undefined) research = d.research;
+    // entityAliases stays on truthiness: parseDomainToml does not copy it (the
+    // #277 whitelist hole), so no TOML value reaches this line either way.
     if (d.entityAliases) entityAliases = d.entityAliases;
     if (d.name) name = d.name;
     if (d.description) description = d.description;
@@ -223,12 +267,13 @@ export function resolve(
     description,
     settings,
     prompts,
-    skills: { active: skillsActive, ...(skillsToolRequires ? { toolRequires: skillsToolRequires } : {}) },
-    sources: { enabled: sourcesEnabled, ...(sourcesWeights ? { weights: sourcesWeights } : {}), ...(sourcesUrlAllowlist ? { urlAllowlist: sourcesUrlAllowlist } : {}), ...(sourcesUrlDenylist ? { urlDenylist: sourcesUrlDenylist } : {}), ...(sourcesVertical ? { vertical: sourcesVertical } : {}) },
+    skills: { active: skillsActive, ...(skillsToolRequires !== undefined ? { toolRequires: skillsToolRequires } : {}) },
+    sources: { enabled: sourcesEnabled, ...(sourcesWeights !== undefined ? { weights: sourcesWeights } : {}), ...(sourcesUrlAllowlist ? { urlAllowlist: sourcesUrlAllowlist } : {}), ...(sourcesUrlDenylist ? { urlDenylist: sourcesUrlDenylist } : {}), ...(sourcesVertical !== undefined ? { vertical: sourcesVertical } : {}) },
     rag: { adapter: ragAdapter, config: ragConfig },
     hooks: { toolWhitelist: hooksWhitelist },
     compaction,
     budget,
+    research,
     ...(entityAliases ? { entityAliases } : {}),
   };
 }
@@ -385,6 +430,27 @@ export function validate(schema: DomainSchema): void {
       // config mistake.
       if (key !== "usdCap" && !Number.isInteger(value))
         throw new Error("Domain schema: budget." + key + " must be an integer >= 0");
+    }
+  }
+  // #996: [research] shape. Unknown keys are fail-fast for the same reason as
+  // [compaction]: a typo would read as "not set" and quietly keep the default,
+  // so the operator would believe a cap took effect that never did.
+  const research = schema.research;
+  if (research !== undefined) {
+    if (typeof research !== "object" || research === null || Array.isArray(research))
+      throw new Error("Domain schema: research must be a table");
+    const unknownResearchKeys = Object.keys(research as Record<string, unknown>).filter((k) => !RESEARCH_CONFIG_KEYS.includes(k));
+    if (unknownResearchKeys.length > 0)
+      throw new Error("Domain schema: research unknown key(s) " + unknownResearchKeys.map((k) => JSON.stringify(k)).join(", ") + " — supported keys: " + RESEARCH_CONFIG_KEYS.join(", "));
+    for (const key of RESEARCH_CONFIG_KEYS) {
+      const value = (research as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      const bound = RESEARCH_LIMITS[key as keyof typeof RESEARCH_LIMITS];
+      if (typeof value !== "number" || !Number.isInteger(value) || value < bound.min || value > bound.max) {
+        // Echo strings quoted: a bare 6 would read as the valid number being rejected.
+        const shown = typeof value === "string" ? JSON.stringify(value) : String(value);
+        throw new Error("Domain schema: research." + key + "=" + shown + " must be an integer in " + bound.min + ".." + bound.max);
+      }
     }
   }
   // #277: [entityAliases] shape. Every value must be a list of 2+ names: a

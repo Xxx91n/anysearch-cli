@@ -37,6 +37,7 @@ export {
   humanRequestPrompt,
   resetWiringWarnings,
   resolveReserveInputTokens,
+  resolveSearchLimits,
   resolveWiring,
 } from "./pi-runtime";
 // The token reserve formula (#973).

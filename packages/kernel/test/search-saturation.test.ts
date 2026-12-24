@@ -7,7 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFauxCore, fauxAssistantMessage, fauxToolCall, fauxText } from "@earendil-works/pi-ai";
-import { PiAgentRuntime, SearchSaturation, SEARCH_SATURATION_DEFAULTS } from "../src/pi-runtime";
+import { loadDomainFromString } from "@anysearch-cli/store";
+import { PiAgentRuntime, SearchSaturation, SEARCH_SATURATION_DEFAULTS, resolveSearchLimits } from "../src/pi-runtime";
 import type { DomainConfigPort, RetrieverPort, Query } from "../src/ports";
 import { makeRuntime } from "./helpers/runtime";
 
@@ -31,6 +32,72 @@ test("SearchSaturation: new URLs reset the streak; hard cap still applies", () =
   s.record(["c"]);                                              // 4th call -> cap
   assert.equal(s.exhausted(), true);
   assert.match(s.reason(), /limit/);
+});
+
+test("resolveSearchLimits: a declared [research] moves the caps, an absent one keeps today's", () => {
+  // #996: the caps come from the domain TOML; the defaults below are what an
+  // undeclared section has to keep, byte for byte.
+  assert.deepEqual(resolveSearchLimits(undefined), {
+    maxCalls: SEARCH_SATURATION_DEFAULTS.maxCalls,
+    maxNoNewStreak: SEARCH_SATURATION_DEFAULTS.maxNoNewStreak,
+  });
+  assert.deepEqual(resolveSearchLimits({}), {
+    maxCalls: SEARCH_SATURATION_DEFAULTS.maxCalls,
+    maxNoNewStreak: SEARCH_SATURATION_DEFAULTS.maxNoNewStreak,
+  });
+  assert.deepEqual(resolveSearchLimits({ maxSearches: 6 }), { maxCalls: 6, maxNoNewStreak: 2 });
+  assert.deepEqual(resolveSearchLimits({ maxNoNewStreak: 1 }), { maxCalls: 12, maxNoNewStreak: 1 });
+  assert.deepEqual(resolveSearchLimits({ maxSearches: 50, maxNoNewStreak: 10 }), { maxCalls: 50, maxNoNewStreak: 10 });
+});
+
+test("agent loop: a domain TOML's [research].maxSearches really caps the run", async () => {
+  // The end-to-end proof the ticket asks for: the number starts as TOML text and
+  // comes out of the run, so a parser or merge step that drops the section fails
+  // here. Two sibling caps so neither can be satisfied by the constant. Every
+  // search returns a fresh URL, so the streak never fires first and the cap is
+  // what stops the loop.
+  const counts: number[] = [];
+  for (const maxSearches of [3, 6]) {
+    let calls = 0;
+    const retriever: RetrieverPort = {
+      async search(q: Query) {
+        calls++;
+        // Fresh URL every call, so the streak never fires first and the cap is
+        // what stops the loop.
+        return {
+          results: [{ url: "https://example.com/" + calls, title: "R" + calls, snippet: "S", source: "tavily" }],
+          answers: [],
+          metadata: { providersQueried: [], providersFailed: [], providersCancelled: [], elapsedMs: 1, outcome: "empty" },
+        };
+      },
+    };
+    const faux = createFauxCore({ provider: "faux", models: [{ id: "faux-1" }] });
+    let turns = 0;
+    faux.setResponses(Array.from({ length: 40 }, () => (ctx: { messages: Array<{ content?: unknown }> }) => {
+      turns++;
+      const last = ctx.messages[ctx.messages.length - 1];
+      if (/the search limit of/i.test(JSON.stringify(last?.content ?? "")) || turns > 30) {
+        return fauxAssistantMessage(fauxText("final answer"));
+      }
+      return fauxAssistantMessage(fauxToolCall("search", { query: "fresh " + turns }), { stopReason: "toolUse" });
+    }));
+    // The same cast the real entry points make (`composition.ts` hands the
+    // loaded DomainSchema to the port), so this covers loader → schema → port.
+    const loaded = loadDomainFromString(
+      'name = "r"\n[rag]\nadapter = "none"\n[skills]\nactive = ["search"]\n' +
+      '[hooks]\ntoolWhitelist = ["search"]\n[sources]\nenabled = []\n' +
+      "[research]\nmaxSearches = " + maxSearches + "\n",
+    ) as DomainConfigPort;
+    assert.equal(loaded.research?.maxSearches, maxSearches, "the TOML value survives the loader");
+    const runtime = makeRuntime({
+      domain: { config: loaded },
+      model: { model: faux.getModel(), stream: faux.streamSimple },
+      retrieval: { retriever },
+    });
+    for await (const _ev of runtime.run("bash against the cap")) { /* drain */ }
+    counts.push(calls);
+  }
+  assert.deepEqual(counts, [3, 6], "the executed search count follows the configured cap, not the default 12");
 });
 
 test("defaults are sane", () => {

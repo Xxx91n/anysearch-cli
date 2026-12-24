@@ -382,6 +382,105 @@ assert("isDomainSchemaError is false for non-Error throws", !isDomainSchemaError
     arrayRejected = (e as Error).message.includes("compaction must be a table");
   }
   assert("compaction as an array rejected", arrayRejected);
+
+  // Falsy non-table sections are malformed, not "not written". resolve() used
+  // to drop them on truthiness, so the store accepted a file the release script
+  // rejected — the two entry points disagreed on the same bytes.
+  const falsy: Array<[string, string]> = [
+    ["compaction = 0", "compaction must be a table"],
+    ["compaction = false", "compaction must be a table"],
+    ["compaction = \"x\"", "compaction must be a table"],
+    ["budget = 0", "budget must be a table"],
+    ["budget = false", "budget must be a table"],
+    ["budget = []", "budget must be a table"],
+  ];
+  for (const [line, expected] of falsy) {
+    const msg = err('name = "falsy"\n' + line + '\n[rag]\nadapter = "x"\n');
+    assert(line + " rejected as a table", msg.includes(expected));
+  }
+  // The same rule for the other optional sections that validate() shape-checks
+  // as a record: a false/0 value must reach validate() and be named instead of
+  // reading as "not written".
+  const falsyNested: Array<[string, string, string]> = [
+    ["sources.weights = false", "[sources]\nenabled = []\nweights = false\n", "sources.weights must be a Record"],
+    ["sources.vertical = 0", "[sources]\nenabled = []\nvertical = 0\n", "sources.vertical must be a Record"],
+    ["skills.toolRequires = false", "[skills]\nactive = []\ntoolRequires = false\n", "skills.toolRequires must be a Record"],
+  ];
+  for (const [label, body, expected] of falsyNested) {
+    const msg = err('name = "falsy"\n[rag]\nadapter = "x"\n' + body);
+    assert(label + " rejected", msg.includes(expected));
+  }
+}
+
+// #996: [research] — two optional caps, both absent means today's 12 / 2. The
+// whole chain is asserted from the TOML down to validate(), because the loader
+// copies keys by whitelist: a field that exists in the type and merges in
+// resolve() is still unsettable if the parser drops it (exactly what
+// [entityAliases] lived with).
+{
+  const head = 'name = "res"\n[rag]\nadapter = "x"\n';
+  const err = (toml: string): string => {
+    try { loadDomainFromString(toml); return ""; } catch (e) { return (e as Error).message; }
+  };
+
+  const armed = loadDomainFromString(head + "[research]\nmaxSearches = 6\nmaxNoNewStreak = 3\n");
+  assert("research.maxSearches reaches the resolved schema", armed.research?.maxSearches === 6);
+  assert("research.maxNoNewStreak reaches the resolved schema", armed.research?.maxNoNewStreak === 3);
+
+  // An empty section declares nothing, so both caps stay unset — which is what
+  // makes it the same run as no section at all. (The shipped research.toml
+  // declares exactly this, per the parent spec; nothing in this ticket reads the
+  // section's presence — that switch arrives with the protocol in #998.)
+  const empty = loadDomainFromString(head + "[research]\n");
+  assert("an empty [research] section sets no caps", empty.research?.maxSearches === undefined && empty.research?.maxNoNewStreak === undefined);
+
+  const absent = loadDomainFromString(head);
+  assert("no [research] section sets no caps either", absent.research === undefined);
+
+  // Bounds: 1..50 for searches, 1..10 for the streak, integers only.
+  for (const bad of ["0", "51", "2.5", "-1", '"6"', "nan", "true"]) {
+    const msg = err(head + "[research]\nmaxSearches = " + bad + "\n");
+    assert("research.maxSearches " + bad + " rejected naming field and range",
+      msg.includes("research.maxSearches") && msg.includes("1..50"));
+  }
+  for (const bad of ["0", "11", "1.5", '"2"']) {
+    const msg = err(head + "[research]\nmaxNoNewStreak = " + bad + "\n");
+    assert("research.maxNoNewStreak " + bad + " rejected naming field and range",
+      msg.includes("research.maxNoNewStreak") && msg.includes("1..10"));
+  }
+  for (const ok of ["maxSearches = 1", "maxSearches = 50", "maxNoNewStreak = 1", "maxNoNewStreak = 10"]) {
+    let accepted = true;
+    try { loadDomainFromString(head + "[research]\n" + ok + "\n"); } catch { accepted = false; }
+    assert("research " + ok + " accepted", accepted);
+  }
+
+  // A typo used to read as "not set" — the same hole [compaction] closed in #493.
+  const typo = err(head + "[research]\nmaxSearch = 6\n");
+  assert("unknown research key rejected naming the key", typo.includes('unknown key(s) "maxSearch"'));
+  assert("unknown research key lists the supported keys", typo.includes("supported keys: maxSearches, maxNoNewStreak"));
+
+  // A section that is not a table at all. `0` and `false` used to be dropped by
+  // resolve()'s truthiness check, so they read as "not set" while the release
+  // script rejected them — the two entry points disagreed on the same file.
+  for (const bad of ["[1, 2]", "0", "false", '"x"']) {
+    const msg = err('name = "res"\nresearch = ' + bad + '\n[rag]\nadapter = "x"\n');
+    assert("research = " + bad + " rejected as a table", msg.includes("research must be a table"));
+  }
+
+  // Whole-section replace, like [compaction] / [budget]: a derived domain that
+  // declares [research] restates the policy instead of merging cap by cap.
+  const rBase: RawDomain = { name: "rb", rag: { adapter: "x" }, research: { maxSearches: 40, maxNoNewStreak: 8 } };
+  const rChild = resolve(
+    { name: "rc", base: "rb", rag: { adapter: "x" }, research: { maxSearches: 4 } } as RawDomain,
+    (n) => n === "rb" ? rBase : undefined,
+  );
+  assert("research whole-section replace (base maxNoNewStreak does NOT merge)",
+    rChild.research?.maxSearches === 4 && rChild.research?.maxNoNewStreak === undefined);
+  const rInherit = resolve(
+    { name: "ri", base: "rb", rag: { adapter: "x" } } as RawDomain,
+    (n) => n === "rb" ? rBase : undefined,
+  );
+  assert("research inherits from base when derived omits it", rInherit.research?.maxSearches === 40);
 }
 
 console.log(`Domain schema tests: ${passed} passed, ${failed} failed`);

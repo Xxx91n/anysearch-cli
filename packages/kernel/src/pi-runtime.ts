@@ -48,7 +48,7 @@ import {
   type RetrievalContent,
   type FetchProvider,
 } from "@anysearch-cli/retriever";
-import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, type Message } from "@anysearch-cli/store";
+import { ENV_ALLOW_OVERRIDE, ansProjectHitlPath, ansProjectPiAgentDir, createDomainReloader, parseEnvOverrideSwitch, resolveOutputReserveTokens, resolveUrlPolicy, type Message, type ResearchConfig } from "@anysearch-cli/store";
 import type { RetrieverPort, DomainConfigPort, BudgetLedgerPort, Query, RetrievalObservationSink, TaskBudgetScope } from "./ports";
 import type { AgentEvent, SummaryRebuildReport } from "./runtime";
 import { MemoryPipeline, type MemoryPipelineStorePort } from "./memory-pipeline";
@@ -235,6 +235,19 @@ export function applyToolResultEnrichment(
 // consecutive searches add nothing new, or `maxCalls` searches have run, further
 // search calls are blocked and the model is told to answer from what it has.
 export const SEARCH_SATURATION_DEFAULTS = { maxCalls: 12, maxNoNewStreak: 2 } as const;
+
+// #996: the domain's `[research]` caps over today's defaults. Either number may
+// be overridden; anything absent keeps the constant above, so an empty section
+// is the same run as no section at all. (Presence alone does nothing yet — the
+// protocol and ledger that a full research mode needs are #998 / #1000.)
+export function resolveSearchLimits(
+  research?: ResearchConfig,
+): { maxCalls: number; maxNoNewStreak: number } {
+  return {
+    maxCalls: research?.maxSearches ?? SEARCH_SATURATION_DEFAULTS.maxCalls,
+    maxNoNewStreak: research?.maxNoNewStreak ?? SEARCH_SATURATION_DEFAULTS.maxNoNewStreak,
+  };
+}
 
 export class SearchSaturation {
   private readonly seen = new Set<string>();
@@ -1251,7 +1264,7 @@ export class PiAgentRuntime {
     }
 
     // Build tools: search tool + any extra tools, filtered by domain.
-    const saturation = new SearchSaturation();
+    const saturation = new SearchSaturation(resolveSearchLimits(domain.research));
     const sources = new Set<string>();
     // Decide fetch registration before search or user tickets are written, so
     // no handle exists for a tool the model cannot call.

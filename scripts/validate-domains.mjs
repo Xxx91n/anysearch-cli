@@ -97,12 +97,28 @@ const KNOWN_TOP = new Set([
   "hooks",
   "compaction",
   "budget",
+  "research",
 ]);
 
 function lineOf(src, needle) {
   const idx = src.indexOf(needle);
   if (idx < 0) return 0;
   return src.slice(0, idx).split("\n").length;
+}
+
+// `lineOf` is a substring scan, so it cannot find a top-level `research = 0`:
+// the first hit would be the word in a comment or a description string, and the
+// gate would blame that line. Anchor the key at the start of its own line.
+function keyLine(src, name) {
+  const m = src.match(new RegExp("^[ \\t]*" + name + "[ \\t]*=", "m"));
+  return m ? src.slice(0, m.index).split("\n").length : 0;
+}
+
+// A section written as a top-level key (`research = 0`) has no `[research]`
+// header to point at, so the header lookup returns 0 and the gate would report
+// "file:0". Fall back to the key's own line there; a real header still wins.
+function sectionLine(src, name) {
+  return lineOf(src, "[" + name + "]") || keyLine(src, name);
 }
 
 for (const file of files) {
@@ -145,7 +161,7 @@ for (const file of files) {
   const c = doc.compaction;
   if (c !== undefined) {
     if (typeof c !== "object" || c === null || Array.isArray(c)) {
-      fail(`${file}:${lineOf(src, "[compaction]")} [compaction] must be a table`);
+      fail(`${file}:${sectionLine(src, "compaction")} [compaction] must be a table`);
     }
     // #493: a misspelled key used to be indistinguishable from "not set".
     // Mirrors packages/store/src/domain-schema.ts validate(); this script has no
@@ -207,7 +223,7 @@ for (const file of files) {
   const b = doc.budget;
   if (b !== undefined) {
     if (typeof b !== "object" || b === null || Array.isArray(b)) {
-      fail(`${file}:${lineOf(src, "[budget]")} [budget] must be a table`);
+      fail(`${file}:${sectionLine(src, "budget")} [budget] must be a table`);
     }
     const BUDGET_KEYS = ["tokenCap", "usdCap", "callCap", "outputReserveTokens"];
     for (const k of Object.keys(b)) {
@@ -220,6 +236,35 @@ for (const file of files) {
       }
       if (k !== "usdCap" && !Number.isInteger(v)) {
         fail(`${file}:${lineOf(src, k)} budget.${k} must be an integer >= 0`);
+      }
+    }
+  }
+
+  // #996: [research] — optional section, both keys optional, so an empty one is
+  // legal. Mirrors packages/store/src/domain-schema.ts validate(); this script
+  // has no TS dependency, so the bounds live here too (keep both sides in sync —
+  // the sync test drives both). The key list is derived from the bounds, the way
+  // store's RESEARCH_CONFIG_KEYS is derived from RESEARCH_LIMITS: two parallel
+  // lists drift, and the keys are nothing but the bounds' names.
+  const r = doc.research;
+  if (r !== undefined) {
+    if (typeof r !== "object" || r === null || Array.isArray(r)) {
+      fail(`${file}:${sectionLine(src, "research")} [research] must be a table`);
+    }
+    const RESEARCH_BOUNDS = { maxSearches: { min: 1, max: 50 }, maxNoNewStreak: { min: 1, max: 10 } };
+    const RESEARCH_KEYS = Object.keys(RESEARCH_BOUNDS);
+    const unknownResearchKeys = Object.keys(r).filter((k) => !RESEARCH_KEYS.includes(k));
+    if (unknownResearchKeys.length > 0) {
+      fail(`${file}:${lineOf(src, unknownResearchKeys[0])} research unknown key(s) ${unknownResearchKeys.map((k) => JSON.stringify(k)).join(", ")} — supported keys: ${RESEARCH_KEYS.join(", ")}`);
+    }
+    for (const k of RESEARCH_KEYS) {
+      const v = r[k];
+      if (v === undefined) continue;
+      const bounds = RESEARCH_BOUNDS[k];
+      if (typeof v !== "number" || !Number.isInteger(v) || v < bounds.min || v > bounds.max) {
+        // Echo strings quoted: a bare 6 reads as the valid number being rejected.
+        const shown = typeof v === "string" ? JSON.stringify(v) : String(v);
+        fail(`${file}:${lineOf(src, k)} research.${k}=${shown} must be an integer in ${bounds.min}..${bounds.max}`);
       }
     }
   }

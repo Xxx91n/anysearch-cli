@@ -4,7 +4,7 @@
 
 import type { FusedEnvelope, SearchRequest, SourceTraceLabel } from "@anysearch-cli/retriever";
 import type {
-  BudgetConfig, BudgetCaps, CompactionConfig,
+  BudgetConfig, BudgetCaps, CompactionConfig, ResearchConfig,
   Session, ChatSessionEntry, MemoryHit, ResumeAnchor, T0PreferenceRow, TaskBudgetLedger,
 } from "@anysearch-cli/store";
 export type { T0PreferenceRow, T0PreferenceInput } from "@anysearch-cli/store";
@@ -114,9 +114,9 @@ export interface ToolPort {
 
 // DomainConfigPort: provides the active domain tool whitelist.
 // decision 4C: mirrors the domain sections the kernel consumes — the five
-// whole-section replacements (prompts/skills/sources/rag/hooks) plus budget and
-// compaction; settings and base stay store-side, and entityAliases is read by
-// `ans consolidate`, not here. sources declares only enabled/weights:
+// whole-section replacements (prompts/skills/sources/rag/hooks) plus budget,
+// compaction and research; settings and base stay store-side, and entityAliases
+// is read by `ans consolidate`, not here. sources declares only enabled/weights:
 // urlAllowlist and urlDenylist are read through a cast in pi-runtime, while
 // vertical is read off DomainSchema, which declares it.
 export interface DomainConfigPort {
@@ -138,6 +138,10 @@ export interface DomainConfigPort {
   // not a copy of its shape — restating the fields here is what let
   // sufficiencyMaxRerounds drift (#493).
   compaction?: CompactionConfig;
+  // #996: declared [research] caps. They drive the agent loop's search budget
+  // and its consecutive no-new-result streak (both `ans chat` and MCP
+  // `ans_chat`); both optional, so absent means today's 12 / 2.
+  research?: ResearchConfig;
 }
 
 // BudgetLedgerPort: per-call reserve-then-settle interface.
