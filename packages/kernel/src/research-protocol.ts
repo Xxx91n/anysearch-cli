@@ -1,0 +1,90 @@
+// Research mode protocol: the quota the model is told to reach, derived from
+// the run's configured search caps and the page budget.
+// Design: keep this a zero-import leaf that receives the supply numbers from
+// the caller — importing FETCH_LIMITS or SEARCH_SATURATION_DEFAULTS here would
+// form an ESM cycle with pi-runtime. Acceptance: #998.
+
+/** Demand side: what a full research pass asks of the model before supply caps. */
+export const RESEARCH_QUOTA = Object.freeze({
+  searches: 6,
+  angles: 3,
+  reads: 4,
+});
+
+/** Supply side: the run's actual caps, passed in by the kernel runtime. */
+export interface ResearchSupply {
+  maxSearches: number;
+  maxNoNewStreak: number;
+  maxPages: number;
+  maxUrlsPerCall: number;
+}
+
+/** The narrowed quota the protocol text prints. */
+export interface ResearchQuota {
+  searches: number;
+  angles: number;
+  pagesPerAngle: number;
+  reads: number;
+  worstPages: number;
+  maxSearches: number;
+  maxNoNewStreak: number;
+  maxPages: number;
+  maxUrlsPerCall: number;
+}
+
+/**
+ * Narrow every demand number by the supply side. `worstPages <= maxPages`
+ * holds by construction: pagesPerAngle is the floor of maxPages / angles, and
+ * `reads` is capped by the pages actually available.
+ */
+export function researchQuota(supply: ResearchSupply): ResearchQuota {
+  const maxSearches = Math.max(1, Math.floor(supply.maxSearches));
+  const maxNoNewStreak = Math.max(1, Math.floor(supply.maxNoNewStreak));
+  const maxPages = Math.max(1, Math.floor(supply.maxPages));
+  const maxUrlsPerCall = Math.max(1, Math.floor(supply.maxUrlsPerCall));
+  const angles = Math.min(RESEARCH_QUOTA.angles, maxSearches, maxPages);
+  const pagesPerAngle = Math.max(1, Math.floor(maxPages / angles));
+  const worstPages = angles * pagesPerAngle;
+  const reads = Math.min(RESEARCH_QUOTA.reads, worstPages, maxPages);
+  const searches = Math.min(RESEARCH_QUOTA.searches, maxSearches);
+  return {
+    searches,
+    angles,
+    pagesPerAngle,
+    reads,
+    worstPages,
+    maxSearches,
+    maxNoNewStreak,
+    maxPages,
+    maxUrlsPerCall,
+  };
+}
+
+/**
+ * The full protocol text injected into the research domain's system prompt.
+ * Every number comes from `researchQuota(supply)`; none is handwritten here,
+ * so changing the supply constants changes the copy.
+ */
+export function researchProtocolText(supply: ResearchSupply): string {
+  const q = researchQuota(supply);
+  return [
+    "# Research mode protocol",
+    "",
+    "You are in research mode. Follow this protocol for the whole conversation, including after any context compaction.",
+    "",
+    "## Quota",
+    "Before the final answer:",
+    "- Run at least " + q.searches + " searches in total, and at most " + q.maxSearches + ".",
+    "- Cover at least " + q.angles + " distinct search angles. Use different queries aimed at different sub-questions, not rewordings of the same query.",
+    "- Read at least " + q.reads + " full pages with the fetch tool (use the m:<rowId> handles from search results). Keep at most " + q.pagesPerAngle + " page(s) per angle, and at most " + q.worstPages + " pages across all angles; the whole run can read at most " + q.maxPages + " new pages, and one fetch call takes at most " + q.maxUrlsPerCall + " handles.",
+    "",
+    "Searching also stops when " + q.maxNoNewStreak + " consecutive searches return no new results. If a search or page limit is reached, stop calling that tool and answer from the evidence already gathered. If you could not read a page or verify a claim, write the gap in gaps instead of pretending you read it.",
+    "",
+    "## Progress line",
+    "In every round before the final answer, end your message with one line in this exact format:",
+    "",
+    "searches: <n> | angles: <n> | full reads: <n> | gaps: <text>",
+    "",
+    "Count only tool results that actually came back. In the final answer do not write this line.",
+  ].join("\n");
+}

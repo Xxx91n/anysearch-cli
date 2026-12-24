@@ -34,6 +34,7 @@ export {
   enqueueHitl,
   fetchTrustPrompt,
   filterAgentTools,
+  buildSystemPrompt,
   humanRequestPrompt,
   resetWiringWarnings,
   resolveReserveInputTokens,
@@ -135,6 +136,7 @@ export * from "./attribution-schema";
 // the model-facing schema), then the multi-round loop itself, then the prompt
 // and parse for a host model that writes the next question.
 export * from "./research-depth";
+export * from "./research-protocol";
 export * from "./research-rounds";
 export * from "./research-next-query";
 
