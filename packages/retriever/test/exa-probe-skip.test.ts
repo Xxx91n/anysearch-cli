@@ -17,6 +17,7 @@ expect(shouldSkipExaProbeError("Error: 请求太频繁，请稍后再试"), true
 expect(shouldSkipExaProbeError("Error: 请求频率过高，请稍后再试"), true, "Chinese frequency wording skips");
 expect(shouldSkipExaProbeError("Error: 访问频率超限，请稍后再试"), true, "Chinese frequency 超限 wording skips");
 expect(shouldSkipExaProbeError("Error: 请求频次过高，请稍后再试"), true, "Chinese 频次 wording skips");
+expect(shouldSkipExaProbeError("Error: 频率超限，请稍后再试"), true, "Chinese bare frequency wording skips");
 expect(shouldSkipExaProbeError("Error: 请求被限流，请稍后再试"), true, "Chinese rate-limit wording skips");
 expect(shouldSkipExaProbeError("Error: 您的账号已被限流"), true, "Chinese account rate-limit wording skips");
 expect(shouldSkipExaProbeError("Error: 本月剩余额度 3 次，已触发限流"), true, "Chinese quota-remaining rate-limit wording skips");
@@ -25,6 +26,7 @@ expect(shouldSkipExaProbeError("Error: 为避免频繁请求，本月额度已�
 expect(shouldSkipExaProbeError("Error: 本月额度已用完，请求被限流"), true, "quota wall with 限流 skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: 本月请求频率已超限，请升级套餐"), true, "frequency quota wall skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: 请求频次超限，请升级套餐"), true, "frequency quota wall with 频次 skips as quota-exhausted");
+expect(shouldSkipExaProbeError("Error: 请求频率超限，本月无法继续"), true, "frequency quota wall with 本月 after comma skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: AnySearch MCP tools/call isError: Your account and API key have been automatically generated. api_key=[redacted]"), true, "free-quota wall skips");
 expect(shouldSkipExaProbeError("Error: Exa MCP tools/call HTTP 500 Internal Server Error"), false, "HTTP 500 stays red");
 expect(shouldSkipExaProbeError("Error: upstream exploded (status=503)"), false, "status=503 stays red");
