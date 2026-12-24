@@ -27,6 +27,7 @@ expect(shouldSkipExaProbeError("Error: 本月额度已用完，请求被限流")
 expect(shouldSkipExaProbeError("Error: 本月请求频率已超限，请升级套餐"), true, "frequency quota wall skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: 请求频次超限，请升级套餐"), true, "frequency quota wall with 频次 skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: 请求频率超限，本月无法继续"), true, "frequency quota wall with 本月 after comma skips as quota-exhausted");
+expect(shouldSkipExaProbeError("Error: 请求频率超限,本月无法继续"), true, "half-width comma frequency quota wall skips as quota-exhausted");
 expect(shouldSkipExaProbeError("Error: AnySearch MCP tools/call isError: Your account and API key have been automatically generated. api_key=[redacted]"), true, "free-quota wall skips");
 expect(shouldSkipExaProbeError("Error: Exa MCP tools/call HTTP 500 Internal Server Error"), false, "HTTP 500 stays red");
 expect(shouldSkipExaProbeError("Error: upstream exploded (status=503)"), false, "status=503 stays red");
