@@ -644,10 +644,17 @@ export function registerAnsChat(
                 run: emptyRunUsage(["run usage: the budget stop ended the run without a settled figure"]),
                 memorySummary: turn.usage.memorySummary,
               },
+              ...(turn.researchLedger ? { researchLedger: turn.researchLedger } : {}),
             });
           }
           if (turn.outcome === "failed") {
-            return buildAnsChatErrorResult(modelFailure("run", turn.error!.detail), turn.summaryRebuilds, formatSummaryRebuildLine, recoveryNotice);
+            return buildAnsChatErrorResult(
+              modelFailure("run", turn.error!.detail),
+              turn.summaryRebuilds,
+              formatSummaryRebuildLine,
+              recoveryNotice,
+              turn.researchLedger,
+            );
           }
           if (turn.outcome === "interrupted") {
             // An interrupted request keeps its handle and reports unknown usage.
@@ -665,7 +672,7 @@ export function registerAnsChat(
               // #264: the background rebuild did finish, so its outcome is a fact
               // about this call, not part of the dropped answer text.
               ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
-            }, recoveryNotice);
+            }, recoveryNotice, turn.researchLedger);
           }
           // Every call reports what it spent. A run that produced no accounting
           // still returns the full shape with every dimension named missing,
@@ -687,7 +694,7 @@ export function registerAnsChat(
             context: turn.context,
             toolCalls: turn.toolCalls,
             ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
-          }, recoveryNotice);
+          }, recoveryNotice, turn.researchLedger);
         } catch (e) {
           const raw = e instanceof Error ? e.message : String(e);
           return buildAnsChatErrorResult(

@@ -14,6 +14,7 @@
 // Test setup: no store, no LLM, no network. No test framework (repo convention).
 
 import {
+  buildAnsChatErrorResult,
   buildAnsChatResult,
   classifyContinuation,
   resetAnsChatSessionWarnings,
@@ -84,6 +85,33 @@ async function main() {
 
     const empty = buildAnsChatResult("");
     assert(empty.content[0].text === "ans_chat: no response", "result: empty output keeps the fallback copy");
+
+    // ---- #1001 research ledger: one object, both halves ----
+    const ledger = { searches: 2, queries: 1, pagesRead: 0, pageCap: null, hosts: 2, failed: 1 };
+    const expectedLine = "研究账：搜索 2 次 · 检索词 1 个 · 读页 n/a · 域名 2 个 · 失败 1 次";
+    const armed = buildAnsChatResult("hello", "mcp-mint-0001", { usage: { run: null, memorySummary: null } }, undefined, ledger);
+    assert(armed.content.length === 3, "ledger: adds one trailing text block after the handle");
+    assert(armed.content[0].text === "hello", "ledger: answer block stays first");
+    assert(armed.content[1].text === JSON.stringify({ sessionId: "mcp-mint-0001" }),
+      "ledger: handle block becomes second-to-last");
+    assert(armed.content[2].text === expectedLine, "ledger: final text block is the ledger line");
+    assert((armed.content[2].text as string).endsWith(expectedLine), "ledger: text ends with the ledger line");
+    assert(armed.structuredContent?.researchLedger === ledger,
+      "ledger: structuredContent carries the same ledger object");
+    assert(typeof armed.structuredContent?.researchLedger === "object",
+      "ledger: structured ledger is an object, not a line to parse");
+    assert((armed.structuredContent?.researchLedger as typeof ledger).pageCap === null,
+      "ledger: no fetch tool keeps pageCap null in structuredContent");
+
+    const unarmed = buildAnsChatResult("hello", "mcp-mint-0001", { usage: { run: null, memorySummary: null } });
+    assert(unarmed.content.length === 2, "unarmed: no ledger block is added");
+    assert(Object.keys(unarmed.structuredContent ?? {}).sort().join(",") === "sessionId,usage",
+      "unarmed: researchLedger key is absent");
+
+    const failed = buildAnsChatErrorResult("boom", [], () => "", undefined, ledger);
+    assert(failed.content.at(-1)?.text === expectedLine, "ledger: an error result also ends with the ledger line");
+    assert(failed.structuredContent?.researchLedger === ledger,
+      "ledger: an error result carries the same structured ledger");
   }
 
   // ---------- 续聊的判定：没有记录和非没有记录是两件事 ----------

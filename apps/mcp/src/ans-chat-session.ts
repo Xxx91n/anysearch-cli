@@ -18,12 +18,14 @@
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
 import {
+  researchLedgerLine,
   type ConsolidationUsage,
   type CredentialFileNotice,
   type RunUsage,
   type BudgetStopReason,
   type SummaryUsage,
   type ChatSessionFault,
+  type ResearchLedger,
   type SessionBudgetFault,
 } from "@anysearch-cli/kernel";
 import {
@@ -125,18 +127,48 @@ export interface AnsChatToolResult {
 }
 
 /**
+ * Add an armed research ledger to both halves of a result (#1001).
+ *
+ * The ledger line is appended as the final text block and the same object lands
+ * in `structuredContent.researchLedger` — one counted object, two readers. A
+ * result without a ledger is returned untouched, so unarmed keys and bytes stay
+ * exactly as before. `pageCap: null` stays null in the structured object and
+ * prints as `n/a` in the line.
+ */
+export function withResearchLedger(
+  result: AnsChatToolResult,
+  ledger?: ResearchLedger | null,
+): AnsChatToolResult {
+  if (!ledger) return result;
+  return {
+    ...result,
+    content: [
+      ...result.content,
+      { type: "text" as const, text: researchLedgerLine(ledger) },
+    ],
+    structuredContent: {
+      ...(result.structuredContent ?? {}),
+      researchLedger: ledger,
+    },
+  };
+}
+
+/**
  * Shape the MCP call result.
  *
- * Design: the handle is returned in model-visible content (a trailing text
- * block) as well as structuredContent — the next call threads it as an ordinary
- * tool argument, and content-only proxies (e.g. the dsh native tool plane) never
- * see structuredContent. A recovery notice goes before the answer.
+ * Design: the handle is returned in model-visible content (a text block before
+ * the optional research ledger) as well as structuredContent — the next call
+ * threads it as an ordinary tool argument, and content-only proxies (e.g. the
+ * dsh native tool plane) never see structuredContent. A recovery notice goes
+ * before the answer. An armed research ledger appends its line last and
+ * repeats the same object in structuredContent.
  */
 export function buildAnsChatResult(
   output: string,
   sessionId?: string,
   extra?: Record<string, unknown>,
   recoveryNotice?: string,
+  researchLedger?: ResearchLedger,
 ): AnsChatToolResult {
   // Usage and context are facts about this call, not properties of the handle.
   // A store-less run has no handle but still spent a model call, so the
@@ -144,7 +176,7 @@ export function buildAnsChatResult(
   // `extra` first so a caller-supplied key can never overwrite it.
   const metadata = { ...(extra ?? {}), ...(sessionId ? { sessionId } : {}), ...(recoveryNotice ? { recoveryNotice } : {}) };
   const answer = output || "ans_chat: no response";
-  return {
+  return withResearchLedger({
     content: [
       { type: "text", text: recoveryNotice ? recoveryNotice + "\n\n" + answer : answer },
       ...(sessionId
@@ -152,7 +184,7 @@ export function buildAnsChatResult(
         : []),
     ],
     ...(Object.keys(metadata).length > 0 ? { structuredContent: metadata } : {}),
-  };
+  }, researchLedger);
 }
 
 /**
@@ -207,12 +239,13 @@ export function buildAnsChatErrorResult(
   rebuilds: Array<{ anchorId: number; outcome: string; reasons: string[]; newAnchorId: number | null; cleared: boolean }>,
   formatLine: (r: any) => string,
   recoveryNotice?: string,
+  researchLedger?: ResearchLedger,
 ): AnsChatToolResult {
   const metadata = {
     ...(rebuilds.length > 0 ? { summaryRebuilds: rebuilds } : {}),
     ...(recoveryNotice ? { recoveryNotice } : {}),
   };
-  return {
+  return withResearchLedger({
     isError: true,
     content: [
       { type: "text", text: "ans_chat error: " + detail },
@@ -220,7 +253,7 @@ export function buildAnsChatErrorResult(
       ...(recoveryNotice ? [{ type: "text" as const, text: recoveryNotice }] : []),
     ],
     ...(Object.keys(metadata).length > 0 ? { structuredContent: metadata } : {}),
-  };
+  }, researchLedger);
 }
 
 // ---- #303: a run stopped by its own task budget ----
@@ -234,6 +267,8 @@ export interface AnsChatBudgetStopExtra {
    * "chat" about a consolidate call would send a caller down the wrong branch.
    */
   operation?: "chat" | "consolidate";
+  /** Tool-counted research ledger when this stop happened inside an armed run. */
+  researchLedger?: ResearchLedger;
 }
 
 /**
@@ -276,7 +311,7 @@ export function buildAnsChatBudgetResult(
   const unchanged = operation === "consolidate"
     ? tail + " No knowledge was written."
     : tail + " The conversation itself is unchanged.";
-  return {
+  return withResearchLedger({
     isError: true,
     content: [{
       type: "text",
@@ -296,7 +331,7 @@ export function buildAnsChatBudgetResult(
       ...(extra.taskId ? { taskId: extra.taskId } : {}),
       ...(extra.usage !== undefined ? { usage: extra.usage } : {}),
     },
-  };
+  }, extra.researchLedger);
 }
 
 // ---- #303: a request that was cancelled before its run started ----
