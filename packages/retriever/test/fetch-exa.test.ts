@@ -313,7 +313,6 @@ async function main() {
     const reading = parseExaFetchReply(
       "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND; https://example.com/b: CRAWL_TIMEOUT",
       ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
-      true,
     );
     assert(reading.pages.length === 0 && reading.failures.length === 3,
       "parse: an all-failed URL(s) reply reports every requested URL");
@@ -327,9 +326,10 @@ async function main() {
     const notError = parseExaFetchReply(
       "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND",
       ["https://example.com/a"],
+      false,
     );
     assert(notError.failures[0]!.message !== "CRAWL_NOT_FOUND",
-      "parse: the all-failed shape only applies to isError replies");
+      "parse: a non-isError reply does not take the all-failed branch");
   }
 
   // ---- an explicit not-found code is final, not retryable ----------------
@@ -516,6 +516,7 @@ async function main() {
       ["validation", "Input validation error: Invalid arguments for tool web_fetch_exa: urls: Too small"],
       ["malformed all-failed", "Error fetching URL(s): not a url: code"],
       ["malformed url", "Error fetching URL(s): https://: CRAWL_NOT_FOUND"],
+      ["bare host", "Error fetching URL(s): foo: bar"],
       ["empty all-failed", "Error fetching URL(s):"],
     ] as const) {
       const stub = installFetch(text, true);

@@ -35,7 +35,6 @@ export interface ExaContentsClient {
 interface Reading {
   pages: FetchPage[];
   failures: FetchFailure[];
-  allFailed?: boolean;
 }
 
 function readingEnvelope(provider: string, reading: Reading): FetchEnvelope {
@@ -120,18 +119,14 @@ function isTrailingNote(line: string): boolean {
 
 // Design: 续读 note 和 past-end note 只剥文档末尾 — 正文中间同样的文本可能是页面内容；
 // past-end note 剥完为空时按空正文失败处理，不能把 note 存成正文。
-function stripTrailingNotes(lines: string[]): string[] {
-  let end = lines.length;
-  while (end > 0 && !lines[end - 1]!.trim()) end--;
-  while (end > 0 && isTrailingNote(lines[end - 1]!)) {
-    end--;
-    while (end > 0 && !lines[end - 1]!.trim()) end--;
-  }
-  return lines.slice(0, end);
-}
-
 function cleanBody(lines: string[], from: number, end: number): string {
-  return stripTrailingNotes(lines.slice(from, end)).join("\n").trim();
+  let last = end;
+  while (last > from && !lines[last - 1]!.trim()) last--;
+  while (last > from && isTrailingNote(lines[last - 1]!)) {
+    last--;
+    while (last > from && !lines[last - 1]!.trim()) last--;
+  }
+  return lines.slice(from, last).join("\n").trim();
 }
 
 function parseAllFailedEntries(text: string): Array<{ url: string; code: string }> | undefined {
@@ -146,13 +141,14 @@ function parseAllFailedEntries(text: string): Array<{ url: string; code: string 
     if (sep <= 0) continue;
     const url = item.slice(0, sep).trim();
     const code = item.slice(sep + 2).trim();
-    const parsed = parseWebUrl(url);
+    const parsed = /^https?:\/\//i.test(url) ? parseWebUrl(url) : null;
     if (!parsed || !parsed.hostname || !code) continue;
     entries.push({ url, code });
   }
   return entries.length > 0 ? entries : undefined;
 }
 
+// 只认按 fetchIdentity 对上的 key；没对上就按空正文失败。
 function failureForUrl(url: string, errorByUrl: Map<string, string>): FetchFailure {
   const error = errorByUrl.get(fetchIdentity(url));
   return error !== undefined ? failureFromMessage(url, error) : pageFault(url, FETCH_EMPTY_BODY_MESSAGE);
@@ -172,26 +168,29 @@ function failureForUrl(url: string, errorByUrl: Map<string, string>): FetchFailu
  * that looks the same is kept. Only the last document's trailing error lines
  * are removed; errors after earlier documents stay in their body.
  *
- * When `isError` is true, an all-failed `Error fetching URL(s): …` reply is
- * parsed into per-URL failures; any other isError text yields an empty reading
- * so the caller can throw it.
+ * An all-failed `Error fetching URL(s): …` reply is parsed into per-URL
+ * failures. The provider passes `isError`: false skips that branch, true
+ * requires it (any other isError text yields an empty reading so the caller
+ * throws), and omitted still recognizes it for direct parser use.
  */
-export function parseExaFetchReply(text: string, requested: string[], isError = false): Reading {
+export function parseExaFetchReply(text: string, requested: string[], isError?: boolean): Reading {
   // 身份口径和 mapReading 一致（尾斜杠也折）：上游正文里回 /a/ 时别当没读到。
   const requestedSet = new Set(requested.map(fetchIdentity));
 
   // Design: 全失败 isError 的 `Error fetching URL(s): …` 按逐 URL 失败处理 — 不让
   // Exa 整家退场，后续批次还能用；CRAWL_FORBIDDEN / CRAWL_ACCESS_DENIED 仍归
   // permanent-auth 退场。
-  if (isError) {
+  if (isError !== false) {
     const allFailed = parseAllFailedEntries(text);
-    if (!allFailed) return { pages: [], failures: [], allFailed: false };
-    const errorByUrl = new Map<string, string>();
-    for (const entry of allFailed) {
-      const identity = fetchIdentity(entry.url);
-      if (requestedSet.has(identity)) errorByUrl.set(identity, entry.code);
+    if (allFailed) {
+      const errorByUrl = new Map<string, string>();
+      for (const entry of allFailed) {
+        const identity = fetchIdentity(entry.url);
+        if (requestedSet.has(identity)) errorByUrl.set(identity, entry.code);
+      }
+      return mapReading(requested, [], (url) => failureForUrl(url, errorByUrl));
     }
-    return { ...mapReading(requested, [], (url) => failureForUrl(url, errorByUrl)), allFailed: true };
+    if (isError === true) return { pages: [], failures: [] };
   }
 
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -290,7 +289,7 @@ export function parseExaFetchReply(text: string, requested: string[], isError = 
         const match = upstreamError.exec(line);
         return !match || !requestedSet.has(fetchIdentity(match[1]!));
       });
-      const body = stripTrailingNotes(bodyLines).join("\n").trim();
+      const body = cleanBody(bodyLines, 0, bodyLines.length);
       if (body && !allErrors && bodyLines.length >= 3) pages.push({ url: requested[0]!, text: body });
     }
   }
@@ -340,7 +339,7 @@ export class ExaFetchProvider implements FetchProvider {
       signal,
     );
     const reading = parseExaFetchReply(reply.text, req.urls, reply.isError);
-    if (reply.isError && !reading.allFailed) throw exaMcpError(reply.text);
+    if (reply.isError && reading.failures.length === 0) throw exaMcpError(reply.text);
     const pages = reading.pages.map((page) => ({ ...page, text: page.text.slice(0, maxCharacters) }));
     return readingEnvelope(this.id, { ...reading, pages });
   }
