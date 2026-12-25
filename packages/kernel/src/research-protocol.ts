@@ -62,7 +62,7 @@ export function researchQuota(supply: ResearchSupply): ResearchQuota {
 }
 
 /** The one rule a research domain needs even when it has no fetch tool. */
-export const RESEARCH_LEDGER_NOTE = "The final line of your final answer is a ledger filled in by the tool using real tool counts; do not write it yourself.";
+export const RESEARCH_LEDGER_NOTE = "After your answer, a ledger line is filled in by the tool using real tool counts; do not write it yourself.";
 
 /**
  * The full protocol text injected into the research domain's system prompt.
@@ -103,7 +103,10 @@ export interface ResearchLedgerQuota {
 
 /** Tool-counted facts about one research turn, read after the run settles. */
 export interface ResearchLedger {
-  /** Armed caps, or null when the turn did not arm research mode. */
+  /**
+   * Armed caps, or null when the turn did not arm research mode. Per #995,
+   * non-null is the print switch and #1001 exposes this object over MCP.
+   */
   quota: ResearchLedgerQuota | null;
   /** Searches that returned normally. */
   searches: number;
@@ -115,7 +118,7 @@ export interface ResearchLedger {
   pageCap: number | null;
   /** Distinct result hosts across successful searches. */
   hosts: number;
-  /** Tool calls that ended in an error or cancellation. */
+  /** All tool calls that ended in an error or cancellation, host tools included (#995). */
   failed: number;
 }
 

@@ -546,11 +546,11 @@ export function createSearchTool(
 }
 
 // Build systemPrompt from domain prompts layer.
-// Design: a declared `[research]` section arms the research tier only when the
-// filtered tool set includes `fetch` — keying on fetch alone would arm the
-// shipped default/docs domains (all three whitelist fetch), and a search-only
-// domain must not be told to read pages; every unarmed domain keeps the exact
-// prompt bytes it had before #998.
+// Design: a declared `[research]` section arms the research tier. With fetch,
+// inject the full protocol (a search-only domain must not be told to read
+// pages); without fetch, inject only RESEARCH_LEDGER_NOTE because the ledger
+// still prints pages as n/a. Every unarmed domain keeps the exact prompt bytes
+// it had before #998.
 export function buildSystemPrompt(
   domain: DomainConfigPort,
   options: { hasFetch?: boolean } = {},
@@ -559,7 +559,7 @@ export function buildSystemPrompt(
   const base = prompts || "You are a helpful research assistant with web search capabilities.";
   if (!domain.research) return base;
   // #1000: an armed no-fetch domain still prints a ledger (pages n/a), so it
-  // must still hear that the tool fills the final line and the model must not.
+  // must still hear that the tool fills in the ledger and the model must not.
   if (!options.hasFetch) return base + "\n\n" + RESEARCH_LEDGER_NOTE;
   const limits = resolveSearchLimits(domain.research);
   return base + "\n\n" + researchProtocolText({
@@ -1852,10 +1852,13 @@ export class PiAgentRuntime {
         pendingQueries.set(event.toolCallId, String(event.args?.query ?? ""));
       }
       if (event.type === "tool_execution_end") {
+        // #995: failed counts every tool, including host-registered ones.
         if (event.isError === true) ledgerCounts.failed++;
         if (event.toolName === BUILTIN_SEARCH_TOOL) {
           const query = pendingQueries.get(event.toolCallId) ?? "";
           pendingQueries.delete(event.toolCallId);
+          // #995: durationMs is the signal that the call really ran; PI omits
+          // it when a call was cut before execution.
           if (event.isError !== true && event.durationMs !== undefined) {
             const normalized = normalizeLedgerQuery(query);
             if (normalized) ledgerCounts.queries.add(normalized);

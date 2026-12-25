@@ -460,14 +460,18 @@ export async function runChat(argv: string[]): Promise<number> {
     );
   }
   // #1000: the research ledger is printed once. `-p` appends it to stdout
-  // through scriptedPrintAnswer; interactive mode writes it to stderr.
+  // through scriptedPrintAnswer; interactive mode writes it to stderr by
+  // ticket requirement, keeping stdout for the streamed answer.
   const ledgerLine = result.researchLedger ? researchLedgerLine(result.researchLedger) : undefined;
+  const writeLedgerLine = (): void => {
+    if (ledgerLine) process.stdout.write(ledgerLine + "\n");
+  };
   if (!printOnly && ledgerLine) writeStderrDiagnostic(ledgerLine + "\n");
 
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
   if (result.aborted) {
-    if (printOnly && ledgerLine) process.stdout.write(ledgerLine + "\n");
+    if (printOnly) writeLedgerLine();
     // Only `-p` holds an answer back to print. An interactive stop already
     // showed whatever the model streamed, so there is no lost answer to report.
     if (printOnly && !scriptedPrintAnswer(result).missing) {
@@ -476,13 +480,13 @@ export async function runChat(argv: string[]): Promise<number> {
     return 130;
   }
   if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") {
-    if (printOnly && ledgerLine) process.stdout.write(ledgerLine + "\n");
+    if (printOnly) writeLedgerLine();
     return 1;
   }
   if (!printOnly) return 0;
   const printed = scriptedPrintAnswer(result);
   if (printed.missing) {
-    if (ledgerLine) process.stdout.write(ledgerLine + "\n");
+    writeLedgerLine();
     writeStderrDiagnostic("模型没有返回答案。\n");
     return 1;
   }

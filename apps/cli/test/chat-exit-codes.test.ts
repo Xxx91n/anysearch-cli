@@ -146,6 +146,52 @@ async function answeringEndpoint(answer: string) {
   };
 }
 
+/** A local endpoint that rejects the request immediately, failing the turn. */
+async function failingEndpoint() {
+  const sockets = new Set<Socket>();
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* drain the request before answering */ }
+    res.writeHead(400, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "bad request", type: "invalid_request_error" } }));
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  server.once("listening", () => listening.resolve());
+  server.listen(0, "127.0.0.1");
+  await listening.promise;
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("endpoint did not bind a TCP port");
+  return {
+    port: address.port,
+    async close() {
+      for (const socket of sockets) socket.destroy();
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      await closed.promise;
+    },
+  };
+}
+
+/** Capture CLI stdout, forwarding node:test's own protocol chunks to the real stream. */
+function captureStdout() {
+  const realOut = process.stdout.write.bind(process.stdout);
+  let stdout = "";
+  process.stdout.write = ((chunk: string | Uint8Array) => {
+    const text = String(chunk);
+    if (/[\x00-\x08\x0e-\x1f]/.test(text)) return realOut(chunk);
+    stdout += text;
+    return true;
+  }) as typeof process.stdout.write;
+  return {
+    get text() { return stdout; },
+    restore() { process.stdout.write = realOut; },
+  };
+}
+
 test("no question is a usage error: exit 2", async () => {
   const f = isolate();
   try {
@@ -191,8 +237,9 @@ test("-p keeps progress on stderr and only the answer on stdout", async () => {
   process.stdout.write = ((chunk: string | Uint8Array) => {
     const text = String(chunk);
     // node:test writes its own V8-serialized protocol to stdout; those chunks
-    // carry control bytes. Keep only the CLI's printable writes.
-    if (!/[\x00-\x08\x0e-\x1f]/.test(text)) stdout += text;
+    // carry control bytes. Forward them and keep only the CLI's printable writes.
+    if (/[\x00-\x08\x0e-\x1f]/.test(text)) return realOut(chunk);
+    stdout += text;
     return true;
   }) as typeof process.stdout.write;
   process.stderr.write = ((chunk: string | Uint8Array) => {
@@ -252,6 +299,70 @@ test("Ctrl-C in an interactive run only reports an answer it held back", async (
       "an interrupted interactive run must not claim a buffered answer: " + JSON.stringify(stderr));
   } finally {
     process.stderr.write = realErr;
+    await endpoint.close();
+    f.restore();
+  }
+});
+
+test("-p prints the research ledger once as the last stdout line", async () => {
+  const f = isolate();
+  const endpoint = await answeringEndpoint("the answer");
+  const out = captureStdout();
+  const realErr = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+  try {
+    process.env.ANS_DOMAIN = "research";
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
+    assert.equal(code, 0);
+    const lines = out.text.trimEnd().split("\n");
+    assert.match(lines.at(-1) ?? "", /^研究账：/);
+    assert.equal(out.text.split("研究账：").length - 1, 1);
+  } finally {
+    process.stderr.write = realErr;
+    out.restore();
+    await endpoint.close();
+    f.restore();
+  }
+});
+
+test("-p prints the research ledger once when the turn is cancelled", async () => {
+  const f = isolate();
+  const endpoint = await stallingEndpoint(() => { process.emit("SIGINT"); });
+  const out = captureStdout();
+  const realErr = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+  try {
+    process.env.ANS_DOMAIN = "research";
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
+    assert.equal(code, 130);
+    assert.match(out.text.trimEnd().split("\n").at(-1) ?? "", /^研究账：/);
+    assert.equal(out.text.split("研究账：").length - 1, 1);
+  } finally {
+    process.stderr.write = realErr;
+    out.restore();
+    await endpoint.close();
+    f.restore();
+  }
+});
+
+test("-p prints the research ledger once when the turn fails", async () => {
+  const f = isolate();
+  const endpoint = await failingEndpoint();
+  const out = captureStdout();
+  const realErr = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (() => true) as typeof process.stderr.write;
+  try {
+    process.env.ANS_DOMAIN = "research";
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
+    assert.equal(code, 1);
+    assert.match(out.text.trimEnd().split("\n").at(-1) ?? "", /^研究账：/);
+    assert.equal(out.text.split("研究账：").length - 1, 1);
+  } finally {
+    process.stderr.write = realErr;
+    out.restore();
     await endpoint.close();
     f.restore();
   }
