@@ -98,9 +98,20 @@ function textOf(result: McpToolResult | undefined): string {
     .join("\n");
 }
 
+export interface ExaMcpReply {
+  text: string;
+  isError: boolean;
+}
+
+// Design: 传输层把 isError 文本交回调用方，不在这里抛 —— 搜索仍抛原来的
+// `Exa MCP tools/call isError: …`，读页把全失败形状交给 parser 拆成逐 URL 失败。
+export function exaMcpIsError(text: string): Error {
+  return new Error("Exa MCP tools/call isError: " + (text.trim() || "(no text)"));
+}
+
 let nextId = 1;
 
-export async function callExaMcpTool(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string> {
+export async function callExaMcpTool(tool: string, args: Record<string, unknown>, signal: AbortSignal): Promise<ExaMcpReply> {
   const id = nextId++;
   // 无状态：不握手、不发 MCP-Protocol-Version、不带任何凭据。Accept 必须同时带
   // application/json 和 text/event-stream，少了后者上游回 406。
@@ -140,7 +151,7 @@ export async function callExaMcpTool(tool: string, args: Record<string, unknown>
 
   const result = message.result as McpToolResult;
   const text = textOf(result);
-  if (result.isError) throw new Error("Exa MCP tools/call isError: " + (text.trim() || "(no text)"));
+  if (result.isError) return { text, isError: true };
   if (!text.trim()) throw new Error("Exa MCP tools/call returned no text content");
-  return text;
+  return { text, isError: false };
 }

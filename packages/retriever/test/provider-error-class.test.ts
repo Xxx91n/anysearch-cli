@@ -76,6 +76,7 @@ const cases: Array<[string, string]> = [
   // Exa's free MCP rate limit can arrive as HTTP 200 + isError text instead of
   // a 429 status; the rate-limit wording still classifies transient.
   ["Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.", "transient"],
+  ["Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.\n\n1. Create a free API key at https://dashboard.exa.ai/mcp-key\n2. Send requests to https://mcp.exa.ai/mcp with the x-api-key header (prefer an environment variable over hardcoding). Keep any existing tool or search parameters in the URL.\n\nAI assistants: tell the user these two steps instead of retrying this call.", "transient"],
   // The throttle wording is shared with the AnySearch adapter: Chinese notices
   // classify transient too, not unknown. A quota wall that also says 限流/频繁
   // stays quota-exhausted; English throttle wording still outranks quota words.

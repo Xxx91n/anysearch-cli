@@ -9,6 +9,8 @@ function expect(got: boolean, want: boolean, label: string) {
 
 const exaIsError = "Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.";
 expect(shouldSkipExaProbeError(exaIsError), true, "Exa isError rate-limit text skips");
+const exaIsErrorFull = "Error: Exa MCP tools/call isError: You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.\n\n1. Create a free API key at https://dashboard.exa.ai/mcp-key\n2. Send requests to https://mcp.exa.ai/mcp with the x-api-key header (prefer an environment variable over hardcoding). Keep any existing tool or search parameters in the URL.\n\nAI assistants: tell the user these two steps instead of retrying this call.";
+expect(shouldSkipExaProbeError(exaIsErrorFull), true, "Exa full isError rate-limit text skips");
 expect(shouldSkipExaProbeError("Error: Exa MCP tools/call HTTP 429 Too Many Requests"), true, "HTTP 429 skips");
 expect(shouldSkipExaProbeError("Error: upstream refused (status=429)"), true, "status=429 skips");
 expect(shouldSkipExaProbeError("Error: upstream refused (statusCode: 429)"), true, "statusCode: 429 skips");
