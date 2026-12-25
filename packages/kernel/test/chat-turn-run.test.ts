@@ -546,7 +546,7 @@ async function main() {
     const armedDomain: DomainConfigPort = { ...domain, research: {}, hooks: { toolWhitelist: ["search"] } };
     const zero = await turn({ streamFn: answerStream("no tools"), scripted: true, domain: armedDomain });
     const zl = zero.researchLedger;
-    assert(zl !== undefined && zl.quota !== null,
+    assert(zl !== undefined,
       "R14: zero tool calls still print an armed ledger");
     assert(zl !== undefined && zl.searches === 0 && zl.queries === 0 && zl.pagesRead === 0
       && zl.hosts === 0 && zl.failed === 0 && zl.pageCap === null,

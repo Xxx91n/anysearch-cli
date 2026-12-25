@@ -97,7 +97,6 @@ test("researchProtocolText: gaps rule, final-line suppression and tool-filled le
 
 test("researchLedgerLine: counts and page cap print as one line", () => {
   const ledger: ResearchLedger = {
-    quota: { searches: 12, pages: 10 },
     searches: 3,
     queries: 2,
     pagesRead: 7,
@@ -113,7 +112,6 @@ test("researchLedgerLine: counts and page cap print as one line", () => {
 
 test("researchLedgerLine: no fetch tool prints n/a instead of a fake zero", () => {
   const line = researchLedgerLine({
-    quota: { searches: 12, pages: 10 },
     searches: 2,
     queries: 1,
     pagesRead: 0,
@@ -127,7 +125,6 @@ test("researchLedgerLine: no fetch tool prints n/a instead of a fake zero", () =
 
 test("researchLedgerLine: zero tool calls still prints every zero", () => {
   const line = researchLedgerLine({
-    quota: { searches: 12, pages: 10 },
     searches: 0,
     queries: 0,
     pagesRead: 0,

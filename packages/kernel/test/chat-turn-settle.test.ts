@@ -191,7 +191,6 @@ async function main() {
   {
     const order: string[] = [];
     const ledger = {
-      quota: { searches: 12, pages: 10 },
       searches: 1,
       queries: 1,
       pagesRead: 0,

@@ -469,10 +469,6 @@ export async function runChat(argv: string[]): Promise<number> {
     else writeStderrDiagnostic(ledgerLine + "\n");
   };
   if (!printOnly) writeLedgerLine();
-  const finishPrintOnlyWithLedger = (code: number): number => {
-    if (printOnly) writeLedgerLine();
-    return code;
-  };
 
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
@@ -482,17 +478,19 @@ export async function runChat(argv: string[]): Promise<number> {
     if (printOnly && !scriptedPrintAnswer(result).missing) {
       writeStderrDiagnostic("模型已答完，但收尾时被中断，本次没有输出答案。\n");
     }
-    return finishPrintOnlyWithLedger(130);
+    if (printOnly) writeLedgerLine();
+    return 130;
   }
   if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") {
-    return finishPrintOnlyWithLedger(1);
+    if (printOnly) writeLedgerLine();
+    return 1;
   }
   if (!printOnly) return 0;
   const printed = scriptedPrintAnswer(result);
   if (printed.missing) {
-    const code = finishPrintOnlyWithLedger(1);
+    if (printOnly) writeLedgerLine();
     writeStderrDiagnostic("模型没有返回答案。\n");
-    return code;
+    return 1;
   }
   process.stdout.write(printed.text);
   return 0;

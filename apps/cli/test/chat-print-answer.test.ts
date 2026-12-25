@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { scriptedPrintAnswer, sessionUnavailableSentence } from "../src/commands/chat.js";
 
 const armedLedger = {
-  quota: { searches: 12, pages: 10 },
   searches: 3,
   queries: 2,
   pagesRead: 7,
