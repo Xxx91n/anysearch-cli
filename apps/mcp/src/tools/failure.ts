@@ -3,11 +3,11 @@
 // protocol fault stays a JSON-RPC error. Empty results are not failures.
 //
 // Bare error results from this helper deliberately carry no structuredContent:
-// the error channel and the output schema stay separate. Classified stops, an
-// `ans_chat` summary-rebuild report and an armed research ledger are documented
-// exceptions that attach their own structured block (#303 / #264 / #1001). A
-// partial search (at least one arm answered) is a success whose content and
-// structuredContent name the degraded arms.
+// the error channel and the output schema stay separate. Other result shapes
+// carry documented structured blocks: classified stops and summary-rebuild
+// reports (#303 / #264), `ans_chat`'s own outcome/usage/recovery metadata, and
+// an armed research ledger (#1001). A partial search (at least one arm answered)
+// is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { failureWireFields, type FailureWireFields, type ProviderErrorClass, type SearchOutcome } from "@anysearch-cli/retriever";
 import { providerErrorHints } from "@anysearch-cli/kernel";

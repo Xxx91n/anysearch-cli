@@ -710,7 +710,8 @@ export function registerAnsChat(
           const raw = e instanceof Error ? e.message : String(e);
           return buildAnsChatErrorResult(
             sessionReady ? hostFailure(raw) : modelFailure("setup", raw),
-            [], formatSummaryRebuildLine, recoveryNotice,
+            [], formatSummaryRebuildLine,
+            { recoveryNotice },
           );
         }
       }, {
