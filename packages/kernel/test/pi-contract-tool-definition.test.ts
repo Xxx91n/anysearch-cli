@@ -15,7 +15,7 @@
 // Run: pnpm --filter @anysearch-cli/kernel run test
 
 import { test } from "node:test";
-import { createSearchTool } from "../src/pi-runtime";
+import { SearchSaturation, createSearchTool } from "../src/pi-runtime";
 import {
   createContractHarness,
   contractReply,
@@ -39,7 +39,7 @@ test("the real search AgentTool satisfies PI's ToolDefinition boundary", async (
     searched++;
     return originalSearch(query);
   };
-  const tool = createSearchTool(retriever as any);
+  const tool = createSearchTool(retriever as any, new SearchSaturation());
   const harness = await createContractHarness({
     tools: [tool],
     toolNames: ["search"],

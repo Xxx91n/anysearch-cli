@@ -6,7 +6,7 @@
 // Test setup: createSearchTool is a pure builder — testable without the Agent loop.
 
 import { RetroaererdEngine } from "../src/engine";
-import { createSearchTool } from "../src/pi-runtime";
+import { SearchSaturation, createSearchTool } from "../src/pi-runtime";
 import type { SearchProvider, SearchRequest, NormalizedResult, ProviderEnvelope } from "@anysearch-cli/retriever";
 import type { RetrievalObservationSink } from "../src/ports";
 
@@ -50,7 +50,7 @@ async function main() {
     { urlPolicy: () => policy, domainName: "docs" },
   );
   const s = fakeSink();
-  const tool = createSearchTool(eng, s.sink);
+  const tool = createSearchTool(eng, new SearchSaturation(), s.sink);
   const out = await tool.execute("tc-span-1", { query: "tokio joinset" });
   assert(!!out, "tool executed");
   const pre = s.events.find((e) => e.name === "retrieval.domain_filter.pre");
@@ -62,7 +62,7 @@ async function main() {
 
   // 2. No span -> Query.span undefined -> no events (opt-in wiring, no ambient side effects).
   const s2 = fakeSink();
-  const tool2 = createSearchTool(eng);
+  const tool2 = createSearchTool(eng, new SearchSaturation());
   await tool2.execute("tc-span-2", { query: "x" });
   assert(s2.events.length === 0, "no span opt => engine emits nothing ambiently");
 
@@ -72,7 +72,7 @@ async function main() {
     { urlPolicy: () => policy, domainName: "docs" },
   );
   const s3 = fakeSink();
-  const tool3 = createSearchTool(eng3, s3.sink);
+  const tool3 = createSearchTool(eng3, new SearchSaturation(), s3.sink);
   await tool3.execute("tc-span-3", { query: "y" });
   assert(s3.attrs["anysearch.outcome"] === "answer", "outcome dimension = answer when a result survives");
   const post3 = s3.events.find((e) => e.name === "retrieval.domain_filter.post");

@@ -10,7 +10,7 @@ import type { FetchEnvelope, FetchProvider, FetchRequest, FusedEnvelope } from "
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { createFetchTool, type FetchStorePort } from "../src/fetch-tool";
 import { FETCH_LIMITS } from "../src/fetch-admission";
-import { createSearchTool } from "../src/pi-runtime";
+import { SearchSaturation, createSearchTool } from "../src/pi-runtime";
 import type { RetrieverPort } from "../src/ports";
 import type { BudgetLedgerPort } from "../src/ports";
 
@@ -127,7 +127,9 @@ async function main() {
         },
       };
       const retriever: RetrieverPort = { async search() { return searchEnvelope; } };
-      const searchTool = createSearchTool(retriever, undefined, undefined, { store, sessionId: session.id }, true);
+      const searchTool = createSearchTool(
+        retriever, new SearchSaturation(), undefined, undefined, { store, sessionId: session.id }, true,
+      );
       const searchResult = await searchTool.execute("s1", { query: "a page" });
       const searchEnvelopeOut = JSON.parse(rawText(searchResult)) as { snippet: string };
       const searchBody = JSON.parse(searchEnvelopeOut.snippet) as {
@@ -234,6 +236,7 @@ async function main() {
       };
       const searchTool = createSearchTool(
         { async search() { return sharedEnvelope; } },
+        new SearchSaturation(),
         undefined,
         undefined,
         { store, sessionId: session.id },

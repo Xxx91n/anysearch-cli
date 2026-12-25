@@ -250,26 +250,73 @@ export function resolveSearchLimits(
   };
 }
 
+// #999: reserve → settle → release keeps parallel search batches under the cap.
+// Design: the slot is taken inside the search tool's execute, not in the
+// admission hook, because admission has block paths that never reach execute and
+// a slot taken there would leak. PI prepares every call in a parallel batch
+// before executing any, and starts the next turn only after every result lands,
+// so inFlight back to zero is one round for the no-new streak; batches PI runs
+// sequentially (fetch present) keep the old per-search counting. A trailing
+// release closes the round too, or a mixed batch's fresh flag would leak.
 export class SearchSaturation {
   private readonly seen = new Set<string>();
-  private calls = 0;
-  private noNewStreak = 0;
+  private callsDone = 0;
+  private inFlightCount = 0;
+  private streak = 0;
+  private roundFresh = false;
+  private roundSettled = false;
   constructor(private readonly limits: { maxCalls: number; maxNoNewStreak: number } = SEARCH_SATURATION_DEFAULTS) {}
 
-  record(urls: string[]): void {
-    this.calls++;
+  /** Completed searches. */
+  get calls(): number { return this.callsDone; }
+  /** Searches reserved and not yet settled or released. */
+  get inFlight(): number { return this.inFlightCount; }
+  /** Closed rounds in a row that added no fresh URL. */
+  get noNewStreak(): number { return this.streak; }
+
+  reserve(): boolean {
+    if (this.callsDone + this.inFlightCount >= this.limits.maxCalls) return false;
+    this.inFlightCount++;
+    return true;
+  }
+
+  settle(urls: string[]): void {
+    this.inFlightCount--;
+    this.callsDone++;
     let fresh = 0;
     for (const u of urls) if (u && !this.seen.has(u)) { this.seen.add(u); fresh++; }
-    this.noNewStreak = fresh === 0 ? this.noNewStreak + 1 : 0;
+    if (fresh > 0) this.roundFresh = true;
+    this.roundSettled = true;
+    if (this.inFlightCount === 0) this.finishRound();
+  }
+
+  release(): void {
+    this.inFlightCount--;
+    if (this.inFlightCount === 0) this.finishRound();
+  }
+
+  /** Width-1 helper: reserve then settle, matching one search in its own round. */
+  record(urls: string[]): void {
+    if (!this.reserve()) return;
+    this.settle(urls);
+  }
+
+  private finishRound(): void {
+    // A round where every search threw or was cancelled is not an empty round.
+    if (this.roundSettled) {
+      this.streak = this.roundFresh ? 0 : this.streak + 1;
+    }
+    this.roundFresh = false;
+    this.roundSettled = false;
   }
 
   exhausted(): boolean {
-    return this.calls >= this.limits.maxCalls || this.noNewStreak >= this.limits.maxNoNewStreak;
+    return this.callsDone >= this.limits.maxCalls || this.streak >= this.limits.maxNoNewStreak;
   }
 
   reason(): string {
-    const why = this.noNewStreak >= this.limits.maxNoNewStreak
-      ? "the last " + this.noNewStreak + " searches returned no new results"
+    const why = this.streak >= this.limits.maxNoNewStreak
+      ? "the last " + this.streak + " search " + (this.streak === 1 ? "round" : "rounds") + " returned no new results"
       : "the search limit of " + this.limits.maxCalls + " calls was reached";
     return "Search stopped: " + why + ". Do not search again; answer now from the evidence already gathered and state what remains uncertain.";
   }
@@ -404,6 +451,7 @@ function stampArchiveRowIds(envelope: any, ids: Array<number | null> | undefined
 // The LLM sees this as a tool it can call to search the web.
 export function createSearchTool(
   retriever: RetrieverPort,
+  saturation: SearchSaturation,
   span?: RetrievalObservationSink,
   onResults?: (urls: string[], results: NormalizedResult[]) => void,
   // #259: the archive writer for this session, or absent when the runtime has
@@ -428,56 +476,71 @@ export function createSearchTool(
       ], { description: SEARCH_MODE_DESCRIPTION })),
     }),
     execute: async (_toolCallId: string, params: any, signal?: AbortSignal) => {
-      const q: Query = {
-        query: String(params.query),
-        mode: (params.mode as "fast" | "index" | "deep" | "answer") || "fast",
-        // pass the caller span through so retrieval
-        // domain_filter.* audit events + anysearch.outcome land inside the
-        // caller's trace (ans_chat path). Single span, multi-event — no
-        // sub-spans per agent-loop turn.
-        ...(span ? { span } : {}),
-        // Design: forward the agent run's active signal into the retrieval
-        // query — a cancelled ans_chat then aborts an in-flight internal
-        // search through the engine's #209 caller-signal seam.
-        ...(signal ? { signal } : {}),
-      };
-      const rawEnvelope = await retriever.search(q);
-      const results = rawEnvelope.results ?? [];
-      onResults?.(results.map((result) => result.url), results);
-      // #259: archive this search so a later call — same session or another one —
-      // can recall the material instead of searching again.
-      // #263: the write also reports which row each result landed in, and those
-      // ids are stamped onto the results BELOW — the model reads that JSON, so
-      // it is the only place a later summary can recover which version it saw.
-      const archiveIds = await indexSearchResults(archive, rawEnvelope.results, signal);
-      let ticketWriteOk = true;
-      if (fetchRegistered && archive && archiveIds) {
-        ticketWriteOk = await writeSearchTickets(archive.store, archive.sessionId, archiveIds);
+      if (!saturation.reserve()) {
+        return {
+          content: [{ type: "text", text: saturation.reason() }],
+          details: { resultCount: 0, answerCount: 0, providerAnswers: [] },
+          isError: true,
+        };
       }
-      const envelope = stampArchiveRowIds(rawEnvelope, archiveIds, fetchRegistered && ticketWriteOk);
-      // every retrieved payload crosses the LLM boundary through wrapRetrieved
-      // (Anthropic tool_result wire format). The full envelope JSON rides in snippet untruncated
-      // ponytail: schema maxLength(4000) is not enforced here; downstream parses via unwrapRetrieved.
-      const tagged: RetrievalContent = {
-        schema: RETRIEVAL_CONTENT_SCHEMA_URL,
-        version: CONTENT_TRUST_SCHEMA_VERSION,
-        url: "search://envelope/" + _toolCallId,
-        title: q.query,
-        snippet: JSON.stringify(envelope),
-        source: "engine",
-        label: { source: "retrieved", traceId: "search-" + _toolCallId },
-        disposal: "accepted",
-      };
-      const summary = wrapRetrieved(tagged).content[0]!.text;
-      return {
-        content: [{ type: "text", text: summary }],
-        details: {
-          resultCount: envelope.results?.length || 0,
-          // expose answers + provenance as first-class details.
-          answerCount: envelope.answers?.length || 0,
-          providerAnswers: envelope.metadata?.providerAnswers ?? [],
-        },
-      };
+      let settled = false;
+      try {
+        const q: Query = {
+          query: String(params.query),
+          mode: (params.mode as "fast" | "index" | "deep" | "answer") || "fast",
+          // pass the caller span through so retrieval
+          // domain_filter.* audit events + anysearch.outcome land inside the
+          // caller's trace (ans_chat path). Single span, multi-event — no
+          // sub-spans per agent-loop turn.
+          ...(span ? { span } : {}),
+          // Design: forward the agent run's active signal into the retrieval
+          // query — a cancelled ans_chat then aborts an in-flight internal
+          // search through the engine's #209 caller-signal seam.
+          ...(signal ? { signal } : {}),
+        };
+        const rawEnvelope = await retriever.search(q);
+        const results = rawEnvelope.results ?? [];
+        const urls = results.map((result) => result.url);
+        saturation.settle(urls);
+        settled = true;
+        onResults?.(urls, results);
+        // #259: archive this search so a later call — same session or another one —
+        // can recall the material instead of searching again.
+        // #263: the write also reports which row each result landed in, and those
+        // ids are stamped onto the results BELOW — the model reads that JSON, so
+        // it is the only place a later summary can recover which version it saw.
+        const archiveIds = await indexSearchResults(archive, rawEnvelope.results, signal);
+        let ticketWriteOk = true;
+        if (fetchRegistered && archive && archiveIds) {
+          ticketWriteOk = await writeSearchTickets(archive.store, archive.sessionId, archiveIds);
+        }
+        const envelope = stampArchiveRowIds(rawEnvelope, archiveIds, fetchRegistered && ticketWriteOk);
+        // every retrieved payload crosses the LLM boundary through wrapRetrieved
+        // (Anthropic tool_result wire format). The full envelope JSON rides in snippet untruncated
+        // ponytail: schema maxLength(4000) is not enforced here; downstream parses via unwrapRetrieved.
+        const tagged: RetrievalContent = {
+          schema: RETRIEVAL_CONTENT_SCHEMA_URL,
+          version: CONTENT_TRUST_SCHEMA_VERSION,
+          url: "search://envelope/" + _toolCallId,
+          title: q.query,
+          snippet: JSON.stringify(envelope),
+          source: "engine",
+          label: { source: "retrieved", traceId: "search-" + _toolCallId },
+          disposal: "accepted",
+        };
+        const summary = wrapRetrieved(tagged).content[0]!.text;
+        return {
+          content: [{ type: "text", text: summary }],
+          details: {
+            resultCount: envelope.results?.length || 0,
+            // expose answers + provenance as first-class details.
+            answerCount: envelope.answers?.length || 0,
+            providerAnswers: envelope.metadata?.providerAnswers ?? [],
+          },
+        };
+      } finally {
+        if (!settled) saturation.release();
+      }
     },
   };
 }
@@ -1293,8 +1356,7 @@ export class PiAgentRuntime {
       hasProviders: !!this.opts.retrieval.fetchProviders?.length,
       warn: warnOnce,
     });
-    const searchTool = createSearchTool(this.scopedRetriever, this.opts.retrieval.span, (urls, results) => {
-      saturation.record(urls);
+    const searchTool = createSearchTool(this.scopedRetriever, saturation, this.opts.retrieval.span, (_urls, results) => {
       if (!this.includeAnswer) return;
       for (const result of results) {
         const url = displaySourceUrl(result);
