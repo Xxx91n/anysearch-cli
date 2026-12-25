@@ -60,7 +60,7 @@ import { BUILTIN_SEARCH_TOOL, createToolAdmission, resolveFetchRegistration } fr
 import { displaySourceUrl, recordTurnEvidence, resolveContextOccupancy, type PendingToolResultEnrichment } from "./turn-evidence";
 import { DomainProbe } from "./domain-reload";
 import { resolveTokenReserve, RunBudgetCycle, settleStreamUsage, type BudgetForm } from "./run-budget";
-import { researchProtocolText } from "./research-protocol";
+import { RESEARCH_LEDGER_NOTE, researchProtocolText, type ResearchLedger } from "./research-protocol";
 
 /** Strip C0/C1 controls and bidi overrides so a crafted URL cannot rewrite the terminal line. */
 function stripControl(text: string): string {
@@ -557,7 +557,10 @@ export function buildSystemPrompt(
 ): string {
   const prompts = domain.prompts.map(p => p.content).join("\n\n");
   const base = prompts || "You are a helpful research assistant with web search capabilities.";
-  if (!domain.research || !options.hasFetch) return base;
+  if (!domain.research) return base;
+  // #1000: an armed no-fetch domain still prints a ledger (pages n/a), so it
+  // must still hear that the tool fills the final line and the model must not.
+  if (!options.hasFetch) return base + "\n\n" + RESEARCH_LEDGER_NOTE;
   const limits = resolveSearchLimits(domain.research);
   return base + "\n\n" + researchProtocolText({
     maxSearches: limits.maxCalls,
@@ -973,6 +976,10 @@ export const PLACEHOLDER_API_KEY = "anysearch-local-stream";
 // the creating process, so record discovery uses the handle across directories.
 export const SESSION_RECORD_CWD = "anysearch-session";
 
+function normalizeLedgerQuery(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
 function mapSessionEvent(event: any, buffer: AgentEvent[], state: { textSeen: boolean }): string | undefined {
   switch (event.type) {
     case "message_start":
@@ -1068,6 +1075,9 @@ export class PiAgentRuntime {
   private runBudgets: RunBudgetCycle[] = [];
   private pipeline?: MemoryPipeline;
   private gate?: SufficiencyEvaluator;
+  // #1000: the armed turn's ledger reader. Rebuilt per run; null when the
+  // domain did not declare [research].
+  private researchLedgerReader: (() => ResearchLedger | null) | null = null;
   // T2 #177: every internal retrieval (search tool, sufficiency rerounds) goes
   // through this retriever so the wired session handle rides along. The gate
   // mirrors MemoryPipeline (`store && sessionId`): a half-wired runtime stays a
@@ -1254,6 +1264,7 @@ export class PiAgentRuntime {
   }
 
   private async *runInternal(input: string | undefined, attempt?: ChatAttemptContext): AsyncIterable<AgentEvent> {
+    this.researchLedgerReader = null;
     // #211: a signal that is already aborted means the caller gave up before
     // this run began. Do not start a provider call, reserve budget, or touch
     // session state for a request nobody is waiting for.
@@ -1344,8 +1355,18 @@ export class PiAgentRuntime {
     }
 
     // Build tools: search tool + any extra tools, filtered by domain.
-    const saturation = new SearchSaturation(resolveSearchLimits(domain.research));
+    const limits = resolveSearchLimits(domain.research);
+    const saturation = new SearchSaturation(limits);
     const sources = new Set<string>();
+    // #1000: raw tool-event counts for the research ledger. Queries pair by
+    // toolCallId (start carries the args, end carries success and duration).
+    const ledgerCounts = {
+      queries: new Set<string>(),
+      hosts: new Set<string>(),
+      pagesRead: 0,
+      failed: 0,
+    };
+    const pendingQueries = new Map<string, string>();
     // Decide fetch registration before search or user tickets are written, so
     // no handle exists for a tool the model cannot call.
     const fetchState = this.wiring.fetch();
@@ -1356,7 +1377,15 @@ export class PiAgentRuntime {
       hasProviders: !!this.opts.retrieval.fetchProviders?.length,
       warn: warnOnce,
     });
-    const searchTool = createSearchTool(this.scopedRetriever, saturation, this.opts.retrieval.span, (_urls, results) => {
+    const searchTool = createSearchTool(this.scopedRetriever, saturation, this.opts.retrieval.span, (urls, results) => {
+      // Hosts count even when the turn does not keep an answer source list
+      // (interactive chat): the ledger is independent of includeAnswer.
+      for (const url of urls) {
+        try {
+          const host = new URL(url).hostname.toLowerCase();
+          if (host) ledgerCounts.hosts.add(host);
+        } catch { /* non-URLs do not name a domain */ }
+      }
       if (!this.includeAnswer) return;
       for (const result of results) {
         const url = displaySourceUrl(result);
@@ -1394,11 +1423,24 @@ export class PiAgentRuntime {
     const activeTools = filterAgentTools(allTools, domain);
 
     // The domain's prompt layer becomes the session system prompt.
-    const systemPrompt = buildSystemPrompt(domain, {
-      // Only the kernel's own registered fetch tool counts; a host tool with the
-      // same name wins the collision and never follows the m:<rowId> contract.
-      hasFetch: fetchTool !== undefined && activeTools.includes(fetchTool),
-    });
+    // Only the kernel's own registered fetch tool counts; a host tool with the
+    // same name wins the collision and never follows the m:<rowId> contract.
+    const hasFetch = fetchTool !== undefined && activeTools.includes(fetchTool);
+    const systemPrompt = buildSystemPrompt(domain, { hasFetch });
+    // #1000: [research] present arms the ledger for this turn; the protocol
+    // still needs fetch, but the ledger prints without it (pages show n/a).
+    if (domain.research) {
+      const quota = { searches: limits.maxCalls, pages: FETCH_LIMITS.maxPages };
+      this.researchLedgerReader = () => ({
+        quota,
+        searches: saturation.calls,
+        queries: ledgerCounts.queries.size,
+        pagesRead: ledgerCounts.pagesRead,
+        pageCap: hasFetch ? FETCH_LIMITS.maxPages : null,
+        hosts: ledgerCounts.hosts.size,
+        failed: ledgerCounts.failed,
+      });
+    }
 
     // Token/USD budget tracking (amended #103):
     // accumulated from message_end events, settled at the end of the run.
@@ -1804,6 +1846,29 @@ export class PiAgentRuntime {
     const mapState = { textSeen: false };
     let finalAnswer: AssistantMessage | undefined;
     session.subscribe((event: any) => {
+      // #1000: read raw tool events before mapping drops toolCallId/durationMs.
+      if (event.type === "tool_execution_start" && event.toolName === BUILTIN_SEARCH_TOOL
+        && typeof event.toolCallId === "string") {
+        pendingQueries.set(event.toolCallId, String(event.args?.query ?? ""));
+      }
+      if (event.type === "tool_execution_end") {
+        if (event.isError === true) ledgerCounts.failed++;
+        if (event.toolName === BUILTIN_SEARCH_TOOL) {
+          const query = pendingQueries.get(event.toolCallId) ?? "";
+          pendingQueries.delete(event.toolCallId);
+          if (event.isError !== true && event.durationMs !== undefined) {
+            const normalized = normalizeLedgerQuery(query);
+            if (normalized) ledgerCounts.queries.add(normalized);
+          }
+        } else if (event.toolName === BUILTIN_FETCH_TOOL) {
+          // Fetch early-exit paths omit pagesRead; the latest successful count
+          // is the max, and a missing field must not reset it.
+          const read = event.result?.details?.pagesRead;
+          if (typeof read === "number" && Number.isFinite(read) && read > ledgerCounts.pagesRead) {
+            ledgerCounts.pagesRead = read;
+          }
+        }
+      }
       // PI's own compaction is a real provider call: count it separate from the
       // run's assistant calls so the report can name both.
       if (event.type === "compaction_end" && event.result?.usage) {
@@ -2276,5 +2341,10 @@ export class PiAgentRuntime {
    */
   getSummaryRebuilds(): SummaryRebuildReport[] {
     return this.pipeline ? this.pipeline.getSummaryRebuilds() : [];
+  }
+
+  /** #1000: tool-counted research ledger for the last run; read after settlement. */
+  getResearchLedger(): ResearchLedger | null {
+    return this.researchLedgerReader ? this.researchLedgerReader() : null;
   }
 }
