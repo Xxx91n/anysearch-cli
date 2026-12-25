@@ -1,3 +1,24 @@
+## 0.4.0 — 2026-12-25（`ans_chat` 长出研究档位；协议、真配额和工具回填的账）
+
+一句话说清：**声明了 `[research]` 的领域跑 `ans_chat` 时进入研究档位：系统提示多出一段数字全部由常量和配额算出来的研究协议，搜索配额在并发下也守得住，跑完在 CLI 和 MCP 的末尾印一行由工具按真实计数填的账。没声明 `[research]` 的领域输出一个字节不变。**
+
+### Changed
+
+- 全包版本 0.3.0 → 0.4.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION`，同一个 commit）。这个版本同时带上下面那些 Unreleased 条目。
+- **研究档位（spec #995，六张票 #996–#1001）**：
+  - **开关**：领域 TOML 里出现 `[research]` 段即武装；段内 `maxSearches`（1..50，默认 12）和 `maxNoNewStreak`（1..10，默认 2）可选。该段打通 TOML 解析白名单、`RawDomain`/`DomainSchema`/`resolve()`、`validate()`、`scripts/validate-domains.mjs` 和 `DomainConfigPort` 五处，越界报字段名；`domains/research.toml` 声明该段并删掉无人读的 `[settings]` 死键（`docs.toml` 的 `depth` 一起删）。
+  - **协议**：新 `packages/kernel/src/research-protocol.ts`（零 import 纯函数）。需求侧按供给侧自动收窄，`angles × pagesPerAngle ≤ maxPages` 由构造保证；`buildSystemPrompt` 只在领域声明 `[research]` 且 `fetch` 留在过滤后的工具集里时追加，压缩后仍有效。
+  - **搜索配额**：`SearchSaturation` 改成预留-结算-释放三段式，预留点在搜索工具自己的 `execute` 里，`calls + inFlight` 同时判上限；连续无新结果按轮计。
+  - **`fetch` 描述**：提前写明一次最多读几个新页（取自 `FETCH_LIMITS.maxPages`）、结果里的 `pagesRead` / `pagesRemaining` 和 `skipped` 的原因；payload 里这两个计数字段挪到最前。
+  - **研究账**：`ResearchLedger` 统计搜了几次、去重后几个检索词、读了几页、命中几个域名、失败几次；CLI `-p` 的 stdout 最后一行是账行（交互模式走 stderr），MCP 同时写进末尾文本块和 `structuredContent.researchLedger`；没有 `fetch` 工具时页数写 `n/a` / `pageCap: null`，零调用也印全 0，没开档位时不出现。
+- **MCP 退出**（#976）：先写进程结束行再排空 SQLite 句柄，stdin 关闭、信号、启动失败三条路走同一个顺序。
+- **内部整理**：session-store 拆成专门文件、CLI 与 MCP 共用 `createHostEngine`、四家钩子共用 runner、工具名以 kernel 名字表为根、preflight 模块化、host-catalog 模板生成器、文档卫生检查脚本，以及依赖升级，一并收进这个版本。
+
+### Known limits
+
+- 协议文本能约束模型到什么程度是概率行为：原型 P1 只跑了一个模型一次，换模型表现可能不同，发布后需要观察。
+- `SearchSaturation` 的三段式改了搜索工具的成功、失败、取消三条路径，边界有单元测试和受控 harness 覆盖，真实多模型行为仍需观察。
+
 ## Unreleased — #1001: 同一行研究账进 MCP 的文本与结构化两半
 
 一句话说清：**声明了 `[research]` 的领域跑完一轮后，`ans_chat` 的最后一个文本块是工具按真实计数填的账行，同一份对象同时放进 `structuredContent.researchLedger`——只读文本或只读结构化结果的宿主都能拿到同一组数字。没有 `fetch` 工具时结构化里的 `pageCap` 是 `null`、文本里写 `n/a`；没开研究档位的成功结果键集和文本一个字节不变。**
