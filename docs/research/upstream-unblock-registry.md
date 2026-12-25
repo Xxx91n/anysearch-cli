@@ -145,12 +145,12 @@ error class (`free-quota-exhausted`)」那条，在 #455 做完（#171 时它还
 
 登记状态: resolved — 2026-12-26 线上实测确认旧的 `cn_code` 强制要求已经解除：
 `{type:"overview", market:"US", symbol:"MSFT"}` 不带 `cn_code` 能正常返回 1 条
-`MSFT profile`（完整记录见 `docs/research/finance-fundamental-validator-2026-12-26.md`）。
-原 `docs/limitations.md` 条目「Upstream `finance.fundamental` validator
-over-requires `cn_code`」按 #1016 的决定删除，因为限制不存在了。
+`MSFT profile`（实测字段记录见 `docs/research/finance-fundamental-validator-2026-12-26.md`）。
+`docs/limitations.md` 里「Upstream `finance.fundamental` validator over-requires
+`cn_code`」那条已经过时（限制不存在了），由对应的文档票按 #1016 的决定删除。
 
-状态更新 (2026-12-26): 对着 `https://api.anysearch.com/mcp`（keyed 通道，协议
-`2025-11-25`）发了两次 `tools/call search`，原始请求/响应见
+状态更新 (2026-12-26): 对着 `https://api.anysearch.com/mcp`（带有效 key 的通道，协议
+`2025-11-25`）发了两次 `tools/call search`，实测记录见
 `docs/research/finance-fundamental-validator-2026-12-26.md`：
 
 - `sub_domain_params` 只给 `{type:"overview", symbol:"MSFT"}` → HTTP 200，

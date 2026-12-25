@@ -3,7 +3,7 @@
 - **对应票**：#27（原票）、#1016（决定先实测）、#1034（父 spec）、#1037（归档票）
 - **实测日期**：2026-12-26（UTC+8）
 - **端点**：`https://api.anysearch.com/mcp`（Streamable HTTP MCP）
-- **通道**：keyed（带了有效 key；本文不写 key/secret）
+- **通道**：带有效 key 的通道（keyed）；本文不写 key/secret
 - **协议**：`2025-11-25`
 - **做了什么**：只发了两次 `tools/call search`，没动代码
 
