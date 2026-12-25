@@ -449,13 +449,13 @@ function hostFieldCandidates(value: string): HostCandidate[] {
     .map((host) => ({ host, raw, from: "field" as const }));
 }
 
-/** A vertical routing id: `finance`, `finance.calendar`, `ip.global`. */
+/** A vertical routing id: `finance`, `finance.calendar`, `finance.news`. */
 const ROUTING_ID = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
 
 /**
  * Hosts named by a routing-id field (`verticalDomain`, `verticalSubDomain`).
- * Those fields carry ids the provider routes on, not sites: `ip.global` is the one
- * `ip` sub-domain id whose last label is a real TLD, and treating it as a bare
+ * Those fields carry ids the provider routes on, not sites: `finance.news` is a
+ * real sub-domain id whose last label is a real TLD, and treating it as a bare
  * host asks about a site the user never named. Only a URL-shaped value can name a
  * host here; an id is skipped, and a value that is neither is prose, scanned the
  * normal way so an embedded URL cannot ride along.

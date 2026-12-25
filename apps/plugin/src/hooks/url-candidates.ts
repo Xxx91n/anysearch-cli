@@ -21,7 +21,7 @@ interface ToolFields {
 // they read the local index, so no host is contacted for them, and their queries
 // match token by token, which any added text would change. The routing-id fields
 // reach the provider verbatim too (tool-schemas.ts → engine's vertical passthrough),
-// so a URL written there is judged like one in prose; a bare id (`ip.global`) is not
+// so a URL written there is judged like one in prose; a bare id (`finance.news`) is not
 // a host.
 const TOOL_FIELDS: Record<string, ToolFields> = {
   search_web: { text: ["query"], ids: ["verticalDomain", "verticalSubDomain"], verticalParams: true },
@@ -59,7 +59,7 @@ export function toolInputCandidates(toolName: string, toolInput: Record<string, 
     collectStrings(toolInput.verticalParams, params);
     for (const text of params) texts.push({ text, from: "field" });
   }
-  // A routing id is not a site: `ip.global` is a real sub-domain id whose last
+  // A routing id is not a site: `finance.news` is a real sub-domain id whose last
   // label is a real TLD, so parsing it as a bare host asks about a site nobody
   // named. The shared reader judges only the URL-shaped spellings.
   const out: HostCandidate[] = [];

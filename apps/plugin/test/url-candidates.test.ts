@@ -178,11 +178,11 @@ test("non-text fields and opaque handles are not scanned", () => {
 
 test("a vertical id is not a host; a URL written in that field is", () => {
   // verticalDomain / verticalSubDomain are routed ids (`academic`, `finance`,
-  // `ip.global`). `ip.global` is the real `ip` sub-domain id and `global` is a
+  // `finance.news`). `finance.news` is a real sub-domain id and `news` is a
   // real TLD, so a bare host read there asks about a site nobody named. A value
   // shaped like a URL still leaves the machine and is judged.
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "finance" }), []);
-  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "ip.global" }), []);
+  assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "finance.news" }), []);
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalSubDomain: "script.py" }), []);
   assert.deepEqual(toolInputCandidates("search_web", { query: "x", verticalDomain: "bad.com" }), []);
   assert.deepEqual(
