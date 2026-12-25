@@ -1545,5 +1545,5 @@
     }
   ],
   "sessionCount": 6,
-  "sessionNote": "Each of the 6 sessions performed initialize (protocol 2025-11-25) and notifications/initialized before its tools/call requests; JSON-RPC ids restart per session. Every request and response entry carries a 0-based session index (0..5); session 0 is the primary probe, sessions 1..5 are the follow-up batches in card order."
+  "sessionNote": "Each of the 6 sessions performed initialize (protocol 2025-11-25) and notifications/initialized before its tools/call requests; JSON-RPC ids restart per session. Every request and response entry carries a 0-based session index (0..5)."
 }
