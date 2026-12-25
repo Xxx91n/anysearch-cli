@@ -58,11 +58,12 @@ Missing required params for tag 'finance.fundamental': market.
 - 校验器现在跟 2026-12-25 线上 `get_sub_domains(domain="finance")` 词表一致：
   `type` + `market` 必填（词表里只有这两个标 `(required)`），`symbol` 按类型条件必填。
   `{type:"overview", symbol:"MSFT"}` 还报错，但报的是缺 `market`，不是词表又打架。
-- 对 `vert-f1105` 的影响：它的 `prior_spec` 是
+- 对 `vert-f1105` 的影响（`eval-golden.json` 里的墓碑条目，背景见
+  `docs/research/upstream-unblock-registry.md` 的 #27 段）：它的 `prior_spec` 是
   `{type:"overview", symbol:"MSFT"}`，缺 `market`，按原样复活会撞上
   `Missing required params for tag 'finance.fundamental': market.`，所以不能按原样复活。
-  要测新契约（`{type:"overview", market:"US", symbol:"MSFT"}`）得新开一格、新 id
-  （同 id 换芯禁令），留给下一个语料轮。
+  要测新契约（`{type:"overview", market:"US", symbol:"MSFT"}`）得新开一格、用新 id
+  （同一个 id 不能换内容），留给下一个语料轮。
 
 ## 引用关系
 

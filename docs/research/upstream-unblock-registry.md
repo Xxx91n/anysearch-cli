@@ -170,7 +170,7 @@ over-requires `cn_code`」按 #1016 的决定删除，因为限制不存在了�
 
 `vert-f1105` 的 `prior_spec` 是 `{type:"overview", symbol:"MSFT"}`，没有 `market`，
 按原样复活会撞上 `Missing required params for tag 'finance.fundamental': market.`；
-不能按原样复活。要测新契约得新开一格、新 id（同 id 换芯禁令），留给下一个语料轮。
+不能按原样复活。要测新契约得新开一格、用新 id（同一个 id 不能换内容），留给下一个语料轮。
 
 ## #32 Tavily provider 没法取消：SDK 不暴露 AbortSignal
 
