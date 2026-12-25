@@ -105,25 +105,26 @@ function domainConfig(armed: boolean): DomainConfigPort {
 interface HarnessOptions {
   store?: SqliteSessionStore;
   budget?: DomainConfigPort["budget"];
+  streamFn?: unknown;
 }
 
 function harness(
   fix: Fixture,
   responses: AssistantMessage[],
   armed: boolean,
-  opts: HarnessOptions = {},
-): { call: () => Promise<AnsChatToolResult> } {
-  const factory: AnsChatSessionFactory = async (opts) => {
-    const core = createFauxCore({ provider: opts.provider, models: [{ id: opts.model }] });
+  options: HarnessOptions = {},
+): { call: (ctx?: unknown) => Promise<AnsChatToolResult> } {
+  const factory: AnsChatSessionFactory = async (sessionOpts) => {
+    const core = createFauxCore({ provider: sessionOpts.provider, models: [{ id: sessionOpts.model }] });
     core.setResponses(responses);
     return fakeLlmSession({
       model: core.getModel(),
-      streamFn: core.streamSimple,
+      streamFn: options.streamFn ?? core.streamSimple,
       models: core,
-      providerName: opts.provider,
-      modelName: opts.model,
-      apiKey: opts.apiKey,
-      contextWindow: opts.contextWindow,
+      providerName: sessionOpts.provider,
+      modelName: sessionOpts.model,
+      apiKey: sessionOpts.apiKey,
+      contextWindow: sessionOpts.contextWindow,
     });
   };
   const state = createMcpToolState({
@@ -134,12 +135,12 @@ function harness(
     host: captureHostEnv(),
     config: {
       ...domainConfig(armed),
-      ...(opts.budget ? { budget: opts.budget } : {}),
+      ...(options.budget ? { budget: options.budget } : {}),
     },
-    domainName: armed ? (opts.budget ? "armedbudget" : "armed") : "plain",
+    domainName: armed ? (options.budget ? "armedbudget" : "armed") : "plain",
     domainDeclared: true,
     domainsDirs: [fix.domainsDir],
-    ...(opts.store ? { store: opts.store } : {}),
+    ...(options.store ? { store: options.store } : {}),
     retriever: {
       search: async () => ({
         results: [
@@ -158,16 +159,16 @@ function harness(
     },
     observation: { recordOperation: async (_op: unknown, cb: (span: typeof fakeSpan) => unknown) => cb(fakeSpan) },
   } as unknown as CompositionResult;
-  const handlers: Record<string, (args: unknown) => Promise<AnsChatToolResult>> = {};
+  const handlers: Record<string, (args: unknown, ctx?: unknown) => Promise<AnsChatToolResult>> = {};
   const server = {
-    registerTool: (name: string, _cfg: unknown, fn: (args: unknown) => Promise<AnsChatToolResult>) => {
+    registerTool: (name: string, _cfg: unknown, fn: (args: unknown, ctx?: unknown) => Promise<AnsChatToolResult>) => {
       handlers[name] = fn;
     },
   } as unknown as McpServer;
   registerAnsChat(server, engine, state);
   const handler = handlers["ans_chat"];
   if (!handler) throw new Error("ans_chat handler not registered");
-  return { call: () => handler({ message: "hi" }) };
+  return { call: (ctx?: unknown) => handler({ message: "hi" }, ctx) };
 }
 
 test("armed research puts the same counted ledger in the final text block and structuredContent", async () => {
@@ -247,6 +248,70 @@ test("armed research keeps both ledger halves on a budget-stopped turn", async (
       hosts: 0,
       failed: 0,
     }, "the budget-stopped armed turn carries the same ledger in structuredContent");
+  } finally {
+    store.close();
+  }
+});
+
+test("armed failed turn keeps the ledger in both halves and stays an error", async () => {
+  const fix = fixture();
+  const res = await harness(fix, [], true, {
+    streamFn: () => { throw new Error("provider refused the request"); },
+  }).call();
+
+  assert.equal(res.isError, true, "the provider failure is still an error result");
+  const expectedLine = "研究账：搜索 0 次 · 检索词 0 个 · 读页 n/a · 域名 0 个 · 失败 0 次";
+  assert.equal(res.content.at(-1)?.text, expectedLine, "the failed armed turn ends with the ledger line");
+  assert.deepEqual(res.structuredContent?.["researchLedger"], {
+    searches: 0,
+    queries: 0,
+    pagesRead: 0,
+    pageCap: null,
+    hosts: 0,
+    failed: 0,
+  });
+});
+
+test("unarmed failed turn stays a bare error without structuredContent", async () => {
+  const fix = fixture();
+  const res = await harness(fix, [], false, {
+    streamFn: () => { throw new Error("provider refused the request"); },
+  }).call();
+  assert.equal(res.isError, true);
+  assert.equal(res.structuredContent, undefined, "unarmed failed results keep the #204 bare-error rule");
+});
+
+test("armed interrupted turn puts the ledger after the session handle block", async () => {
+  const fix = fixture();
+  const store = new SqliteSessionStore(join(fix.cwd, "interrupted.db"));
+  try {
+    const streamStarted = Promise.withResolvers<void>();
+    const caller = new AbortController();
+    const pending = harness(fix, [], true, {
+      store,
+      streamFn: () => {
+        streamStarted.resolve();
+        return new Promise(() => { /* stalls until the caller aborts */ });
+      },
+    }).call({ mcpReq: { signal: caller.signal } });
+
+    await streamStarted.promise;
+    caller.abort("test cancel");
+    const res = await pending;
+
+    assert.equal(res.structuredContent?.["interrupted"], true, "the aborted run is marked interrupted");
+    const expectedLine = "研究账：搜索 0 次 · 检索词 0 个 · 读页 n/a · 域名 0 个 · 失败 0 次";
+    assert.equal(res.content.at(-1)?.text, expectedLine, "the ledger line is the final text block");
+    const handleBlock = res.content.at(-2)?.text ?? "";
+    assert.equal(typeof JSON.parse(handleBlock).sessionId, "string", "the session handle block is second-to-last");
+    assert.deepEqual(res.structuredContent?.["researchLedger"], {
+      searches: 0,
+      queries: 0,
+      pagesRead: 0,
+      pageCap: null,
+      hosts: 0,
+      failed: 0,
+    });
   } finally {
     store.close();
   }

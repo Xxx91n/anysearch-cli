@@ -129,13 +129,15 @@ export interface AnsChatToolResult {
 /**
  * Add an armed research ledger to both halves of a result (#1001).
  *
- * The ledger line is appended as the final text block and the same object lands
- * in `structuredContent.researchLedger` — one counted object, two readers. A
- * result without a ledger is returned untouched, so unarmed keys and bytes stay
- * exactly as before, including bare errors. Armed error results deliberately
- * carry this structured block too, so they are not covered by #204's bare-error
- * rule while the research tier is armed. `pageCap: null` stays null in the
- * structured object and prints as `n/a` in the line.
+ * Only a result carrying a ledger is touched; a ledger-less result returns
+ * unchanged, so unarmed keys and bytes stay exactly as before, including bare
+ * errors. When present, the ledger line is always appended as the final text
+ * block — after any answer/error text, summary rebuild, recovery notice or
+ * `{"sessionId"}` block — and the same object lands in
+ * `structuredContent.researchLedger` (one counted object, two readers). Armed
+ * error results deliberately carry this structured block, so they are not
+ * covered by #204's bare-error rule; ledger-less errors stay bare.
+ * `pageCap: null` stays null in the structured object and prints as `n/a`.
  */
 function withResearchLedger(
   result: AnsChatToolResult,
@@ -155,10 +157,17 @@ function withResearchLedger(
   };
 }
 
-export interface AnsChatResultOptions {
-  extra?: Record<string, unknown>;
-  recoveryNotice?: string;
+export interface AnsChatLedgerOption {
+  /** Tool-counted research ledger when the research tier was armed for this turn. */
   researchLedger?: ResearchLedger;
+}
+
+export interface AnsChatErrorResultOptions extends AnsChatLedgerOption {
+  recoveryNotice?: string;
+}
+
+export interface AnsChatResultOptions extends AnsChatErrorResultOptions {
+  extra?: Record<string, unknown>;
 }
 
 /**
@@ -226,11 +235,6 @@ export function withCredentialFileFault(
   };
 }
 
-export interface AnsChatErrorResultOptions {
-  recoveryNotice?: string;
-  researchLedger?: ResearchLedger;
-}
-
 /**
  * #264: the failure result for a run that ended with an error.
  *
@@ -271,7 +275,7 @@ export function buildAnsChatErrorResult(
 
 // ---- #303: a run stopped by its own task budget ----
 
-export interface AnsChatBudgetStopExtra {
+export interface AnsChatBudgetStopExtra extends AnsChatLedgerOption {
   taskId?: string;
   /** What this run spent. A stop before the first provider call spends nothing, and the report says why it has no figure. */
   usage?: { run: RunUsage; memorySummary: SummaryUsage | null };
@@ -280,8 +284,6 @@ export interface AnsChatBudgetStopExtra {
    * "chat" about a consolidate call would send a caller down the wrong branch.
    */
   operation?: "chat" | "consolidate";
-  /** Tool-counted research ledger when this stop happened after the runtime started; pre-turn budget faults have no tool calls and omit it. */
-  researchLedger?: ResearchLedger;
 }
 
 /**

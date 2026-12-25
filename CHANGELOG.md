@@ -11,7 +11,7 @@
 ### Tests
 
 - `apps/mcp/test/ans-chat-session.test.ts`：账行是最后一个文本块、结构化账是同一对象、`pageCap: null` 保留、无账时键集不变；失败结果同样带账。
-- 新增 `apps/mcp/test/ans-chat-research-ledger.test.ts`：经真实 `ans_chat` handler 覆盖带搜索的账（数字与文本一致、无 fetch 为 `n/a`）、零工具调用全 0、预算停止仍带两半、未武装时成功键集仍是 `context` / `toolCalls` / `usage`。
+- 新增 `apps/mcp/test/ans-chat-research-ledger.test.ts`：经真实 `ans_chat` handler 覆盖带搜索的账（数字与文本一致、无 fetch 为 `n/a`）、零工具调用全 0、预算停止/失败/中断仍带两半、未武装成功键集仍是 `context` / `toolCalls` / `usage` 且未武装失败保持裸错误。
 
 ## Unreleased — #1000: CLI 末尾一行由工具回填的研究账
 
