@@ -11,7 +11,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { FetchProvider, FusedEnvelope } from "@anysearch-cli/retriever";
 import { FETCH_LIMITS } from "../src/fetch-admission";
 import { SEARCH_SATURATION_DEFAULTS, buildSystemPrompt } from "../src/pi-runtime";
-import { researchProtocolText, researchQuota } from "../src/research-protocol";
+import { RESEARCH_LEDGER_NOTE, researchLedgerLine, researchProtocolText, researchQuota, type ResearchLedger } from "../src/research-protocol";
 import type { DomainConfigPort, RetrieverPort } from "../src/ports";
 import { makeDomain, makeRuntime, makeStore } from "./helpers/runtime";
 
@@ -86,18 +86,62 @@ test("researchProtocolText: every number comes from the supply and changes with 
   assert.ok(changed.includes("at most " + changedQuota.maxPages + " new pages"));
 });
 
-test("researchProtocolText: gaps rule and final-line suppression are spelled out", () => {
+test("researchProtocolText: gaps rule, final-line suppression and tool-filled ledger are spelled out", () => {
   const text = researchProtocolText(baseSupply);
   assert.match(text, /write the gap in gaps instead of pretending you read it/);
   assert.match(text, /In the final answer do not write this line/);
   assert.match(text, /including after any context compaction/);
-  assert.doesNotMatch(text, /the tool prints/);
+  assert.match(text, /filled in by the tool/);
+  assert.match(text, /do not write it yourself/);
 });
 
-test("buildSystemPrompt: unarmed domains keep their exact prompt bytes", () => {
+test("researchLedgerLine: counts and page cap print as one line", () => {
+  const ledger: ResearchLedger = {
+    searches: 3,
+    queries: 2,
+    pagesRead: 7,
+    pageCap: 10,
+    hosts: 4,
+    failed: 1,
+  };
+  assert.equal(
+    researchLedgerLine(ledger),
+    "研究账：搜索 3 次 · 检索词 2 个 · 读页 7/10 · 域名 4 个 · 失败 1 次",
+  );
+});
+
+test("researchLedgerLine: no fetch tool prints n/a instead of a fake zero", () => {
+  const line = researchLedgerLine({
+    searches: 2,
+    queries: 1,
+    pagesRead: 0,
+    pageCap: null,
+    hosts: 2,
+    failed: 0,
+  });
+  assert.match(line, /读页 n\/a/);
+  assert.doesNotMatch(line, /读页 0/);
+});
+
+test("researchLedgerLine: zero tool calls still prints every zero", () => {
+  const line = researchLedgerLine({
+    searches: 0,
+    queries: 0,
+    pagesRead: 0,
+    pageCap: 10,
+    hosts: 0,
+    failed: 0,
+  });
+  assert.equal(line, "研究账：搜索 0 次 · 检索词 0 个 · 读页 0/10 · 域名 0 个 · 失败 0 次");
+});
+
+test("buildSystemPrompt: unarmed domains keep their exact prompt bytes; armed no-fetch gets only the ledger note", () => {
   const prompts = [{ name: "system", content: "DOMAIN-PROMPT-BYTES" }];
   assert.equal(buildSystemPrompt(makeDomain({ prompts })), "DOMAIN-PROMPT-BYTES");
-  assert.equal(buildSystemPrompt(makeDomain({ prompts, research: {} })), "DOMAIN-PROMPT-BYTES");
+  assert.equal(
+    buildSystemPrompt(makeDomain({ prompts, research: {} })),
+    "DOMAIN-PROMPT-BYTES\n\n" + RESEARCH_LEDGER_NOTE,
+  );
   assert.equal(
     buildSystemPrompt(makeDomain({ prompts, research: {} }), { hasFetch: true }),
     "DOMAIN-PROMPT-BYTES\n\n" + researchProtocolText(baseSupply),
@@ -108,7 +152,7 @@ test("buildSystemPrompt: unarmed domains keep their exact prompt bytes", () => {
   );
   assert.equal(
     buildSystemPrompt(makeDomain({ research: {} })),
-    "You are a helpful research assistant with web search capabilities.",
+    "You are a helpful research assistant with web search capabilities.\n\n" + RESEARCH_LEDGER_NOTE,
   );
 });
 

@@ -21,7 +21,7 @@ Key behavior:
 
 ## Scripting Mode (`-p` and `-c`)
 
-- **`ans chat -p "<question>"`**: writes only the answer and sources to stdout, while printing the session handle and progress to stderr. Exits nonzero if the session is busy or no answer is produced.
+- **`ans chat -p "<question>"`**: writes the answer and sources to stdout, followed by a research ledger line as the last line when the domain declares `[research]` (searches, deduplicated queries, pages read, distinct hosts, and failed calls; pages are `read/cap`, or `n/a` when no `fetch` tool exists); without research mode the stdout bytes are unchanged. The session handle and progress go to stderr. Exits nonzero if the session is busy or no answer is produced.
 - **`ans chat -c`**: continues the interrupted turn in the current project's most recent session, using the same stdout/stderr split as `-p`. Outside a project, or to target a specific session, run `ans chat -c --session <ID>`. If no interrupted turn exists, the command explains why and exits nonzero.
 
 ## Concurrent Use of the Same Session

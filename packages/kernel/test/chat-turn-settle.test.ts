@@ -187,6 +187,35 @@ async function main() {
     }
   }
 
+  // ---------- S6: the research ledger is read after the drain; absent is null ----------
+  {
+    const order: string[] = [];
+    const ledger = {
+      searches: 1,
+      queries: 1,
+      pagesRead: 0,
+      pageCap: null,
+      hosts: 1,
+      failed: 0,
+    };
+    const runtime: ChatTurnRuntimeView = {
+      async flushMemory() { order.push("drain"); },
+      getMemoryUsage() { order.push("memory"); return null; },
+      getSummaryRebuilds() { order.push("rebuilds"); return []; },
+      getResearchLedger() { order.push("ledger"); return ledger; },
+    };
+    const settled = await settleChatTurn(runtime, {}, { drainFailure: "ignore" });
+    assert(order[0] === "drain" && order.indexOf("ledger") > order.indexOf("drain"),
+      "S6: the research ledger is read after the drain");
+    assert(settled.researchLedger === ledger, "S6: the research ledger is returned");
+    const unarmed = await settleChatTurn({
+      async flushMemory() {},
+      getMemoryUsage() { return null; },
+      getSummaryRebuilds() { return []; },
+    });
+    assert(unarmed.researchLedger === null, "S6: no ledger reader -> null, not a fake zero ledger");
+  }
+
   console.log("--- chat-turn settle tests: " + passed + " passed, " + failed + " failed ---");
   if (failed > 0) process.exit(1);
 }

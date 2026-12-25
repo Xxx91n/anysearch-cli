@@ -61,6 +61,9 @@ export function researchQuota(supply: ResearchSupply): ResearchQuota {
   };
 }
 
+/** The one rule a research domain needs even when it has no fetch tool. */
+export const RESEARCH_LEDGER_NOTE = "After your answer, a ledger line is filled in by the tool using real tool counts; do not write it yourself.";
+
 /**
  * The full protocol text injected into the research domain's system prompt.
  * Every number comes from `researchQuota(supply)`; none is handwritten here,
@@ -87,5 +90,30 @@ export function researchProtocolText(supply: ResearchSupply): string {
     "searches: <n> | angles: <n> | full reads: <n> | gaps: <text>",
     "",
     "Count only tool results that actually came back. In the final answer do not write this line.",
+    "",
+    RESEARCH_LEDGER_NOTE,
   ].join("\n");
+}
+
+/** Tool-counted facts about one armed research turn, read after it settles. */
+export interface ResearchLedger {
+  /** Searches that returned normally. */
+  searches: number;
+  /** Distinct normalized queries from searches that returned normally. */
+  queries: number;
+  /** Maximum pages-read count reported by fetch results. */
+  pagesRead: number;
+  /** Page budget, or null when the domain has no fetch tool. */
+  pageCap: number | null;
+  /** Distinct result hosts across successful searches. */
+  hosts: number;
+  /** All tool calls that ended in an error or cancellation, host tools included (#995). */
+  failed: number;
+}
+
+/** The user-visible ledger line. Pure: all numbers are already counted. */
+export function researchLedgerLine(ledger: ResearchLedger): string {
+  const pages = ledger.pageCap === null ? "n/a" : ledger.pagesRead + "/" + ledger.pageCap;
+  return "研究账：搜索 " + ledger.searches + " 次 · 检索词 " + ledger.queries +
+    " 个 · 读页 " + pages + " · 域名 " + ledger.hosts + " 个 · 失败 " + ledger.failed + " 次";
 }

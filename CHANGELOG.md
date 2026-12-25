@@ -1,3 +1,23 @@
+## Unreleased — #1000: CLI 末尾一行由工具回填的研究账
+
+一句话说清：**声明了 `[research]` 的领域跑完一轮后，`ans chat -p` 的 stdout 最后多出一行工具按真实计数填的账（搜了几次、去重后几个检索词、读了几页、命中几个域名、失败几次）；没有 `fetch` 工具时页数写 `n/a`，零工具调用也印全 0，取消或中途失败同样印中止前的计数。模型被明确告知这行由工具填、不要自己写。没开档位的领域输出一个字节不变。**
+
+### Changed
+
+- **`packages/kernel/src/research-protocol.ts`**：新增 `ResearchLedger` 类型与纯函数 `researchLedgerLine`；协议文本补一句「最终这行由工具按真实计数填，模型不要自己写」（导出为 `RESEARCH_LEDGER_NOTE`）。
+- **`packages/kernel/src/pi-runtime.ts`**：原始工具事件按 `toolCallId` 配对统计成功搜索的归一化检索词（`isError !== true` 且 `durationMs !== undefined`）；`hosts` 从搜索结果的 URL 取域名；`pagesRead` 取 `fetch` 工具结果 `details.pagesRead` 的最大值；`failed` 数所有 `tool_execution_end.isError === true`。新增 `getResearchLedger()`，未声明 `[research]` 返回 `null`。没有 `fetch` 的研究领域不注入完整协议，但会把 `RESEARCH_LEDGER_NOTE` 追加到系统提示，避免模型自己写账行。
+- **`packages/kernel/src/chat-turn.ts`**：settle 缝在 `flushMemory()` 之后读研究账，`ChatTurnResult.researchLedger` 只在武装时出现。
+- **`apps/cli/src/commands/chat.ts`**：`-p` 输出顺序为答案 → 来源 → 账行；交互模式账行只走 stderr；取消/失败路径同样把中止前的账印出来，且不重复印。
+- **`docs/chat-sessions.md`**：更新 `-p` 的 stdout 契约（账行是最后一行）。
+
+### Tests
+
+- `packages/kernel/test/research-protocol.test.ts`：账行形状、无 fetch 写 `n/a`、全 0 仍印；协议提到工具回填与模型不自写。
+- 新增 `packages/kernel/test/research-ledger.test.ts`：真实 store + 脚本化模型断言未武装为 `null`、零调用全 0 且无 fetch `pageCap` 为 `null`、重复归一化检索词去重、hosts 去重、`pagesRead` 取最大值、失败调用与拦截搜索只进 `failed`。
+- `packages/kernel/test/chat-turn-run.test.ts`：未武装无字段、武装零调用有账、完成轮计数、取消轮保留中止前计数。
+- `packages/kernel/test/chat-turn-settle.test.ts`：账在 `flushMemory()` 之后读，无 getter 为 `null`。
+- `apps/cli/test/chat-print-answer.test.ts`：账行是最后一行；无账时旧字节不变。
+
 ## Unreleased — #998: 研究档位的协议按配额算术自洽，压缩后仍在
 
 一句话说清：**`ANS_DOMAIN=research` 的系统提示多出一段研究协议：至少覆盖几个角度、每角度最多读几页、最多搜几次、读不到把缺口写进 gaps。所有数字都由 `[research]` 配额和 `FETCH_LIMITS` 算出来，角度数 × 每角度页数由构造保证不超过总页数；没声明 `[research]` 或没有 `fetch` 工具的领域，系统提示一个字节都不变。**

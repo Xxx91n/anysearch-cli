@@ -9,7 +9,7 @@
 // baseUrl shape: chat/responses include the version path (..../v1); messages excludes it (anthropic SDK appends /v1/messages).
 
 import { errorText } from "../error-text.js";
-import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, type ChatSessionFault, type ChatTurnResult, type DomainConfigPort, type CompositionResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
+import { PROGRAM_REQUEST_TIMEOUT_MS, captureHostEnv, createHostEngine, createLlmSession, parseContextWindow, formatSummaryRebuildLine, resolvePiSessionDir, sessionVerdictsForDir, lookupPiSessionRecord, chatAttemptBusyText, isDomainConstraintError, fallbackAgentDomain, runChatTurn, ChatTurnDrainError, ChatTurnForkError, researchLedgerLine, type ChatSessionFault, type ChatTurnResult, type DomainConfigPort, type CompositionResult, type HostEnv, type SessionBudgetFault } from "@anysearch-cli/kernel";
 import { resolveActiveDomain } from "@anysearch-cli/store/local-service";
 import { domainSearchDirs } from "../db";
 import { credentialFileWarning, formatLlmConfigGap, isDomainSchemaError, loadDomainByNameIn, needsLlmSetupHint, readUserCredentials, resolveLlmConfig, resolveProjectContext, userConfigPath, type CredentialFileContents } from "@anysearch-cli/store";
@@ -45,11 +45,12 @@ function warnCliBudgetFault(fault: SessionBudgetFault & { sessionId: string }): 
  * answer, so printing nothing would read as a silent success.
  */
 export function scriptedPrintAnswer(
-  result: Pick<ChatTurnResult, "answer" | "sources">,
+  result: Pick<ChatTurnResult, "answer" | "sources" | "researchLedger">,
 ): { text: string; missing: boolean } {
   if (!result.answer?.trim()) return { text: "", missing: true };
   const tail = result.sources?.length ? "\n\n来源\n- " + result.sources.join("\n- ") : "";
-  return { text: result.answer.trimEnd() + tail + "\n", missing: false };
+  const ledger = result.researchLedger ? "\n\n" + researchLedgerLine(result.researchLedger) : "";
+  return { text: result.answer.trimEnd() + tail + ledger + "\n", missing: false };
 }
 
 /** Why a wired turn could not be sent: resume refused, or the record unsavable. */
@@ -458,6 +459,16 @@ export async function runChat(argv: string[]): Promise<number> {
       " — CLI chats no longer spend this account",
     );
   }
+  // #1000: the research ledger is printed once. `-p` appends it to stdout
+  // through scriptedPrintAnswer; interactive mode writes it to stderr by
+  // ticket requirement, keeping stdout for the streamed answer.
+  const ledgerLine = result.researchLedger ? researchLedgerLine(result.researchLedger) : undefined;
+  const writeLedgerLine = (): void => {
+    if (!ledgerLine) return;
+    if (printOnly) process.stdout.write(ledgerLine + "\n");
+    else writeStderrDiagnostic(ledgerLine + "\n");
+  };
+  if (!printOnly) writeLedgerLine();
 
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
@@ -467,12 +478,17 @@ export async function runChat(argv: string[]): Promise<number> {
     if (printOnly && !scriptedPrintAnswer(result).missing) {
       writeStderrDiagnostic("模型已答完，但收尾时被中断，本次没有输出答案。\n");
     }
+    if (printOnly) writeLedgerLine();
     return 130;
   }
-  if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") return 1;
+  if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") {
+    if (printOnly) writeLedgerLine();
+    return 1;
+  }
   if (!printOnly) return 0;
   const printed = scriptedPrintAnswer(result);
   if (printed.missing) {
+    if (printOnly) writeLedgerLine();
     writeStderrDiagnostic("模型没有返回答案。\n");
     return 1;
   }

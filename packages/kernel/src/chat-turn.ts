@@ -21,6 +21,7 @@ import type { CompositionResult } from "./composition";
 import type { LlmSession } from "./llm-port";
 import type { HostEnv } from "./host-env";
 import { PiAgentRuntime, type AskHuman, type BudgetWiring, type SessionWiring } from "./pi-runtime";
+import type { ResearchLedger } from "./research-protocol";
 import { piSessionOptions } from "./pi-session";
 import { runChatAttempt, ChatAttemptBusyError, type ChatAttemptOutcome, type ChatCollisionChoice } from "./chat-attempt";
 import { isBudgetStopReason, wireTaskBudget, type TaskBudgetWiring } from "./task-budget";
@@ -43,6 +44,7 @@ export interface ChatTurnRuntimeView {
   flushMemory(): Promise<void>;
   getMemoryUsage(): SummaryUsage | null;
   getSummaryRebuilds(): SummaryRebuildReport[];
+  getResearchLedger?(): ResearchLedger | null;
 }
 
 export interface ChatTurnSettlement {
@@ -50,6 +52,8 @@ export interface ChatTurnSettlement {
   memoryUsage: SummaryUsage | null;
   /** Rebuild attempts of a suspended summary, read after the drain. */
   summaryRebuilds: SummaryRebuildReport[];
+  /** Tool-counted research ledger, read after the drain; null when unarmed. */
+  researchLedger: ResearchLedger | null;
   /**
    * This execution's budget row, with the balance read after the drain. The
    * task row's own shape, not the conversation's: it is keyed by task, so it
@@ -127,6 +131,7 @@ export async function settleChatTurn(
   // the caller said the answer must survive it.
   const memoryUsage = runtime.getMemoryUsage();
   const summaryRebuilds = runtime.getSummaryRebuilds();
+  const researchLedger = runtime.getResearchLedger?.() ?? null;
 
   let taskBudget: ChatTurnSettlement["taskBudget"] = null;
   if (collected.taskBudget) {
@@ -141,7 +146,7 @@ export async function settleChatTurn(
     ? readBalance(collected.sessionLedger, collected.sessionId)
     : null;
 
-  return { memoryUsage, summaryRebuilds, taskBudget, sessionBudget };
+  return { memoryUsage, summaryRebuilds, researchLedger, taskBudget, sessionBudget };
 }
 
 // ---------------------------------------------------------------------------
@@ -508,6 +513,8 @@ export interface ChatTurnResult {
   context: RunContextUsage | null;
   toolCalls: Record<string, number>;
   summaryRebuilds: SummaryRebuildReport[];
+  /** Tool-counted research ledger; absent when the research tier was not armed. */
+  researchLedger?: ResearchLedger;
   /** Set with `session-unavailable`: could not resume, or could not save. */
   sessionUnavailable?: "resume" | "save";
   error?: ChatTurnError;
@@ -880,6 +887,7 @@ export async function runChatTurn(
     context,
     toolCalls,
     summaryRebuilds: settlement?.summaryRebuilds ?? [],
+    ...(settlement?.researchLedger ? { researchLedger: settlement.researchLedger } : {}),
     taskBudget: settlement?.taskBudget ?? null,
     sessionBudget: settlement?.sessionBudget ?? null,
     ...(lateSettlement !== undefined ? { lateSettlement } : {}),

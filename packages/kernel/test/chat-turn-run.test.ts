@@ -103,6 +103,55 @@ function answerStream(text: string, stopReason: "stop" | "toolUse" = "stop") {
   });
 }
 
+interface FauxMessage {
+  role: "assistant";
+  content: unknown[];
+  api: string;
+  provider: string;
+  model: string;
+  usage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } };
+  stopReason: string;
+  timestamp: number;
+}
+
+function fauxAssistant(content: unknown[], stopReason: string): FauxMessage {
+  return {
+    role: "assistant",
+    content,
+    api: "test",
+    provider: "test",
+    model: "test-model",
+    usage: {
+      input: 120, output: 30, cacheRead: 0, cacheWrite: 0, totalTokens: 150,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0.003 },
+    },
+    stopReason,
+    timestamp: Date.now(),
+  };
+}
+
+function streamOfMessage(message: FauxMessage) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { type: "start", partial: { ...message, content: [] } };
+      for (const block of message.content) {
+        if (block && typeof block === "object" && "type" in block && block.type === "text" && "text" in block) {
+          yield { type: "text_delta", contentIndex: 0, delta: String(block.text), partial: message };
+        }
+      }
+      yield { type: "done", reason: message.stopReason === "toolUse" ? "toolUse" : "stop", message };
+    },
+    result: async () => message,
+  };
+}
+
+function searchCallStream(query: string) {
+  return () => streamOfMessage(fauxAssistant(
+    [{ type: "toolCall", id: "ledger-s1", name: "search", arguments: { query } }],
+    "toolUse",
+  ));
+}
+
 /** A stream that starts and then never settles — the shape cancellation is for. */
 function neverResolvingStream(onCall: (signal?: AbortSignal) => void) {
   return (_model: unknown, _context: unknown, options?: { signal?: AbortSignal }) => {
@@ -486,6 +535,61 @@ async function main() {
     assert(result.error?.kind === "budget" && result.error.reason === "budget-not-established",
       "R13: the stop is a budget fault (got " + JSON.stringify(result.error) + ")");
     assert(result.usage.run === null, "R13: no provider call was made");
+  }
+
+  // ---------- R14: unarmed and armed research ledgers ----------
+  {
+    const unarmed = await turn({ streamFn: answerStream("plain"), scripted: true });
+    assert(unarmed.researchLedger === undefined,
+      "R14: a domain without [research] carries no ledger");
+
+    const armedDomain: DomainConfigPort = { ...domain, research: {}, hooks: { toolWhitelist: ["search"] } };
+    const zero = await turn({ streamFn: answerStream("no tools"), scripted: true, domain: armedDomain });
+    const zl = zero.researchLedger;
+    assert(zl !== undefined,
+      "R14: zero tool calls still print an armed ledger");
+    assert(zl !== undefined && zl.searches === 0 && zl.queries === 0 && zl.pagesRead === 0
+      && zl.hosts === 0 && zl.failed === 0 && zl.pageCap === null,
+      "R14: a zero-tool turn reports zeros and n/a pages (got " + JSON.stringify(zl) + ")");
+
+    let step = 0;
+    const completed = await turn({
+      streamFn: (m: unknown, c: unknown, o?: unknown) => {
+        step++;
+        return step === 1 ? searchCallStream("Alpha")() : answerStream("researched")(m, c, o);
+      },
+      scripted: true,
+      domain: armedDomain,
+    });
+    const cl = completed.researchLedger;
+    assert(completed.outcome === "answered", "R14: the search-then-answer turn finished");
+    assert(cl !== undefined && cl.searches === 1 && cl.queries === 1,
+      "R14: a completed search is counted once (got " + JSON.stringify(cl) + ")");
+    assert(cl?.failed === 0,
+      "R14: a clean run has no failed calls");
+  }
+
+  // ---------- R15: a cancelled turn keeps the counts before the abort ----------
+  {
+    const armedDomain: DomainConfigPort = { ...domain, research: {}, hooks: { toolWhitelist: ["search"] } };
+    const caller = new AbortController();
+    let step = 0;
+    const run = turn({
+      streamFn: (m: unknown, c: unknown, o?: unknown) => {
+        step++;
+        if (step === 1) return searchCallStream("cancelled query")();
+        return new Promise(() => { /* stalls until the caller aborts */ });
+      },
+      signal: caller.signal,
+      domain: armedDomain,
+    });
+    await waitFor(() => step === 2, "the second model call after the search");
+    caller.abort("cancelled");
+    const result = await run;
+    assert(result.outcome === "interrupted", "R15: the cancelled turn is interrupted (got " + result.outcome + ")");
+    const rl = result.researchLedger;
+    assert(rl !== undefined && rl.searches === 1 && rl.queries === 1,
+      "R15: the cancelled turn keeps the completed search count (got " + JSON.stringify(rl) + ")");
   }
 
   console.log("--- chat-turn run tests: " + passed + " passed, " + failed + " failed ---");
