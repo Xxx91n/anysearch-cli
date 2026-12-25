@@ -343,6 +343,8 @@ export function registerAnsChat(
             // Includes the degraded registry (no task registered) with a
             // declared [budget]: that corner stops here on purpose (S9's third
             // state) instead of quietly running the consolidation unmetered.
+            // This pre-turn stop has not started a runtime or any tool call,
+            // so there is no research ledger to attach (#1001).
             return buildAnsChatBudgetResult(consolidateBudget.taskBudgetFaultReason ?? "budget-not-established", hostFailure(consolidateBudget.taskBudgetFault), {
               ...(task ? { taskId: task.taskId } : {}),
               // This stop is a consolidate call, not a chat: saying "chat" would
@@ -500,6 +502,8 @@ export function registerAnsChat(
           // (exactly one branch runs per call) reads the same decision.
           const chatBudget = budgetWiring();
           if (chatBudget.taskBudgetFault) {
+            // This pre-turn stop has not started a runtime or any tool call,
+            // so there is no research ledger to attach (#1001).
             return buildAnsChatBudgetResult(chatBudget.taskBudgetFaultReason ?? "budget-not-established", hostFailure(chatBudget.taskBudgetFault), {
               ...(task ? { taskId: task.taskId } : {}),
             });
@@ -644,28 +648,38 @@ export function registerAnsChat(
                 run: emptyRunUsage(["run usage: the budget stop ended the run without a settled figure"]),
                 memorySummary: turn.usage.memorySummary,
               },
+              ...(turn.researchLedger ? { researchLedger: turn.researchLedger } : {}),
             });
           }
           if (turn.outcome === "failed") {
-            return buildAnsChatErrorResult(modelFailure("run", turn.error!.detail), turn.summaryRebuilds, formatSummaryRebuildLine, recoveryNotice);
+            return buildAnsChatErrorResult(
+              modelFailure("run", turn.error!.detail),
+              turn.summaryRebuilds,
+              formatSummaryRebuildLine,
+              { recoveryNotice, researchLedger: turn.researchLedger },
+            );
           }
           if (turn.outcome === "interrupted") {
             // An interrupted request keeps its handle and reports unknown usage.
             return buildAnsChatResult("", turn.sessionId, {
-              usage: {
-                run: emptyRunUsage(INTERRUPTED_RUN_MISSING),
-                memorySummary: turn.usage.memorySummary,
+              extra: {
+                usage: {
+                  run: emptyRunUsage(INTERRUPTED_RUN_MISSING),
+                  memorySummary: turn.usage.memorySummary,
+                },
+                interrupted: true,
+                // #303: whether the provider's final usage already landed on the
+                // task row ("settled"), is still on its way because the stream
+                // never closed ("still-running"), or the write itself failed
+                // ("failed" — the row is ended but the spend was not booked).
+                ...(turn.lateSettlement ? { lateSettlement: turn.lateSettlement } : {}),
+                // #264: the background rebuild did finish, so its outcome is a fact
+                // about this call, not part of the dropped answer text.
+                ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
               },
-              interrupted: true,
-              // #303: whether the provider's final usage already landed on the
-              // task row ("settled"), is still on its way because the stream
-              // never closed ("still-running"), or the write itself failed
-              // ("failed" — the row is ended but the spend was not booked).
-              ...(turn.lateSettlement ? { lateSettlement: turn.lateSettlement } : {}),
-              // #264: the background rebuild did finish, so its outcome is a fact
-              // about this call, not part of the dropped answer text.
-              ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
-            }, recoveryNotice);
+              recoveryNotice,
+              researchLedger: turn.researchLedger,
+            });
           }
           // Every call reports what it spent. A run that produced no accounting
           // still returns the full shape with every dimension named missing,
@@ -680,19 +694,24 @@ export function registerAnsChat(
           if (turn.recovery) output += "\n" + turn.recovery;
           for (const r of turn.summaryRebuilds) output += "\n" + formatSummaryRebuildLine(r);
           return buildAnsChatResult(output, turn.sessionId, {
-            usage: {
-              run: turn.usage.run ?? emptyRunUsage(["run usage"]),
-              memorySummary: turn.usage.memorySummary,
+            extra: {
+              usage: {
+                run: turn.usage.run ?? emptyRunUsage(["run usage"]),
+                memorySummary: turn.usage.memorySummary,
+              },
+              context: turn.context,
+              toolCalls: turn.toolCalls,
+              ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
             },
-            context: turn.context,
-            toolCalls: turn.toolCalls,
-            ...(turn.summaryRebuilds.length > 0 ? { summaryRebuilds: turn.summaryRebuilds } : {}),
-          }, recoveryNotice);
+            recoveryNotice,
+            researchLedger: turn.researchLedger,
+          });
         } catch (e) {
           const raw = e instanceof Error ? e.message : String(e);
           return buildAnsChatErrorResult(
             sessionReady ? hostFailure(raw) : modelFailure("setup", raw),
-            [], formatSummaryRebuildLine, recoveryNotice,
+            [], formatSummaryRebuildLine,
+            { recoveryNotice },
           );
         }
       }, {

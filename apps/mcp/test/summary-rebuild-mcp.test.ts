@@ -551,7 +551,7 @@ for (const mode of ["complete", "no-source", "no-task"] as const) {
 
   // No attempt means a bare failure: nothing invented to fill the slot.
   const notice = "上一轮没正常结束。";
-  const withRecovery = buildAnsChatErrorResult("boom", [], formatSummaryRebuildLine, notice);
+  const withRecovery = buildAnsChatErrorResult("boom", [], formatSummaryRebuildLine, { recoveryNotice: notice });
   assert(withRecovery.content[0]?.text === "ans_chat error: boom", "P4: recovery keeps the error first");
   assert(withRecovery.content[1]?.text === notice, "P4: recovery is visible in the error response");
   assert(withRecovery.structuredContent?.recoveryNotice === notice, "P4: structured clients see the recovery notice");

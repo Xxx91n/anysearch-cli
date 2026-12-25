@@ -18,12 +18,14 @@
 // digest (#189) is injected once per call; that is the resume unit here, not
 // the handle's lifetime.
 import {
+  researchLedgerLine,
   type ConsolidationUsage,
   type CredentialFileNotice,
   type RunUsage,
   type BudgetStopReason,
   type SummaryUsage,
   type ChatSessionFault,
+  type ResearchLedger,
   type SessionBudgetFault,
 } from "@anysearch-cli/kernel";
 import {
@@ -125,26 +127,72 @@ export interface AnsChatToolResult {
 }
 
 /**
+ * Add an armed research ledger to both halves of a result (#1001).
+ *
+ * Only a result carrying a ledger is touched; a ledger-less result returns
+ * unchanged, so unarmed keys and bytes stay exactly as before, including bare
+ * errors. When present, the ledger line is always the final text block — after
+ * the answer/error block, every summary rebuild line, any recovery notice and
+ * any `{"sessionId"}` block — and the same object lands in
+ * `structuredContent.researchLedger` (one counted object, two readers). Armed
+ * error results deliberately carry this structured block, so they are not
+ * covered by #204's bare-error rule; ledger-less errors stay bare.
+ * `pageCap: null` stays null in the structured object and prints as `n/a`.
+ */
+function withResearchLedger(
+  result: AnsChatToolResult,
+  ledger?: ResearchLedger,
+): AnsChatToolResult {
+  if (!ledger) return result;
+  return {
+    ...result,
+    content: [
+      ...result.content,
+      { type: "text" as const, text: researchLedgerLine(ledger) },
+    ],
+    structuredContent: {
+      ...(result.structuredContent ?? {}),
+      researchLedger: ledger,
+    },
+  };
+}
+
+export interface AnsChatResultOptions {
+  extra?: Record<string, unknown>;
+  recoveryNotice?: string;
+  /**
+   * Tool-counted research ledger when the research tier was armed and the run
+   * produced one. Ledger-less paths (unarmed turns and pre-runtime stops such
+   * as pre-turn budget faults) omit it.
+   */
+  researchLedger?: ResearchLedger;
+}
+
+export type AnsChatErrorResultOptions = Omit<AnsChatResultOptions, "extra">;
+
+/**
  * Shape the MCP call result.
  *
- * Design: the handle is returned in model-visible content (a trailing text
- * block) as well as structuredContent — the next call threads it as an ordinary
- * tool argument, and content-only proxies (e.g. the dsh native tool plane) never
- * see structuredContent. A recovery notice goes before the answer.
+ * Design: the handle is returned in model-visible content (a text block before
+ * the optional research ledger) as well as structuredContent — the next call
+ * threads it as an ordinary tool argument, and content-only proxies (e.g. the
+ * dsh native tool plane) never see structuredContent. A recovery notice goes
+ * before the answer. An armed research ledger appends its line last and
+ * repeats the same object in structuredContent.
  */
 export function buildAnsChatResult(
   output: string,
   sessionId?: string,
-  extra?: Record<string, unknown>,
-  recoveryNotice?: string,
+  options: AnsChatResultOptions = {},
 ): AnsChatToolResult {
+  const { extra, recoveryNotice, researchLedger } = options;
   // Usage and context are facts about this call, not properties of the handle.
   // A store-less run has no handle but still spent a model call, so the
   // metadata must survive without one. The handle is authoritative: spread
   // `extra` first so a caller-supplied key can never overwrite it.
   const metadata = { ...(extra ?? {}), ...(sessionId ? { sessionId } : {}), ...(recoveryNotice ? { recoveryNotice } : {}) };
   const answer = output || "ans_chat: no response";
-  return {
+  return withResearchLedger({
     content: [
       { type: "text", text: recoveryNotice ? recoveryNotice + "\n\n" + answer : answer },
       ...(sessionId
@@ -152,7 +200,7 @@ export function buildAnsChatResult(
         : []),
     ],
     ...(Object.keys(metadata).length > 0 ? { structuredContent: metadata } : {}),
-  };
+  }, researchLedger);
 }
 
 /**
@@ -198,7 +246,8 @@ export function withCredentialFileFault(
  *
  * The error text stays FIRST and keeps its stable "<tool> error: " prefix — it is
  * the reason the call failed, and burying it under a summary note would be worse
- * than the silence this fixes.
+ * than the silence this fixes. With no report, notice or armed research ledger
+ * it stays a bare #204 error with no structuredContent.
  *
  * Exported so the shape is testable without orchestrating a real provider failure.
  */
@@ -206,13 +255,14 @@ export function buildAnsChatErrorResult(
   detail: string,
   rebuilds: Array<{ anchorId: number; outcome: string; reasons: string[]; newAnchorId: number | null; cleared: boolean }>,
   formatLine: (r: any) => string,
-  recoveryNotice?: string,
+  options: AnsChatErrorResultOptions = {},
 ): AnsChatToolResult {
+  const { recoveryNotice, researchLedger } = options;
   const metadata = {
     ...(rebuilds.length > 0 ? { summaryRebuilds: rebuilds } : {}),
     ...(recoveryNotice ? { recoveryNotice } : {}),
   };
-  return {
+  return withResearchLedger({
     isError: true,
     content: [
       { type: "text", text: "ans_chat error: " + detail },
@@ -220,12 +270,17 @@ export function buildAnsChatErrorResult(
       ...(recoveryNotice ? [{ type: "text" as const, text: recoveryNotice }] : []),
     ],
     ...(Object.keys(metadata).length > 0 ? { structuredContent: metadata } : {}),
-  };
+  }, researchLedger);
 }
 
 // ---- #303: a run stopped by its own task budget ----
 
-export interface AnsChatBudgetStopExtra {
+/**
+ * Extra fields for a budget-stopped result. A pre-turn budget fault has no tool
+ * calls and omits `researchLedger`; a mid-run refusal carries the ledger counted
+ * before it stopped.
+ */
+export interface AnsChatBudgetStopExtra extends Pick<AnsChatResultOptions, "researchLedger"> {
   taskId?: string;
   /** What this run spent. A stop before the first provider call spends nothing, and the report says why it has no figure. */
   usage?: { run: RunUsage; memorySummary: SummaryUsage | null };
@@ -245,10 +300,12 @@ export interface AnsChatBudgetStopExtra {
  * `structuredContent.errorKind`, the stop reason is named in the text, and the
  * result stays a normal MCP execution result (isError + content). A classified
  * stop is not an output-schema result: the block says why the run stopped, not
- * what work happened. #204 still keeps unclassified errors bare.
+ * what work happened. #204 still keeps unclassified errors bare unless an armed
+ * research ledger attaches (#1001).
  *
- * Both stops mean "nothing was called for this run": the runtime refuses before
- * the first controlled call and says so in the text. The work that already
+ * A pre-run stop means "nothing was called for this run": the runtime refuses
+ * before the first controlled call and says so in the text. A mid-run stop may
+ * still carry the ledger counted before the refusal. The work that already
  * happened (a resumed conversation, earlier tasks) is untouched.
  */
 export function buildAnsChatBudgetResult(
@@ -276,7 +333,7 @@ export function buildAnsChatBudgetResult(
   const unchanged = operation === "consolidate"
     ? tail + " No knowledge was written."
     : tail + " The conversation itself is unchanged.";
-  return {
+  return withResearchLedger({
     isError: true,
     content: [{
       type: "text",
@@ -296,7 +353,7 @@ export function buildAnsChatBudgetResult(
       ...(extra.taskId ? { taskId: extra.taskId } : {}),
       ...(extra.usage !== undefined ? { usage: extra.usage } : {}),
     },
-  };
+  }, extra.researchLedger);
 }
 
 // ---- #303: a request that was cancelled before its run started ----

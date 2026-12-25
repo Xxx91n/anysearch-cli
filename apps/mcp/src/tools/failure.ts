@@ -2,8 +2,11 @@
 // EXECUTION failure is a result with isError:true and actionable text, while a
 // protocol fault stays a JSON-RPC error. Empty results are not failures.
 //
-// Error results deliberately carry no structuredContent: the error channel and
-// the output schema stay separate. A partial search (at least one arm answered)
+// Bare error results from this helper deliberately carry no structuredContent:
+// the error channel and the output schema stay separate. Other result shapes
+// carry documented structured blocks: classified stops and summary-rebuild
+// reports (#303 / #264), `ans_chat`'s own outcome/usage/recovery metadata, and
+// an armed research ledger (#1001). A partial search (at least one arm answered)
 // is a success whose content and structuredContent name the degraded arms.
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { failureWireFields, type FailureWireFields, type ProviderErrorClass, type SearchOutcome } from "@anysearch-cli/retriever";

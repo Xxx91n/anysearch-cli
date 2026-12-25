@@ -1,3 +1,18 @@
+## Unreleased — #1001: 同一行研究账进 MCP 的文本与结构化两半
+
+一句话说清：**声明了 `[research]` 的领域跑完一轮后，`ans_chat` 的最后一个文本块是工具按真实计数填的账行，同一份对象同时放进 `structuredContent.researchLedger`——只读文本或只读结构化结果的宿主都能拿到同一组数字。没有 `fetch` 工具时结构化里的 `pageCap` 是 `null`、文本里写 `n/a`；没开研究档位的成功结果键集和文本一个字节不变。**
+
+### Changed
+
+- **`apps/mcp/src/ans-chat-session.ts`**：新增 `withResearchLedger`，把同一个 `ResearchLedger` 同时写成末尾账行文本块和 `structuredContent.researchLedger`；`buildAnsChatResult`、`buildAnsChatErrorResult`、`buildAnsChatBudgetResult` 支持传入账，未武装时原样返回。
+- **`apps/mcp/src/tools/ans-chat.tool.ts`**：成功、中断、失败和预算停止分支把 `turn.researchLedger` 交给结果构造，账行排在 `{"sessionId": ...}` 块之后；没有 `[research]` 的领域不出现 `researchLedger` 键和账行块。
+- **`docs/mcp-server.md`**：工具表、结果说明和键表补上 `researchLedger`，并写清 `sessionId` 块在 armed 时变成倒数第二块。
+
+### Tests
+
+- `apps/mcp/test/ans-chat-session.test.ts`：账行是最后一个文本块、结构化账是同一对象、`pageCap: null` 保留、无账时键集不变；失败结果同样带账。
+- 新增 `apps/mcp/test/ans-chat-research-ledger.test.ts`：经真实 `ans_chat` handler 覆盖带搜索的账（数字与文本一致、无 fetch 为 `n/a`）、零工具调用全 0、预算停止/失败/中断仍带两半、未武装成功键集仍是 `context` / `toolCalls` / `usage` 且未武装失败保持裸错误。
+
 ## Unreleased — #1000: CLI 末尾一行由工具回填的研究账
 
 一句话说清：**声明了 `[research]` 的领域跑完一轮后，`ans chat -p` 的 stdout 最后多出一行工具按真实计数填的账（搜了几次、去重后几个检索词、读了几页、命中几个域名、失败几次）；没有 `fetch` 工具时页数写 `n/a`，零工具调用也印全 0，取消或中途失败同样印中止前的计数。模型被明确告知这行由工具填、不要自己写。没开档位的领域输出一个字节不变。**
