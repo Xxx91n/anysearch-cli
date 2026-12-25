@@ -103,9 +103,9 @@ export interface ExaMcpReply {
   isError: boolean;
 }
 
-// Design: 传输层把 isError 文本交回调用方，不在这里抛 —— 搜索仍抛原来的
+// Design: 传输层把 isError 文本交回调用方，不在这里抛 — 搜索仍抛原来的
 // `Exa MCP tools/call isError: …`，读页把全失败形状交给 parser 拆成逐 URL 失败。
-export function exaMcpIsError(text: string): Error {
+export function exaMcpError(text: string): Error {
   return new Error("Exa MCP tools/call isError: " + (text.trim() || "(no text)"));
 }
 

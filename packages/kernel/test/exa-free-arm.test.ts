@@ -23,6 +23,24 @@ const SCRUB = ["TAVILY_API_KEY", "EXA_API_KEY", "ANYSEARCH_API_KEY", "ANYSEARCH_
 
 type FetchCall = { url: string; authorization?: string; body: any; signal?: AbortSignal | null };
 
+function stubFetch(reply: (call: FetchCall) => Response): { calls: FetchCall[]; restore: () => void } {
+  const calls: FetchCall[] = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: any, init?: any) => {
+    const headers = init?.headers ?? {};
+    const body = init?.body ? JSON.parse(init.body) : undefined;
+    const call: FetchCall = {
+      url: String(input),
+      authorization: headers.Authorization ?? headers.authorization,
+      body,
+      signal: init?.signal,
+    };
+    calls.push(call);
+    return reply(call);
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = origFetch; } };
+}
+
 /** An engine whose only arm is exa, with every key channel blanked. */
 async function withFreeArm(
   reply: (call: FetchCall) => Response,
@@ -35,8 +53,8 @@ async function withFreeArm(
   }
   const home = mkdtempSync(join(tmpdir(), "ans-500-home-"));
   const domains = mkdtempSync(join(tmpdir(), "ans-500-domains-"));
-  const calls: FetchCall[] = [];
-  const origFetch = globalThis.fetch;
+  const stub = stubFetch(reply);
+  const calls = stub.calls;
   try {
     writeFileSync(join(domains, "free.toml"), [
       'name = "free"',
@@ -46,19 +64,6 @@ async function withFreeArm(
       'adapter = "none"',
       "",
     ].join("\n"), "utf8");
-
-    globalThis.fetch = (async (input: any, init?: any) => {
-      const headers = init?.headers ?? {};
-      const body = init?.body ? JSON.parse(init.body) : undefined;
-      const call: FetchCall = {
-        url: String(input),
-        authorization: headers.Authorization ?? headers.authorization,
-        body,
-        signal: init?.signal,
-      };
-      calls.push(call);
-      return reply(call);
-    }) as typeof fetch;
 
     const env: NodeJS.ProcessEnv = { USERPROFILE: home, HOME: home };
     const engine = createEngine("free", withHost({
@@ -74,7 +79,7 @@ async function withFreeArm(
       engine.observation.close();
     }
   } finally {
-    globalThis.fetch = origFetch;
+    stub.restore();
     rmSync(domains, { recursive: true, force: true });
     rmSync(home, { recursive: true, force: true });
     for (const key of SCRUB) {
@@ -123,21 +128,9 @@ async function withFreeFetchTool(
 ): Promise<void> {
   const workDir = mkdtempSync(join(tmpdir(), "ans-500-fetch-"));
   const store = new SqliteSessionStore(join(workDir, "test.db"));
-  const calls: FetchCall[] = [];
-  const origFetch = globalThis.fetch;
+  const stub = stubFetch(reply);
+  const calls = stub.calls;
   try {
-    globalThis.fetch = (async (input: any, init?: any) => {
-      const headers = init?.headers ?? {};
-      const body = init?.body ? JSON.parse(init.body) : undefined;
-      const call: FetchCall = {
-        url: String(input),
-        authorization: headers.Authorization ?? headers.authorization,
-        body,
-        signal: init?.signal,
-      };
-      calls.push(call);
-      return reply(call);
-    }) as typeof fetch;
     const session = await store.createSession("chat");
     const tool = createFetchTool({
       store: store as unknown as FetchStorePort,
@@ -150,7 +143,7 @@ async function withFreeFetchTool(
     };
     await run({ tool, calls, tickets });
   } finally {
-    globalThis.fetch = origFetch;
+    stub.restore();
     store.close();
     rmSync(workDir, { recursive: true, force: true });
   }
