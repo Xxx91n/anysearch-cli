@@ -368,6 +368,57 @@ test("-p prints the research ledger once when the turn fails", async () => {
   }
 });
 
+test("interactive research chat prints the ledger once on stderr", async () => {
+  const f = isolate();
+  const endpoint = await answeringEndpoint("the answer");
+  const out = captureStdout();
+  const realErr = process.stderr.write.bind(process.stderr);
+  let stderr = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    process.env.ANS_DOMAIN = "research";
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["hello"]));
+    assert.equal(code, 0);
+    assert.equal(stderr.split("研究账：").length - 1, 1);
+    assert.ok(!out.text.includes("研究账："));
+  } finally {
+    process.stderr.write = realErr;
+    out.restore();
+    await endpoint.close();
+    f.restore();
+  }
+});
+
+test("-p prints the research ledger once when the answer is missing", async () => {
+  const f = isolate();
+  const endpoint = await answeringEndpoint("   ");
+  const out = captureStdout();
+  const realErr = process.stderr.write.bind(process.stderr);
+  let stderr = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    process.env.ANS_DOMAIN = "research";
+    pointAtModel(endpoint.port);
+    const code = await runWithCliTask(CHAT_TASK, () => runChat(["-p", "hello"]));
+    assert.equal(code, 1);
+    assert.match(out.text.trimEnd().split("\n").at(-1) ?? "", /^研究账：/);
+    assert.equal(out.text.split("研究账：").length - 1, 1);
+    assert.match(stderr, /模型没有返回答案/);
+  } finally {
+    process.stderr.write = realErr;
+    out.restore();
+    await endpoint.close();
+    f.restore();
+  }
+});
+
 test("a broken user config plus env still reaches the model", async () => {
   const f = isolate();
   writeFileSync(join(f.home, ".ans", "config.toml"), "[llm\n");

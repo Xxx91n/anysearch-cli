@@ -464,31 +464,35 @@ export async function runChat(argv: string[]): Promise<number> {
   // ticket requirement, keeping stdout for the streamed answer.
   const ledgerLine = result.researchLedger ? researchLedgerLine(result.researchLedger) : undefined;
   const writeLedgerLine = (): void => {
-    if (ledgerLine) process.stdout.write(ledgerLine + "\n");
+    if (!ledgerLine) return;
+    if (printOnly) process.stdout.write(ledgerLine + "\n");
+    else writeStderrDiagnostic(ledgerLine + "\n");
   };
-  if (!printOnly && ledgerLine) writeStderrDiagnostic(ledgerLine + "\n");
+  if (!printOnly) writeLedgerLine();
+  const finishPrintOnlyWithLedger = (code: number): number => {
+    if (printOnly) writeLedgerLine();
+    return code;
+  };
 
   // The attempt's own record now says finished only when the run reached its
   // end; a run that errored or was cancelled keeps the unfinished row.
   if (result.aborted) {
-    if (printOnly) writeLedgerLine();
     // Only `-p` holds an answer back to print. An interactive stop already
     // showed whatever the model streamed, so there is no lost answer to report.
     if (printOnly && !scriptedPrintAnswer(result).missing) {
       writeStderrDiagnostic("模型已答完，但收尾时被中断，本次没有输出答案。\n");
     }
-    return 130;
+    return finishPrintOnlyWithLedger(130);
   }
   if (result.outcome === "failed" || result.outcome === "budget-stopped" || result.outcome === "domain-stopped") {
-    if (printOnly) writeLedgerLine();
-    return 1;
+    return finishPrintOnlyWithLedger(1);
   }
   if (!printOnly) return 0;
   const printed = scriptedPrintAnswer(result);
   if (printed.missing) {
-    writeLedgerLine();
+    const code = finishPrintOnlyWithLedger(1);
     writeStderrDiagnostic("模型没有返回答案。\n");
-    return 1;
+    return code;
   }
   process.stdout.write(printed.text);
   return 0;

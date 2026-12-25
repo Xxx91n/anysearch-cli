@@ -152,7 +152,7 @@ test("zero-tool-call turn still reports a zero ledger and n/a pages without fetc
     });
     for await (const _event of runtime.run("hello")) { /* drain */ }
     assert.deepEqual(runtime.getResearchLedger(), {
-      quota: { searches: SEARCH_SATURATION_DEFAULTS.maxCalls, pages: FETCH_LIMITS.maxPages },
+      quota: { searches: SEARCH_SATURATION_DEFAULTS.maxCalls, pages: null },
       searches: 0,
       queries: 0,
       pagesRead: 0,
@@ -206,8 +206,8 @@ test("ledger counts unique queries, result hosts, max pages read and failed call
     for await (const _event of runtime.run("hello")) { /* drain */ }
     const ledger = runtime.getResearchLedger();
     assert.ok(ledger);
-    assert.equal(ledger.quota?.searches, SEARCH_SATURATION_DEFAULTS.maxCalls);
-    assert.equal(ledger.quota?.pages, FETCH_LIMITS.maxPages);
+    assert.equal(ledger.quota.searches, SEARCH_SATURATION_DEFAULTS.maxCalls);
+    assert.equal(ledger.quota.pages, FETCH_LIMITS.maxPages);
     assert.equal(ledger.searches, 2);
     assert.equal(ledger.queries, 1);
     assert.equal(ledger.hosts, 2);

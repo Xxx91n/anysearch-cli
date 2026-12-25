@@ -95,19 +95,17 @@ export function researchProtocolText(supply: ResearchSupply): string {
   ].join("\n");
 }
 
-/** The run's research caps; non-null arms the ledger for this turn. */
+/** The run's configured research caps for an armed turn. */
 export interface ResearchLedgerQuota {
   searches: number;
-  pages: number;
+  /** Configured page budget, or null when the domain has no fetch tool. */
+  pages: number | null;
 }
 
-/** Tool-counted facts about one research turn, read after the run settles. */
+/** Tool-counted facts about one armed research turn, read after it settles. */
 export interface ResearchLedger {
-  /**
-   * Armed caps, or null when the turn did not arm research mode. Per #995,
-   * non-null is the print switch and #1001 exposes this object over MCP.
-   */
-  quota: ResearchLedgerQuota | null;
+  /** Caps configured when research mode was armed. */
+  quota: ResearchLedgerQuota;
   /** Searches that returned normally. */
   searches: number;
   /** Distinct normalized queries from searches that returned normally. */

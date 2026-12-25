@@ -1430,13 +1430,14 @@ export class PiAgentRuntime {
     // #1000: [research] present arms the ledger for this turn; the protocol
     // still needs fetch, but the ledger prints without it (pages show n/a).
     if (domain.research) {
-      const quota = { searches: limits.maxCalls, pages: FETCH_LIMITS.maxPages };
+      const pageCap = hasFetch ? FETCH_LIMITS.maxPages : null;
+      const quota = { searches: limits.maxCalls, pages: pageCap };
       this.researchLedgerReader = () => ({
         quota,
         searches: saturation.calls,
         queries: ledgerCounts.queries.size,
         pagesRead: ledgerCounts.pagesRead,
-        pageCap: hasFetch ? FETCH_LIMITS.maxPages : null,
+        pageCap,
         hosts: ledgerCounts.hosts.size,
         failed: ledgerCounts.failed,
       });
