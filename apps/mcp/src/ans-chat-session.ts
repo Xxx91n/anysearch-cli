@@ -135,7 +135,7 @@ export interface AnsChatToolResult {
  * exactly as before. `pageCap: null` stays null in the structured object and
  * prints as `n/a` in the line.
  */
-export function withResearchLedger(
+function withResearchLedger(
   result: AnsChatToolResult,
   ledger?: ResearchLedger | null,
 ): AnsChatToolResult {

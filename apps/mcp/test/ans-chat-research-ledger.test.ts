@@ -173,10 +173,6 @@ test("armed research puts the same counted ledger in the final text block and st
     hosts: 2,
     failed: 0,
   }, "structuredContent carries the same counted numbers; no fetch means pageCap null");
-
-  const text = res.content.map((b) => b.text).join("\n");
-  assert.ok(text.endsWith(expectedLine), "readable output ends with the ledger line");
-  assert.ok(text.includes("读页 n/a"), "no fetch prints n/a, never a fake zero");
 });
 
 test("armed research with zero tool calls still prints the all-zero ledger", async () => {

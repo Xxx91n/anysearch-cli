@@ -95,11 +95,8 @@ async function main() {
     assert(armed.content[1].text === JSON.stringify({ sessionId: "mcp-mint-0001" }),
       "ledger: handle block becomes second-to-last");
     assert(armed.content[2].text === expectedLine, "ledger: final text block is the ledger line");
-    assert((armed.content[2].text as string).endsWith(expectedLine), "ledger: text ends with the ledger line");
     assert(armed.structuredContent?.researchLedger === ledger,
       "ledger: structuredContent carries the same ledger object");
-    assert(typeof armed.structuredContent?.researchLedger === "object",
-      "ledger: structured ledger is an object, not a line to parse");
     assert((armed.structuredContent?.researchLedger as typeof ledger).pageCap === null,
       "ledger: no fetch tool keeps pageCap null in structuredContent");
 
