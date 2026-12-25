@@ -132,8 +132,10 @@ export interface AnsChatToolResult {
  * The ledger line is appended as the final text block and the same object lands
  * in `structuredContent.researchLedger` — one counted object, two readers. A
  * result without a ledger is returned untouched, so unarmed keys and bytes stay
- * exactly as before. `pageCap: null` stays null in the structured object and
- * prints as `n/a` in the line.
+ * exactly as before, including bare errors. Armed error results deliberately
+ * carry this structured block too, so they are not covered by #204's bare-error
+ * rule while the research tier is armed. `pageCap: null` stays null in the
+ * structured object and prints as `n/a` in the line.
  */
 function withResearchLedger(
   result: AnsChatToolResult,
@@ -153,6 +155,12 @@ function withResearchLedger(
   };
 }
 
+export interface AnsChatResultOptions {
+  extra?: Record<string, unknown>;
+  recoveryNotice?: string;
+  researchLedger?: ResearchLedger;
+}
+
 /**
  * Shape the MCP call result.
  *
@@ -166,10 +174,9 @@ function withResearchLedger(
 export function buildAnsChatResult(
   output: string,
   sessionId?: string,
-  extra?: Record<string, unknown>,
-  recoveryNotice?: string,
-  researchLedger?: ResearchLedger,
+  options: AnsChatResultOptions = {},
 ): AnsChatToolResult {
+  const { extra, recoveryNotice, researchLedger } = options;
   // Usage and context are facts about this call, not properties of the handle.
   // A store-less run has no handle but still spent a model call, so the
   // metadata must survive without one. The handle is authoritative: spread
@@ -219,6 +226,11 @@ export function withCredentialFileFault(
   };
 }
 
+export interface AnsChatErrorResultOptions {
+  recoveryNotice?: string;
+  researchLedger?: ResearchLedger;
+}
+
 /**
  * #264: the failure result for a run that ended with an error.
  *
@@ -230,7 +242,8 @@ export function withCredentialFileFault(
  *
  * The error text stays FIRST and keeps its stable "<tool> error: " prefix — it is
  * the reason the call failed, and burying it under a summary note would be worse
- * than the silence this fixes.
+ * than the silence this fixes. With no report, notice or armed research ledger
+ * it stays a bare #204 error with no structuredContent.
  *
  * Exported so the shape is testable without orchestrating a real provider failure.
  */
@@ -238,9 +251,9 @@ export function buildAnsChatErrorResult(
   detail: string,
   rebuilds: Array<{ anchorId: number; outcome: string; reasons: string[]; newAnchorId: number | null; cleared: boolean }>,
   formatLine: (r: any) => string,
-  recoveryNotice?: string,
-  researchLedger?: ResearchLedger,
+  options: AnsChatErrorResultOptions = {},
 ): AnsChatToolResult {
+  const { recoveryNotice, researchLedger } = options;
   const metadata = {
     ...(rebuilds.length > 0 ? { summaryRebuilds: rebuilds } : {}),
     ...(recoveryNotice ? { recoveryNotice } : {}),
@@ -267,7 +280,7 @@ export interface AnsChatBudgetStopExtra {
    * "chat" about a consolidate call would send a caller down the wrong branch.
    */
   operation?: "chat" | "consolidate";
-  /** Tool-counted research ledger when this stop happened inside an armed run. */
+  /** Tool-counted research ledger when this stop happened after the runtime started; pre-turn budget faults have no tool calls and omit it. */
   researchLedger?: ResearchLedger;
 }
 
@@ -280,10 +293,12 @@ export interface AnsChatBudgetStopExtra {
  * `structuredContent.errorKind`, the stop reason is named in the text, and the
  * result stays a normal MCP execution result (isError + content). A classified
  * stop is not an output-schema result: the block says why the run stopped, not
- * what work happened. #204 still keeps unclassified errors bare.
+ * what work happened. #204 still keeps unclassified errors bare unless an armed
+ * research ledger attaches (#1001).
  *
- * Both stops mean "nothing was called for this run": the runtime refuses before
- * the first controlled call and says so in the text. The work that already
+ * A pre-run stop means "nothing was called for this run": the runtime refuses
+ * before the first controlled call and says so in the text. A mid-run stop may
+ * still carry the ledger counted before the refusal. The work that already
  * happened (a resumed conversation, earlier tasks) is untouched.
  */
 export function buildAnsChatBudgetResult(

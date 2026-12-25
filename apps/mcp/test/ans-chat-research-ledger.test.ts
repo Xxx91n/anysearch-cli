@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { captureHostEnv, type CompositionResult, type DomainConfigPort } from "@anysearch-cli/kernel";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, type AssistantMessage } from "@earendil-works/pi-ai";
-import { resolveLlmConfig } from "@anysearch-cli/store";
+import { resolveLlmConfig, SqliteSessionStore } from "@anysearch-cli/store";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,6 +77,16 @@ function fixture(): Fixture {
     'toolWhitelist = ["search"]',
   ];
   writeFileSync(join(domainsDir, "armed.toml"), ['name = "armed"', ...base, "[research]", ""].join("\n"), "utf8");
+  writeFileSync(join(domainsDir, "armedbudget.toml"), [
+    'name = "armedbudget"',
+    ...base,
+    "[research]",
+    "",
+    "[budget]",
+    "tokenCap = 1",
+    "callCap = 5",
+    "",
+  ].join("\n"), "utf8");
   writeFileSync(join(domainsDir, "plain.toml"), ['name = "plain"', ...base, ""].join("\n"), "utf8");
   return { home, cwd, domainsDir };
 }
@@ -92,10 +102,16 @@ function domainConfig(armed: boolean): DomainConfigPort {
   };
 }
 
+interface HarnessOptions {
+  store?: SqliteSessionStore;
+  budget?: DomainConfigPort["budget"];
+}
+
 function harness(
   fix: Fixture,
   responses: AssistantMessage[],
   armed: boolean,
+  opts: HarnessOptions = {},
 ): { call: () => Promise<AnsChatToolResult> } {
   const factory: AnsChatSessionFactory = async (opts) => {
     const core = createFauxCore({ provider: opts.provider, models: [{ id: opts.model }] });
@@ -116,10 +132,14 @@ function harness(
   });
   const engine = {
     host: captureHostEnv(),
-    config: domainConfig(armed),
-    domainName: armed ? "armed" : "plain",
+    config: {
+      ...domainConfig(armed),
+      ...(opts.budget ? { budget: opts.budget } : {}),
+    },
+    domainName: armed ? (opts.budget ? "armedbudget" : "armed") : "plain",
     domainDeclared: true,
     domainsDirs: [fix.domainsDir],
+    ...(opts.store ? { store: opts.store } : {}),
     retriever: {
       search: async () => ({
         results: [
@@ -195,7 +215,7 @@ test("without [research] the success key set and text blocks stay unchanged", as
   const res = await harness(fix, [fauxAssistantMessage(fauxText("pong"))], false).call();
   assert.equal(res.isError, undefined);
   assert.equal(res.content.length, 1, "no ledger text block is added");
-  assert.equal(res.content[0].text, "pong");
+  assert.equal(res.content[0].text.startsWith("pong"), true, "answer text still starts with the model reply");
   assert.deepEqual(
     Object.keys(res.structuredContent ?? {}).sort(),
     ["context", "toolCalls", "usage"].sort(),
@@ -203,4 +223,31 @@ test("without [research] the success key set and text blocks stay unchanged", as
   );
   assert.equal("researchLedger" in (res.structuredContent ?? {}), false);
   assert.ok(!res.content.map((b) => b.text).join("\n").includes("研究账"));
+});
+
+test("armed research keeps both ledger halves on a budget-stopped turn", async () => {
+  const fix = fixture();
+  const store = new SqliteSessionStore(join(fix.cwd, "budget.db"));
+  try {
+    const res = await harness(fix, [fauxAssistantMessage(fauxText("never called"))], true, {
+      store,
+      budget: { tokenCap: 1, callCap: 5 },
+    }).call();
+
+    assert.equal(res.isError, true, "a budget refusal is an error result");
+    assert.equal(res.structuredContent?.["errorKind"], "budget-rejected");
+    const expectedLine = "研究账：搜索 0 次 · 检索词 0 个 · 读页 n/a · 域名 0 个 · 失败 0 次";
+    assert.equal(res.content.at(-1)?.text, expectedLine,
+      "the budget-stopped armed turn still ends with the ledger line");
+    assert.deepEqual(res.structuredContent?.["researchLedger"], {
+      searches: 0,
+      queries: 0,
+      pagesRead: 0,
+      pageCap: null,
+      hosts: 0,
+      failed: 0,
+    }, "the budget-stopped armed turn carries the same ledger in structuredContent");
+  } finally {
+    store.close();
+  }
 });

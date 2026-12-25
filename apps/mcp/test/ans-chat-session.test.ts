@@ -78,7 +78,7 @@ async function main() {
     );
 
     const notice = "上一轮没正常结束。";
-    const recovered = buildAnsChatResult("hello", "mcp-mint-0001", undefined, notice);
+    const recovered = buildAnsChatResult("hello", "mcp-mint-0001", { recoveryNotice: notice });
     assert(recovered.content[0].text === notice + "\n\nhello", "result: recovery comes before the answer");
     assert(recovered.content.at(-1)?.text === withHandle.content[1].text, "result: recovery keeps the handle last");
     assert(recovered.structuredContent?.recoveryNotice === notice, "result: recovery is also available to structured clients");
@@ -89,7 +89,10 @@ async function main() {
     // ---- #1001 research ledger: one object, both halves ----
     const ledger = { searches: 2, queries: 1, pagesRead: 0, pageCap: null, hosts: 2, failed: 1 };
     const expectedLine = "研究账：搜索 2 次 · 检索词 1 个 · 读页 n/a · 域名 2 个 · 失败 1 次";
-    const armed = buildAnsChatResult("hello", "mcp-mint-0001", { usage: { run: null, memorySummary: null } }, undefined, ledger);
+    const armed = buildAnsChatResult("hello", "mcp-mint-0001", {
+      extra: { usage: { run: null, memorySummary: null } },
+      researchLedger: ledger,
+    });
     assert(armed.content.length === 3, "ledger: adds one trailing text block after the handle");
     assert(armed.content[0].text === "hello", "ledger: answer block stays first");
     assert(armed.content[1].text === JSON.stringify({ sessionId: "mcp-mint-0001" }),
@@ -100,15 +103,21 @@ async function main() {
     assert((armed.structuredContent?.researchLedger as typeof ledger).pageCap === null,
       "ledger: no fetch tool keeps pageCap null in structuredContent");
 
-    const unarmed = buildAnsChatResult("hello", "mcp-mint-0001", { usage: { run: null, memorySummary: null } });
+    const unarmed = buildAnsChatResult("hello", "mcp-mint-0001", {
+      extra: { usage: { run: null, memorySummary: null } },
+    });
     assert(unarmed.content.length === 2, "unarmed: no ledger block is added");
     assert(Object.keys(unarmed.structuredContent ?? {}).sort().join(",") === "sessionId,usage",
       "unarmed: researchLedger key is absent");
 
-    const failed = buildAnsChatErrorResult("boom", [], () => "", undefined, ledger);
+    const failed = buildAnsChatErrorResult("boom", [], () => "", { researchLedger: ledger });
     assert(failed.content.at(-1)?.text === expectedLine, "ledger: an error result also ends with the ledger line");
     assert(failed.structuredContent?.researchLedger === ledger,
       "ledger: an error result carries the same structured ledger");
+
+    const bare = buildAnsChatErrorResult("boom", [], () => "");
+    assert(bare.structuredContent === undefined,
+      "unarmed: a bare error still carries no structuredContent (#204)");
   }
 
   // ---------- 续聊的判定：没有记录和非没有记录是两件事 ----------

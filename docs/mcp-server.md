@@ -440,6 +440,9 @@ Rules behind the table:
   - `ans_chat`'s summary-rebuild report (#264) is an error that carries
     `summaryRebuilds`. It is left exactly as it is — no task `closeout` is mixed
     into it, so a client parsing that error sees the same shape as before;
+  - an armed `[research]` `ans_chat` turn carries `researchLedger` in
+    `structuredContent` even when `isError: true`, alongside the ledger line in
+    its final text block (#1001). Unarmed errors stay bare;
   - `recall_memory`'s `expand` branch sends a bare JSON object, because the
     caller parses `rowid`/`error` to correct the next read; the expand paragraph
     above lists its fields.
