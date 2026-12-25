@@ -16,7 +16,7 @@ Evidence for **#1038** (parent spec **#1034** §4.1): live read-only `ip.patent`
   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"ip-patent-probe","version":"1.0"}}}
   ```
 
-  followed by `{"jsonrpc":"2.0","method":"notifications/initialized"}`. Each request body below is the exact JSON sent; `id` is per-session. The same payloads are stored under `requests` in [docs/eval/ip-patent-probe-2026-12-26.json](ip-patent-probe-2026-12-26.json).
+  followed by `{"jsonrpc":"2.0","method":"notifications/initialized"}`. Each request body below is the exact JSON sent; `id` is per-session. The same payloads are stored under `requests` in [docs/eval/ip-patent-probe-2026-12-26.json](ip-patent-probe-2026-12-26.json), where each request and response entry carries a 0-based `session` index (0–5).
 
   ```jsonl
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_sub_domains","arguments":{"domain":"ip"}}}
