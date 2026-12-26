@@ -58,7 +58,7 @@ const FAILING_GATE_TEST = PASSING_GATE_TEST.replace("assert.equal(1, 1);", "asse
 
 // The group names the gate must print. One copy, so a wording change lands in
 // one place instead of leaving two assertions to drift apart.
-const GATE_GROUP_NAMES = "push gate, plus the shared judgments (URL policy guard, PI boundary guard, CI change policy, workflow checks, backfill checks, dependabot coverage, skill spec check, probe process ownership, version lockstep check, release tag check, changelog section check, GitHub Release workflow, PI version gate, docs install check, entry targets check, host engine boundary, packed manifest protocols, gate script outcomes, docs hygiene check)";
+const GATE_GROUP_NAMES = "push gate, plus the shared judgments (URL policy guard, PI boundary guard, CI change policy, workflow checks, backfill checks, dependabot coverage, skill spec check, probe process ownership, version lockstep check, release tag check, changelog section check, GitHub release workflow, PI version gate, docs install check, entry targets check, host engine boundary, packed manifest protocols, gate script outcomes, docs hygiene check)";
 
 test("a red run exits non-zero and names the failed task", () => {
   withFakePnpm({ code: 1, lines: [" Tasks:    1 successful, 1 failed", "\u001b[31mFailed:\u001b[0m @anysearch-cli/kernel#test"] }, (bin) => {

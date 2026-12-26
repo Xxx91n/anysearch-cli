@@ -252,13 +252,12 @@ jobs:
             publish_one "$tgz"
           done
 
-  # Design: release creation is a separate job that needs publish, so all three
-  # npm packages are already out before a Release can exist (a failed publish
-  # opens none). Only this job gets contents: write; publish keeps id-token: write
-  # + contents: read.
+  # Design: release creation waits for publish so all three npm packages are out
+  # before a Release can exist; only this job gets contents: write.
   github-release:
     name: Publish the GitHub Release
     needs: publish
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -271,45 +270,35 @@ jobs:
         with:
           detect-changes: false
 
-      # Design: title and notes both come from changelog-section, the same parser
-      # as the gates — one source, fail closed. Under set -e a missing, duplicate,
-      # or empty section exits before any gh call, so no empty Release is created.
-      # Design: an existing Release is skipped, never overwritten, so rerunning
-      # the same tag is idempotent and keeps manual edits. Only a 404 / not found
-      # from `gh release view` (or an already-exists race on create) means "not
-      # there yet"; every other error fails the job, never swallowed with || true.
-      # Design: --verify-tag makes gh require the existing annotated tag instead
-      # of quietly creating a lightweight one.
+      # Design: 已存在的 Release 只跳过不覆盖，同 tag 重跑保持幂等；--verify-tag 只接受已存在的 tag。
+      # 标题和正文都来自 changelog-section，解析失败直接让 job 红，不建空 Release。
       - name: create the GitHub Release for this tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          VERSION="$(node -p "require('./package.json').version")"
-          TAG="v$VERSION"
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP"
           NOTES="$RUNNER_TEMP/release-notes-$TAG.md"
           node scripts/changelog-section.mjs "$VERSION" --notes-file "$NOTES"
           TITLE="$(node scripts/changelog-section.mjs "$VERSION" --title)"
 
-          set +e
-          view_out="$(gh release view "$TAG" 2>&1)"
-          view_status=$?
-          set -e
+          view_status=0
+          view_out="$(gh release view "$TAG" 2>&1)" || view_status=$?
           if [ "$view_status" -eq 0 ]; then
             echo "::notice::GitHub Release $TAG already exists — skipping creation"
             exit 0
           fi
-          if ! printf '%s\n' "$view_out" | grep -qiE '\b404\b|not found'; then
+          if ! printf '%s\n' "$view_out" | grep -qiE 'not found|404'; then
             printf '%s\n' "$view_out" >&2
             echo "::error::gh release view failed for $TAG (exit $view_status)"
             exit 1
           fi
 
-          set +e
-          create_out="$(gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES" 2>&1)"
-          create_status=$?
-          set -e
+          create_status=0
+          create_out="$(gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES" 2>&1)" || create_status=$?
           if [ "$create_status" -eq 0 ]; then
             printf '%s\n' "$create_out"
             exit 0
