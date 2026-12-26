@@ -1,5 +1,4 @@
-// release.yml 的静态断言：github-release job 的形状、权限、changelog-section
-// 解析与已存在跳过。YAML 结构本身由 check-workflows.mjs 校验。
+// release.yml 中 github-release job 的静态断言：形状、权限、changelog-section 解析与已存在跳过。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,10 +11,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const RELEASE = path.join(ROOT, ".github", "workflows", "release.yml");
 const text = fs.readFileSync(RELEASE, "utf8");
 
+let cachedDoc;
 function releaseDoc() {
+  if (cachedDoc) return cachedDoc;
   const YAML = resolveYaml(ROOT);
   assert.ok(YAML, "yaml parser missing; GitHub release workflow assertions cannot run");
-  return YAML.parse(text);
+  cachedDoc = YAML.parse(text);
+  return cachedDoc;
 }
 
 function usesOf(job) {
@@ -77,7 +79,7 @@ test("release creation uses the shared parser fail-closed and skips an existing 
   const script = step.run;
   assert.ok(script.includes("set -euo pipefail"), "errors must abort the step");
   assert.ok(script.includes('TAG="${GITHUB_REF_NAME}"'), "the Release tag is the pushed tag");
-  assert.ok(script.includes('mkdir -p "$RUNNER_TEMP"'), "the notes directory exists before the parser writes");
+  assert.ok(script.includes('case "$TAG" in'), "the script refuses a ref that is not a v* tag");
   assert.ok(script.includes('NOTES="$RUNNER_TEMP/'), "notes file is temporary, not a committed release-notes file");
 
   const notesCall = script.indexOf('node scripts/changelog-section.mjs "$VERSION" --notes-file "$NOTES"');
@@ -98,7 +100,7 @@ test("release creation uses the shared parser fail-closed and skips an existing 
     /view_status[^\n]*-eq 0[^\n]*\n\s+echo "::notice::[^\n]*\n\s+exit 0/,
     "an existing Release must stop before create",
   );
-  assert.ok(script.includes("not found") && script.includes("404"), "only 404 / not found means missing");
+  assert.ok(script.includes("release not found") && script.includes("http 404"), "only 404 / not found means missing");
   assert.ok(script.includes("already exists") && script.includes("already_exists"), "a create race is also a skip");
   assert.match(
     script,
