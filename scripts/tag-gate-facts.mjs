@@ -4,8 +4,8 @@
 //
 // Collection goes through `gh api` (the release workflow's GH_TOKEN). The data
 // layer is injectable: tests either hand fetchTagFacts a fake runGh or point
-// check-version-rules at a facts JSON file (ANS_CHECK_VERSION_RULES_FACTS), so
-// no test touches the network, a real gh, or a real tag.
+// check-version-rules --facts <file> at a facts JSON file, so no test touches
+// the network, a real gh, or a real tag.
 //
 // Node stdlib only.
 
@@ -15,7 +15,7 @@ import fs from "node:fs";
 const MAX_BUFFER = 16 * 1024 * 1024;
 
 /** Default gh api runner: same spawn shape the release scripts use. */
-export function runGhApi(args) {
+function runGhApi(args) {
   const res = spawnSync("gh", ["api", ...args], { encoding: "utf8", maxBuffer: MAX_BUFFER });
   return {
     status: res.status,
@@ -38,11 +38,21 @@ function readApiJson(res, label) {
   }
 }
 
+function isTagRefEntry(entry) {
+  return (
+    entry !== null && typeof entry === "object" && typeof entry.ref === "string" &&
+    entry.object !== null && typeof entry.object === "object"
+  );
+}
+
 function flattenTagPages(parsed) {
   if (!Array.isArray(parsed)) return null;
-  if (parsed.every((page) => Array.isArray(page))) return parsed.flat();
-  if (parsed.every((entry) => entry && typeof entry === "object")) return parsed;
-  return null;
+  let entries;
+  if (parsed.every((page) => Array.isArray(page))) entries = parsed.flat();
+  else if (parsed.every((entry) => entry !== null && typeof entry === "object")) entries = parsed;
+  else return null;
+  // Design: a malformed ref entry is not an empty tag list — rule 2 must not pass by treating unreadable tags as "no previous tag".
+  return entries.every(isTagRefEntry) ? entries : null;
 }
 
 /**
@@ -92,7 +102,10 @@ export function readTagFactsFile(file) {
   } catch (error) {
     return { error: "tag facts file (" + file + ") is not JSON: " + error.message };
   }
-  if (!facts || typeof facts !== "object" || !Array.isArray(facts.tags) || !facts.compare || typeof facts.compare !== "object") {
+  if (
+    !facts || typeof facts !== "object" || !Array.isArray(facts.tags) || !facts.compare ||
+    typeof facts.compare !== "object" || typeof facts.compare.status !== "string"
+  ) {
     return { error: "tag facts file (" + file + ") must hold { tags: [...], compare: { status } }" };
   }
   return { facts };

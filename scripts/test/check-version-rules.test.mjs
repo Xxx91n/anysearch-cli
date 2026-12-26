@@ -10,7 +10,6 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveYaml } from "../check-workflows.mjs";
-import { FAMILY_PATTERN } from "../check-runs-verdict.mjs";
 import { fetchTagFacts } from "../tag-gate-facts.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../check-version-rules.mjs", import.meta.url));
@@ -51,14 +50,14 @@ function fixture(t, { version = "1.2.3", changelog = changelogFor(version) } = {
 }
 
 function run(root) {
-  // Run from the repo root: the test redirect is an environment variable, so a
-  // deliberately broken temp package.json is read by the script, not by Node's
-  // own startup package lookup.
-  const result = spawnSync(process.execPath, [SCRIPT], {
+  // Run from the repo root: the root redirect is a CLI flag, so a deliberately
+  // broken temp package.json is read by the script, not by Node's own startup
+  // package lookup.
+  const result = spawnSync(process.execPath, [SCRIPT, "--root", root], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_CHECK_VERSION_RULES_ROOT: root },
+    env: { ...process.env },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -252,22 +251,22 @@ function tagFacts({ tags, status = "ahead" } = {}) {
 }
 
 /** Run `--tag` against a throwaway checkout with injected gh facts. */
-function runTag(root, facts, env = {}) {
-  const factsPath = path.join(root, "tag-facts.json");
+function runTag(root, facts, { env = {}, factsArg } = {}) {
+  const factsPath = factsArg ?? path.join(root, "tag-facts.json");
   if (facts !== null) {
     writeFileSync(factsPath, typeof facts === "string" ? facts : JSON.stringify(facts) + "\n");
   }
-  const result = spawnSync(process.execPath, [SCRIPT, "--tag"], {
+  const args = [SCRIPT, "--tag", "--root", root];
+  if (facts !== null || factsArg) args.push("--facts", factsPath);
+  const result = spawnSync(process.execPath, args, {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 60_000,
     env: {
       ...process.env,
-      ANS_CHECK_VERSION_RULES_ROOT: root,
-      ANS_CHECK_VERSION_RULES_FACTS: facts === null ? "" : factsPath,
       GITHUB_REF_NAME: "v1.2.3",
       GITHUB_SHA: SHA,
-      GITHUB_REPOSITORY: "Xxx91n/anysearch-cli",
+      GITHUB_REPOSITORY: "o/r",
       ...env,
     },
   });
@@ -277,7 +276,7 @@ function runTag(root, facts, env = {}) {
 test("tag mode passes when all five rules hold", (t) => {
   const result = runTag(fixture(t), tagFacts());
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /tag v1\.2\.3 passes the five tag version rules/);
+  assert.match(result.stdout, /tag v1\.2\.3 passes the tag version rules/);
   assert.match(result.stdout, /root version 1\.2\.3/);
 });
 
@@ -346,7 +345,7 @@ test("tag mode passes a rerun of the same tag because the current tag is exclude
   });
   const result = runTag(fixture(t), facts);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /passes the five tag version rules/);
+  assert.match(result.stdout, /passes the tag version rules/);
 });
 
 test("tag mode passes a tag placed several commits after the bump commit", (t) => {
@@ -354,7 +353,7 @@ test("tag mode passes a tag placed several commits after the bump commit", (t) =
   // points at a later commit on main (compare ahead), so the tag passes.
   const result = runTag(fixture(t), tagFacts({ status: "ahead" }));
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /passes the five tag version rules/);
+  assert.match(result.stdout, /passes the tag version rules/);
 });
 
 test("tag mode passes identical compare status and a first release with no earlier v* tag", (t) => {
@@ -364,13 +363,35 @@ test("tag mode passes identical compare status and a first release with no earli
   });
   const result = runTag(fixture(t), facts);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /passes the five tag version rules/);
+  assert.match(result.stdout, /passes the tag version rules/);
+});
+
+test("tag mode passes a full refs/tags/GITHUB_REF_NAME and still excludes the current tag", (t) => {
+  const result = runTag(fixture(t), tagFacts(), { env: { GITHUB_REF_NAME: "refs/tags/v1.2.3" } });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /tag v1\.2\.3 passes the tag version rules/);
 });
 
 test("tag mode leaves Unreleased residue alone", (t) => {
-  const result = runTag(fixture(t), tagFacts());
+  const changelog = [
+    "# Changelog",
+    "",
+    "## Unreleased",
+    "",
+    "还没发的条目。",
+    "",
+    "## Unreleased — #999: 旧格式条目",
+    "",
+    "旧条目。",
+    "",
+    "## 1.2.3 — 2026-01-02（主题）",
+    "",
+    "正文。",
+    "",
+  ].join("\n");
+  const result = runTag(fixture(t, { changelog }), tagFacts());
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.doesNotMatch(result.stdout + result.stderr, /Unreleased/);
+  assert.match(result.stdout, /passes the tag version rules/);
 });
 
 test("tag mode exits 2 when a rule cannot be determined", (t) => {
@@ -399,36 +420,37 @@ test("tag mode exits 2 when a v* tag is not strict SemVer and the previous versi
   assert.match(result.stderr, /tag vnext is not v<strict SemVer> — cannot tell which tag version came before v1\.2\.3/);
 });
 
-test("tag mode exits 2 when gh facts or required inputs cannot be read", (t) => {
-  const missingFile = runTag(fixture(t), tagFacts(), { ANS_CHECK_VERSION_RULES_FACTS: path.join(os.tmpdir(), "does-not-exist-facts.json") });
-  assert.equal(missingFile.status, 2, missingFile.stdout + missingFile.stderr);
-  assert.match(missingFile.stderr, /cannot read tag facts file/);
+test("tag mode exits 2 when gh facts or required inputs cannot be read", async (t) => {
+  const expectCannotRead = async (label, runCase, pattern) => {
+    await t.test(label, (st) => {
+      const result = runCase(st);
+      assert.equal(result.status, 2, label + ": " + result.stdout + result.stderr);
+      assert.match(result.stderr, pattern, label);
+    });
+  };
 
-  const badJson = runTag(fixture(t), "{ not json\n");
-  assert.equal(badJson.status, 2, badJson.stdout + badJson.stderr);
-  assert.match(badJson.stderr, /is not JSON/);
+  await expectCannotRead("missing facts file", (st) => {
+    const root = fixture(st);
+    return runTag(root, null, { factsArg: path.join(root, "missing-facts.json") });
+  }, /cannot read tag facts file/);
 
-  const badShape = runTag(fixture(t), { tags: "nope" });
-  assert.equal(badShape.status, 2, badShape.stdout + badShape.stderr);
-  assert.match(badShape.stderr, /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
+  await expectCannotRead("facts file is not JSON", (st) => runTag(fixture(st), "{ not json\n"), /is not JSON/);
 
-  const noRef = runTag(fixture(t), tagFacts(), { GITHUB_REF_NAME: "" });
-  assert.equal(noRef.status, 2, noRef.stdout + noRef.stderr);
-  assert.match(noRef.stderr, /GITHUB_REF_NAME is empty/);
+  await expectCannotRead("facts file tags is not an array", (st) => runTag(fixture(st), { tags: "nope" }), /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
 
-  const noSha = runTag(fixture(t), tagFacts(), { GITHUB_SHA: "" });
-  assert.equal(noSha.status, 2, noSha.stdout + noSha.stderr);
-  assert.match(noSha.stderr, /GITHUB_SHA is empty/);
+  await expectCannotRead("facts file compare status is missing", (st) => runTag(fixture(st), { tags: [], compare: {} }), /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
 
-  const noChangelog = runTag(fixture(t, { changelog: null }), tagFacts());
-  assert.equal(noChangelog.status, 2, noChangelog.stdout + noChangelog.stderr);
-  assert.match(noChangelog.stderr, /cannot read CHANGELOG\.md/);
+  await expectCannotRead("GITHUB_REF_NAME is empty", (st) => runTag(fixture(st), tagFacts(), { env: { GITHUB_REF_NAME: "" } }), /GITHUB_REF_NAME is empty/);
 
-  const brokenRoot = fixture(t);
-  write(brokenRoot, "package.json", "{ not json\n");
-  const badManifest = runTag(brokenRoot, tagFacts());
-  assert.equal(badManifest.status, 2, badManifest.stdout + badManifest.stderr);
-  assert.match(badManifest.stderr, /cannot read the root package\.json/);
+  await expectCannotRead("GITHUB_SHA is empty", (st) => runTag(fixture(st), tagFacts(), { env: { GITHUB_SHA: "" } }), /GITHUB_SHA is empty/);
+
+  await expectCannotRead("CHANGELOG is missing", (st) => runTag(fixture(st, { changelog: null }), tagFacts()), /cannot read CHANGELOG\.md/);
+
+  await expectCannotRead("root manifest is broken JSON", (st) => {
+    const root = fixture(st);
+    write(root, "package.json", "{ not json\n");
+    return runTag(root, tagFacts());
+  }, /cannot read the root package\.json/);
 });
 
 test("tag mode reports a definite violation as exit 1 even when another rule is undecidable", (t) => {
@@ -442,6 +464,7 @@ test("tag mode reports a definite violation as exit 1 even when another rule is 
   const result = runTag(fixture(t), facts);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /\[FAIL\] tag v1\.2\.3 is a lightweight tag/);
+  assert.match(result.stdout, /1 tag version rule violation and 1 rule could not be checked/);
   assert.match(result.stderr, /compare status for tag v1\.2\.3 is "mystery"/);
 });
 
@@ -450,39 +473,63 @@ test("tag mode rejects unknown arguments as unable to determine", (t) => {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, ANS_CHECK_VERSION_RULES_ROOT: fixture(t) },
+    env: { ...process.env },
   });
   assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stderr), /usage: node scripts\/check-version-rules\.mjs \[--tag\]/);
+  assert.match(String(result.stderr), /usage: node scripts\/check-version-rules\.mjs \[--tag\] \[--root <dir>\] \[--facts <file>\]/);
 });
 
 test("fetchTagFacts asks gh api for v* tag refs and <sha>...main, flattening pages", () => {
   const calls = [];
   const runGh = (args) => {
     calls.push(args);
-    if (args[0].includes("matching-refs")) {
-      return {
-        status: 0,
-        stdout: JSON.stringify([
-          [{ ref: "refs/tags/v1.2.2", object: { type: "commit" } }],
-          [{ ref: "refs/tags/v1.2.3", object: { type: "tag" } }],
-        ]),
-        stderr: "",
-      };
+    if (args[0].includes("/compare/")) {
+      return { status: 0, stdout: JSON.stringify({ status: "ahead", ahead_by: 4 }), stderr: "" };
     }
-    return { status: 0, stdout: JSON.stringify({ status: "ahead", ahead_by: 4 }), stderr: "" };
+    return {
+      status: 0,
+      stdout: JSON.stringify([
+        [{ ref: "refs/tags/v1.2.2", object: { type: "commit" } }],
+        [{ ref: "refs/tags/v1.2.3", object: { type: "tag" } }],
+      ]),
+      stderr: "",
+    };
   };
-  const result = fetchTagFacts({ repo: "Xxx91n/anysearch-cli", sha: SHA, runGh });
+  const result = fetchTagFacts({ repo: "o/r", sha: SHA, runGh });
   assert.equal(result.error, undefined);
   assert.deepEqual(result.facts.tags.map((entry) => entry.ref), ["refs/tags/v1.2.2", "refs/tags/v1.2.3"]);
   assert.deepEqual(result.facts.compare, { status: "ahead" });
   assert.deepEqual(calls, [
-    ["repos/Xxx91n/anysearch-cli/git/matching-refs/tags/v", "--paginate", "--slurp"],
-    ["repos/Xxx91n/anysearch-cli/compare/" + SHA + "...main", "--jq", "{status: .status}"],
+    ["repos/o/r/git/matching-refs/tags/v", "--paginate", "--slurp"],
+    ["repos/o/r/compare/" + SHA + "...main", "--jq", "{status: .status}"],
   ]);
 });
 
+test("fetchTagFacts flattens a single flat tag page and accepts an empty tag list", () => {
+  const runWithTags = (stdout) => (args) => (args[0].includes("/compare/")
+    ? { status: 0, stdout: JSON.stringify({ status: "identical" }), stderr: "" }
+    : { status: 0, stdout, stderr: "" });
+
+  const flat = fetchTagFacts({
+    repo: "o/r",
+    sha: SHA,
+    runGh: runWithTags(JSON.stringify([{ ref: "refs/tags/v1.2.3", object: { type: "tag" } }])),
+  });
+  assert.equal(flat.error, undefined);
+  assert.deepEqual(flat.facts.tags.map((entry) => entry.ref), ["refs/tags/v1.2.3"]);
+
+  for (const empty of ["[]", "[[]]"]) {
+    const result = fetchTagFacts({ repo: "o/r", sha: SHA, runGh: runWithTags(empty) });
+    assert.equal(result.error, undefined, empty);
+    assert.deepEqual(result.facts.tags, [], empty);
+  }
+});
+
 test("fetchTagFacts reports gh failures, unexpected shapes and missing inputs as errors", () => {
+  const runGhByCall = (tags, compare) => (args) => (args[0].includes("/compare/") ? compare : tags);
+  const okCompare = { status: 0, stdout: JSON.stringify({ status: "ahead" }), stderr: "" };
+  const okTags = { status: 0, stdout: "[]", stderr: "" };
+
   const tagsFail = fetchTagFacts({
     repo: "o/r",
     sha: SHA,
@@ -493,18 +540,28 @@ test("fetchTagFacts reports gh failures, unexpected shapes and missing inputs as
   const compareFail = fetchTagFacts({
     repo: "o/r",
     sha: SHA,
-    runGh: (args) => (args[0].includes("matching-refs")
-      ? { status: 0, stdout: "[]", stderr: "" }
-      : { status: 0, stdout: "{ not json", stderr: "" }),
+    runGh: runGhByCall(okTags, { status: 0, stdout: "{ not json", stderr: "" }),
   });
   assert.match(compareFail.error, /compare\/<sha>\.\.\.main did not return JSON/);
 
   const badShape = fetchTagFacts({
     repo: "o/r",
     sha: SHA,
-    runGh: () => ({ status: 0, stdout: JSON.stringify({ message: "Not Found" }), stderr: "" }),
+    runGh: runGhByCall({ status: 0, stdout: JSON.stringify({ message: "Not Found" }), stderr: "" }, okCompare),
   });
   assert.match(badShape.error, /matching-refs\/tags\/v returned an unexpected shape/);
+
+  const badEntry = fetchTagFacts({
+    repo: "o/r",
+    sha: SHA,
+    runGh: runGhByCall({ status: 0, stdout: JSON.stringify([{ ref: "refs/tags/v1.2.3" }]), stderr: "" }, okCompare),
+  });
+  assert.match(badEntry.error, /matching-refs\/tags\/v returned an unexpected shape/);
+
+  for (const compareList of [{ status: 0, stdout: "null", stderr: "" }, { status: 0, stdout: JSON.stringify("not-an-object"), stderr: "" }]) {
+    const badCompare = fetchTagFacts({ repo: "o/r", sha: SHA, runGh: runGhByCall(okTags, compareList) });
+    assert.match(badCompare.error, /compare\/<sha>\.\.\.main returned an unexpected shape/, compareList.stdout);
+  }
 
   const noStart = fetchTagFacts({
     repo: "o/r",
@@ -517,7 +574,7 @@ test("fetchTagFacts reports gh failures, unexpected shapes and missing inputs as
   assert.match(fetchTagFacts({ repo: "o/r", sha: "", runGh: () => ({}) }).error, /GITHUB_SHA is empty/);
 });
 
-test("release.yml runs check-version-rules --tag as a plain step before wait-on-check-action and keeps the locked shape", () => {
+test("release.yml runs check-version-rules --tag as a plain step before wait-on-check-action", () => {
   const YAML = resolveYaml(REPO_ROOT);
   assert.ok(YAML, "yaml parser missing; release workflow assertions cannot run");
   const doc = YAML.parse(readFileSync(path.join(REPO_ROOT, ".github/workflows/release.yml"), "utf8"));
@@ -537,25 +594,9 @@ test("release.yml runs check-version-rules --tag as a plain step before wait-on-
   );
   assert.ok(waitAt > rulesAt, "the tag rules step must run before wait-on-check-action");
 
-  // Locked shapes stay untouched: shallow checkout, one check-regexp step on the
-  // Release workflow, tag-push-only trigger, the same job permissions, and the
-  // ledger/eval legs still present after the wait.
+  // Locked shapes that no other workflow test owns: shallow checkout and job permissions.
   const checkout = steps.find((step) => typeof step?.uses === "string" && step.uses.startsWith("actions/checkout@"));
   assert.ok(checkout, "release-gate still checks out the tagged tree");
   assert.equal(checkout.with?.["fetch-depth"], undefined, "checkout fetch-depth must not change");
-  assert.deepEqual(doc.on?.push?.tags, ["v*"]);
-  assert.equal(doc.on?.workflow_dispatch, undefined);
   assert.deepEqual(job.permissions, { contents: "write", checks: "read", issues: "write" });
-  assert.deepEqual(doc.jobs.publish.permissions, { "id-token": "write", contents: "read" });
-  assert.equal(doc.jobs.publish.needs, "release-gate");
-
-  const regexpSteps = steps.filter((step) => typeof step?.with?.["check-regexp"] === "string");
-  assert.equal(regexpSteps.length, 1, "release-gate keeps exactly one check-regexp wait step");
-  assert.equal(regexpSteps[0].with["check-regexp"], FAMILY_PATTERN, "check-regexp stays locked to the five families");
-  assert.equal(regexpSteps[0].with["running-workflow-name"], "Release");
-  assert.ok(waitAt > rulesAt);
-  const runText = steps.map((step) => step?.run ?? "").join("\n");
-  assert.ok(runText.includes("node scripts/release-gate.mjs --pre-tag"));
-  assert.ok(runText.includes("node scripts/release-gate.mjs --post-tag"));
-  assert.ok(runText.includes("git push origin HEAD:refs/heads/release-ledger"));
 });
