@@ -130,6 +130,7 @@ Full list and history: [docs/limitations.md](docs/limitations.md).
 
 ## Docs & Contributing
 
+- Releases & changelog: [Releases](https://github.com/Xxx91n/anysearch-cli/releases) · [CHANGELOG.md](CHANGELOG.md)
 - User docs: [domains](docs/domains.md) · [skills](docs/skills.md) · [upgrade](docs/upgrade.md) · [ans-layout](docs/ans-layout.md) · [chat-sessions](docs/chat-sessions.md) · [mcp-server](docs/mcp-server.md) · [rag-adapters](docs/rag-adapters.md) · [vertical-domains](docs/vertical-domains.md) · [limitations](docs/limitations.md)
 - Repo conventions: [GLOSSARY.md](GLOSSARY.md) · [AGENTS.md](AGENTS.md) · `docs/agents/`
 - Packages: `packages/kernel` · `packages/store` · `packages/retriever` · `packages/embedding` · `apps/cli` · `apps/mcp` · `apps/plugin` · `apps/dsh-plugin`
