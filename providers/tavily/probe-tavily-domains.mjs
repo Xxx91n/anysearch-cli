@@ -38,13 +38,15 @@ const ARM_C = "C-subdomain-direction";
 const ARM_D = "D-research-endpoint";
 const ARM_D_EXCLUDE = "D-research-exclude-domains";
 // Polling bounds for the D arm; tests shorten them through the env overrides.
-const REQUEST_TIMEOUT_MS = 30_000;
 const positiveMs = (raw, fallback) => {
   const n = Number(raw);
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
+const REQUEST_TIMEOUT_MS = positiveMs(process.env.PROBE_TAVILY_REQUEST_TIMEOUT_MS, 30_000);
 const POLL_MS = positiveMs(process.env.PROBE_TAVILY_POLL_MS, 5_000);
 const POLL_BUDGET_MS = positiveMs(process.env.PROBE_TAVILY_POLL_BUDGET_MS, 180_000);
+// Default 180s budget / 5s interval: caps runaway env overrides at one poll per 5s.
+const MAX_POLLS = 36;
 // C compares a parent against one of its subdomains, so both calls must be the same search.
 const CF_QUERY = "cloudflare workers durable objects";
 const CF_PARENT = ["cloudflare.com"];
@@ -64,12 +66,13 @@ const settledResult = (r) => {
 };
 // A and D both just need the outside-allowlist count, though they answer different
 // questions: A asks whether the hard filter leaks, D whether /research stays soft.
+const leakVerdict = (urls, leaks) => {
+  if (urls.length === 0) return "INCONCLUSIVE";
+  return leaks.length > 0 ? "LEAK" : "PASS";
+};
 const judgeLeaks = (urls, allow) => {
   const leaks = leaksIn(urls, allow);
-  let status = "PASS";
-  if (urls.length === 0) status = "INCONCLUSIVE";
-  else if (leaks.length > 0) status = "LEAK";
-  return { status, leaks };
+  return { status: leakVerdict(urls, leaks), leaks };
 };
 const httpUrls = (items) => items.filter((u) => typeof u === "string" && /^https?:/i.test(u));
 const resultUrls = (json) => httpUrls((Array.isArray(json?.results) ? json.results : []).map((x) => x?.url));
@@ -96,17 +99,17 @@ async function pollResearch(requestId, deadline) {
   let pollCount = 0;
   let finalStatus = "";
   let lastKeys = [];
-  while (true) {
+  while (pollCount < MAX_POLLS) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return { outcome: "budget", pollCount, finalStatus: finalStatus || "pending", lastKeys };
+    if (remaining <= 0) break;
     pollCount += 1;
     let r;
     try {
-      // A single poll never outlives the remaining budget, on top of the 30s request cap.
+      // A single poll never outlives the remaining budget, on top of the request cap.
       r = await tavilyGet("/research/" + encodeURIComponent(requestId), Math.min(REQUEST_TIMEOUT_MS, remaining));
     } catch (e) {
-      // Only an aborted request (30s cap or remaining budget) is the spec timeout; any
-      // other transport failure stays an ERROR.
+      // Reaching the poll deadline is budget exhaustion, not the per-request timeout.
+      if (deadline - Date.now() <= 0) break;
       const isTimeout = e?.name === "TimeoutError" || e?.name === "AbortError";
       return {
         outcome: isTimeout ? "timeout" : "error",
@@ -119,12 +122,12 @@ async function pollResearch(requestId, deadline) {
     lastKeys = Object.keys(r.json ?? {});
     const status = typeof r.json?.status === "string" ? r.json.status : "";
     if (status) finalStatus = status;
+    else if (r.status === 202) finalStatus = "pending";
     if (r.status === 200 && status === "completed") return { outcome: "completed", pollCount, finalStatus: "completed", lastKeys, json: r.json, httpStatus: r.status };
     if (status === "failed") return { outcome: "failed", pollCount, finalStatus: "failed", lastKeys, json: r.json, httpStatus: r.status };
     if (r.status === 202 || status === "pending" || status === "in_progress") {
-      if (!finalStatus) finalStatus = r.status === 202 ? "pending" : status;
       const wait = deadline - Date.now();
-      if (wait <= 0) return { outcome: "budget", pollCount, finalStatus, lastKeys };
+      if (wait <= 0) break;
       await sleep(Math.min(POLL_MS, wait));
       continue;
     }
@@ -133,23 +136,24 @@ async function pollResearch(requestId, deadline) {
     }
     return { outcome: "error", pollCount, finalStatus: finalStatus || ("HTTP " + r.status), lastKeys, error: "HTTP " + r.status + " " + r.text };
   }
+  return { outcome: "budget", pollCount, finalStatus: finalStatus || "pending", lastKeys };
 }
-// One /research shot: POST accepts 201, then poll GET to a terminal state and judge sources[].url.
+// One /research shot: POST accepts any 2xx with request_id, then poll GET to a terminal state and judge sources[].url.
 async function researchArm(id, body, judge) {
-  let partial = null;
+  let partial = { httpStatus: 0, responseKeys: [], requestId: "", pollCount: 0, finalStatus: "" };
   try {
-    const posted = settledResult((await Promise.allSettled([tavily("/research", body)]))[0]);
-    partial = { httpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}), requestId: "", pollCount: 0, finalStatus: "" };
-    if (posted.status !== 201) throw new Error("HTTP " + posted.status + " " + posted.text);
+    const posted = await tavily("/research", body);
+    partial = { ...partial, httpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}) };
     const requestId = posted.json?.request_id != null ? String(posted.json.request_id) : "";
-    if (!requestId) throw new Error("POST /research " + posted.status + " returned no request_id (keys: " + Object.keys(posted.json ?? {}).join(",") + ")");
-    const postedStatus = typeof posted.json?.status === "string" ? posted.json.status : "";
-    partial = { ...partial, requestId, pollCount: 0, finalStatus: postedStatus || "accepted" };
-    if (postedStatus === "failed") {
-      record({ id, status: "INCONCLUSIVE", summary: "research job " + requestId + " failed before polling — finalStatus=failed", evidence: partial });
-      return;
+    partial = { ...partial, requestId };
+    if (posted.status < 200 || posted.status >= 300 || !requestId) {
+      throw new Error("HTTP " + posted.status + " — no request_id (keys: " + Object.keys(posted.json ?? {}).join(",") + ") " + posted.text);
     }
-    const polled = await pollResearch(requestId, Date.now() + POLL_BUDGET_MS);
+    const postedStatus = typeof posted.json?.status === "string" ? posted.json.status : "";
+    partial = { ...partial, finalStatus: postedStatus || "accepted" };
+    const polled = postedStatus === "failed"
+      ? { outcome: "failed", pollCount: 0, finalStatus: "failed", lastKeys: [], httpStatus: posted.status }
+      : await pollResearch(requestId, Date.now() + POLL_BUDGET_MS);
     partial = {
       ...partial,
       pollCount: polled.pollCount,
@@ -159,13 +163,12 @@ async function researchArm(id, body, judge) {
     };
     if (polled.outcome === "error") throw new Error(polled.error);
     if (polled.outcome !== "completed") {
-      const detail = polled.outcome === "failed"
-        ? "research job " + requestId + " ended failed"
-        : polled.outcome === "timeout"
-          ? "research poll timed out (" + polled.error + ")"
-          : polled.outcome === "unknown"
-            ? "research poll returned unrecognized status " + polled.finalStatus
-            : "research poll budget exhausted";
+      let detail;
+      if (polled.outcome === "failed") detail = "research job " + requestId + " ended failed";
+      else if (polled.outcome === "timeout") detail = "research poll timed out (" + polled.error + ")";
+      else if (polled.outcome === "unknown") detail = "research poll returned unrecognized status " + polled.finalStatus;
+      else if (polled.outcome === "budget") detail = "research poll budget or poll limit exhausted";
+      else detail = "research poll returned unexpected outcome " + polled.outcome;
       record({ id, status: "INCONCLUSIVE", summary: detail + " after " + polled.pollCount + " poll(s) — finalStatus=" + polled.finalStatus, evidence: partial });
       return;
     }
@@ -186,13 +189,14 @@ const judgeResearch = (urls, sourceCount) => {
 // as leaks, since /research treats include_domains as a soft preference.
 const judgeResearchExclude = (urls, sourceCount) => {
   const leaks = urls.filter((u) => inDomain(u, EXCLUDE));
-  if (urls.length === 0) {
-    return { status: "INCONCLUSIVE", summary: "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, exclude_domains unchecked", leaks };
+  const status = leakVerdict(urls, leaks);
+  if (status === "INCONCLUSIVE") {
+    return { status, summary: "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, exclude_domains unchecked", leaks };
   }
-  if (leaks.length > 0) {
-    return { status: "LEAK", summary: leaks.length + "/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources)", leaks };
+  if (status === "LEAK") {
+    return { status, summary: leaks.length + "/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources)", leaks };
   }
-  return { status: "PASS", summary: "0/" + urls.length + " research sources in exclude_domains (include_domains is soft, exclude_domains held)", leaks };
+  return { status, summary: "0/" + urls.length + " research sources in exclude_domains (include_domains is soft, exclude_domains held)", leaks };
 };
 const ledger = {
   schema: "anysearch/tavily-domain-probe@3",
@@ -327,9 +331,11 @@ if (!KEY) {
   } catch (e) { record({ id: ARM_C, status: "ERROR", summary: String(e.message || e), evidence: cPartial }); }
   if (process.env.PROBE_TAVILY_RESEARCH === "1") {
     // First shot: include_domains only (soft preference on /research). Second shot adds
-    // exclude_domains to contrast the hard blacklist under the same switch.
-    await researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch);
-    await researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude);
+    // exclude_domains to contrast the hard blacklist; they are independent so run together.
+    await Promise.all([
+      researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch),
+      researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude),
+    ]);
   } else {
     const why = "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference";
     for (const id of [ARM_D, ARM_D_EXCLUDE])

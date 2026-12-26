@@ -446,8 +446,11 @@ function researchEnv(home: string, base: string, dir: string, extra: Record<stri
   });
 }
 
-function postResearch(_body: Record<string, unknown>, shot: number): ResearchResponse {
-  return { status: 201, payload: { request_id: shot === 1 ? "req-soft" : "req-exclude", status: "pending" } };
+function postResearch(body: Record<string, unknown>): ResearchResponse {
+  return {
+    status: 201,
+    payload: { request_id: body["exclude_domains"] ? "req-exclude" : "req-soft", status: "pending" },
+  };
 }
 
 test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影响退出码", async () => {
@@ -457,21 +460,23 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "D 臂判 LEAK 不算失败，B 臂证成照样退 0：" + result.stdout + result.stderr);
 
-    const posts = requests.filter((r) => r.method === "POST" && r.path === "/research");
+    const posts = requests
+      .filter((r) => r.method === "POST" && r.path === "/research")
+      .map((r) => ({ request: r, body: JSON.parse(r.body) as { include_domains?: string[]; exclude_domains?: string[] } }));
     assert.equal(posts.length, 2, "D 臂两发：软偏好 + exclude_domains 对照");
-    const bodies = posts.map((r) => JSON.parse(r.body) as { include_domains?: string[]; exclude_domains?: string[] });
-    assert.deepEqual(bodies[0]?.include_domains, ["pnpm.io"]);
-    assert.equal(bodies[0]?.exclude_domains, undefined, "第一发只测 include_domains 软偏好");
-    assert.deepEqual(bodies[1]?.include_domains, ["pnpm.io"]);
-    assert.ok(Array.isArray(bodies[1]?.exclude_domains) && bodies[1].exclude_domains.length > 0, "第二发带 exclude_domains");
-    for (const post of posts) assert.equal(post.authorization, "Bearer " + KEY, "POST /research 也要带 Authorization");
+    const softPost = posts.find((p) => p.body.exclude_domains === undefined);
+    const hardPost = posts.find((p) => Array.isArray(p.body.exclude_domains));
+    assert.ok(softPost, "应有一发只带 include_domains");
+    assert.ok(hardPost, "应有一发带 include_domains + exclude_domains");
+    assert.deepEqual(softPost.body.include_domains, ["pnpm.io"]);
+    assert.deepEqual(hardPost.body.include_domains, ["pnpm.io"]);
+    assert.ok(hardPost.body.exclude_domains!.length > 0);
+    for (const post of posts) assert.equal(post.request.authorization, "Bearer " + KEY, "POST /research 也要带 Authorization");
 
     const gets = requests.filter((r) => r.method === "GET" && r.path.startsWith("/research/"));
-    assert.deepEqual(
-      gets.map((r) => r.path),
-      ["/research/req-soft", "/research/req-soft", "/research/req-soft", "/research/req-exclude", "/research/req-exclude", "/research/req-exclude"],
-      "每发 202 pending → 200 in_progress → 200 completed",
-    );
+    assert.equal(gets.filter((r) => r.path === "/research/req-soft").length, 3, "软偏好发：202 pending → 200 in_progress → 200 completed");
+    assert.equal(gets.filter((r) => r.path === "/research/req-exclude").length, 3, "exclude 发：202 pending → 200 in_progress → 200 completed");
+    assert.equal(gets.length, 6, "只有这两发的轮询 GET");
     for (const get of gets) assert.equal(get.authorization, "Bearer " + KEY, "GET /research/{request_id} 也要带 Authorization");
 
     const soft = armById(ledger, TAVILY_ARM_D);
@@ -489,10 +494,10 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     assertNoKey(result, "tavily/d-main");
   }, {
     post: postResearch,
-    get: ({ shot, poll, body }) => {
+    get: ({ poll, body }) => {
       if (poll === 1) return { status: 202, payload: { status: "pending" } };
       if (poll === 2) return { status: 200, payload: { status: "in_progress" } };
-      if (shot === 1) {
+      if (!Array.isArray(body["exclude_domains"])) {
         return {
           status: 200,
           payload: { status: "completed", sources: [{ url: "https://outside.example/x" }, { url: "https://pnpm.io/a" }] },
@@ -522,13 +527,16 @@ test("tavily：D 臂 failed 和轮询超时记 INCONCLUSIVE，不记 ERROR", asy
     }
     assertNoKey(result, "tavily/d-failed");
   }, {
-    post: postResearch,
+    post: (body) => ({
+      status: 202,
+      payload: { request_id: body["exclude_domains"] ? "req-exclude" : "req-soft", status: "pending" },
+    }),
     get: () => ({ status: 200, payload: { status: "failed" } }),
   });
 
   await withStub(async (base) => {
     const dir = ledgerDir();
-    const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-timeout"), base, dir, { PROBE_TAVILY_POLL_BUDGET_MS: "60" }));
+    const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-timeout"), base, dir, { PROBE_TAVILY_REQUEST_TIMEOUT_MS: "1000" }));
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成仍退 0：" + result.stdout + result.stderr);
     assert.ok((ledger["arms"] as LedgerArm[]).every((a) => a.status !== "ERROR"), "轮询超时不该记 ERROR");
@@ -537,6 +545,7 @@ test("tavily：D 臂 failed 和轮询超时记 INCONCLUSIVE，不记 ERROR", asy
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.ok(typeof arm.evidence?.["pollCount"] === "number" && (arm.evidence["pollCount"] as number) >= 1);
       assert.equal(arm.evidence?.["finalStatus"], "timeout");
+      assert.equal(arm.evidence?.["pollCount"], 1);
     }
     assertNoKey(result, "tavily/d-timeout");
   }, {
@@ -549,8 +558,8 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
   await withStub(async (base) => {
     const dir = ledgerDir();
     const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-budget"), base, dir, {
-      PROBE_TAVILY_POLL_MS: "10",
-      PROBE_TAVILY_POLL_BUDGET_MS: "45",
+      PROBE_TAVILY_POLL_MS: "5",
+      PROBE_TAVILY_POLL_BUDGET_MS: "5000",
     }));
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成时 D 臂没结论也不影响退出码：" + result.stdout + result.stderr);
@@ -559,7 +568,7 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.equal(arm.evidence?.["finalStatus"], "pending");
-      assert.ok((arm.evidence?.["pollCount"] as number) >= 2, "pending 期间应该轮询多次");
+      assert.equal(arm.evidence?.["pollCount"], 36, "默认 180s/5s 对应的 36 次轮询上限用完就收尾");
     }
     assertNoKey(result, "tavily/d-budget");
   }, {
@@ -599,13 +608,13 @@ test("tavily：D 臂空结果 INCONCLUSIVE，exclude_domains 没漏 PASS", async
     assertNoKey(result, "tavily/d-expass");
   }, {
     post: postResearch,
-    get: ({ poll, shot }) => (poll === 1
+    get: ({ poll, body }) => (poll === 1
       ? { status: 202, payload: { status: "pending" } }
       : {
         status: 200,
         payload: {
           status: "completed",
-          sources: shot === 1
+          sources: !Array.isArray(body["exclude_domains"])
             ? [{ url: "https://pnpm.io/a" }]
             : [{ url: "https://pnpm.io/b" }, { url: "https://docs.rs/c" }],
         },
