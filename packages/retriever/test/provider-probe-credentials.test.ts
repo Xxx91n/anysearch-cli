@@ -611,7 +611,7 @@ test("tavily：D 臂空结果 INCONCLUSIVE，exclude_domains 没漏 PASS", async
     get: ({ poll, body }) => (poll === 1
       ? { status: 202, payload: { status: "pending" } }
       : {
-        status: 200,
+        status: 202,
         payload: {
           status: "completed",
           sources: !Array.isArray(body["exclude_domains"])
