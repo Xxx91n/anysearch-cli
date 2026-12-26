@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { readRootVersion, tagVersionProblem } from "../release-tag.mjs";
+import { isStrictSemVer, readRootVersion, tagVersionProblem } from "../release-tag.mjs";
 import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
@@ -74,6 +74,66 @@ function runDefaultRoot(script, args, env = {}) {
 function postTag(root, refType, refName, env = {}) {
   return runGate(root, ["--post-tag"], { GITHUB_REF_TYPE: refType, GITHUB_REF_NAME: refName, GITHUB_SHA: SHA, ...env });
 }
+
+// The strict SemVer rule is the one version-format judge: sync-version and
+// check-version-rules import this same function instead of writing their own regex.
+test("strict SemVer accepts valid SemVer 2.0.0 versions, including pre-release and build metadata", () => {
+  for (const version of [
+    "0.0.4",
+    "1.2.3",
+    "10.20.30",
+    "1.0.0-alpha",
+    "1.0.0-alpha.1",
+    "1.0.0-0.3.7",
+    "1.0.0-x.7.z.92",
+    "1.0.0-x-y-z.--",
+    "1.0.0-0",
+    "1.0.0-0a",
+    "1.0.0+20130313144700",
+    "1.0.0+001",
+    "1.0.0-beta+exp.sha.5114f85",
+    "1.0.0+21AF26D3----117B344092BD",
+    "0.4.0-rc.1+build.7",
+  ]) {
+    assert.equal(isStrictSemVer(version), true, version);
+  }
+});
+
+test("strict SemVer rejects leading zeros, missing or empty parts, and illegal characters", () => {
+  for (const version of [
+    "01.2.3",
+    "1.02.3",
+    "1.2.03",
+    "1.2.3-01",
+    "1.2.3-alpha.01",
+    "",
+    "1",
+    "1.2",
+    "1.2.3.4",
+    "v1.2.3",
+    " 1.2.3",
+    "1.2.3 ",
+    "1.2.3-",
+    "1.2.3-alpha..1",
+    "1.2.3-.alpha",
+    "1.2.3-alpha.",
+    "1.2.3+",
+    "1.2.3+build..1",
+    "1.2.3+build.",
+    "1.2.3+build_1",
+    "1.2.3-alpha_beta",
+    "1.2.3-α",
+    "1.2.3+foo+bar",
+    "-1.2.3",
+    "1.-2.3",
+    "1.2.-3",
+  ]) {
+    assert.equal(isStrictSemVer(version), false, version);
+  }
+  assert.equal(isStrictSemVer(undefined), false);
+  assert.equal(isStrictSemVer(null), false);
+  assert.equal(isStrictSemVer(123), false);
+});
 
 test("a tag naming the root version has no problem to report", () => {
   assert.equal(tagVersionProblem({ refName: "v1.2.3", rootVersion: "1.2.3" }), null);

@@ -94,6 +94,7 @@ function gateGroups() {
     { name: "skill spec check", files: ["scripts/test/check-skills.test.mjs"], shared: true },
     { name: "probe process ownership", files: ["scripts/test/probe-process.test.mjs"], shared: true },
     { name: "version lockstep check", files: ["scripts/test/check-version-lockstep.test.mjs"], shared: true },
+    { name: "version rules check", files: ["scripts/test/check-version-rules.test.mjs"], shared: true },
     { name: "release tag check", files: ["scripts/test/release-tag.test.mjs"], shared: true },
     { name: "changelog section check", files: ["scripts/test/changelog-section.test.mjs"], shared: true },
     { name: "GitHub release workflow", files: ["scripts/test/github-release-workflow.test.mjs"], shared: true },

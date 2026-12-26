@@ -10,7 +10,7 @@ AnySearch is an agent CLI (`ans`) that works inside one domain only. It keeps re
 - `pnpm hooks:install` / `pnpm hooks:status` — install or inspect the local `pre-push` hook (use `pnpm -w ...` from a subdirectory; details in `scripts/preflight-hooks.mjs`).
 - `node scripts/preflight-test.mjs --dry-run` / `--full` — preview or force the full push-gate suite. Self-test groups live in `gateGroups()` (`scripts/preflight-test.mjs`); CI runs every `scripts/test/*.test.mjs` in `.github/workflows/ci.yml` (`check-build`).
 - Operational scripts (`scripts/dep-age-status.mjs`, `scripts/ship-gate.mjs`, `scripts/installed-acceptance.mjs`, `scripts/dsh-approval-acceptance.mjs`, `scripts/sync-version.mjs`): read each script's top comment for usage and options.
-- Guard checks (`scripts/check-url-policy.mjs`, `scripts/check-pi-boundary.mjs`, `scripts/check-pi-version.mjs`, `scripts/check-skills.mjs`, `scripts/check-version-lockstep.mjs`, `scripts/check-docs-install.mjs`, `scripts/check-workflows.mjs`): read each script's top comment for scope and exit codes.
+- Guard checks (`scripts/check-url-policy.mjs`, `scripts/check-pi-boundary.mjs`, `scripts/check-pi-version.mjs`, `scripts/check-skills.mjs`, `scripts/check-version-lockstep.mjs`, `scripts/check-version-rules.mjs`, `scripts/check-docs-install.mjs`, `scripts/check-workflows.mjs`): read each script's top comment for scope and exit codes.
 - Offline & live evals: `pnpm -C packages/store eval --offline`, `pnpm -C packages/store eval:live-report`, and `pnpm -C packages/kernel eval:facts`.
 
 ## Hard gates & PI red lines

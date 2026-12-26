@@ -74,6 +74,8 @@ jobs:
       # the catalog; these steps name the drift and check the declarations themselves.
       - name: Version lockstep check — one version across every manifest and inline constant
         run: node scripts/check-version-lockstep.mjs
+      - name: Version rules check — root version is strict SemVer and has its CHANGELOG section
+        run: node scripts/check-version-rules.mjs
       - name: Docs install check — every documented install is the single package
         run: node scripts/check-docs-install.mjs
       - name: Docs hygiene check — core docs and English docs guardrails
