@@ -2,9 +2,9 @@
 // Prepare a release without committing, tagging, or touching GitHub Releases.
 //
 // Usage:
-//   pnpm release:prepare <version>           # sync all version targets, verify lockstep, check CHANGELOG
-//   pnpm release:prepare                     # read the root version and only check
-//   pnpm release:prepare --check [version]   # read-only lockstep + CHANGELOG checks
+//   pnpm release:prepare <version>      # sync all version targets, verify lockstep, check CHANGELOG
+//   pnpm release:prepare                # read the root version and only check
+//   pnpm release:prepare --check        # same read-only checks as omitting the version
 //
 // Exit codes: 0 ready (in write mode: written and ready) · 1 rule violation
 // (lockstep drift or a missing/invalid CHANGELOG version section) · 2 could not
@@ -39,7 +39,7 @@ const SYNC_VERSION = path.join(SCRIPT_ROOT, "scripts", "sync-version.mjs");
 function usage() {
   return [
     "usage: pnpm release:prepare [version]",
-    "       pnpm release:prepare --check [version]",
+    "       pnpm release:prepare --check",
     "       pnpm release:prepare --help",
   ].join("\n");
 }
@@ -59,6 +59,9 @@ function parseArgs(argv) {
     if (args.version !== undefined) return { error: "unexpected argument " + arg };
     if (arg === "") return { error: "missing version" };
     args.version = arg;
+  }
+  if (args.check && args.version !== undefined) {
+    return { error: "--check takes no version" };
   }
   return args;
 }
@@ -107,12 +110,25 @@ function changelogTemplate(version) {
 
 function reportSectionProblem(version, error) {
   process.stderr.write("release:prepare: CHANGELOG.md: " + error + "\n");
-  if (!error.startsWith("no CHANGELOG section for version ")) return;
   process.stdout.write(
-    "Missing the CHANGELOG section for version " + version +
-    ". Add one at the top of CHANGELOG.md; the script does not edit the file.\n" +
+    "CHANGELOG.md needs a valid section for version " + version +
+    ". Add or fix it by hand; the script does not edit the file.\n" +
     "Template:\n\n" + changelogTemplate(version) + "\n",
   );
+}
+
+/** Shared section check for both modes: 0 valid, 1 invalid/missing content, 2 unreadable. */
+function checkSection(version) {
+  const section = readSection(version);
+  if (section.unreadable) {
+    process.stderr.write("release:prepare: " + section.error + "\n");
+    return 2;
+  }
+  if (section.error) {
+    reportSectionProblem(version, section.error);
+    return 1;
+  }
+  return 0;
 }
 
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
@@ -170,53 +186,32 @@ function run(argv) {
     const status = runSyncVersion([args.version]);
     if (status !== 0) return status;
 
-    const section = readSection(args.version);
-    if (section.unreadable) {
-      process.stderr.write("release:prepare: " + section.error + "\n");
-      return 2;
-    }
-    if (section.error) {
-      reportSectionProblem(args.version, section.error);
-      return 1;
-    }
+    const sectionStatus = checkSection(args.version);
+    if (sectionStatus !== 0) return sectionStatus;
     printNextSteps(root.version, args.version);
     return 0;
   }
 
-  let version = args.version;
-  if (version !== undefined) {
-    if (!isStrictSemVer(version)) {
-      process.stderr.write("release:prepare: " + JSON.stringify(version) + " is not a version\n");
-      return 2;
-    }
-  } else {
-    const root = readRootVersion(ROOT);
-    if (root.error) {
-      process.stderr.write("release:prepare: " + root.error + "\n");
-      return 2;
-    }
-    version = root.version;
-    if (!isStrictSemVer(version)) {
-      process.stderr.write("release:prepare: " + JSON.stringify(version) + " is not a version\n");
-      return 2;
-    }
+  const root = readRootVersion(ROOT);
+  if (root.error) {
+    process.stderr.write("release:prepare: " + root.error + "\n");
+    return 2;
+  }
+  const version = root.version;
+  // Design: reject a bad root version before spawning sync-version, using the
+  // same strict SemVer judge the gates use.
+  if (!isStrictSemVer(version)) {
+    process.stderr.write("release:prepare: " + JSON.stringify(version) + " is not a version\n");
+    return 2;
   }
 
   // Design: check mode delegates to `sync-version --check` so read-only and
-  // write mode share the same strict root-version and lockstep path, and no
-  // file is written.
+  // write mode share the same lockstep path, and no file is written.
   const status = runSyncVersion(["--check"]);
   if (status !== 0) return status;
 
-  const section = readSection(version);
-  if (section.unreadable) {
-    process.stderr.write("release:prepare: " + section.error + "\n");
-    return 2;
-  }
-  if (section.error) {
-    reportSectionProblem(version, section.error);
-    return 1;
-  }
+  const sectionStatus = checkSection(version);
+  if (sectionStatus !== 0) return sectionStatus;
   process.stdout.write(
     "release:prepare: version " + version +
     " is ready — lockstep is clean and CHANGELOG.md has its section\n",

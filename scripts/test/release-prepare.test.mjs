@@ -118,7 +118,7 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
   assert.match(result.stderr, /no CHANGELOG section for version 1\.2\.4/);
-  assert.match(result.stdout, /Missing the CHANGELOG section for version 1\.2\.4/);
+  assert.match(result.stdout, /CHANGELOG\.md needs a valid section for version 1\.2\.4/);
   assert.match(result.stdout, /## 1\.2\.4 — YYYY-MM-DD（<中文主题>）/);
   assert.match(result.stdout, /一句话说清/);
   // The version bump already happened; only the hand-written section is missing.
@@ -134,12 +134,6 @@ test("--check is read-only and shares the lockstep and CHANGELOG checks", (t) =>
   assert.match(clean.stdout, /version 1\.2\.3 is ready/);
   assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), before);
   assert.equal(versionsOf(root)["package.json"], "1.2.3");
-
-  // A target version can be checked before it is written.
-  const target = fixture(t, { changelog: changelogWith("1.2.4") });
-  const preflight = run(target, ["--check", "1.2.4"]);
-  assert.equal(preflight.status, 0, preflight.stdout + preflight.stderr);
-  assert.equal(versionsOf(target)["package.json"], "1.2.3");
 });
 
 test("--check exits 1 on lockstep drift without rewriting the drifted file", (t) => {
@@ -184,10 +178,6 @@ test("strict SemVer rejects bad versions before any write", (t) => {
     assert.deepEqual(Object.values(versionsOf(root)), Array(11).fill("1.2.3"), version + " wrote a version target");
     assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
   }
-  const checked = run(root, ["--check", "01.2.3"]);
-  assert.equal(checked.status, 2, checked.stdout + checked.stderr);
-  assert.match(checked.stderr, /is not a version/);
-
   const badRoot = fixture(t, { version: "01.2.3" });
   const rootCheck = run(badRoot, ["--check"]);
   assert.equal(rootCheck.status, 2, rootCheck.stdout + rootCheck.stderr);
@@ -226,6 +216,15 @@ test("an unreadable CHANGELOG exits 2", (t) => {
   assert.match(result.stderr, /cannot read CHANGELOG\.md/);
 });
 
+test("an empty CHANGELOG section fails closed and still prints the template", (t) => {
+  const changelog = ["# Changelog", "", "## 1.2.3 — 2026-12-27（示例主题）", ""].join("\n");
+  const root = fixture(t, { version: "1.2.3", changelog });
+  const result = run(root, ["--check"]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stderr, /CHANGELOG\.md: CHANGELOG section for version 1\.2\.3 has an empty body/);
+  assert.match(result.stdout, /## 1\.2\.3 — YYYY-MM-DD/);
+});
+
 test("bad arguments exit 2 and --help exits 0", (t) => {
   const root = fixture(t);
   const unknown = run(root, ["--bogus"]);
@@ -234,6 +233,9 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   const extra = run(root, ["1.2.4", "1.2.5"]);
   assert.equal(extra.status, 2, extra.stdout + extra.stderr);
   assert.match(extra.stderr, /unexpected argument 1\.2\.5/);
+  const checkWithVersion = run(root, ["--check", "1.2.4"]);
+  assert.equal(checkWithVersion.status, 2, checkWithVersion.stdout + checkWithVersion.stderr);
+  assert.match(checkWithVersion.stderr, /--check takes no version/);
   const help = run(root, ["--help"]);
   assert.equal(help.status, 0, help.stdout + help.stderr);
   assert.match(help.stdout, /pnpm release:prepare \[version\]/);
