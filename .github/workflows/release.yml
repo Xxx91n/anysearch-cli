@@ -295,7 +295,7 @@ jobs:
             echo "::notice::GitHub Release $TAG already exists — skipping creation"
             exit 0
           fi
-          if ! printf '%s\n' "$view_out" | grep -qiE 'not found|could not resolve|http 404'; then
+          if ! printf '%s\n' "$view_out" | grep -qiE 'release not found|could not resolve|http 404'; then
             printf '%s\n' "$view_out" >&2
             echo "::error::gh release view failed for $TAG (exit $view_status)"
             exit 1
