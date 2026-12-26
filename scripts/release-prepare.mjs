@@ -32,6 +32,7 @@ const ROOT = process.env.ANS_RELEASE_PREPARE_ROOT
   : SCRIPT_ROOT;
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
 const SYNC_VERSION = path.join(SCRIPT_ROOT, "scripts", "sync-version.mjs");
+const VERSION_FILE_PATHS = versionTargets(ROOT).map((target) => relative(ROOT, target.file));
 
 function usage() {
   return [
@@ -131,13 +132,6 @@ function reportSectionProblem(version, error) {
   );
 }
 
-/** Exit status rank: 2 (unreadable) outranks 1 (violation), which outranks 0. */
-function worstStatus(a, b) {
-  if (a === 2 || b === 2) return 2;
-  if (a === 1 || b === 1) return 1;
-  return 0;
-}
-
 /** Shared section check for both modes: 0 valid, 1 invalid/missing content, 2 unreadable. */
 function checkSection(version) {
   const section = readSection(version);
@@ -152,11 +146,6 @@ function checkSection(version) {
   return 0;
 }
 
-/** Relative paths of every version target sync-version writes. */
-function versionFilePaths() {
-  return versionTargets(ROOT).map((target) => relative(ROOT, target.file));
-}
-
 /** Shell-quote one path so the printed git command survives spaces and quotes. */
 function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -164,9 +153,7 @@ function shellQuote(value) {
 
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
 function stageCommand() {
-  const files = versionFilePaths();
-  files.push("CHANGELOG.md");
-  return "git add " + files.map(shellQuote).join(" ");
+  return "git add " + [...VERSION_FILE_PATHS, "CHANGELOG.md"].map(shellQuote).join(" ");
 }
 
 // Mirrors docs/publishing.md (Sequence) plus the rebase and gate steps from
@@ -229,9 +216,10 @@ function run(argv) {
     if (sectionStatus !== 0) {
       process.stderr.write(
         "release:prepare: version files were already updated to " + version +
-        "; CHANGELOG.md was not touched\n" +
+        "; CHANGELOG.md was not touched and still needs its section\n" +
         "release:prepare: keep the edits or revert the version files with:\n" +
-        "release:prepare:   git checkout -- " + versionFilePaths().map(shellQuote).join(" ") + "\n",
+        "release:prepare:   git -C " + shellQuote(ROOT) + " checkout -- " +
+        VERSION_FILE_PATHS.map(shellQuote).join(" ") + "\n",
       );
       return sectionStatus;
     }
@@ -244,7 +232,9 @@ function run(argv) {
   // so one invocation reports every failure; 2 (unreadable) outranks 1 (violation).
   const syncStatus = runSyncVersion(["--check"]);
   const sectionStatus = checkSection(version);
-  const status = worstStatus(syncStatus, sectionStatus);
+  // Exit codes rank 2 (unreadable) > 1 (violation) > 0; keep both checks so a
+  // single run reports every failure.
+  const status = Math.max(syncStatus, sectionStatus);
   if (status !== 0) return status;
   process.stdout.write(
     "release:prepare: version " + version +

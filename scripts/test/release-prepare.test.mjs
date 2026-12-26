@@ -19,12 +19,18 @@ const VERSION_FILES = ALL_TARGETS
 const MCP_FILES = ALL_TARGETS
   .filter((target) => target.kind === "text")
   .map((target) => relative(REPO_ROOT, target.file));
-assert.equal(MCP_FILES.length, 1, "version-targets must expose one text target");
+assert.equal(
+  MCP_FILES.length,
+  1,
+  "the fixture writes one MCP_CLIENT_VERSION constant; version-targets returned " + MCP_FILES.length + " text targets",
+);
 const MCP_FILE = MCP_FILES[0];
+const PLUGIN_TARGET = ALL_TARGETS.find((target) => target.file.endsWith("plugin.json"));
+assert.ok(PLUGIN_TARGET, "version-targets must include apps/plugin/.claude-plugin/plugin.json");
+const PLUGIN_FILE = relative(REPO_ROOT, PLUGIN_TARGET.file);
+const JSON_TARGETS = VERSION_FILES.includes(PLUGIN_FILE) ? VERSION_FILES : [...VERSION_FILES, PLUGIN_FILE];
 const PACKAGE_FILES = VERSION_FILES.filter((rel) => rel.endsWith("package.json"));
-const PLUGIN_FILE = VERSION_FILES.find((rel) => rel.endsWith("plugin.json"));
-assert.ok(PLUGIN_FILE, "version-targets must include plugin.json");
-const TARGET_COUNT = VERSION_FILES.length + MCP_FILES.length;
+const TARGET_COUNT = ALL_TARGETS.length;
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -36,6 +42,8 @@ function json(root, rel, value) {
   write(root, rel, JSON.stringify(value, null, 2) + "\n");
 }
 
+// Tests run outside GitHub Actions by default; the redirect guard test opts back
+// in by passing GITHUB_ACTIONS explicitly.
 function run(root, args, env = {}) {
   const childEnv = { ...process.env };
   delete childEnv.GITHUB_ACTIONS;
@@ -76,7 +84,7 @@ function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = 
 
 function versionsOf(root) {
   const found = {};
-  for (const rel of VERSION_FILES) {
+  for (const rel of JSON_TARGETS) {
     found[rel] = JSON.parse(readFileSync(path.join(root, rel), "utf8")).version;
   }
   found[MCP_FILE] = /MCP_CLIENT_VERSION = "([^"]+)"/.exec(readFileSync(path.join(root, MCP_FILE), "utf8"))[1];
@@ -134,7 +142,12 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stdout, /一句话说清/);
   // The version bump already happened; the message says so and CHANGELOG was not touched.
   assert.match(result.stderr, /version files were already updated to 1\.2\.4/);
-  assert.match(result.stderr, /git checkout -- 'package\.json' .*'packages\/retriever\/src\/providers\/provider-facts\.ts'/);
+  assert.match(result.stderr, /CHANGELOG\.md was not touched and still needs its section/);
+  assert.ok(
+    result.stderr.includes("git -C '" + root + "' checkout -- 'package.json'"),
+    result.stderr,
+  );
+  assert.match(result.stderr, /'packages\/retriever\/src\/providers\/provider-facts\.ts'/);
   assert.equal(versionsOf(root)["package.json"], "1.2.4");
   assert.doesNotMatch(result.stdout, /git tag -a/);
 });
