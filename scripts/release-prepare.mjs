@@ -146,7 +146,7 @@ function checkSection(version) {
 }
 
 /** Shell-quote one path so the printed git command survives spaces and quotes. */
-export function shellQuote(value) {
+function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
@@ -211,6 +211,7 @@ function run(argv) {
     const status = runSyncVersion([version]);
     if (status !== 0) return status;
 
+    // Re-read the target list after sync-version ran so the printed commands name what it wrote.
     const versionPaths = versionTargets(ROOT)
       .map((target) => relative(ROOT, target.file))
       .sort();
@@ -243,11 +244,9 @@ function run(argv) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try {
-    process.exitCode = run(process.argv.slice(2));
-  } catch (error) {
-    process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
-    process.exitCode = 2;
-  }
+try {
+  process.exitCode = run(process.argv.slice(2));
+} catch (error) {
+  process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
+  process.exitCode = 2;
 }

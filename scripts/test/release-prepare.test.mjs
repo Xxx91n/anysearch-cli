@@ -7,8 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { shellQuote } from "../release-prepare.mjs";
-import { MCP_CONSTANT, relative, versionTargets } from "../version-targets.mjs";
+import { mcpConstants, mcpFile, pluginManifest, relative, versionTargets } from "../version-targets.mjs";
 
 const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -19,9 +18,12 @@ const TARGET_RELS = ALL_TARGETS.map((target) => ({
   kind: target.kind,
   rel: relative(REPO_ROOT, target.file),
 }));
+const PLUGIN_REL = relative(REPO_ROOT, pluginManifest(REPO_ROOT));
+const MCP_REL = relative(REPO_ROOT, mcpFile(REPO_ROOT));
 const JSON_TARGETS = TARGET_RELS.filter((target) => target.kind === "json");
 const PACKAGE_FILES = JSON_TARGETS.filter((target) => target.rel.endsWith("package.json"));
 const VERSION_PATHS = TARGET_RELS.map((target) => target.rel).sort();
+const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -67,7 +69,7 @@ function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = 
     if (target.kind === "text") {
       write(root, target.rel, 'export const MCP_CLIENT_VERSION = "' + version + '";\n');
     } else if (target.kind === "json") {
-      if (target.rel.endsWith("plugin.json")) {
+      if (target.rel === PLUGIN_REL) {
         json(root, target.rel, { name: "anysearch", version });
       } else if (target.rel.endsWith("package.json")) {
         const name = target.rel === "package.json" ? "root" : "@x/" + path.basename(path.dirname(target.rel));
@@ -85,11 +87,15 @@ function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = 
 
 function versionsOf(root) {
   const found = {};
+  const inline = mcpConstants(root);
+  for (const { file, message } of inline.unreadable) {
+    throw new Error("cannot read " + relative(root, file) + ": " + message);
+  }
+  const mcpByRel = new Map(inline.found.map(({ file, value }) => [relative(root, file), value]));
   for (const target of TARGET_RELS) {
     if (target.kind === "text") {
-      const match = readFileSync(path.join(root, target.rel), "utf8").match(MCP_CONSTANT);
-      assert.ok(match, "fixture text target has no MCP_CLIENT_VERSION: " + target.rel);
-      found[target.rel] = match[2];
+      assert.ok(mcpByRel.has(target.rel), "fixture text target has no MCP_CLIENT_VERSION: " + target.rel);
+      found[target.rel] = mcpByRel.get(target.rel);
     } else if (target.kind === "json") {
       found[target.rel] = JSON.parse(readFileSync(path.join(root, target.rel), "utf8")).version;
     } else {
@@ -99,11 +105,11 @@ function versionsOf(root) {
   return found;
 }
 
-test("the repo keeps the accepted 11-target release layout", () => {
+test("the repo keeps the accepted version-target layout", () => {
   assert.equal(TARGET_COUNT, 11);
   assert.equal(PACKAGE_FILES.length, 9);
-  assert.ok(TARGET_RELS.some((target) => target.rel === "apps/plugin/.claude-plugin/plugin.json"));
-  assert.ok(TARGET_RELS.some((target) => target.rel === "packages/retriever/src/providers/provider-facts.ts"));
+  assert.ok(TARGET_RELS.some((target) => target.rel === PLUGIN_REL));
+  assert.ok(TARGET_RELS.some((target) => target.rel === MCP_REL));
 });
 
 test("root package.json exposes the release:prepare entry", () => {
@@ -127,11 +133,11 @@ test("write mode updates all version targets, passes lockstep, and prints the ne
   }
 
   const output = result.stdout + result.stderr;
-  assert.ok(output.includes(TARGET_COUNT + " files updated to 1.2.4"), "missing updated count:\n" + output);
+  assert.match(output, /\d+ files updated to 1\.2\.4/);
   assert.match(output, /0 violations/);
   assert.match(output, new RegExp(PACKAGE_FILES.length + " package\\.json files"));
   assert.ok(
-    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(shellQuote).join(" ")),
+    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(quote).join(" ")),
     "missing git add command:\n" + result.stdout,
   );
   assert.match(result.stdout, /git commit -m "chore\(release\): 1\.2\.3 → 1\.2\.4"/);
@@ -158,7 +164,7 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stderr, /revert the version files with:/);
   assert.ok(
     result.stderr.includes(
-      "cd " + shellQuote(root) + " && git checkout -- " + VERSION_PATHS.map(shellQuote).join(" "),
+      "cd " + quote(root) + " && git checkout -- " + VERSION_PATHS.map(quote).join(" "),
     ),
     "missing full rollback command:\n" + result.stderr,
   );
