@@ -64,9 +64,7 @@ function run(argv) {
     return 2;
   }
   if (check) {
-    // Design: check mode still validates the root version with the strict SemVer
-    // judge before delegating to lockstep — lockstep only checks equality and would
-    // pass a consistently bad version.
+    // Design: check mode uses the same strict SemVer judge before lockstep — lockstep checks equality only and would pass a consistently bad version.
     const root = readRootVersion(ROOT);
     if (root.error) {
       process.stderr.write("sync-version: " + root.error + "\n");
@@ -88,8 +86,7 @@ function run(argv) {
     }
     expected = root.version;
   }
-  // Design: one strict SemVer judge shared with check-version-rules — validation
-  // runs before any read/write, so a bad version never touches the disk.
+  // Design: one strict SemVer judge shared with check-version-rules — validation runs before any read/write, so bad versions never touch disk.
   if (!isStrictSemVer(expected)) {
     process.stderr.write("sync-version: " + JSON.stringify(expected) + " is not a version\n");
     return 2;

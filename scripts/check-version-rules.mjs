@@ -26,10 +26,7 @@ const ROOT = process.env.ANS_CHECK_VERSION_RULES_ROOT
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
 const CHANGELOG_LABEL = "CHANGELOG.md";
 
-// Design: bump mode takes no flags — CI and ship-gate invoke the script with no
-// arguments, and a later tag mode can add its own explicit flag.
-// Design: no docs-only exemption — the rule is repository state, not the diff
-// lane, so docs-only PRs get the same check as every other PR.
+// Design: no docs-only exemption — the rule checks repository state, not the diff lane.
 function checkBump() {
   const root = readRootVersion(ROOT);
   if (root.error) {
@@ -48,14 +45,11 @@ function checkBump() {
   const version = root.version;
   const violations = [];
 
-  // Design: reuse release-tag's strict SemVer judge — sync-version and this gate
-  // must agree, and a second version regex would drift.
+  // Design: reuse release-tag's strict SemVer judge — one version regex for sync-version and this gate.
   if (!isStrictSemVer(version)) {
     violations.push("root package.json: version " + JSON.stringify(version) + " is not strict SemVer");
   } else {
-    // Design: reuse changelog-section's parser — one definition of a version
-    // section (fail closed on missing/duplicate/empty and the `## <version> — <theme>`
-    // heading shape); `## Unreleased` is ignored and the section need not be at the top.
+    // Design: reuse changelog-section's parser — one fail-closed definition of a version section.
     const section = parseChangelogSection(changelogText, version);
     if (section.error) {
       violations.push(CHANGELOG_LABEL + ": " + section.error);
@@ -77,20 +71,8 @@ function checkBump() {
   return 0;
 }
 
-function usage() {
-  return "usage: node scripts/check-version-rules.mjs";
-}
-
-function run(argv) {
-  if (argv.length > 0) {
-    process.stderr.write("check-version-rules: " + usage() + "\n");
-    return 2;
-  }
-  return checkBump();
-}
-
 try {
-  process.exitCode = run(process.argv.slice(2));
+  process.exitCode = checkBump();
 } catch (error) {
   process.stderr.write("check-version-rules: cannot check the checkout: " + error.message + "\n");
   process.exitCode = 2;
