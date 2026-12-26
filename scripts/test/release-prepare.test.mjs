@@ -1,0 +1,240 @@
+// scripts/release-prepare.mjs: write mode syncs all 11 version targets and
+// checks CHANGELOG; read-only mode shares the same checks without touching disk.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+
+const WORKSPACES = [
+  "apps/cli",
+  "apps/mcp",
+  "apps/plugin",
+  "apps/dsh-plugin",
+  "packages/kernel",
+  "packages/store",
+  "packages/retriever",
+  "packages/embedding",
+];
+
+const VERSION_FILES = [
+  "package.json",
+  ...WORKSPACES.map((dir) => dir + "/package.json"),
+  "apps/plugin/.claude-plugin/plugin.json",
+];
+const MCP_FILE = "packages/retriever/src/providers/provider-facts.ts";
+
+function write(root, rel, content) {
+  const file = path.join(root, rel);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function json(root, rel, value) {
+  write(root, rel, JSON.stringify(value, null, 2) + "\n");
+}
+
+function run(root, args) {
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...process.env, ANS_RELEASE_PREPARE_ROOT: root },
+  });
+  return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+function changelogWith(version) {
+  return [
+    "# Changelog",
+    "",
+    "## Unreleased",
+    "",
+    "## " + version + " — 2026-12-27（示例主题）",
+    "",
+    "一句话说清：**这一版改了什么。**",
+    "",
+  ].join("\n");
+}
+
+function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ans-release-prepare-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  json(root, "package.json", { name: "root", private: true, version });
+  for (const dir of WORKSPACES) {
+    json(root, dir + "/package.json", { name: "@x/" + path.basename(dir), private: true, version });
+  }
+  json(root, "apps/plugin/.claude-plugin/plugin.json", { name: "anysearch", version });
+  write(root, MCP_FILE, 'export const MCP_CLIENT_VERSION = "' + version + '";\n');
+  write(root, "CHANGELOG.md", changelog);
+  return root;
+}
+
+function versionsOf(root) {
+  const found = {};
+  for (const rel of VERSION_FILES) {
+    found[rel] = JSON.parse(readFileSync(path.join(root, rel), "utf8")).version;
+  }
+  found[MCP_FILE] = /MCP_CLIENT_VERSION = "([^"]+)"/.exec(readFileSync(path.join(root, MCP_FILE), "utf8"))[1];
+  return found;
+}
+
+test("root package.json exposes the release:prepare entry", () => {
+  const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  assert.equal(manifest.scripts["release:prepare"], "node scripts/release-prepare.mjs");
+});
+
+test("write mode updates all 11 version targets, passes lockstep, and prints the next steps", (t) => {
+  const root = fixture(t, { version: "1.2.3", changelog: changelogWith("1.2.4") });
+  const result = run(root, ["1.2.4"]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  const versions = versionsOf(root);
+  assert.equal(Object.keys(versions).length, 11);
+  for (const [rel, version] of Object.entries(versions)) {
+    assert.equal(version, "1.2.4", rel);
+  }
+
+  const output = result.stdout + result.stderr;
+  assert.match(output, /11 files updated to 1\.2\.4/);
+  assert.match(output, /9 package\.json files, 1 MCP client version, 1 plugin\.json checked, 0 violations/);
+
+  assert.match(result.stdout, /git add package\.json .*apps\/plugin\/\.claude-plugin\/plugin\.json .*CHANGELOG\.md/);
+  assert.ok(result.stdout.includes('git commit -m "chore(release): 1.2.3 → 1.2.4"'));
+  assert.ok(result.stdout.includes("check-build"));
+  assert.ok(result.stdout.includes("ship-gate"));
+  assert.ok(result.stdout.includes("git tag -a v1.2.4 && git push origin v1.2.4"));
+});
+
+test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG untouched, and exits 1", (t) => {
+  const changelog = ["# Changelog", "", "## Unreleased", ""].join("\n");
+  const root = fixture(t, { version: "1.2.3", changelog });
+  const result = run(root, ["1.2.4"]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
+  assert.match(result.stderr, /no CHANGELOG section for version 1\.2\.4/);
+  assert.match(result.stdout, /Missing the CHANGELOG section for version 1\.2\.4/);
+  assert.match(result.stdout, /## 1\.2\.4 — YYYY-MM-DD（<中文主题>）/);
+  assert.match(result.stdout, /一句话说清/);
+  // The version bump already happened; only the hand-written section is missing.
+  assert.equal(versionsOf(root)["package.json"], "1.2.4");
+  assert.doesNotMatch(result.stdout, /git tag -a/);
+});
+
+test("--check is read-only and shares the lockstep and CHANGELOG checks", (t) => {
+  const root = fixture(t);
+  const before = readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
+  const clean = run(root, ["--check"]);
+  assert.equal(clean.status, 0, clean.stdout + clean.stderr);
+  assert.match(clean.stdout, /version 1\.2\.3 is ready/);
+  assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), before);
+  assert.equal(versionsOf(root)["package.json"], "1.2.3");
+
+  // A target version can be checked before it is written.
+  const target = fixture(t, { changelog: changelogWith("1.2.4") });
+  const preflight = run(target, ["--check", "1.2.4"]);
+  assert.equal(preflight.status, 0, preflight.stdout + preflight.stderr);
+  assert.equal(versionsOf(target)["package.json"], "1.2.3");
+});
+
+test("--check exits 1 on lockstep drift without rewriting the drifted file", (t) => {
+  const root = fixture(t);
+  json(root, "apps/cli/package.json", { name: "@x/cli", private: true, version: "1.2.2" });
+  const result = run(root, ["--check"]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /\[FAIL\] apps\/cli\/package\.json: version "1\.2\.2" != "1\.2\.3"/);
+  assert.equal(JSON.parse(readFileSync(path.join(root, "apps/cli/package.json"), "utf8")).version, "1.2.2");
+});
+
+test("--check exits 1 and prints the template when the current version section is missing", (t) => {
+  const changelog = ["# Changelog", "", "## Unreleased", ""].join("\n");
+  const root = fixture(t, { version: "1.2.3", changelog });
+  const result = run(root, ["--check"]);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /## 1\.2\.3 — YYYY-MM-DD/);
+  assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
+  assert.equal(versionsOf(root)["package.json"], "1.2.3");
+});
+
+test("omitting the version reads the root version and only checks", (t) => {
+  const drifted = fixture(t);
+  json(drifted, "packages/kernel/package.json", { name: "@x/kernel", private: true, version: "1.2.2" });
+  const failed = run(drifted, []);
+  assert.equal(failed.status, 1, failed.stdout + failed.stderr);
+  assert.equal(JSON.parse(readFileSync(path.join(drifted, "packages/kernel/package.json"), "utf8")).version, "1.2.2");
+
+  const clean = fixture(t);
+  const passed = run(clean, []);
+  assert.equal(passed.status, 0, passed.stdout + passed.stderr);
+  assert.match(passed.stdout, /version 1\.2\.3 is ready/);
+});
+
+test("strict SemVer rejects bad versions before any write", (t) => {
+  const root = fixture(t);
+  const changelog = readFileSync(path.join(root, "CHANGELOG.md"), "utf8");
+  for (const version of ["01.2.3", "1.2.03", "1.2.3-", "1.2.3-01", "1.2.3+", "1.2", "v1.2.3", "not-a-version"]) {
+    const result = run(root, [version]);
+    assert.equal(result.status, 2, version + ": " + result.stdout + result.stderr);
+    assert.match(result.stderr, /is not a version/);
+    assert.deepEqual(Object.values(versionsOf(root)), Array(11).fill("1.2.3"), version + " wrote a version target");
+    assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
+  }
+  const checked = run(root, ["--check", "01.2.3"]);
+  assert.equal(checked.status, 2, checked.stdout + checked.stderr);
+  assert.match(checked.stderr, /is not a version/);
+
+  const badRoot = fixture(t, { version: "01.2.3" });
+  const rootCheck = run(badRoot, ["--check"]);
+  assert.equal(rootCheck.status, 2, rootCheck.stdout + rootCheck.stderr);
+  assert.match(rootCheck.stderr, /is not a version/);
+});
+
+test("write mode passes through a sync-version failure instead of printing the next steps", (t) => {
+  const missing = fixture(t);
+  rmSync(path.join(missing, "apps/plugin/.claude-plugin/plugin.json"));
+  const failed = run(missing, ["9.9.9"]);
+  assert.equal(failed.status, 2, failed.stdout + failed.stderr);
+  assert.match(failed.stderr, /cannot read apps\/plugin\/\.claude-plugin\/plugin\.json/);
+  assert.doesNotMatch(failed.stdout, /git tag -a/);
+
+  // sync-version writes the versions, then lockstep fails on an unrelated rule;
+  // the prepare script forwards the lockstep exit code (1), not 0.
+  const drifted = fixture(t);
+  json(drifted, "apps/cli/package.json", {
+    name: "@x/cli",
+    private: false,
+    version: "1.2.3",
+    engines: { node: ">=20.0.0" },
+  });
+  const lockstepRed = run(drifted, ["9.9.9"]);
+  assert.equal(lockstepRed.status, 1, lockstepRed.stdout + lockstepRed.stderr);
+  assert.match(lockstepRed.stdout, /\[FAIL\] apps\/cli\/package\.json: engines\.node/);
+  assert.equal(versionsOf(drifted)["package.json"], "9.9.9");
+  assert.doesNotMatch(lockstepRed.stdout, /git tag -a/);
+});
+
+test("an unreadable CHANGELOG exits 2", (t) => {
+  const root = fixture(t);
+  rmSync(path.join(root, "CHANGELOG.md"));
+  const result = run(root, ["--check"]);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /cannot read CHANGELOG\.md/);
+});
+
+test("bad arguments exit 2 and --help exits 0", (t) => {
+  const root = fixture(t);
+  const unknown = run(root, ["--bogus"]);
+  assert.equal(unknown.status, 2, unknown.stdout + unknown.stderr);
+  assert.match(unknown.stderr, /unknown option --bogus/);
+  const extra = run(root, ["1.2.4", "1.2.5"]);
+  assert.equal(extra.status, 2, extra.stdout + extra.stderr);
+  assert.match(extra.stderr, /unexpected argument 1\.2\.5/);
+  const help = run(root, ["--help"]);
+  assert.equal(help.status, 0, help.stdout + help.stderr);
+  assert.match(help.stdout, /pnpm release:prepare \[version\]/);
+});
