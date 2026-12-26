@@ -13,12 +13,10 @@
 // `ANS_RELEASE_PREPARE_ROOT` retargets the checks at another checkout; only
 // the tests use it.
 //
-// Design: this script only prepares — it never commits, tags, writes Release
-// Notes, or creates a Release; those stay maintainer-authorized actions.
-// Design: reuse the gate modules for version validation and the CHANGELOG
-// section lookup — prepare cannot pass a version or a section that the gates reject.
-// Design: CHANGELOG.md is hand-written Chinese text — a missing section prints
-// a fill-in template and exits 1 instead of editing the file.
+// Design: never commit, tag, or create a Release — those stay maintainer-authorized actions.
+// Design: reuse the gate modules (release-tag, changelog-section) and print a
+// CHANGELOG template instead of editing Chinese text — prepare cannot approve
+// what the gates reject.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -56,7 +54,7 @@ function parseArgs(argv) {
     }
     if (arg.startsWith("-")) return { error: "unknown option " + arg };
     if (args.version !== undefined) return { error: "unexpected argument " + arg };
-    if (arg === "") return { error: "missing version" };
+    if (arg === "") return { error: "empty version argument" };
     args.version = arg;
   }
   if (args.check && args.version !== undefined) {
@@ -144,13 +142,19 @@ function checkSection(version) {
   return 0;
 }
 
+/** Shell-quote one path so the printed git command survives spaces and quotes. */
+function shellQuote(value) {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
 function stageCommand() {
   const files = versionTargets(ROOT).map((target) => relative(ROOT, target.file));
   files.push("CHANGELOG.md");
-  return "git add " + files.join(" ");
+  return "git add " + files.map(shellQuote).join(" ");
 }
 
+// These commands mirror docs/publishing.md Sequence; keep them in sync when the release flow changes.
 function printNextSteps(fromVersion, version) {
   process.stdout.write(
     [
@@ -161,7 +165,9 @@ function printNextSteps(fromVersion, version) {
       "   " + stageCommand(),
       "2. Commit the bump:",
       '   git commit -m "chore(release): ' + fromVersion + " → " + version + '"',
-      "3. Push the branch and wait for check-build and ship-gate to pass, then merge:",
+      "3. Rebase onto origin/main, run pnpm gate, push the branch, and wait for check-build and ship-gate to pass, then merge:",
+      "   git fetch origin && git rebase origin/main",
+      "   pnpm gate",
       "   git push origin HEAD",
       "4. After the merge, tag the merged commit (a maintainer-authorized manual step):",
       "   git tag -a v" + version + " && git push origin v" + version,
@@ -171,6 +177,12 @@ function printNextSteps(fromVersion, version) {
 }
 
 function run(argv) {
+  // Design: the ROOT redirect is tests-only — refuse it under GitHub Actions so a
+  // stale env var in CI cannot rewrite another checkout.
+  if (process.env.ANS_RELEASE_PREPARE_ROOT && process.env.GITHUB_ACTIONS) {
+    process.stderr.write("release:prepare: ANS_RELEASE_PREPARE_ROOT is a test-only redirect — unset it for a real release\n");
+    return 2;
+  }
   const args = parseArgs(argv);
   if (args.help) {
     process.stdout.write(usage() + "\n");
@@ -182,37 +194,37 @@ function run(argv) {
   }
 
   const writeMode = !args.check && args.version !== undefined;
+  const rootInfo = readRootOrReport();
+  if (rootInfo.error) return 2;
+  const version = writeMode ? args.version : rootInfo.version;
+  // Design: reject a bad version before sync-version touches disk — using the
+  // gate's strict SemVer judge means prepare cannot approve a version that CI
+  // would later reject.
+  if (rejectBadVersion(version)) return 2;
 
   if (writeMode) {
-    // Design: reject a bad target before sync-version touches disk — using the
-    // gate's strict SemVer judge means prepare cannot approve a version that CI
-    // would later reject.
-    if (rejectBadVersion(args.version)) return 2;
-    const rootInfo = readRootOrReport();
-    if (rootInfo.error) return 2;
-    const status = runSyncVersion([args.version]);
+    const status = runSyncVersion([version]);
     if (status !== 0) return status;
 
-    const sectionStatus = checkSection(args.version);
-    if (sectionStatus !== 0) return sectionStatus;
-    printNextSteps(rootInfo.version, args.version);
+    const sectionStatus = checkSection(version);
+    if (sectionStatus !== 0) {
+      process.stderr.write(
+        "release:prepare: version files were already updated to " + version +
+        "; CHANGELOG.md was not touched — keep the edits or revert the version files before rerunning\n",
+      );
+      return sectionStatus;
+    }
+    printNextSteps(rootInfo.version, version);
     return 0;
   }
 
-  const rootInfo = readRootOrReport();
-  if (rootInfo.error) return 2;
-  const version = rootInfo.version;
-  // Design: reject a bad root version before spawning sync-version — the same
-  // strict SemVer judge the gates use catches it before any child runs.
-  if (rejectBadVersion(version)) return 2;
-
   // Design: check mode delegates to sync-version --check — read-only and write
-  // mode share the same lockstep path, and no file is written.
-  const status = runSyncVersion(["--check"]);
-  if (status !== 0) return status;
-
+  // mode share the same lockstep path, and no file is written. Both checks run
+  // so one invocation reports every failure; 2 (unreadable) outranks 1 (violation).
+  const syncStatus = runSyncVersion(["--check"]);
   const sectionStatus = checkSection(version);
-  if (sectionStatus !== 0) return sectionStatus;
+  const status = Math.max(syncStatus, sectionStatus);
+  if (status !== 0) return status;
   process.stdout.write(
     "release:prepare: version " + version +
     " is ready — lockstep is clean and CHANGELOG.md has its section\n",
