@@ -2,7 +2,7 @@
 
 > 只读调研 + 本地调研分支；未推送、未开 PR、未合并。基线 `main` `f32eeedd`（2026-12-26）。
 >
-> 调研方式：主线程直接核查仓库（`git grep`、`git log`、`git show`、读文件）+ 2 轮串行 atomcode 联网调研（`atomcode-research-1.md`、`atomcode-research-2.md`）+ 5 个只读子代理（已派发，调研时仍在 worker 队列排队；本报告的事实以主线程直接核查和 atomcode 联网调研为准）。
+> 调研方式：主线程直接核查仓库（`git grep`、`git log`、`git show`、读文件）+ 2 轮串行 atomcode 联网调研（`atomcode-research-1.md`、`atomcode-research-2.md`）+ 5 个只读子代理（文档/历史、测试、脚本/评测、git 先例、残留审计，报告已并入本文；另有 1 个 fresh 机器子代理因组织无 Capy credits 暂停，未使用其结论）。
 >
 > 引用按仓库规则 #420 写「文件路径 + 章节标题 / 符号名 / 测试名」，不写行号。
 
@@ -72,7 +72,10 @@
 | `docs/antigravity-integration.md` | 开头段、§ 5 Hooks 的 PreToolUse 行与 pending staging 段、§ 6 Antigravity IDE | `anysearch-pending.jsonl` → `ans-pending.jsonl`；`anysearch.mdc` → `ans.mdc` |
 | `docs/per-platform-verification.md` | § Antigravity (no SessionStart) 清单 | `.antigravity/rules/anysearch.mdc` → `.antigravity/rules/ans.mdc` |
 | `docs/domains.md` | § Where Domain Files Live、§ Related Docs | 删 `<project>/domains/` 旧回退句；链接说明去掉「project `domains/` migration」 |
+| `docs/limitations.md` | § Known limitations（`rag.adapter = "fts"` 条） | 删「and the pre-#323 roots while they exist」；保留 `scripts/ship-gate.mjs` 的 `stepDocClaims` 断言的固定短语「request-level deadline (4s counted from the moment the request fans out)」 |
 | `apps/plugin/AGENTS.md` | Project-scoped routes 段 | 删「a project that still has the pre-#323 `.anysearch/config.toml` counts too」句 |
+
+可选（A 可改、B 可留）：`docs/ans-layout.md` 开头「Earlier versions split state across `~/.anysearch` and `~/.anysearch-cli`…」是历史语境句，不是教用户旧路径；`docs/ans-layout.md` § Where Each File Lives 的 `.install-migrations/` 行属于 #311，保留。
 
 **历史记录（不改）**：
 
@@ -82,7 +85,8 @@
 | `docs/acceptance-267.md` | D14 的 `~/.anysearch` | 时点验收记录；`docs/acceptance-312.md` 的事后注记先例是「当时跑出来的结论没改，这里只补范围」 |
 | `docs/acceptance-312.md` | 无旧数据名（只有 `anysearch-cli` 包名） | 历史验收记录，保留 |
 | `docs/eval/*` | 无旧数据名（只有外部域名 `api.anysearch.com`） | 评测证据；`docs/agents/eval-evidence.md` 写「Once an evidence card lands, do not rewrite its evidence」；`docs/agents/gate-rules.md` 写 `docs/eval/` 是 evaluation evidence，不算 documentation |
-| `docs/research/*` | 无旧数据名（只有外部域名 `api.anysearch.com`） | 归档调研记录，保留 |
+| `docs/research/*` | 9 个基线文件 0 处旧数据文件名（只有外部域名 `api.anysearch.com` 和仓库路径）；`docs/research/windows-acl-owner-only.md` § What this means for #711 有一句 pre-#323 roots 描述（无旧数据名字面） | 归档调研记录，保留 |
+| `docs/release-notes/0.0.3.md` | 0 处旧数据名 | 历史发布记录，保留 |
 | `scripts/test/fixtures/docs-hygiene/*-ce90ad60.md` | `readme-en-dirty-ce90ad60.md` 的 `ANYSEARCH_MODEL_CACHE` | 历史脏夹具；测试名就是「historical dirty fixture (ce90ad60) catches Design:, CJK, and issue numbers」，改了就失去历史回归意义 |
 | `GLOSSARY.md` | `_Avoid_` 的 `.anysearch`、`.anysearch-cli` | 反词表，用来提醒不要用旧名字；不是过时文档，保留（可选：是否把 `anysearch.db` 也加进 `_Avoid_`，见 § 8） |
 
@@ -113,6 +117,25 @@
 | `apps/mcp/test/summary-rebuild-mcp.test.ts` | M5 的 `ANYSEARCH_MODEL_CACHE` → `ANS_MODEL_CACHE`（含 skip 文案）；4 处临时库名 `anysearch.db` → `ans.db` |
 | `packages/retriever/test/redact.test.ts` | `keepEnvNames` 可选里的 `ANYSEARCH_MODEL_CACHE` → `ANS_MODEL_CACHE` |
 
+**因 #1079 删 `<project>/domains` 读回退而会红的 4 个测试**（不写旧数据文件名，所以不在 13 个里）：
+
+- `apps/cli/test/domain-search-dirs.test.ts` 的 `a user project inside the checkout keeps its own domains dir`
+- `packages/store/test/url-policy.test.ts` 的 `domainTomlPath: no dirs falls back to the cwd convention`
+- `apps/plugin/test/project-scope.test.ts` 的 `plugin server: recall, index and policy require the explicit project` 的 policy 段
+- `apps/plugin/test/post-work.test.ts` 的 `real service: /index settles before the answer, /policy's audit behind it` 的 policy 审计段
+
+另有 3 个文件夹具仍写旧 `<project>/domains/default.toml`，测试不会红但属于旧路径残留：`apps/plugin/test/policy.test.ts`、`apps/plugin/test/url-gate-policy.test.ts`、`apps/plugin/test/golden.test.ts`。
+
+**测试细节 / 风险**：
+
+- `apps/plugin/test/antigravity-contract.test.ts` 有 2 处、`apps/plugin/test/plugin.test.ts` 有 2 处旧名断言会「空转通过」，必须改到新名。
+- `packages/embedding/test/embedding.test.ts` test 6 目前只清 `ANYSEARCH_MODEL_CACHE`；改名后要同时清 `ANS_MODEL_CACHE`，否则运行环境里已有 `ANS_MODEL_CACHE` 时第一条断言会红。
+- `packages/retriever/test/redact.test.ts` 改 `ANS_MODEL_CACHE` 时保留 `ANYSEARCH_*` 覆盖（如 `ANYSEARCH_API_KEY` 仍是真实外部 provider 变量）。
+- `apps/plugin/test/capability-drift.test.ts` 对比 HEAD，不是工作树；改 `apps/plugin/AGENTS.md` 后要先 commit 才能过。
+- `apps/cli/src/host-wiring/verify/index.ts` 的 `isolatedEnv()` 和 `apps/plugin/test/server-sandbox.ts` 的 `serverSandbox()` 保持全摘 `ANS_*`（`verify.test.ts` / `server-sandbox.test.ts` 钉住），不要为 M5 改它们；M5 的例外只加在 `scripts/preflight-test.mjs` 的 `makeTestHome()`。
+- `apps/cli/test/e2e.test.ts` 跑构建后的 `dist/`，`apps/plugin/test/antigravity-contract.test.ts` 跑构建后的 `dist/hooks/adapters/antigravity.cjs`；改源码后先 build 再跑。
+- `apps/cli/test/e2e.test.ts` 的 `the old project-level domains dir stays unused` 负向断言保留；`apps/cli/test/doctor-host.test.ts` 的 `/缺列（旧库）/` 属于 #310，保留。
+
 **41 个只把 `anysearch.db` 当临时库名的测试文件**（共 111 处；改不改都能跑，A 顺手统一）：
 
 `apps/cli/test/abstain.test.ts`、`apps/cli/test/chat-credentials.test.ts`、`apps/cli/test/doctor-host.test.ts`、`apps/cli/test/doctor-live.test.ts`、`apps/cli/test/doctor.test.ts`、`apps/cli/test/e2e.test.ts`、`apps/cli/test/host-wiring/doc-guard-coexistence.test.ts`、`apps/cli/test/host-wiring/host-registry.test.ts`、`apps/cli/test/task-budget-wiring.test.ts`、`apps/cli/test/upgrade-command.test.ts`、`apps/cli/test/upgrade-entry.test.ts`、`apps/cli/test/upgrade-finish.test.ts`、`apps/mcp/test/ans-chat-cancellation.test.ts`、`apps/mcp/test/ans-chat-config-gap.test.ts`、`apps/mcp/test/ans-chat-credential-fault.test.ts`、`apps/mcp/test/ans-chat-redaction.test.ts`、`apps/mcp/test/ans-chat-research-ledger.test.ts`、`apps/mcp/test/ans-chat-task-budget.test.ts`、`apps/mcp/test/coldstart-race.test.ts`、`apps/mcp/test/config-llm.test.ts`、`apps/mcp/test/credential-refresh.test.ts`、`apps/mcp/test/engine-reuse.test.ts`、`apps/mcp/test/mcp-process.test.ts`、`apps/mcp/test/session-lock-recovery.test.ts`、`apps/mcp/test/shutdown.test.ts`、`apps/mcp/test/upgrade-refusal.test.ts`、`apps/plugin/test/post-work.test.ts`、`apps/plugin/test/server-sandbox.ts`、`packages/kernel/test/chat-session-register.test.ts`、`packages/kernel/test/host-engine.test.ts`、`packages/kernel/test/memory-archive-recall.test.ts`、`packages/kernel/test/pi-runtime.test.ts`、`packages/kernel/test/pi-session-recovery.test.ts`、`packages/store/test/coldstart-locks.test.ts`、`packages/store/test/coldstart-race.test.ts`、`packages/store/test/db-perms.test.ts`、`packages/store/test/eval-gate.test.ts`、`packages/store/test/eval-switch-state-fixes.test.ts`、`packages/store/test/eval-switch-state.test.ts`、`packages/store/test/upgrade-gate.test.ts`、`scripts/test/preflight-cli.test.mjs`。
@@ -133,16 +156,25 @@
 | `scripts/dsh-approval-acceptance.mjs` | 3 处临时库名 `anysearch.db` → `ans.db` |
 | `scripts/recall-acceptance.mjs` | 1 处临时库名 `anysearch.db` → `ans.db` |
 | `scripts/test/preflight-cli.test.mjs` | 1 处临时库名 `anysearch.db` → `ans.db` |
-| `scripts/preflight-test.mjs` | `makeTestHome()` 目前删掉所有 `/^ans_/i` 环境变量；`ANS_MODEL_CACHE` 改名后会被删，导致 `apps/mcp/test/summary-rebuild-mcp.test.ts` 的 M5 在 pre-push / `--full` 下永远 skip。要在 `makeTestHome()` 里保留 `ANS_MODEL_CACHE`（或把它排除出剥离名单），并补一条测试钉住 |
+| `scripts/preflight-test.mjs` | `makeTestHome()` 目前删掉所有 `/^ans_/i` 环境变量；`ANS_MODEL_CACHE` 改名后会被删，导致 `apps/mcp/test/summary-rebuild-mcp.test.ts` 的 M5 在 pre-push / `--full` 下永远 skip。要在 `makeTestHome()` 里保留 `ANS_MODEL_CACHE`（或把它排除出剥离名单），更新上方 Design 注释，并补一条测试钉住 |
+| `.gitignore` | `.anysearch/`、`.anysearch-cli/` 上方「升级期间还会读」注释过期；`.antigravity/rules/anysearch.mdc` 注释随 #1078 更新 |
+| `packages/store/src/eval/cli.ts` | `advanceSwitch` 附近注释 `~/.ans/anysearch.db` → `ans.db` |
 | `scripts/ship-gate.mjs` | 通过 `ans-home.mjs` 的 `ansDbPath` 自动跟着变；没有直接旧数据名。`ANYSEARCH_FAIL_OPEN` 是地图 #1068「Not yet specified」里的死名字，不在 #1081 |
 | `scripts/install-smoke.mjs` | 没有旧数据文件名；`@anysearch-cli/*` 包名是 F 地图范围，不碰 |
 | `scripts/check-docs-hygiene.mjs` | 文档守卫；改完文档后跑 `node scripts/check-docs-hygiene.mjs` 验证 |
 | `scripts/check-docs-install.mjs` / `check-skills.mjs` / `check-workflows.mjs` / `check-url-policy.mjs` / `check-version-lockstep.mjs` | 没有旧数据文件名；改完文档/脚本后照常跑 |
 
+补充：
+
+- `scripts/installed-acceptance.mjs` F 段（#310 旧库迁移前备份）保留；I/J 段（#311）范围外。
+- CI：11 个 workflow 与 `.github/actions/setup/action.yml` 没有旧数据名；`ci.yml` 只出现外部域名注释和 `@anysearch-cli/*` 包名。`scripts/test/*.test.mjs` 里只有 `scripts/test/preflight-cli.test.mjs` 的 1 处临时 `anysearch.db`，没有测试断言旧名字或旧兼容。
+- 门禁落地要改：`scripts/preflight-test.mjs` 的 `gateGroups()` 加 shared 组、`.github/workflows/ci.yml` 加一步、新增 `scripts/test/check-old-names.test.mjs`；可照 `scripts/check-url-policy.mjs`（`git ls-files` 全仓 + `ANS_CHECK_URL_POLICY_ROOT`）或 `scripts/check-docs-hygiene.mjs`（`--base` diff + `ANS_CHECK_DOCS_HYGIENE_ROOT`）写。
+
 ### 2.5 评测数据
 
 - `docs/eval/*`：0 处旧数据文件名；只出现外部域名 `api.anysearch.com`（如 `docs/eval/ip-corpus-probe-2026-11-07.md`、`docs/eval/ip-patent-probe-2026-12-26.md`、`docs/eval/vertical-domain-contract-2026-09-25.md`）。
-- `docs/research/*`：0 处旧数据文件名；只出现外部域名 `api.anysearch.com` 和仓库路径 `D:\Aworker\anysearch-cli`。
+- `docs/research/*`：9 个基线文件 0 处旧数据文件名；只出现外部域名 `api.anysearch.com` 和仓库路径 `D:\Aworker\anysearch-cli`。`docs/research/windows-acl-owner-only.md` § What this means for #711 有一句 pre-#323 roots 描述（无旧数据名字面），是历史调研记录，保留。
+- `docs/release-notes/0.0.3.md`、`docs/acceptance-312.md`：0 处旧数据名。
 - `eval-golden.json`、`eval-badcases.json`、`eval-looks.json`、`packages/store/eval-baseline.json`、`packages/store/eval-quarantine*.json`：0 处旧数据文件名。
 - 唯一带旧名的是历史夹具 `scripts/test/fixtures/docs-hygiene/readme-en-dirty-ce90ad60.md` 的 `ANYSEARCH_MODEL_CACHE`；它是历史脏夹具，保留。
 - 结论：**评测数据不需要改**；`docs/eval/` 证据卡按 `docs/agents/eval-evidence.md` 不可改写。
@@ -152,7 +184,7 @@
 | 夹具 | 旧名字 | 处理 |
 | --- | --- | --- |
 | `scripts/test/fixtures/docs-hygiene/readme-en-dirty-ce90ad60.md` | `ANYSEARCH_MODEL_CACHE` | 历史脏夹具，保留 |
-| `packages/store/fixtures/pathlint/red.md` | `~/.anysearch-cli/session` | live fixture；每一行都必须触发 pathlint 违规。改成 `~/.ans/session` 仍然是 tilde 路径违规，可选改（推荐顺手改，减少旧名残留）；不改也不影响测试 |
+| `packages/store/fixtures/pathlint/red.md` | `~/.anysearch-cli/session` | **孤儿夹具**：`3f85fee8` 删了 `packages/store/test/ship-gate-pathlint.test.mjs`、`scripts/ship-gate-pathlint-detect.mjs`、`scripts/ship-gate-pathlint.config.json`，但留下 `packages/store/fixtures/pathlint/{red,green}.md`，全仓无读者。A 可顺手删整个 `pathlint/` 或改 `~/.ans/session`；B 可留 |
 | `packages/store/fixtures/pathlint/green.md` | 无 | 保留 |
 
 ### 2.7 范围外（不要误伤）
@@ -188,6 +220,21 @@
 - `CHANGELOG.md` 顶部 #1024 条目：「**`CHANGELOG.md`**：只加本段 `Unreleased`；旧条目和版本段未改。」→ 历史 CHANGELOG 不改。
 - `docs/acceptance-312.md` § 二 事后注记：「当时跑出来的结论没改，这里只补范围。」→ 历史验收记录只追加注记，不改原文。
 - `docs/agents/issue-tracker.md` / 地图 #1068 Notes：调研结论放本地 `research/<name>` 分支，票里只留指针；不推送、不开 PR、不合并。
+
+### 3.3 补充先例（子代理 git 调研）
+
+- #424 / PR #434（`bd5e4cc1`）删 Cursor：CHANGELOG 新段写「旧条目照旧提 Cursor：那是当时发布记录，不回改」。
+- #428 / PR #443（`25f440d4`）：带日期的历史记录 `docs/eval/ip-corpus-probe-2026-11-07.md` 不回改。
+- #238 / PR #247（`1982c346`）：历史记录改措辞但版本号、日期、命令、配置键、文件路径、issue 号原样保留。
+- #665 / PR #708（`9eff4310`）：证据卡只修坏指针/过时句，不改证据。
+- #507 / PR #524（`68486618`）：`docs/acceptance-312.md` 只加事后注记「当时跑出来的结论没改，这里只补范围」。
+- #878 / PR #884（`7e2c9824`）：`docs/acceptance-267.md` 可修失效命令，结论不改。
+- #88 / PR #98（`f42809e4`）：过期 CHANGELOG 节加横幅说明，事实不改。
+- #1014 / #1015 / #1016 决定：不重写历史 CHANGELOG/旧证据卡、不加 superseded 指针；registry 追加状态更新；旧快照补范围用带日期事后注记/新卡。
+- #862 / PR #866（`cc2102b0`）+ `cffcfcc0`：`shouldAllowUrl` 代码引用清零，CHANGELOG 历史记录保留。
+- #311 / PR #342（`deba698b`）、#301 / PR #333（`029fcf69`）：迁移对象本身的旧名字保留；#1079 已把 #311/#301 划出本票。
+- ADR 拆除 `5593fe05`：`docs/adr/` 104 → 0，不留档；后续 `3e03e19b` 在证据卡加注「ADR 编号是历史名，不再解析」；机械删 CHANGELOG 的 ADR 字样留下空括号，后由 `9ed94aa1` 清理——教训是历史引用保留名字 + 加注，不机械擦除。
+- #1015 的文档边界：「只在确实过期时改」针对的是文档；先例里没有把现行测试临时名当历史记录保留的做法。
 
 ---
 
@@ -259,6 +306,8 @@
 | 先例 | #323、#796、#1042、#1039 都是现行面跟着改、历史面保留 | 没有找到「只改断言、临时名不动」的明确先例 |
 | 联网调研 | 符合「运行面清干净 + 历史面保留 + 门禁防回流」 | 运行面仍留旧名，不符合「代码面归零」 |
 
+**残留数字（子代理审计）**：7 个旧名字基线共 93 文件 / 376 处（lockfile 0）。`.anysearch` 原始 68 文件 / 402 处，其中真旧目录/旧路径 23 文件 / 149 处（含 `.anysearch-cli` 16 文件 / 50 处），其余 123 处是外部域名、130 处是属性访问/宿主槽位/展开语法。`anysearch.db.pre-migration` 字面 0 处；实际备份命名是 `<dbPath>.pre-migration.db` / `.json`。A 最佳情况（源码注释/帮助/错误文案、`.gitignore`、pathlint 夹具也改）剩 5 文件 / 28 处：`CHANGELOG.md` 20、`docs/acceptance-267.md` 1、`scripts/test/fixtures/docs-hygiene/readme-en-dirty-ce90ad60.md` 1、`GLOSSARY.md` `_Avoid_` 2、`scripts/installed-acceptance.mjs` `strayLegacy` 4；B 最佳情况 52 文件 / 152 处。若 A 不纳入源码注释/帮助/错误文案、`.gitignore`、pathlint 夹具，A 残留 23 文件 / 50 处。`docs/research/windows-acl-owner-only.md` 的 pre-#323 描述不含旧数据名字面，不计入这 376 处。
+
 **推荐 A 的理由**：
 
 1. **先例一致**：#323 改 `.anysearch` → `.ans` 时，现行文档、测试、脚本、GLOSSARY `_Avoid_` 都跟着改；历史 CHANGELOG 里故意指旧路径的句子保持不动；Unreleased 段同步更新。A 就是这套做法的延续。
@@ -298,7 +347,9 @@
 - `docs/antigravity-integration.md`：`anysearch-pending.jsonl` → `ans-pending.jsonl`；`anysearch.mdc` → `ans.mdc`；顶层 `anysearch` hook 组名保留（E 范围）。
 - `docs/per-platform-verification.md`：`.antigravity/rules/anysearch.mdc` → `.antigravity/rules/ans.mdc`。
 - `docs/domains.md`：删 `<project>/domains/` 旧回退句；Related Docs 链接说明更新。
-- `apps/plugin/AGENTS.md`：删 pre-#323 `.anysearch/config.toml` 句；保留 `## Capabilities` / `## Fail-open` / `## Namespace conventions` 等被 `capability-table.test.ts` / `capability-drift.test.ts` 检查的段落。
+- `docs/limitations.md`：§ Known limitations 的 `rag.adapter = "fts"` 条删「and the pre-#323 roots while they exist」；保留 `scripts/ship-gate.mjs` 的 `stepDocClaims` 固定短语。
+- `apps/plugin/AGENTS.md`：删 pre-#323 `.anysearch/config.toml` 句；保留 `## Capabilities` / `## Fail-open` / `## Namespace conventions` 等被 `capability-table.test.ts` / `capability-drift.test.ts` 检查的段落；改完先 commit 再跑 `capability-drift.test.ts`。
+- 可选：`docs/ans-layout.md` 开头「Earlier versions split state across `~/.anysearch` and `~/.anysearch-cli`…」历史语境句可改写（A）或保留（B）；`.install-migrations/` 行属于 #311，保留。
 
 **不改**：
 
@@ -322,6 +373,8 @@
 - `packages/store/test/ans-layout.test.ts`：整文件删。
 - `config-llm-status.test.ts` / `config-llm-write.test.ts` / `chat-config-fault.test.ts` / `recall-http-scope.test.ts`：删旧布局用例。
 
+**4 个 domains 回退测试**：`apps/cli/test/domain-search-dirs.test.ts`、`packages/store/test/url-policy.test.ts`、`apps/plugin/test/project-scope.test.ts`、`apps/plugin/test/post-work.test.ts` 的旧 `<project>/domains` 夹具改到 `.ans/domains`；3 个旧夹具文件 `apps/plugin/test/policy.test.ts`、`url-gate-policy.test.ts`、`golden.test.ts` 建议顺手改。
+
 **41 个临时库名文件**：按 § 2.3 列表把 `anysearch.db` 改成 `ans.db`（111 处）；`apps/plugin/test/server-sandbox.ts` 的注释和 `durableDb` 一起改；`packages/store/test/eval-gate.test.ts` 的注释一起改。建议按包分批提交，便于 review。
 
 **不受影响、不要误删**：
@@ -339,6 +392,9 @@
 - `scripts/preflight-test.mjs`：`makeTestHome()` 保留 `ANS_MODEL_CACHE`；补测试（可在 `scripts/test/preflight-cli.test.mjs` 里断言 `ANS_MODEL_CACHE` 不被剥离、其他 `ANS_*` 仍被剥离）。
 - `scripts/ship-gate.mjs`：通过 `ans-home.mjs` 自动跟随；`ANYSEARCH_FAIL_OPEN` 不在本票。
 - `scripts/install-smoke.mjs`：无旧数据名；包名不碰。
+- `.gitignore`：删/改 `.anysearch/`、`.anysearch-cli/` 的「升级期间还会读」注释；`.antigravity/rules/anysearch.mdc` 注释随 #1078 更新。
+- `packages/store/src/eval/cli.ts`：注释 `~/.ans/anysearch.db` → `ans.db`。
+- `scripts/installed-acceptance.mjs` F 段保留；I/J 段（#311）范围外。
 - 文档守卫：改完跑 `node scripts/check-docs-hygiene.mjs`、`node scripts/check-docs-install.mjs`、`node scripts/check-skills.mjs`、`node scripts/check-workflows.mjs`、`node scripts/check-url-policy.mjs`、`node scripts/check-version-lockstep.mjs`。
 
 ### 6.4 评测数据与夹具
@@ -366,7 +422,7 @@
   - 扫描旧名：`anysearch.db`、`anysearch-pending.jsonl`、`anysearch.mdc`、`ANYSEARCH_MODEL_CACHE`、`.anysearch/`、`.anysearch-cli/`、`~/.anysearch`、`~/.anysearch-cli`（注意排除 `api.anysearch.com`、`www.anysearch.com`、属性访问 `*.anysearch`、包名 `@anysearch-cli/*`、宿主槽位 `mcpServers.anysearch` 等范围外名字）。
   - 白名单：`CHANGELOG.md`、`docs/acceptance-267.md`、`docs/acceptance-312.md`、`docs/eval/**`、`docs/research/**`、`scripts/test/fixtures/docs-hygiene/*-ce90ad60.md`、`GLOSSARY.md` 的 `_Avoid_` 行、`packages/store/fixtures/pathlint/red.md`（若保留）、`scripts/installed-acceptance.mjs` 的 `strayLegacy` 行、旧兼容删除前的过渡期可临时加 `packages/store/src/ans-layout.ts` / `ans-paths.ts` 等（删除后从白名单移除）。
   - 自检：故意埋一个旧名，扫不出来就 exit 2；白名单只减不增（ratchet）。
-  - 纳入 `pnpm gate` / CI `check-build`；先以 `scripts/test/check-old-names.test.mjs` 自测。
+  - 纳入 `pnpm gate` / CI `check-build`；先以 `scripts/test/check-old-names.test.mjs` 自测。落地要改 `scripts/preflight-test.mjs` 的 `gateGroups()`（加 shared 组）、`.github/workflows/ci.yml`（加一步）；可照 `scripts/check-url-policy.mjs`（`git ls-files` 全仓 + `ANS_CHECK_URL_POLICY_ROOT`）或 `scripts/check-docs-hygiene.mjs`（`--base` diff + `ANS_CHECK_DOCS_HYGIENE_ROOT`）写。
 - 如果不想新增脚本，至少把 `git grep` 审计写进实现票的验收步骤；但门禁能防「从旧文档复制粘贴」回流，符合 atomcode 第二轮调研的成熟做法。
 
 ---
@@ -387,9 +443,10 @@
    - `pnpm -C packages/kernel test`
    - `pnpm -C packages/embedding test`
    - `pnpm -C packages/retriever test`
-   - `pnpm -C apps/cli test`
+   - `pnpm -C apps/cli build` 后再 `pnpm -C apps/cli test`（`e2e.test.ts` 跑 `dist/`）
    - `pnpm -C apps/mcp test`
-   - `pnpm -C apps/plugin test`
+   - `pnpm -C apps/plugin build` 后再 `pnpm -C apps/plugin test`（`antigravity-contract.test.ts` 跑 `dist/hooks/adapters/antigravity.cjs`）
+   - `node scripts/installed-acceptance.mjs`（H/H2/H3 删除后）
    - `pnpm gate`（或按 `docs/agents/gate-rules.md` 的 push/merge 门禁；`@anysearch-cli/store` 单包约 4m15s，工具超时设 0 或 ≥ 600s/900s）
    - `git grep -n -E 'anysearch\.db|anysearch-pending\.jsonl|anysearch\.mdc|ANYSEARCH_MODEL_CACHE'` 审计：只剩历史记录/夹具/白名单。
    - `git grep -n -E '\.anysearch(-cli)?([^A-Za-z0-9_.-]|$)'` 审计：排除外部域名/属性访问/包名后，只剩历史记录/夹具/白名单。
@@ -415,4 +472,4 @@
 - 相关票：#1068（地图）、#1069（名字盘点）、#1070（命名历史）、#1071（影响面）、#1072（CLI 命名联网调研）、#1078（改名范围）、#1079（兼容删除程度）、#1080（新名字）、#1081（本票）。
 - 前序调研分支：`research/anysearch-names-inventory`、`research/anysearch-naming-history`、`research/anysearch-rename-blast-radius`、`research/cli-data-naming-conventions`、`research/anysearch-rename-scope-1078`、`research/compat-removal-depth`。
 - 联网调研原始记录：`C:\Users\Administrator\.capy\work\issue-1081\atomcode-research-1.md`、`atomcode-research-2.md`（本地工作目录，不在仓库内）。
-- 子代理：5 个只读子代理已派发（文档/历史、测试、脚本/评测、git 先例、残留审计），调研时仍在 worker 队列排队；本报告未引用其未产出的结论。
+- 子代理报告（已完成，已并入本文）：`C:\Users\Administrator\.capy\work\issue-1081\subagent-docs-history.md`、`subagent-tests.md`、`subagent-scripts-eval.md`、`subagent-git-precedents.md`、`subagent-residual-audit.md`。另有 1 个 fresh 机器子代理（评测证据规则）因组织无 Capy credits 暂停，未使用其结论。
