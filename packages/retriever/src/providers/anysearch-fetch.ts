@@ -8,7 +8,7 @@
 // 图片、音视频、Office、压缩包、流媒体、播放列表等还是读不了，就是后一种，交给
 // 下一家。
 //
-// Design: 适配器不设格式闸门、行为透传上游 — 上游格式集合会变，本地闸门只会跟它漂移。
+// Design: 不设格式闸门，上游回包直接当结果 — 格式清单会变，本地闸门只会和上游漂移。
 
 import { classifyProviderError, providerErrorClassOf, providerErrorText } from "../contract";
 import { FETCH_ARM_FAULT_CLASSES, FETCH_PAGE_MAX_CHARS, isCallDeadlineAbort, pageFault, type FetchEnvelope, type FetchFailure, type FetchPage, type FetchProvider, type FetchRequest } from "../fetch-contract";
