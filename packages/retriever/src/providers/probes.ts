@@ -1,7 +1,7 @@
 // 免费面探针：一次不花钱的调用，只回答「这把 key 好不好」和路上看到的事实。
 //
 // 一家的免费面只有一条：
-//  tavily     GET /usage             好 key 200 + 用量；坏 key 401；套餐满 432
+//  tavily     GET /usage             好 key 200 + 用量；坏 key 401；套餐满 432/433
 //  exa        POST /search 空体 {}    好 key 400 INVALID_REQUEST_BODY；坏 key 401
 //  anysearch  initialize + tools/list + 空参数 tools/call
 //                                    好 key isError「query is required」；坏 key invalid_api_key
@@ -130,10 +130,10 @@ export async function probeTavily(input: ProbeInput): Promise<ProbeOutcome> {
   } catch (error) {
     return networkOutcome(error, undetectable);
   }
-  if (resp.status === 432) {
-    // 套餐用尽的回包是纯文本 HTTP 432。状态落在 4xx 里，但意思不是「请求写错了」，
-    // 是「额度没了」—— key 本身是好的。
-    return { auth: "ok", undetectable, problem: { class: "quota-exhausted", status: 432 } };
+  if (resp.status === 432 || resp.status === 433) {
+    // 套餐用尽或 PAYG 限额的回包是纯文本 HTTP 432/433。状态落在 4xx 里，但意思
+    // 不是「请求写错了」，是「额度没了」—— key 本身是好的。
+    return { auth: "ok", undetectable, problem: { class: "quota-exhausted", status: resp.status } };
   }
   if (!resp.ok) return httpOutcome(resp.status, body, undetectable);
   const usage = parseTavilyUsage(body);

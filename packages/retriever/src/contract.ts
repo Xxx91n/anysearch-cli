@@ -250,7 +250,7 @@ const CLAUSE_GAP = "[^，。,.\\n]";
 // counts as a quota wall when a quota context word is nearby; otherwise
 // CHINESE_THROTTLE_TEXT treats it as a transient throttle.
 const QUOTA_EXHAUSTED_TEXT = [
-  "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits",
+  "exceeds your plan|usage limit|quota exceeded|quota exhausted|quota reached|quota limit exceeded|exceeded your quota|insufficient credits|out of credits|pay[- ]as[- ]you[- ]go limit|paygo (?:limit|usage)",
   `(?:余额|额度|配额|次数)${CLAUSE_GAP}{0,10}[，,]?${CLAUSE_GAP}{0,10}(?:用完|用尽|耗尽|不足|上限|超限|超出)`,
   `${QUOTA_CONTEXT_TEXT}[，,]?${CLAUSE_GAP}{0,12}${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}`,
   `${CHINESE_FREQUENCY_TEXT}${CLAUSE_GAP}{0,4}${CHINESE_FREQUENCY_LIMIT_TEXT}${CLAUSE_GAP}{0,12}[，,]?${QUOTA_CONTEXT_TEXT}`,
@@ -267,7 +267,10 @@ const PROVISIONING_REPLY_RE = new RegExp(PROVISIONING_REPLY_TEXT, "i");
 
 // Tavily's keyless cap: @tavily/core raises TavilyKeylessLimitError and keeps
 // the cap kind on the error object (capType), never in the message body.
-const KEYLESS_CAP_RE = /TavilyKeylessLimitError|daily_cap_reached/i;
+// providerErrorText writes any capType string into the text, so match the
+// known cap values themselves and never a bare `capType=`.
+const KEYLESS_CAP_RE =
+  /TavilyKeylessLimitError|(?:hourly|daily|monthly)_cap_reached|api_key_required|abuse_blocked|unsupported_endpoint|service_unavailable/i;
 
 // Class all providers share. The type and the declaration check in
 // providerErrorClassOf read the same list, so a declared class can only be one
@@ -330,10 +333,15 @@ export function isExplicitAuthFault(cls: ProviderErrorClass): boolean {
 // elsewhere would move its lastIndex, and the next matchAll would start
 // mid-string and lose codes — silently.
 const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
+// @tavily/core 0.7.14 stringifies its own HTTP status as `${status} Error: ...`
+// in the message; native Error#toString prepends the error name
+// ("Error: 503 Error: ..."). Anchored to the start only: a `503 Error:` inside
+// upstream body text is not a status the SDK wrote.
+const SDK_STATUS_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*: )?(\d{3}) Error:/;
 
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself.
-const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests";
+const ENGLISH_THROTTLE_TEXT = "rate.?limit|too many requests|excessive requests";
 // Chinese throttle wording: bare 限流, an action word near 频繁 (up to 4/2
 // connector characters such as 过于/太/很/地, never crossing punctuation or a
 // newline), or an optional action word with 频率/频次 + 过高/太快/超限/限制.
@@ -374,6 +382,8 @@ export function readProviderError(errText: string, providerErrorClass?: Provider
   // into the text as `status=<n>`; read that form too, not just "HTTP 403".
   const codes = new Set<string>();
   for (const m of t.matchAll(STATUS_CODE_RE)) codes.add(m[1]);
+  const sdkPrefix = SDK_STATUS_PREFIX_RE.exec(t);
+  if (sdkPrefix) codes.add(sdkPrefix[1]);
   const statusOf = (code: string) => http(code) || codes.has(code);
   // The structured status for a whole family (`status=500` is a 5xx).
   const statusFamily = (lead: string) => {
@@ -386,19 +396,27 @@ export function readProviderError(errText: string, providerErrorClass?: Provider
   // credits. Only the structured challenge marks say which.
   const x402Challenge = /X402_PAYMENT_REQUIRED|x402Version|maxTimeoutSeconds/i.test(t);
   if (/SessionExpiredError|session terminated/i.test(t)) return { cls: "session-expired", rateLimit: false };
+  // Design: the keyless cap outranks bare 401/403 (the same envelope can carry
+  // a status), while an explicit auth fault still outranks AnySearch's
+  // provisioning reply. Structured status forms decide what the SDK kept; the
+  // anchored `${status} Error:` prefix recovers the status the SDK only
+  // stringified at the message start; the word rules below are the fallback
+  // when 0.7.14 drops the status entirely.
+  if (KEYLESS_CAP_RE.test(t)) return { cls: "free-quota-exhausted", rateLimit: false };
   if (statusOf("401") || statusOf("403") || x402Challenge || /invalid_api_key|invalid api key|unauthorized|forbidden/i.test(t)) return { cls: "permanent-auth", rateLimit: false };
-  // Design: an explicit auth fault outranks the free-quota wall, which in turn
-  // outranks the retry shapes.
-  if (KEYLESS_CAP_RE.test(t) || PROVISIONING_REPLY_RE.test(t)) return { cls: "free-quota-exhausted", rateLimit: false };
+  if (PROVISIONING_REPLY_RE.test(t)) return { cls: "free-quota-exhausted", rateLimit: false };
   // Transport/status shapes stay transient even when the body also says quota.
   if (HTTP_5XX_RE.test(t) || statusFamily("5") || NETWORK_FAULT_RE.test(t)) return { cls: "transient", rateLimit: false };
   // English throttle wording is an explicit throttle signal and outranks quota
   // wording ("too many requests: daily quota reached" stays transient).
   if (statusOf("429") || ENGLISH_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
+  // Flex-tier capacity: upstream is busy, retry shortly — same family as 503.
+  if (statusOf("434") || /temporarily unavailable[^.]*high demand|flex tier/i.test(t)) return { cls: "transient", rateLimit: false };
   // The key is valid but the plan is used up: rotating the key or retrying
   // does nothing, the owner must top up; a 402 without the x402 marks is the
-  // keyed request's quota wall.
-  if (is402 || QUOTA_EXHAUSTED_RE.test(t)) return { cls: "quota-exhausted", rateLimit: false };
+  // keyed request's quota wall. 432/433 carry the same meaning when the status
+  // survived.
+  if (is402 || statusOf("432") || statusOf("433") || QUOTA_EXHAUSTED_RE.test(t)) return { cls: "quota-exhausted", rateLimit: false };
   // Chinese throttle wording is checked after quota wording: a quota wall can
   // mention 限流 or 请求频繁 ("本月额度已用完，请求被限流").
   if (CHINESE_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
