@@ -408,8 +408,14 @@ test("highestPreviousTagVersion picks the max other v* tag and excludes the curr
   assert.deepEqual(highestPreviousTagVersion([], "v1.0.0"), { version: null });
   assert.deepEqual(highestPreviousTagVersion(refs.slice(0, 1), "v0.9.0"), { version: null });
 
-  const bad = highestPreviousTagVersion([{ ref: "refs/tags/vnext", object: { type: "commit" } }], "v1.0.0");
-  assert.match(bad.error, /vnext is not v<strict SemVer>/);
+  assert.deepEqual(
+    highestPreviousTagVersion(
+      [{ ref: "refs/tags/vnext", object: { type: "commit" } }, { ref: "refs/tags/v0.1.0", object: { type: "tag" } }],
+      "v1.0.0",
+    ),
+    { version: "0.1.0" },
+    "a v* tag that is not strict SemVer names no version and is skipped",
+  );
   assert.match(highestPreviousTagVersion(null, "v1.0.0").error, /not an array/);
 });
 

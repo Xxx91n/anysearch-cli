@@ -10,6 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveYaml } from "../check-workflows.mjs";
+import { FAMILY_PATTERN } from "../check-runs-verdict.mjs";
 import { fetchTagFacts } from "../tag-gate-facts.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../check-version-rules.mjs", import.meta.url));
@@ -383,14 +384,19 @@ test("tag mode exits 2 when a rule cannot be determined", (t) => {
   assert.equal(noCurrentRef.status, 2, noCurrentRef.stdout + noCurrentRef.stderr);
   assert.match(noCurrentRef.stderr, /the repository tag list has no ref for v1\.2\.3/);
 
-  const badTag = runTag(fixture(t), tagFacts({
+});
+
+test("tag mode skips a v* tag that is not strict SemVer when finding the previous version", (t) => {
+  const facts = tagFacts({
     tags: [
       { ref: "refs/tags/vnext", object: { type: "tag" } },
+      { ref: "refs/tags/v1.2.2", object: { type: "tag" } },
       { ref: "refs/tags/v1.2.3", object: { type: "tag" } },
     ],
-  }));
-  assert.equal(badTag.status, 2, badTag.stdout + badTag.stderr);
-  assert.match(badTag.stderr, /vnext is not v<strict SemVer>/);
+  });
+  const result = runTag(fixture(t), facts);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /passes the five tag version rules/);
 });
 
 test("tag mode exits 2 when gh facts or required inputs cannot be read", (t) => {
@@ -523,6 +529,7 @@ test("release.yml runs check-version-rules --tag as a plain step before wait-on-
   );
   assert.ok(rulesAt >= 0, "release-gate must run check-version-rules --tag");
   assert.equal(steps[rulesAt].uses, undefined, "the tag rules step is a plain run: step");
+  assert.equal(steps[rulesAt].if, undefined, "the tag rules step must be unconditional");
   assert.equal(steps[rulesAt].env?.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
 
   const waitAt = steps.findIndex(
@@ -544,6 +551,7 @@ test("release.yml runs check-version-rules --tag as a plain step before wait-on-
 
   const regexpSteps = steps.filter((step) => typeof step?.with?.["check-regexp"] === "string");
   assert.equal(regexpSteps.length, 1, "release-gate keeps exactly one check-regexp wait step");
+  assert.equal(regexpSteps[0].with["check-regexp"], FAMILY_PATTERN, "check-regexp stays locked to the five families");
   assert.equal(regexpSteps[0].with["running-workflow-name"], "Release");
   assert.ok(waitAt > rulesAt);
   const runText = steps.map((step) => step?.run ?? "").join("\n");

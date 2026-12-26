@@ -62,10 +62,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP"
           cp eval-looks.json "$RUNNER_TEMP/eval-looks.before.json"
 
-      # Design: the five tag rules run here as a plain step before the seven
-      # legs and the eval look, so a bad tag fails in seconds with zero publish
-      # and zero look spent. Facts come from gh api; checkout depth is not
-      # touched and the locked wait/leg/ledger shape below stays as it was.
+      # Design: the five tag rules run as a plain step before the seven legs and the eval look — a bad tag fails in seconds with zero publish and zero look spent, facts come from gh api, checkout depth stays untouched, and the locked wait/leg/ledger shape below is unchanged.
       - name: check the five tag version rules
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

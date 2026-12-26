@@ -55,9 +55,7 @@ export function fetchTagFacts({ repo, sha, runGh = runGhApi }) {
   if (!repo) return { error: "GITHUB_REPOSITORY is empty — cannot tell which repository to ask gh api about" };
   if (!sha) return { error: "GITHUB_SHA is empty — cannot tell which commit the tag names" };
 
-  // Design: one matching-refs call returns every v* tag with its object.type,
-  // so rule 2 (previous tag version) and rule 4 (annotated vs lightweight) read
-  // the same list. --paginate --slurp flattens every page into one array.
+  // Design: one matching-refs call returns every v* tag with its object.type — rule 2 (previous tag version) and rule 4 (annotated vs lightweight) read the same list, and --paginate --slurp flattens every page into one array.
   const tagsRes = readApiJson(
     runGh(["repos/" + repo + "/git/matching-refs/tags/v", "--paginate", "--slurp"]),
     "git/matching-refs/tags/v",
@@ -66,10 +64,7 @@ export function fetchTagFacts({ repo, sha, runGh = runGhApi }) {
   const tags = flattenTagPages(tagsRes.value);
   if (!tags) return { error: "gh api git/matching-refs/tags/v returned an unexpected shape" };
 
-  // Design: GitHub's compare status describes head relative to base. An
-  // ancestor tag must report ahead/identical, which means base=tag sha and
-  // head=main (`<sha>...main`); `main...<sha>` would report behind for the
-  // very ancestor tags this rule is meant to accept.
+  // Design: queried as `<sha>...main` (base=tag sha, head=main) — GitHub's compare status describes head relative to base, so an ancestor tag reports ahead/identical; `main...<sha>` would report behind for the very ancestor tags this rule accepts.
   const compareRes = readApiJson(
     // Pull only `status` through gh's jq so a large compare payload never sits in the step's buffer.
     runGh(["repos/" + repo + "/compare/" + sha + "...main", "--jq", "{status: .status}"]),

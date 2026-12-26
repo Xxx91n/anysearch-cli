@@ -138,7 +138,7 @@ function checkTag() {
   const version = root.version;
   const violations = [];
   const undecidable = [];
-  const record = (rule) => {
+  const collectRuleResult = (rule) => {
     if (!rule) return;
     if (rule.violation) violations.push(rule.violation);
     else if (rule.error) undecidable.push(rule.error);
@@ -149,16 +149,17 @@ function checkTag() {
     violations.push("root package.json: version " + JSON.stringify(version) + " is not strict SemVer");
   } else {
     // Rule 2: strictly greater than the previous v* tag version (current tag excluded).
-    record(previousTagVersionRule({ rootVersion: version, refs: facts.tags, currentTag: refName }));
+    collectRuleResult(previousTagVersionRule({ rootVersion: version, refs: facts.tags, currentTag: refName }));
     // Rule 5: CHANGELOG has the current root version section (same rule as bump mode).
     const section = parseChangelogSection(changelog.text, version);
     if (section.error) violations.push(CHANGELOG_LABEL + ": " + section.error);
   }
   // Rule 3: tagged commit is an ancestor of main.
-  record(tagAncestorRule({ status: facts.compare?.status, currentTag: refName }));
+  collectRuleResult(tagAncestorRule({ status: facts.compare?.status, currentTag: refName }));
   // Rule 4: annotated tag.
-  record(tagTypeRule({ refs: facts.tags, currentTag: refName }));
+  collectRuleResult(tagTypeRule({ refs: facts.tags, currentTag: refName }));
 
+  // Design: a definite violation outranks an undecidable rule — exit 1 tells the maintainer what to fix even if another fact could not be read.
   if (violations.length > 0) {
     for (const message of violations) process.stdout.write("[FAIL] " + message + "\n");
     for (const message of undecidable) process.stderr.write("check-version-rules: CANNOT CHECK: " + message + "\n");

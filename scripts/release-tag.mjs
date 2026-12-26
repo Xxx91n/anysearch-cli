@@ -8,8 +8,8 @@
 // else in the repo reads a tag, so this file is where "the tag names the version we are
 // shipping" lives.
 //
-// Node stdlib only. No CLI: release-gate, sync-version, check-version-rules and
-// tag-gate-facts import these functions directly.
+// Node stdlib only. No CLI: release-gate, sync-version and check-version-rules
+// import these functions directly.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -44,7 +44,7 @@ function compareNumericStrings(left, right) {
 }
 
 /** Parse a strict SemVer into its precedence parts, or null when it is not strict SemVer. */
-export function parseSemVer(value) {
+function parseSemVer(value) {
   if (!isStrictSemVer(value)) return null;
   const withoutBuild = value.split("+")[0];
   const dash = withoutBuild.indexOf("-");
@@ -98,8 +98,8 @@ export function tagNameOf(value) {
  * rerunning the same tag still compares against the tag before it.
  *
  * Returns { version } (null when there is no other v* tag) or { error } when
- * the list is malformed or holds a v* tag that is not `v<strict SemVer>` —
- * guessing past such a tag could pick the wrong "previous" version.
+ * the list is malformed. A `v*` tag that is not `v<strict SemVer>` names no
+ * version and is skipped.
  *
  * @param {Array<{ref: string}|string>} refs GitHub refs (`refs/tags/v1.2.3`)
  * @param {string} currentTag the tag this run is for (`v1.2.3` or full ref)
@@ -117,9 +117,8 @@ export function highestPreviousTagVersion(refs, currentTag = "") {
     if (!name.startsWith("v")) continue;
     if (current && name === current) continue;
     const version = name.slice(1);
-    if (!isStrictSemVer(version)) {
-      return { error: "tag " + name + " is not v<strict SemVer>; cannot tell which tag version came before " + (current || "this tag") };
-    }
+    // Design: a v* tag that is not strict SemVer names no release version — skip it instead of guessing or blocking every release.
+    if (!isStrictSemVer(version)) continue;
     if (highest === null || compareSemVer(version, highest) > 0) highest = version;
   }
   return { version: highest };
