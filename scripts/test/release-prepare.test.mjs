@@ -23,7 +23,19 @@ const MCP_REL = relative(REPO_ROOT, mcpFile(REPO_ROOT));
 const JSON_TARGETS = TARGET_RELS.filter((target) => target.kind === "json");
 const PACKAGE_FILES = JSON_TARGETS.filter((target) => target.rel.endsWith("package.json"));
 const VERSION_PATHS = TARGET_RELS.map((target) => target.rel).sort();
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
+const EXPECTED_VERSION_PATHS = [
+  "apps/cli/package.json",
+  "apps/dsh-plugin/package.json",
+  "apps/mcp/package.json",
+  "apps/plugin/.claude-plugin/plugin.json",
+  "apps/plugin/package.json",
+  "package.json",
+  "packages/embedding/package.json",
+  "packages/kernel/package.json",
+  "packages/retriever/package.json",
+  "packages/retriever/src/providers/provider-facts.ts",
+  "packages/store/package.json",
+];
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -106,10 +118,9 @@ function versionsOf(root) {
 }
 
 test("the repo keeps the accepted version-target layout", () => {
-  assert.equal(TARGET_COUNT, 11);
-  assert.equal(PACKAGE_FILES.length, 9);
-  assert.ok(TARGET_RELS.some((target) => target.rel === PLUGIN_REL));
-  assert.ok(TARGET_RELS.some((target) => target.rel === MCP_REL));
+  assert.deepEqual(VERSION_PATHS, EXPECTED_VERSION_PATHS);
+  assert.ok(VERSION_PATHS.includes(PLUGIN_REL));
+  assert.ok(VERSION_PATHS.includes(MCP_REL));
 });
 
 test("root package.json exposes the release:prepare entry", () => {
@@ -133,11 +144,13 @@ test("write mode updates all version targets, passes lockstep, and prints the ne
   }
 
   const output = result.stdout + result.stderr;
-  assert.match(output, /\d+ files updated to 1\.2\.4/);
+  assert.match(output, new RegExp(TARGET_COUNT + " files updated to 1\\.2\\.4"));
   assert.match(output, /0 violations/);
   assert.match(output, new RegExp(PACKAGE_FILES.length + " package\\.json files"));
   assert.ok(
-    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(quote).join(" ")),
+    result.stdout.includes(
+      "git add " + [...EXPECTED_VERSION_PATHS, "CHANGELOG.md"].map((rel) => "'" + rel + "'").join(" "),
+    ),
     "missing git add command:\n" + result.stdout,
   );
   assert.match(result.stdout, /git commit -m "chore\(release\): 1\.2\.3 → 1\.2\.4"/);
@@ -164,7 +177,7 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stderr, /revert the version files with:/);
   assert.ok(
     result.stderr.includes(
-      "cd " + quote(root) + " && git checkout -- " + VERSION_PATHS.map(quote).join(" "),
+      "cd '" + root + "' && git checkout -- " + EXPECTED_VERSION_PATHS.map((rel) => "'" + rel + "'").join(" "),
     ),
     "missing full rollback command:\n" + result.stderr,
   );
@@ -310,11 +323,12 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   const help = run(root, ["--help"]);
   assert.equal(help.status, 0, help.stdout + help.stderr);
   assert.match(help.stdout, /pnpm release:prepare \[version\]/);
-  // pnpm forwards its "--" separator literally, so a standard form still works.
-  const separatorHelp = run(root, ["--", "--help"]);
-  assert.equal(separatorHelp.status, 0, separatorHelp.stdout + separatorHelp.stderr);
-  const separatorCheck = run(root, ["--", "--check"]);
-  assert.equal(separatorCheck.status, 0, separatorCheck.stdout + separatorCheck.stderr);
-  const doubleSeparator = run(root, ["--", "--", "--help"]);
-  assert.equal(doubleSeparator.status, 0, doubleSeparator.stdout + doubleSeparator.stderr);
+});
+
+test("leading pnpm -- separators are stripped before flags", (t) => {
+  const root = fixture(t);
+  for (const args of [["--", "--help"], ["--", "--check"], ["--", "--", "--help"]]) {
+    const result = run(root, args);
+    assert.equal(result.status, 0, JSON.stringify(args) + ": " + result.stdout + result.stderr);
+  }
 });

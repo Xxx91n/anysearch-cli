@@ -211,7 +211,7 @@ function run(argv) {
     const status = runSyncVersion([version]);
     if (status !== 0) return status;
 
-    // Re-read the target list after sync-version ran so the printed commands name what it wrote.
+    // List the version targets sync-version writes, for the git add and revert commands.
     const versionPaths = versionTargets(ROOT)
       .map((target) => relative(ROOT, target.file))
       .sort();
@@ -244,9 +244,11 @@ function run(argv) {
   return 0;
 }
 
-try {
-  process.exitCode = run(process.argv.slice(2));
-} catch (error) {
-  process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
-  process.exitCode = 2;
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = run(process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
+    process.exitCode = 2;
+  }
 }
