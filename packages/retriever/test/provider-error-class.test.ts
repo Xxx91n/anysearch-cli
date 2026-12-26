@@ -82,6 +82,22 @@ const cases: Array<[string, string]> = [
   ["ExaError: upstream refused (STATUS: 403)", "permanent-auth"],
   ["ExaError: upstream refused (status=4012)", "unknown"],
   ["ExaError: no such route (status: 404)", "permanent-protocol"],
+
+  // #1033: @tavily/core stringifies its own HTTP status at the message start
+  // ("${status} Error: {...}"); native Error#toString adds the error name.
+  ["Error: 503 Error: {}", "transient"],
+  ["Error: 403 Error: {}", "permanent-auth"],
+  ["Error: 429 Error: {}", "transient"],
+  ["Error: 432 Error: {}", "quota-exhausted"],
+  ["Error: 433 Error: {}", "quota-exhausted"],
+  ["Error: 434 Error: {}", "transient"],
+  ["Error: 404 Error: {}", "permanent-protocol"],
+  ["TavilyRequestError: 503 Error: {}", "transient"],
+  // Only the message-start prefix counts: status-like text inside the body or
+  // a four-digit code is not a status.
+  ["Error: upstream said 503 Error: boom", "unknown"],
+  ["Error: upstream said 403 Error: boom", "unknown"],
+  ["Error: 4012 Error: boom", "unknown"],
   ["ExaError: busy (status\t\t429)", "transient"],
   // Exa's short-window 429 stays transient (#449): a throttle, not a used-up
   // allowance, and #455 deliberately left that classification alone.
