@@ -120,8 +120,8 @@ export class ExaMcpProvider implements SearchProvider {
   async search(req: SearchRequest, signal: AbortSignal): Promise<ProviderEnvelope> {
     const start = Date.now();
     // Design: 只发 query 和 numResults — objective 线上 schema 标 required 但服务端
-    // 不强制，本仓没有调用方能给出有意义的 objective，不发；numResults > 100 原样
-    // 透传，上游回 400 isError，分类器归 permanent-protocol，不在这里夹取。
+    // 不强制，传了才校验 1..4096 字符；本仓没有调用方能给出有意义的 objective，不发。
+    // numResults > 100 原样透传，上游回 400 isError，分类器归 permanent-protocol，不在这里夹取。
     const reply = await callExaMcpTool(
       "web_search_exa",
       { query: req.query, numResults: req.maxResults ?? 10 },

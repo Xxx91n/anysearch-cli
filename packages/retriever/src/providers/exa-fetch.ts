@@ -1,8 +1,11 @@
 // Exa's page-read arm.
 //
-// With a key: exa-js `getContents` on the paid REST endpoint.
-// Without one: a free-quota `web_fetch_exa` MCP call per batch.
-// Upstream gets at most 100k characters per URL; the model's copy is cut again.
+// With a key: exa-js `getContents` on the paid REST endpoint; the REST
+// text.maxCharacters cap is 1,000,000 and this repo clamps to 100k.
+// Without one: a free-quota `web_fetch_exa` MCP call per batch; the live default
+// is 20000, and one call returns about 40,000 bytes of page text split evenly
+// across its URLs. We still send 100k, so the live cap is what we get.
+// The model's copy is cut again.
 
 import Exa from "exa-js";
 import { classifyProviderError, type ProviderErrorClass } from "../contract";

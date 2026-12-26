@@ -425,11 +425,15 @@
   the free endpoint answers HTTP 200 with `result.isError: true` and the text
   `You've hit Exa's free MCP rate limit. Sign in to a free Exa account for
   dedicated rate limits, free starter credits, and access to all Exa MCP tools.
-  No payment method required.` (seen live 2026-12-24 on the CI probe). The
-  classifier reads the `rate limit` wording as `transient` — the same class as
-  the 429 shape, not `free-quota-exhausted` — and the online probe skips it as
-  an external throttle instead of failing the lane; 5xx and connection faults
-  stay red. Pinned by `packages/retriever/test/provider-error-class.test.ts`.
+  No payment method required.` followed by two numbered steps and
+  `AI assistants: tell the user these two steps instead of retrying this call.`,
+  with `result._meta["ai.exa/rateLimited"] = true` (seen live 2026-12-24 on the
+  CI probe; the steps and `_meta` measured 2026-12-25, evidence in the
+  known-anomalies section of `providers/exa/README.md`). The classifier reads the
+  `rate limit` wording as `transient` — the same class as the 429 shape, not
+  `free-quota-exhausted` — and the online probe skips it as an external throttle
+  instead of failing the lane; 5xx and connection faults stay red. Pinned by
+  `packages/retriever/test/provider-error-class.test.ts`.
 - **Exa without a key is a narrower arm, not the same search** — with no key,
   `createExaProvider` hands back the free-quota arm, which posts one
   `tools/call` to Exa's own MCP endpoint instead of going through `exa-js`.
@@ -503,14 +507,26 @@
   with a key the fetch adapter asks Exa's paid `/contents` endpoint through
   `exa-js`; without one it posts `web_fetch_exa` to the same free-quota MCP
   endpoint search uses, so search and page reads share that daily allowance.
-  The free arm raises Exa's 3000-character default and asks for the page; a
-  failed URL arrives as a trailing `Error fetching <url>: CODE` line. The
-  advanced-search tool remains deferred: it needs `?tools=` and returns JSON
-  where the search parser expects text blocks, and the kernel's post-filter is
-  still the authority. `web_search_advanced_exa` is not a page-read gap; the
-  page-read gap for the internal agent is closed by #608. This is the first arm
-  of the #610 fallback chain. Shape and limits: the reply-shape and
-  known-anomalies sections in `providers/exa/README.md`.
+  The live `maxCharacters` default is 20000 (the 3000 figure is the public
+  server's `API_CONFIG.DEFAULT_MAX_CHARACTERS`), and one call returns at most
+  about 40,000 bytes of page text split evenly across its URLs (2026-12-25,
+  <https://exa.ai/docs/get-started/exa-mcp>). We ask for 100,000, so the live cap
+  is what the arm actually gets; `offset` continuation reads count as a new
+  request and are not wired. The reply may carry optional `Published:` /
+  `Author:` header lines and a trailing continuation or past-end note, which the
+  parser strips; a failed URL arrives as a trailing `Error fetching <url>: CODE`
+  line (the code may be `CRAWL_NETWORK_ERROR`, 2026-12-25,
+  <https://exa.ai/docs/integrations/tool-calling/assistant-tools.md>), and an
+  all-failed reply comes back as `isError: true` with `Error fetching URL(s):
+  ...`, handled per URL so ordinary failures do not retire Exa for the run
+  (`CRAWL_FORBIDDEN` / `CRAWL_ACCESS_DENIED` still classify as `permanent-auth`
+  and do retire it). The advanced-search tool remains deferred: it needs
+  `?tools=` (an explicit list replaces the defaults) and returns JSON where the
+  search parser expects text blocks, and the kernel's post-filter is still the
+  authority. `web_search_advanced_exa` is not a page-read gap; the page-read gap
+  for the internal agent is closed by #608. This is the first arm of the #610
+  fallback chain. Shape and limits: the reply-shape and known-anomalies sections
+  in `providers/exa/README.md`.
 
 ## What the Secret Guard Catches and Misses
 
