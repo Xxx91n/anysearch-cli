@@ -7,7 +7,7 @@
 - 基线：`main` @ `f32eeedd`（2026-12-26）
 - 调研日期：2026-12-26（Asia/Singapore）
 - 方式：4 个只读子代理（宿主接线代码与 git 历史 / MCP HTTP 与 Capy 约束 / 既有调研与文档 / 本机配置实况）+ `atomcode-research` 串行联网调研（10 次搜索、7 篇原文核验、14 条来源）+ 主线程核对
-- 只读说明：调研阶段未改仓库文件、未 commit/push、未建 PR、未改宿主配置、未杀进程；本机 token/密钥全部打码；用户确认后仅把本文件提交到本地 `research/mcp-host-wiring-decisions` 分支，未推送
+- 只读说明：调研阶段未改仓库文件、未 commit/push、未建 PR、未改宿主配置、未杀进程；本机 token/密钥全部打码；用户确认后把本文件提交到 `research/mcp-host-wiring-decisions` 分支并推送到 origin，未建 PR
 
 ---
 
