@@ -2,12 +2,13 @@
 // CHANGELOG; read-only mode shares the same checks without touching disk.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { mcpConstants, mcpFile, pluginManifest, relative, versionTargets } from "../version-targets.mjs";
+import { symlinkOrSkip } from "./symlink-fixture.mjs";
 
 const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -309,15 +310,7 @@ test("an empty CHANGELOG section fails closed and still prints the template", (t
 test("the script still runs when invoked through a symlink", (t) => {
   const root = fixture(t);
   const link = path.join(root, "release-prepare-link.mjs");
-  try {
-    symlinkSync(CLI, link);
-  } catch (error) {
-    if (process.platform === "win32" && (error.code === "EPERM" || error.code === "EACCES")) {
-      t.skip("Windows symlink needs developer mode or privileges");
-      return;
-    }
-    throw error;
-  }
+  if (!symlinkOrSkip(t, CLI, link)) return;
   const result = spawnSync(process.execPath, [link, "--check"], {
     cwd: root,
     encoding: "utf8",
@@ -342,6 +335,7 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   const empty = run(root, [""]);
   assert.equal(empty.status, 2, empty.stdout + empty.stderr);
   assert.match(empty.stderr, /empty version argument/);
+  // Unknown options fail before --help is considered; --help only wins when all arguments are valid.
   const unknownBeforeHelp = run(root, ["--bogus", "--help"]);
   assert.equal(unknownBeforeHelp.status, 2, unknownBeforeHelp.stdout + unknownBeforeHelp.stderr);
   assert.match(unknownBeforeHelp.stderr, /unknown option --bogus/);

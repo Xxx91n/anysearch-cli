@@ -1,12 +1,13 @@
 // scripts/entry-point.mjs: realpath-based entry-point check, including fallback
 // when realpath cannot resolve a path.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { isEntryPoint } from "../entry-point.mjs";
+import { symlinkOrSkip } from "./symlink-fixture.mjs";
 
 test("isEntryPoint matches the running entry path", () => {
   assert.equal(isEntryPoint(pathToFileURL(process.argv[1]).href), true);
@@ -67,16 +68,15 @@ test("isEntryPoint resolves a symlinked module path to the same entry", (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "ans-entry-link-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const link = path.join(dir, "link.mjs");
+  const target = fileURLToPath(new URL("../entry-point.mjs", import.meta.url));
+  if (!symlinkOrSkip(t, target, link)) return;
+  const saved = process.argv[1];
   try {
-    symlinkSync(process.argv[1], link);
-  } catch (error) {
-    if (process.platform === "win32" && (error.code === "EPERM" || error.code === "EACCES")) {
-      t.skip("Windows symlink needs developer mode or privileges");
-      return;
-    }
-    throw error;
+    process.argv[1] = target;
+    assert.equal(isEntryPoint(pathToFileURL(link).href), true);
+  } finally {
+    process.argv[1] = saved;
   }
-  assert.equal(isEntryPoint(pathToFileURL(link).href), true);
 });
 
 test("isEntryPoint compares paths case-insensitively on Windows", { skip: process.platform !== "win32" }, () => {

@@ -6,8 +6,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 // Design: native realpath throws on mapped/SUBST drives on Windows — fall back
-// to path.resolve(value), which does no filesystem access. Short names then
-// stay short and may not match argv[1]; nothing here can normalize them.
+// to path.resolve (no filesystem access), so short paths may not match argv[1].
 function resolved(value) {
   try {
     return fs.realpathSync.native(value);
