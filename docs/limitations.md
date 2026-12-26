@@ -360,7 +360,8 @@
   page-read arm of the internal `fetch` tool (#610). The `score` description
   says MANDATORY; this adapter does not call `score`, and whether upstream
   actually enforces it has not been tested. The `get_sub_domains` output is
-  used as documentation evidence (`docs/vertical-domains.md`), not called at
+  used as documentation evidence (`docs/vertical-domains.md`, "What the
+  Upstream Accepts"), not called at
   runtime. A successful `search` reply's non-empty
   `_meta.request_id` is captured as a diagnostic correlation id (capped at
   128 characters) and recorded on the observation span
