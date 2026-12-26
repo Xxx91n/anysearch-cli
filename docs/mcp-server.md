@@ -958,11 +958,28 @@ uses** (below).
 |----------|-------------------|----------------------|-------------|-------------------|------------------|--------------|-------------------------------------|
 | anysearch | MCP Streamable HTTP (`POST /mcp`, hand-written JSON-RPC; not the official SDK) | `search` (fast / index / deep; an `answer` request degrades to a plain search) | no | no (post-filter only) | yes (`domain` / `sub_domain` / `sub_domain_params`) | yes, per POST (shared-handshake caveat) | upstream none; adapter not wired |
 | exa | official `exa-js` SDK with a key; Exa's own MCP endpoint without one (free quota) | `search` (fast / index / deep) + `answer` (REST arm only; the free arm has no `answer`) | yes (`answer()`, citations kept with `verified:false`; an answer failure degrades to results plus a stderr line) — REST arm only | yes (`includeDomains`, `search()` only) — REST arm only | no | yes (`signal` trailing option on `search()` / `answer()`; the free arm passes it to `fetch`) | upstream none; adapter not wired |
-| tavily | official `@tavily/core` SDK | `search` (fast / index / deep) + `answer` | yes (`includeAnswer`) | yes (`include_domains`, hard filter) | no | no (SDK exposes no signal) | upstream `GET /usage`; adapter not wired |
+| tavily | official `@tavily/core` SDK (REST/JSON) | `search` (fast / index / deep map to `search_depth` `fast` / `basic` / `advanced`; upstream also has `ultra-fast`, not exposed) + `answer`; keyless covers search and extract only | yes (`includeAnswer`) | yes (`include_domains` with `include_domains_mode` `restrict` / `prefer`, default `restrict`; adapter sends `restrict`) | no | no (SDK exposes no signal; 1.1.0 still none) | upstream `GET /usage`; already called by `probes.ts`, `doctor --live` and `auth set`; not wired into `usage()` |
+
+The Tavily row was checked on 2026-12-25: `search_depth` and
+`include_domains_mode` (2026-12-25,
+<https://docs.tavily.com/documentation/api-reference/endpoint/search.md>),
+keyless search/extract scope (2026-12-25,
+<https://docs.tavily.com/documentation/keyless.md>), `GET /usage` (2026-12-25,
+<https://docs.tavily.com/documentation/api-reference/endpoint/usage.md>), and
+no signal in 1.1.0 (2026-12-25,
+<https://docs.tavily.com/sdk/javascript/reference.md>).
 
 This table only lists what our adapters actually wire, not everything in the
 upstream catalogs. Two upstreams speak MCP here: AnySearch's own endpoint, and
-Exa's free-quota arm.
+Exa's free-quota arm. In the upstream catalog Tavily also has a hosted MCP
+server — `https://mcp.tavily.com/mcp/`, Streamable HTTP, five tools
+`tavily_search` / `tavily_extract` / `tavily_crawl` / `tavily_map` /
+`tavily_research`, OAuth 2.0 or an API key, and keyless covering search and
+extract only (2026-12-25, <https://docs.tavily.com/documentation/mcp.md>;
+2026-12-25, <https://docs.tavily.com/documentation/keyless.md>).
+This repo uses only the `@tavily/core` REST SDK and does not wire it: that SDK
+already covers the wired search, answer, domain pre-filter and extract, while
+crawl, map and research are not wired.
 
 `zone`, `language` and `format` are REST `/v1/search` fields only. The MCP
 `search` schema has none of them, and this MCP-only adapter never sends them;
@@ -975,7 +992,8 @@ not an abstain. Exa and Tavily run on their official SDKs — Exa only when a
 key is configured. Exa's hosted MCP server is also wired, but only as the
 no-key arm: it is the one way to search Exa without a key, and it gives up
 `answer` and the upstream domain pre-filter to get there. Tavily's hosted MCP
-server is still not used.
+server exists upstream but is still not used (see `Upstream provider transport
+matrix` above).
 
 Exa's `includeDomains` applies only to `search()`. Its separate `answer()`
 call does not receive the allowlist, and the kernel does not URL-gate answer
