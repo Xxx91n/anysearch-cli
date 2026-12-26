@@ -7,19 +7,24 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { mcpFile, relative, versionTargets } from "../version-targets.mjs";
+import { relative, versionTargets } from "../version-targets.mjs";
 
 const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
-const TARGETS = versionTargets(REPO_ROOT);
-const TARGET_COUNT = TARGETS.length;
-const VERSION_FILES = TARGETS
+const ALL_TARGETS = versionTargets(REPO_ROOT);
+const VERSION_FILES = ALL_TARGETS
   .filter((target) => target.kind === "json")
   .map((target) => relative(REPO_ROOT, target.file));
+const MCP_FILES = ALL_TARGETS
+  .filter((target) => target.kind === "text")
+  .map((target) => relative(REPO_ROOT, target.file));
+assert.equal(MCP_FILES.length, 1, "version-targets must expose one text target");
+const MCP_FILE = MCP_FILES[0];
 const PACKAGE_FILES = VERSION_FILES.filter((rel) => rel.endsWith("package.json"));
 const PLUGIN_FILE = VERSION_FILES.find((rel) => rel.endsWith("plugin.json"));
-const MCP_FILE = relative(REPO_ROOT, mcpFile(REPO_ROOT));
+assert.ok(PLUGIN_FILE, "version-targets must include plugin.json");
+const TARGET_COUNT = VERSION_FILES.length + MCP_FILES.length;
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -32,11 +37,13 @@ function json(root, rel, value) {
 }
 
 function run(root, args, env = {}) {
+  const childEnv = { ...process.env };
+  delete childEnv.GITHUB_ACTIONS;
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...process.env, GITHUB_ACTIONS: "", ANS_RELEASE_PREPARE_ROOT: root, ...env },
+    env: { ...childEnv, ANS_RELEASE_PREPARE_ROOT: root, ...env },
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -127,6 +134,7 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stdout, /一句话说清/);
   // The version bump already happened; the message says so and CHANGELOG was not touched.
   assert.match(result.stderr, /version files were already updated to 1\.2\.4/);
+  assert.match(result.stderr, /git checkout -- 'package\.json' .*'packages\/retriever\/src\/providers\/provider-facts\.ts'/);
   assert.equal(versionsOf(root)["package.json"], "1.2.4");
   assert.doesNotMatch(result.stdout, /git tag -a/);
 });
@@ -237,6 +245,7 @@ test("the test-only ROOT redirect is refused under GitHub Actions", (t) => {
   const result = run(root, ["--check"], { GITHUB_ACTIONS: "true" });
   assert.equal(result.status, 2, result.stdout + result.stderr);
   assert.match(result.stderr, /ANS_RELEASE_PREPARE_ROOT is a test-only redirect/);
+  assert.match(result.stderr, /unset it, check git status, then rerun pnpm release:prepare/);
 });
 
 test("an empty CHANGELOG section fails closed and still prints the template", (t) => {
@@ -273,4 +282,6 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   assert.equal(separatorHelp.status, 0, separatorHelp.stdout + separatorHelp.stderr);
   const separatorCheck = run(root, ["--", "--check"]);
   assert.equal(separatorCheck.status, 0, separatorCheck.stdout + separatorCheck.stderr);
+  const doubleSeparator = run(root, ["--", "--", "--help"]);
+  assert.equal(doubleSeparator.status, 0, doubleSeparator.stdout + doubleSeparator.stderr);
 });

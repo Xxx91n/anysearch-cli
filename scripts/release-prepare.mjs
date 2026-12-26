@@ -43,9 +43,10 @@ function usage() {
 
 function parseArgs(argv) {
   const args = { check: false, version: undefined, help: false };
-  // pnpm forwards a standalone "--" separator as a literal first argument.
-  const tokens = argv[0] === "--" ? argv.slice(1) : argv;
-  for (const arg of tokens) {
+  // pnpm forwards standalone "--" separators as literal leading arguments.
+  let start = 0;
+  while (argv[start] === "--") start += 1;
+  for (const arg of argv.slice(start)) {
     if (arg === "--check") {
       args.check = true;
       continue;
@@ -130,6 +131,13 @@ function reportSectionProblem(version, error) {
   );
 }
 
+/** Exit status rank: 2 (unreadable) outranks 1 (violation), which outranks 0. */
+function worstStatus(a, b) {
+  if (a === 2 || b === 2) return 2;
+  if (a === 1 || b === 1) return 1;
+  return 0;
+}
+
 /** Shared section check for both modes: 0 valid, 1 invalid/missing content, 2 unreadable. */
 function checkSection(version) {
   const section = readSection(version);
@@ -144,6 +152,11 @@ function checkSection(version) {
   return 0;
 }
 
+/** Relative paths of every version target sync-version writes. */
+function versionFilePaths() {
+  return versionTargets(ROOT).map((target) => relative(ROOT, target.file));
+}
+
 /** Shell-quote one path so the printed git command survives spaces and quotes. */
 function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -151,12 +164,13 @@ function shellQuote(value) {
 
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
 function stageCommand() {
-  const files = versionTargets(ROOT).map((target) => relative(ROOT, target.file));
+  const files = versionFilePaths();
   files.push("CHANGELOG.md");
   return "git add " + files.map(shellQuote).join(" ");
 }
 
-// These commands mirror docs/publishing.md Sequence; keep them in sync when the release flow changes.
+// Mirrors docs/publishing.md (Sequence) plus the rebase and gate steps from
+// AGENTS.md (Merge discipline); keep both in sync when the release flow changes.
 function printNextSteps(fromVersion, version) {
   process.stdout.write(
     [
@@ -182,7 +196,10 @@ function run(argv) {
   // Design: the ROOT redirect is tests-only — refuse it under GitHub Actions so a
   // stale env var in CI cannot rewrite another checkout.
   if (process.env.ANS_RELEASE_PREPARE_ROOT && process.env.GITHUB_ACTIONS) {
-    process.stderr.write("release:prepare: ANS_RELEASE_PREPARE_ROOT is a test-only redirect — unset it for a real release\n");
+    process.stderr.write(
+      "release:prepare: ANS_RELEASE_PREPARE_ROOT is a test-only redirect — unset it, " +
+      "check git status, then rerun pnpm release:prepare <version>\n",
+    );
     return 2;
   }
   const args = parseArgs(argv);
@@ -212,7 +229,9 @@ function run(argv) {
     if (sectionStatus !== 0) {
       process.stderr.write(
         "release:prepare: version files were already updated to " + version +
-        "; CHANGELOG.md was not touched — keep the edits or revert the version files before rerunning\n",
+        "; CHANGELOG.md was not touched\n" +
+        "release:prepare: keep the edits or revert the version files with:\n" +
+        "release:prepare:   git checkout -- " + versionFilePaths().map(shellQuote).join(" ") + "\n",
       );
       return sectionStatus;
     }
@@ -225,7 +244,7 @@ function run(argv) {
   // so one invocation reports every failure; 2 (unreadable) outranks 1 (violation).
   const syncStatus = runSyncVersion(["--check"]);
   const sectionStatus = checkSection(version);
-  const status = Math.max(syncStatus, sectionStatus);
+  const status = worstStatus(syncStatus, sectionStatus);
   if (status !== 0) return status;
   process.stdout.write(
     "release:prepare: version " + version +
