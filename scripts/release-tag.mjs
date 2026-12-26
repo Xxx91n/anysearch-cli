@@ -29,7 +29,7 @@ export function readRootVersion(root) {
   return { version: manifest.version };
 }
 
-// Design: strict SemVer 2.0.0 is handwritten with Node stdlib — no `semver` dependency; leading zeros, empty parts and illegal characters are rejected.
+// Design: strict SemVer 2.0.0 is handwritten with Node stdlib — no `semver` dependency; leading zeros rejected in core/pre-release numbers (build numbers allow them), empty or illegal parts rejected.
 const STRICT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?:[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
 /** True only for a strict SemVer 2.0.0 version (no `v` prefix, no padding, no empty parts). */

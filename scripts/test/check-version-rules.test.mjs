@@ -97,7 +97,7 @@ test("Unreleased residue and a version section below it do not block the bump ch
 });
 
 test("bad root versions fail the bump check as rule violations", (t) => {
-  for (const version of ["01.2.3", "1.2.3-"]) {
+  for (const version of ["01.2.3", "1.2", "1.2.3-", "1.2.3+"]) {
     const result = run(fixture(t, { version }));
     assert.equal(result.status, 1, version + ": " + result.stdout + result.stderr);
     assert.match(result.stdout, /\[FAIL\] root package\.json: version .* is not strict SemVer/, version);
@@ -154,7 +154,7 @@ test("docs-only has no exemption: a checkout with only docs still fails a missin
   assert.match(result.stdout, /no CHANGELOG section for version 1\.2\.3/);
 });
 
-test("unreadable inputs exit 2", (t) => {
+test("unreadable inputs and unknown arguments exit 2", (t) => {
   const missingRoot = mkdtempSync(path.join(os.tmpdir(), "ans-version-rules-no-root-"));
   t.after(() => rmSync(missingRoot, { recursive: true, force: true }));
   write(missingRoot, "CHANGELOG.md", changelogFor("1.2.3"));
@@ -178,6 +178,10 @@ test("unreadable inputs exit 2", (t) => {
   const missingChangelog = run(noChangelog);
   assert.equal(missingChangelog.status, 2, missingChangelog.stdout + missingChangelog.stderr);
   assert.match(missingChangelog.stderr, /cannot read CHANGELOG\.md/);
+
+  const badArgs = run(fixture(t), ["--bogus"]);
+  assert.equal(badArgs.status, 2, badArgs.stdout + badArgs.stderr);
+  assert.match(badArgs.stderr, /unexpected argument/);
 });
 
 // The CI mount is a static contract: the check-version-rules step runs right
@@ -189,32 +193,36 @@ test("ci.yml mounts check-version-rules unconditionally right after lockstep in 
   const jobEnd = lines.findIndex((line, i) => i > jobStart && /^  [A-Za-z0-9_-]+:\s*$/.test(line));
   const jobLines = lines.slice(jobStart, jobEnd < 0 ? lines.length : jobEnd);
 
-  const stepForRun = (script) => {
-    const pattern = new RegExp("^\\s*(?:-\\s+)?run:\\s*node\\s+scripts/" + script.replace(/\./g, "\\.") + "\\b");
-    const runAt = jobLines.findIndex((line) => pattern.test(line));
-    assert.ok(runAt >= 0, "ci.yml must run scripts/" + script);
-    let start = runAt;
-    while (start > 0 && !/^\s*-\s/.test(jobLines[start])) start -= 1;
-    const indent = jobLines[start].match(/^\s*/)[0];
-    let end = start + 1;
-    while (end < jobLines.length && !jobLines[end].startsWith(indent + "-")) end += 1;
-    return { start, end, block: jobLines.slice(start, end).join("\n") };
-  };
+  const lockstepName = jobLines.findIndex((line) => /- name: .*Version lockstep check/.test(line));
+  assert.ok(lockstepName >= 0, "ci.yml must have the Version lockstep check step");
+  const lockstepRun = jobLines.findIndex((line, i) => i > lockstepName && line.trim() === "run: node scripts/check-version-lockstep.mjs");
+  assert.ok(lockstepRun > lockstepName, "Version lockstep check step must run check-version-lockstep.mjs");
 
-  const lockstep = stepForRun("check-version-lockstep.mjs");
-  const rules = stepForRun("check-version-rules.mjs");
-  assert.equal(rules.start, lockstep.end, "check-version-rules step must immediately follow lockstep");
-  assert.doesNotMatch(rules.block, /^\s*if:/m, "the check-version-rules step must have no if: (docs-only PRs run it too)");
+  const rulesName = lockstepRun + 1;
+  assert.match(jobLines[rulesName] ?? "", /- name: .*Version rules check/, "check-version-rules step must immediately follow lockstep");
+  const rulesRun = jobLines.findIndex((line, i) => i > rulesName && line.trim() === "run: node scripts/check-version-rules.mjs");
+  assert.ok(rulesRun > rulesName, "Version rules check step must run check-version-rules.mjs");
+
+  let rulesEnd = rulesRun + 1;
+  while (rulesEnd < jobLines.length && !/^\s*-\s+\w+:/.test(jobLines[rulesEnd])) rulesEnd += 1;
+  const rulesBlock = jobLines.slice(rulesName, rulesEnd).join("\n");
+  assert.doesNotMatch(rulesBlock, /^\s*if:/m, "the check-version-rules step must have no if: (docs-only PRs run it too)");
 });
 
-// The release smoke gate mounts the same check beside lockstep.
+// The release smoke gate mounts the same check beside lockstep inside step 1a.
 test("ship-gate calls check-version-rules beside check-version-lockstep", () => {
   const lines = readFileSync(path.join(REPO_ROOT, "scripts/ship-gate.mjs"), "utf8").split(/\r?\n/);
-  const lockstepAt = lines.findIndex((line) => line.includes('runGateScript("scripts/check-version-lockstep.mjs"'));
-  assert.ok(lockstepAt >= 0, "ship-gate must call check-version-lockstep");
-  const nextCallAt = lines.findIndex((line, i) => i > lockstepAt && line.includes("runGateScript("));
+  const fnStart = lines.findIndex((line) => /^function stepStaticAssertions\(\)/.test(line));
+  assert.ok(fnStart >= 0, "ship-gate must define stepStaticAssertions");
+  const fnEnd = lines.findIndex((line, i) => i > fnStart && /^}/.test(line));
+  assert.ok(fnEnd > fnStart, "stepStaticAssertions must close at top level");
+  const body = lines.slice(fnStart, fnEnd + 1);
+
+  const lockstepAt = body.findIndex((line) => line.includes('runGateScript("scripts/check-version-lockstep.mjs"'));
+  assert.ok(lockstepAt >= 0, "step 1a must call check-version-lockstep");
+  const nextCallAt = body.findIndex((line, i) => i > lockstepAt && line.includes("runGateScript("));
   assert.ok(
-    nextCallAt >= 0 && lines[nextCallAt].includes('runGateScript("scripts/check-version-rules.mjs"'),
-    "check-version-rules must be the next runGateScript call after lockstep",
+    nextCallAt >= 0 && body[nextCallAt].includes('runGateScript("scripts/check-version-rules.mjs"'),
+    "check-version-rules must be the next runGateScript call beside lockstep inside stepStaticAssertions",
   );
 });

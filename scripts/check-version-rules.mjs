@@ -71,9 +71,14 @@ function checkBump() {
   return 0;
 }
 
-try {
-  process.exitCode = checkBump();
-} catch (error) {
-  process.stderr.write("check-version-rules: cannot check the checkout: " + error.message + "\n");
+if (process.argv.length > 2) {
+  process.stderr.write("check-version-rules: unexpected argument — usage: node scripts/check-version-rules.mjs\n");
   process.exitCode = 2;
+} else {
+  try {
+    process.exitCode = checkBump();
+  } catch (error) {
+    process.stderr.write("check-version-rules: cannot check the checkout: " + error.message + "\n");
+    process.exitCode = 2;
+  }
 }
