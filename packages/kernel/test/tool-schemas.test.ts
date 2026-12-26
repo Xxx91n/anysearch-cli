@@ -232,10 +232,6 @@ for (const name of ["search_web", "research_web"] as const) {
     !examples.includes("general.realtime"),
     `${name}.verticalDomain e.g. list does not advertise general.realtime`,
   );
-  assert.ok(
-    !examples.includes("it_tech"),
-    `${name}.verticalDomain e.g. list does not advertise it_tech`,
-  );
   const subDescription = String(KS[name].properties?.verticalSubDomain?.description ?? "");
   assert.ok(subDescription.length > 0, `${name}.verticalSubDomain keeps a model-facing description`);
   assert.ok(

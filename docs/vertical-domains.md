@@ -47,10 +47,11 @@ These are the 17 top-level domain values (the enum on `search.domain`, live
 
 The 2026-12-25 live snapshot has 17 top-level domains, 16 vertical domains
 (17 minus `general`), 39 tags (37 vertical tags plus `general.general` and
-`general.realtime`), and 185 parameter definitions (the local `docs.md`
-snapshot from 2026-12-09 had 171). `code.qa` was added on 2026-12-16. Other
-vocabulary changes are recorded in
-`docs/research/anysearch-mcp-param-diff-2026-12-25.md`.
+  `general.realtime`), and 185 parameter definitions (the local `docs.md`
+  snapshot from 2026-12-09 had 171). `code.qa` was added on 2026-12-16. Other
+  vocabulary changes are recorded in
+  `docs/research/anysearch-mcp-param-diff-2026-12-25.md`, section 4.8
+  (vocabulary changes).
 
 What the upstream did (live probe 2026-09-25):
 
@@ -67,10 +68,9 @@ Vocabulary snapshot update (live `get_sub_domains` 2026-12-25):
 
 - **`security` → `cybersecurity`**: the top-level domain is `cybersecurity`
   (the old `security` value is gone; the 2026-09-25 probe above saw the old
-  name). `cybersecurity` has 4 tags (`asset`, `malware`, `threat_intel`,
-  `vuln`) and 6 parameter definitions; those are recorded in
-  `docs/research/anysearch-mcp-param-diff-2026-12-25.md` and not repeated
-  here.
+  name). `cybersecurity` has 4 tags and 6 parameter definitions; those are
+  recorded in `docs/research/anysearch-mcp-param-diff-2026-12-25.md`, section
+  4.4 (`cybersecurity` rename), and not repeated here.
 - **`finance.calendar` (9 parameters)**: `type` (required; CN: earnings,
   dividends, ipos, economic, forecast, express, trade_cal,
   corporate_action; US: earnings, dividends, ipos, economic; HK: earnings,
@@ -115,8 +115,9 @@ Vocabulary snapshot update (live `get_sub_domains` 2026-12-25):
   single_quarter; US/HK metrics and estimates: annual, single_quarter;
   US/HK ratios: annual default, single_quarter, ttm (omit report_period
   with ttm); CN metrics and CN holder must omit it; YYYYQn implies
-  single_quarter unless explicitly cumulative/ttm for income/cashflow, YYYY
-  or omitted period implies annual; explicit YYYY only allows annual;
+  single_quarter unless explicitly cumulative/ttm for income/cashflow (never
+  annual); YYYY or omitted period implies annual; explicit YYYY only allows
+  annual;
   statement report_period=YYYY-MM-DD requires an explicit basis; estimates
   with an exact target date require a basis; ttm needs four consecutive
   quarters and balance cannot use ttm), `aggregation` (US/HK ratings:
@@ -145,7 +146,8 @@ Vocabulary snapshot update (live `get_sub_domains` 2026-12-25):
   (`MSFT profile`) without `cn_code`. The validator now matches the
   2026-12-25 vocabulary: `type` and `market` are required, `symbol` is
   conditionally required by type. Full record:
-  `docs/research/finance-fundamental-validator-2026-12-26.md`.
+  `docs/research/finance-fundamental-validator-2026-12-26.md`, section 2
+  (two `tools/call search` runs).
 - **`general.realtime`**: direct general route with `domain="general"`,
   `sub_domain="general.realtime"` and no `sub_domain_params`. Use it only
   for breaking, live or recent-days-or-weeks general web queries, not for
@@ -166,10 +168,10 @@ Vocabulary snapshot update (live `get_sub_domains` 2026-12-25):
   cannot be combined with applicant, ipc or date_start). The four filters
   (`applicant`, `date_start`, `ipc`, `cpc`) allow at most one of them.
   Description: "Search published patent bibliographic records by topic."
-  The 2026-12-26 probe (`docs/eval/ip-patent-probe-2026-12-26.md`) confirms
-  the 6-parameter vocabulary, that `ip.global` now returns `isError`, and
-  that a forbidden filter combination silently falls back to general web
-  results.
+  The 2026-12-26 probe (`docs/eval/ip-patent-probe-2026-12-26.md`, section
+  `Evidence table`) confirms the 6-parameter vocabulary, that `ip.global` now
+  returns `isError`, and that a forbidden filter combination silently falls
+  back to general web results.
 
 What the upstream did — `ip` update (live probe 2026-11-07):
 
@@ -178,7 +180,8 @@ What the upstream did — `ip` update (live probe 2026-11-07):
   status). Its parameters are `type` (e.g. `GlobalPatent`), `keyword`,
   `applicant`, `ipc` (IPC/CPC class, e.g. `H01L`), and `date_start`
   (`YYYYMMDD`). The full probe output is in
-  `docs/eval/ip-corpus-probe-2026-11-07.md`. This observation was measured
+  `docs/eval/ip-corpus-probe-2026-11-07.md`, section `Raw vocabulary table`.
+  This observation was measured
   on the old `ip.global` tag (5 parameters, no `cpc`); the current tag is
   `ip.patent` (6 parameters, see the 2026-12-25 update above).
 - This table was taken when the eval corpus was built. It is not a runtime
