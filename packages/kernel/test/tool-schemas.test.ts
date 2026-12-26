@@ -209,7 +209,7 @@ void _researchWebStaticEq;
 const VERTICAL_DOMAIN_SNAPSHOT = new Set([
   "academic", "agriculture", "business", "code", "energy", "environment",
   "film", "finance", "gaming", "general", "health", "ip", "legal", "resource",
-  "security", "social_media", "travel",
+  "cybersecurity", "social_media", "travel",
 ]);
 const modelFacingCopy = JSON.stringify({ KernelJsonSchemas, KernelToolDescriptions });
 assert.ok(
@@ -228,6 +228,15 @@ for (const name of ["search_web", "research_web"] as const) {
       `${name}.verticalDomain example "${id}" is a real upstream domain id (docs/vertical-domains.md snapshot)`,
     );
   }
+  assert.ok(
+    !examples.includes("general.realtime"),
+    `${name}.verticalDomain e.g. list does not advertise general.realtime`,
+  );
+  const subDescription = String(KS[name].properties?.verticalSubDomain?.description ?? "");
+  assert.ok(
+    subDescription.includes("general.realtime"),
+    `${name}.verticalSubDomain describes the general.realtime direct route`,
+  );
 }
 
 console.log("tool-schemas: structural asserts OK (incl. #212 model-facing vertical examples)");

@@ -2,7 +2,10 @@
 // anysearch-mcp.ts，这个文件只管把回包翻译成搜索结果。
 //
 // tools/call search 的入参是 {query, max_results (最多 10), domain, sub_domain,
-// sub_domain_params}；回包的文字部分是一段 markdown（## Search Results (N results,
+// sub_domain_params}；只发 MCP 参数，REST /v1/search 专属的 zone/language/format 不发。
+// general.realtime 原样透传（domain="general" + sub_domain="general.realtime"，
+// 没给 params 时不带 sub_domain_params）；mode 不发，answer 请求降级为普通搜索。
+// 回包的文字部分是一段 markdown（## Search Results (N results,
 // Tms) 加 ### N. 标题 / - **URL**: <地址> / 摘要行），结构部分若是未来版本带上来就优先读。
 // result.isError:true（例如 invalid_api_key）直接让这条臂失败：不静默返回 0 条。
 //
