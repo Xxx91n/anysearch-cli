@@ -23,6 +23,7 @@ import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseChangelogSection } from "./changelog-section.mjs";
+import { isEntryPoint } from "./entry-point.mjs";
 import { isStrictSemVer, readRootVersion } from "./release-tag.mjs";
 import { relative, versionTargets } from "./version-targets.mjs";
 
@@ -244,19 +245,7 @@ function run(argv) {
   return 0;
 }
 
-/** Same realpath entry check as scripts/preflight-hooks.mjs, so symlinked checkouts still run. */
-function isEntryPoint() {
-  if (!process.argv[1]) return false;
-  try {
-    const self = fs.realpathSync.native(fileURLToPath(import.meta.url));
-    const entry = fs.realpathSync.native(path.resolve(process.argv[1]));
-    return process.platform === "win32" ? self.toLowerCase() === entry.toLowerCase() : self === entry;
-  } catch {
-    return false;
-  }
-}
-
-if (isEntryPoint()) {
+if (isEntryPoint(import.meta.url)) {
   try {
     process.exitCode = run(process.argv.slice(2));
   } catch (error) {

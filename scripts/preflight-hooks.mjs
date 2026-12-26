@@ -43,6 +43,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntryPoint } from "./entry-point.mjs";
 import { localFiles } from "./preflight-change.mjs";
 import { planPreflight, strictPushGate } from "./preflight-plan.mjs";
 
@@ -552,20 +553,9 @@ function reportStatus(result) {
   return 1;
 }
 
-function isEntryPoint() {
-  if (!process.argv[1]) return false;
-  try {
-    const self = fs.realpathSync.native(fileURLToPath(import.meta.url));
-    const entry = fs.realpathSync.native(path.resolve(process.argv[1]));
-    return process.platform === "win32" ? self.toLowerCase() === entry.toLowerCase() : self === entry;
-  } catch {
-    return false;
-  }
-}
-
 const FLAGS = { install: ["--force"], status: [] };
 
-if (isEntryPoint()) {
+if (isEntryPoint(import.meta.url)) {
   const [command, ...flags] = process.argv.slice(2);
   const allowed = Object.hasOwn(FLAGS, command) ? FLAGS[command] : null;
   if (!allowed || flags.some((flag) => !allowed.includes(flag))) {

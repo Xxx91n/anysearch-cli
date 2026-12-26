@@ -2,7 +2,7 @@
 // CHANGELOG; read-only mode shares the same checks without touching disk.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -49,14 +49,18 @@ function json(root, rel, value) {
 
 // Tests run outside GitHub Actions by default; the redirect guard test opts back
 // in by passing GITHUB_ACTIONS explicitly.
+function childEnv(root, env = {}) {
+  const next = { ...process.env };
+  delete next.GITHUB_ACTIONS;
+  return { ...next, ANS_RELEASE_PREPARE_ROOT: root, ...env };
+}
+
 function run(root, args, env = {}) {
-  const childEnv = { ...process.env };
-  delete childEnv.GITHUB_ACTIONS;
   const result = spawnSync(process.execPath, [CLI, ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: 60_000,
-    env: { ...childEnv, ANS_RELEASE_PREPARE_ROOT: root, ...env },
+    env: childEnv(root, env),
   });
   return { status: result.status, stdout: String(result.stdout), stderr: String(result.stderr) };
 }
@@ -301,6 +305,24 @@ test("an empty CHANGELOG section fails closed and still prints the template", (t
   assert.match(result.stderr, /CHANGELOG\.md: CHANGELOG section for version 1\.2\.3 has an empty body/);
   assert.match(result.stdout, /## 1\.2\.3 — YYYY-MM-DD/);
 });
+
+test(
+  "the script still runs when invoked through a symlink",
+  { skip: process.platform === "win32" ? "Windows symlink creation may need privileges" : false },
+  (t) => {
+    const root = fixture(t);
+    const link = path.join(root, "release-prepare-link.mjs");
+    symlinkSync(CLI, link);
+    const result = spawnSync(process.execPath, [link, "--check"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: childEnv(root),
+    });
+    assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
+    assert.match(String(result.stdout), /version 1\.2\.3 is ready/);
+  },
+);
 
 test("bad arguments exit 2 and --help exits 0", (t) => {
   const root = fixture(t);
