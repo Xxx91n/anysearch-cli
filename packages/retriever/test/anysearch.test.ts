@@ -385,6 +385,20 @@ async function main() {
     } finally { f.restore(); }
   }
 
+  // 13f. general.realtime direct route passes through verbatim: domain +
+  // sub_domain on the wire, no sub_domain_params when no params are given.
+  {
+    const f = installFetch(stdHandler);
+    try {
+      const p = new AnySearchProvider("", "https://api.anysearch.com/mcp");
+      await p.search({ query: "breaking news", mode: "fast", vertical: { domain: "general", subDomain: "general.realtime" } }, SIG);
+      const args = f.calls[2].body.params.arguments;
+      assert(args.domain === "general", "13f domain=general sent");
+      assert(args.sub_domain === "general.realtime", "13f sub_domain=general.realtime sent");
+      assert(!("sub_domain_params" in args), "13f no params -> sub_domain_params absent");
+    } finally { f.restore(); }
+  }
+
   // 13d. upstream rejects an illegal vertical combination (isError) ->
   // fail-first throw (the arm degrades; never a silent zero envelope). Text
   // the classifier cannot read falls back to permanent-protocol, so the arm

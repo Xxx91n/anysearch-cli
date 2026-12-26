@@ -26,7 +26,7 @@ const verticalSpecProps = {
     Type.String({ minLength: 1, description: "Vertical domain id routed provider-side (e.g. academic, finance, ip); replaces the domain TOML sources.vertical default wholesale" })
   ),
   verticalSubDomain: Type.Optional(
-    Type.String({ minLength: 1, description: "Vertical sub-domain within verticalDomain (requires verticalDomain)" })
+    Type.String({ minLength: 1, description: "Vertical sub-domain within verticalDomain (requires verticalDomain). For AnySearch's real-time general route, pass verticalDomain \"general\" with verticalSubDomain \"general.realtime\" and no verticalParams; use only for breaking/live/recent-days-or-weeks general web queries, not for historical, evergreen, or non-breaking searches. AnySearch-only: other providers ignore vertical arguments, continue as a normal query, and list the drop under degraded without abstaining" })
   ),
   verticalParams: Type.Optional(
     Type.Record(Type.String(), Type.Unknown(), { description: "Vertical sub_domain_params key/value map (requires verticalDomain)" })
