@@ -335,7 +335,6 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   const empty = run(root, [""]);
   assert.equal(empty.status, 2, empty.stdout + empty.stderr);
   assert.match(empty.stderr, /empty version argument/);
-  // Unknown options fail before --help is considered; --help only wins when all arguments are valid.
   const unknownBeforeHelp = run(root, ["--bogus", "--help"]);
   assert.equal(unknownBeforeHelp.status, 2, unknownBeforeHelp.stdout + unknownBeforeHelp.stderr);
   assert.match(unknownBeforeHelp.stderr, /unknown option --bogus/);
