@@ -70,10 +70,11 @@
   0.7.14, and 1.1.0 still exposes no `signal` on `search` / `extract`; its
   `createTransport` takes only `timeoutSeconds` / `headers` (2026-12-25,
   <https://docs.tavily.com/sdk/javascript/reference.md>). The engine stops
-  waiting at a request-level deadline (4s counted from the moment the request
-  fans out, #478 / #483) and marks unfinished arms as `providersCancelled` in
-  its metadata, but it cannot stop a Tavily call that ignores the signal; that
-  call can keep running upstream after the search has returned. The default is
+  waiting at a request-level deadline (4s counted
+  from the moment the request fans out) and marks unfinished arms as
+  `providersCancelled` in its metadata (#478 / #483), but it cannot stop a
+  Tavily call that ignores the signal; that call can keep running upstream
+  after the search has returned. The default is
   still 4s, and each entry can set a longer budget: MCP tools and `ans chat`'s
   internal search wait 8s, while `ans search --deadline` lets a single terminal
   search wait 500–60000 ms.
