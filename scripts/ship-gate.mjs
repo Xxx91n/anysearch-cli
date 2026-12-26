@@ -243,8 +243,9 @@ function stepStaticAssertions() {
 
   // 1a. version lockstep: scripts/check-version-lockstep.mjs is the only implementation (also run in CI).
   runGateScript("scripts/check-version-lockstep.mjs", "version lockstep", "version lockstep: workspace + inline versions match the root package.json", gateDeps);
-  // Design: bump-time version rules run beside lockstep on every release smoke;
-  // check-version-rules shares release-tag's strict SemVer judge with sync-version.
+  // Design: bump-time version rules run beside lockstep on every release smoke —
+  // check-version-rules shares release-tag's strict SemVer judge with sync-version,
+  // and the same check also runs in CI check-build.
   runGateScript("scripts/check-version-rules.mjs", "version rules", "version rules: root version is strict SemVer and has its CHANGELOG section", gateDeps);
 
   // 1b. dual-era: kernel and retriever must both export

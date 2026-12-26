@@ -63,7 +63,21 @@ function run(argv) {
     process.stderr.write("sync-version: usage: node scripts/sync-version.mjs [--check] [version]\n");
     return 2;
   }
-  if (check) return verify();
+  if (check) {
+    // Design: check mode still validates the root version with the strict SemVer
+    // judge before delegating to lockstep — lockstep only checks equality and would
+    // pass a consistently bad version.
+    const root = readRootVersion(ROOT);
+    if (root.error) {
+      process.stderr.write("sync-version: " + root.error + "\n");
+      return 2;
+    }
+    if (!isStrictSemVer(root.version)) {
+      process.stderr.write("sync-version: " + JSON.stringify(root.version) + " is not a version\n");
+      return 2;
+    }
+    return verify();
+  }
 
   let expected = versionArgs[0];
   if (!expected) {
@@ -74,8 +88,8 @@ function run(argv) {
     }
     expected = root.version;
   }
-  // Design: one strict SemVer judge shared with check-version-rules; validation
-  // happens before any read/write, so a bad version never touches the disk.
+  // Design: one strict SemVer judge shared with check-version-rules — validation
+  // runs before any read/write, so a bad version never touches the disk.
   if (!isStrictSemVer(expected)) {
     process.stderr.write("sync-version: " + JSON.stringify(expected) + " is not a version\n");
     return 2;

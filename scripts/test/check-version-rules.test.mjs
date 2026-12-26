@@ -67,9 +67,9 @@ test("passes when the root version is strict SemVer and its section exists", (t)
   assert.match(result.stdout, /CHANGELOG\.md/);
 });
 
-test("--bump is the same bump mode and accepts a pre-release + build version", (t) => {
+test("accepts a pre-release + build version in the root manifest", (t) => {
   const root = fixture(t, { version: "0.4.0-rc.1+build.7" });
-  const result = run(root, ["--bump"]);
+  const result = run(root);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /0\.4\.0-rc\.1\+build\.7/);
 });

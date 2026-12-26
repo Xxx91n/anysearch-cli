@@ -149,6 +149,13 @@ test("an invalid version and --check with a version both exit 2", (t) => {
   assert.equal(run(root, ["--check", "9.9.9"]).status, 2);
 });
 
+test("--check rejects a consistently bad root version instead of passing lockstep alone", (t) => {
+  const root = fixture(t, "01.2.3");
+  const result = run(root, ["--check"]);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /"01\.2\.3" is not a version/);
+});
+
 test("strict SemVer rejects bad versions before writing any file", (t) => {
   const root = fixture(t);
   for (const version of ["01.2.3", "1.2.03", "1.2.3-", "1.2.3-01", "1.2.3+", "1.2", "v1.2.3"]) {

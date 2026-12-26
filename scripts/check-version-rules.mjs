@@ -3,7 +3,7 @@
 // has exactly one current-version section whose heading is `## <version> — ...`.
 //
 // Usage:
-//   node scripts/check-version-rules.mjs [--bump]
+//   node scripts/check-version-rules.mjs
 //
 // Exit codes: 0 pass · 1 rule violation · 2 could not read or determine.
 //
@@ -26,9 +26,10 @@ const ROOT = process.env.ANS_CHECK_VERSION_RULES_ROOT
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
 const CHANGELOG_LABEL = "CHANGELOG.md";
 
-// Design: bump is the default mode so CI and ship-gate run it with no
-// arguments; a later tag mode can add its own explicit flag. There is no
-// docs-only branch: docs-only PRs are not exempt, the same rule applies.
+// Design: bump mode takes no flags — CI and ship-gate invoke the script with no
+// arguments, and a later tag mode can add its own explicit flag.
+// Design: no docs-only exemption — the rule is repository state, not the diff
+// lane, so docs-only PRs get the same check as every other PR.
 function checkBump() {
   const root = readRootVersion(ROOT);
   if (root.error) {
@@ -47,15 +48,14 @@ function checkBump() {
   const version = root.version;
   const violations = [];
 
-  // Design: the strict SemVer judge lives in release-tag.mjs and is shared with
-  // sync-version; this script never owns a second version regex.
+  // Design: reuse release-tag's strict SemVer judge — sync-version and this gate
+  // must agree, and a second version regex would drift.
   if (!isStrictSemVer(version)) {
     violations.push("root package.json: version " + JSON.stringify(version) + " is not strict SemVer");
   } else {
-    // Design: the shared CHANGELOG parser is the one definition of a version
-    // section. It fails closed on missing/duplicate/empty sections and enforces
-    // the `## <version> — <theme>` heading shape; `## Unreleased` is ignored and
-    // the section need not be at the top.
+    // Design: reuse changelog-section's parser — one definition of a version
+    // section (fail closed on missing/duplicate/empty and the `## <version> — <theme>`
+    // heading shape); `## Unreleased` is ignored and the section need not be at the top.
     const section = parseChangelogSection(changelogText, version);
     if (section.error) {
       violations.push(CHANGELOG_LABEL + ": " + section.error);
@@ -78,12 +78,11 @@ function checkBump() {
 }
 
 function usage() {
-  return "usage: node scripts/check-version-rules.mjs [--bump]";
+  return "usage: node scripts/check-version-rules.mjs";
 }
 
 function run(argv) {
-  const bump = argv.length === 0 || (argv.length === 1 && argv[0] === "--bump");
-  if (!bump) {
+  if (argv.length > 0) {
     process.stderr.write("check-version-rules: " + usage() + "\n");
     return 2;
   }
