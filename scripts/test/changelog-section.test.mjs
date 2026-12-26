@@ -3,7 +3,7 @@
 // fail-closed cases) and the thin CLI (spawned for exit codes 0/1/2 and output).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -15,9 +15,9 @@ const CHANGELOG = fileURLToPath(new URL("../../CHANGELOG.md", import.meta.url));
 const THEME_040 = "ans_chat 长出研究档位；协议、真配额和工具回填的账";
 const TITLE_040 = "## 0.4.0 — 2026-12-25（`ans_chat` 长出研究档位；协议、真配额和工具回填的账）";
 
-function run(args, options = {}) {
+function run(args) {
   const result = spawnSync(process.execPath, [SCRIPT, ...args], {
-    cwd: options.cwd ?? path.dirname(SCRIPT),
+    cwd: path.dirname(SCRIPT),
     encoding: "utf8",
     timeout: 60_000,
   });
@@ -38,7 +38,6 @@ test("real CHANGELOG: 0.4.0 yields the exact heading, theme, and only its own se
   assert.equal(section.error, undefined);
   assert.equal(section.title, TITLE_040);
   assert.equal(section.theme, THEME_040);
-  assert.equal("v0.4.0 — " + section.theme, "v0.4.0 — " + THEME_040);
   assert.match(section.body, /^### Changed$/m);
   assert.match(section.body, /### Known limits/);
   assert.doesNotMatch(section.body, /^## /m, "body must not contain another heading");
@@ -57,6 +56,8 @@ const themeCases = [
   ["old double dash after the date", "## 1.2.3 — 2026-01-02 — r80: 主题——补充\n\n正文", "r80: 主题——补充"],
   ["trailing text after the date", "## 1.2.3 — 2026-01-02 官方文档（主题）\n\n正文", "官方文档（主题）"],
   ["no brackets at all", "## 1.2.3 — 2026-01-02 主题\n\n正文", "主题"],
+  ["brackets only wrap the whole theme", "## 1.2.3 — 2026-01-02（a）b（c）\n\n正文", "（a）b（c）"],
+  ["nested brackets around the whole theme", "## 1.2.3 — 2026-01-02（（主题））\n\n正文", "主题"],
 ];
 
 for (const [name, text, expected] of themeCases) {
@@ -74,6 +75,13 @@ test("CRLF input parses the same and normalizes body line endings", () => {
   assert.equal(section.error, undefined);
   assert.equal(section.theme, "主题");
   assert.equal(section.body, "第一行\n第二行");
+});
+
+test("body trimming drops blank padding but keeps trailing spaces on content lines", () => {
+  const text = "## 1.2.3 — 2026-01-02（主题）\n\n   \n第一行  \n第二行\n\n   \n## 1.2.4 — 2026-01-03（下一个）\n\n别的\n";
+  const section = parseChangelogSection(text, "1.2.3");
+  assert.equal(section.error, undefined);
+  assert.equal(section.body, "第一行  \n第二行");
 });
 
 test("version matching is exact and Unreleased is never a version section", () => {
@@ -159,16 +167,20 @@ test("CLI prints the body, theme, release title, JSON, and notes file with exit 
   assert.equal(notes.status, 0, notes.stderr);
   assert.equal(notes.stdout, "");
   assert.equal(readFileSync(notesPath, "utf8"), "第一行\n第二行\n");
+  assert.deepEqual(readdirSync(dir).sort(), ["CHANGELOG.md", "notes.md"]);
 });
 
-test("CLI on the real CHANGELOG exits 0 and matches the approved 0.4.0 title", () => {
+test("CLI on the real CHANGELOG exits 0 and prints the parser's 0.4.0 theme and title", () => {
+  const parsed = parseChangelogSection(readFileSync(CHANGELOG, "utf8"), "0.4.0");
+  assert.equal(parsed.error, undefined);
+
   const theme = run(["0.4.0", "--theme"]);
   assert.equal(theme.status, 0, theme.stderr);
-  assert.equal(theme.stdout, THEME_040 + "\n");
+  assert.equal(theme.stdout, parsed.theme + "\n");
 
   const title = run(["0.4.0", "--title"]);
   assert.equal(title.status, 0, title.stderr);
-  assert.equal(title.stdout, "v0.4.0 — " + THEME_040 + "\n");
+  assert.equal(title.stdout, "v0.4.0 — " + parsed.theme + "\n");
 });
 
 test("CLI exits 1 with empty stdout for every content violation", (t) => {
@@ -206,6 +218,7 @@ test("CLI exits 2 when the input or command line cannot be determined", (t) => {
     ["1.2.3", "--bogus"],
     ["1.2.3", "--theme", "--title"],
     ["1.2.3", "--notes-file"],
+    ["1.2.3", "--file", file, "--file", file],
   ]) {
     const result = run(args);
     assert.equal(result.status, 2, args.join(" ") + ": " + result.stderr);

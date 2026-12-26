@@ -26,13 +26,28 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+/** True when the first bracket's matching close is the very last character. */
+function isWrappedBy(value, open, close) {
+  if (!value.startsWith(open) || !value.endsWith(close)) return false;
+  let depth = 0;
+  for (let i = 0; i < value.length; i += 1) {
+    if (value[i] === open) depth += 1;
+    else if (value[i] === close) {
+      depth -= 1;
+      if (depth < 0) return false;
+      if (depth === 0 && i !== value.length - 1) return false;
+    }
+  }
+  return depth === 0;
+}
+
 /** Strip one or more matching outer bracket pairs (full-width or ASCII). */
 function stripOuterBrackets(text) {
   let value = text.trim();
   for (;;) {
-    if (value.startsWith("（") && value.endsWith("）")) {
+    if (isWrappedBy(value, "（", "）")) {
       value = value.slice(1, -1).trim();
-    } else if (value.startsWith("(") && value.endsWith(")")) {
+    } else if (isWrappedBy(value, "(", ")")) {
       value = value.slice(1, -1).trim();
     } else {
       return value;
@@ -47,7 +62,9 @@ function stripOuterBrackets(text) {
  * after the date. Returns null when no theme is left.
  */
 function extractTheme(title, version) {
-  const tail = title.slice(("## " + version).length);
+  const prefix = "## " + version;
+  if (!title.startsWith(prefix)) return null;
+  const tail = title.slice(prefix.length);
   if (!tail.startsWith(" — ")) return null;
 
   let rest = tail.slice(3).trim();
@@ -84,6 +101,8 @@ export function parseChangelogSection(changelogText, version) {
     return { error: "Unreleased is not a version section" };
   }
 
+  // Input-type checks are defensive for direct callers; the CLI validates
+  // arguments before parsing and reports those as exit 2.
   const lines = changelogText.replace(/^\uFEFF/, "").split(/\r?\n/);
   const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Design: exact version only — after the version must be " — " or end of
@@ -114,10 +133,13 @@ export function parseChangelogSection(changelogText, version) {
       break;
     }
   }
-  // Design: body is trimmed of blank padding around the section but keeps its
-  // internal line breaks; CRLF input is normalized to LF so notes files do not
-  // inherit the checkout's line endings.
-  const body = lines.slice(start + 1, end).join("\n").trim();
+  // Design: body drops blank padding lines around the section but keeps its
+  // internal line breaks and trailing spaces; CRLF input is normalized to LF
+  // so notes files do not inherit the checkout's line endings.
+  const bodyLines = lines.slice(start + 1, end);
+  while (bodyLines.length > 0 && bodyLines[0].trim() === "") bodyLines.shift();
+  while (bodyLines.length > 0 && bodyLines[bodyLines.length - 1].trim() === "") bodyLines.pop();
+  const body = bodyLines.join("\n");
   if (!body) {
     return { error: "CHANGELOG section for version " + version + " has an empty body" };
   }
@@ -140,13 +162,16 @@ function usage() {
 function parseArgs(argv) {
   const args = { version: undefined, file: undefined, notesFile: undefined, mode: "body" };
   let outputChosen = false;
+  let fileChosen = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") return { help: true };
     if (arg === "--file") {
+      if (fileChosen) return { error: "--file given more than once" };
       const value = argv[i + 1];
       if (!value || value.startsWith("-")) return { error: "--file needs a path" };
       args.file = value;
+      fileChosen = true;
       i += 1;
       continue;
     }
@@ -170,7 +195,7 @@ function parseArgs(argv) {
     if (args.version !== undefined) return { error: "unexpected argument " + arg };
     args.version = arg;
   }
-  if (!args.version) return { error: "missing version" };
+  if (args.version === undefined || args.version === "") return { error: "missing version" };
   return args;
 }
 
@@ -201,9 +226,16 @@ function run(argv) {
   }
 
   if (args.mode === "notes") {
+    const tmp = args.notesFile + "." + process.pid + ".tmp";
     try {
-      fs.writeFileSync(args.notesFile, section.body + "\n", "utf8");
+      fs.writeFileSync(tmp, section.body + "\n", "utf8");
+      fs.renameSync(tmp, args.notesFile);
     } catch (error) {
+      try {
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        // The original write error is the one worth reporting.
+      }
       process.stderr.write("changelog-section: cannot write " + args.notesFile + ": " + error.message + "\n");
       return 2;
     }
