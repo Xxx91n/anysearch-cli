@@ -244,7 +244,19 @@ function run(argv) {
   return 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/** Same realpath entry check as scripts/preflight-hooks.mjs, so symlinked checkouts still run. */
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    const self = fs.realpathSync.native(fileURLToPath(import.meta.url));
+    const entry = fs.realpathSync.native(path.resolve(process.argv[1]));
+    return process.platform === "win32" ? self.toLowerCase() === entry.toLowerCase() : self === entry;
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   try {
     process.exitCode = run(process.argv.slice(2));
   } catch (error) {

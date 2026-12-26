@@ -149,7 +149,7 @@ test("write mode updates all version targets, passes lockstep, and prints the ne
   assert.match(output, new RegExp(PACKAGE_FILES.length + " package\\.json files"));
   assert.ok(
     result.stdout.includes(
-      "git add " + [...EXPECTED_VERSION_PATHS, "CHANGELOG.md"].map((rel) => "'" + rel + "'").join(" "),
+      "git add " + [...VERSION_PATHS, "CHANGELOG.md"].map((rel) => "'" + rel + "'").join(" "),
     ),
     "missing git add command:\n" + result.stdout,
   );
@@ -175,10 +175,9 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stderr, /version files were already updated to 1\.2\.4/);
   assert.match(result.stderr, /CHANGELOG\.md was not touched and still needs its section/);
   assert.match(result.stderr, /revert the version files with:/);
+  assert.ok(result.stderr.includes("cd '" + root + "' && git checkout -- "), result.stderr);
   assert.ok(
-    result.stderr.includes(
-      "cd '" + root + "' && git checkout -- " + EXPECTED_VERSION_PATHS.map((rel) => "'" + rel + "'").join(" "),
-    ),
+    result.stderr.includes("git checkout -- " + VERSION_PATHS.map((rel) => "'" + rel + "'").join(" ")),
     "missing full rollback command:\n" + result.stderr,
   );
   assert.equal(versionsOf(root)["package.json"], "1.2.4");
