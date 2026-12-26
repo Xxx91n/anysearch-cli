@@ -15,11 +15,10 @@
 //
 // Design: this script only prepares — it never commits, tags, writes Release
 // Notes, or creates a Release; those stay maintainer-authorized actions.
-// Design: version validation and the CHANGELOG section lookup reuse the gate
-// modules (release-tag and changelog-section) so prepare cannot pass a version
-// or a section that the gates reject.
-// Design: CHANGELOG.md is hand-written Chinese text, so a missing section
-// prints a fill-in template and exits 1 instead of editing the file.
+// Design: reuse the gate modules for version validation and the CHANGELOG
+// section lookup — prepare cannot pass a version or a section that the gates reject.
+// Design: CHANGELOG.md is hand-written Chinese text — a missing section prints
+// a fill-in template and exits 1 instead of editing the file.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -78,6 +77,20 @@ function runSyncVersion(argv) {
     return 2;
   }
   return result.status ?? 2;
+}
+
+/** Report a non-strict SemVer value on stderr; true means the caller must stop. */
+function rejectBadVersion(version) {
+  if (isStrictSemVer(version)) return false;
+  process.stderr.write("release:prepare: " + JSON.stringify(version) + " is not a version\n");
+  return true;
+}
+
+/** Read the root version, reporting the read error on stderr so the caller only returns 2. */
+function readRootOrReport() {
+  const root = readRootVersion(ROOT);
+  if (root.error) process.stderr.write("release:prepare: " + root.error + "\n");
+  return root;
 }
 
 /** Read CHANGELOG.md and parse one version section with the shared parser. */
@@ -168,45 +181,33 @@ function run(argv) {
     return 2;
   }
 
-  const write = !args.check && args.version !== undefined;
+  const writeMode = !args.check && args.version !== undefined;
 
-  if (write) {
-    // Design: reject a bad target before sync-version touches disk; using the
+  if (writeMode) {
+    // Design: reject a bad target before sync-version touches disk — using the
     // gate's strict SemVer judge means prepare cannot approve a version that CI
     // would later reject.
-    if (!isStrictSemVer(args.version)) {
-      process.stderr.write("release:prepare: " + JSON.stringify(args.version) + " is not a version\n");
-      return 2;
-    }
-    const root = readRootVersion(ROOT);
-    if (root.error) {
-      process.stderr.write("release:prepare: " + root.error + "\n");
-      return 2;
-    }
+    if (rejectBadVersion(args.version)) return 2;
+    const rootInfo = readRootOrReport();
+    if (rootInfo.error) return 2;
     const status = runSyncVersion([args.version]);
     if (status !== 0) return status;
 
     const sectionStatus = checkSection(args.version);
     if (sectionStatus !== 0) return sectionStatus;
-    printNextSteps(root.version, args.version);
+    printNextSteps(rootInfo.version, args.version);
     return 0;
   }
 
-  const root = readRootVersion(ROOT);
-  if (root.error) {
-    process.stderr.write("release:prepare: " + root.error + "\n");
-    return 2;
-  }
-  const version = root.version;
-  // Design: reject a bad root version before spawning sync-version, using the
-  // same strict SemVer judge the gates use.
-  if (!isStrictSemVer(version)) {
-    process.stderr.write("release:prepare: " + JSON.stringify(version) + " is not a version\n");
-    return 2;
-  }
+  const rootInfo = readRootOrReport();
+  if (rootInfo.error) return 2;
+  const version = rootInfo.version;
+  // Design: reject a bad root version before spawning sync-version — the same
+  // strict SemVer judge the gates use catches it before any child runs.
+  if (rejectBadVersion(version)) return 2;
 
-  // Design: check mode delegates to `sync-version --check` so read-only and
-  // write mode share the same lockstep path, and no file is written.
+  // Design: check mode delegates to sync-version --check — read-only and write
+  // mode share the same lockstep path, and no file is written.
   const status = runSyncVersion(["--check"]);
   if (status !== 0) return status;
 

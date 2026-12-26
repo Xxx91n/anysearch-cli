@@ -1,5 +1,5 @@
-// scripts/release-prepare.mjs: write mode syncs all 11 version targets and
-// checks CHANGELOG; read-only mode shares the same checks without touching disk.
+// scripts/release-prepare.mjs: write mode syncs all version targets and checks
+// CHANGELOG; read-only mode shares the same checks without touching disk.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -28,6 +28,7 @@ const VERSION_FILES = [
   "apps/plugin/.claude-plugin/plugin.json",
 ];
 const MCP_FILE = "packages/retriever/src/providers/provider-facts.ts";
+const TARGET_COUNT = VERSION_FILES.length + 1;
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -95,13 +96,13 @@ test("write mode updates all 11 version targets, passes lockstep, and prints the
   assert.equal(result.status, 0, result.stdout + result.stderr);
 
   const versions = versionsOf(root);
-  assert.equal(Object.keys(versions).length, 11);
+  assert.equal(Object.keys(versions).length, TARGET_COUNT);
   for (const [rel, version] of Object.entries(versions)) {
     assert.equal(version, "1.2.4", rel);
   }
 
   const output = result.stdout + result.stderr;
-  assert.match(output, /11 files updated to 1\.2\.4/);
+  assert.match(output, new RegExp(TARGET_COUNT + " files updated to 1\\.2\\.4"));
   assert.match(output, /9 package\.json files, 1 MCP client version, 1 plugin\.json checked, 0 violations/);
 
   assert.match(result.stdout, /git add package\.json .*apps\/plugin\/\.claude-plugin\/plugin\.json .*CHANGELOG\.md/);
@@ -175,7 +176,7 @@ test("strict SemVer rejects bad versions before any write", (t) => {
     const result = run(root, [version]);
     assert.equal(result.status, 2, version + ": " + result.stdout + result.stderr);
     assert.match(result.stderr, /is not a version/);
-    assert.deepEqual(Object.values(versionsOf(root)), Array(11).fill("1.2.3"), version + " wrote a version target");
+    assert.deepEqual(Object.values(versionsOf(root)), Array(TARGET_COUNT).fill("1.2.3"), version + " wrote a version target");
     assert.equal(readFileSync(path.join(root, "CHANGELOG.md"), "utf8"), changelog);
   }
   const badRoot = fixture(t, { version: "01.2.3" });
