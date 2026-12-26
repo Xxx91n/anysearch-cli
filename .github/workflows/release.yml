@@ -62,6 +62,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP"
           cp eval-looks.json "$RUNNER_TEMP/eval-looks.before.json"
 
+      # Design: the five tag rules run as a plain step before the seven legs and the eval look — a bad tag fails in seconds with zero publish and zero look spent, facts come from gh api, checkout depth stays untouched, and the locked wait/leg/ledger shape below is unchanged.
+      - name: check the five tag version rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/check-version-rules.mjs --tag
+
       # Design: the seven legs and the tag/version comparison run before the
       # eval, so a red leg or a divergent tag never spends a look.
       - name: wait for ci + ship-gate on the tagged commit

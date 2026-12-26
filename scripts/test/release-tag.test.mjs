@@ -9,7 +9,16 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isStrictSemVer, readRootVersion, tagVersionProblem } from "../release-tag.mjs";
+import {
+  compareSemVer,
+  highestPreviousTagVersion,
+  isStrictSemVer,
+  previousTagVersionRule,
+  readRootVersion,
+  tagAncestorRule,
+  tagTypeRule,
+  tagVersionProblem,
+} from "../release-tag.mjs";
 import { copyScriptsInto } from "./scripts-tree-fixture.mjs";
 
 const GATE = fileURLToPath(new URL("../release-gate.mjs", import.meta.url));
@@ -181,6 +190,14 @@ test("--pre-tag checks the tag before it spends a look", (t) => {
   assert.equal(run.status, 1, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: FAIL: tag v1\.2\.3 \(tag version 1\.2\.3\) != root package\.json version 1\.2\.2/);
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "a divergent tag must fail before the eval");
+});
+
+test("--pre-tag refuses a root version that is not strict SemVer before spending a look", (t) => {
+  const gate = copyGate(fixture(t, { version: "01.2.3" }));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v01.2.3", GITHUB_SHA: SHA });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: FAIL: root package\.json version "01\.2\.3" is not strict SemVer/);
+  assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "an invalid root version must fail before the eval");
 });
 
 test("--pre-tag refuses a branch ref before spending a look", (t) => {
@@ -365,4 +382,102 @@ test("a root manifest that is JSON null exits 2 instead of crashing", (t) => {
   const run = postTag(root, "tag", "v1.2.3");
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /release-gate: CANNOT CHECK: the root package\.json .*has no version/);
+});
+
+test("compareSemVer orders versions by SemVer 2.0.0 precedence", () => {
+  assert.equal(compareSemVer("1.2.3", "1.2.4"), -1);
+  assert.equal(compareSemVer("1.2.4", "1.2.3"), 1);
+  assert.equal(compareSemVer("1.2.3", "1.2.3"), 0);
+  assert.equal(compareSemVer("1.2.9", "1.2.10"), -1);
+  assert.equal(compareSemVer("1.9.0", "1.10.0"), -1);
+  assert.equal(compareSemVer("2.0.0", "1.99.99"), 1);
+  assert.equal(compareSemVer("1.0.0-alpha", "1.0.0"), -1);
+  assert.equal(compareSemVer("1.0.0-alpha", "1.0.0-alpha.1"), -1);
+  assert.equal(compareSemVer("1.0.0-alpha.1", "1.0.0-alpha.beta"), -1);
+  assert.equal(compareSemVer("1.0.0-alpha.1", "1.0.0-alpha.1.1"), -1);
+  assert.equal(compareSemVer("1.0.0-alpha.1.beta", "1.0.0-alpha.1.gamma"), -1);
+  assert.equal(compareSemVer("1.0.0-beta", "1.0.0-beta.2"), -1);
+  assert.equal(compareSemVer("1.0.0-beta.11", "1.0.0-rc.1"), -1);
+  assert.equal(compareSemVer("1.0.0+left", "1.0.0+right"), 0, "build metadata is ignored");
+  assert.equal(compareSemVer("1.0.0-1", "1.0.0-alpha"), -1, "numeric pre-release is lower than alphanumeric");
+  assert.equal(compareSemVer("99999999999999999999.0.0", "99999999999999999998.0.0"), 1);
+  assert.equal(compareSemVer("1.2.3", "01.2.3"), null);
+  assert.equal(compareSemVer(undefined, "1.2.3"), null);
+});
+
+test("highestPreviousTagVersion picks the max other v* tag and excludes the current tag", () => {
+  const refs = [
+    { ref: "refs/tags/v0.9.0", object: { type: "commit" } },
+    { ref: "refs/tags/v0.10.0", object: { type: "commit" } },
+    { ref: "refs/tags/v0.4.0", object: { type: "tag" } },
+    { ref: "refs/tags/other", object: { type: "commit" } },
+  ];
+  assert.deepEqual(highestPreviousTagVersion(refs, "v0.10.0"), { version: "0.9.0" });
+  assert.deepEqual(highestPreviousTagVersion(refs, "refs/tags/v0.10.0"), { version: "0.9.0" });
+  assert.deepEqual(highestPreviousTagVersion(refs, "v9.9.9"), { version: "0.10.0" });
+  assert.deepEqual(highestPreviousTagVersion([], "v1.0.0"), { version: null });
+  assert.deepEqual(highestPreviousTagVersion(refs.slice(0, 1), "v0.9.0"), { version: null });
+
+  const bad = highestPreviousTagVersion([{ ref: "refs/tags/vnext", object: { type: "commit" } }], "v1.0.0");
+  assert.match(bad.error, /tag vnext is not v<strict SemVer>/);
+  assert.match(highestPreviousTagVersion(null, "v1.0.0").error, /not an array/);
+});
+
+test("previousTagVersionRule rejects equal or lower versions and passes only a strict increase", () => {
+  const refs = [{ ref: "refs/tags/v1.2.2", object: { type: "tag" } }];
+  assert.equal(previousTagVersionRule({ rootVersion: "1.2.3", refs, currentTag: "v1.2.3" }), null);
+  assert.equal(previousTagVersionRule({ rootVersion: "1.3.0", refs, currentTag: "v1.3.0" }), null);
+  assert.match(
+    previousTagVersionRule({ rootVersion: "1.2.2", refs, currentTag: "v1.2.3" }).violation,
+    /root version 1\.2\.2 is not greater than the previous v\* tag version 1\.2\.2/,
+  );
+  assert.match(
+    previousTagVersionRule({ rootVersion: "1.2.1", refs, currentTag: "v1.2.3" }).violation,
+    /not greater than the previous v\* tag version 1\.2\.2/,
+  );
+  // Rerunning the current tag excludes it: without exclusion 1.2.3 would not beat itself.
+  const withCurrent = [...refs, { ref: "refs/tags/v1.2.3", object: { type: "tag" } }];
+  assert.equal(previousTagVersionRule({ rootVersion: "1.2.3", refs: withCurrent, currentTag: "v1.2.3" }), null);
+  // No earlier tag at all: the first release passes.
+  assert.equal(previousTagVersionRule({ rootVersion: "1.0.0", refs: [], currentTag: "v1.0.0" }), null);
+  assert.match(
+    previousTagVersionRule({ rootVersion: "1.2.3", refs: null, currentTag: "v1.2.3" }).error,
+    /not an array/,
+  );
+  assert.match(
+    previousTagVersionRule({ rootVersion: "01.2.3", refs, currentTag: "v01.2.3" }).error,
+    /not strict SemVer/,
+  );
+});
+
+test("tagAncestorRule accepts ahead/identical and rejects behind/diverged", () => {
+  assert.equal(tagAncestorRule({ status: "ahead", currentTag: "v1.2.3" }), null);
+  assert.equal(tagAncestorRule({ status: "identical", currentTag: "v1.2.3" }), null);
+  for (const status of ["behind", "diverged"]) {
+    const rule = tagAncestorRule({ status, currentTag: "v1.2.3" });
+    assert.match(rule.violation, /tag v1\.2\.3 commit is not an ancestor of main \(compare status /, status);
+    assert.equal(rule.error, undefined, status);
+  }
+  for (const status of [undefined, "", "mystery"]) {
+    const rule = tagAncestorRule({ status, currentTag: "v1.2.3" });
+    assert.match(rule.error, /cannot tell whether the tag commit is on main/, String(status));
+    assert.equal(rule.violation, undefined, String(status));
+  }
+});
+
+test("tagTypeRule accepts annotated tags, rejects lightweight tags, and flags unknown types", () => {
+  const annotated = [{ ref: "refs/tags/v1.2.3", object: { type: "tag" } }];
+  const lightweight = [{ ref: "refs/tags/v1.2.3", object: { type: "commit" } }];
+  assert.equal(tagTypeRule({ refs: annotated, currentTag: "v1.2.3" }), null);
+  assert.equal(tagTypeRule({ refs: annotated, currentTag: "refs/tags/v1.2.3" }), null);
+  assert.match(
+    tagTypeRule({ refs: lightweight, currentTag: "v1.2.3" }).violation,
+    /tag v1\.2\.3 is a lightweight tag \(object\.type commit\); release tags must be annotated/,
+  );
+  assert.match(
+    tagTypeRule({ refs: [{ ref: "refs/tags/v1.2.3", object: { type: "blob" } }], currentTag: "v1.2.3" }).error,
+    /has object\.type "blob"; cannot tell whether it is annotated/,
+  );
+  assert.match(tagTypeRule({ refs: annotated, currentTag: "v9.9.9" }).error, /no ref for v9\.9\.9/);
+  assert.match(tagTypeRule({ refs: annotated, currentTag: "" }).error, /no tag name given/);
 });
