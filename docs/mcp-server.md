@@ -135,7 +135,11 @@ Vertical routing (`verticalDomain` / `verticalSubDomain` / `verticalParams`)
 replaces the domain TOML `sources.vertical` default wholesale. It is never
 deep-merged. Only providers that declare `verticalDomainSupported` receive the
 wire fields. The others are named in the `retrieval.vertical.pre` audit
-event's degraded list. That is a lost hint, never an abstain. See
+event's degraded list. That is a lost hint, never an abstain. For AnySearch's
+real-time general route, pass `verticalDomain: "general"` with
+`verticalSubDomain: "general.realtime"` and no `verticalParams`; use it only
+for breaking/live/recent-days-or-weeks general web queries, not for
+historical, evergreen, or non-breaking searches. See
 [vertical-domains.md](vertical-domains.md) for the vocabulary snapshot.
 
 `mode = "answer"` asks the provider for a generated answer. It is never
@@ -960,6 +964,10 @@ This table only lists what our adapters actually wire, not everything in the
 upstream catalogs. Two upstreams speak MCP here: AnySearch's own endpoint, and
 Exa's free-quota arm.
 
+`zone`, `language` and `format` are REST `/v1/search` fields only. The MCP
+`search` schema has none of them, and this MCP-only adapter never sends them;
+`extract` does not accept `format` either.
+
 Provider selection comes from the current domain's `sources.enabled`. A
 provider that cannot be constructed is skipped and recorded in
 `providerBuildErrors`. If no provider can register, the search is an error,
@@ -974,9 +982,12 @@ call does not receive the allowlist, and the kernel does not URL-gate answer
 text or citations.
 
 The AnySearch adapter wires `search` and, for the internal `fetch` tool,
-`extract`. `get_sub_domains`, `batch_search`, and the live-but-undocumented
-`score` are not wired, and this client does not pin the upstream tool count
-(official docs list four tools; the live endpoint has also returned `score`).
+`extract`. A live `tools/list` on 2026-12-25 returned five tools
+(`batch_search`, `extract`, `get_sub_domains`, `score`, `search`), while the
+official `/docs/mcp-install` page still lists four. `get_sub_domains`,
+`batch_search`, and `score` are not wired, and this client does not pin the
+upstream tool count. `score`'s description calls it MANDATORY; this adapter
+never calls `score`, and whether the upstream enforces it is untested.
 A successful
 `search` reply's non-empty `_meta.request_id` is recorded as a diagnostic
 correlation id on the observation span when a caller supplies one. It never

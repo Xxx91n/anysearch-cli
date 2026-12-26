@@ -108,14 +108,31 @@ async function main() {
   // ---- an unsupported format is page-level, not an arm fault --------------
   {
     const f = installFetch(standard((body) => ({
-      body: extractReply(body.id, "Unsupported file type: application/pdf", true),
+      body: extractReply(body.id, "Unsupported file type: image/png", true),
     })));
     try {
       const provider = new AnySearchFetchProvider(new AnySearchMcpClient("", "https://api.anysearch.com/mcp"));
-      const envelope = await provider.fetch({ urls: ["https://example.com/paper.pdf"], maxCharacters: 4000 }, SIG);
+      const envelope = await provider.fetch({ urls: ["https://example.com/photo.png"], maxCharacters: 4000 }, SIG);
       assert(envelope.failures.length === 1, "an unreadable format is a page failure");
       assert(envelope.failures[0]!.retryable === true, "the next arm may still read it");
       assert(envelope.failures[0]!.errorClass === "unknown", "it is not an arm-level class");
+    } finally { f.restore(); }
+  }
+
+  // ---- a text-based PDF becomes a normal page ------------------------------
+  {
+    const f = installFetch(standard((body) => ({
+      body: extractReply(body.id, {
+        url: body.params.arguments.url,
+        title: "Report",
+        content: "PDF text",
+      }),
+    })));
+    try {
+      const provider = new AnySearchFetchProvider(new AnySearchMcpClient("", "https://api.anysearch.com/mcp"));
+      const envelope = await provider.fetch({ urls: ["https://example.com/report.pdf"], maxCharacters: 4000 }, SIG);
+      assert(envelope.pages.length === 1 && envelope.failures.length === 0, "a text-based PDF becomes a page");
+      assert(envelope.pages[0]!.text === "PDF text", "the extracted PDF text is kept");
     } finally { f.restore(); }
   }
 
