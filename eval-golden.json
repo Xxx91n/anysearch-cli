@@ -1038,12 +1038,12 @@
         "harvestedAt": "2026-09-26",
         "reviewer": "r84-fixer"
       },
-      "notes": "finance.fundamental type=overview+symbol——上游 validator 按 tag 级索 cn_code 与词表文档 per-type 规则不一致（2026-10-01 活查复放仍拒收）；原位降格为 unmeasured-by-design，墓碑理由码受控。",
+      "notes": "finance.fundamental type=overview+symbol——2026-10-01 当时上游 validator 按 tag 级索 cn_code，与词表文档 per-type 规则不一致，原位降格为 unmeasured-by-design，墓碑理由码受控（reason_code 为历史原因码，复用唯一合法值）。2026-12-26 复测：cn_code 强制已解除，校验器现在要求 type+market；旧 prior_spec 缺 market，不能按原样复活，新格留待新 id。",
       "tombstone": {
         "reason_code": "upstream-validator-vs-doc-mismatch",
         "demoted_at": "2026-10-01",
         "round": 95,
-        "decided_by": "CHANGELOG.md 'r95: 评测矩阵修订轮'; docs/research/upstream-unblock-registry.md '#27'; docs/limitations.md 'Upstream `finance.fundamental` validator over-requires `cn_code`'",
+        "decided_by": "CHANGELOG.md 'r95: 评测矩阵修订轮'; docs/research/finance-fundamental-validator-2026-12-26.md '怎么解读'; docs/research/upstream-unblock-registry.md '#27'",
         "prior_scope": "live",
         "prior_spec": {
           "domain": "finance",
@@ -2520,7 +2520,7 @@
       "intent": "factoid",
       "vertical": {
         "domain": "ip",
-        "subDomain": "ip.global",
+        "subDomain": "ip.patent",
         "params": {
           "type": "GlobalPatent",
           "keyword": "solar cell"
@@ -2532,7 +2532,7 @@
         "vertical": {
           "role": "subject",
           "domain": "ip",
-          "sub_domain": "ip.global",
+          "sub_domain": "ip.patent",
           "paramsKeys": [
             "keyword",
             "type"
@@ -2540,8 +2540,7 @@
           "paramsSent": true,
           "hit": true,
           "hitHosts": [
-            "espacenet.com",
-            "patsnap.com"
+            "patents.google.com"
           ],
           "hitPaths": [
             "/patent/"
@@ -2554,11 +2553,17 @@
       ],
       "provenance": {
         "type": "constructed",
-        "ref": "docs/eval/ip-corpus-probe-2026-11-07.md",
-        "harvestedAt": "2026-11-07",
-        "reviewer": "impl-24"
+        "ref": "docs/eval/ip-patent-probe-2026-12-26.md",
+        "harvestedAt": "2026-12-26",
+        "reviewer": "impl-1042"
       },
-      "notes": "ip.global type=GlobalPatent+keyword（活词表 2026-11-07：type/keyword/applicant/ipc/date_start）。"
+      "migration": {
+        "from": "ip.global vertical type=GlobalPatent+keyword (subDomain ip.global; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
+        "to": "ip.patent vertical type=GlobalPatent+keyword (subDomain ip.patent; hitHosts [patents.google.com]; hitPaths [/patent/])",
+        "drift": "2026-12-26 live probe (docs/eval/ip-patent-probe-2026-12-26.md): ip.global now returns isError Invalid tag: ip.global.; ip.patent type+keyword (solar cell) returns patents.google.com patent-only results on /patent/<publication>/<lang>.",
+        "decidedAt": "2026-12-26"
+      },
+      "notes": "已实测：ip.patent type=GlobalPatent+keyword（2026-12-26 活词表：type/keyword/applicant/date_start/ipc/cpc；applicant/ipc/cpc/date_start 互斥，最多选一项）。探针 keyword=solar cell 命中 patents.google.com /patent/。"
     },
     {
       "id": "vert-i1102",
@@ -2568,7 +2573,7 @@
       "intent": "factoid",
       "vertical": {
         "domain": "ip",
-        "subDomain": "ip.global",
+        "subDomain": "ip.patent",
         "params": {
           "type": "GlobalPatent",
           "applicant": "Huawei"
@@ -2580,7 +2585,7 @@
         "vertical": {
           "role": "subject",
           "domain": "ip",
-          "sub_domain": "ip.global",
+          "sub_domain": "ip.patent",
           "paramsKeys": [
             "applicant",
             "type"
@@ -2588,53 +2593,7 @@
           "paramsSent": true,
           "hit": true,
           "hitHosts": [
-            "espacenet.com",
-            "patsnap.com"
-          ]
-        }
-      },
-      "dimensions": [
-        "stratum:parameterized",
-        "vdomain:ip"
-      ],
-      "provenance": {
-        "type": "constructed",
-        "ref": "docs/eval/ip-corpus-probe-2026-11-07.md",
-        "harvestedAt": "2026-11-07",
-        "reviewer": "impl-24"
-      },
-      "notes": "ip.global type=GlobalPatent+applicant（申请人过滤参数）。"
-    },
-    {
-      "id": "vert-i1103",
-      "domain": "default",
-      "question": "semiconductor layered device patents classified H01L",
-      "questionLang": "en",
-      "intent": "factoid",
-      "vertical": {
-        "domain": "ip",
-        "subDomain": "ip.global",
-        "params": {
-          "type": "GlobalPatent",
-          "ipc": "H01L"
-        }
-      },
-      "expected": {
-        "verdict": "answer",
-        "minResults": 1,
-        "vertical": {
-          "role": "subject",
-          "domain": "ip",
-          "sub_domain": "ip.global",
-          "paramsKeys": [
-            "ipc",
-            "type"
-          ],
-          "paramsSent": true,
-          "hit": true,
-          "hitHosts": [
-            "espacenet.com",
-            "patsnap.com"
+            "patents.google.com"
           ],
           "hitPaths": [
             "/patent/"
@@ -2647,11 +2606,70 @@
       ],
       "provenance": {
         "type": "constructed",
-        "ref": "docs/eval/ip-corpus-probe-2026-11-07.md",
-        "harvestedAt": "2026-11-07",
-        "reviewer": "impl-24"
+        "ref": "docs/eval/ip-patent-probe-2026-12-26.md",
+        "harvestedAt": "2026-12-26",
+        "reviewer": "impl-1042"
       },
-      "notes": "ip.global type=GlobalPatent+ipc（IPC/CPC 分类过滤参数）。"
+      "migration": {
+        "from": "ip.global vertical type=GlobalPatent+applicant (subDomain ip.global; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
+        "to": "ip.patent vertical type=GlobalPatent+applicant (subDomain ip.patent; hitHosts [patents.google.com]; hitPaths [/patent/])",
+        "drift": "2026-12-26 live probe (docs/eval/ip-patent-probe-2026-12-26.md): ip.patent type+applicant accepted (probe applicant=BYD: 10/10 patents.google.com, assignee filter loose: only 2/10 parsed BYD); Huawei exact value not separately probed.",
+        "decidedAt": "2026-12-26"
+      },
+      "notes": "未单独复测：Huawei 具体取值未在 2026-12-26 探针里跑过；探针只验证了 applicant=BYD（10/10 patents.google.com，仅 2/10 解析出的 Assignee 是 BYD，过滤偏松）。ip.patent type=GlobalPatent+applicant（2026-12-26 活词表；applicant 为英文/拉丁字母机构名，不能和 ipc/cpc/date_start 同用）。"
+    },
+    {
+      "id": "vert-i1103",
+      "domain": "default",
+      "question": "semiconductor layered device patents classified H01L",
+      "questionLang": "en",
+      "intent": "factoid",
+      "vertical": {
+        "domain": "ip",
+        "subDomain": "ip.patent",
+        "params": {
+          "type": "GlobalPatent",
+          "ipc": "H01L"
+        }
+      },
+      "expected": {
+        "verdict": "answer",
+        "minResults": 1,
+        "vertical": {
+          "role": "subject",
+          "domain": "ip",
+          "sub_domain": "ip.patent",
+          "paramsKeys": [
+            "ipc",
+            "type"
+          ],
+          "paramsSent": true,
+          "hit": true,
+          "hitHosts": [
+            "patents.google.com"
+          ],
+          "hitPaths": [
+            "/patent/"
+          ]
+        }
+      },
+      "dimensions": [
+        "stratum:parameterized",
+        "vdomain:ip"
+      ],
+      "provenance": {
+        "type": "constructed",
+        "ref": "docs/eval/ip-patent-probe-2026-12-26.md",
+        "harvestedAt": "2026-12-26",
+        "reviewer": "impl-1042"
+      },
+      "migration": {
+        "from": "ip.global vertical type=GlobalPatent+ipc (subDomain ip.global; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
+        "to": "ip.patent vertical type=GlobalPatent+ipc (subDomain ip.patent; hitHosts [patents.google.com]; hitPaths [/patent/])",
+        "drift": "2026-12-26 live probe (docs/eval/ip-patent-probe-2026-12-26.md): ip.patent type+ipc accepted (probe ipc=H01M and full H01M10/0525: 10/10 patents.google.com each); H01L exact classifier not separately probed.",
+        "decidedAt": "2026-12-26"
+      },
+      "notes": "未单独复测：H01L 具体分类号未在 2026-12-26 探针里跑过；探针用 ipc=H01M/H01M10/0525 验证，H01L 同属子类写法。ip.patent type=GlobalPatent+ipc（2026-12-26 活词表；ipc 接受子类如 H01M 和完整分类号如 H01M10/0525，不能和 applicant/cpc/date_start 同用）。"
     },
     {
       "id": "vert-i1104",
@@ -2661,7 +2679,7 @@
       "intent": "factoid",
       "vertical": {
         "domain": "ip",
-        "subDomain": "ip.global",
+        "subDomain": "ip.patent",
         "params": {
           "type": "GlobalPatent",
           "keyword": "quantum computing",
@@ -2674,7 +2692,7 @@
         "vertical": {
           "role": "subject",
           "domain": "ip",
-          "sub_domain": "ip.global",
+          "sub_domain": "ip.patent",
           "paramsKeys": [
             "date_start",
             "keyword",
@@ -2683,8 +2701,7 @@
           "paramsSent": true,
           "hit": true,
           "hitHosts": [
-            "espacenet.com",
-            "patsnap.com"
+            "patents.google.com"
           ],
           "hitPaths": [
             "/patent/"
@@ -2697,11 +2714,17 @@
       ],
       "provenance": {
         "type": "constructed",
-        "ref": "docs/eval/ip-corpus-probe-2026-11-07.md",
-        "harvestedAt": "2026-11-07",
-        "reviewer": "impl-24"
+        "ref": "docs/eval/ip-patent-probe-2026-12-26.md",
+        "harvestedAt": "2026-12-26",
+        "reviewer": "impl-1042"
       },
-      "notes": "ip.global type=GlobalPatent+keyword+date_start（公告/申请日下界）。"
+      "migration": {
+        "from": "ip.global vertical type=GlobalPatent+keyword+date_start (subDomain ip.global; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
+        "to": "ip.patent vertical type=GlobalPatent+keyword+date_start (subDomain ip.patent; hitHosts [patents.google.com]; hitPaths [/patent/])",
+        "drift": "2026-12-26 live probe (docs/eval/ip-patent-probe-2026-12-26.md): ip.patent type+keyword+date_start accepted with YYYY/YYYYMMDD/YYYY-MM-DD date_start (earliest publication date, not filing date), but some date_start values silently fall back to general web; exact 20200101+quantum computing combo not separately probed.",
+        "decidedAt": "2026-12-26"
+      },
+      "notes": "未单独复测：keyword=quantum computing + date_start=20200101 这组具体取值未在 2026-12-26 探针里跑过；探针确认 keyword+date_start 可用（date_start 是最早公开日（含当天），接受 YYYY/YYYYMMDD/YYYY-MM-DD，不是申请日），但部分 date_start 取值会静默退回通用网页（过滤不稳定）。ip.patent type=GlobalPatent+keyword+date_start（2026-12-26 活词表）。"
     },
     {
       "id": "vert-i1105",
@@ -2711,12 +2734,11 @@
       "intent": "reference",
       "vertical": {
         "domain": "ip",
-        "subDomain": "ip.global",
+        "subDomain": "ip.patent",
         "params": {
           "type": "GlobalPatent",
           "applicant": "BYD",
-          "keyword": "solid-state battery",
-          "date_start": "20220101"
+          "keyword": "solid-state battery"
         }
       },
       "expected": {
@@ -2725,18 +2747,19 @@
         "vertical": {
           "role": "subject",
           "domain": "ip",
-          "sub_domain": "ip.global",
+          "sub_domain": "ip.patent",
           "paramsKeys": [
             "applicant",
-            "date_start",
             "keyword",
             "type"
           ],
           "paramsSent": true,
           "hit": true,
           "hitHosts": [
-            "espacenet.com",
-            "patsnap.com"
+            "patents.google.com"
+          ],
+          "hitPaths": [
+            "/patent/"
           ]
         }
       },
@@ -2746,11 +2769,17 @@
       ],
       "provenance": {
         "type": "constructed",
-        "ref": "docs/eval/ip-corpus-probe-2026-11-07.md",
-        "harvestedAt": "2026-11-07",
-        "reviewer": "impl-24"
+        "ref": "docs/eval/ip-patent-probe-2026-12-26.md",
+        "harvestedAt": "2026-12-26",
+        "reviewer": "impl-1042"
       },
-      "notes": "ip.global 四参数组合 type+applicant+keyword+date_start。"
+      "migration": {
+        "from": "ip.global vertical type=GlobalPatent+applicant+keyword+date_start (applicant+date_start combo; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
+        "to": "ip.patent vertical type=GlobalPatent+applicant+keyword (date_start removed; hitHosts [patents.google.com]; hitPaths [/patent/])",
+        "drift": "2026-12-26 live probe (docs/eval/ip-patent-probe-2026-12-26.md): ip.patent vocab makes applicant/ipc/cpc/date_start mutually exclusive (at most one), so the old applicant+date_start combo is disallowed — upstream returns no isError and silently falls back to general web (mixed hosts including carnewschina.com, electrive.com, reddit.com, patents.justia.com; only 1/8 patents.google.com); applicant+keyword returned 10/10 patents.google.com. date_start dropped rather than keeping a fake vertical hit.",
+        "decidedAt": "2026-12-26"
+      },
+      "notes": "已实测：ip.patent type=GlobalPatent+applicant+keyword（2026-12-26 活词表）。旧四参组合的 applicant+date_start 被新词表禁止且上游不报错、静默退回通用网页，已删 date_start；探针 applicant=BYD+keyword=solid-state battery 返回 10/10 patents.google.com。"
     },
     {
       "id": "vert-i1201",
