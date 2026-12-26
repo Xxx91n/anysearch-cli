@@ -57,7 +57,10 @@ function parseArgs(argv) {
       tag = true;
     } else if (arg === "--root" || arg === "--facts") {
       const value = argv[i + 1];
-      if (value === undefined) return { error: "--" + arg.slice(2) + " needs a value" };
+      // Design: a value starting with -- is a flag, not a path — rejecting it stops `--root --tag` from silently switching tag mode back to bump mode.
+      if (value === undefined || value.startsWith("--")) {
+        return { error: "--" + arg.slice(2) + " needs a value" };
+      }
       if (arg === "--root") root = value;
       else facts = value;
       i += 1;
@@ -189,7 +192,7 @@ function checkTag() {
     process.stderr.write("check-version-rules: CANNOT CHECK: " + message + "\n");
   }
 
-  // Design: a definite violation outranks an undecidable rule — exit 1 names what to fix, while undecidable rules stay on stderr and are counted in the summary so a skipped rule cannot hide behind a red one.
+  // Design: a definite violation outranks an undecidable rule — exit 1 names what to fix, while undecidable rules are listed on stderr and counted in the summary (rules skipped because the root version itself is invalid are covered by the rule 1 failure).
   if (violations.length > 0) {
     for (const message of violations) process.stdout.write("[FAIL] " + message + "\n");
     process.stdout.write(

@@ -47,12 +47,23 @@ function isTagRefEntry(entry) {
 
 function flattenTagPages(parsed) {
   if (!Array.isArray(parsed)) return null;
+  if (parsed.length === 0) return [];
   let entries;
   if (parsed.every((page) => Array.isArray(page))) entries = parsed.flat();
   else if (parsed.every((entry) => entry !== null && typeof entry === "object")) entries = parsed;
   else return null;
   // Design: a malformed ref entry is not an empty tag list — rule 2 must not pass by treating unreadable tags as "no previous tag".
   return entries.every(isTagRefEntry) ? entries : null;
+}
+
+/** GitHub endpoint for every `v*` tag ref with its object.type. */
+export function tagRefsEndpoint(repo) {
+  return "repos/" + repo + "/git/matching-refs/tags/v";
+}
+
+/** GitHub compare endpoint whose status reports the tagged sha against main. */
+export function compareEndpoint(repo, sha) {
+  return "repos/" + repo + "/compare/" + sha + "...main";
 }
 
 /**
@@ -67,7 +78,7 @@ export function fetchTagFacts({ repo, sha, runGh = runGhApi }) {
 
   // Design: one matching-refs call returns every v* tag with its object.type — rule 2 (previous tag version) and rule 4 (annotated vs lightweight) read the same list, and --paginate --slurp flattens every page into one array.
   const tagsRes = readApiJson(
-    runGh(["repos/" + repo + "/git/matching-refs/tags/v", "--paginate", "--slurp"]),
+    runGh([tagRefsEndpoint(repo), "--paginate", "--slurp"]),
     "git/matching-refs/tags/v",
   );
   if (tagsRes.error) return { error: tagsRes.error };
@@ -77,7 +88,7 @@ export function fetchTagFacts({ repo, sha, runGh = runGhApi }) {
   // Design: queried as `<sha>...main` (base=tag sha, head=main) — GitHub's compare status describes head relative to base, so an ancestor tag reports ahead/identical; `main...<sha>` would report behind for the very ancestor tags this rule accepts.
   const compareRes = readApiJson(
     // Pull only `status` through gh's jq so a large compare payload never sits in the step's buffer.
-    runGh(["repos/" + repo + "/compare/" + sha + "...main", "--jq", "{status: .status}"]),
+    runGh([compareEndpoint(repo, sha), "--jq", "{status: .status}"]),
     "compare/<sha>...main",
   );
   if (compareRes.error) return { error: compareRes.error };
@@ -103,8 +114,8 @@ export function readTagFactsFile(file) {
     return { error: "tag facts file (" + file + ") is not JSON: " + error.message };
   }
   if (
-    !facts || typeof facts !== "object" || !Array.isArray(facts.tags) || !facts.compare ||
-    typeof facts.compare !== "object" || typeof facts.compare.status !== "string"
+    !facts || typeof facts !== "object" || !Array.isArray(facts.tags) || !facts.tags.every(isTagRefEntry) ||
+    !facts.compare || typeof facts.compare !== "object" || typeof facts.compare.status !== "string"
   ) {
     return { error: "tag facts file (" + file + ") must hold { tags: [...], compare: { status } }" };
   }

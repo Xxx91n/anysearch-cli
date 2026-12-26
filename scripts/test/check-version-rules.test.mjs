@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveYaml } from "../check-workflows.mjs";
-import { fetchTagFacts } from "../tag-gate-facts.mjs";
+import { compareEndpoint, fetchTagFacts, tagRefsEndpoint } from "../tag-gate-facts.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../check-version-rules.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -392,6 +392,7 @@ test("tag mode leaves Unreleased residue alone", (t) => {
   const result = runTag(fixture(t, { changelog }), tagFacts());
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /passes the tag version rules/);
+  assert.doesNotMatch(result.stdout + result.stderr, /Unreleased/, "tag mode must not reason about Unreleased");
 });
 
 test("tag mode exits 2 when a rule cannot be determined", (t) => {
@@ -438,6 +439,8 @@ test("tag mode exits 2 when gh facts or required inputs cannot be read", async (
 
   await expectCannotRead("facts file tags is not an array", (st) => runTag(fixture(st), { tags: "nope" }), /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
 
+  await expectCannotRead("facts file has a malformed tag entry", (st) => runTag(fixture(st), { tags: [{ ref: "refs/tags/v1.2.3" }], compare: { status: "ahead" } }), /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
+
   await expectCannotRead("facts file compare status is missing", (st) => runTag(fixture(st), { tags: [], compare: {} }), /must hold \{ tags: \[\.\.\.\], compare: \{ status \} \}/);
 
   await expectCannotRead("GITHUB_REF_NAME is empty", (st) => runTag(fixture(st), tagFacts(), { env: { GITHUB_REF_NAME: "" } }), /GITHUB_REF_NAME is empty/);
@@ -468,22 +471,32 @@ test("tag mode reports a definite violation as exit 1 even when another rule is 
   assert.match(result.stderr, /compare status for tag v1\.2\.3 is "mystery"/);
 });
 
-test("tag mode rejects unknown arguments as unable to determine", (t) => {
-  const result = spawnSync(process.execPath, [SCRIPT, "--bogus"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...process.env },
-  });
-  assert.equal(result.status, 2, String(result.stdout) + String(result.stderr));
-  assert.match(String(result.stderr), /usage: node scripts\/check-version-rules\.mjs \[--tag\] \[--root <dir>\] \[--facts <file>\]/);
+test("tag mode rejects unknown arguments and flag-shaped option values as unable to determine", () => {
+  const cases = [
+    [["--bogus"], /usage: node scripts\/check-version-rules\.mjs \[--tag\] \[--root <dir>\] \[--facts <file>\]/],
+    [["--root", "--tag"], /--root needs a value/],
+    [["--tag", "--root", "--facts", "f.json"], /--root needs a value/],
+    [["--facts", "f.json"], /--facts is only valid with --tag/],
+  ];
+  for (const [argv, pattern] of cases) {
+    const result = spawnSync(process.execPath, [SCRIPT, ...argv], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: { ...process.env },
+    });
+    assert.equal(result.status, 2, argv.join(" ") + ": " + String(result.stdout) + String(result.stderr));
+    assert.match(String(result.stderr), pattern, argv.join(" "));
+  }
 });
 
 test("fetchTagFacts asks gh api for v* tag refs and <sha>...main, flattening pages", () => {
   const calls = [];
+  const compareCall = compareEndpoint("o/r", SHA);
+  const tagsCall = tagRefsEndpoint("o/r");
   const runGh = (args) => {
     calls.push(args);
-    if (args[0].includes("/compare/")) {
+    if (args[0] === compareCall) {
       return { status: 0, stdout: JSON.stringify({ status: "ahead", ahead_by: 4 }), stderr: "" };
     }
     return {
@@ -500,13 +513,14 @@ test("fetchTagFacts asks gh api for v* tag refs and <sha>...main, flattening pag
   assert.deepEqual(result.facts.tags.map((entry) => entry.ref), ["refs/tags/v1.2.2", "refs/tags/v1.2.3"]);
   assert.deepEqual(result.facts.compare, { status: "ahead" });
   assert.deepEqual(calls, [
-    ["repos/o/r/git/matching-refs/tags/v", "--paginate", "--slurp"],
-    ["repos/o/r/compare/" + SHA + "...main", "--jq", "{status: .status}"],
+    [tagsCall, "--paginate", "--slurp"],
+    [compareCall, "--jq", "{status: .status}"],
   ]);
 });
 
 test("fetchTagFacts flattens a single flat tag page and accepts an empty tag list", () => {
-  const runWithTags = (stdout) => (args) => (args[0].includes("/compare/")
+  const compareCall = compareEndpoint("o/r", SHA);
+  const runWithTags = (stdout) => (args) => (args[0] === compareCall
     ? { status: 0, stdout: JSON.stringify({ status: "identical" }), stderr: "" }
     : { status: 0, stdout, stderr: "" });
 
@@ -526,7 +540,8 @@ test("fetchTagFacts flattens a single flat tag page and accepts an empty tag lis
 });
 
 test("fetchTagFacts reports gh failures, unexpected shapes and missing inputs as errors", () => {
-  const runGhByCall = (tags, compare) => (args) => (args[0].includes("/compare/") ? compare : tags);
+  const compareCall = compareEndpoint("o/r", SHA);
+  const runGhByCall = (tags, compare) => (args) => (args[0] === compareCall ? compare : tags);
   const okCompare = { status: 0, stdout: JSON.stringify({ status: "ahead" }), stderr: "" };
   const okTags = { status: 0, stdout: "[]", stderr: "" };
 
