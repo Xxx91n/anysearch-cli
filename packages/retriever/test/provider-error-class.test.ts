@@ -93,6 +93,7 @@ const cases: Array<[string, string]> = [
   ["Error: 434 Error: {}", "transient"],
   ["Error: 404 Error: {}", "permanent-protocol"],
   ["TavilyRequestError: 503 Error: {}", "transient"],
+  ["TypeError: 434 Error: {}", "transient"],
   // Only the message-start prefix counts: status-like text inside the body or
   // a four-digit code is not a status.
   ["Error: upstream said 503 Error: boom", "unknown"],
@@ -171,6 +172,7 @@ const cases: Array<[string, string]> = [
   ["Error: Tavily API refused the call (status=433)", "quota-exhausted"],
   // 434 is flex-tier capacity: transient like 503, not a 4xx protocol fault.
   ["Error: Live content fetching is temporarily unavailable on your plan due to high demand. Retry shortly.", "transient"],
+  ["Error: temporarily unavailable; another endpoint said high demand", "unknown"],
   ["Error: this request needs the flex tier right now", "transient"],
   ["Error: Tavily API HTTP 434: high demand", "transient"],
   ["Error: Tavily API refused the call (status=434)", "transient"],
