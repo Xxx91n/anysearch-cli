@@ -434,7 +434,8 @@
   `response.usage.credits`, so `usage()` is unimplemented (the contract field
   is optional; tracked in #33). `GET /usage` is already called by
   `packages/retriever/src/providers/probes.ts`, `ans doctor --live` and
-  `ans auth set tavily`. Details: `providers/tavily/README.md`.
+  `ans auth set tavily`. Details: `providers/tavily/README.md`, the reply-shape
+  section.
 - **An exhausted provider plan is its own error class (`quota-exhausted`)** —
   some upstreams answer a used-up plan with a plain 4xx body instead of a
   typed error (Tavily: HTTP 432 key or plan limit, or HTTP 433

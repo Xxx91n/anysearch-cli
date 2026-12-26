@@ -992,8 +992,8 @@ not an abstain. Exa and Tavily run on their official SDKs — Exa only when a
 key is configured. Exa's hosted MCP server is also wired, but only as the
 no-key arm: it is the one way to search Exa without a key, and it gives up
 `answer` and the upstream domain pre-filter to get there. Tavily's hosted MCP
-server exists upstream but is still not used (see the note after the transport
-matrix).
+server exists upstream but is still not used (see `Upstream provider transport
+matrix` above).
 
 Exa's `includeDomains` applies only to `search()`. Its separate `answer()`
 call does not receive the allowlist, and the kernel does not URL-gate answer
