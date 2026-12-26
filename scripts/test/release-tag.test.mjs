@@ -192,6 +192,14 @@ test("--pre-tag checks the tag before it spends a look", (t) => {
   assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "a divergent tag must fail before the eval");
 });
 
+test("--pre-tag refuses a root version that is not strict SemVer before spending a look", (t) => {
+  const gate = copyGate(fixture(t, { version: "01.2.3" }));
+  const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "tag", GITHUB_REF_NAME: "v01.2.3", GITHUB_SHA: SHA });
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stderr, /release-gate: FAIL: root package\.json version "01\.2\.3" is not strict SemVer/);
+  assert.doesNotMatch(run.stderr, /could not run the decision-grade eval|no decision-grade verdict/, "an invalid root version must fail before the eval");
+});
+
 test("--pre-tag refuses a branch ref before spending a look", (t) => {
   const gate = copyGate(fixture(t));
   const run = runDefaultRoot(gate, ["--pre-tag"], { GITHUB_REF_TYPE: "branch", GITHUB_REF_NAME: "main" });
@@ -408,14 +416,8 @@ test("highestPreviousTagVersion picks the max other v* tag and excludes the curr
   assert.deepEqual(highestPreviousTagVersion([], "v1.0.0"), { version: null });
   assert.deepEqual(highestPreviousTagVersion(refs.slice(0, 1), "v0.9.0"), { version: null });
 
-  assert.deepEqual(
-    highestPreviousTagVersion(
-      [{ ref: "refs/tags/vnext", object: { type: "commit" } }, { ref: "refs/tags/v0.1.0", object: { type: "tag" } }],
-      "v1.0.0",
-    ),
-    { version: "0.1.0" },
-    "a v* tag that is not strict SemVer names no version and is skipped",
-  );
+  const bad = highestPreviousTagVersion([{ ref: "refs/tags/vnext", object: { type: "commit" } }], "v1.0.0");
+  assert.match(bad.error, /tag vnext is not v<strict SemVer>/);
   assert.match(highestPreviousTagVersion(null, "v1.0.0").error, /not an array/);
 });
 

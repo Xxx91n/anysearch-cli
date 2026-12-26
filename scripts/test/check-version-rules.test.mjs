@@ -386,7 +386,7 @@ test("tag mode exits 2 when a rule cannot be determined", (t) => {
 
 });
 
-test("tag mode skips a v* tag that is not strict SemVer when finding the previous version", (t) => {
+test("tag mode exits 2 when a v* tag is not strict SemVer and the previous version cannot be determined", (t) => {
   const facts = tagFacts({
     tags: [
       { ref: "refs/tags/vnext", object: { type: "tag" } },
@@ -395,8 +395,8 @@ test("tag mode skips a v* tag that is not strict SemVer when finding the previou
     ],
   });
   const result = runTag(fixture(t), facts);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /passes the five tag version rules/);
+  assert.equal(result.status, 2, result.stdout + result.stderr);
+  assert.match(result.stderr, /tag vnext is not v<strict SemVer> — cannot tell which tag version came before v1\.2\.3/);
 });
 
 test("tag mode exits 2 when gh facts or required inputs cannot be read", (t) => {

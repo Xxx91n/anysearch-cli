@@ -24,7 +24,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { readRootVersion, tagVersionProblem } from "./release-tag.mjs";
+import { isStrictSemVer, readRootVersion, tagVersionProblem } from "./release-tag.mjs";
 
 // One argv read for the whole file: the test-only redirect guard below and the
 // dispatch at the end both ask the same question of the same list.
@@ -269,6 +269,10 @@ function assertTagNamesRootVersion() {
   const refName = process.env.GITHUB_REF_NAME || "";
   const root = readRootVersion(ROOT);
   if (root.error) cannotCheck(root.error);
+  // Design: share release-tag's strict SemVer judge with check-version-rules --tag — a padded or malformed root version must fail here before an eval look is spent.
+  if (!isStrictSemVer(root.version)) {
+    fail("root package.json version " + JSON.stringify(root.version) + " is not strict SemVer — fix the root version before tagging");
+  }
   const problem = tagVersionProblem({ refName, rootVersion: root.version });
   if (problem) fail(problem);
   ok("tag " + refName + " names root package.json version " + root.version);

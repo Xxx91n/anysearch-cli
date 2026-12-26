@@ -98,8 +98,9 @@ export function tagNameOf(value) {
  * rerunning the same tag still compares against the tag before it.
  *
  * Returns { version } (null when there is no other v* tag) or { error } when
- * the list is malformed. A `v*` tag that is not `v<strict SemVer>` names no
- * version and is skipped.
+ * the list is malformed or holds a `v*` tag that is not `v<strict SemVer>` —
+ * ordering is undefined then, so the gate refuses to guess which version came
+ * before.
  *
  * @param {Array<{ref: string}|string>} refs GitHub refs (`refs/tags/v1.2.3`)
  * @param {string} currentTag the tag this run is for (`v1.2.3` or full ref)
@@ -117,8 +118,10 @@ export function highestPreviousTagVersion(refs, currentTag = "") {
     if (!name.startsWith("v")) continue;
     if (current && name === current) continue;
     const version = name.slice(1);
-    // Design: a v* tag that is not strict SemVer names no release version — skip it instead of guessing or blocking every release.
-    if (!isStrictSemVer(version)) continue;
+    // Design: fail closed on a v* tag that is not strict SemVer — the list order is undefined, so guessing the previous version could let a lower release through.
+    if (!isStrictSemVer(version)) {
+      return { error: "tag " + name + " is not v<strict SemVer> — cannot tell which tag version came before " + (current || "this tag") };
+    }
     if (highest === null || compareSemVer(version, highest) > 0) highest = version;
   }
   return { version: highest };
