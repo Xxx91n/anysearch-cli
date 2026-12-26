@@ -63,8 +63,8 @@
   `includeDomains` cannot ride on it. Under a domain allowlist, this provider
   can only be filtered after it returns. This is a real limit, recorded in the
   `retrieval.domain_filter.pre` audit event. Vertical routing is wired
-  separately (see `docs/vertical-domains.md`); it does not change this
-  pre-filter limit.
+  separately (see `docs/vertical-domains.md`, section "CLI Flags, MCP
+  Arguments, and TOML Defaults"); it does not change this pre-filter limit.
 - **Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
   cannot be cancelled through the SDK. The budget guard limits spend, not wall
   time. The engine now stops waiting at a request-level deadline (4s counted
@@ -354,7 +354,7 @@
 - **The AnySearch adapter wires `search` and `extract`** — a live
   `tools/list` on 2026-12-25 returned five tools (`batch_search`, `extract`,
   `get_sub_domains`, `score`, `search`), while the official
-  `anysearch-mcp-server` documentation still lists four (no `score`). The
+  `/docs/mcp-install` page still lists four (no `score`). The
   upstream count is deliberately not pinned. This adapter wires only `search`
   and `extract`; `get_sub_domains`, `batch_search`, and `score` are not wired;
   `extract` is wired only as the page-read arm of the internal `fetch` tool

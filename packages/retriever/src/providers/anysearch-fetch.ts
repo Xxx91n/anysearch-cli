@@ -6,7 +6,9 @@
 // `isError` 的回包统一走 pageFault，靠错误类分开：配额 / 鉴权 / 会话没了这几类会让
 // 工具把这家记下来、本轮不再叫；其余只是这一页读不动。文本型 PDF 上游说支持了；
 // 图片、音视频、Office、压缩包、流媒体、播放列表等还是读不了，就是后一种，交给
-// 下一家。适配器没有格式闸门，行为跟上游走。
+// 下一家。
+//
+// Design: 适配器不设格式闸门、行为透传上游 — 上游格式集合会变，本地闸门只会跟它漂移。
 
 import { classifyProviderError, providerErrorClassOf, providerErrorText } from "../contract";
 import { FETCH_ARM_FAULT_CLASSES, FETCH_PAGE_MAX_CHARS, isCallDeadlineAbort, pageFault, type FetchEnvelope, type FetchFailure, type FetchPage, type FetchProvider, type FetchRequest } from "../fetch-contract";
