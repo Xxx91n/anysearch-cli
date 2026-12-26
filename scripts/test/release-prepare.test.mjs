@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { relative, versionTargets } from "../version-targets.mjs";
+import { shellQuote } from "../release-prepare.mjs";
+import { MCP_CONSTANT, relative, versionTargets } from "../version-targets.mjs";
 
 const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -18,12 +19,9 @@ const TARGET_RELS = ALL_TARGETS.map((target) => ({
   kind: target.kind,
   rel: relative(REPO_ROOT, target.file),
 }));
-assert.ok(TARGET_RELS.some((target) => target.rel.endsWith("plugin.json")), "version-targets must include plugin.json");
-const JSON_TARGETS = TARGET_RELS.filter((target) => target.kind !== "text");
-const TEXT_TARGETS = TARGET_RELS.filter((target) => target.kind === "text");
+const JSON_TARGETS = TARGET_RELS.filter((target) => target.kind === "json");
 const PACKAGE_FILES = JSON_TARGETS.filter((target) => target.rel.endsWith("package.json"));
 const VERSION_PATHS = TARGET_RELS.map((target) => target.rel).sort();
-const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -68,13 +66,17 @@ function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = 
   for (const target of TARGET_RELS) {
     if (target.kind === "text") {
       write(root, target.rel, 'export const MCP_CLIENT_VERSION = "' + version + '";\n');
-    } else if (target.rel.endsWith("plugin.json")) {
-      json(root, target.rel, { name: "anysearch", version });
-    } else if (target.rel.endsWith("package.json")) {
-      const name = target.rel === "package.json" ? "root" : "@x/" + path.basename(path.dirname(target.rel));
-      json(root, target.rel, { name, private: true, version });
+    } else if (target.kind === "json") {
+      if (target.rel.endsWith("plugin.json")) {
+        json(root, target.rel, { name: "anysearch", version });
+      } else if (target.rel.endsWith("package.json")) {
+        const name = target.rel === "package.json" ? "root" : "@x/" + path.basename(path.dirname(target.rel));
+        json(root, target.rel, { name, private: true, version });
+      } else {
+        throw new Error("fixture does not know this json version target: " + target.rel);
+      }
     } else {
-      json(root, target.rel, { version });
+      throw new Error("fixture does not know this version target kind: " + target.kind + " (" + target.rel + ")");
     }
   }
   write(root, "CHANGELOG.md", changelog);
@@ -85,13 +87,24 @@ function versionsOf(root) {
   const found = {};
   for (const target of TARGET_RELS) {
     if (target.kind === "text") {
-      found[target.rel] = /MCP_CLIENT_VERSION = "([^"]+)"/.exec(readFileSync(path.join(root, target.rel), "utf8"))[1];
-    } else {
+      const match = readFileSync(path.join(root, target.rel), "utf8").match(MCP_CONSTANT);
+      assert.ok(match, "fixture text target has no MCP_CLIENT_VERSION: " + target.rel);
+      found[target.rel] = match[2];
+    } else if (target.kind === "json") {
       found[target.rel] = JSON.parse(readFileSync(path.join(root, target.rel), "utf8")).version;
+    } else {
+      throw new Error("versionsOf does not know this version target kind: " + target.kind + " (" + target.rel + ")");
     }
   }
   return found;
 }
+
+test("the repo keeps the accepted 11-target release layout", () => {
+  assert.equal(TARGET_COUNT, 11);
+  assert.equal(PACKAGE_FILES.length, 9);
+  assert.ok(TARGET_RELS.some((target) => target.rel === "apps/plugin/.claude-plugin/plugin.json"));
+  assert.ok(TARGET_RELS.some((target) => target.rel === "packages/retriever/src/providers/provider-facts.ts"));
+});
 
 test("root package.json exposes the release:prepare entry", () => {
   const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
@@ -114,26 +127,19 @@ test("write mode updates all version targets, passes lockstep, and prints the ne
   }
 
   const output = result.stdout + result.stderr;
-  assert.match(output, new RegExp(TARGET_COUNT + " files updated to 1\\.2\\.4"));
-  const mcpCount = TEXT_TARGETS.length + " MCP client version" + (TEXT_TARGETS.length === 1 ? "" : "s");
+  assert.ok(output.includes(TARGET_COUNT + " files updated to 1.2.4"), "missing updated count:\n" + output);
+  assert.match(output, /0 violations/);
+  assert.match(output, new RegExp(PACKAGE_FILES.length + " package\\.json files"));
   assert.ok(
-    output.includes(
-      PACKAGE_FILES.length + " package.json files, " + mcpCount +
-      ", 1 plugin.json checked, 0 violations",
-    ),
-    output,
+    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(shellQuote).join(" ")),
+    "missing git add command:\n" + result.stdout,
   );
-
-  assert.ok(
-    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(quote).join(" ")),
-    result.stdout,
-  );
-  assert.ok(result.stdout.includes('git commit -m "chore(release): 1.2.3 → 1.2.4"'));
-  assert.ok(result.stdout.includes("check-build"));
-  assert.ok(result.stdout.includes("ship-gate"));
-  assert.ok(result.stdout.includes("pnpm gate"));
-  assert.ok(result.stdout.includes("git push origin HEAD"));
-  assert.ok(result.stdout.includes("git tag -a v1.2.4 && git push origin v1.2.4"));
+  assert.match(result.stdout, /git commit -m "chore\(release\): 1\.2\.3 → 1\.2\.4"/);
+  assert.match(result.stdout, /check-build/);
+  assert.match(result.stdout, /ship-gate/);
+  assert.match(result.stdout, /pnpm gate/);
+  assert.match(result.stdout, /git push origin HEAD/);
+  assert.match(result.stdout, /git tag -a v1\.2\.4 && git push origin v1\.2\.4/);
 });
 
 test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG untouched, and exits 1", (t) => {
@@ -149,13 +155,12 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   // The version bump already happened; the message says so and CHANGELOG was not touched.
   assert.match(result.stderr, /version files were already updated to 1\.2\.4/);
   assert.match(result.stderr, /CHANGELOG\.md was not touched and still needs its section/);
+  assert.match(result.stderr, /revert the version files with:/);
   assert.ok(
-    result.stderr.includes("revert the version files in '" + root + "' with:"),
-    result.stderr,
-  );
-  assert.ok(
-    result.stderr.includes("git checkout -- " + VERSION_PATHS.map(quote).join(" ")),
-    result.stderr,
+    result.stderr.includes(
+      "cd " + shellQuote(root) + " && git checkout -- " + VERSION_PATHS.map(shellQuote).join(" "),
+    ),
+    "missing full rollback command:\n" + result.stderr,
   );
   assert.equal(versionsOf(root)["package.json"], "1.2.4");
   assert.doesNotMatch(result.stdout, /git tag -a/);

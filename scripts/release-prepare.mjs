@@ -32,7 +32,6 @@ const ROOT = process.env.ANS_RELEASE_PREPARE_ROOT
   : SCRIPT_ROOT;
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
 const SYNC_VERSION = path.join(SCRIPT_ROOT, "scripts", "sync-version.mjs");
-let versionFilePathsCache;
 
 function usage() {
   return [
@@ -146,36 +145,26 @@ function checkSection(version) {
   return 0;
 }
 
-/** Relative paths of every version target sync-version writes, computed lazily and sorted. */
-function versionFilePaths() {
-  if (versionFilePathsCache === undefined) {
-    versionFilePathsCache = versionTargets(ROOT)
-      .map((target) => relative(ROOT, target.file))
-      .sort();
-  }
-  return versionFilePathsCache;
-}
-
 /** Shell-quote one path so the printed git command survives spaces and quotes. */
-function shellQuote(value) {
+export function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
 }
 
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
-function stageCommand() {
-  return "git add " + [...versionFilePaths(), "CHANGELOG.md"].map(shellQuote).join(" ");
+function stageCommand(versionPaths) {
+  return "git add " + [...versionPaths, "CHANGELOG.md"].map(shellQuote).join(" ");
 }
 
 // Mirrors docs/publishing.md (Sequence) plus the rebase and gate steps from
 // AGENTS.md (Merge discipline); keep both in sync when the release flow changes.
-function printNextSteps(fromVersion, version) {
+function printNextSteps(fromVersion, version, versionPaths) {
   process.stdout.write(
     [
       "",
       "Next steps:",
       "",
       "1. Stage the version files and CHANGELOG.md:",
-      "   " + stageCommand(),
+      "   " + stageCommand(versionPaths),
       "2. Commit the bump:",
       '   git commit -m "chore(release): ' + fromVersion + " → " + version + '"',
       "3. Rebase onto origin/main, run pnpm gate, push the branch, and wait for check-build and ship-gate to pass, then merge:",
@@ -222,18 +211,21 @@ function run(argv) {
     const status = runSyncVersion([version]);
     if (status !== 0) return status;
 
+    const versionPaths = versionTargets(ROOT)
+      .map((target) => relative(ROOT, target.file))
+      .sort();
     const sectionStatus = checkSection(version);
     if (sectionStatus !== 0) {
       process.stderr.write(
         "release:prepare: version files were already updated to " + version +
         "; CHANGELOG.md was not touched and still needs its section\n" +
-        "release:prepare: keep the edits or revert the version files in " + shellQuote(ROOT) + " with:\n" +
-        "release:prepare:   git checkout -- " +
-        versionFilePaths().map(shellQuote).join(" ") + "\n",
+        "release:prepare: keep the edits or revert the version files with:\n" +
+        "release:prepare:   cd " + shellQuote(ROOT) + " && git checkout -- " +
+        versionPaths.map(shellQuote).join(" ") + "\n",
       );
       return sectionStatus;
     }
-    printNextSteps(rootInfo.version, version);
+    printNextSteps(rootInfo.version, version, versionPaths);
     return 0;
   }
 
@@ -251,9 +243,11 @@ function run(argv) {
   return 0;
 }
 
-try {
-  process.exitCode = run(process.argv.slice(2));
-} catch (error) {
-  process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
-  process.exitCode = 2;
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = run(process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write("release:prepare: cannot prepare the checkout: " + error.message + "\n");
+    process.exitCode = 2;
+  }
 }
