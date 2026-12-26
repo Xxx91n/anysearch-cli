@@ -98,6 +98,12 @@ is live; this adapter is MCP-only」那条，由 #206 改写（现在用户能�
 `ctrl-i*` 语料已经随 #24 写进 `eval-golden.json`（14 条 live-scoped）；原来的
 登记状态不变（内部评测缺口，不补进 `docs/limitations.md`）。
 
+状态更新 (2026-12-25): 线上 `get_sub_domains(domain="ip")` 的词表已经变了：只有
+`ip.patent` 一个子域，6 个参数（`type`/`keyword`/`applicant`/`date_start`/`ipc`/`cpc`，
+新增 `cpc`）；`applicant`/`ipc`/`cpc`/`date_start` 四个筛选最多选一项。旧
+`ip.global` 已经不在词表里。`eval-golden.json` 里 5 条 `vert-i11xx` 需要按新
+探针更新；旧证据卡 `docs/eval/ip-corpus-probe-2026-11-07.md` 不改。
+
 ## #25 上游匿名配额边界的形态=自动签凭证的文本（200+isError:null+没有结果正文）；provider 已归类为 free-quota-exhausted；改 env/key 是用户那边的事
 
 解除信号: 上游匿名配额边界换形态——也就是在配额边界对一个匿名（没有
@@ -137,19 +143,34 @@ error class (`free-quota-exhausted`)」那条，在 #455 做完（#171 时它还
 `tombstone{reason_code:"upstream-validator-vs-doc-mismatch"}`
 （同一个 cell）恢复成 live 状态。
 
-登记状态: registered — `docs/limitations.md` 里「Upstream `finance.fundamental`
-validator over-requires `cn_code`」那条，在 #171 做完（文档说合法的
-参数组合被上游拒，用户能碰到：调 finance.fundamental 的人按词表文档传参却收到
-`isError`）：
+登记状态: resolved — 2026-12-26 线上实测确认旧的 `cn_code` 强制要求已经解除：
+`{type:"overview", market:"US", symbol:"MSFT"}` 不带 `cn_code` 能正常返回 1 条
+`MSFT profile`（实测字段记录见 `docs/research/finance-fundamental-validator-2026-12-26.md`）。
+`docs/limitations.md` 里「Upstream `finance.fundamental` validator over-requires
+`cn_code`」那条已经过时（限制不存在了），由对应的文档票按 #1016 的决定删除。
 
-```md
-- **Upstream `finance.fundamental` validator over-requires `cn_code`** — the
-  `get_sub_domains` vocab documents `type` + `symbol` *or* `cn_code` per
-  type, but the live validator demands `cn_code` at the tag level, so
-  e.g. `{type:"overview", symbol:"MSFT"}` returns `isError`. Pass `cn_code`
-  where the doc implies `symbol` suffices (eval cell `vert-f1105` is
-  tombstoned on this; see `eval-golden.json`).
-```
+状态更新 (2026-12-26): 对着 `https://api.anysearch.com/mcp`（带有效 key 的通道，协议
+`2025-11-25`）发了两次 `tools/call search`，实测记录见
+`docs/research/finance-fundamental-validator-2026-12-26.md`：
+
+- `sub_domain_params` 只给 `{type:"overview", symbol:"MSFT"}` → HTTP 200，
+  `isError: true`，原文 `Missing required params for tag 'finance.fundamental':
+  market.`；报的是缺 `market`，没提 `cn_code`。
+- 补上 `market:"US"`（`{type:"overview", market:"US", symbol:"MSFT"}`）→
+  HTTP 200，`isError: null`，`## Search Results (1 results, 463ms)`，第一条
+  `### 1. MSFT profile`（正文 3742 字符）。
+
+校验器现在跟 2026-12-25 线上 `get_sub_domains(domain="finance")` 词表一致：
+`type` + `market` 必填，`symbol` 按类型条件必填。旧解除信号的字面条件
+（`{type:"overview", symbol:"MSFT"}` 不回 `isError`）没满足，但“按 tag 级强制要
+`cn_code`”这个毛病已经解除。
+
+新解除信号 (2026-12-26): `{type:"overview", market:"US", symbol:"MSFT"}` 不带
+`cn_code` 能正常返回。
+
+`vert-f1105` 的 `prior_spec` 是 `{type:"overview", symbol:"MSFT"}`，没有 `market`，
+按原样复活会撞上 `Missing required params for tag 'finance.fundamental': market.`；
+不能按原样复活。要测新契约得新开一格、用新 id（同一个 id 不能换内容），留给下一个语料轮。
 
 ## #32 Tavily provider 没法取消：SDK 不暴露 AbortSignal
 
@@ -234,9 +255,9 @@ signal 当成最后的请求选项传给 `search()` 和 `answer()`；
 | #18 | `packages/embedding/src/index.ts` 的 `patchOnnxruntimeCommonResolve` + `package.json` optionalDep | transformers 新版本声明 `onnxruntime-common` | absent — 只留票（内部补丁） |
 | #22 | `packages/embedding/src/index.ts` ESM 路径 | #18 修复做完，或者出现 ESM 消费者 / 采用 `module.registerHooks` | absent — 只留票（没有发出去的 ESM 加载路径） |
 | #23 | `anysearch.ts` `LEGACY_REST_SUFFIX`/`normalizeEndpoint` | 没有——前提不成立关票（`POST /v1/search` 还活着，只有 GET 是 404） | registered — limitations.md 里「AnySearch REST `POST /v1/search` is live; this adapter is MCP-only」那条 |
-| #24 | `eval-golden.json`（`vert-i*` 条目） | `get_sub_domains(domain="ip")` 返回结构化参数词表 | absent — 只留票（评测内部，文档已让位给现场工具） |
+| #24 | `eval-golden.json`（`vert-i*` 条目） | `get_sub_domains(domain="ip")` 返回结构化参数词表 | absent — 只留票（评测内部，文档已让位给现场工具）；2026-12-25 词表更新：只剩 `ip.patent`（6 参数，新增 `cpc`），旧 `ip.global` 不在词表 |
 | #25 | `anysearch.ts` 的 `mapToolsCallResult()` + `contract.ts` 的 `classifyProviderError()` | 匿名配额边界不再回自动签凭证的内容 | registered — limitations.md 里「Anonymous `anysearch` calls hit a quota wall classified `permanent-auth`」那条 |
-| #27 | `eval-golden.json` 里 `vert-f1105` 的 `tombstone` | `{type:"overview",symbol}` 不用 `cn_code` 也能过 | registered — limitations.md 里「Upstream `finance.fundamental` validator over-requires `cn_code`」那条 |
+| #27 | `eval-golden.json` 里 `vert-f1105` 的 `tombstone` | `{type:"overview", market:"US", symbol:"MSFT"}` 不带 `cn_code` 能正常返回 | **resolved** — 2026-12-26 实测：`cn_code` 强制已解除，校验器现在要 `type` + `market`；`vert-f1105` 的 `prior_spec` 缺 `market`，不能按原样复活，新格要新 id |
 | #32 | `tavily.ts` 的 `search()` signal 转发 | `@tavily/core` 暴露 `signal`/abort 选项 | **registered** — limitations.md 里「Tavily does not forward `AbortSignal`」那条 |
 | #33 | `tavily.ts` 的 `search()` 返回包 `usage` | Tavily 有单独的用量接口 | registered — limitations.md 里「Tavily's result package always has `usage` set to `undefined`」那条 |
 | #34 | `exa.ts` 的 `search()` 返回包 `usage` | Exa 有单独的用量接口 | registered — limitations.md 里「Exa's result package always has `usage` set to `undefined`」那条 |
