@@ -2594,6 +2594,9 @@
           "hit": true,
           "hitHosts": [
             "patents.google.com"
+          ],
+          "hitPaths": [
+            "/patent/"
           ]
         }
       },
@@ -2609,7 +2612,7 @@
       },
       "migration": {
         "from": "ip.global vertical (subDomain ip.global; hitHosts [espacenet.com, patsnap.com]; 2026-11-07 probe)",
-        "to": "ip.patent vertical (subDomain ip.patent; hitHosts [patents.google.com])",
+        "to": "ip.patent vertical (subDomain ip.patent; hitHosts [patents.google.com]; hitPaths [/patent/])",
         "drift": "2026-12-26 live probe: ip.global returns isError Invalid tag: ip.global.; ip.patent type+applicant accepted (probe applicant=BYD: 10/10 patents.google.com, assignee filter loose: only 2/10 parsed BYD).",
         "decidedAt": "2026-12-26"
       },
@@ -2754,6 +2757,9 @@
           "hit": true,
           "hitHosts": [
             "patents.google.com"
+          ],
+          "hitPaths": [
+            "/patent/"
           ]
         }
       },
@@ -2769,7 +2775,7 @@
       },
       "migration": {
         "from": "ip.global vertical type=GlobalPatent+applicant+keyword+date_start (applicant+date_start combo; hitHosts [espacenet.com, patsnap.com])",
-        "to": "ip.patent vertical type=GlobalPatent+applicant+keyword (date_start removed; hitHosts [patents.google.com])",
+        "to": "ip.patent vertical type=GlobalPatent+applicant+keyword (date_start removed; hitHosts [patents.google.com]; hitPaths [/patent/])",
         "drift": "2026-12-26 live probe: ip.global returns isError Invalid tag: ip.global.; ip.patent vocab makes applicant/ipc/cpc/date_start mutually exclusive (at most one), so the old applicant+date_start combo is disallowed — upstream returns no isError and silently falls back to general web (mixed hosts including carnewschina.com, electrive.com, reddit.com, patents.justia.com; only 1/8 patents.google.com); applicant+keyword returned 10/10 patents.google.com. date_start dropped rather than keeping a fake vertical hit.",
         "decidedAt": "2026-12-26"
       },
