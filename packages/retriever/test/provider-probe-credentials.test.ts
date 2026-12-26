@@ -30,6 +30,9 @@ const KEY = "probe-test-key-0123456789";
 const RAW = "providers/anysearch/probe-anysearch-mcp-raw.ts";
 const PROVIDER = "providers/anysearch/probe-anysearch-provider.ts";
 const TAVILY = "providers/tavily/probe-tavily-domains.mjs";
+const TAVILY_ARM_D = "D-research-endpoint";
+const TAVILY_ARM_D_EXCLUDE = "D-research-exclude-domains";
+const TAVILY_D_ARMS = [TAVILY_ARM_D, TAVILY_ARM_D_EXCLUDE];
 
 /** 子进程不许继承宿主机的真 key / 真地址：这几家的开关一出现就删掉，新增开关不用回来补名单。 */
 const SCRUBBED_ENV_PREFIX = /^(?:ANYSEARCH_|TAVILY_|EXA_|PROBE_|ANS_PROBE_)/;
@@ -81,6 +84,10 @@ async function withStub(
         res.writeHead(status, { "content-type": contentType });
         res.end(typeof payload === "string" ? payload : JSON.stringify(payload));
       };
+      const respond = (out: ResearchResponse) => {
+        if (out.stall || res.destroyed || res.writableEnded) return;
+        send(out.status, out.payload ?? {});
+      };
       if ((req.url ?? "").startsWith("/search")) {
         const payload = JSON.parse(body || "{}") as { include_domains?: string[]; include_domains_mode?: string };
         const allow = payload.include_domains ?? [];
@@ -100,11 +107,7 @@ async function withStub(
         const out = post(payload, shot);
         const requestId = (out.payload as { request_id?: unknown } | undefined)?.request_id;
         if (typeof requestId === "string") researchShots.set(requestId, { shot, poll: 0, body: payload });
-        const respond = () => {
-          if (res.destroyed || res.writableEnded) return;
-          send(out.status, out.payload ?? {});
-        };
-        if (!out.stall) respond();
+        respond(out);
         return;
       }
       const researchMatch = /^\/research\/([^/?#]+)/.exec(req.url ?? "");
@@ -118,12 +121,7 @@ async function withStub(
           ?? ((i) => (i.poll <= 1
             ? { status: 202, payload: { status: "pending" } }
             : { status: 200, payload: { status: "completed", sources: [{ url: "https://pnpm.io/a" }] } }));
-        const out = get({ requestId, shot, poll, body: known?.body ?? {} });
-        const respond = () => {
-          if (res.destroyed || res.writableEnded) return;
-          send(out.status, out.payload ?? {});
-        };
-        if (!out.stall) respond();
+        respond(get({ requestId, shot, poll, body: known?.body ?? {} }));
         return;
       }
       const message = JSON.parse(body) as { id?: number; method?: string };
@@ -351,7 +349,9 @@ function readLedger(dir: string): Record<string, unknown> {
   for (const name of files) {
     assert.ok(!readFileSync(join(dir, name), "utf8").includes(KEY), "台账 " + name + " 里出现了 key 的值");
   }
-  return JSON.parse(readFileSync(join(dir, json[0]!), "utf8")) as Record<string, unknown>;
+  const ledger = JSON.parse(readFileSync(join(dir, json[0]!), "utf8")) as Record<string, unknown>;
+  assert.equal(ledger["schema"], "anysearch/tavily-domain-probe@3");
+  return ledger;
 }
 
 function ledgerDir(): string {
@@ -367,7 +367,6 @@ test("tavily：三档 keySource，凭据文件里的 key 也会上请求头", as
       TAVILY_API_KEY: KEY,
     }));
     const envLedger = readLedger(fromEnvDir);
-    assert.equal(envLedger["schema"], "anysearch/tavily-domain-probe@3");
     assert.equal(envLedger["keySource"], "env");
     assert.equal(fromEnv.code, 0, "B 臂证成了就退 0：" + fromEnv.stdout + fromEnv.stderr);
     assert.ok(requests.length >= 5, "A/B/C 三臂共 5 次调用");
@@ -385,7 +384,6 @@ test("tavily：三档 keySource，凭据文件里的 key 也会上请求头", as
       PROBE_TAVILY_OUT_DIR: fromFileDir,
     }));
     const userLedger = readLedger(fromFileDir);
-    assert.equal(userLedger["schema"], "anysearch/tavily-domain-probe@3");
     assert.equal(userLedger["keySource"], "user");
     assert.equal(fromFile.code, 0, "key 只存在凭据文件里时以前会整轮 SKIPPED 退 2：" + fromFile.stdout + fromFile.stderr);
     assert.ok(requests.length >= 5, "凭据文件那一跑也要真的调用");
@@ -405,7 +403,6 @@ test("tavily：两处都没 key 退 2，文件坏了带 credentialWarning", asyn
       PROBE_TAVILY_OUT_DIR: noneDir,
     }));
     const noneLedger = readLedger(noneDir);
-    assert.equal(noneLedger["schema"], "anysearch/tavily-domain-probe@3");
     assert.equal(noneLedger["keySource"], "none");
     assert.equal(none.code, 2, "没有 key 是「这一跑没有结论」，不是通过");
     assert.equal(requests.length, 0, "没 key 一个请求都不发");
@@ -417,7 +414,6 @@ test("tavily：两处都没 key 退 2，文件坏了带 credentialWarning", asyn
       PROBE_TAVILY_OUT_DIR: brokenDir,
     }));
     const brokenLedger = readLedger(brokenDir);
-    assert.equal(brokenLedger["schema"], "anysearch/tavily-domain-probe@3");
     assert.equal(brokenLedger["keySource"], "none");
     assert.match(String(brokenLedger["credentialWarning"]), /credentials\.json/, "坏文件要进台账");
     assert.match(broken.stderr, /credentialWarning/, "也别只在台账里说");
@@ -474,28 +470,29 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     const gets = requests.filter((r) => r.method === "GET" && r.path.startsWith("/research/"));
     assert.deepEqual(
       gets.map((r) => r.path),
-      ["/research/req-soft", "/research/req-soft", "/research/req-exclude", "/research/req-exclude"],
-      "每发 202 pending 后再轮一次到 completed",
+      ["/research/req-soft", "/research/req-soft", "/research/req-soft", "/research/req-exclude", "/research/req-exclude", "/research/req-exclude"],
+      "每发 202 pending → 200 in_progress → 200 completed",
     );
     for (const get of gets) assert.equal(get.authorization, "Bearer " + KEY, "GET /research/{request_id} 也要带 Authorization");
 
-    const soft = armById(ledger, "D-research-endpoint");
+    const soft = armById(ledger, TAVILY_ARM_D);
     assert.equal(soft.status, "LEAK", "sources[].url 落在 include_domains 外 → 软偏好漏出");
     assert.equal(soft.evidence?.["requestId"], "req-soft");
-    assert.equal(soft.evidence?.["pollCount"], 2);
+    assert.equal(soft.evidence?.["pollCount"], 3);
     assert.equal(soft.evidence?.["finalStatus"], "completed");
 
-    const hard = armById(ledger, "D-research-exclude-domains");
+    const hard = armById(ledger, TAVILY_ARM_D_EXCLUDE);
     assert.equal(hard.status, "LEAK", "结果落进 exclude_domains → 硬黑名单漏出");
     assert.deepEqual(hard.evidence?.["leaks"], ["https://github.com/leak"], "只把落在 exclude_domains 里的 URL 算漏");
     assert.equal(hard.evidence?.["requestId"], "req-exclude");
-    assert.equal(hard.evidence?.["pollCount"], 2);
+    assert.equal(hard.evidence?.["pollCount"], 3);
     assert.equal(hard.evidence?.["finalStatus"], "completed");
     assertNoKey(result, "tavily/d-main");
   }, {
     post: postResearch,
     get: ({ shot, poll, body }) => {
       if (poll === 1) return { status: 202, payload: { status: "pending" } };
+      if (poll === 2) return { status: 200, payload: { status: "in_progress" } };
       if (shot === 1) {
         return {
           status: 200,
@@ -518,7 +515,7 @@ test("tavily：D 臂 failed 和轮询超时记 INCONCLUSIVE，不记 ERROR", asy
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成仍退 0：" + result.stdout + result.stderr);
     assert.ok((ledger["arms"] as LedgerArm[]).every((a) => a.status !== "ERROR"), "failed 不该记 ERROR");
-    for (const id of ["D-research-endpoint", "D-research-exclude-domains"]) {
+    for (const id of TAVILY_D_ARMS) {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.equal(arm.evidence?.["finalStatus"], "failed");
@@ -536,7 +533,7 @@ test("tavily：D 臂 failed 和轮询超时记 INCONCLUSIVE，不记 ERROR", asy
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成仍退 0：" + result.stdout + result.stderr);
     assert.ok((ledger["arms"] as LedgerArm[]).every((a) => a.status !== "ERROR"), "轮询超时不该记 ERROR");
-    for (const id of ["D-research-endpoint", "D-research-exclude-domains"]) {
+    for (const id of TAVILY_D_ARMS) {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.ok(typeof arm.evidence?.["pollCount"] === "number" && (arm.evidence["pollCount"] as number) >= 1);
@@ -559,7 +556,7 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成时 D 臂没结论也不影响退出码：" + result.stdout + result.stderr);
     assert.ok((ledger["arms"] as LedgerArm[]).every((a) => a.status !== "ERROR"));
-    for (const id of ["D-research-endpoint", "D-research-exclude-domains"]) {
+    for (const id of TAVILY_D_ARMS) {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.equal(arm.evidence?.["finalStatus"], "pending");
@@ -578,7 +575,7 @@ test("tavily：D 臂空结果 INCONCLUSIVE，exclude_domains 没漏 PASS", async
     const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-empty"), base, dir));
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成仍退 0：" + result.stdout + result.stderr);
-    for (const id of ["D-research-endpoint", "D-research-exclude-domains"]) {
+    for (const id of TAVILY_D_ARMS) {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE", "completed 但 sources 为空是空结果，不判 PASS/LEAK");
       assert.equal(arm.evidence?.["finalStatus"], "completed");
@@ -596,7 +593,7 @@ test("tavily：D 臂空结果 INCONCLUSIVE，exclude_domains 没漏 PASS", async
     const dir = ledgerDir();
     const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-expass"), base, dir));
     const ledger = readLedger(dir);
-    const hard = armById(ledger, "D-research-exclude-domains");
+    const hard = armById(ledger, TAVILY_ARM_D_EXCLUDE);
     assert.equal(hard.status, "PASS", "没漏且结果非空 → PASS");
     assert.equal(hard.evidence?.["finalStatus"], "completed");
     assert.equal(result.code, 0, "B 臂证成退 0：" + result.stdout + result.stderr);

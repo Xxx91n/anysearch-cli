@@ -74,30 +74,25 @@ const judgeLeaks = (urls, allow) => {
 const resultUrls = (json) => (Array.isArray(json?.results) ? json.results : [])
   .map((x) => x?.url)
   .filter((u) => typeof u === "string" && /^https?:/i.test(u));
-async function tavily(endpoint, body) {
+async function tavilyRequest(method, endpoint, body, timeoutMs) {
+  const headers = { Authorization: "Bearer " + KEY };
+  if (method !== "GET") headers["Content-Type"] = "application/json";
   const res = await fetch(BASE + endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + KEY },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  const text = await res.text();
-  let json = null; try { json = JSON.parse(text); } catch {}
-  return { status: res.status, json, text: text.slice(0, 400) };
-}
-async function tavilyGet(endpoint, timeoutMs) {
-  const res = await fetch(BASE + endpoint, {
-    method: "GET",
-    headers: { "Authorization": "Bearer " + KEY },
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
   });
   const text = await res.text();
   let json = null; try { json = JSON.parse(text); } catch {}
   return { status: res.status, json, text: text.slice(0, 400) };
 }
+const tavily = (endpoint, body) => tavilyRequest("POST", endpoint, body, REQUEST_TIMEOUT_MS);
+const tavilyGet = (endpoint, timeoutMs) => tavilyRequest("GET", endpoint, undefined, timeoutMs);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Polls GET /research/{request_id} until completed, failed, timeout, or budget exhaustion.
-// Anything short of completed leaves no source list to judge, so callers record INCONCLUSIVE.
+// Design: failed / timeout / budget exhaustion record INCONCLUSIVE, not ERROR — the run
+// observed no source list, so there is no PASS/LEAK verdict to give.
 async function pollResearch(requestId, deadline) {
   let pollCount = 0;
   let finalStatus = "";
@@ -134,7 +129,7 @@ async function researchArm(id, body, judge) {
   try {
     const posted = settledResult((await Promise.allSettled([tavily("/research", body)]))[0]);
     partial = { httpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}) };
-    if (posted.status !== 200 && posted.status !== 201) throw new Error("HTTP " + posted.status + " " + posted.text);
+    if (posted.status !== 201) throw new Error("HTTP " + posted.status + " " + posted.text);
     const requestId = posted.json?.request_id != null ? String(posted.json.request_id) : "";
     if (!requestId) throw new Error("POST /research " + posted.status + " returned no request_id (keys: " + Object.keys(posted.json ?? {}).join(",") + ")");
     const postedStatus = typeof posted.json?.status === "string" ? posted.json.status : "";
@@ -174,8 +169,9 @@ const judgeResearch = (urls, sourceCount) => {
     : judged.leaks.length + "/" + urls.length + " research sources outside include_domains (of " + sourceCount + " sources)";
   return { status: judged.status, summary, leaks: judged.leaks };
 };
+// Design: exclude_domains is a hard blacklist — only URLs in the excluded domains count
+// as leaks, since /research treats include_domains as a soft preference.
 const judgeResearchExclude = (urls, sourceCount) => {
-  // exclude_domains 是黑名单：落在排除域（含子域）里的才算漏。
   const leaks = urls.filter((u) => inDomain(u, EXCLUDE));
   if (urls.length === 0) {
     return { status: "INCONCLUSIVE", summary: "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, exclude_domains unchecked", leaks };
@@ -224,7 +220,7 @@ if (!KEY) {
   const why = credentials.credentialWarning
     ? "no usable tavily key — the credential file is unreadable (see credentialWarning); live arm not run"
     : "no tavily key in the environment or ~/.ans/credentials.json — live arm not run";
-  for (const id of [ARM_A, ARM_B, ARM_C, ARM_D])
+  for (const id of [ARM_A, ARM_B, ARM_C, ARM_D, ARM_D_EXCLUDE])
     record({ id, status: "SKIPPED", summary: why, evidence: null });
 } else {
   let aPartial = null;
@@ -322,10 +318,13 @@ if (!KEY) {
     await researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch);
     await researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude);
   } else {
-    record({ id: ARM_D, status: "SKIPPED", summary: "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference", evidence: null });
+    const why = "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference";
+    for (const id of [ARM_D, ARM_D_EXCLUDE])
+      record({ id, status: "SKIPPED", summary: why, evidence: null });
   }
 }
-// D answering LEAK (soft preference or an exclude miss) never fails the probe or the exit code.
+// Design: D answering LEAK (soft preference or an exclude miss) never fails the probe or
+// changes the exit code, so D stays out of HARD_ARMS.
 const HARD_ARMS = [ARM_A, ARM_B, ARM_C];
 const leaked = ledger.arms.some((a) => a.status === "LEAK" && HARD_ARMS.includes(a.id));
 // Only B can show upstream reads the field; A and C just show the filter did not leak.
