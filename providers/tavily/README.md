@@ -51,9 +51,10 @@ Tavily 的说明和手工探针。信息源 id 是 `tavily`，搜索适配器在
   keyless 头和有效 Bearer 时，API key 优先。keyless 限额按 API 返回的 `capType`
   （`hourly_cap_reached` / `daily_cap_reached` / `monthly_cap_reached_*` 等；1.1.0 文档还列了 401
   `api_key_required`、403 `abuse_blocked`、404 `unsupported_endpoint`、503 `service_unavailable`）。
-  信封字段有 `capType`、`window`、`retryAfter`、`continuationPaths`；1.1.0 还有 `status` / `body`，
-  0.7.14 已有 `capType` / `retryAfter` / `bonusEligible` / `continuationPaths`，没有 `window` /
-  `status` / `body`。SDK 还会自动读环境变量 `TAVILY_PROJECT`（本仓不显式传 `projectId`）
+  `TavilyKeylessLimitError` 上的字段有 `capType`、`window`、`retryAfter`、`continuationPaths`；
+  1.1.0 还有 `status` / `body`，0.7.14 已有 `capType` / `retryAfter` / `bonusEligible` /
+  `continuationPaths`，没有 `window` / `status` / `body`。SDK 还会自动读环境变量 `TAVILY_PROJECT`
+  （本仓不显式传 `projectId`）
   （2026-12-25，<https://docs.tavily.com/documentation/keyless.md>；
   <https://docs.tavily.com/documentation/api-headers.md>；
   <https://docs.tavily.com/sdk/javascript/reference.md>）。
@@ -106,7 +107,9 @@ Tavily 的说明和手工探针。信息源 id 是 `tavily`，搜索适配器在
   20 秒短一截；SDK 不吃 `AbortSignal`（跟 `/search` 一样），超时只能靠它。
 - 回复分两堆：`results[]`（`url` / `rawContent`，`title` 代码可选读取）是读到的页，`failedResults[]`
   （`url` / `error`）是逐网址失败。`title` 不在官方响应 schema 里（SDK 类型有 `title: string | null`），
-  代码只是可选读取，不能当必有字段。正文空或格式读不了 → 页级失败，可交给下一家；404/410/非法网址 →
+  代码只是可选读取，不能当必有字段（2026-12-25，
+  <https://docs.tavily.com/documentation/api-reference/endpoint/extract.md>）。正文空或格式读不了 →
+  页级失败，可交给下一家；404/410/非法网址 →
   定局，不换家；`error` 里写得像 403 或额度用光 → 也是整臂退场（这一家在本轮不再叫），那一页和
   剩下没读的网址一起给下一家。接口级错误（key 无效、限额）是 SDK 抛错，不是 `failedResults`，
   扔出去这一家就退场。
@@ -134,8 +137,9 @@ Tavily 的说明和手工探针。信息源 id 是 `tavily`，搜索适配器在
     并进 5xx / 401 / 403 / 429 / 404 的判定（432 / 433 / 434 走 #1030 的状态分支，在 4xx 家族之前）。
     没加键控 403 词表、纯正文 5xx 词表，也没加适配器声明类。
   - 已知盲区（0.7.14）：`detail.error` 路径会丢状态——纯正文 5xx 落 `unknown`，不带 auth 词的 403 落
-    `unknown` 或误中 provisioning 词落 `free-quota-exhausted`；keyless 的 401/403 不带信封时和键控同形，
-    分不出来。升 1.1.0 时再核对 keyless 401/403：有 `status=401/403` 会先被判成 `permanent-auth`，
+    `unknown` 或误中 provisioning 词落 `free-quota-exhausted`；keyless 的 401/403 如果不带结构化
+    `status`，就和键控的 401/403 长得一样，分不出来。升 1.1.0 时再核对 keyless 401/403：有
+    `status=401/403` 会先被判成 `permanent-auth`，
     归 1.1.0 升级 effort。
   （2026-12-25，<https://docs.tavily.com/documentation/api-reference/endpoint/search.md>；
   <https://docs.tavily.com/documentation/rate-limits.md>；
@@ -190,8 +194,8 @@ SKIPPED），再落两份台账 `tavily-probe-ledger-<ranAt>.{json,md}`，默认
 ## 候选新参数（上游支持、本仓未接）
 
 下面这些官方文档都有，本仓没接。工具面只暴露 `query` / `mode`，合同里也没有对应字段，所以先押后；
-真要接时按对应的解除信号单独开票（登记见 `docs/research/upstream-unblock-registry.md` 的
-「Tavily 未接参数（#1024 登记）」）。这里记下来是给维护者一个「上游有没有」的落点，不是待办清单。
+真要接时按对应的解除信号单独开票（解除信号登记在 `docs/research/upstream-unblock-registry.md`）。
+这里记下来是给维护者一个「上游有没有」的落点，不是待办清单。
 
 （2026-12-25，<https://docs.tavily.com/documentation/api-reference/endpoint/search.md>；
 <https://docs.tavily.com/documentation/api-reference/endpoint/extract.md>；
