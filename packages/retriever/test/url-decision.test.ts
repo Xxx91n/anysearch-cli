@@ -267,12 +267,12 @@ test("a URL the parser rejects still yields the host it names", () => {
 });
 
 test("a routing-id field names a host only when it is URL-shaped", () => {
-  // `ip.global` is a real `ip` sub-domain id and `global` is a real TLD; treating
+  // `finance.news` is a real sub-domain id and `news` is a real TLD; treating
   // it as a bare host asks about a site the user never named. `finance` and
   // `script.py` are ids too, and so is an id-shaped `bad.com`: the provider routes
   // on the value, it does not fetch it. A URL or a path written in the field still
   // names a host.
-  assert.deepEqual(routingFieldCandidates("ip.global"), []);
+  assert.deepEqual(routingFieldCandidates("finance.news"), []);
   assert.deepEqual(routingFieldCandidates("finance.calendar"), []);
   assert.deepEqual(routingFieldCandidates("finance"), []);
   assert.deepEqual(routingFieldCandidates("script.py"), []);
