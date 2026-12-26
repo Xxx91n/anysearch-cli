@@ -251,3 +251,73 @@ jobs:
             .release/pack/anysearch-cli-dsh-plugin-*.tgz; do
             publish_one "$tgz"
           done
+
+  # Design: release creation is a separate job that needs publish, so all three
+  # npm packages are already out before a Release can exist (a failed publish
+  # opens none). Only this job gets contents: write; publish keeps id-token: write
+  # + contents: read.
+  github-release:
+    name: Publish the GitHub Release
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # 钉 SHA：与 release-gate / publish 同一份 checkout，Release 正文只能来自
+      # 这个 tag 指到的同一棵树，不用第三方 action。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/setup
+        with:
+          detect-changes: false
+
+      # Design: title and notes both come from changelog-section, the same parser
+      # as the gates — one source, fail closed. Under set -e a missing, duplicate,
+      # or empty section exits before any gh call, so no empty Release is created.
+      # Design: an existing Release is skipped, never overwritten, so rerunning
+      # the same tag is idempotent and keeps manual edits. Only a 404 / not found
+      # from `gh release view` (or an already-exists race on create) means "not
+      # there yet"; every other error fails the job, never swallowed with || true.
+      # Design: --verify-tag makes gh require the existing annotated tag instead
+      # of quietly creating a lightweight one.
+      - name: create the GitHub Release for this tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="v$VERSION"
+          NOTES="$RUNNER_TEMP/release-notes-$TAG.md"
+          node scripts/changelog-section.mjs "$VERSION" --notes-file "$NOTES"
+          TITLE="$(node scripts/changelog-section.mjs "$VERSION" --title)"
+
+          set +e
+          view_out="$(gh release view "$TAG" 2>&1)"
+          view_status=$?
+          set -e
+          if [ "$view_status" -eq 0 ]; then
+            echo "::notice::GitHub Release $TAG already exists — skipping creation"
+            exit 0
+          fi
+          if ! printf '%s\n' "$view_out" | grep -qiE '\b404\b|not found'; then
+            printf '%s\n' "$view_out" >&2
+            echo "::error::gh release view failed for $TAG (exit $view_status)"
+            exit 1
+          fi
+
+          set +e
+          create_out="$(gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES" 2>&1)"
+          create_status=$?
+          set -e
+          if [ "$create_status" -eq 0 ]; then
+            printf '%s\n' "$create_out"
+            exit 0
+          fi
+          if printf '%s\n' "$create_out" | grep -qiE 'already exists|already_exists'; then
+            echo "::notice::GitHub Release $TAG already exists (concurrent create) — skipping"
+            exit 0
+          fi
+          printf '%s\n' "$create_out" >&2
+          echo "::error::gh release create failed for $TAG (exit $create_status)"
+          exit 1
