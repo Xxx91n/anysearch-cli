@@ -9,7 +9,7 @@ import { classifyProviderError, type ProviderErrorClass } from "../contract";
 import { FETCH_EMPTY_BODY_MESSAGE, FETCH_PAGE_MAX_CHARS, fetchIdentity, mapReading, oneLineFault, pageFault, type FetchEnvelope, type FetchFailure, type FetchPage, type FetchProvider, type FetchRequest } from "../fetch-contract";
 import { sameHostname } from "../content-trust";
 import { parseWebUrl } from "../url-identity";
-import { callExaMcpTool } from "./exa-free-arm";
+import { callExaMcpTool, exaMcpError } from "./exa-free-arm";
 import { PROVIDER_FACTS } from "./provider-facts";
 
 export interface ExaContentsOptions {
@@ -107,6 +107,53 @@ function failureFromMessage(url: string, message: string): FetchFailure {
   };
 }
 
+const HEADER_META = /^(?:Published|Author):/;
+const CONTINUATION_NOTE = /^\[Showing characters \d+ to \d+\. Call web_fetch_exa with this URL and offset=\d+ to read more\.\]$/;
+const PAST_END_NOTE = /^\[Offset \d+ is past the end of this page, which has \d+ characters\.\]$/;
+const ALL_FAILED_PREFIX = /^\s*Error fetching URL\(s\):\s*/i;
+
+function isTrailingNote(line: string): boolean {
+  const trimmed = line.trim();
+  return CONTINUATION_NOTE.test(trimmed) || PAST_END_NOTE.test(trimmed);
+}
+
+// Design: 续读 note 和 past-end note 只剥文档末尾 — 正文中间同样的文本可能是页面内容；
+// past-end note 剥完为空时按空正文失败处理，不能把 note 存成正文。
+function cleanBody(lines: string[], from: number, end: number): string {
+  let last = end;
+  while (last > from && !lines[last - 1]!.trim()) last--;
+  while (last > from && isTrailingNote(lines[last - 1]!)) {
+    last--;
+    while (last > from && !lines[last - 1]!.trim()) last--;
+  }
+  return lines.slice(from, last).join("\n").trim();
+}
+
+function parseAllFailedEntries(text: string): Array<{ url: string; code: string }> | undefined {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  const match = ALL_FAILED_PREFIX.exec(normalized);
+  if (!match) return undefined;
+  const entries: Array<{ url: string; code: string }> = [];
+  for (const part of normalized.slice(match[0].length).split(/\r?\n|;\s+/)) {
+    const item = part.trim();
+    if (!item) continue;
+    const sep = item.indexOf(": ");
+    if (sep <= 0) continue;
+    const url = item.slice(0, sep).trim();
+    const code = item.slice(sep + 2).trim();
+    const parsed = /^https?:\/\//i.test(url) ? parseWebUrl(url) : null;
+    if (!parsed || !parsed.hostname || !code) continue;
+    entries.push({ url, code });
+  }
+  return entries.length > 0 ? entries : undefined;
+}
+
+// 只认按 fetchIdentity 对上的 key；没对上就按空正文失败。
+function failureForUrl(url: string, errorByUrl: Map<string, string>): FetchFailure {
+  const error = errorByUrl.get(fetchIdentity(url));
+  return error !== undefined ? failureFromMessage(url, error) : pageFault(url, FETCH_EMPTY_BODY_MESSAGE);
+}
+
 /**
  * The free arm returns one text block for the whole batch:
  *
@@ -120,11 +167,33 @@ function failureFromMessage(url: string, message: string): FetchFailure {
  * heading starts a document only when the previous line is blank. A body line
  * that looks the same is kept. Only the last document's trailing error lines
  * are removed; errors after earlier documents stay in their body.
+ *
+ * An all-failed `Error fetching URL(s): …` reply is parsed into per-URL
+ * failures. The provider passes `isError`: false skips that branch, true
+ * requires it (any other isError text yields an empty reading so the caller
+ * throws), and omitted still recognizes it for direct parser use.
  */
-export function parseExaFetchReply(text: string, requested: string[]): Reading {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+export function parseExaFetchReply(text: string, requested: string[], isError?: boolean): Reading {
   // 身份口径和 mapReading 一致（尾斜杠也折）：上游正文里回 /a/ 时别当没读到。
   const requestedSet = new Set(requested.map(fetchIdentity));
+
+  // Design: 全失败 isError 的 `Error fetching URL(s): …` 按逐 URL 失败处理 — 不让
+  // Exa 整家退场，后续批次还能用；CRAWL_FORBIDDEN / CRAWL_ACCESS_DENIED 仍归
+  // permanent-auth 退场。
+  if (isError !== false) {
+    const allFailed = parseAllFailedEntries(text);
+    if (allFailed) {
+      const errorByUrl = new Map<string, string>();
+      for (const entry of allFailed) {
+        const identity = fetchIdentity(entry.url);
+        if (requestedSet.has(identity)) errorByUrl.set(identity, entry.code);
+      }
+      return mapReading(requested, [], (url) => failureForUrl(url, errorByUrl));
+    }
+    if (isError === true) return { pages: [], failures: [] };
+  }
+
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
 
   const rawStarts: Array<{ heading: number; urlLine: number; url: string; title: string }> = [];
   for (let i = 0; i < lines.length; i++) {
@@ -154,11 +223,15 @@ export function parseExaFetchReply(text: string, requested: string[]): Reading {
   });
   const docs = boundaries.map((start, index) => {
     const next = boundaries[index + 1];
+    const end = next ? next.heading : lines.length;
+    // Design: Published/Author 只在紧跟 URL: 的文档头部跳过 — 正文里同样的行是页面内容，必须保留。
+    let bodyFrom = start.urlLine + 1;
+    while (bodyFrom < end && HEADER_META.test(lines[bodyFrom]!)) bodyFrom++;
     return {
       url: start.url,
       title: start.title,
-      bodyFrom: start.urlLine + 1,
-      end: next ? next.heading : lines.length,
+      bodyFrom,
+      end,
     };
   });
 
@@ -191,7 +264,7 @@ export function parseExaFetchReply(text: string, requested: string[]): Reading {
     const identity = fetchIdentity(doc.url);
     if (!requestedSet.has(identity) || seen.has(identity)) continue;
     seen.add(identity);
-    const body = lines.slice(doc.bodyFrom, doc.end).join("\n").trim();
+    const body = cleanBody(lines, doc.bodyFrom, doc.end);
     if (!body) continue;
     pages.push({ url: doc.url, text: body, ...(doc.title ? { title: doc.title } : {}) });
   }
@@ -204,7 +277,7 @@ export function parseExaFetchReply(text: string, requested: string[]): Reading {
       const wanted = parseWebUrl(requested[0]!);
       const got = parseWebUrl(redirect.url);
       if (wanted && got && isRedirectTo(wanted, got)) {
-        const body = lines.slice(redirect.bodyFrom, redirect.end).join("\n").trim();
+        const body = cleanBody(lines, redirect.bodyFrom, redirect.end);
         if (body) {
           pages.push({ url: requested[0]!, text: body, ...(redirect.title ? { title: redirect.title } : {}) });
         }
@@ -216,15 +289,12 @@ export function parseExaFetchReply(text: string, requested: string[]): Reading {
         const match = upstreamError.exec(line);
         return !match || !requestedSet.has(fetchIdentity(match[1]!));
       });
-      const body = bodyLines.join("\n").trim();
+      const body = cleanBody(bodyLines, 0, bodyLines.length);
       if (body && !allErrors && bodyLines.length >= 3) pages.push({ url: requested[0]!, text: body });
     }
   }
 
-  return mapReading(requested, pages, (url) => {
-    const error = errorByUrl.get(fetchIdentity(url));
-    return error !== undefined ? failureFromMessage(url, error) : pageFault(url, FETCH_EMPTY_BODY_MESSAGE);
-  });
+  return mapReading(requested, pages, (url) => failureForUrl(url, errorByUrl));
 }
 
 export class ExaFetchProvider implements FetchProvider {
@@ -261,12 +331,15 @@ export class ExaFetchProvider implements FetchProvider {
   }
 
   private async fetchFree(req: FetchRequest, maxCharacters: number, signal: AbortSignal): Promise<FetchEnvelope> {
-    const text = await callExaMcpTool(
+    // Design: maxCharacters 继续请求 100,000（跨家统一归档上限）— 线上免费臂单次
+    // 约 40,000 bytes 按 URL 均分；offset 不接，续读 note 只剥掉不当正文。
+    const reply = await callExaMcpTool(
       "web_fetch_exa",
       { urls: req.urls, maxCharacters },
       signal,
     );
-    const reading = parseExaFetchReply(text, req.urls);
+    const reading = parseExaFetchReply(reply.text, req.urls, reply.isError);
+    if (reply.isError && reading.failures.length === 0) throw exaMcpError(reply.text);
     const pages = reading.pages.map((page) => ({ ...page, text: page.text.slice(0, maxCharacters) }));
     return readingEnvelope(this.id, { ...reading, pages });
   }

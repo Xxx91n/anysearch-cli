@@ -5,7 +5,7 @@
 
 import type { Mode, NormalizedResult, ProviderEnvelope, SearchProvider, SearchRequest } from "../contract";
 import { PROVIDER_FACTS } from "./provider-facts";
-import { callExaMcpTool } from "./exa-free-arm";
+import { callExaMcpTool, exaMcpError } from "./exa-free-arm";
 
 const FREE_ARM = PROVIDER_FACTS.exa.freeArm;
 
@@ -14,6 +14,15 @@ const FREE_ARM = PROVIDER_FACTS.exa.freeArm;
 type TextRecord = { title?: string; url?: string; published?: string; highlights: string[] };
 
 const FIELD = /^(Title|URL|Published|Author|Highlights):[ \t]*(.*)$/;
+
+// Design: 记录间的 `\n\n---\n\n` 只在下一条记录开始时从尾部剥掉，不全局按
+// `---` 切分 — 正文里的 markdown 水平线要保留，最后一条记录不清理。
+function trimRecordTail(record: TextRecord): void {
+  const lines = record.highlights;
+  while (lines.length > 0 && !lines[lines.length - 1]!.trim()) lines.pop();
+  if (lines.length > 0 && lines[lines.length - 1]!.trim() === "---") lines.pop();
+  while (lines.length > 0 && !lines[lines.length - 1]!.trim()) lines.pop();
+}
 
 // 正文里换行、空行都可能有（Highlights 是 markdown），所以不能按空行切记录：
 // 抬头是一串连续的字段行，Highlights 之后才是正文。正文里再见到一个像抬头的行
@@ -49,6 +58,7 @@ function parseSearchText(text: string): NormalizedResult[] {
         current!.highlights.push(line);
         continue;
       }
+      trimRecordTail(current!);
       current = undefined;
       inBody = false;
       sawField = false;
@@ -109,16 +119,19 @@ export class ExaMcpProvider implements SearchProvider {
   readonly verticalDomainSupported = FREE_ARM.verticalDomainSupported;
   async search(req: SearchRequest, signal: AbortSignal): Promise<ProviderEnvelope> {
     const start = Date.now();
-    // 免费工具只认 query 和 numResults（objective 标了 required，服务端不校验，不发）。
-    const text = await callExaMcpTool(
+    // Design: 只发 query 和 numResults — objective 线上 schema 标 required 但服务端
+    // 不强制，本仓没有调用方能给出有意义的 objective，不发；numResults > 100 原样
+    // 透传，上游回 400 isError，分类器归 permanent-protocol，不在这里夹取。
+    const reply = await callExaMcpTool(
       "web_search_exa",
       { query: req.query, numResults: req.maxResults ?? 10 },
       signal,
     );
+    if (reply.isError) throw exaMcpError(reply.text);
 
     return {
       provider: this.id,
-      results: parseSearchText(text),
+      results: parseSearchText(reply.text),
       answers: [],
       elapsedMs: Date.now() - start,
       usage: undefined,

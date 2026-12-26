@@ -24,7 +24,7 @@ interface PaidCall {
   requestOptions?: { signal?: AbortSignal };
 }
 
-function installFetch(reply: string) {
+function installFetch(reply: string, isError = false) {
   const calls: FetchCall[] = [];
   const orig = globalThis.fetch;
   globalThis.fetch = (async (input: unknown, init?: { body?: string; signal?: AbortSignal }) => {
@@ -36,7 +36,7 @@ function installFetch(reply: string) {
     return new Response(JSON.stringify({
       jsonrpc: "2.0",
       id: (init?.body ? JSON.parse(init.body) as RpcBody : {}).id,
-      result: { content: [{ type: "text", text: reply }] },
+      result: { content: [{ type: "text", text: reply }], ...(isError ? { isError: true } : {}) },
     }), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -215,6 +215,123 @@ async function main() {
     assert(reading.failures[0]!.retryable === true, "parse: an unknown crawl error is retryable");
   }
 
+  // ---- Published / Author header lines are skipped; body lookalikes stay ----
+  {
+    const text = [
+      "# Page",
+      "URL: https://example.com/page",
+      "Published: 2026-12-16",
+      "Author: Blake Darché",
+      "",
+      "body line",
+      "Published: 2026-01-01",
+      "Author: Someone Else",
+    ].join("\n");
+    const reading = parseExaFetchReply(text, ["https://example.com/page"]);
+    assert(reading.pages.length === 1, "parse: header metadata does not hide the page");
+    assert(reading.pages[0]!.text === "body line\nPublished: 2026-01-01\nAuthor: Someone Else",
+      "parse: Published/Author are skipped only in the header, body lookalikes stay");
+
+    const emptyAndReordered = parseExaFetchReply([
+      "# Page",
+      "URL: https://example.com/page",
+      "Author:",
+      "Published:",
+      "",
+      "body",
+    ].join("\n"), ["https://example.com/page"]);
+    assert(emptyAndReordered.pages[0]!.text === "body",
+      "parse: empty and reordered header metadata is skipped");
+  }
+
+  // ---- trailing continuation notes are stripped from each document --------
+  {
+    const note = "[Showing characters 0 to 19993. Call web_fetch_exa with this URL and offset=19993 to read more.]";
+    const single = parseExaFetchReply([
+      "# Page",
+      "URL: https://example.com/page",
+      "",
+      "body",
+      "",
+      note,
+    ].join("\n"), ["https://example.com/page"]);
+    assert(single.pages[0]!.text === "body", "parse: a trailing continuation note is not page text");
+
+    const multi = parseExaFetchReply([
+      "# A",
+      "URL: https://example.com/a",
+      "",
+      "a body",
+      note,
+      "",
+      "# B",
+      "URL: https://example.com/b",
+      "",
+      "b body",
+    ].join("\n"), ["https://example.com/a", "https://example.com/b"]);
+    assert(multi.pages[0]!.text === "a body" && multi.pages[1]!.text === "b body",
+      "parse: each document strips its own trailing note");
+
+    const middle = parseExaFetchReply([
+      "# Page",
+      "URL: https://example.com/page",
+      "",
+      "before",
+      note,
+      "after",
+    ].join("\n"), ["https://example.com/page"]);
+    assert(middle.pages[0]!.text.includes(note), "parse: a note in the middle of the body is kept");
+  }
+
+  // ---- a past-end note leaves no page text and becomes an empty-body failure
+  {
+    const reading = parseExaFetchReply([
+      "# Cloudflare",
+      "URL: https://en.wikipedia.org/wiki/Cloudflare",
+      "Published: 2026-12-16",
+      "",
+      "[Offset 999999 is past the end of this page, which has 73341 characters.]",
+    ].join("\n"), ["https://en.wikipedia.org/wiki/Cloudflare"]);
+    assert(reading.pages.length === 0, "parse: a past-end note is not stored as page text");
+    assert(reading.failures.length === 1 && reading.failures[0]!.errorClass === "unknown"
+      && reading.failures[0]!.retryable === true,
+      "parse: a past-end note alone is an empty-body failure another arm may retry");
+
+    const middle = parseExaFetchReply([
+      "# Page",
+      "URL: https://example.com/page",
+      "",
+      "[Offset 5 is past the end of this page, which has 3 characters.]",
+      "more body",
+    ].join("\n"), ["https://example.com/page"]);
+    assert(middle.pages[0]!.text.includes("[Offset 5 is past the end"),
+      "parse: a past-end note in the middle of the body is kept");
+  }
+
+  // ---- an all-failed URL(s) reply parses into per-URL failures ------------
+  {
+    const reading = parseExaFetchReply(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND; https://example.com/b: CRAWL_TIMEOUT",
+      ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
+    );
+    assert(reading.pages.length === 0 && reading.failures.length === 3,
+      "parse: an all-failed URL(s) reply reports every requested URL");
+    assert(reading.failures[0]!.message === "CRAWL_NOT_FOUND" && reading.failures[0]!.retryable === false,
+      "parse: the first URL keeps its final code");
+    assert(reading.failures[1]!.message === "CRAWL_TIMEOUT" && reading.failures[1]!.errorClass === "transient",
+      "parse: the second URL keeps its transient code");
+    assert(reading.failures[2]!.errorClass === "unknown" && reading.failures[2]!.retryable === true,
+      "parse: an unlisted URL is an empty-body failure");
+
+    const notError = parseExaFetchReply(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND",
+      ["https://example.com/a"],
+      false,
+    );
+    assert(notError.failures[0]!.message !== "CRAWL_NOT_FOUND",
+      "parse: a non-isError reply does not take the all-failed branch");
+  }
+
   // ---- an explicit not-found code is final, not retryable ----------------
   {
     const reading = parseExaFetchReply("Error fetching https://example.com/x: CRAWL_NOT_FOUND",
@@ -293,6 +410,131 @@ async function main() {
       assert(envelope.pages.length === 2 && envelope.failures.length === 1, "free: pages and failures are split");
     } finally {
       stub.restore();
+    }
+  }
+
+  // ---- all-failed isError reply becomes per-URL failures, not a throw ------
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.pages.length === 0 && envelope.failures.length === 1,
+        "free: all-failed isError returns a per-URL failure");
+      assert(envelope.failures[0]!.url === "https://example.com/a", "free: the failed URL is reported");
+      assert(envelope.failures[0]!.message === "CRAWL_NOT_FOUND", "free: the upstream code is kept");
+      assert(envelope.failures[0]!.retryable === false, "free: CRAWL_NOT_FOUND is final");
+    } finally { stub.restore(); }
+  }
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND; https://example.com/b: CRAWL_TIMEOUT",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a", "https://example.com/b"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.failures.length === 2, "free: each URL in an all-failed reply gets its own failure");
+      const a = envelope.failures.find((failure) => failure.url === "https://example.com/a")!;
+      const b = envelope.failures.find((failure) => failure.url === "https://example.com/b")!;
+      assert(a.message === "CRAWL_NOT_FOUND" && a.retryable === false, "free: first URL keeps its final code");
+      assert(b.message === "CRAWL_TIMEOUT" && b.errorClass === "transient" && b.retryable === true,
+        "free: second URL keeps its transient code");
+    } finally { stub.restore(); }
+  }
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NOT_FOUND",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a", "https://example.com/b"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.failures.length === 2, "free: unlisted requested URLs still get a failure");
+      const b = envelope.failures.find((failure) => failure.url === "https://example.com/b")!;
+      assert(b.errorClass === "unknown" && b.retryable === true,
+        "free: an unlisted URL is an empty-body failure");
+    } finally { stub.restore(); }
+  }
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a;b: CRAWL_NOT_FOUND; https://example.com/c: CRAWL_TIMEOUT",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a;b", "https://example.com/c"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.failures.length === 2, "free: a semicolon inside a URL does not split the entry");
+      const ab = envelope.failures.find((failure) => failure.url === "https://example.com/a;b")!;
+      assert(ab.message === "CRAWL_NOT_FOUND", "free: the URL with a semicolon keeps its own code");
+    } finally { stub.restore(); }
+  }
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a: CRAWL_FORBIDDEN; https://example.com/b: CRAWL_ACCESS_DENIED",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a", "https://example.com/b"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.failures.every((failure) => failure.errorClass === "permanent-auth"),
+        "free: CRAWL_FORBIDDEN / CRAWL_ACCESS_DENIED stay arm-level auth faults");
+      assert(envelope.failures.every((failure) => failure.retryable === true),
+        "free: an auth fault still hands the page to another arm");
+    } finally { stub.restore(); }
+  }
+  {
+    const stub = installFetch(
+      "Error fetching URL(s): https://example.com/a: CRAWL_NETWORK_ERROR; https://example.com/b: unknown error",
+      true,
+    );
+    try {
+      const envelope = await new ExaFetchProvider().fetch(
+        { urls: ["https://example.com/a", "https://example.com/b"], maxCharacters: 100_000 },
+        new AbortController().signal,
+      );
+      assert(envelope.failures.every((failure) => failure.errorClass === "unknown" && failure.retryable === true),
+        "free: CRAWL_NETWORK_ERROR and unknown error stay retryable unknown");
+    } finally { stub.restore(); }
+  }
+  {
+    for (const [label, text] of [
+      ["rate limit", "You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits."],
+      ["validation", "Input validation error: Invalid arguments for tool web_fetch_exa: urls: Too small"],
+      ["malformed all-failed", "Error fetching URL(s): not a url: code"],
+      ["malformed url", "Error fetching URL(s): https://: CRAWL_NOT_FOUND"],
+      ["bare host", "Error fetching URL(s): foo: bar"],
+      ["empty all-failed", "Error fetching URL(s):"],
+    ] as const) {
+      const stub = installFetch(text, true);
+      try {
+        let threw = false;
+        let message = "";
+        try {
+          await new ExaFetchProvider().fetch(
+            { urls: ["https://example.com/a"], maxCharacters: 100_000 },
+            new AbortController().signal,
+          );
+        } catch (error) {
+          threw = true;
+          message = error instanceof Error ? error.message : String(error);
+        }
+        assert(threw, "free: " + label + " isError still throws");
+        assert(message.startsWith("Exa MCP tools/call isError: "), "free: " + label + " keeps the isError prefix");
+      } finally { stub.restore(); }
     }
   }
 

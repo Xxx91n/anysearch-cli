@@ -274,6 +274,115 @@ async function main() {
     } finally { f.restore(); }
   }
 
+  // 4b. 记录间的 \n\n---\n\n 只在下一条开始时剥掉，正文水平线保留。
+  {
+    const text = [
+      "Title: Short",
+      "URL: https://example.com/short",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      "short body",
+      "",
+      "---",
+      "",
+      "Title: Bare",
+      "URL: https://example.com/bare",
+      "Published: N/A",
+      "Author: N/A",
+      "",
+      "---",
+      "",
+      "Title: Rule",
+      "URL: https://example.com/rule",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      "before",
+      "---",
+      "after",
+      "",
+      "---",
+      "",
+      "Title: Ends",
+      "URL: https://example.com/ends",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      "tail",
+      "---",
+      "",
+      "---",
+      "",
+      "Title: Last",
+      "URL: https://example.com/last",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      "last body",
+    ].join("\n");
+    const f = installFetch((call) => ({ ct: "text/event-stream", body: SSE(call.body.id, text) }));
+    try {
+      const env = await new ExaMcpProvider().search(REQ, SIG);
+      assert(env.results.length === 5, "separator records all map, got " + env.results.length);
+      assert(env.results[0]!.snippet === "short body",
+        "a short snippet does not trail ---, got " + JSON.stringify(env.results[0]!.snippet));
+      assert(env.results[1]!.snippet === "",
+        "a record without Highlights gets an empty snippet, got " + JSON.stringify(env.results[1]!.snippet));
+      assert(env.results[2]!.snippet === "before\n---\nafter",
+        "a body horizontal rule is kept, got " + JSON.stringify(env.results[2]!.snippet));
+      assert(env.results[3]!.snippet === "tail\n---",
+        "a body ending in --- keeps it while the separator goes, got " + JSON.stringify(env.results[3]!.snippet));
+      assert(env.results[4]!.snippet === "last body", "the last record is not cleaned");
+    } finally { f.restore(); }
+  }
+  {
+    const long = "A".repeat(600);
+    const text = [
+      "Title: Long",
+      "URL: https://example.com/long",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      long,
+      "",
+      "---",
+      "",
+      "Title: Next",
+      "URL: https://example.com/next",
+      "Published: N/A",
+      "Author: N/A",
+      "Highlights:",
+      "next body",
+    ].join("\n");
+    const f = installFetch((call) => ({ ct: "text/event-stream", body: SSE(call.body.id, text) }));
+    try {
+      const env = await new ExaMcpProvider().search(REQ, SIG);
+      assert(env.results[0]!.snippet.length === 500 && !env.results[0]!.snippet.endsWith("---"),
+        "a long snippet with a separator is still 500 chars and has no ---");
+      assert(env.results[1]!.snippet === "next body", "the record after a long one still maps");
+    } finally { f.restore(); }
+  }
+
+  // 4c. numResults > 100 原样透传；上游 400 isError 归 permanent-protocol。
+  {
+    const f = installFetch((call) => ({
+      ct: "text/event-stream",
+      body: SSE(call.body.id, "web_search_exa error (400): You are asking for a number of results above what your plan allows.", { isError: true }),
+    }));
+    try {
+      const error = await rejection(() => new ExaMcpProvider().search({ ...REQ, maxResults: 101 }, SIG));
+      assert(
+        JSON.stringify(f.calls[0]!.body.params?.arguments) === JSON.stringify({ query: REQ.query, numResults: 101 }),
+        "numResults above 100 is passed through unchanged",
+      );
+      assert(error instanceof Error && (error as Error).message.startsWith("Exa MCP tools/call isError: "),
+        "the upstream 400 isError keeps the search error string");
+      assert(classifyProviderError(providerErrorText(error)) === "permanent-protocol",
+        "numResults above 100 classifies as permanent-protocol");
+    } finally { f.restore(); }
+  }
+
   // 5. isError: true 也是失败，正文读出来，绝不静默变成 0 条。
   {
     const f = installFetch((call) => ({
