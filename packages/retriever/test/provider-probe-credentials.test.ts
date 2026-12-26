@@ -488,9 +488,15 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     const hard = armById(ledger, TAVILY_ARM_D_EXCLUDE);
     assert.equal(hard.status, "LEAK", "结果落进 exclude_domains → 硬黑名单漏出");
     assert.deepEqual(hard.evidence?.["leaks"], ["https://github.com/leak"], "只把落在 exclude_domains 里的 URL 算漏");
+    assert.equal(hard.evidence?.["leaksCount"], 1);
     assert.equal(hard.evidence?.["requestId"], "req-exclude");
     assert.equal(hard.evidence?.["pollCount"], 3);
     assert.equal(hard.evidence?.["finalStatus"], "completed");
+    assert.deepEqual(
+      (ledger["arms"] as LedgerArm[]).map((a) => a.id).slice(-2),
+      [TAVILY_ARM_D, TAVILY_ARM_D_EXCLUDE],
+      "两发并行后台账行序仍固定",
+    );
     assertNoKey(result, "tavily/d-main");
   }, {
     post: postResearch,
@@ -554,10 +560,10 @@ test("tavily：D 臂 failed 和轮询超时记 INCONCLUSIVE，不记 ERROR", asy
   });
 });
 
-test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
+test("tavily：D 臂轮询次数用完和预算用完记 INCONCLUSIVE", async () => {
   await withStub(async (base) => {
     const dir = ledgerDir();
-    const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-budget"), base, dir, {
+    const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-poll-limit"), base, dir, {
       PROBE_TAVILY_POLL_MS: "5",
       PROBE_TAVILY_POLL_BUDGET_MS: "5000",
       PROBE_TAVILY_MAX_POLLS: "3",
@@ -569,9 +575,35 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.equal(arm.evidence?.["finalStatus"], "pending");
+      assert.equal(arm.evidence?.["pollOutcome"], "poll_limit");
       assert.equal(arm.evidence?.["pollCount"], 3, "轮询次数上限按 PROBE_TAVILY_MAX_POLLS 覆盖值收尾");
+      assert.match(arm.summary, /poll limit exhausted/);
     }
-    assertNoKey(result, "tavily/d-budget");
+    assertNoKey(result, "tavily/d-poll-limit");
+  }, {
+    post: postResearch,
+    get: () => ({ status: 202, payload: { status: "pending" } }),
+  });
+
+  await withStub(async (base) => {
+    const dir = ledgerDir();
+    const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-budget-exhausted"), base, dir, {
+      PROBE_TAVILY_POLL_MS: "20",
+      PROBE_TAVILY_POLL_BUDGET_MS: "200",
+      PROBE_TAVILY_MAX_POLLS: "100",
+    }));
+    const ledger = readLedger(dir);
+    assert.equal(result.code, 0, "B 臂证成时 D 臂没结论也不影响退出码：" + result.stdout + result.stderr);
+    assert.ok((ledger["arms"] as LedgerArm[]).every((a) => a.status !== "ERROR"));
+    for (const id of TAVILY_D_ARMS) {
+      const arm = armById(ledger, id);
+      assert.equal(arm.status, "INCONCLUSIVE");
+      assert.equal(arm.evidence?.["finalStatus"], "pending");
+      assert.equal(arm.evidence?.["pollOutcome"], "budget");
+      assert.ok((arm.evidence?.["pollCount"] as number) >= 2);
+      assert.match(arm.summary, /budget exhausted/);
+    }
+    assertNoKey(result, "tavily/d-budget-exhausted");
   }, {
     post: postResearch,
     get: () => ({ status: 202, payload: { status: "pending" } }),

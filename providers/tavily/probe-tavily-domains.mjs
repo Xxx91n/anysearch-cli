@@ -121,7 +121,6 @@ async function pollResearch(requestId, deadline, initialStatus) {
     const status = typeof r.json?.status === "string" ? r.json.status : "";
     if (r.status >= 200 && r.status < 300) {
       if (status) finalStatus = status;
-      else if (r.status === 202) finalStatus = "pending";
       if (status === "completed") return { outcome: "completed", pollCount, finalStatus: "completed", lastKeys, json: r.json, httpStatus: r.status };
       if (status === "failed") return { outcome: "failed", pollCount, finalStatus: "failed", lastKeys, json: r.json, httpStatus: r.status };
       if (r.status === 202 || status === "pending" || status === "in_progress") {
@@ -130,7 +129,7 @@ async function pollResearch(requestId, deadline, initialStatus) {
         await sleep(Math.min(POLL_MS, wait));
         continue;
       }
-      return { outcome: "unknown", pollCount, finalStatus: status || "unknown", lastKeys, json: r.json, httpStatus: r.status };
+      return { outcome: "unknown", pollCount, finalStatus: status || "unknown", noStatus: !status, lastKeys, json: r.json, httpStatus: r.status };
     }
     return { outcome: "error", pollCount, finalStatus: finalStatus || ("HTTP " + r.status), lastKeys, error: "HTTP " + r.status + " " + r.text };
   }
@@ -160,6 +159,7 @@ async function researchArm(id, body, judge) {
       ...partial,
       pollCount: polled.pollCount,
       finalStatus: polled.finalStatus,
+      pollOutcome: polled.outcome,
       ...(polled.httpStatus !== undefined ? { pollHttpStatus: polled.httpStatus } : {}),
       ...(polled.lastKeys.length > 0 ? { responseKeys: polled.lastKeys } : {}),
     };
@@ -169,7 +169,7 @@ async function researchArm(id, body, judge) {
       if (polled.outcome === "failed") detail = "research job " + requestId + " ended failed";
       else if (polled.outcome === "timeout") detail = "research poll timed out (" + polled.error + ")";
       else if (polled.outcome === "unknown") {
-        detail = polled.finalStatus === "unknown"
+        detail = polled.noStatus
           ? "research poll returned 2xx without a status"
           : "research poll returned unrecognized status " + polled.finalStatus;
       } else if (polled.outcome === "budget") detail = "research poll budget exhausted";
@@ -181,7 +181,7 @@ async function researchArm(id, body, judge) {
     const sources = Array.isArray(polled.json?.sources) ? polled.json.sources : [];
     const urls = httpUrls(sources.map((s) => s?.url));
     const judged = judge(urls, sources.length);
-    record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), leaks: judged.leaks.slice(0, 20), sourceCount: sources.length } });
+    record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), leaks: judged.leaks.slice(0, 20), leaksCount: judged.leaks.length, sourceCount: sources.length } });
   } catch (e) { record({ id, status: "ERROR", summary: String(e.message || e), evidence: partial }); }
 }
 const vacuousSummary = (sourceCount, unchecked) => "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, " + unchecked;
@@ -199,7 +199,8 @@ const judgeResearchExclude = (urls, sourceCount) => {
   let summary;
   if (judged.status === "INCONCLUSIVE") summary = vacuousSummary(sourceCount, "exclude_domains unchecked");
   else if (judged.status === "LEAK") summary = judged.leaks.length + "/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources)";
-  else summary = "0/" + urls.length + " research sources in exclude_domains (include_domains is soft, exclude_domains held)";
+  else if (judged.status === "PASS") summary = "0/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources) — hard blacklist held for this shot";
+  else summary = "unexpected judge status " + judged.status;
   return { status: judged.status, summary, leaks: judged.leaks };
 };
 const ledger = {
@@ -342,6 +343,9 @@ if (!KEY) {
       researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch),
       researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude),
     ]);
+    const dOrder = [ARM_D, ARM_D_EXCLUDE];
+    ledger.arms.sort((a, b) => dOrder.indexOf(a.id) - dOrder.indexOf(b.id));
+    flush();
   } else {
     const why = "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference";
     for (const id of [ARM_D, ARM_D_EXCLUDE])
