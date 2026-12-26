@@ -233,7 +233,6 @@ for (const name of ["search_web", "research_web"] as const) {
     `${name}.verticalDomain e.g. list does not advertise general.realtime`,
   );
   const subDescription = String(KS[name].properties?.verticalSubDomain?.description ?? "");
-  assert.ok(subDescription.length > 0, `${name}.verticalSubDomain keeps a model-facing description`);
   assert.ok(
     subDescription.includes("general.realtime"),
     `${name}.verticalSubDomain describes the general.realtime direct route`,
