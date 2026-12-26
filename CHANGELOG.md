@@ -1,3 +1,19 @@
+# Changelog
+
+这里记这个项目每次改了什么，新的在上。格式按
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号按
+[SemVer](https://semver.org/)。
+
+以后怎么写：
+
+- 新 PR 的改动统一写进下面这个 `## Unreleased`，按 `### Added` / `### Changed` / `### Fixed` / `### Removed` / `### Security` / `### Known limits` 分节，不再每个 PR 插一条 `## Unreleased — #NNN`。
+- 发版时把顶部的 `## Unreleased` 改名成 `## X.Y.Z — YYYY-MM-DD（主题）`，再在写法说明之后、版本段最上面新建一个空的 `## Unreleased`。
+- 版本段分两层：上面是「一句话说清 + 分节摘要」，大段明细放到底下的 `### 详细条目`（或用 `<details>` 折叠），Release 正文只取摘要。
+- 正文以中文为主；分节标题（`Added` / `Changed` / `Fixed` / `Removed` / `Security` / `Known limits`）、版本号、tag 用英文。Release 标题用 `vX.Y.Z — <中文主题>`，主题和 CHANGELOG 版本段一致；不写双语全文。
+- 下面旧的 `## Unreleased — #NNN` 条目是历史格式，保留原样，不再新增。
+
+## Unreleased
+
 ## Unreleased — #1024: Tavily 参数文档与代码参数对齐 2026-12-25 官方文档（调研归档 + registry + CHANGELOG）
 
 一句话说清：**把 2026-12-25 的 Tavily 参数差异调研记录原样归档到 `docs/research/`，更新 `docs/research/upstream-unblock-registry.md` 里 #33 的解除信号与引用文本、#32 的版本说明与 limitations 引用、#25 的错误形状记录，新增「Tavily 未接参数（#1024 登记）」一节和汇总表行；代码和行为不变。**
@@ -35,7 +51,7 @@
 
 ### Changed
 
-- 全包版本 0.3.0 → 0.4.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION`，同一个 commit）。这个版本同时带上下面那些 Unreleased 条目。
+- 全包版本 0.3.0 → 0.4.0（9 个 `package.json` + `plugin.json` + `MCP_CLIENT_VERSION`，同一个 commit）。详细条目见 CHANGELOG.md。
 - **研究档位（spec #995，六张票 #996–#1001）**：
   - **开关**：领域 TOML 里出现 `[research]` 段即武装；段内 `maxSearches`（1..50，默认 12）和 `maxNoNewStreak`（1..10，默认 2）可选。该段打通 TOML 解析白名单、`RawDomain`/`DomainSchema`/`resolve()`、`validate()`、`scripts/validate-domains.mjs` 和 `DomainConfigPort` 五处，越界报字段名；`domains/research.toml` 声明该段并删掉无人读的 `[settings]` 死键（`docs.toml` 的 `depth` 一起删）。
   - **协议**：新 `packages/kernel/src/research-protocol.ts`（零 import 纯函数）。需求侧按供给侧自动收窄，`angles × pagesPerAngle ≤ maxPages` 由构造保证；`buildSystemPrompt` 只在领域声明 `[research]` 且 `fetch` 留在过滤后的工具集里时追加，压缩后仍有效。
@@ -2057,12 +2073,6 @@ Resolve with `but resolve apply <path>[:<N>] --ours|--theirs` or pipe mixed cont
 - `@anysearch-cli/cli` now builds and carries CLI, MCP, hook service and hook commands together, with domain and host resources. `ans mcp` uses this installation rather than a sibling repository directory.
 - Public commands support `--installation` for build commit, installed location, version and entry role. Node 22.19.0 is the minimum; vector support remains an optional peer.
 - Clean-install and installed A–F acceptance now install the complete product only. Old three-package migration remains #311. Remote checks are required before declaring this work accepted.
-
-# Changelog
-
-这里记这个项目每次改了什么，新的在上。格式按
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)，版本号按
-[SemVer](https://semver.org/)。
 
 ## Unreleased — #305: 项目索引和网址规则跟着明确项目走，辅助服务按安装身份发现
 
