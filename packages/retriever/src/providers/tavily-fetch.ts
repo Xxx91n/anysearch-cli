@@ -2,7 +2,7 @@
 //
 // 一次递几个网址看 provider-facts 的 `fetchMaxUrlsPerCall`（为什么是 5 不写 20，理由
 // 在那一格）。key 的规则跟搜索臂一致：显式 key 优先，否则 SDK 自己读 TAVILY_API_KEY，
-// 再不行走免费额度（撞墙抛 TavilyKeylessLimitError，回包里的 capType 区分 hourly /
+// 再不行走免费额度（撞墙抛 TavilyKeylessLimitError，抛错对象上的 capType 区分 hourly /
 // daily / monthly 等上限，共享分类器读成 free-quota-exhausted）。
 //
 // 逐页失败就是这一页的事，除非错因是整家坏的那几类（配额、403）：那时工具会把
@@ -148,7 +148,7 @@ export class TavilyFetchProvider implements FetchProvider {
   }
 }
 
-/** 和搜索臂一样的工厂形状：显式给了 key 就用它，没给就交给 SDK 自己走环境变量或匿名通道。 */
+/** 和搜索臂一样的工厂形状：显式给了 key 就用它，没给就交给 SDK 自己走环境变量或免费额度。 */
 export function createTavilyFetchProvider(apiKey?: string): FetchProvider {
   const key = apiKey?.trim();
   const client = tavily(key ? { apiKey: key } : {});
