@@ -1,5 +1,6 @@
 // Tavily provider adapter (decision 3).
-// atomcode research: @tavily/core 0.7.7, tavily() factory, search(query, opts), extract(urls, opts).
+// atomcode research: @tavily/core 0.7.14 (0.7.x; package.json pins ^0.7.7, lockfile 0.7.14),
+// tavily() factory, search(query, opts), extract(urls, opts).
 // NormalizedResult mapping: title/url direct, content->snippet, publishedDate->publishedAt, score preserved.
 
 import { tavily } from "@tavily/core";
@@ -29,7 +30,7 @@ export class TavilyProvider implements SearchProvider {
   async search(req: SearchRequest, signal: AbortSignal): Promise<ProviderEnvelope> {
     const start = Date.now();
     const depth = MODE_DEPTH[req.mode] ?? "basic";
-    // atomcode research: @tavily/core 0.7.7 has no AbortSignal support in search options.
+    // atomcode research: @tavily/core 0.7.x has no AbortSignal support in search options.
     // signal param accepted per contract but SDK doesn't forward it. SDK uses internal timeout.
     // atomcode research: maxResults 0-20, includeAnswer for answer mode.
     const res = await this.client.search(req.query, {
@@ -41,7 +42,7 @@ export class TavilyProvider implements SearchProvider {
       // is the backstop. Design: send "restrict" rather than omit it — the request states
       // the filter it relies on instead of trusting an upstream default.
       ...(req.includeDomains?.length
-        ? { includeDomains: req.includeDomains, include_domains_mode: "restrict" }
+        ? { includeDomains: req.includeDomains, includeDomainsMode: "restrict" }
         : {}),
       timeout: 60,
     });
@@ -52,6 +53,8 @@ export class TavilyProvider implements SearchProvider {
       title: r.title,
       snippet: r.content.slice(0, 500), // ponytail: truncate to snippet size
       source: this.id,
+      // Upstream only fills publishedDate when include_published_date: true or
+      // topic: "news" is sent; this adapter sends neither, so it is usually undefined.
       publishedAt: r.publishedDate,
       extra: { score: r.score },
     }));
@@ -70,10 +73,12 @@ export class TavilyProvider implements SearchProvider {
         typeof res.responseTime === "number" && Number.isFinite(res.responseTime)
           ? Math.round(res.responseTime * 1000)
           : Date.now() - start,
-      usage: undefined, // ponytail: no usage() — the SDK surfaces credits per call (response.usage.credits) only.
+      // Not an upstream limitation: the adapter does not send include_usage or map
+      // response.usage. Wiring usage() belongs to #33.
+      usage: undefined,
     };
   }
 
-  // ponytail: no usage() — the SDK surfaces credits per call (response.usage.credits);
-  // the contract's usage?() is optional. Upstream endpoints: providers/tavily/README.md.
+  // ponytail: no usage() — the adapter does not send include_usage or map response.usage;
+  // the contract's usage?() is optional and belongs to #33. Upstream endpoints: providers/tavily/README.md.
 }

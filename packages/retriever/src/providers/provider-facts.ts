@@ -114,7 +114,7 @@ export const PROVIDER_FACTS = {
   tavily: {
     id: "tavily",
     modes: ["fast", "index", "deep", "answer"],
-    // include_domains 随 mode 一起发（只发这个会 400），上游按它过滤。
+    // include_domains 随 mode 一起发（只发 `include_domains_mode` 会 400），上游按它过滤。
     domainFilterSupported: true,
     verticalDomainSupported: false,
     // 我们一次递 5 个，上游文档说一次能收 20 个。这里写的是「我们发几个」：工具切批

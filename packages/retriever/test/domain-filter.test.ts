@@ -26,8 +26,9 @@ async function main() {
   // 2. Tavily forwards includeDomains as include_domains and asks for the hard
   // filter with a value upstream documents: include_domains_mode accepts only
   // "restrict" (hard, the default) and "prefer" (also searches the rest of the
-  // web). The value this adapter used to send was not rejected — it just could
-  // not be told apart from the default — so pin the literal here (#444).
+  // web). @tavily/core 0.7.14 types it as includeDomainsMode and maps it to
+  // snake_case at runtime; the adapter sends that typed field, never the raw
+  // snake_case key (#444, #1061).
   let tavilyOpts: any = null;
   (tavily as any).client = {
     search: async (_q: string, opts: any) => { tavilyOpts = opts; return { results: [], responseTime: 1, images: [] }; },
@@ -35,13 +36,15 @@ async function main() {
   await tavily.search({ query: "q", mode: "fast", includeDomains: ["pnpm.io", "typescriptlang.org"] }, new AbortController().signal);
   assert(Array.isArray(tavilyOpts?.includeDomains), "tavily search opts carry includeDomains");
   assert(tavilyOpts.includeDomains.join(",") === "pnpm.io,typescriptlang.org", "tavily includeDomains forwarded verbatim");
-  assert(tavilyOpts.include_domains_mode === "restrict", "tavily asks for the documented hard filter include_domains_mode=restrict");
+  assert(tavilyOpts.includeDomainsMode === "restrict", "tavily asks for the documented hard filter includeDomainsMode=restrict");
+  assert(tavilyOpts.include_domains_mode === undefined, "tavily no longer sends the raw snake_case include_domains_mode");
 
   // No includeDomains on the request -> adapter must not invent one, and must not
-  // send include_domains_mode alone: upstream answers 400 for that.
+  // send includeDomainsMode alone: upstream answers 400 for that.
   tavilyOpts = null;
   await tavily.search({ query: "q", mode: "fast" }, new AbortController().signal);
   assert(tavilyOpts != null && tavilyOpts.includeDomains === undefined, "tavily omits includeDomains when request has none");
+  assert(tavilyOpts.includeDomainsMode === undefined, "tavily omits includeDomainsMode when there are no includeDomains");
   assert(tavilyOpts.include_domains_mode === undefined, "tavily omits include_domains_mode when there are no includeDomains");
 
   // 3. Exa forwards includeDomains (native camelCase API field).
