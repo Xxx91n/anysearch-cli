@@ -19,6 +19,7 @@
 //
 // Node stdlib only.
 
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -226,7 +227,7 @@ function run(argv) {
   }
 
   if (args.mode === "notes") {
-    const tmp = args.notesFile + "." + process.pid + ".tmp";
+    const tmp = args.notesFile + "." + process.pid + "." + randomUUID() + ".tmp";
     try {
       fs.writeFileSync(tmp, section.body + "\n", "utf8");
       fs.renameSync(tmp, args.notesFile);

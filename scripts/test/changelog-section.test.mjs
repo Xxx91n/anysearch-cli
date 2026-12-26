@@ -168,6 +168,11 @@ test("CLI prints the body, theme, release title, JSON, and notes file with exit 
   assert.equal(notes.stdout, "");
   assert.equal(readFileSync(notesPath, "utf8"), "第一行\n第二行\n");
   assert.deepEqual(readdirSync(dir).sort(), ["CHANGELOG.md", "notes.md"]);
+
+  const overwrite = run(["1.2.4", "--file", file, "--notes-file", notesPath]);
+  assert.equal(overwrite.status, 0, overwrite.stderr);
+  assert.equal(readFileSync(notesPath, "utf8"), "别的\n");
+  assert.deepEqual(readdirSync(dir).sort(), ["CHANGELOG.md", "notes.md"]);
 });
 
 test("CLI on the real CHANGELOG exits 0 and prints the parser's 0.4.0 theme and title", () => {
