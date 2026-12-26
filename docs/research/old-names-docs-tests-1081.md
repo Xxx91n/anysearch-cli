@@ -2,13 +2,15 @@
 
 > 只读调研 + 本地调研分支；未推送、未开 PR、未合并。基线 `main` `f32eeedd`（2026-12-26）。
 >
+> **决议（2026-12-26）：选 A** —— 运行面全改、历史面不动、范围外不碰。下文「推荐」即最终决议。
+>
 > 调研方式：主线程直接核查仓库（`git grep`、`git log`、`git show`、读文件）+ 2 轮串行 atomcode 联网调研（`atomcode-research-1.md`、`atomcode-research-2.md`）+ 5 个只读子代理（文档/历史、测试、脚本/评测、git 先例、残留审计，报告已并入本文；另有 1 个 fresh 机器子代理因组织无 Capy credits 暂停，未使用其结论）。
 >
 > 引用按仓库规则 #420 写「文件路径 + 章节标题 / 符号名 / 测试名」，不写行号。
 
 ## 先给结论
 
-**推荐 A，但把边界写死：运行面全改，历史面不动，范围外面不碰。**
+**决议 A，边界写死：运行面全改，历史面不动，范围外面不碰。**
 
 - **运行面全改**：现行文档、13 个直接受影响的测试、41 个只把 `anysearch.db` 当临时库名的测试、现行脚本、live fixture 全部跟着改。
 - **历史面不动**：`CHANGELOG.md` 旧条目、`docs/acceptance-267.md`、`docs/eval/*`、`docs/research/*`、`scripts/test/fixtures/docs-hygiene/*-ce90ad60.md` 不改；`GLOSSARY.md` 的 `_Avoid_` 保留 `.anysearch` / `.anysearch-cli` 作为反词。
@@ -321,7 +323,7 @@
 - `GLOSSARY.md` `_Avoid_` 保留 `.anysearch` / `.anysearch-cli` 作为反词。
 - 范围外不碰：宿主槽位/工具名前缀、外部 `api.anysearch.com` / `providers/anysearch`、`@anysearch-cli/*` 包 scope、`docs/upgrade.md` 的 #311 段、`ANYSEARCH_FAIL_OPEN`。
 - `scripts/installed-acceptance.mjs` A 段 `strayLegacy` 保留（它是「旧目录不该出现」的负向断言，不是旧名残留）。
-- `packages/store/fixtures/pathlint/red.md` 的 `~/.anysearch-cli/session` 是 live fixture 的示例路径，可顺手改 `~/.ans/session`（仍是 tilde 路径违规）；不改也不影响测试。
+- `packages/store/fixtures/pathlint/red.md` 是孤儿夹具（pathlint 测试/检测器已在 `3f85fee8` 删除，全仓无读者），A 可顺手删整个 `pathlint/` 或把 `~/.anysearch-cli/session` 改 `~/.ans/session`；不改也不影响测试。
 - 删旧兼容测试时补负向测试：旧 `~/.ans/anysearch.db` 存在时仍返回 `ans.db`；旧 `.anysearch` / `.anysearch-cli` 存在时不再读取/迁移；旧 `ANYSEARCH_MODEL_CACHE` 不再生效（没有 fallback）。这是 atomcode 第一轮提醒的「负向断言空转」防线。
 
 **C 的其他可能**：
@@ -401,7 +403,7 @@
 
 - `docs/eval/*`、`docs/research/*`、`eval-*.json`、`packages/store/eval*`：0 处旧数据名，不改。
 - `scripts/test/fixtures/docs-hygiene/readme-en-dirty-ce90ad60.md`：历史夹具，保留。
-- `packages/store/fixtures/pathlint/red.md`：可选把 `~/.anysearch-cli/session` 改成 `~/.ans/session`（仍是 tilde 路径违规）；不改也不影响测试。
+- `packages/store/fixtures/pathlint/red.md`：孤儿夹具（pathlint 测试/检测器已删，全仓无读者），可顺手删整个 `pathlint/` 或把 `~/.anysearch-cli/session` 改成 `~/.ans/session`（仍是 tilde 路径违规）；不改也不影响测试。
 
 ### 6.5 历史记录与 GLOSSARY
 
