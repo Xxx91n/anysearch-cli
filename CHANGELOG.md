@@ -1,3 +1,17 @@
+## Unreleased — #1024: Tavily 参数文档与代码参数对齐 2026-12-25 官方文档（调研归档 + registry + CHANGELOG）
+
+一句话说清：**把 2026-12-25 的 Tavily 参数差异调研记录原样归档到 `docs/research/`，更新 `docs/research/upstream-unblock-registry.md` 里 #33 的解除信号与引用文本、#32 的版本说明与 limitations 引用、#25 的错误形状记录，新增「Tavily 未接参数（#1024 登记）」一节和汇总表行；代码和行为不变。**
+
+### Docs
+
+- **`docs/research/tavily-params-diff-2026-12-25.md`**：从 `research/tavily-params-diff` 分支 commit `5030233a` 逐字归档（不改写、不新增结论）。
+- **`docs/research/upstream-unblock-registry.md`**：#33 解除信号重定义为「把 `usage()` 映射到 `GET /usage` 和/或把每次调用 credits 放进返回包」，写明 `GET /usage` 存在且在用、`include_usage` 可用、1.1.0 `createTransport` 可打 `/usage`，保持 open/registered；#32 版本说明改成 `^0.7.7` 锁 0.7.14、1.1.0 仍无 signal，同步 limitations 引用；#25 补 keyless `capType` / 429 / 433 / 434 / SDK 前缀 / 0.7.14 盲区形状记录，结论不变；新增「Tavily 未接参数（#1024 登记）」一节（Search / Extract / Research / Usage / hosted MCP / 端点）和汇总表行。
+- **`CHANGELOG.md`**：只加本段 `Unreleased`；旧条目和版本段未改。
+
+### Tests
+
+- 没动代码行为（只改文档）；本地跑 `git diff --check` 和 `node scripts/check-docs-hygiene.mjs`，合并前 rebase 最新 `origin/main`，由远端 CI `check-build` 兜底，本地不编译。
+
 ## Unreleased — #1032: Exa MCP 免费额度臂的文档、注释对齐 2026-12-25 线上事实
 
 一句话说清：**Exa 免费额度臂的文档和注释还停在旧数字：`web_fetch_exa` 的 `maxCharacters` 默认写成 3000（线上是 20000），单次回包约 40,000 bytes 按 URL 均分、`offset` 续读、可选 `Published:` / `Author:` 行、续读 / past-end note、全失败 `isError`、429 和 `isError` 限流新形状、`CRAWL_NETWORK_ERROR`、`web_search_advanced_exa` 的 20 个线上参数和 `?tools=` 规则都没写；现在 `providers/exa/README.md`、`docs/limitations.md` 和三处代码注释按 2026-12-25 线上取证改齐，参数面和代码行为不变。**
