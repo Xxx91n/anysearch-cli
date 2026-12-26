@@ -181,7 +181,7 @@ async function researchArm(id, body, judge) {
     const sources = Array.isArray(polled.json?.sources) ? polled.json.sources : [];
     const urls = httpUrls(sources.map((s) => s?.url));
     const judged = judge(urls, sources.length);
-    record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), leaks: judged.leaks.slice(0, 20), leaksCount: judged.leaks.length, sourceCount: sources.length } });
+    record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), urlsCount: urls.length, leaks: judged.leaks.slice(0, 20), leaksCount: judged.leaks.length, sourceCount: sources.length } });
   } catch (e) { record({ id, status: "ERROR", summary: String(e.message || e), evidence: partial }); }
 }
 const vacuousSummary = (sourceCount, unchecked) => "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, " + unchecked;
@@ -343,8 +343,12 @@ if (!KEY) {
       researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch),
       researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude),
     ]);
-    const dOrder = [ARM_D, ARM_D_EXCLUDE];
-    ledger.arms.sort((a, b) => dOrder.indexOf(a.id) - dOrder.indexOf(b.id));
+    const armOrder = [ARM_A, ARM_B, ARM_C, ARM_D, ARM_D_EXCLUDE];
+    const rank = (id) => {
+      const i = armOrder.indexOf(id);
+      return i === -1 ? armOrder.length : i;
+    };
+    ledger.arms.sort((a, b) => rank(a.id) - rank(b.id));
     flush();
   } else {
     const why = "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference";

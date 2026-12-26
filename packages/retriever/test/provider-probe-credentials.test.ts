@@ -488,6 +488,7 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     const hard = armById(ledger, TAVILY_ARM_D_EXCLUDE);
     assert.equal(hard.status, "LEAK", "结果落进 exclude_domains → 硬黑名单漏出");
     assert.deepEqual(hard.evidence?.["leaks"], ["https://github.com/leak"], "只把落在 exclude_domains 里的 URL 算漏");
+    assert.equal(hard.evidence?.["urlsCount"], 2);
     assert.equal(hard.evidence?.["leaksCount"], 1);
     assert.equal(hard.evidence?.["requestId"], "req-exclude");
     assert.equal(hard.evidence?.["pollCount"], 3);
