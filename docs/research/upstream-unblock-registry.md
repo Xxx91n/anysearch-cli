@@ -130,6 +130,26 @@ error class (`free-quota-exhausted`)」那条，在 #455 做完（#171 时它还
   `permanent-auth` and never `transient`.
 ```
 
+形状记录 (2026-12-25，调研快照见 `docs/research/tavily-params-diff-2026-12-25.md` 的 D2 / D3 / C19)：
+
+- keyless `TavilyKeylessLimitError`：`capType` 按 API 返回，不只是 `daily_cap_reached`——429 有
+  `hourly_cap_reached` / `daily_cap_reached` / `monthly_cap_reached_*`，1.1.0 类型注释还列了 401
+  `api_key_required`、403 `abuse_blocked`、404 `unsupported_endpoint`、503
+  `service_unavailable`；0.7.14 已有 `capType` / `retryAfter` / `bonusEligible` /
+  `continuationPaths`，1.1.0 再加 `status` / `body` / `window`。
+- 429：正文 `Your request has been blocked due to excessive requests...`，带 `Retry-After` 头
+  → `transient`（`rateLimit: true`）。433：`This request exceeds the pay-as-you-go limit...`
+  → `quota-exhausted`。434：`Live content fetching is temporarily unavailable ... high
+  demand...`（flex tier 容量满）→ `transient`（`rateLimit: false`）。
+- SDK 前缀形：#1033 只认消息开头锚定的 `^(\d{3}) Error:`，并进 5xx / 401 / 403 / 429 / 404
+  的判定；432 / 433 / 434 走状态分支。
+- 0.7.14 已知盲区：`detail.error` 路径会丢状态——纯正文 5xx 落 `unknown`，不带 auth 词的 403
+  落 `unknown` 或误中 provisioning 词落 `free-quota-exhausted`；非信封 keyless 401/403 与键控
+  401/403 不可分；升 1.1.0 后带 `status=401/403` 的 keyless 会先被判 `permanent-auth`，归
+  1.1.0 升级 effort 核对。
+
+结论不变：keyless 免费额度墙仍判 `free-quota-exhausted`，never `permanent-auth`。
+
 ## #27 上游 finance.fundamental 的校验器按 tag 级要 cn_code，跟 sub_domains 文档的「按 type」规则对不上（vert-f1105 格降级的根因）
 
 解除信号: 用
@@ -174,41 +194,68 @@ error class (`free-quota-exhausted`)」那条，在 #455 做完（#171 时它还
 
 ## #32 Tavily provider 没法取消：SDK 不暴露 AbortSignal
 
-解除信号: `@tavily/core` 的某个版本（现在钉的是 `^0.7.7`，
-`packages/retriever/package.json`）在 `search()` 上（或者请求级 client 配置里）
+解除信号: `@tavily/core` 的某个版本（现在钉的是 `^0.7.7`，lockfile 实际锁
+0.7.14，`packages/retriever/package.json`）在 `search()` 上（或者请求级 client 配置里）
 暴露 abort/`signal` 选项。2026-09 对着 SDK 源码核过："no AbortSignal support in
 search options ... SDK uses internal timeout"（注释在
-`packages/retriever/src/providers/tavily.ts` 的 `TavilyProvider.search()` 里）。到那
-时，把 `SearchRequest` 的 `signal` 参数（`search()` 的签名按接口约定是收的，但现在
-被丢掉）传进 SDK 调用。
+`packages/retriever/src/providers/tavily.ts` 的 `TavilyProvider.search()` 里）；2026-12-25
+对着文档和 SDK 类型又核了一遍：0.7.14 和 1.1.0 的 `search` / `extract` 选项里仍没有
+`signal`，1.1.0 的 `createTransport` 也只有 `timeoutSeconds` / `headers`
+（`docs/research/tavily-params-diff-2026-12-25.md` 的 D4）。到那时，把 `SearchRequest`
+的 `signal` 参数（`search()` 的签名按接口约定是收的，但现在被丢掉）传进 SDK 调用。
 
 登记状态: registered — `docs/limitations.md` 里「Tavily does not forward
-`AbortSignal`」那条
-（"**Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
-cannot be cancelled through the SDK. The budget guard limits spend, not wall
-time. The engine now stops waiting at a request-level deadline (4s counted
-from the moment the request fans out) and marks unfinished arms as
-`providersCancelled` in its metadata, but it cannot stop a Tavily call that
-ignores the signal; that call can keep running upstream after the search has
-returned."）。不用新加条目；这张票留着，当盯着上游的把手。
-
-## #33 Tavily 的 usage() 永远是 undefined：只有每次调用的 credits，没有单独的用量接口
-
-解除信号: Tavily 出一个单独的用量/配额 API（账户级的 credits 消耗，不用发起搜索就能
-查）。现在的用量只有每次调用回来的 `response.usage.credits`——provider 在返回包里
-写死 `usage: undefined`，也没有 `usage()` 方法
-（`packages/retriever/src/providers/tavily.ts` 的 `TavilyProvider.search()` 返回包和
-类尾那段注释；接口约定里 `usage?` 是可选的）。
-Tavily 文档写了、或者真出了这个接口，就能做：把 `usage()` 映射到这个单独接口
-（同时也可以先把每次调用的 `credits` 放进返回包）。
-
-登记状态: registered — `docs/limitations.md` 里「Tavily's result package always has
-`usage` set to `undefined`」那条，在 #171 做完：
+`AbortSignal` (#32)」那条：
 
 ```md
-- **Tavily's result package always has `usage` set to `undefined`** — `@tavily/core` returns
-  credits only per-call (`response.usage.credits`) and offers no standalone
-  usage API, so `usage()` is unimplemented (the contract field is optional).
+- **Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
+  cannot be cancelled through the SDK. `@tavily/core` `^0.7.7` resolves to
+  0.7.14, and 1.1.0 still exposes no `signal` on `search` / `extract`; its
+  `createTransport` takes only `timeoutSeconds` / `headers` (2026-12-25,
+  <https://docs.tavily.com/sdk/javascript/reference.md>). The engine stops
+  waiting at a request-level deadline (4s counted
+  from the moment the request fans out) and marks unfinished arms as
+  `providersCancelled` in its metadata (#478 / #483), but it cannot stop a
+  Tavily call that ignores the signal; that call can keep running upstream
+  after the search has returned. The default is
+  still 4s, and each entry can set a longer budget: MCP tools and `ans chat`'s
+  internal search wait 8s, while `ans search --deadline` lets a single terminal
+  search wait 500–60000 ms.
+```
+
+不用新加条目；这张票留着，当盯着上游的把手。
+
+## #33 Tavily 的 usage() 还没接：上游有两条路（include_usage 和 GET /usage）
+
+解除信号 (2026-12-25 重定义): 把 `usage()` 映射到 `GET /usage` 和/或把每次调用的
+credits 放进返回包。旧的「Tavily 出一个单独的用量接口」信号已经满足：`GET /usage`
+存在且文档化；`POST /search` / `POST /extract` 的 `include_usage: true` 可用；SDK
+0.7.14 / 1.1.0 在 `include_usage: true` 时返回 `response.usage`（`usage.credits`）；
+1.1.0 的 `createTransport` 可以直接打 `GET /usage`；本仓 `probes.ts` 的 `probeTavily`、
+`ans doctor --live`、`ans auth set tavily` 已经在用 `GET /usage`；实测回包只读证据见
+`docs/research/real-baseline-2026-11-22.md`。现在缺的是 adapter 没发 `include_usage`、
+没映射 `response.usage.credits`，也没有 `usage()` 方法
+（`packages/retriever/src/providers/tavily.ts` 的 `TavilyProvider.search()` 返回包和
+类尾那段注释；接口约定里 `usage?` 是可选的）。#33 保持 open / registered；C3 归
+#33，本图不接（`docs/research/tavily-params-diff-2026-12-25.md` 的 D1 / D18）。
+
+登记状态: registered — `docs/limitations.md` 里「Tavily's result package always has
+`usage` set to `undefined`」那条：
+
+```md
+- **Tavily's result package always has `usage` set to `undefined`** — this is
+  the adapter's current behavior, not an upstream limit. Upstream offers two
+  routes: `include_usage: true` on search/extract returns `usage.credits` in
+  the reply, and `GET /usage` reports account and key usage (2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/search.md>;
+  2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/usage.md>).
+  The adapter sends no `include_usage` and does not map
+  `response.usage.credits`, so `usage()` is unimplemented (the contract field
+  is optional; tracked in #33). `GET /usage` is already called by
+  `packages/retriever/src/providers/probes.ts`, `ans doctor --live` and
+  `ans auth set tavily`. Details: `providers/tavily/README.md`, the reply-shape
+  section.
 ```
 
 ## #34 Exa 的 usage() 永远是 undefined：只有每次调用的 costDollars，没有单独的用量接口
@@ -248,6 +295,61 @@ signal 当成最后的请求选项传给 `search()` 和 `answer()`；
 已经 abort 的 signal。`docs/limitations.md` 里 Exa AbortSignal 那条已经删了，因为
 限制不存在了。Tavily（#32）还开着——上游是另一个。
 
+## Tavily 未接参数（#1024 登记）
+
+2026-12-25 对齐官方文档时登记：下面这些上游都支持，本仓全部没接、也没改行为；上游事实和押后
+原因见 `providers/tavily/README.md`「候选新参数（上游支持、本仓未接）」，调研快照见
+`docs/research/tavily-params-diff-2026-12-25.md`。真要做时单独开票，解除信号如下。
+
+- **Search（`POST /search`）**
+  - `chunks_per_source`（1–3，默认 3）：当本仓有消费者需要多 chunk 证据，或模型面要暴露每个
+    结果的多个片段时。
+  - `topic` / `time_range` / `start_date` / `end_date` / `filter_by_published_date` /
+    `max_age_hours`（1–720 / 0 / -1）：当工具面要支持时效 / 新闻 / 财经搜索时。
+  - `include_published_date`：1.1.0 升级 effort 用类型化字段评估时（现在没发，`publishedAt`
+    通常 `undefined`）。
+  - `include_usage` / `usage()`：#33 定 `UsageInfo` 契约形状与消费者时。
+  - `exclude_domains`（最多 150）：当合同加排除域字段时。
+  - `include_domains_mode: "prefer"`：当产品面要放宽域过滤时。
+  - `search_depth: "ultra-fast"`：当工具面要暴露更快档位时。
+  - `include_answer: "advanced"`：当 `answer` 模式需要 advanced 档（现在发 `true`，等于
+    basic）时。
+  - `include_images` / `include_image_descriptions` / `include_favicon`：当结果包或工具面要
+    展示图片 / favicon 时。
+  - `country` / `language` / `filter_by_language`：当工具面要支持地域 / 语言筛选时。
+  - `auto_parameters` / `exact_match` / `safe_search`：当产品面要自动参数 / 精确匹配 / 安全
+    搜索时。
+  - `include_raw_content` 的 `true` / `"markdown"` / `"text"`（本仓固定 `false`）：当消费者
+    要完整原文而不是 500 字符摘要时。
+  - `fetch_timeout` / `cache_fallback` / `days`：当产品面要控制抓取超时 / 缓存回退 / 天数时。
+- **Extract（`POST /extract`）**
+  - `query` + `chunks_per_source`（1–5，只有带 `query` 时可用）：当读页需要按 query 聚焦时。
+  - `include_images` / `include_favicon` / `include_published_date`：当读页结果要图片 /
+    favicon / 发布日期时。
+  - `include_usage`：当读页要 credits 时（和 #33 一起看）。
+  - `extract_depth: "advanced"` / `format: "text"` / 可调 `timeout`（1–60 秒，默认 basic 10 /
+    advanced 30；本仓固定 `basic` / `markdown` / `15`）：当读页质量或格式需要这些档位时。
+- **Research（`POST /research` / `GET /research/{request_id}`）**
+  - 整个接口，以及 `model`（`mini` / `pro` / `auto`，默认 `auto`）、`stream`、
+    `output_schema`、`citation_format`（`numbered` / `mla` / `apa` / `chicago`，默认
+    `numbered`）、`exclude_domains`（最多 20）、`output_length`（`short` / `standard` /
+    `long`，默认 `standard`）、`files`（最多 5 个 `.txt` / `.md` / `.json`，base64）、GET
+    侧的 `include_usage` 查询参数：当产品要接 Research 接口时（目前只有探针 D 臂在打）。
+- **Usage（`GET /usage`）**
+  - `X-Project-ID` 可选头、回包里 `key.*`（`usage` / `limit` / 各端点 `*_usage`）、
+    `account.paygo_usage` / `paygo_limit` / 分端点 `*_usage`（`probes.ts` 只读
+    `account.current_plan` / `plan_usage` / `plan_limit`）：当 doctor / `usage()` 需要更细
+    用量时（接 `usage()` 时一起看 #33）。
+- **hosted MCP**
+  - `https://mcp.tavily.com/mcp/`（Streamable HTTP；5 个工具 `tavily_search` /
+    `tavily_extract` / `tavily_crawl` / `tavily_map` / `tavily_research`）、OAuth 2.0、
+    keyless 头、`DEFAULT_PARAMETERS` 等：当决定接 hosted MCP 时（`tavily_crawl` /
+    `tavily_map` / `tavily_research` 有产品消费者也算）。
+- **端点**
+  - `POST /crawl`、`POST /map`、`POST /logs`（付费计划）、`POST /feedback`（beta，免费；
+    要接得保留 `request_id` / `results[].id`）、`POST /org-usage`（企业）：当产品要接对应
+    接口时。
+
 ## 汇总
 
 | 票 | 会变的那个面 | 解除信号（触发事实） | 登记状态 |
@@ -258,8 +360,9 @@ signal 当成最后的请求选项传给 `search()` 和 `answer()`；
 | #24 | `eval-golden.json`（`vert-i*` 条目） | `get_sub_domains(domain="ip")` 返回结构化参数词表 | absent — 只留票（评测内部，文档已让位给现场工具）；2026-12-25 词表更新：只剩 `ip.patent`（6 参数，新增 `cpc`），旧 `ip.global` 不在词表 |
 | #25 | `anysearch.ts` 的 `mapToolsCallResult()` + `contract.ts` 的 `classifyProviderError()` | 匿名配额边界不再回自动签凭证的内容 | registered — limitations.md 里「Anonymous `anysearch` calls hit a quota wall classified `permanent-auth`」那条 |
 | #27 | `eval-golden.json` 里 `vert-f1105` 的 `tombstone` | `{type:"overview", market:"US", symbol:"MSFT"}` 不带 `cn_code` 能正常返回 | **resolved** — 2026-12-26 实测：`cn_code` 强制已解除，校验器现在要 `type` + `market`；`vert-f1105` 的 `prior_spec` 缺 `market`，不能按原样复活，新格要新 id |
-| #32 | `tavily.ts` 的 `search()` signal 转发 | `@tavily/core` 暴露 `signal`/abort 选项 | **registered** — limitations.md 里「Tavily does not forward `AbortSignal`」那条 |
-| #33 | `tavily.ts` 的 `search()` 返回包 `usage` | Tavily 有单独的用量接口 | registered — limitations.md 里「Tavily's result package always has `usage` set to `undefined`」那条 |
+| #32 | `tavily.ts` 的 `search()` signal 转发 | `@tavily/core` 暴露 `signal`/abort 选项（`^0.7.7` 锁 0.7.14、1.1.0 仍没有） | **registered** — limitations.md 里「Tavily does not forward `AbortSignal`」那条 |
+| #33 | `tavily.ts` 的 `search()` 返回包 `usage` | 把 `usage()` 映射到 `GET /usage` 和/或把每次调用 credits 放进返回包（旧「单独用量接口」信号已满足） | registered — limitations.md 里「Tavily's result package always has `usage` set to `undefined`」那条 |
+| Tavily 未接参数（#1024 登记） | `tavily.ts` / `tavily-fetch.ts` / `probes.ts` / hosted MCP（未接） | 各面逐项见「Tavily 未接参数（#1024 登记）」一节 | absent — 只留票（#1024 登记，本仓未接、不改行为） |
 | #34 | `exa.ts` 的 `search()` 返回包 `usage` | Exa 有单独的用量接口 | registered — limitations.md 里「Exa's result package always has `usage` set to `undefined`」那条 |
 | #216 | `exa.ts` 的 `search()` / `answer()` signal 转发 | `exa-js@2.26.0` 暴露 `signal`/abort 选项——等到了 | **resolved** — SDK 升到 `^2.26.0` + 最后参数转发 `{signal}` + 已 abort 的 mock 测试；limitations 条目已删 |
 
