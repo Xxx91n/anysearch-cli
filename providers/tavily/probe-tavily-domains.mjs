@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Tavily include_domains leakage probe: four arms, one ledger per run, exit 1 on a leak
-// and exit 2 when the run proved nothing.
+// Tavily include_domains probe: four arms (D runs two shots), one ledger per run, exit 1
+// on a leak and exit 2 when the run proved nothing.
 // Arms: A default-mode leak / B restrict-vs-prefer contrast / C subdomain directionality /
 // D research-endpoint soft preference plus a second exclude_domains shot (live arm gated
 // by PROBE_TAVILY_RESEARCH=1; POST /research 201 then poll GET /research/{request_id}).
@@ -105,7 +105,16 @@ async function pollResearch(requestId, deadline) {
       // A single poll never outlives the remaining budget, on top of the 30s request cap.
       r = await tavilyGet("/research/" + encodeURIComponent(requestId), Math.min(REQUEST_TIMEOUT_MS, remaining));
     } catch (e) {
-      return { outcome: "timeout", pollCount, finalStatus: finalStatus || "timeout", lastKeys, error: String(e?.message || e) };
+      // Only an aborted request (30s cap or remaining budget) is the spec timeout; any
+      // other transport failure stays an ERROR.
+      const isTimeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+      return {
+        outcome: isTimeout ? "timeout" : "error",
+        pollCount,
+        finalStatus: finalStatus || (isTimeout ? "timeout" : "error"),
+        lastKeys,
+        error: String(e?.message || e),
+      };
     }
     lastKeys = Object.keys(r.json ?? {});
     const status = typeof r.json?.status === "string" ? r.json.status : "";
@@ -328,7 +337,7 @@ if (!KEY) {
   }
 }
 // Design: D answering LEAK (soft preference or an exclude miss) never fails the probe or
-// changes the exit code, so D stays out of HARD_ARMS.
+// changes the exit code — D stays out of HARD_ARMS.
 const HARD_ARMS = [ARM_A, ARM_B, ARM_C];
 const leaked = ledger.arms.some((a) => a.status === "LEAK" && HARD_ARMS.includes(a.id));
 // Only B can show upstream reads the field; A and C just show the filter did not leak.
