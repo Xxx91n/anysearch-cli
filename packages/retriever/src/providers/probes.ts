@@ -131,8 +131,7 @@ export async function probeTavily(input: ProbeInput): Promise<ProbeOutcome> {
     return networkOutcome(error, undetectable);
   }
   if (resp.status === 432 || resp.status === 433) {
-    // 套餐用尽或 PAYG 限额的回包是纯文本 HTTP 432/433。状态落在 4xx 里，但意思
-    // 不是「请求写错了」，是「额度没了」—— key 本身是好的。
+    // Tavily 套餐用尽或 PAYG 限额回 432/433，但 key 本身是好的。
     return { auth: "ok", undetectable, problem: { class: "quota-exhausted", status: resp.status } };
   }
   if (!resp.ok) return httpOutcome(resp.status, body, undetectable);

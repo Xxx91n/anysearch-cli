@@ -337,7 +337,7 @@ const STATUS_CODE_RE = /\bstatus(?:Code)?\s*(?:[:=]\s*)?(\d{3})\b/gi;
 // in the message; native Error#toString prepends the error name
 // ("Error: 503 Error: ..."). Anchored to the start only: a `503 Error:` inside
 // upstream body text is not a status the SDK wrote.
-const SDK_STATUS_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*: )?(\d{3}) Error:/;
+const SDK_STATUS_PREFIX_RE = /^(?:[A-Za-z_$][\w$]*: )?([1-5]\d\d) Error:/;
 
 // Throttle wording shared by every path that reads a provider message,
 // including the AnySearch adapter that classifies a reply body itself.
@@ -411,7 +411,7 @@ export function readProviderError(errText: string, providerErrorClass?: Provider
   // wording ("too many requests: daily quota reached" stays transient).
   if (statusOf("429") || ENGLISH_THROTTLE_RE.test(t)) return { cls: "transient", rateLimit: true };
   // Flex-tier capacity: upstream is busy, retry shortly — same family as 503.
-  if (statusOf("434") || /temporarily unavailable[^.]*high demand|flex tier/i.test(t)) return { cls: "transient", rateLimit: false };
+  if (statusOf("434") || /temporarily unavailable[^.\n]{0,60}high demand|flex tier/i.test(t)) return { cls: "transient", rateLimit: false };
   // The key is valid but the plan is used up: rotating the key or retrying
   // does nothing, the owner must top up; a 402 without the x402 marks is the
   // keyed request's quota wall. 432/433 carry the same meaning when the status

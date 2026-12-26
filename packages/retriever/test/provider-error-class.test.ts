@@ -164,6 +164,7 @@ const cases: Array<[string, string]> = [
   ["Error: Your request has been blocked due to excessive requests. Please reduce your request rate.", "transient"],
   // 433 is Tavily's pay-as-you-go limit: same quota wall as 432.
   ["Error: This request exceeds the pay-as-you-go limit. You can increase your limit on the Tavily dashboard", "quota-exhausted"],
+  ["Error: This request exceeds the paygo limit", "quota-exhausted"],
   ["Error: This request exceeds the paygo usage limit", "quota-exhausted"],
   ["Error: Tavily API HTTP 433: quota reached", "quota-exhausted"],
   ["Error: Tavily API refused the call (status=432)", "quota-exhausted"],
@@ -173,6 +174,10 @@ const cases: Array<[string, string]> = [
   ["Error: this request needs the flex tier right now", "transient"],
   ["Error: Tavily API HTTP 434: high demand", "transient"],
   ["Error: Tavily API refused the call (status=434)", "transient"],
+  // Precedence cross-cases: throttle wording still outranks 433/quota and 434
+  // sits between throttle and quota.
+  ["Error: HTTP 433 quota reached: too many requests", "transient"],
+  ["Error: Live content fetching is temporarily unavailable on your plan due to high demand: quota exhausted", "transient"],
   ["SessionExpiredError: AnySearch MCP tools/call HTTP 404 (session terminated)", "session-expired"],
   ["Error: AnySearch MCP tools/call malformed text (no '## Search Results' header)", "permanent-protocol"],
   ["Error: AnySearch MCP initialize malformed reply (no result object)", "permanent-protocol"],
