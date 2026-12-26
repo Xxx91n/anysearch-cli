@@ -98,6 +98,7 @@ function gateGroups() {
     { name: "release tag check", files: ["scripts/test/release-tag.test.mjs"], shared: true },
     { name: "changelog section check", files: ["scripts/test/changelog-section.test.mjs"], shared: true },
     { name: "release prepare script", files: ["scripts/test/release-prepare.test.mjs"], shared: true },
+    { name: "entry point check", files: ["scripts/test/entry-point.test.mjs"], shared: true },
     { name: "GitHub release workflow", files: ["scripts/test/github-release-workflow.test.mjs"], shared: true },
     { name: "PI version gate", files: ["scripts/test/check-pi-version.test.mjs"], shared: true },
     { name: "docs install check", files: ["scripts/test/check-docs-install.test.mjs"], shared: true },
