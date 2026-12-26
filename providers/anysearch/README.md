@@ -77,7 +77,7 @@ MCP 传输（握手、会话过期重试、SSE/JSON 回复）抽在 `anysearch-m
   判据实测接得住：真实 `PROVISIONING_REPLY_TEXT` 命中该原文，纯 200 墙路径和 isError 变体都归 `free-quota-exhausted`（live 夹具钉在 `packages/retriever/test/anysearch.test.ts` 的 `LIVE_WALL_532`，§16l/§16m）。`username` 行不是密钥（raw 探针的遮罩表不遮它，所以实录里带着）；产品适配器的显示缝另有一层 20 字符裸串规则，会把这行也扫成 `[redacted]`——夹具 §16m 钉的就是这个。带有效 key 立即恢复通行（3/3），keyed 流量不影响匿名墙——两条通道独立；提示句给的两条路里，加 key 实测即刻有效，等窗口过去在观测期内没等到过。墙响应 `content-length:270` 定长、无 `transfer-encoding`（正常结果是 chunked），可当传输层旁路特征。
 - **不能预过滤**：MCP 的 `domain` 参数是垂域路由值（academic..travel），不是主机白名单，`includeDomains`
   只能在返回后本地筛。审计事件 `retrieval.domain_filter.pre` 会记下这条限制。
- - **endpoint 带 `/v1/search` 会被改写**，别拿改写当「上游换了地址」的证据。
+- **endpoint 带 `/v1/search` 会被改写**，别拿改写当「上游换了地址」的证据。
 
 ## 参数边界
 

@@ -63,7 +63,8 @@
   `includeDomains` cannot ride on it. Under a domain allowlist, this provider
   can only be filtered after it returns. This is a real limit, recorded in the
   `retrieval.domain_filter.pre` audit event. Vertical routing is wired
-  separately (see `docs/vertical-domains.md`); it does not change this
+  separately (see `docs/vertical-domains.md`, "What the Upstream Accepts");
+  it does not change this
   pre-filter limit.
 - **Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
   cannot be cancelled through the SDK. The budget guard limits spend, not wall

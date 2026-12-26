@@ -135,8 +135,8 @@ Vertical routing (`verticalDomain` / `verticalSubDomain` / `verticalParams`)
 replaces the domain TOML `sources.vertical` default wholesale. It is never
 deep-merged. Only providers that declare `verticalDomainSupported` receive the
 wire fields. The others are named in the `retrieval.vertical.pre` audit
-  event's degraded list. That is a lost hint, never an abstain. See
-  [vertical-domains.md](vertical-domains.md) for the vocabulary snapshot.
+event's degraded list. That is a lost hint, never an abstain. See
+[vertical-domains.md](vertical-domains.md) for the vocabulary snapshot.
 
 AnySearch also has a direct general route: pass `verticalDomain: "general"`
 with `verticalSubDomain: "general.realtime"` and no `verticalParams`. Use it
