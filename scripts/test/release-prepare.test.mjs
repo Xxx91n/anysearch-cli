@@ -306,23 +306,27 @@ test("an empty CHANGELOG section fails closed and still prints the template", (t
   assert.match(result.stdout, /## 1\.2\.3 — YYYY-MM-DD/);
 });
 
-test(
-  "the script still runs when invoked through a symlink",
-  { skip: process.platform === "win32" ? "Windows symlink creation may need privileges" : false },
-  (t) => {
-    const root = fixture(t);
-    const link = path.join(root, "release-prepare-link.mjs");
+test("the script still runs when invoked through a symlink", (t) => {
+  const root = fixture(t);
+  const link = path.join(root, "release-prepare-link.mjs");
+  try {
     symlinkSync(CLI, link);
-    const result = spawnSync(process.execPath, [link, "--check"], {
-      cwd: root,
-      encoding: "utf8",
-      timeout: 60_000,
-      env: childEnv(root),
-    });
-    assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
-    assert.match(String(result.stdout), /version 1\.2\.3 is ready/);
-  },
-);
+  } catch (error) {
+    if (process.platform === "win32" && (error.code === "EPERM" || error.code === "EACCES")) {
+      t.skip("Windows symlink needs developer mode or privileges");
+      return;
+    }
+    throw error;
+  }
+  const result = spawnSync(process.execPath, [link, "--check"], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: childEnv(root),
+  });
+  assert.equal(result.status, 0, String(result.stdout) + String(result.stderr));
+  assert.match(String(result.stdout), /version 1\.2\.3 is ready/);
+});
 
 test("bad arguments exit 2 and --help exits 0", (t) => {
   const root = fixture(t);
