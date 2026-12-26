@@ -18,7 +18,7 @@ import path from "node:path";
 import process from "node:process";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { readRootVersion } from "./release-tag.mjs";
+import { isStrictSemVer, readRootVersion } from "./release-tag.mjs";
 import { MCP_CONSTANT, mcpConstants, mcpFile, relative, versionTargets, workspaceManifests } from "./version-targets.mjs";
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,7 +74,9 @@ function run(argv) {
     }
     expected = root.version;
   }
-  if (!/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(expected)) {
+  // Design: one strict SemVer judge shared with check-version-rules; validation
+  // happens before any read/write, so a bad version never touches the disk.
+  if (!isStrictSemVer(expected)) {
     process.stderr.write("sync-version: " + JSON.stringify(expected) + " is not a version\n");
     return 2;
   }

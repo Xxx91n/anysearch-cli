@@ -13,6 +13,17 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** The root manifest's version exactly as written, or the reason it cannot be read. */
+// Design: strict SemVer 2.0.0 grammar handwritten with Node stdlib (no `semver`
+// dependency). Core numbers and numeric pre-release identifiers reject leading
+// zeros; build identifiers allow them; empty dot-separated parts and characters
+// outside ASCII alphanumerics + hyphen are rejected.
+const STRICT_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+(?:[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+/** True only for a strict SemVer 2.0.0 version (no `v` prefix, no padding, no empty parts). */
+export function isStrictSemVer(value) {
+  return typeof value === "string" && STRICT_SEMVER.test(value);
+}
+
 export function readRootVersion(root) {
   const file = path.join(root, "package.json");
   let manifest;

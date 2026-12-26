@@ -148,3 +148,20 @@ test("an invalid version and --check with a version both exit 2", (t) => {
   assert.equal(run(root, ["not-a-version"]).status, 2);
   assert.equal(run(root, ["--check", "9.9.9"]).status, 2);
 });
+
+test("strict SemVer rejects bad versions before writing any file", (t) => {
+  const root = fixture(t);
+  for (const version of ["01.2.3", "1.2.03", "1.2.3-", "1.2.3-01", "1.2.3+", "1.2", "v1.2.3"]) {
+    const result = run(root, [version]);
+    assert.equal(result.status, 2, version + ": " + result.stdout + result.stderr);
+    assert.match(result.stderr, /is not a version/);
+    for (const rel of ["package.json", "apps/cli/package.json", "packages/kernel/package.json", "apps/plugin/.claude-plugin/plugin.json"]) {
+      assert.equal(JSON.parse(readFileSync(path.join(root, rel), "utf8")).version, "1.2.3", version + " wrote " + rel);
+    }
+    assert.match(
+      readFileSync(path.join(root, "packages/retriever/src/providers/provider-facts.ts"), "utf8"),
+      /MCP_CLIENT_VERSION = "1\.2\.3"/,
+      version + " wrote the MCP constant",
+    );
+  }
+});
