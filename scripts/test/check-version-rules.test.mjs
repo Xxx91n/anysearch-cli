@@ -47,11 +47,11 @@ function fixture(t, { version = "1.2.3", changelog = changelogFor(version) } = {
   return root;
 }
 
-function run(root, args = []) {
+function run(root) {
   // Run from the repo root: the test redirect is an environment variable, so a
   // deliberately broken temp package.json is read by the script, not by Node's
   // own startup package lookup.
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
+  const result = spawnSync(process.execPath, [SCRIPT], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     timeout: 60_000,
@@ -154,7 +154,7 @@ test("docs-only has no exemption: a checkout with only docs still fails a missin
   assert.match(result.stdout, /no CHANGELOG section for version 1\.2\.3/);
 });
 
-test("unreadable inputs and unknown arguments exit 2", (t) => {
+test("unreadable inputs exit 2", (t) => {
   const missingRoot = mkdtempSync(path.join(os.tmpdir(), "ans-version-rules-no-root-"));
   t.after(() => rmSync(missingRoot, { recursive: true, force: true }));
   write(missingRoot, "CHANGELOG.md", changelogFor("1.2.3"));
@@ -178,10 +178,6 @@ test("unreadable inputs and unknown arguments exit 2", (t) => {
   const missingChangelog = run(noChangelog);
   assert.equal(missingChangelog.status, 2, missingChangelog.stdout + missingChangelog.stderr);
   assert.match(missingChangelog.stderr, /cannot read CHANGELOG\.md/);
-
-  const badArgs = run(fixture(t), ["--bogus"]);
-  assert.equal(badArgs.status, 2, badArgs.stdout + badArgs.stderr);
-  assert.match(badArgs.stderr, /unexpected argument/);
 });
 
 // The CI mount is a static contract: the check-version-rules step runs right
@@ -193,20 +189,32 @@ test("ci.yml mounts check-version-rules unconditionally right after lockstep in 
   const jobEnd = lines.findIndex((line, i) => i > jobStart && /^  [A-Za-z0-9_-]+:\s*$/.test(line));
   const jobLines = lines.slice(jobStart, jobEnd < 0 ? lines.length : jobEnd);
 
-  const lockstepName = jobLines.findIndex((line) => /- name: .*Version lockstep check/.test(line));
-  assert.ok(lockstepName >= 0, "ci.yml must have the Version lockstep check step");
-  const lockstepRun = jobLines.findIndex((line, i) => i > lockstepName && line.trim() === "run: node scripts/check-version-lockstep.mjs");
-  assert.ok(lockstepRun > lockstepName, "Version lockstep check step must run check-version-lockstep.mjs");
+  const indentOf = (line) => line.match(/^\s*/)[0].length;
+  const stepForRun = (pattern, label) => {
+    const runAt = jobLines.findIndex((line) => pattern.test(line));
+    assert.ok(runAt >= 0, "ci.yml must run " + label);
+    let start = runAt;
+    while (start > 0 && !/^\s*-\s/.test(jobLines[start])) start -= 1;
+    const stepIndent = indentOf(jobLines[start]);
+    let end = runAt + 1;
+    while (end < jobLines.length) {
+      const line = jobLines[end];
+      if (line.trim() !== "" && !line.trim().startsWith("#") && indentOf(line) <= stepIndent) break;
+      end += 1;
+    }
+    return { start, end, block: jobLines.slice(start, end).join("\n") };
+  };
 
-  const rulesName = lockstepRun + 1;
-  assert.match(jobLines[rulesName] ?? "", /- name: .*Version rules check/, "check-version-rules step must immediately follow lockstep");
-  const rulesRun = jobLines.findIndex((line, i) => i > rulesName && line.trim() === "run: node scripts/check-version-rules.mjs");
-  assert.ok(rulesRun > rulesName, "Version rules check step must run check-version-rules.mjs");
-
-  let rulesEnd = rulesRun + 1;
-  while (rulesEnd < jobLines.length && !/^\s*-\s+\w+:/.test(jobLines[rulesEnd])) rulesEnd += 1;
-  const rulesBlock = jobLines.slice(rulesName, rulesEnd).join("\n");
-  assert.doesNotMatch(rulesBlock, /^\s*if:/m, "the check-version-rules step must have no if: (docs-only PRs run it too)");
+  const lockstep = stepForRun(
+    /^\s*(?:-\s+)?run:\s*['"]?node\s+scripts\/check-version-lockstep\.mjs['"]?\s*$/,
+    "scripts/check-version-lockstep.mjs",
+  );
+  const rules = stepForRun(
+    /^\s*(?:-\s+)?run:\s*['"]?node\s+scripts\/check-version-rules\.mjs['"]?\s*$/,
+    "scripts/check-version-rules.mjs",
+  );
+  assert.equal(rules.start, lockstep.end, "check-version-rules step must immediately follow lockstep");
+  assert.doesNotMatch(rules.block, /^\s*if:/m, "the check-version-rules step must have no if: (docs-only PRs run it too)");
 });
 
 // The release smoke gate mounts the same check beside lockstep inside step 1a.
@@ -214,15 +222,14 @@ test("ship-gate calls check-version-rules beside check-version-lockstep", () => 
   const lines = readFileSync(path.join(REPO_ROOT, "scripts/ship-gate.mjs"), "utf8").split(/\r?\n/);
   const fnStart = lines.findIndex((line) => /^function stepStaticAssertions\(\)/.test(line));
   assert.ok(fnStart >= 0, "ship-gate must define stepStaticAssertions");
-  const fnEnd = lines.findIndex((line, i) => i > fnStart && /^}/.test(line));
-  assert.ok(fnEnd > fnStart, "stepStaticAssertions must close at top level");
-  const body = lines.slice(fnStart, fnEnd + 1);
 
-  const lockstepAt = body.findIndex((line) => line.includes('runGateScript("scripts/check-version-lockstep.mjs"'));
-  assert.ok(lockstepAt >= 0, "step 1a must call check-version-lockstep");
-  const nextCallAt = body.findIndex((line, i) => i > lockstepAt && line.includes("runGateScript("));
+  const lockstepAt = lines.findIndex((line, i) => i > fnStart && line.includes('runGateScript("scripts/check-version-lockstep.mjs"'));
+  assert.ok(lockstepAt > fnStart, "step 1a must call check-version-lockstep");
+  const nextFnAt = lines.findIndex((line, i) => i > lockstepAt && /^(?:async\s+)?function\s+/.test(line));
+  const fnLimit = nextFnAt < 0 ? lines.length : nextFnAt;
+  const nextCallAt = lines.findIndex((line, i) => i > lockstepAt && i < fnLimit && line.includes("runGateScript("));
   assert.ok(
-    nextCallAt >= 0 && body[nextCallAt].includes('runGateScript("scripts/check-version-rules.mjs"'),
+    nextCallAt > lockstepAt && nextCallAt < fnLimit && lines[nextCallAt].includes('runGateScript("scripts/check-version-rules.mjs"'),
     "check-version-rules must be the next runGateScript call beside lockstep inside stepStaticAssertions",
   );
 });

@@ -5,6 +5,8 @@
 // Usage:
 //   node scripts/check-version-rules.mjs
 //
+// Like check-version-lockstep, this script takes no arguments and does not parse argv.
+//
 // Exit codes: 0 pass · 1 rule violation · 2 could not read or determine.
 //
 // `ANS_CHECK_VERSION_RULES_ROOT` retargets the scan at another checkout; only
@@ -71,14 +73,9 @@ function checkBump() {
   return 0;
 }
 
-if (process.argv.length > 2) {
-  process.stderr.write("check-version-rules: unexpected argument — usage: node scripts/check-version-rules.mjs\n");
+try {
+  process.exitCode = checkBump();
+} catch (error) {
+  process.stderr.write("check-version-rules: cannot check the checkout: " + error.message + "\n");
   process.exitCode = 2;
-} else {
-  try {
-    process.exitCode = checkBump();
-  } catch (error) {
-    process.stderr.write("check-version-rules: cannot check the checkout: " + error.message + "\n");
-    process.exitCode = 2;
-  }
 }
