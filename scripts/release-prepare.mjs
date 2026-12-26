@@ -32,7 +32,7 @@ const ROOT = process.env.ANS_RELEASE_PREPARE_ROOT
   : SCRIPT_ROOT;
 const CHANGELOG = path.join(ROOT, "CHANGELOG.md");
 const SYNC_VERSION = path.join(SCRIPT_ROOT, "scripts", "sync-version.mjs");
-const VERSION_FILE_PATHS = versionTargets(ROOT).map((target) => relative(ROOT, target.file));
+let versionFilePathsCache;
 
 function usage() {
   return [
@@ -146,6 +146,16 @@ function checkSection(version) {
   return 0;
 }
 
+/** Relative paths of every version target sync-version writes, computed lazily and sorted. */
+function versionFilePaths() {
+  if (versionFilePathsCache === undefined) {
+    versionFilePathsCache = versionTargets(ROOT)
+      .map((target) => relative(ROOT, target.file))
+      .sort();
+  }
+  return versionFilePathsCache;
+}
+
 /** Shell-quote one path so the printed git command survives spaces and quotes. */
 function shellQuote(value) {
   return "'" + value.replaceAll("'", "'\\''") + "'";
@@ -153,7 +163,7 @@ function shellQuote(value) {
 
 /** Stage list: every version target plus CHANGELOG.md, the exact files the bump changed. */
 function stageCommand() {
-  return "git add " + [...VERSION_FILE_PATHS, "CHANGELOG.md"].map(shellQuote).join(" ");
+  return "git add " + [...versionFilePaths(), "CHANGELOG.md"].map(shellQuote).join(" ");
 }
 
 // Mirrors docs/publishing.md (Sequence) plus the rebase and gate steps from
@@ -217,9 +227,9 @@ function run(argv) {
       process.stderr.write(
         "release:prepare: version files were already updated to " + version +
         "; CHANGELOG.md was not touched and still needs its section\n" +
-        "release:prepare: keep the edits or revert the version files with:\n" +
-        "release:prepare:   git -C " + shellQuote(ROOT) + " checkout -- " +
-        VERSION_FILE_PATHS.map(shellQuote).join(" ") + "\n",
+        "release:prepare: keep the edits or revert the version files in " + shellQuote(ROOT) + " with:\n" +
+        "release:prepare:   git checkout -- " +
+        versionFilePaths().map(shellQuote).join(" ") + "\n",
       );
       return sectionStatus;
     }
@@ -232,8 +242,6 @@ function run(argv) {
   // so one invocation reports every failure; 2 (unreadable) outranks 1 (violation).
   const syncStatus = runSyncVersion(["--check"]);
   const sectionStatus = checkSection(version);
-  // Exit codes rank 2 (unreadable) > 1 (violation) > 0; keep both checks so a
-  // single run reports every failure.
   const status = Math.max(syncStatus, sectionStatus);
   if (status !== 0) return status;
   process.stdout.write(

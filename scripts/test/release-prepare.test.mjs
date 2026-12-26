@@ -13,24 +13,17 @@ const CLI = fileURLToPath(new URL("../release-prepare.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 const ALL_TARGETS = versionTargets(REPO_ROOT);
-const VERSION_FILES = ALL_TARGETS
-  .filter((target) => target.kind === "json")
-  .map((target) => relative(REPO_ROOT, target.file));
-const MCP_FILES = ALL_TARGETS
-  .filter((target) => target.kind === "text")
-  .map((target) => relative(REPO_ROOT, target.file));
-assert.equal(
-  MCP_FILES.length,
-  1,
-  "the fixture writes one MCP_CLIENT_VERSION constant; version-targets returned " + MCP_FILES.length + " text targets",
-);
-const MCP_FILE = MCP_FILES[0];
-const PLUGIN_TARGET = ALL_TARGETS.find((target) => target.file.endsWith("plugin.json"));
-assert.ok(PLUGIN_TARGET, "version-targets must include apps/plugin/.claude-plugin/plugin.json");
-const PLUGIN_FILE = relative(REPO_ROOT, PLUGIN_TARGET.file);
-const JSON_TARGETS = VERSION_FILES.includes(PLUGIN_FILE) ? VERSION_FILES : [...VERSION_FILES, PLUGIN_FILE];
-const PACKAGE_FILES = VERSION_FILES.filter((rel) => rel.endsWith("package.json"));
 const TARGET_COUNT = ALL_TARGETS.length;
+const TARGET_RELS = ALL_TARGETS.map((target) => ({
+  kind: target.kind,
+  rel: relative(REPO_ROOT, target.file),
+}));
+assert.ok(TARGET_RELS.some((target) => target.rel.endsWith("plugin.json")), "version-targets must include plugin.json");
+const JSON_TARGETS = TARGET_RELS.filter((target) => target.kind !== "text");
+const TEXT_TARGETS = TARGET_RELS.filter((target) => target.kind === "text");
+const PACKAGE_FILES = JSON_TARGETS.filter((target) => target.rel.endsWith("package.json"));
+const VERSION_PATHS = TARGET_RELS.map((target) => target.rel).sort();
+const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
 
 function write(root, rel, content) {
   const file = path.join(root, rel);
@@ -72,22 +65,31 @@ function changelogWith(version) {
 function fixture(t, { version = "1.2.3", changelog = changelogWith(version) } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "ans-release-prepare-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const rel of PACKAGE_FILES) {
-    const name = rel === "package.json" ? "root" : "@x/" + path.basename(path.dirname(rel));
-    json(root, rel, { name, private: true, version });
+  for (const target of TARGET_RELS) {
+    if (target.kind === "text") {
+      write(root, target.rel, 'export const MCP_CLIENT_VERSION = "' + version + '";\n');
+    } else if (target.rel.endsWith("plugin.json")) {
+      json(root, target.rel, { name: "anysearch", version });
+    } else if (target.rel.endsWith("package.json")) {
+      const name = target.rel === "package.json" ? "root" : "@x/" + path.basename(path.dirname(target.rel));
+      json(root, target.rel, { name, private: true, version });
+    } else {
+      json(root, target.rel, { version });
+    }
   }
-  json(root, PLUGIN_FILE, { name: "anysearch", version });
-  write(root, MCP_FILE, 'export const MCP_CLIENT_VERSION = "' + version + '";\n');
   write(root, "CHANGELOG.md", changelog);
   return root;
 }
 
 function versionsOf(root) {
   const found = {};
-  for (const rel of JSON_TARGETS) {
-    found[rel] = JSON.parse(readFileSync(path.join(root, rel), "utf8")).version;
+  for (const target of TARGET_RELS) {
+    if (target.kind === "text") {
+      found[target.rel] = /MCP_CLIENT_VERSION = "([^"]+)"/.exec(readFileSync(path.join(root, target.rel), "utf8"))[1];
+    } else {
+      found[target.rel] = JSON.parse(readFileSync(path.join(root, target.rel), "utf8")).version;
+    }
   }
-  found[MCP_FILE] = /MCP_CLIENT_VERSION = "([^"]+)"/.exec(readFileSync(path.join(root, MCP_FILE), "utf8"))[1];
   return found;
 }
 
@@ -113,14 +115,18 @@ test("write mode updates all version targets, passes lockstep, and prints the ne
 
   const output = result.stdout + result.stderr;
   assert.match(output, new RegExp(TARGET_COUNT + " files updated to 1\\.2\\.4"));
-  assert.match(
+  const mcpCount = TEXT_TARGETS.length + " MCP client version" + (TEXT_TARGETS.length === 1 ? "" : "s");
+  assert.ok(
+    output.includes(
+      PACKAGE_FILES.length + " package.json files, " + mcpCount +
+      ", 1 plugin.json checked, 0 violations",
+    ),
     output,
-    new RegExp(PACKAGE_FILES.length + " package\\.json files, 1 MCP client version, 1 plugin\\.json checked, 0 violations"),
   );
 
-  assert.match(
+  assert.ok(
+    result.stdout.includes("git add " + [...VERSION_PATHS, "CHANGELOG.md"].map(quote).join(" ")),
     result.stdout,
-    /git add 'package\.json' .*'apps\/plugin\/\.claude-plugin\/plugin\.json' .*'packages\/retriever\/src\/providers\/provider-facts\.ts' .*'CHANGELOG\.md'/,
   );
   assert.ok(result.stdout.includes('git commit -m "chore(release): 1.2.3 → 1.2.4"'));
   assert.ok(result.stdout.includes("check-build"));
@@ -144,10 +150,13 @@ test("a missing CHANGELOG section prints the hint and template, leaves CHANGELOG
   assert.match(result.stderr, /version files were already updated to 1\.2\.4/);
   assert.match(result.stderr, /CHANGELOG\.md was not touched and still needs its section/);
   assert.ok(
-    result.stderr.includes("git -C '" + root + "' checkout -- 'package.json'"),
+    result.stderr.includes("revert the version files in '" + root + "' with:"),
     result.stderr,
   );
-  assert.match(result.stderr, /'packages\/retriever\/src\/providers\/provider-facts\.ts'/);
+  assert.ok(
+    result.stderr.includes("git checkout -- " + VERSION_PATHS.map(quote).join(" ")),
+    result.stderr,
+  );
   assert.equal(versionsOf(root)["package.json"], "1.2.4");
   assert.doesNotMatch(result.stdout, /git tag -a/);
 });
