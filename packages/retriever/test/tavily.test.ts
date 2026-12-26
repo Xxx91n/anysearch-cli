@@ -56,6 +56,9 @@ async function main() {
   assert(r0.title === "Result 1", "result 0 title mapped");
   assert(r0.snippet === "Content of result 1", "result 0 snippet mapped from content");
   assert(r0.source === "tavily", "result 0 source = tavily");
+  // publishedDate -> publishedAt stays, but upstream only returns publishedDate when
+  // include_published_date: true or topic: "news" is sent. This adapter sends neither,
+  // so in practice publishedAt is usually undefined.
   assert(r0.publishedAt === "2026-01-01", "result 0 publishedAt mapped from publishedDate");
   assert((r0.extra as any)?.score === 0.95, "result 0 extra.score preserved");
 
@@ -75,7 +78,8 @@ async function main() {
   assert(emptyEnvelope.results.length === 0, "empty results handled");
   assert(emptyEnvelope.answers!.length === 0, "no answers when empty");
 
-  // 7. usage() returns undefined (credits arrive per call; upstream's GET /usage is unimplemented here)
+  // 7. usage is undefined because the adapter does not send include_usage or map
+  // response.usage — not an upstream limitation; wiring usage() belongs to #33.
   const usage = await (provider as any).usage?.();
   assert(usage === undefined, "usage returns undefined");
 
