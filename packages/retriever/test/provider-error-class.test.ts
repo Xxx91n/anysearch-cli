@@ -1,7 +1,7 @@
 // provider-error-class taxonomy — eval artifacts record an
 // error CATEGORY beside the failed flag, never the flag alone. Table-driven
 // over the String(err) seam form ("Name: message").
-import { classifyProviderError, providerErrorClassOf, providerErrorText, retryAfterSeconds, withProviderErrorClass } from "../src/contract";
+import { classifyProviderError, providerErrorClassOf, providerErrorText, readProviderError, retryAfterSeconds, withProviderErrorClass } from "../src/contract";
 import { keylessLimitErrorFromEnvelope } from "@tavily/core";
 
 let passed = 0, failed = 0;
@@ -26,6 +26,19 @@ const cases: Array<[string, string]> = [
   ["Error: AnySearch MCP tools/call free quota exhausted: upstream returned a sign-up/issued-key reply instead of results [provider-error-class:free-quota-exhausted] [upstream text: sign up to get a key]", "free-quota-exhausted"],
   ["TavilyKeylessLimitError: Daily cap reached", "free-quota-exhausted"],
   ["TavilyKeylessLimitError: Daily cap reached (capType=daily_cap_reached, retry-after=3600)", "free-quota-exhausted"],
+  // Keyless caps named only by the capture seam's capType (name stripped or
+  // serialized): every known cap value counts, but a bare capType= is inert.
+  ["Error: Daily cap reached (capType=hourly_cap_reached)", "free-quota-exhausted"],
+  ["Error: Monthly cap reached (capType=monthly_cap_reached_search)", "free-quota-exhausted"],
+  ["Error: API key required (capType=api_key_required)", "free-quota-exhausted"],
+  ["Error: blocked for abuse (capType=abuse_blocked)", "free-quota-exhausted"],
+  ["Error: route unsupported (capType=unsupported_endpoint)", "free-quota-exhausted"],
+  ["Error: upstream busy (capType=service_unavailable)", "free-quota-exhausted"],
+  ["Error: odd reply (capType=made_up_code)", "unknown"],
+  // The keyless cap outranks a bare 401/403; provisioning replies still lose
+  // to an explicit auth fault (the HTTP 403 case below).
+  ["Error: Unauthorized: missing or invalid API key. (status=401, capType=api_key_required)", "free-quota-exhausted"],
+  ["Error: Forbidden (status=403, capType=abuse_blocked)", "free-quota-exhausted"],
   // The free quota wins over a 429 that carries it: waiting for the window is
   // part of the remedy, so this is not the ordinary throttle shape.
   ["Error: HTTP 429 Too Many Requests: TavilyKeylessLimitError: daily_cap_reached", "free-quota-exhausted"],
@@ -69,6 +82,23 @@ const cases: Array<[string, string]> = [
   ["ExaError: upstream refused (STATUS: 403)", "permanent-auth"],
   ["ExaError: upstream refused (status=4012)", "unknown"],
   ["ExaError: no such route (status: 404)", "permanent-protocol"],
+
+  // #1033: @tavily/core stringifies its own HTTP status at the message start
+  // ("${status} Error: {...}"); native Error#toString adds the error name.
+  ["Error: 503 Error: {}", "transient"],
+  ["Error: 403 Error: {}", "permanent-auth"],
+  ["Error: 429 Error: {}", "transient"],
+  ["Error: 432 Error: {}", "quota-exhausted"],
+  ["Error: 433 Error: {}", "quota-exhausted"],
+  ["Error: 434 Error: {}", "transient"],
+  ["Error: 404 Error: {}", "permanent-protocol"],
+  ["TavilyRequestError: 503 Error: {}", "transient"],
+  ["TypeError: 434 Error: {}", "transient"],
+  // Only the message-start prefix counts: status-like text inside the body or
+  // a four-digit code is not a status.
+  ["Error: upstream said 503 Error: boom", "unknown"],
+  ["Error: upstream said 403 Error: boom", "unknown"],
+  ["Error: 4012 Error: boom", "unknown"],
   ["ExaError: busy (status\t\t429)", "transient"],
   // Exa's short-window 429 stays transient (#449): a throttle, not a used-up
   // allowance, and #455 deliberately left that classification alone.
@@ -131,6 +161,25 @@ const cases: Array<[string, string]> = [
   // "usage limit" is still transient, not an exhausted plan.
   ["Error: HTTP 429 Too Many Requests: usage limit exceeded, retry after 30s", "transient"],
   ["Error: HTTP 503 Service Unavailable: usage limit temporarily exceeded", "transient"],
+  // 429 official block text ("excessive requests") is a throttle, not unknown.
+  ["Error: Your request has been blocked due to excessive requests. Please reduce your request rate.", "transient"],
+  // 433 is Tavily's pay-as-you-go limit: same quota wall as 432.
+  ["Error: This request exceeds the pay-as-you-go limit. You can increase your limit on the Tavily dashboard", "quota-exhausted"],
+  ["Error: This request exceeds the paygo limit", "quota-exhausted"],
+  ["Error: This request exceeds the paygo usage limit", "quota-exhausted"],
+  ["Error: Tavily API HTTP 433: quota reached", "quota-exhausted"],
+  ["Error: Tavily API refused the call (status=432)", "quota-exhausted"],
+  ["Error: Tavily API refused the call (status=433)", "quota-exhausted"],
+  // 434 is flex-tier capacity: transient like 503, not a 4xx protocol fault.
+  ["Error: Live content fetching is temporarily unavailable on your plan due to high demand. Retry shortly.", "transient"],
+  ["Error: temporarily unavailable; another endpoint said high demand", "unknown"],
+  ["Error: this request needs the flex tier right now", "transient"],
+  ["Error: Tavily API HTTP 434: high demand", "transient"],
+  ["Error: Tavily API refused the call (status=434)", "transient"],
+  // Precedence cross-cases: throttle wording still outranks 433/quota and 434
+  // sits between throttle and quota.
+  ["Error: HTTP 433 quota reached: too many requests", "transient"],
+  ["Error: Live content fetching is temporarily unavailable on your plan due to high demand: quota exhausted", "transient"],
   ["SessionExpiredError: AnySearch MCP tools/call HTTP 404 (session terminated)", "session-expired"],
   ["Error: AnySearch MCP tools/call malformed text (no '## Search Results' header)", "permanent-protocol"],
   ["Error: AnySearch MCP initialize malformed reply (no result object)", "permanent-protocol"],
@@ -158,6 +207,35 @@ function expectValue<T>(got: T, want: T, label: string) {
   expectValue(classifyProviderError(text), "free-quota-exhausted", "real SDK keyless cap classifies free-quota-exhausted");
   expectValue(retryAfterSeconds(text), 3600, "real SDK keyless cap keeps its retry-after");
   expectValue(providerErrorText(capped).includes("capType=daily_cap_reached"), true, "capture seam keeps capType");
+
+  // A keyless hourly cap whose message also says Unauthorized still reads as
+  // the free-quota wall: the cap kind outranks bare auth wording.
+  const hourly = keylessLimitErrorFromEnvelope({
+    error: { code: "hourly_cap_reached", message: "Unauthorized: missing or invalid API key.", retry_after_seconds: 600 },
+  });
+  const hourlyText = providerErrorText(hourly);
+  expectValue(classifyProviderError(hourlyText), "free-quota-exhausted", "real SDK hourly keyless cap outranks unauthorized wording");
+  expectValue(retryAfterSeconds(hourlyText), 600, "real SDK hourly keyless cap keeps its retry-after");
+
+  // 429 official text is a throttle with rateLimit true and a readable wait;
+  // 434 flex-tier capacity is transient without the throttle flag.
+  const excessive = readProviderError("Error: Your request has been blocked due to excessive requests. Please reduce your request rate.");
+  expectValue(excessive.cls, "transient", "the official 429 excessive-requests text is transient");
+  expectValue(excessive.rateLimit, true, "excessive requests is a throttle");
+  expectValue(
+    retryAfterSeconds("Error: HTTP 429 Too Many Requests: Your request has been blocked due to excessive requests (retry-after=60)"),
+    60,
+    "429 official text keeps retry-after",
+  );
+  const flex = readProviderError("Error: Live content fetching is temporarily unavailable on your plan due to high demand. Retry shortly.");
+  expectValue(flex.cls, "transient", "434 flex-tier text is transient");
+  expectValue(flex.rateLimit, false, "434 flex-tier capacity is not a throttle");
+  const prefixed434 = readProviderError("Error: 434 Error: {}");
+  expectValue(prefixed434.cls, "transient", "SDK 434 prefix is transient");
+  expectValue(prefixed434.rateLimit, false, "SDK 434 prefix is not a throttle");
+  const prefixed429 = readProviderError("Error: 429 Error: {}");
+  expectValue(prefixed429.cls, "transient", "SDK 429 prefix is transient");
+  expectValue(prefixed429.rateLimit, true, "SDK 429 prefix is a throttle");
 
   // No wait in the payload: the class still reads right and the hint says
   // "a moment" instead of inventing a number.

@@ -130,6 +130,31 @@ test("tavily：432（套餐用尽）说明 key 是好的，只是查不了", asy
   );
 });
 
+test("tavily：433（PAYG 限额）说明 key 是好的，只是查不了", async () => {
+  await serve(
+    (_request, res) => json(res, 433, { detail: { error: "This request exceeds the pay-as-you-go limit." } }),
+    async (base) => {
+      const outcome = await probeTavily({ apiKey: "tvly-good", endpoint: base + "/tavily" });
+      assert.equal(outcome.auth, "ok", "433 不是 key 的问题");
+      assert.equal(outcome.problem?.class, "quota-exhausted");
+      assert.equal(outcome.problem?.status, 433);
+    },
+  );
+});
+
+test("tavily：434（flex tier 容量不足）算没验成，不猜 key 坏了", async () => {
+  await serve(
+    (_request, res) =>
+      json(res, 434, { detail: { error: "Live content fetching is temporarily unavailable on your plan due to high demand." } }),
+    async (base) => {
+      const outcome = await probeTavily({ apiKey: "tvly-good", endpoint: base + "/tavily" });
+      assert.equal(outcome.auth, "unverified");
+      assert.equal(outcome.problem?.class, "transient");
+      assert.equal(outcome.problem?.status, 434);
+    },
+  );
+});
+
 test("tavily：402 正文里的类标记决定不了分类（#494）", async () => {
   await serve(
     (_request, res) =>
