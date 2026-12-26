@@ -81,5 +81,6 @@ export class TavilyProvider implements SearchProvider {
   }
 
   // ponytail: no usage() — the adapter does not send include_usage or map response.usage;
-  // the contract's usage?() is optional and belongs to #33. Upstream endpoints: providers/tavily/README.md.
+  // the contract's usage?() is optional and belongs to #33. Upstream endpoints:
+  // providers/tavily/README.md「## 端点」.
 }
