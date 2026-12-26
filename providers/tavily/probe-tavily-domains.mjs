@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Tavily include_domains leakage probe: four arms, one ledger per run, exit 1 on a leak
-// and exit 2 when the run proved nothing.
+// Tavily include_domains probe: four arms (D runs two shots), one ledger per run, exit 1
+// on a leak and exit 2 when the run proved nothing.
 // Arms: A default-mode leak / B restrict-vs-prefer contrast / C subdomain directionality /
-// D research-endpoint soft preference (live arm gated by PROBE_TAVILY_RESEARCH=1).
+// D research-endpoint soft preference plus a second exclude_domains shot (live arm gated
+// by PROBE_TAVILY_RESEARCH=1; POST /research 201 then poll GET /research/{request_id}).
 // Design: exit 2 also covers "B never saw prefer widen" — A or C passing shows the filter
 // held, not that upstream read the field, so they cannot carry the run on their own.
 // Credentials come from the same resolver the product uses (env TAVILY_API_KEY first, then
@@ -27,12 +28,25 @@ const scrubText = (s) => maskSecrets(String(s), SECRETS);
 // prefer, D switches to the /research endpoint (no mode field there at all).
 const QUERY = "tokio JoinSet rust spawn structured concurrency";
 const ALLOW = ["pnpm.io"];
+// The hard-blacklist contrast excludes a domain those Rust query results commonly carry.
+const EXCLUDE = ["github.com"];
 const MAX_RESULTS = 10;
 const MODE_RESTRICT = "restrict";
 const MODE_PREFER = "prefer";
 const ARM_A = "A-default-mode";
 const ARM_C = "C-subdomain-direction";
 const ARM_D = "D-research-endpoint";
+const ARM_D_EXCLUDE = "D-research-exclude-domains";
+// Polling bounds for the D arm; tests shorten them through the env overrides.
+const positiveMs = (raw, fallback) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+const REQUEST_TIMEOUT_MS = positiveMs(process.env.PROBE_TAVILY_REQUEST_TIMEOUT_MS, 30_000);
+const POLL_MS = positiveMs(process.env.PROBE_TAVILY_POLL_MS, 5_000);
+const POLL_BUDGET_MS = positiveMs(process.env.PROBE_TAVILY_POLL_BUDGET_MS, 180_000);
+// Total poll cap (default 36 = 180s / 5s), so an overridden budget cannot loop forever.
+const MAX_POLLS = Math.max(1, Math.floor(positiveMs(process.env.PROBE_TAVILY_MAX_POLLS, 36)));
 // C compares a parent against one of its subdomains, so both calls must be the same search.
 const CF_QUERY = "cloudflare workers durable objects";
 const CF_PARENT = ["cloudflare.com"];
@@ -52,29 +66,145 @@ const settledResult = (r) => {
 };
 // A and D both just need the outside-allowlist count, though they answer different
 // questions: A asks whether the hard filter leaks, D whether /research stays soft.
-const judgeLeaks = (urls, allow) => {
-  const leaks = leaksIn(urls, allow);
-  let status = "PASS";
-  if (urls.length === 0) status = "INCONCLUSIVE";
-  else if (leaks.length > 0) status = "LEAK";
-  return { status, leaks };
+const judgeUrls = (urls, isLeak) => {
+  const leaks = urls.filter(isLeak);
+  if (urls.length === 0) return { status: "INCONCLUSIVE", leaks };
+  return { status: leaks.length > 0 ? "LEAK" : "PASS", leaks };
 };
-const resultUrls = (json) => (Array.isArray(json?.results) ? json.results : [])
-  .map((x) => x?.url)
-  .filter((u) => typeof u === "string" && /^https?:/i.test(u));
-async function tavily(endpoint, body) {
+const judgeLeaks = (urls, allow) => judgeUrls(urls, (u) => !inDomain(u, allow));
+const httpUrls = (items) => items.filter((u) => typeof u === "string" && /^https?:/i.test(u));
+const resultUrls = (json) => httpUrls((Array.isArray(json?.results) ? json.results : []).map((x) => x?.url));
+async function tavilyRequest(method, endpoint, body, timeoutMs) {
+  const headers = { Authorization: "Bearer " + KEY };
+  if (method !== "GET") headers["Content-Type"] = "application/json";
   const res = await fetch(BASE + endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + KEY },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+    method,
+    headers,
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
   });
   const text = await res.text();
   let json = null; try { json = JSON.parse(text); } catch {}
   return { status: res.status, json, text: text.slice(0, 400) };
 }
+const tavily = (endpoint, body) => tavilyRequest("POST", endpoint, body, REQUEST_TIMEOUT_MS);
+const tavilyGet = (endpoint, timeoutMs) => tavilyRequest("GET", endpoint, undefined, timeoutMs);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// Polls GET /research/{request_id} until completed, failed, timeout, or budget exhaustion.
+// Design: failed / timeout / budget exhaustion record INCONCLUSIVE, not ERROR — the run
+// observed no source list, so there is no PASS/LEAK verdict to give.
+async function pollResearch(requestId, deadline, initialStatus) {
+  let pollCount = 0;
+  let finalStatus = "";
+  let lastKeys = [];
+  while (pollCount < MAX_POLLS) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    pollCount += 1;
+    let r;
+    try {
+      // A single poll never outlives the remaining budget, on top of the request cap.
+      r = await tavilyGet("/research/" + encodeURIComponent(requestId), Math.min(REQUEST_TIMEOUT_MS, remaining));
+    } catch (e) {
+      // Reaching the poll deadline is budget exhaustion, not the per-request timeout.
+      if (deadline - Date.now() <= 0) break;
+      const isTimeout = e?.name === "TimeoutError" || e?.name === "AbortError";
+      return {
+        outcome: isTimeout ? "timeout" : "error",
+        pollCount,
+        finalStatus: finalStatus || (isTimeout ? "timeout" : "error"),
+        lastKeys,
+        error: String(e?.message || e),
+      };
+    }
+    lastKeys = Object.keys(r.json ?? {});
+    const status = typeof r.json?.status === "string" ? r.json.status : "";
+    if (r.status >= 200 && r.status < 300) {
+      if (status) finalStatus = status;
+      if (status === "completed") return { outcome: "completed", pollCount, finalStatus: "completed", lastKeys, json: r.json, httpStatus: r.status };
+      if (status === "failed") return { outcome: "failed", pollCount, finalStatus: "failed", lastKeys, json: r.json, httpStatus: r.status };
+      if (r.status === 202 || status === "pending" || status === "in_progress") {
+        const wait = deadline - Date.now();
+        if (wait <= 0) break;
+        await sleep(Math.min(POLL_MS, wait));
+        continue;
+      }
+      return { outcome: "unknown", pollCount, finalStatus: status || "unknown", noStatus: !status, lastKeys, json: r.json, httpStatus: r.status };
+    }
+    return { outcome: "error", pollCount, finalStatus: finalStatus || ("HTTP " + r.status), lastKeys, error: "HTTP " + r.status + " " + r.text };
+  }
+  const finalState = { pollCount, finalStatus: finalStatus || initialStatus || "pending", lastKeys };
+  return pollCount >= MAX_POLLS && deadline - Date.now() > 0
+    ? { outcome: "poll_limit", ...finalState }
+    : { outcome: "budget", ...finalState };
+}
+// One /research shot: POST accepts any 2xx with request_id, then poll GET to a terminal state and judge sources[].url.
+async function researchArm(id, body, judge) {
+  let partial = { postHttpStatus: 0, responseKeys: [], requestId: "", pollCount: 0, finalStatus: "" };
+  try {
+    const posted = await tavily("/research", body);
+    partial = { ...partial, postHttpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}) };
+    if (posted.status < 200 || posted.status >= 300) {
+      partial = { ...partial, finalStatus: "HTTP " + posted.status };
+      throw new Error("HTTP " + posted.status + " " + posted.text);
+    }
+    const requestId = posted.json?.request_id != null ? String(posted.json.request_id) : "";
+    const postedStatus = typeof posted.json?.status === "string" ? posted.json.status : "";
+    partial = { ...partial, requestId, finalStatus: postedStatus || "accepted" };
+    if (!requestId) throw new Error("POST /research " + posted.status + " returned no request_id (keys: " + Object.keys(posted.json ?? {}).join(",") + ")");
+    const polled = postedStatus === "failed"
+      ? { outcome: "failed", pollCount: 0, finalStatus: "failed", lastKeys: [] }
+      : await pollResearch(requestId, Date.now() + POLL_BUDGET_MS, postedStatus || "accepted");
+    partial = {
+      ...partial,
+      pollCount: polled.pollCount,
+      finalStatus: polled.finalStatus,
+      pollOutcome: polled.outcome,
+      ...(polled.httpStatus !== undefined ? { pollHttpStatus: polled.httpStatus } : {}),
+      ...(polled.lastKeys.length > 0 ? { responseKeys: polled.lastKeys } : {}),
+    };
+    if (polled.outcome === "error") throw new Error(polled.error);
+    if (polled.outcome !== "completed") {
+      let detail;
+      if (polled.outcome === "failed") detail = "research job " + requestId + " ended failed";
+      else if (polled.outcome === "timeout") detail = "research poll timed out (" + polled.error + ")";
+      else if (polled.outcome === "unknown") {
+        detail = polled.noStatus
+          ? "research poll returned 2xx without a status"
+          : "research poll returned unrecognized status " + polled.finalStatus;
+      } else if (polled.outcome === "budget") detail = "research poll budget exhausted";
+      else if (polled.outcome === "poll_limit") detail = "research poll limit exhausted";
+      else detail = "research poll returned unexpected outcome " + polled.outcome;
+      record({ id, status: "INCONCLUSIVE", summary: detail + " after " + polled.pollCount + " poll(s) — finalStatus=" + polled.finalStatus, evidence: partial });
+      return;
+    }
+    const sources = Array.isArray(polled.json?.sources) ? polled.json.sources : [];
+    const urls = httpUrls(sources.map((s) => s?.url));
+    const judged = judge(urls, sources.length);
+    record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), urlsCount: urls.length, leaks: judged.leaks.slice(0, 20), leaksCount: judged.leaks.length, sourceCount: sources.length } });
+  } catch (e) { record({ id, status: "ERROR", summary: String(e.message || e), evidence: partial }); }
+}
+const vacuousSummary = (sourceCount, unchecked) => "0 valid source URLs (of " + sourceCount + ") in completed /research — vacuous, " + unchecked;
+const judgeResearch = (urls, sourceCount) => {
+  const judged = judgeLeaks(urls, ALLOW);
+  const summary = urls.length === 0
+    ? vacuousSummary(sourceCount, "no source checked")
+    : judged.leaks.length + "/" + urls.length + " research sources outside include_domains (of " + sourceCount + " sources)";
+  return { status: judged.status, summary, leaks: judged.leaks };
+};
+// Design: exclude_domains is a hard blacklist — only URLs in the excluded domains count
+// as leaks, since /research treats include_domains as a soft preference.
+const judgeResearchExclude = (urls, sourceCount) => {
+  const judged = judgeUrls(urls, (u) => inDomain(u, EXCLUDE));
+  let summary;
+  if (judged.status === "INCONCLUSIVE") summary = vacuousSummary(sourceCount, "exclude_domains unchecked");
+  else if (judged.status === "LEAK") summary = judged.leaks.length + "/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources)";
+  else if (judged.status === "PASS") summary = "0/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources) — hard blacklist held for this shot";
+  else summary = "unexpected judge status " + judged.status;
+  return { status: judged.status, summary, leaks: judged.leaks };
+};
 const ledger = {
-  schema: "anysearch/tavily-domain-probe@2",
+  schema: "anysearch/tavily-domain-probe@3",
   ranAt: new Date().toISOString(),
   keySource: credentials.keySource,
   ...(credentials.credentialWarning ? { credentialWarning: scrubText(credentials.credentialWarning) } : {}),
@@ -83,6 +213,7 @@ const ledger = {
 };
 const LEDGER_BASE = "tavily-probe-ledger-" + ledger.ranAt.replace(/[^0-9TZ]/g, "");
 // Flushed after every arm: a run killed halfway still leaves what it learned on disk.
+// Single-process only: parallel arms serialize on the event loop, but this is not a cross-process writer.
 const flush = () => {
   mkdirSync(OUT_DIR, { recursive: true });
   writeFileSync(join(OUT_DIR, LEDGER_BASE + ".json"), JSON.stringify(ledger, null, 2) + NL, "utf8");
@@ -112,7 +243,7 @@ if (!KEY) {
   const why = credentials.credentialWarning
     ? "no usable tavily key — the credential file is unreadable (see credentialWarning); live arm not run"
     : "no tavily key in the environment or ~/.ans/credentials.json — live arm not run";
-  for (const id of [ARM_A, ARM_B, ARM_C, ARM_D])
+  for (const id of [ARM_A, ARM_B, ARM_C, ARM_D, ARM_D_EXCLUDE])
     record({ id, status: "SKIPPED", summary: why, evidence: null });
 } else {
   let aPartial = null;
@@ -205,30 +336,28 @@ if (!KEY) {
     record({ id: ARM_C, status, summary: cNote + "parent hosts=" + JSON.stringify(pHosts) + " sub hosts=" + JSON.stringify(sHosts) + " parentCoversSub=" + parentCoversSub + " subLeaks=" + subLeaks.length, evidence: { pHosts, sHosts, parentCoversSub, subLeaks, leaks: cLeaks, httpStatus: { parent: parent.status, sub: sub.status } } });
   } catch (e) { record({ id: ARM_C, status: "ERROR", summary: String(e.message || e), evidence: cPartial }); }
   if (process.env.PROBE_TAVILY_RESEARCH === "1") {
-    let dPartial = null;
-    try {
-      const r = settledResult((await Promise.allSettled([
-        tavily("/research", { input: QUERY, include_domains: ALLOW }),
-      ]))[0]);
-      dPartial = { httpStatus: r.status, responseKeys: Object.keys(r.json ?? {}) };
-      if (r.status !== 200) throw new Error("HTTP " + r.status + " " + r.text);
-      const rawUrls = [];
-      const walk = (o) => { if (!o || typeof o !== "object") return; if (typeof o.url === "string") rawUrls.push(o.url); for (const v of Object.values(o)) walk(v); };
-      walk(r.json);
-      const urls = rawUrls.filter((u) => /^https?:/i.test(u));
-      // 0 extracted sources is vacuous, not a pass: the /research shape carries no
-      // url fields, so the arm records INCONCLUSIVE with the response keys.
-      const judged = judgeLeaks(urls, ALLOW);
-      const dSummary = urls.length === 0
-        ? "0 valid URL fields (of " + rawUrls.length + ") in /research response (keys: " + Object.keys(r.json ?? {}).join(",") + ") — vacuous, response shape needs review"
-        : judged.leaks.length + "/" + urls.length + " research sources outside include_domains (of " + rawUrls.length + " url strings)";
-      record({ id: ARM_D, status: judged.status, summary: dSummary, evidence: { urls: urls.slice(0, 20), leaks: judged.leaks.slice(0, 20), rawUrlCount: rawUrls.length, httpStatus: r.status, responseKeys: Object.keys(r.json ?? {}) } });
-    } catch (e) { record({ id: ARM_D, status: "ERROR", summary: String(e.message || e), evidence: dPartial }); }
+    // First shot: include_domains only (soft preference on /research). Second shot adds
+    // exclude_domains to contrast the hard blacklist; they are independent so run together.
+    // record()+flush() are synchronous and single-process, so parallel arms still serialize.
+    await Promise.all([
+      researchArm(ARM_D, { input: QUERY, include_domains: ALLOW }, judgeResearch),
+      researchArm(ARM_D_EXCLUDE, { input: QUERY, include_domains: ALLOW, exclude_domains: EXCLUDE }, judgeResearchExclude),
+    ]);
+    const armOrder = [ARM_A, ARM_B, ARM_C, ARM_D, ARM_D_EXCLUDE];
+    const rank = (id) => {
+      const i = armOrder.indexOf(id);
+      return i === -1 ? armOrder.length : i;
+    };
+    ledger.arms.sort((a, b) => rank(a.id) - rank(b.id));
+    flush();
   } else {
-    record({ id: ARM_D, status: "SKIPPED", summary: "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference", evidence: null });
+    const why = "PROBE_TAVILY_RESEARCH=1 not set - changelog documents research include_domains as soft preference";
+    for (const id of [ARM_D, ARM_D_EXCLUDE])
+      record({ id, status: "SKIPPED", summary: why, evidence: null });
   }
 }
-// D answering LEAK is the documented /research soft preference, not a probe failure.
+// Design: D answering LEAK (soft preference or an exclude miss) never fails the probe or
+// changes the exit code — D stays out of HARD_ARMS.
 const HARD_ARMS = [ARM_A, ARM_B, ARM_C];
 const leaked = ledger.arms.some((a) => a.status === "LEAK" && HARD_ARMS.includes(a.id));
 // Only B can show upstream reads the field; A and C just show the filter did not leak.
