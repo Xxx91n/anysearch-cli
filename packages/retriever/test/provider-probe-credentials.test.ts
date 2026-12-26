@@ -560,6 +560,7 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
     const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-budget"), base, dir, {
       PROBE_TAVILY_POLL_MS: "5",
       PROBE_TAVILY_POLL_BUDGET_MS: "5000",
+      PROBE_TAVILY_MAX_POLLS: "3",
     }));
     const ledger = readLedger(dir);
     assert.equal(result.code, 0, "B 臂证成时 D 臂没结论也不影响退出码：" + result.stdout + result.stderr);
@@ -568,7 +569,7 @@ test("tavily：D 臂轮询次数用完记 INCONCLUSIVE", async () => {
       const arm = armById(ledger, id);
       assert.equal(arm.status, "INCONCLUSIVE");
       assert.equal(arm.evidence?.["finalStatus"], "pending");
-      assert.equal(arm.evidence?.["pollCount"], 36, "默认 180s/5s 对应的 36 次轮询上限用完就收尾");
+      assert.equal(arm.evidence?.["pollCount"], 3, "轮询次数上限按 PROBE_TAVILY_MAX_POLLS 覆盖值收尾");
     }
     assertNoKey(result, "tavily/d-budget");
   }, {
