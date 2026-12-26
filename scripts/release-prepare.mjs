@@ -43,7 +43,9 @@ function usage() {
 
 function parseArgs(argv) {
   const args = { check: false, version: undefined, help: false };
-  for (const arg of argv) {
+  // pnpm forwards a standalone "--" separator as a literal first argument.
+  const tokens = argv[0] === "--" ? argv.slice(1) : argv;
+  for (const arg of tokens) {
     if (arg === "--check") {
       args.check = true;
       continue;

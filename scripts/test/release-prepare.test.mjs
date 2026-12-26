@@ -268,4 +268,9 @@ test("bad arguments exit 2 and --help exits 0", (t) => {
   const help = run(root, ["--help"]);
   assert.equal(help.status, 0, help.stdout + help.stderr);
   assert.match(help.stdout, /pnpm release:prepare \[version\]/);
+  // pnpm forwards its "--" separator literally, so a standard form still works.
+  const separatorHelp = run(root, ["--", "--help"]);
+  assert.equal(separatorHelp.status, 0, separatorHelp.stdout + separatorHelp.stderr);
+  const separatorCheck = run(root, ["--", "--check"]);
+  assert.equal(separatorCheck.status, 0, separatorCheck.stdout + separatorCheck.stderr);
 });
