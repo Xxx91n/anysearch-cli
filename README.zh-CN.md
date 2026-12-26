@@ -130,6 +130,7 @@ flowchart LR
 
 ## 文档索引与贡献
 
+- 版本与更新：[Releases](https://github.com/Xxx91n/anysearch-cli/releases) · [CHANGELOG.md](CHANGELOG.md)
 - 用户文档：[领域与过滤](docs/domains.md) · [技能管理](docs/skills.md) · [升级预检](docs/upgrade.md) · [目录与凭据](docs/ans-layout.md) · [对话会话](docs/chat-sessions.md) · [MCP 参考](docs/mcp-server.md) · [领域检索适配器](docs/rag-adapters.md) · [垂直领域专线](docs/vertical-domains.md) · [已知限制](docs/limitations.md)
 - 仓库约定：[GLOSSARY.md](GLOSSARY.md) · [AGENTS.md](AGENTS.md) · `docs/agents/`
 - 包目录：`packages/kernel` · `packages/store` · `packages/retriever` · `packages/embedding` · `apps/cli` · `apps/mcp` · `apps/plugin` · `apps/dsh-plugin`
