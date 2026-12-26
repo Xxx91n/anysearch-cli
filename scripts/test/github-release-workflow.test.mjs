@@ -1,4 +1,4 @@
-// release.yml 中 github-release job 的静态断言：形状、权限、changelog-section 解析与已存在跳过。
+// release.yml 的静态断言：job 形状与权限、changelog-section 解析、已存在跳过、触发器形态。
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
