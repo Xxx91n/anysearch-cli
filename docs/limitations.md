@@ -66,14 +66,17 @@
   separately (see `docs/vertical-domains.md`, section "CLI Flags, MCP
   Arguments, and TOML Defaults"); it does not change this pre-filter limit.
 - **Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
-  cannot be cancelled through the SDK. The budget guard limits spend, not wall
-  time. The engine now stops waiting at a request-level deadline (4s counted
-  from the moment the request fans out) and marks unfinished arms as
-  `providersCancelled` in its metadata, but it cannot stop a Tavily call that
-  ignores the signal; that call can keep running upstream after the search has
-  returned. The default is still 4s, and each entry can set a longer budget:
-  MCP tools and `ans chat`'s internal search wait 8s, while
-  `ans search --deadline` lets a single terminal search wait 500–60000 ms.
+  cannot be cancelled through the SDK. `@tavily/core` `^0.7.7` resolves to
+  0.7.14, and 1.1.0 still exposes no `signal` on `search` / `extract`; its
+  `createTransport` takes only `timeoutSeconds` / `headers` (2026-12-25,
+  <https://docs.tavily.com/sdk/javascript/reference.md>). The engine stops
+  waiting at a request-level deadline (4s counted from the moment the request
+  fans out, #478 / #483) and marks unfinished arms as `providersCancelled` in
+  its metadata, but it cannot stop a Tavily call that ignores the signal; that
+  call can keep running upstream after the search has returned. The default is
+  still 4s, and each entry can set a longer budget: MCP tools and `ans chat`'s
+  internal search wait 8s, while `ans search --deadline` lets a single terminal
+  search wait 500–60000 ms.
 - **A cancelled arm is spare capacity, not a lost result** — the request-level
   deadline can return a short pool, so `providersCancelled` stays separate from
   `providersFailed` and is not an error class. All arms cancelled with zero
@@ -215,10 +218,22 @@
   itself. Sending the mode without `include_domains` answers 400, so the adapter
   sends the pair together or not at all (#444; before that it sent `"filter"`,
   a value upstream does not document — 200 and inside the allowlist, exactly
-  like sending nothing, so that arm proved nothing). The `/research` endpoint
-  stays unmeasured: its arm needs `PROBE_TAVILY_RESEARCH=1`, and earlier runs
-  that did call it recorded INCONCLUSIVE — async handle, no URL fields
-  (`providers/tavily/probe-tavily-domains.mjs`).
+  like sending nothing, so that arm proved nothing). `include_domains` takes at
+  most 300 domains and `exclude_domains` at most 150; listing a domain matches
+  it and its subdomains, listing a subdomain matches only that exact host, and
+  wildcards, regexes and URLs with a path, query or fragment are not accepted
+  (2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/search.md>;
+  2026-12-25, <https://docs.tavily.com/changelog.md>). The `/research` endpoint
+  stays unmeasured live: its arms need `PROBE_TAVILY_RESEARCH=1`, earlier runs
+  recorded INCONCLUSIVE because the probe only read the POST handle, and the
+  fixed D arms (accept `POST /research` 201 with `request_id`, poll
+  `GET /research/{request_id}` to `completed`, judge `sources[].url`) have not
+  been re-run. The POST returns 201 with only `request_id` / `status` (no
+  URLs); the completed GET carries `sources[]` with `title` / `url` / `favicon`
+  (2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/research-get.md>;
+  `providers/tavily/probe-tavily-domains.mjs`).
 - **`ans chat` / `ans llm` need an LLM key** (`OPENAI_API_KEY` etc. via
   `ans llm`). Retrieval itself only needs provider keys.
 - **`query_knowledge` only retrieves when the current domain (code:
@@ -372,10 +387,23 @@
   the free quota is the allowance a provider gives a caller with no key. Two
   shapes: AnySearch answers calls past it with a sign-up/issued-key payload
   (HTTP 200, no result body; the same payload can arrive with `isError:true`),
-  and Tavily's keyless channel raises `TavilyKeylessLimitError`
-  (`capType: "daily_cap_reached"`, plus a `retryAfter` when the envelope has
-  one). Both classify `free-quota-exhausted` — never `permanent-auth` (no key
-  is wrong) and never `transient` (a throttle is not a used-up allowance).
+  and Tavily's keyless channel raises `TavilyKeylessLimitError`. `capType`
+  names the window, not only `daily_cap_reached` — `hourly_cap_reached` /
+  `daily_cap_reached` / `monthly_cap_reached_*`; 1.1.0 also documents 401
+  `api_key_required`, 403 `abuse_blocked`, 404 `unsupported_endpoint` and 503
+  `service_unavailable`. 0.7.14 carries `capType`, `retryAfter`,
+  `bonusEligible` and `continuationPaths`; 1.1.0 adds `status`, `body` and
+  `window` (2026-12-25,
+  <https://docs.tavily.com/sdk/javascript/reference.md>). Both classify
+  `free-quota-exhausted` — never `permanent-auth` (no key is wrong). On 0.7.14
+  neither is classified `transient` (a throttle is not a used-up allowance);
+  #1030 widened `KEYLESS_CAP_RE` to those cap values and moved the keyless
+  check ahead of the bare 401/403 branch, with the AnySearch provisioning
+  check still after it. A keyless 401/403 that arrives without the SDK
+  envelope stays indistinguishable from a keyed 401/403 (no new class; folded
+  into the 1.1.0 upgrade effort, where a structured `status=401/403` would
+  otherwise hit the auth branch first). The 1.1.0 upgrade effort will also
+  re-check whether a keyless 503 should be `transient`.
   AnySearch's wall was measured live 2026-11-24 (#532): the payload is a
   fixed provisioning text — 153 characters once the probe redacts it —
   (`username=` / `password=` / `api_key=` lines, byte-identical on every
@@ -395,23 +423,49 @@
   `packages/retriever/test/provider-error-class.test.ts` and the live-text
   fixture `LIVE_WALL_532` in `packages/retriever/test/anysearch.test.ts`
   (§16l/§16m).
-- **Tavily's result package always has `usage` set to `undefined`** — `@tavily/core` returns
-  credits only per-call (`response.usage.credits`), so `usage()` is
-  unimplemented (the contract field is optional). Endpoints:
-  `providers/tavily/README.md`.
+- **Tavily's result package always has `usage` set to `undefined`** — this is
+  the adapter's current behavior, not an upstream limit. Upstream offers two
+  routes: `include_usage: true` on search/extract returns `usage.credits` in
+  the reply, and `GET /usage` reports account and key usage (2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/search.md>;
+  2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/usage.md>).
+  The adapter sends no `include_usage` and does not map
+  `response.usage.credits`, so `usage()` is unimplemented (the contract field
+  is optional; tracked in #33). `GET /usage` is already called by
+  `packages/retriever/src/providers/probes.ts`, `ans doctor --live` and
+  `ans auth set tavily`. Details: `providers/tavily/README.md`.
 - **An exhausted provider plan is its own error class (`quota-exhausted`)** —
   some upstreams answer a used-up plan with a plain 4xx body instead of a
-  typed error (Tavily: HTTP 432,
-  `{"detail":{"error":"This request exceeds your plan's set usage limit…"}}`;
-  `@tavily/core` rethrows it as a plain `Error` with no status attached).
-  `classifyProviderError` matches the body text (`exceeds your plan` /
-  `usage limit` / `quota exceeded` / `insufficient credits` /
-  `out of credits`) and reports `quota-exhausted`. Before this, the real
-  SDK rethrow (no status) landed in `unknown`, and a copy that still carried
-  an HTTP 4xx status landed in `permanent-protocol`. The key is valid, so
-  changing it or retrying does nothing; the account owner must top up or
-  upgrade. `rate limit` stays `transient`, and a 429/5xx body that also says
-  `usage limit` stays `transient` too (r19 T2). Pinned by
+  typed error (Tavily: HTTP 432 key or plan limit, or HTTP 433
+  `pay-as-you-go limit`, `{"detail":{"error":"…"}}`; `@tavily/core` 0.7.14
+  rethrows it as a plain `Error` with no status attached). Tavily also answers
+  HTTP 429 `excessive requests` with `Retry-After` and HTTP 434
+  `temporarily unavailable … high demand` / flex tier; both are `transient`
+  (429 marks `rateLimit: true`) (2026-12-25,
+  <https://docs.tavily.com/documentation/api-reference/endpoint/search.md>;
+  2026-12-25,
+  <https://docs.tavily.com/documentation/rate-limits.md>). On HTTP 432 / 433
+  `classifyProviderError` matches the body text or the status (`exceeds your
+  plan` / `usage limit` / `quota exceeded` / `insufficient credits` /
+  `out of credits` / `pay-as-you-go limit`; `status=432` / `433`) and reports
+  `quota-exhausted`; on HTTP 434 / 429 it reports `transient`. Before this,
+  the real SDK rethrow (no status) landed in `unknown`, a copy that still
+  carried an HTTP 4xx status landed in `permanent-protocol`, and 429 / 433 /
+  434 bodies fell into `unknown`. The key is valid, so changing it or
+  retrying does nothing; the account owner must top up or upgrade.
+  `rate limit` stays `transient`, and a 429/5xx body that also says
+  `usage limit` stays `transient` too (r19 T2). #1033 reads the SDK's anchored
+  status prefix `^(\d{3}) Error:` (a 3-digit code at the start of the message,
+  for 5xx / 401 / 403 / 429 / 404; 432 / 433 / 434 already have the #1030
+  status branch). It does not add a keyed 403 word list, a plain-body 5xx word
+  list, or an adapter-declared class. Known blind spots on 0.7.14: when only
+  `detail.error` survives, the status is gone — a plain-body 5xx lands in
+  `unknown`, and a 403 without auth words lands in `unknown` or, if it hits
+  provisioning words, in `free-quota-exhausted`; a non-envelope keyless
+  401/403 is indistinguishable from a keyed one. 1.1.0 throws
+  `TavilyRequestError` with `status` and `body` (2026-12-25,
+  <https://docs.tavily.com/sdk/javascript/reference.md>). Pinned by
   `packages/retriever/test/provider-error-class.test.ts`.
 - **Exa's result package always has `usage` set to `undefined`** — `exa-js` returns cost only
   per-call (`costDollars`) and offers no standalone usage API, so `usage()` is
@@ -505,8 +559,10 @@
   body, unsupported format) retires only that page. A final page fault (404/410,
   invalid URL, nonexistent host) does not switch arms at all. The envelope names
   the arm that read each page and counts `calls`/`pages` per arm. Tavily's arm
-  posts `extract` through `@tavily/core` (keyless works; the anonymous daily cap
-  is `free-quota-exhausted`); AnySearch's arm calls the MCP `extract` tool one
+  posts `extract` through `@tavily/core` (keyless works; the keyless cap is
+  classified `free-quota-exhausted` by `capType`, hourly / daily / monthly
+  (2026-12-25, <https://docs.tavily.com/documentation/keyless.md>));
+  AnySearch's arm calls the MCP `extract` tool one
   URL at a time. Its documented formats are HTML/XHTML, text-based PDF, plain
   text, Markdown, JSON, XML (including RSS/Atom/Sitemap), CSV/TSV, YAML and
   wiki text; scanned or encrypted PDFs (no OCR), Office files (DOC/DOCX,
