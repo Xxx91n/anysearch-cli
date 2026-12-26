@@ -24,6 +24,7 @@ AnySearch is an agent CLI (`ans`) that works inside one domain only. It keeps re
 - Shared libraries: `packages/kernel`, `packages/store`, `packages/retriever`, `packages/embedding`. User entry points: `apps/cli`, `apps/mcp`, `apps/plugin`, `apps/dsh-plugin`. Manual provider probes live in `providers/` (`node <file>`, outside the build). Agent notes live in `docs/agents/`.
 - In `packages/store`, leaf modules accept a `Database` handle and never open separate connections; `SqliteSessionStore` is the facade forwarding port methods to leaf modules.
 - When a doc points to another location, write file path + section heading or symbol name, never a line number (#420).
+- Versioning rules live in `docs/publishing.md` (`0.x versioning` section): patch is the default until 1.0.0, minor is for breaking changes or a user-perceivable big theme, major stays 0. The release sequence is in `docs/publishing.md` (`Sequence` section).
 - Evaluation evidence belongs in `docs/eval/`, never `.scratch/` (format and exceptions: `docs/agents/eval-evidence.md`). Do not add a README inside `docs/eval/` (#665) or an ADR directory under `docs/` (#621).
 - Never add internal repo rules to shipped `apps/plugin/AGENTS.md`.
 

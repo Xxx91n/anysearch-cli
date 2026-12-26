@@ -147,6 +147,108 @@ or that the deployed artifact is bit-for-bit the one that was reviewed.
 Treat provenance as a supply-chain **attribution** signal, not a tamper
 seal. Integrity assurance still comes from review and the gates above.
 
+## 0.x versioning
+
+While the project is on 0.x, version bumps use a shift-down rule (breaking
+changes shift down one level to minor; major stays 0). The root
+`package.json` `version` is the single source of truth: `sync-version` writes
+all 11 locations (the 9 `package.json` manifests, `plugin.json`, and
+`MCP_CLIENT_VERSION`) and `check-version-lockstep` keeps them equal.
+
+| bump | when | examples |
+|---|---|---|
+| **patch** (`0.Y.Z+1`) — the default | compatible fixes; small features that only add optional fields or parameters and leave old calls byte-identical; pure internal refactors; dependency upgrades; performance or security hardening; rolling a bad release forward | `0.4.1`, `0.4.2`, ..., `0.4.10`, `0.4.11` |
+| **minor** (`0.Y+1.0`) | breaking changes, or a user-perceivable big theme: a new command or command family, a new MCP tool or parameter, a new host, a new domain config section, a changed default, a migration that needs user action, a change across entry points or contract surfaces, or a change to the release/install shape | `0.5.0` |
+| **major** | always `0` on 0.x; `1.0.0` is a backward-compatibility commitment ceremony, not a feature-completeness certificate | — |
+
+Patch is the default: one PR or one small theme is enough, with no batch size
+required. Release on demand, not on a calendar: cut a patch when a
+user-perceivable fix or small feature is ready, and bundle a complete theme
+for a minor.
+
+### The 1.0.0 bar
+
+All of these should hold before 1.0.0; the project is not upgrading now:
+
+- real users, scripts, or CI outside the author depend on the public contracts;
+- the public contracts have been stable for at least one minor cycle (or three
+  consecutive minors with no breaking change);
+- CHANGELOG, migration notes, and the two-stage deprecation process are in
+  place;
+- the maintainer is ready to promise backward compatibility (after 1.0, a
+  breaking change means a major bump).
+
+Staying on 0.x for a long time is fine; re-evaluate the choice regularly.
+
+### Breaking changes and the ten public contract surfaces
+
+**Consumer action test:** any change that requires a consumer to act to avoid
+being affected is breaking. The public contract surfaces are:
+
+1. CLI commands, subcommands, flags, and positional arguments: removal,
+   rename, becoming required, changed default or meaning, changed exit code,
+   changed stdout/stderr split, changed human-readable format parsed by scripts.
+2. CLI `--json` and machine output: removed, renamed, or retyped fields;
+   required vs optional changes; null vs absent semantics; key order when
+   snapshots rely on it; error prefixes; outcome and abstain semantics.
+3. Exit codes: the global `0-5` meanings and every command-specific exit code.
+4. MCP tools, parameters, and result shapes: the five tool names, inputSchema
+   fields and enums, `additionalProperties: false`, structuredContent fields,
+   isError semantics, errorKind, sessionId handles, researchLedger, closeout,
+   project headers, protocol version negotiation, HTTP endpoints, and the
+   `ANS_MCP_KEY` 401 shape.
+5. Config files and disk layout: user and project roots, config.env,
+   config.toml `[llm]` / `[recall]` keys and layering, credentials.json,
+   server.json and server-token, policy.json, hitl.pending, routing-card.json,
+   installed.json, layout / upgrade-pause / history / install-migration files,
+   pi-sessions format version, domain TOML schema keys and strict validation,
+   old-path read fallbacks and migrations.
+6. SQLite schema and migrations: dropped or retyped tables, columns, CHECKs,
+   and indexes; layout version markers; rebuilt tables; project_index tables;
+   pre-migration backups and fail-closed behavior; old-database compatibility
+   statements.
+7. Environment variables: `ANS_*` and provider key names, defaults, precedence,
+   snapshot-at-start vs hot reads, removals, and renames.
+8. Plugin and hook manifests, and host contracts: plugin.json, `.mcp.json`,
+   hooks.json across the four hosts, hook output envelopes, strict Antigravity
+   shapes, hook bin names, dsh tool names, capabilities / host-catalog exports,
+   and SKILL.md frontmatter.
+9. npm package names, publish set, and exports: `@anysearch-cli/cli`,
+   `@anysearch-cli/embedding`, and `@anysearch-cli/dsh-plugin` are published
+   while mcp and plugin are not; bin lists; exports subpath additions or
+   removals; ESM/CJS entry points; optional embedding peer; engines.node.
+10. Internal package public subpaths: kernel, store, and retriever are private
+    but consumed by apps and dsh; subpath export changes break builds and hosts.
+
+**Big theme (minor) vs small feature (patch):** any one of these makes a
+change minor: a visible new capability or workflow (new command, new MCP tool
+or parameter, new output field or ledger line, new host support, new domain
+config section); a changed default (default conversation, default domain
+loading, default model or endpoint, default error classification, default exit
+code); a migration that needs user action; a consistent change across multiple
+contract surfaces or entry points; a contract change affecting automation or
+scripts (exit codes, `--json` shape, MCP structuredContent, hook manifests);
+or a release/install shape change. These stay patch: a pure fix that does not
+change a documented contract; adding only optional fields or parameters with
+old calls byte-identical; an internal refactor whose output is byte-identical;
+docs, comments, or tests only; a dependency upgrade with no user-facing
+change; or performance or security hardening that does not change a contract.
+
+**Docs-only and pure internal refactors are judged by content**, not by commit
+prefix or path. A pure internal refactor changes shipped code but leaves wire
+formats, CLI and MCP output, and exit codes identical. If behavior changes, it
+is not pure internal: write a CHANGELOG entry and treat it as a patch.
+
+**Patch discipline:** a patch never changes a public contract. If a fix has to
+change a documented contract, take a minor bump instead. It stays in a patch
+only when the fix corrects undocumented or wrong behavior and CHANGELOG says
+so. Bad versions roll forward with a patch; unpublish is reserved for
+catastrophic accidents (see "Publish failure classification" below).
+
+**Historical exceptions are recorded, not rewritten:** older releases that
+broke these rules stay as they are in CHANGELOG and git tags; the rules apply
+from now on. The next release after 0.4.0 is **0.4.1 (patch)**.
+
 ## Sequence
 
 1. `pnpm install && pnpm build` (turbo builds all; every publishable package's
