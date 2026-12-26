@@ -967,9 +967,7 @@ keyless search/extract scope (2026-12-25,
 <https://docs.tavily.com/documentation/keyless.md>), `GET /usage` (2026-12-25,
 <https://docs.tavily.com/documentation/api-reference/endpoint/usage.md>), and
 no signal in 1.1.0 (2026-12-25,
-<https://docs.tavily.com/sdk/javascript/reference.md>). `GET /usage` is what
-`packages/retriever/src/providers/probes.ts`, `ans doctor --live` and
-`ans auth set tavily` call.
+<https://docs.tavily.com/sdk/javascript/reference.md>).
 
 This table only lists what our adapters actually wire, not everything in the
 upstream catalogs. Two upstreams speak MCP here: AnySearch's own endpoint, and

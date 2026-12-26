@@ -16,11 +16,11 @@ Tavily 的说明和手工探针。信息源 id 是 `tavily`，搜索适配器在
   `X-Project-ID` 头，限流 10 次 / 10 分钟（2026-12-25，
   <https://docs.tavily.com/documentation/api-reference/endpoint/usage.md>；
   <https://docs.tavily.com/documentation/rate-limits.md>）。
-- 官方端点目录还有这些，本仓未接：`POST /crawl`、`POST /map`、`GET /research/{request_id}`、
+- 官方端点目录还有这些：`POST /crawl`、`POST /map`、`GET /research/{request_id}`、
   `POST /feedback`（beta，免费）、`POST /logs`（付费计划）、`POST /org-usage`（企业）
   （2026-12-25，<https://docs.tavily.com/llms.txt>；
   <https://docs.tavily.com/documentation/api-reference/openapi.json>）。
-  其中 `GET /research/{request_id}` 只有探针 D 臂在用（轮询）；其余产品面都没接。
+  其中 `GET /research/{request_id}` 只有探针 D 臂在用（轮询）；其余本仓都没接。
 - 上游另有 hosted MCP，本仓没接（实现级事实）：
   - 端点 `https://mcp.tavily.com/mcp/`（Streamable HTTP）；本地用 `npx -y tavily-mcp@latest`。
   - 5 个工具：`tavily_search`、`tavily_extract`、`tavily_crawl`、`tavily_map`、`tavily_research`。
@@ -194,8 +194,7 @@ SKIPPED），再落两份台账 `tavily-probe-ledger-<ranAt>.{json,md}`，默认
 ## 候选新参数（上游支持、本仓未接）
 
 下面这些官方文档都有，本仓没接。工具面只暴露 `query` / `mode`，合同里也没有对应字段，所以先押后；
-真要接时按对应的解除信号单独开票（解除信号登记在 `docs/research/upstream-unblock-registry.md`）。
-这里记下来是给维护者一个「上游有没有」的落点，不是待办清单。
+真要接时单独开票评估，并写明解除信号。这里记下来是给维护者一个「上游有没有」的落点，不是待办清单。
 
 （2026-12-25，<https://docs.tavily.com/documentation/api-reference/endpoint/search.md>；
 <https://docs.tavily.com/documentation/api-reference/endpoint/extract.md>；
