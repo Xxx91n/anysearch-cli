@@ -71,9 +71,8 @@ const judgeLeaks = (urls, allow) => {
   else if (leaks.length > 0) status = "LEAK";
   return { status, leaks };
 };
-const resultUrls = (json) => (Array.isArray(json?.results) ? json.results : [])
-  .map((x) => x?.url)
-  .filter((u) => typeof u === "string" && /^https?:/i.test(u));
+const httpUrls = (items) => items.filter((u) => typeof u === "string" && /^https?:/i.test(u));
+const resultUrls = (json) => httpUrls((Array.isArray(json?.results) ? json.results : []).map((x) => x?.url));
 async function tavilyRequest(method, endpoint, body, timeoutMs) {
   const headers = { Authorization: "Bearer " + KEY };
   if (method !== "GET") headers["Content-Type"] = "application/json";
@@ -113,12 +112,15 @@ async function pollResearch(requestId, deadline) {
     if (status) finalStatus = status;
     if (r.status === 200 && status === "completed") return { outcome: "completed", pollCount, finalStatus: "completed", lastKeys, json: r.json, httpStatus: r.status };
     if (status === "failed") return { outcome: "failed", pollCount, finalStatus: "failed", lastKeys, json: r.json, httpStatus: r.status };
-    if (r.status === 202 || r.status === 200) {
-      if (!finalStatus) finalStatus = r.status === 202 ? "pending" : "unknown";
+    if (r.status === 202 || status === "pending" || status === "in_progress") {
+      if (!finalStatus) finalStatus = r.status === 202 ? "pending" : status;
       const wait = deadline - Date.now();
       if (wait <= 0) return { outcome: "budget", pollCount, finalStatus, lastKeys };
       await sleep(Math.min(POLL_MS, wait));
       continue;
+    }
+    if (r.status === 200) {
+      return { outcome: "unknown", pollCount, finalStatus: status || "unknown", lastKeys, json: r.json, httpStatus: r.status };
     }
     return { outcome: "error", pollCount, finalStatus: finalStatus || ("HTTP " + r.status), lastKeys, error: "HTTP " + r.status + " " + r.text };
   }
@@ -128,7 +130,7 @@ async function researchArm(id, body, judge) {
   let partial = null;
   try {
     const posted = settledResult((await Promise.allSettled([tavily("/research", body)]))[0]);
-    partial = { httpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}) };
+    partial = { httpStatus: posted.status, responseKeys: Object.keys(posted.json ?? {}), requestId: "", pollCount: 0, finalStatus: "" };
     if (posted.status !== 201) throw new Error("HTTP " + posted.status + " " + posted.text);
     const requestId = posted.json?.request_id != null ? String(posted.json.request_id) : "";
     if (!requestId) throw new Error("POST /research " + posted.status + " returned no request_id (keys: " + Object.keys(posted.json ?? {}).join(",") + ")");
@@ -152,12 +154,14 @@ async function researchArm(id, body, judge) {
         ? "research job " + requestId + " ended failed"
         : polled.outcome === "timeout"
           ? "research poll timed out (" + polled.error + ")"
-          : "research poll budget exhausted";
+          : polled.outcome === "unknown"
+            ? "research poll returned unrecognized status " + polled.finalStatus
+            : "research poll budget exhausted";
       record({ id, status: "INCONCLUSIVE", summary: detail + " after " + polled.pollCount + " poll(s) — finalStatus=" + polled.finalStatus, evidence: partial });
       return;
     }
     const sources = Array.isArray(polled.json?.sources) ? polled.json.sources : [];
-    const urls = sources.map((s) => s?.url).filter((u) => typeof u === "string" && /^https?:/i.test(u));
+    const urls = httpUrls(sources.map((s) => s?.url));
     const judged = judge(urls, sources.length);
     record({ id, status: judged.status, summary: judged.summary, evidence: { ...partial, urls: urls.slice(0, 20), leaks: judged.leaks.slice(0, 20), sourceCount: sources.length } });
   } catch (e) { record({ id, status: "ERROR", summary: String(e.message || e), evidence: partial }); }

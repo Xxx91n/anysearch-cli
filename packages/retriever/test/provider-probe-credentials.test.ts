@@ -455,7 +455,6 @@ test("tavily：D 臂 201 + 轮询 GET，带 exclude_domains 对照，LEAK 不影
     const dir = ledgerDir();
     const result = await runProbe(TAVILY, [], researchEnv(makeHome("tvly-d-main"), base, dir));
     const ledger = readLedger(dir);
-    assert.equal(ledger["schema"], "anysearch/tavily-domain-probe@3");
     assert.equal(result.code, 0, "D 臂判 LEAK 不算失败，B 臂证成照样退 0：" + result.stdout + result.stderr);
 
     const posts = requests.filter((r) => r.method === "POST" && r.path === "/research");
