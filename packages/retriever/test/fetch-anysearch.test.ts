@@ -108,14 +108,33 @@ async function main() {
   // ---- an unsupported format is page-level, not an arm fault --------------
   {
     const f = installFetch(standard((body) => ({
-      body: extractReply(body.id, "Unsupported file type: application/pdf", true),
+      body: extractReply(body.id, "Unsupported file type: application/msword", true),
+    })));
+    try {
+      const provider = new AnySearchFetchProvider(new AnySearchMcpClient("", "https://api.anysearch.com/mcp"));
+      const envelope = await provider.fetch({ urls: ["https://example.com/report.doc"], maxCharacters: 4000 }, SIG);
+      assert(envelope.failures.length === 1, "an unreadable format is a page failure");
+      assert(envelope.failures[0]!.retryable === true, "the next arm may still read it");
+      assert(envelope.failures[0]!.errorClass === "unknown", "it is not an arm-level class");
+    } finally { f.restore(); }
+  }
+
+  // ---- a text PDF comes back as a page ------------------------------------
+  {
+    const f = installFetch(standard((body) => ({
+      body: extractReply(body.id, {
+        url: body.params.arguments.url,
+        title: "Paper",
+        content: "text from the PDF",
+      }),
     })));
     try {
       const provider = new AnySearchFetchProvider(new AnySearchMcpClient("", "https://api.anysearch.com/mcp"));
       const envelope = await provider.fetch({ urls: ["https://example.com/paper.pdf"], maxCharacters: 4000 }, SIG);
-      assert(envelope.failures.length === 1, "an unreadable format is a page failure");
-      assert(envelope.failures[0]!.retryable === true, "the next arm may still read it");
-      assert(envelope.failures[0]!.errorClass === "unknown", "it is not an arm-level class");
+      assert(envelope.pages.length === 1 && envelope.pages[0]!.text === "text from the PDF",
+        "a text PDF is read as a page");
+      assert(envelope.pages[0]!.title === "Paper", "the PDF title rides the page");
+      assert(envelope.failures.length === 0, "no failure is invented for a PDF");
     } finally { f.restore(); }
   }
 

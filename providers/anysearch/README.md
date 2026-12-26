@@ -55,8 +55,13 @@ MCP 传输（握手、会话过期重试、SSE/JSON 回复）抽在 `anysearch-m
   成功回 `result.structuredContent = {url, title, content}`；正文空 → 页级失败（可换家），`isError`
   里是 404/410/非法网址 → 页级定局；其余 `isError` 交给共享分类器，只有额度 / 鉴权 / 免费额度墙 /
   session 过期这几类算整臂退场，别的（含一个坏地址引起的协议样错误）只算这一页。
-- 上游 `extract` 只吃 HTML / 文本 / JSON / Markdown：PDF、图片、音视频一律失败，正文还会被截到约 50k 字符
-  （工具层自己的上限是 100k，拿不到更长的）。
+- 上游 `extract` 支持 HTML/XHTML、文本型 PDF、纯文本、Markdown、JSON、XML（含 RSS/Atom/Sitemap）、
+  CSV/TSV、YAML、Wiki 文本；不支持扫描/加密 PDF（没 OCR）、Office（DOC/DOCX、XLS/XLSX、PPT/PPTX）、
+  图片、音视频、压缩包、流媒体、播放列表和其他二进制。正文在 50,000 个 Unicode 字符处截断：
+  HTML/纯文本会带 `...(content truncated)` 标记，JSON/XML/Markdown 只留前缀、没有标记；超大源响应
+  直接报错。实际提取效果还没实测（2026-12-25 只核对了文档和 schema）。适配器没有格式闸门，行为跟
+  上游走；不支持的格式就是页级失败，可以换下一家。官网 `/docs/mcp-install` 还写着只支持 HTML、
+  不支持 PDF，那是滞后页。
 
 ## 已知异常
 
@@ -72,8 +77,23 @@ MCP 传输（握手、会话过期重试、SSE/JSON 回复）抽在 `anysearch-m
   判据实测接得住：真实 `PROVISIONING_REPLY_TEXT` 命中该原文，纯 200 墙路径和 isError 变体都归 `free-quota-exhausted`（live 夹具钉在 `packages/retriever/test/anysearch.test.ts` 的 `LIVE_WALL_532`，§16l/§16m）。`username` 行不是密钥（raw 探针的遮罩表不遮它，所以实录里带着）；产品适配器的显示缝另有一层 20 字符裸串规则，会把这行也扫成 `[redacted]`——夹具 §16m 钉的就是这个。带有效 key 立即恢复通行（3/3），keyed 流量不影响匿名墙——两条通道独立；提示句给的两条路里，加 key 实测即刻有效，等窗口过去在观测期内没等到过。墙响应 `content-length:270` 定长、无 `transfer-encoding`（正常结果是 chunked），可当传输层旁路特征。
 - **不能预过滤**：MCP 的 `domain` 参数是垂域路由值（academic..travel），不是主机白名单，`includeDomains`
   只能在返回后本地筛。审计事件 `retrieval.domain_filter.pre` 会记下这条限制。
-- **`finance.fundamental` 校验比文档严**：tag 层强制要 `cn_code`，只给 `symbol` 会 `isError`。
-- **endpoint 带 `/v1/search` 会被改写**，别拿改写当「上游换了地址」的证据。
+ - **endpoint 带 `/v1/search` 会被改写**，别拿改写当「上游换了地址」的证据。
+
+## 参数边界
+
+按 2026-12-25 线上 MCP schema 和官网 `/docs/api-endpoints/v1-search` 核对：
+
+- REST `/v1/search` 顶层 `zone`（`cn`/`intl`）、`language`（如 `zh-CN`/`en`）、`format`
+  （`json`/`markdown`）是 REST 专属，MCP `search` schema 里没有；本适配器只走 MCP，不发这些参数。
+  `format` 也不属于 REST `/v1/extract` 和 MCP `extract`。
+- 垂类自己的 `sub_domain_params.language`（`academic.paper`、`legal.judicial`、`legal.legislation`、
+  `film.info`、`gaming.store`）是垂类参数，不是顶层 REST 的 `language`，按词表可以传。
+- 线上 `tools/list` 2026-12-25 有 5 个工具（`batch_search`、`extract`、`get_sub_domains`、`score`、
+  `search`）；官网 `/docs/mcp-install` 还写 4 个。`score` 描述里写着 MANDATORY，本适配器不调用
+  `score`，实际是否强制没实测。
+- `general.realtime` 是直连通用路由：`domain="general"` + `sub_domain="general.realtime"`，省略
+  `sub_domain_params`。只用于近期/实时通用网页，不用于历史或常青内容；`get_sub_domains` 不接受
+  `general`。
 
 ## 探针
 

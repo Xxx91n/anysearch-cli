@@ -62,8 +62,9 @@
   vertical routing value (academic..travel), not a hostname allowlist.
   `includeDomains` cannot ride on it. Under a domain allowlist, this provider
   can only be filtered after it returns. This is a real limit, recorded in the
-  `retrieval.domain_filter.pre` audit event. Passing vertical values through
-  is a change to the contract surface (R83 ticket).
+  `retrieval.domain_filter.pre` audit event. Vertical routing is wired
+  separately (see `docs/vertical-domains.md`); it does not change this
+  pre-filter limit.
 - **Tavily does not forward `AbortSignal` (#32)** — provider-side timeouts
   cannot be cancelled through the SDK. The budget guard limits spend, not wall
   time. The engine now stops waiting at a request-level deadline (4s counted
@@ -340,15 +341,26 @@
   once-per-process stderr warning. That is a compatibility shim, not a sign
   that REST is retired. Upstream `request_id` in the reply is a
   server-generated diagnostic UUID (also returned as `X-Request-ID`). A
-  caller-supplied value is ignored, and it is not an idempotency key.
-- **The AnySearch adapter wires `search` and `extract`** — the official
-  `anysearch-mcp-server` documentation lists four tools, while a live
-  `tools/list` on 2026-11-07 also returned `score`, so the upstream count is
-  deliberately not pinned. `get_sub_domains`, `batch_search`, and the
-  live-but-undocumented `score` are not wired; `extract` is wired only as the
-  page-read arm of the internal `fetch` tool (#610). The `get_sub_domains`
-  output is used as documentation evidence (`docs/vertical-domains.md`), not
-  called at runtime. A successful `search` reply's non-empty
+  caller-supplied value is ignored, and it is not an idempotency key. The
+  upstream REST `POST /v1/search` top-level `zone` (`cn`/`intl`),
+  `language` (such as `zh-CN`/`en`) and `format` (`json`/`markdown`) are
+  REST-only: the MCP `search` schema has none of them, and this MCP-only
+  adapter does not send them. `format` also does not belong to REST
+  `/v1/extract` or MCP `extract`. A vertical's own
+  `sub_domain_params.language` (`academic.paper`, `legal.judicial`,
+  `legal.legislation`, `film.info`, `gaming.store`) is a vertical parameter,
+  not the top-level REST `language`.
+- **The AnySearch adapter wires `search` and `extract`** — the live
+  `tools/list` on 2026-12-25 returned five tools (`batch_search`, `extract`,
+  `get_sub_domains`, `score`, `search`), while the official
+  `/docs/mcp-install` page still lists four (it omits `score`), so the
+  upstream tool count is deliberately not pinned. `get_sub_domains`,
+  `batch_search`, and `score` are not wired; `extract` is wired only as the
+  page-read arm of the internal `fetch` tool (#610). The `score` description
+  says MANDATORY; this adapter does not call `score`, and whether upstream
+  actually enforces it has not been tested. The `get_sub_domains` output is
+  used as documentation evidence (`docs/vertical-domains.md`), not called at
+  runtime. A successful `search` reply's non-empty
   `_meta.request_id` is captured as a diagnostic correlation id (capped at
   128 characters) and recorded on the observation span
   (`retrieval.provider.diagnostic`) when the caller supplies one — CLI and MCP
@@ -381,12 +393,6 @@
   `packages/retriever/test/provider-error-class.test.ts` and the live-text
   fixture `LIVE_WALL_532` in `packages/retriever/test/anysearch.test.ts`
   (§16l/§16m).
-- **Upstream `finance.fundamental` validator over-requires `cn_code`** — the
-  `get_sub_domains` vocab documents `type` + `symbol` *or* `cn_code` per type,
-  but the live validator demands `cn_code` at the tag level. So e.g.
-  `{type:"overview", symbol:"MSFT"}` returns `isError`. Pass `cn_code` where
-  the doc implies `symbol` suffices (eval cell `vert-f1105` is disabled and
-  marked `tombstoned` on this; see `eval-golden.json`).
 - **Tavily's result package always has `usage` set to `undefined`** — `@tavily/core` returns
   credits only per-call (`response.usage.credits`), so `usage()` is
   unimplemented (the contract field is optional). Endpoints:
@@ -499,8 +505,19 @@
   the arm that read each page and counts `calls`/`pages` per arm. Tavily's arm
   posts `extract` through `@tavily/core` (keyless works; the anonymous daily cap
   is `free-quota-exhausted`); AnySearch's arm calls the MCP `extract` tool one
-  URL at a time and reads only HTML, text, JSON and Markdown — PDFs and images
-  come back as a retryable page fault. A malformed reply or a non-timeout
+  URL at a time. Upstream `extract` supports HTML/XHTML, text PDFs, plain
+  text, Markdown, JSON, XML (including RSS/Atom/Sitemap), CSV/TSV, YAML and
+  wiki text; it does not support scanned or encrypted PDFs (no OCR), Office
+  files (DOC/DOCX, XLS/XLSX, PPT/PPTX), images, audio/video, archives,
+  streams, playlists or other binary formats. Content is truncated at 50,000
+  Unicode characters: HTML and plain text get a `...(content truncated)`
+  marker, while JSON/XML/Markdown keep a prefix with no marker; an oversized
+  source response returns an error. Actual extraction quality has not been
+  tested (the 2026-12-25 check covered only docs and schema). The adapter has
+  no format gate and follows upstream; unsupported formats come back as a
+  retryable page fault. The official `/docs/mcp-install` page still says only
+  HTML is supported and PDF is not, which is a lagging page (recorded per
+  #1014). A malformed reply or a non-timeout
   request throw retires that arm for the run without dropping the pages it
   already read.
 - **Exa's free-quota `web_fetch_exa` backs the internal fetch tool; `web_search_advanced_exa` stays unwired (#530, #608)** —
