@@ -280,35 +280,29 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           case "$TAG" in
-            v?*) ;;
-            *) echo "::error::GITHUB_REF_NAME is not a v* tag: $TAG"; exit 1 ;;
+            v[0-9]*) ;;
+            *) echo "::error::GITHUB_REF_NAME is not a version tag: $TAG"; exit 1 ;;
           esac
           VERSION="${TAG#v}"
+          mkdir -p "$RUNNER_TEMP"
           NOTES="$RUNNER_TEMP/release-notes-$TAG.md"
           node scripts/changelog-section.mjs "$VERSION" --notes-file "$NOTES"
           TITLE="$(node scripts/changelog-section.mjs "$VERSION" --title)"
 
-          run_gh() {
-            local status=0 out
-            out="$("$@" 2>&1)" || status=$?
-            printf '%s\n' "$out"
-            return "$status"
-          }
-
           view_status=0
-          view_out="$(run_gh gh release view "$TAG")" || view_status=$?
+          view_out="$(gh release view "$TAG" 2>&1)" || view_status=$?
           if [ "$view_status" -eq 0 ]; then
             echo "::notice::GitHub Release $TAG already exists — skipping creation"
             exit 0
           fi
-          if ! printf '%s\n' "$view_out" | grep -qiE 'release not found|http 404'; then
+          if ! printf '%s\n' "$view_out" | grep -qiE 'not found|could not resolve|http 404'; then
             printf '%s\n' "$view_out" >&2
             echo "::error::gh release view failed for $TAG (exit $view_status)"
             exit 1
           fi
 
           create_status=0
-          create_out="$(run_gh gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES")" || create_status=$?
+          create_out="$(gh release create "$TAG" --verify-tag --title "$TITLE" --notes-file "$NOTES" 2>&1)" || create_status=$?
           if [ "$create_status" -eq 0 ]; then
             printf '%s\n' "$create_out"
             exit 0

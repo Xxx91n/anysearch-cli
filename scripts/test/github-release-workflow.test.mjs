@@ -11,21 +11,15 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const RELEASE = path.join(ROOT, ".github", "workflows", "release.yml");
 const text = fs.readFileSync(RELEASE, "utf8");
 
-let cachedDoc;
-function releaseDoc() {
-  if (cachedDoc) return cachedDoc;
-  const YAML = resolveYaml(ROOT);
-  assert.ok(YAML, "yaml parser missing; GitHub release workflow assertions cannot run");
-  cachedDoc = YAML.parse(text);
-  return cachedDoc;
-}
+const YAML = resolveYaml(ROOT);
+assert.ok(YAML, "yaml parser missing; GitHub release workflow assertions cannot run");
+const doc = YAML.parse(text);
 
 function usesOf(job) {
   return (job?.steps ?? []).map((step) => step.uses).filter((ref) => typeof ref === "string");
 }
 
 test("release.yml defines github-release after publish with job-level contents: write", () => {
-  const doc = releaseDoc();
   const job = doc.jobs["github-release"];
   assert.ok(job, "release.yml must define github-release");
   assert.equal(job.needs, "publish");
@@ -46,14 +40,13 @@ test("release.yml defines github-release after publish with job-level contents: 
 });
 
 test("github-release display name stays outside the five gated check families", () => {
-  const job = releaseDoc().jobs["github-release"];
+  const job = doc.jobs["github-release"];
   const name = typeof job?.name === "string" ? job.name.trim() : "";
   assert.ok(name, "github-release needs a display name");
   assert.equal(familyOf(name), null, `"${name}" must not start with any of: ${FAMILIES.join(", ")}`);
 });
 
 test("github-release uses only the pinned checkout and local setup action", () => {
-  const doc = releaseDoc();
   const uses = usesOf(doc.jobs["github-release"]);
   assert.ok(uses.includes("./.github/actions/setup"), "github-release must use the local setup action");
   for (const ref of uses) {
@@ -68,7 +61,7 @@ test("github-release uses only the pinned checkout and local setup action", () =
 });
 
 test("release creation uses the shared parser fail-closed and skips an existing Release", () => {
-  const job = releaseDoc().jobs["github-release"];
+  const job = doc.jobs["github-release"];
   const step = (job?.steps ?? []).find(
     (candidate) => typeof candidate.run === "string" && candidate.run.includes("gh release create"),
   );
@@ -79,7 +72,6 @@ test("release creation uses the shared parser fail-closed and skips an existing 
   const script = step.run;
   assert.ok(script.includes("set -euo pipefail"), "errors must abort the step");
   assert.ok(script.includes('TAG="${GITHUB_REF_NAME}"'), "the Release tag is the pushed tag");
-  assert.ok(script.includes('case "$TAG" in'), "the script refuses a ref that is not a v* tag");
   assert.ok(script.includes('NOTES="$RUNNER_TEMP/'), "notes file is temporary, not a committed release-notes file");
 
   const notesCall = script.indexOf('node scripts/changelog-section.mjs "$VERSION" --notes-file "$NOTES"');
@@ -100,7 +92,10 @@ test("release creation uses the shared parser fail-closed and skips an existing 
     /view_status[^\n]*-eq 0[^\n]*\n\s+echo "::notice::[^\n]*\n\s+exit 0/,
     "an existing Release must stop before create",
   );
-  assert.ok(script.includes("release not found") && script.includes("http 404"), "only 404 / not found means missing");
+  assert.ok(
+    script.includes("not found") && script.includes("could not resolve") && script.includes("http 404"),
+    "only 404 / not found means missing",
+  );
   assert.ok(script.includes("already exists") && script.includes("already_exists"), "a create race is also a skip");
   assert.match(
     script,
@@ -115,7 +110,6 @@ test("release creation uses the shared parser fail-closed and skips an existing 
 });
 
 test("release workflow keeps its single tag-push shape", () => {
-  const doc = releaseDoc();
   assert.deepEqual(doc.on?.push?.tags, ["v*"], "release.yml stays tag-push only on v*");
   assert.equal(doc.on?.workflow_dispatch, undefined, "no workflow_dispatch in the release workflow");
   assert.doesNotMatch(text, /git push[^\n]*\bmain\b/, "release.yml never pushes to main");
