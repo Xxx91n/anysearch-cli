@@ -10,7 +10,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { resolveYaml } from "../check-workflows.mjs";
-import { compareEndpoint, fetchTagFacts, tagRefsEndpoint } from "../tag-gate-facts.mjs";
+import { fetchTagFacts } from "../tag-gate-facts.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../check-version-rules.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -474,6 +474,8 @@ test("tag mode reports a definite violation as exit 1 even when another rule is 
 test("tag mode rejects unknown arguments and flag-shaped option values as unable to determine", () => {
   const cases = [
     [["--bogus"], /usage: node scripts\/check-version-rules\.mjs \[--tag\] \[--root <dir>\] \[--facts <file>\]/],
+    [["--root"], /--root needs a value/],
+    [["--tag", "--facts"], /--facts needs a value/],
     [["--root", "--tag"], /--root needs a value/],
     [["--tag", "--root", "--facts", "f.json"], /--root needs a value/],
     [["--facts", "f.json"], /--facts is only valid with --tag/],
@@ -492,8 +494,8 @@ test("tag mode rejects unknown arguments and flag-shaped option values as unable
 
 test("fetchTagFacts asks gh api for v* tag refs and <sha>...main, flattening pages", () => {
   const calls = [];
-  const compareCall = compareEndpoint("o/r", SHA);
-  const tagsCall = tagRefsEndpoint("o/r");
+  const compareCall = "repos/o/r/compare/" + SHA + "...main";
+  const tagsCall = "repos/o/r/git/matching-refs/tags/v";
   const runGh = (args) => {
     calls.push(args);
     if (args[0] === compareCall) {
@@ -513,13 +515,13 @@ test("fetchTagFacts asks gh api for v* tag refs and <sha>...main, flattening pag
   assert.deepEqual(result.facts.tags.map((entry) => entry.ref), ["refs/tags/v1.2.2", "refs/tags/v1.2.3"]);
   assert.deepEqual(result.facts.compare, { status: "ahead" });
   assert.deepEqual(calls, [
-    [tagsCall, "--paginate", "--slurp"],
-    [compareCall, "--jq", "{status: .status}"],
+    ["repos/o/r/git/matching-refs/tags/v", "--paginate", "--slurp"],
+    ["repos/o/r/compare/" + SHA + "...main", "--jq", "{status: .status}"],
   ]);
 });
 
 test("fetchTagFacts flattens a single flat tag page and accepts an empty tag list", () => {
-  const compareCall = compareEndpoint("o/r", SHA);
+  const compareCall = "repos/o/r/compare/" + SHA + "...main";
   const runWithTags = (stdout) => (args) => (args[0] === compareCall
     ? { status: 0, stdout: JSON.stringify({ status: "identical" }), stderr: "" }
     : { status: 0, stdout, stderr: "" });
@@ -540,7 +542,7 @@ test("fetchTagFacts flattens a single flat tag page and accepts an empty tag lis
 });
 
 test("fetchTagFacts reports gh failures, unexpected shapes and missing inputs as errors", () => {
-  const compareCall = compareEndpoint("o/r", SHA);
+  const compareCall = "repos/o/r/compare/" + SHA + "...main";
   const runGhByCall = (tags, compare) => (args) => (args[0] === compareCall ? compare : tags);
   const okCompare = { status: 0, stdout: JSON.stringify({ status: "ahead" }), stderr: "" };
   const okTags = { status: 0, stdout: "[]", stderr: "" };

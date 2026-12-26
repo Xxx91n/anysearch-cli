@@ -57,12 +57,12 @@ function flattenTagPages(parsed) {
 }
 
 /** GitHub endpoint for every `v*` tag ref with its object.type. */
-export function tagRefsEndpoint(repo) {
+function tagRefsEndpoint(repo) {
   return "repos/" + repo + "/git/matching-refs/tags/v";
 }
 
 /** GitHub compare endpoint whose status reports the tagged sha against main. */
-export function compareEndpoint(repo, sha) {
+function compareEndpoint(repo, sha) {
   return "repos/" + repo + "/compare/" + sha + "...main";
 }
 
