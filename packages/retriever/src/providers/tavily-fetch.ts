@@ -2,8 +2,8 @@
 //
 // 一次递几个网址看 provider-facts 的 `fetchMaxUrlsPerCall`（为什么是 5 不写 20，理由
 // 在那一格）。key 的规则跟搜索臂一致：显式 key 优先，否则 SDK 自己读 TAVILY_API_KEY，
-// 再不行走匿名通道（匿名额度撞墙抛 TavilyKeylessLimitError，按回包里的 capType 区分
-// hourly / daily / monthly 等上限，共享分类器读成 free-quota-exhausted）。
+// 再不行走免费额度（撞墙抛 TavilyKeylessLimitError，回包里的 capType 区分 hourly /
+// daily / monthly 等上限，共享分类器读成 free-quota-exhausted）。
 //
 // 逐页失败就是这一页的事，除非错因是整家坏的那几类（配额、403）：那时工具会把
 // 这家记下来，这一页和没读的网址一起交给下一家。SDK 抛错（配额、鉴权、keyless 上限、

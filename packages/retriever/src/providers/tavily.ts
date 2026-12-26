@@ -1,5 +1,6 @@
 // Tavily provider adapter (decision 3).
-// atomcode research: @tavily/core 0.7.14 (0.7.x; package.json pins ^0.7.7, lockfile 0.7.14),
+// atomcode research: @tavily/core 0.7.14 (0.7.x; package.json pins ^0.7.7, lockfile 0.7.14;
+// npm latest is 1.1.0 as of 2026-11-12, upgrading is a separate effort),
 // tavily() factory, search(query, opts), extract(urls, opts).
 // NormalizedResult mapping: title/url direct, content->snippet, publishedDate->publishedAt, score preserved.
 
