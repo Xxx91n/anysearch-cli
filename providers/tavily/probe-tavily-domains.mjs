@@ -134,7 +134,10 @@ async function pollResearch(requestId, deadline, initialStatus) {
     }
     return { outcome: "error", pollCount, finalStatus: finalStatus || ("HTTP " + r.status), lastKeys, error: "HTTP " + r.status + " " + r.text };
   }
-  return { outcome: "budget", pollCount, finalStatus: finalStatus || initialStatus || "pending", lastKeys };
+  const finalState = { pollCount, finalStatus: finalStatus || initialStatus || "pending", lastKeys };
+  return pollCount >= MAX_POLLS && deadline - Date.now() > 0
+    ? { outcome: "poll_limit", ...finalState }
+    : { outcome: "budget", ...finalState };
 }
 // One /research shot: POST accepts any 2xx with request_id, then poll GET to a terminal state and judge sources[].url.
 async function researchArm(id, body, judge) {
@@ -165,8 +168,12 @@ async function researchArm(id, body, judge) {
       let detail;
       if (polled.outcome === "failed") detail = "research job " + requestId + " ended failed";
       else if (polled.outcome === "timeout") detail = "research poll timed out (" + polled.error + ")";
-      else if (polled.outcome === "unknown") detail = "research poll returned unrecognized status " + polled.finalStatus;
-      else if (polled.outcome === "budget") detail = "research poll budget or poll limit exhausted";
+      else if (polled.outcome === "unknown") {
+        detail = polled.finalStatus === "unknown"
+          ? "research poll returned 2xx without a status"
+          : "research poll returned unrecognized status " + polled.finalStatus;
+      } else if (polled.outcome === "budget") detail = "research poll budget exhausted";
+      else if (polled.outcome === "poll_limit") detail = "research poll limit exhausted";
       else detail = "research poll returned unexpected outcome " + polled.outcome;
       record({ id, status: "INCONCLUSIVE", summary: detail + " after " + polled.pollCount + " poll(s) — finalStatus=" + polled.finalStatus, evidence: partial });
       return;
@@ -193,7 +200,7 @@ const judgeResearchExclude = (urls, sourceCount) => {
   if (judged.status === "INCONCLUSIVE") summary = vacuousSummary(sourceCount, "exclude_domains unchecked");
   else if (judged.status === "LEAK") summary = judged.leaks.length + "/" + urls.length + " research sources in exclude_domains (of " + sourceCount + " sources)";
   else summary = "0/" + urls.length + " research sources in exclude_domains (include_domains is soft, exclude_domains held)";
-  return { ...judged, summary };
+  return { status: judged.status, summary, leaks: judged.leaks };
 };
 const ledger = {
   schema: "anysearch/tavily-domain-probe@3",
