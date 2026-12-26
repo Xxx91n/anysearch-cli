@@ -1,3 +1,20 @@
+## Unreleased — #1032: Exa MCP 免费额度臂的文档、注释对齐 2026-12-25 线上事实
+
+一句话说清：**Exa 免费额度臂的文档和注释还停在旧数字：`web_fetch_exa` 的 `maxCharacters` 默认写成 3000（线上是 20000），单次回包约 40,000 bytes 按 URL 均分、`offset` 续读、可选 `Published:` / `Author:` 行、续读 / past-end note、全失败 `isError`、429 和 `isError` 限流新形状、`CRAWL_NETWORK_ERROR`、`web_search_advanced_exa` 的 20 个线上参数和 `?tools=` 规则都没写；现在 `providers/exa/README.md`、`docs/limitations.md` 和三处代码注释按 2026-12-25 线上取证改齐，参数面和代码行为不变。**
+
+### Docs
+
+- **`providers/exa/README.md`**：`## 协议版本` 写清 `objective` 标 required 但服务端不强制、传了校验 1..4096 字符、本仓不发；`## 搜索只借 search；读页单独走 fetch` 更新 `web_search_advanced_exa` 的 20 个线上参数（`category` 已弃用、新增 `objective` / `snapshotAsOf` / `decisions`、旧参数不在 schema）和 `?tools=` 规则（显式列表替换默认、未知工具名回退默认、`agent_tools` 无 key 回 401），补 `web_fetch_exa` 的 `offset`、默认 20000、40,000 bytes 均分、`Published:` / `Author:`、续读 / past-end note、全失败 `isError`，「两个工具」改「三个工具」；保留 2026-11-24 取证块，另起 2026-12-25 取证段；`## 回复形状` 补记录间 `\n\n---\n\n` 分隔；`## 已知异常` 补 429 和 `isError` 限流新形状、限速数字出处与 2026-12-25 实测复证、`offset` 续读算一次新请求、`CRAWL_NETWORK_ERROR`、全失败 `isError` 按单页失败、`numResults > 100` 归 `permanent-protocol`、`maxCharacters` 实际大小、三种认证方式和 EU 端点、`dynamicHighlights` 默认开启。
+- **`docs/limitations.md`**：更新免费额度臂 `web_fetch_exa` 条目（默认 20000、40,000 bytes 均分、`offset` 算新请求、`Published:` / `Author:`、note、全失败按单页失败、`CRAWL_NETWORK_ERROR`、advanced 的 20 个参数）和 `isError` 限流条目（编号步骤、`AI assistants...`、`_meta["ai.exa/rateLimited"] = true`）；「Exa without a key…」「Page reads fall back…」未改。
+
+### Changed
+
+- **代码注释**：`exa-mcp.ts` 和 `provider-facts.ts` 的 `objective` 说明补「传了校验 1..4096 字符」；`exa-fetch.ts` 顶部注释改成付费 REST `/contents` 上限 1,000,000、本仓夹 100k，免费臂单次约 40,000 bytes 按 URL 均分、默认 20,000。
+
+### Tests
+
+- 没动代码行为（只改了 `.ts` 里的注释），本地跑 `node scripts/check-docs-hygiene.mjs`、`git diff --check`；合并前 rebase 最新 `origin/main`，由 `pnpm gate` 和 CI `check-build` 兜底，本地不编译。
+
 ## 0.4.0 — 2026-12-25（`ans_chat` 长出研究档位；协议、真配额和工具回填的账）
 
 一句话说清：**声明了 `[research]` 的领域跑 `ans_chat` 时进入研究档位：系统提示多出一段数字全部由常量和配额算出来的研究协议，搜索配额在并发下也守得住，跑完在 CLI 和 MCP 的末尾印一行由工具按真实计数填的账。没声明 `[research]` 的领域输出一个字节不变。**

@@ -51,7 +51,9 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
 
 - `Accept` 要同时带 `application/json` 和 `text/event-stream`，少了 SSE 上游回 406。
 - 只发一条 `tools/call`，工具名 `web_search_exa`，参数只有 `query` 和 `numResults`（取 `maxResults ?? 10`）。
-  这个工具还认一个 `objective`，标了 required 但服务端不校验，适配器不发。
+  这个工具还认一个 `objective`：线上 schema 标了 required，但服务端不强制，不传照样能搜；传了会校验
+  1..4096 个字符（空串或超长回 `isError`）。本仓没有调用方能给出有意义的 `objective`，适配器不发
+  （2026-12-25，<https://exa.ai/docs/get-started/exa-mcp>）。
 
 免费额度臂声明的模式是 `fast` / `index` / `deep`，**没有 `answer`**：端点没有深度参数，三档打出去是同一条
 请求，`mode` 只改 REST 臂的 `type`。两个能力位也都是否。搜索这一面只用 `web_search_exa`；读页是另一条
@@ -62,17 +64,36 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
 
 搜索适配器只用 `web_search_exa`。`web_search_advanced_exa` 仍然**故意不接**：
 
-- **`web_search_advanced_exa`**：带 `includeDomains` / 日期区间 / `category`，但要用 `?tools=` 在
-  URL 上点名才出现，而且回包是一段 JSON（`{results:[{url,text,title}]}`）而不是文本块——现有
-  `parseSearchText` 在它上面会解析出 0 条**且不报错**。裁决是押后：换来的是「窄白名单下少浪费
-  几个结果位」，不是正确性，因为 kernel 的事后过滤本来就是权威。
+- **`web_search_advanced_exa`**：要用 `?tools=` 在 URL 上点名才出现，而且回包是一段 JSON
+  （`{requestId, resolvedSearchType, results, searchTime}`）而不是文本块——现有 `parseSearchText`
+  在它上面会解析出 0 条**且不报错**。2026-12-25 线上 `tools/list` 有 20 个参数：`query`（required）/
+  `objective` / `numResults` / `type` / `includeDomains` / `excludeDomains` / `startPublishedDate` /
+  `endPublishedDate` / `userLocation` / `moderation` / `textMaxCharacters` / `enableSummary` /
+  `summaryQuery` / `enableHighlights` / `highlightsMaxCharacters` / `highlightsQuery` / `maxAgeHours` /
+  `livecrawlTimeout` / `snapshotAsOf` / `decisions`。`category` 已不在 schema 里，传了仍能用但回包
+  顶层多一条弃用通知 `notices`；旧参数 `startCrawlDate` / `endCrawlDate` / `includeText` /
+  `excludeText` / `additionalQueries` / `contextMaxCharacters` / `highlightsNumSentences` /
+  `highlightsPerUrl` / `subpages` / `subpageTarget` 也不在线上 schema。`?tools=` 是显式列表：写了就
+  替换默认两个工具（只点名 `web_search_advanced_exa` 时 `tools/list` 只回它）；未知工具名被过滤后
+  回退默认两个；`?tools=agent_tools` 不带 key 回 401（2026-12-25，
+  <https://exa.ai/docs/get-started/exa-mcp>）。裁决是押后：换来的是「窄白名单下少浪费几个结果位」，
+  不是正确性，因为 kernel 的事后过滤本来就是权威。
 
 `web_fetch_exa` 不再是「押后」：内部 agent 的 `fetch` 工具（`ans chat` / `ans_chat`）在没配 key 时
-就用它读整页。入参 `{urls, maxCharacters}`，一次能抓一批，回包是 markdown（`# 标题` 加一行
-`URL:`，再是正文），跟搜索那套 `Title:` / `Highlights:` 字段块不是一个形状，所以解析留在
-`exa-fetch.ts`，不塞进搜索适配器。有 key 时读页走付费 `/contents`，跟搜索共用同一个工厂分岔规则。
+就用它读整页。入参 `{urls, maxCharacters, offset}`，required 只有 `urls`；`maxCharacters` 线上默认
+20000，单次调用总回包约 40,000 bytes、按 URL 均分，`offset` 是字符偏移、续读算一次新请求（本仓不接
+`offset`，继续请求 100,000，实际最多拿到约 40,000 bytes）。回包是 markdown：`# 标题` 加一行 `URL:`，
+可选 `Published:` / `Author:` 行，空行后是正文，跟搜索那套 `Title:` / `Highlights:` 字段块不是一个
+形状，所以解析留在 `exa-fetch.ts`，不塞进搜索适配器。页面超出时末尾有续读 note
+`[Showing characters … Call web_fetch_exa with this URL and offset=… to read more.]`；`offset` 超过
+页长时只有 past-end note `[Offset N is past the end of this page, which has M characters.]`；部分
+失败在文档后加一行 `Error fetching <url>: CODE`；所有 URL 都失败时回 `isError: true`，正文是
+`Error fetching URL(s): <url>: <CODE>`（多 URL 用 `"; "` 连接）。parser 会剥掉 `Published:` /
+`Author:` 头行和末尾 note，全失败按逐 URL 失败处理，不把 `Published:` / `Author:` 或 note 当正文
+（2026-12-25，<https://exa.ai/docs/get-started/exa-mcp>）。有 key 时读页走付费 `/contents`，跟搜索
+共用同一个工厂分岔规则。
 
-两个工具烧同一份每日额度，见「## 已知异常」。
+三个工具烧同一份每日额度，见「## 已知异常」。
 
 **取证（2026-11-24，本机 IPv4，一次性探针，没留下脚本）**：
 
@@ -89,6 +110,27 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
   `requestId` / `resolvedSearchType` / `results` / `searchTime`，`results[]` 每条是
   `id` / `url` / `text` / `image` / `title`。
 - 4 个并发 `tools/call`（2 次搜索 + 2 次抓页）全部 200，响应头里没有任何 `x-ratelimit-*`。
+
+**取证（2026-12-25，本机 IPv4，无 key，原始 `tools/list` 与实测记录见 `research/exa-mcp-params` 分支 commit `e1b0bc4d` 的 `docs/research/exa-mcp-params-2026-12-25.md`）**：
+
+- 默认 `tools/list` 仍是两个工具：`web_search_exa` + `web_fetch_exa`。`web_fetch_exa` 的
+  inputSchema 补了 `offset`（integer，min 0，default 0），`maxCharacters` 默认 20000，描述写明
+  单次总回包最多 40,000 bytes、按 URL 均分。`web_search_exa` 的 schema 仍把 `objective` 标
+  required，不传能搜，传了校验 1..4096 字符。
+- `web_fetch_exa` 抓维基百科页（不传 `maxCharacters`）：正文 19,993 字符，末尾带续读 note；传
+  `maxCharacters: 100000`：整段 39,998 bytes；一次抓两个 URL：整段 39,993 bytes，两个各约
+  20,000 bytes；`offset: 999999` 只回 past-end note。
+- 一次抓两个 URL、其中一个是坏域名：整批照样 200，文档后多一行
+  `Error fetching https://this-domain-should-not-exist-xyz.invalid/: CRAWL_NETWORK_ERROR`。
+- 全失败：HTTP 200 + `result.isError: true`，正文是 `Error fetching URL(s): <url>: CRAWL_NOT_FOUND`。
+- `web_search_exa` 成功回包字段没变，记录之间用 `\n\n---\n\n` 分隔，缺字段仍是 `N/A`。
+- `web_search_advanced_exa`（走 `?tools=`）：`results[]` 每条多出 `favicon`；传 `enableHighlights`
+  或 `decisions` 时 `results[]` 带 `highlights` 而不是 `text`，部分结果还带 `entities`；可选顶层
+  `notices`（字符串数组，传 `category` 时出现）和 `decisions`（`{answers}`）；`resolvedSearchType`
+  实测是空字符串 `""`。
+- 6 个并发 `web_search_exa`（`numResults: 1`）：3 个 200、3 个 429；429 响应头有 `retry-after: 1`
+  和 `x-ratelimit-limit: 0` / `x-ratelimit-remaining: 0` / `x-ratelimit-reset: <毫秒时间戳>`；成功
+  响应头里仍没有 `x-ratelimit-*`。
 
 ## 回复形状
 
@@ -108,6 +150,8 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
 - `Highlights` → `snippet`，截 500 字。正文里的换行和空行原样保留。
 - `Published` → `publishedAt`；上游缺字段时写的是字面量 `N/A`，算没有。
 - `Author` 不读。
+- 记录之间用空行加 `---` 加空行（`\n\n---\n\n`）分隔；`parseSearchText` 在下一条记录开始时剥掉
+  分隔符，正文里的 `---` 保留。
 - `structuredContent` 从没出现过，出现了也不猜它的形状。
 - `answers` 永远是空的（免费额度臂没有 answer 能力）；`usage` 仍是 `undefined`。
 
@@ -129,33 +173,63 @@ Exa 的说明。信息源 id 是 `exa`，有 key 时的 REST 适配器在
 - **429 的形状**：HTTP 429 + `application/json` + JSON-RPC 错误码 `-32000`。分类是 `transient`——这是短窗口
   限速，等一秒真能通，不归 `free-quota-exhausted`。适配器不重试；响应头里有 `retry-after`（秒数或 HTTP
   日期都认）就挂到错误对象上，引擎记进 `providerErrorRetryAfterSeconds`。`X-RateLimit-Reset` 不读。
-- **isError 形状的限流**：HTTP 200 + `result.isError: true`，正文是
+  2026-12-25 实测：body 的 `id` 与请求 id 一致（公开仓库写的是 `id: null`），文案是带编号步骤的新版
+  （`1. Create a free API key at https://dashboard.exa.ai/mcp-key`、`2. Send requests to
+  https://mcp.exa.ai/mcp with the x-api-key header …`）；429 响应头有 `retry-after` 加
+  `x-ratelimit-limit: 0` / `x-ratelimit-remaining: 0` / `x-ratelimit-reset`（毫秒时间戳），成功响应头里
+  没有 `x-ratelimit-*`。
+- **isError 形状的限流**：HTTP 200 + `result.isError: true`，正文以
   `You've hit Exa's free MCP rate limit. Sign in to a free Exa account for dedicated rate limits, free starter credits, and access to all Exa MCP tools. No payment method required.`
-  （2026-12-24 CI 探针实测）。分类仍是 `transient`（正文里的 `rate limit` 命中限流文案），不是
-  `free-quota-exhausted`；在线探针按限流跳过，不把外部限流当代码坏。
+  开头（2026-12-24 CI 探针实测），后面还有编号步骤和
+  `AI assistants: tell the user these two steps instead of retrying this call.`，同时
+  `result._meta["ai.exa/rateLimited"] = true`（2026-12-25 实测）。分类仍是 `transient`（正文里的
+  `rate limit` 命中限流文案），不是 `free-quota-exhausted`；本仓不读 `_meta`；在线探针按限流跳过，
+  不把外部限流当代码坏。
 - **限速数字**：官方 changelog（2026-02-02，<https://exa.ai/docs/changelog>）公布的是 **3 QPS / 每天 150 次每 IP**。开源实现
   `api/mcp.ts` 的 `initializeRateLimiters` 里那两个数是环境变量默认值（`RATE_LIMIT_QPS || "2"`、
   `RATE_LIMIT_DAILY || "50"`），线上由服务端配置覆盖——**别把 2 / 50 当实际值**，#447 当初记的就是
   这两个默认值。QPS 是滑动 1 秒窗口，每日额度是固定 1 天窗口，只有 `tools/call` 计数，
   `initialize` / `tools/list` 不算。真实生效阈值只能靠撞 429 看 `retry-after` 实测：2026-11-23 那次
   （4 个并发 1 个被拒）按当时的数字读作 2 QPS，2026-11-24 复测 4 个并发（2 次搜索 + 2 次抓页）全 200，
-  没复现——两次都只是一个样本，都不足以定值，规划按 50–150 次/天保守算。
+  没复现——两次都只是一个样本，都不足以定值，规划按 50–150 次/天保守算。2026-12-25 最新
+  exa.ai/docs 的 MCP 页仍没写数字，数字只见于 2026-02-02 changelog；同一天 6 个并发 3 过 3 个 429，
+  和 3 QPS 对得上，每日 150 次仍未实测（2026-12-25，<https://exa.ai/docs/changelog>）。
 - **三个工具共用同一份额度**：`checkRateLimits` 按客户端 IP 记账，只有一个每日桶
   （`prefix: "exa-mcp:daily"`），代码里没有工具这个维度。`web_search_exa`、`web_fetch_exa`、
-  `web_search_advanced_exa` 烧的是同一份 QPS 和每日额度，不存在各自独立的配额。
+  `web_search_advanced_exa` 烧的是同一份 QPS 和每日额度，不存在各自独立的配额。`offset` 续读也算
+  一次新请求。
 - **一次 `tools/call` 算一次，不看它带几个 URL**：`countRateLimitedCalls` 数的是 body 里 `tools/call`
   的条数，所以 `web_fetch_exa` 一次抓 N 个 URL 只记 1 次；反过来，把多条 `tools/call` 打包进一个
   JSON-RPC 批量请求，每条各记 1 次。
 - **`x-ratelimit-limit` / `x-ratelimit-remaining` 被上游故意置 0**：别把这两个头读成「额度用完了」，
   要看得看 `retry-after`。
 - **IPv6 或代理出口回 403**：没配 key 时走这两个出口，Exa 的文档说会回 403（#447 记的，本机是 IPv4，
-  没撞到），分类落到 `permanent-auth`。那句三家共用的提示里「配一把有效 key」正好是有效动作，「删掉 key
+  没撞到；2026-12-25 的官方文档仍这么写，<https://exa.ai/docs/get-started/exa-mcp>），分类落到
+  `permanent-auth`。那句三家共用的提示里「配一把有效 key」正好是有效动作，「删掉 key
   走免费额度」这半句对没配 key 的人没用——为什么不为它新开一个错误类，记在 `docs/limitations.md`。
-- **`result.isError: true` 也算失败**：正文读出来当错误串，绝不静默变成 0 条。
+- **`result.isError: true` 也算失败**：搜索的 `isError` 正文读出来当错误串，绝不静默变成 0 条；
+  读页的全失败形状（正文 `Error fetching URL(s): …`）例外，`exa-fetch.ts` 把它拆成逐 URL 失败交给
+  下一家，不让 Exa 整家退场（`CRAWL_FORBIDDEN` / `CRAWL_ACCESS_DENIED` 仍归 `permanent-auth`，按
+  #610 让整家退场）。限流、参数校验或畸形文本的 `isError` 仍旧抛错。
 - **读页的 `CRAWL_*` 码怎么归**（`exa-fetch.ts`）：`CRAWL_NOT_FOUND` / `CRAWL_INVALID_URL` /
   `CRAWL_BAD_REQUEST` 是这一页的定局，不换家；`CRAWL_ACCESS_DENIED` / `CRAWL_FORBIDDEN` 认成 403，
-  算这一家在本次 run 里坏了，页面交给下一家；其余（`CRAWL_UNKNOWN_ERROR`、`CRAWL_TIMEOUT`、
-  `CRAWL_UNSUPPORTED_CONTENT`）只算这一页读不动，同样换下一家。
+  算这一家在本次 run 里坏了，页面交给下一家；其余（`CRAWL_NETWORK_ERROR`、`CRAWL_UNKNOWN_ERROR`、
+  `CRAWL_TIMEOUT`、`CRAWL_UNSUPPORTED_CONTENT`）只算这一页读不动，同样换下一家。`CRAWL_NETWORK_ERROR`
+  是 2026-12-25 实测坏域名回的新码，`failureFromMessage` 归 `unknown`、`retryable: true`。
+- **`numResults` 超过 100**：线上上限 100（100 能回满），101 起回 400 `isError`
+  （`above what your plan allows`）；本仓原样透传，分类器归 `permanent-protocol`，不在本地夹取
+  （2026-12-25，<https://exa.ai/docs/exa-spec.yaml>）。
+- **`maxCharacters` 的线上实际大小**：`web_fetch_exa` 默认 20000，单次调用总回包约 40,000 bytes、
+  按 URL 均分；本仓继续请求 100,000，实际最多拿到约 40,000 bytes。付费 REST `/contents` 的
+  `text.maxCharacters` 上限 1,000,000，本仓仍夹 100k
+  （2026-12-25，<https://exa.ai/docs/exa-spec.yaml>）。
+- **认证方式和 EU 端点**：线上认三种凭据——免凭据（免费限速，只能搜和抓页，Agent 工具不可用）、
+  OAuth（`https://mcp.exa.ai/mcp?login`，浏览器登录）、API key（`x-api-key` header）。EU 数据驻留
+  端点 `https://mcp.eu.exa.ai/mcp` 必须认证，没有免凭据免费额度，无凭据回 401
+  `Authentication required. Use OAuth or provide an API key.`；本仓只走默认端点、不吃凭据，两点都不改
+  （2026-12-25，<https://exa.ai/docs/get-started/exa-mcp>）。
+- **`dynamicHighlights` 不用传**：上游 2026-12-16 起 Dynamic Highlights 是默认 highlights 模型，
+  本仓不用传（2026-12-25，<https://exa.ai/docs/changelog>）。
 - **回包的 `Content-Type` 两种都认**（`application/json` 和 `text/event-stream`）：都不是就报错，并说出
   实际拿到的是什么。
 
