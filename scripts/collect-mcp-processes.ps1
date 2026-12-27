@@ -308,7 +308,7 @@ function Test-OneMcpProcess($Proc) {
   if ($name -match '(?i)^1mcp(?:[-.].*)?(?:\.exe)?$') { return $true }
   $cl = [string]$Proc.CommandLine
   if ([string]::IsNullOrEmpty($cl)) { return $false }
-  return ($cl -match '(?i)(?:^|[\s"\\/])1mcp(?:[-.][^\s"]*)?(?:\.exe)?(?=$|[\s"])')
+  return ($cl -match '(?i)(?:^|[\s"\\/])1mcp(?:[-.][^\s"\\/]*)?(?:\.exe)?(?=$|[\s"])')
 }
 
 function Test-CliRoot([string]$Root) {
@@ -717,6 +717,10 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
     $copyDb = Join-Path $tempDir 'ans.db'
     $copied = $false
     for ($attempt = 0; $attempt -lt 2 -and -not $copied; $attempt++) {
+      foreach ($suffix in @('', '-wal', '-shm')) {
+        $tmp = $copyDb + $suffix
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+      }
       $before = @{}
       foreach ($suffix in @('', '-wal', '-shm')) {
         $src = $dbPath + $suffix
