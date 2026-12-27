@@ -59,8 +59,10 @@ expect(envFile, envFile === "read [path] failed", "an .env file ends the path");
 
 const envKept = redactSecrets("ANS_LLM_CONTEXT_WINDOW must be a positive integer", { keepEnvNames: true });
 expect(envKept, envKept.includes("ANS_LLM_CONTEXT_WINDOW"), "keepEnvNames: an actionable setting survives");
-const anysearchKept = redactSecrets("ANYSEARCH_MODEL_CACHE is not writable", { keepEnvNames: true });
-expect(anysearchKept, anysearchKept.includes("ANYSEARCH_MODEL_CACHE"), "keepEnvNames: ANYSEARCH_* names survive too");
+const ansModelCacheKept = redactSecrets("ANS_MODEL_CACHE is not writable", { keepEnvNames: true });
+expect(ansModelCacheKept, ansModelCacheKept.includes("ANS_MODEL_CACHE"), "keepEnvNames: ANS_MODEL_CACHE survives");
+const anysearchKept = redactSecrets("ANYSEARCH_ENDPOINT_URL is not set", { keepEnvNames: true });
+expect(anysearchKept, anysearchKept.includes("ANYSEARCH_ENDPOINT_URL"), "keepEnvNames: long ANYSEARCH_* names survive the 20+ rule");
 const envDefault = redactSecrets("ANS_LLM_CONTEXT_WINDOW must be a positive integer");
 expect(envDefault, !envDefault.includes("ANS_LLM_CONTEXT_WINDOW"),
   "the default still treats a 20+ run as key-shaped");

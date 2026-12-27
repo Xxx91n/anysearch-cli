@@ -2,8 +2,12 @@
   "$schema": "https://turbo.build/schema.json",
   // c8 (coverage lane) sets NODE_V8_COVERAGE per run; without pass-through,
   // strict env mode drops it for tasks and the lcov comes out empty.
+  // ANS_MODEL_CACHE is kept by the pre-push gate's makeTestHome() so
+  // summary-rebuild-mcp.test.ts M5 can run without downloading a model;
+  // strict env mode would drop it before the test process sees it.
   "globalPassThroughEnv": [
-    "NODE_V8_COVERAGE"
+    "NODE_V8_COVERAGE",
+    "ANS_MODEL_CACHE"
   ],
   "tasks": {
     "build": {

@@ -2,6 +2,8 @@
 // The real-model (network) path lives in test/online/embedding.online.ts, which the default
 // `test` glob (**/*.test.ts|mjs) deliberately does NOT match - see package.json test:online.
 import assert from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   embedText,
   cosineSimilarity,
@@ -113,8 +115,9 @@ async function main(): Promise<void> {
   assert.ok(r instanceof Float32Array, "healthy extractor returns a vector");
 
   // 6. the product's layout root reaches the model cache, and the explicit
-  //    env var still wins over it
+  //    env var still wins over it; the old ANYSEARCH_MODEL_CACHE name is ignored
   __resetEmbeddingState();
+  delete process.env.ANS_MODEL_CACHE;
   delete process.env.ANYSEARCH_MODEL_CACHE;
   setModelCacheDir("/layout/root/models");
   const envStub: { env: { cacheDir?: string } } = { env: {} };
@@ -123,12 +126,20 @@ async function main(): Promise<void> {
     "the handed-in layout root must become the model cache dir");
 
   __resetEmbeddingState();
-  process.env.ANYSEARCH_MODEL_CACHE = "/explicit/models";
+  process.env.ANS_MODEL_CACHE = "/explicit/models";
   setModelCacheDir("/layout/root/models");
   const envStub2: { env: { cacheDir?: string } } = { env: {} };
   __configureEnvForTest(envStub2);
   assert.strictEqual(envStub2.env.cacheDir, "/explicit/models",
-    "ANYSEARCH_MODEL_CACHE must win over the layout root");
+    "ANS_MODEL_CACHE must win over the layout root");
+  delete process.env.ANS_MODEL_CACHE;
+
+  __resetEmbeddingState();
+  process.env.ANYSEARCH_MODEL_CACHE = "/old/models";
+  const envStub3: { env: { cacheDir?: string } } = { env: {} };
+  __configureEnvForTest(envStub3);
+  assert.strictEqual(envStub3.env.cacheDir, join(homedir(), ".ans", "models"),
+    "ANYSEARCH_MODEL_CACHE must be ignored, with no fallback");
   delete process.env.ANYSEARCH_MODEL_CACHE;
 
   __resetEmbeddingState();

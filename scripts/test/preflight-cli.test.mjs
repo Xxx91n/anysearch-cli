@@ -329,7 +329,7 @@ test("a budget past the timer's ceiling stops the push", () => {
 
 test("a run gives the child a throwaway home and leaves the operator's home alone", async () => {
   const operatorHome = mkdtempSync(join(tmpdir(), "ans-preflight-operator-"));
-  const operatorDb = join(operatorHome, "anysearch.db");
+  const operatorDb = join(operatorHome, "ans.db");
   try {
     await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: (bin) => writeLeakyPnpm(bin, 0) }, ({ root, bin }) => {
       // Two runs in a row, like the ticket's acceptance: neither may write into
@@ -405,7 +405,7 @@ const REPOSITORY_POINTERS = {
 
 test("a run does not hand the suite the caller's repository pointers", async () => {
   const names = Object.keys(REPOSITORY_POINTERS);
-  await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: (bin) => writeRepoProbePnpm(bin, names) }, ({ root, bin }) => {
+  await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: (bin) => writeEnvProbePnpm(bin, names) }, ({ root, bin }) => {
     const result = runCliIn(root, bin, [], { overrides: REPOSITORY_POINTERS });
     assert.equal(result.status, 0, result.stderr);
     for (const name of names) {
@@ -413,6 +413,56 @@ test("a run does not hand the suite the caller's repository pointers", async () 
     }
   });
 });
+
+// ANS_MODEL_CACHE is the one ANS_* key the gate keeps: summary-rebuild-mcp's
+// M5 needs an explicit model cache to run without downloading a model, so
+// stripping it would leave M5 skipped on every pre-push and --full run.
+test("a run keeps ANS_MODEL_CACHE for the suite and drops the other ANS_* keys", async () => {
+  const names = ["ANS_MODEL_CACHE", "ANS_DB_PATH", "ANS_PI_SESSION_DIR"];
+  const overrides = {
+    ANS_MODEL_CACHE: "/explicit/models",
+    ANS_DB_PATH: "/elsewhere/ans.db",
+    ANS_PI_SESSION_DIR: "/elsewhere/sessions",
+  };
+  await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: (bin) => writeEnvProbePnpm(bin, names) }, ({ root, bin }) => {
+    const result = runCliIn(root, bin, [], { overrides });
+    try {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(
+        result.stdout,
+        /^ANS_MODEL_CACHE=\[\/explicit\/models\]\r?$/m,
+        `ANS_MODEL_CACHE did not reach the suite: ${result.stdout}`,
+      );
+      for (const name of ["ANS_DB_PATH", "ANS_PI_SESSION_DIR"]) {
+        assert.match(result.stdout, new RegExp(`^${name}=\\[\\]$`, "m"), `${name} reached the suite`);
+      }
+    } finally {
+      dropLeftoverHome(result);
+    }
+  });
+});
+
+// Windows env names are case-insensitive, so a lowercase ans_model_cache is the
+// same key as ANS_MODEL_CACHE and must be kept too.
+test("a run keeps a lowercase ans_model_cache on Windows", { skip: process.platform !== "win32" }, async () => {
+  const names = ["ANS_MODEL_CACHE", "ANS_DB_PATH"];
+  const overrides = { ans_model_cache: "/lowercase/models", ans_db_path: "/elsewhere/ans.db" };
+  await withWorkspace({ changed: "apps/dsh-plugin/src/index.ts", pnpm: (bin) => writeEnvProbePnpm(bin, names) }, ({ root, bin }) => {
+    const result = runCliIn(root, bin, [], { overrides });
+    try {
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(
+        result.stdout,
+        /^ANS_MODEL_CACHE=\[\/lowercase\/models\]\r?$/m,
+        `lowercase ans_model_cache did not reach the suite: ${result.stdout}`,
+      );
+      assert.match(result.stdout, /^ANS_DB_PATH=\[\]\r?$/m, `lowercase ans_db_path reached the suite: ${result.stdout}`);
+    } finally {
+      dropLeftoverHome(result);
+    }
+  });
+});
+
 test("a red run keeps the test home and prints where it is", async () => {
   await withWorkspace({ pnpm: (bin) => writeLeakyPnpm(bin, 1) }, ({ root, bin }) => {
     const result = runCliIn(root, bin, ["--full"]);
@@ -1073,6 +1123,12 @@ function gateEnv(bin, overrides) {
   // A developer who exported a version override would steer the node gate in
   // every case here; the case that wants it passes it through overrides.
   delete env.PREFLIGHT_NODE_VERSION;
+  // A developer who exported a model cache path would steer the cases that
+  // assert the gate keeps ANS_MODEL_CACHE and drops other ANS_* keys; those
+  // cases pass it through overrides. Windows env names are case-insensitive.
+  for (const key of Object.keys(env)) {
+    if (/^ans_model_cache$/i.test(key)) delete env[key];
+  }
   if (overrides) Object.assign(env, overrides);
   return env;
 }
@@ -1416,9 +1472,9 @@ function turboEntry() {
   return existsSync(entry) ? entry : null;
 }
 
-// A stand-in pnpm that reports which repository pointers it inherited, so the
-// test can prove the gate dropped them.
-function writeRepoProbePnpm(bin, names) {
+// A stand-in pnpm that reports which environment variables it inherited, so
+// the test can prove the gate dropped or kept them.
+function writeEnvProbePnpm(bin, names) {
   const sh = [
     "#!/bin/sh",
     ...names.map((name) => `echo "${name}=[\${${name}:-}]"`),
