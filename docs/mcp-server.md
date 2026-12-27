@@ -91,9 +91,8 @@ by the ans-mcp release that introduced it; an older ans-mcp ignores it, so
 update the dsh adapter and the ans-mcp server together. The project index is
 never widened on its own.
 
-The cross-project list lives only in the user-level `config.toml` (current
-layout `~/.ans/config.toml`, old layout `~/.anysearch-cli/config.toml`) under
-`[recall].projects`:
+The cross-project list lives only in the user-level `config.toml`
+(`~/.ans/config.toml`) under `[recall].projects`:
 
 ```toml
 [recall]
@@ -928,7 +927,7 @@ file's definition and protection, `docs/ans-layout.md` its position.
 | Variable | Used by | Effect |
 |----------|---------|--------|
 | `ANS_DOMAIN` | engine construction | Selects the current domain (TOML allowlist + provider set). When unset, falls back to the persisted selection in `~/.ans/config.env` (if any); an explicitly empty `ANS_DOMAIN=""` means no domain and does not read the file. When a declared domain is missing, invalid, or broken, startup stops with `DomainConstraintError` instead of falling back to unfiltered search. Snapshotted at startup. |
-| `ANS_DB_PATH` | engine construction | Store path; default `~/.ans/anysearch.db`. The directory and DB get owner-only permissions when created (best-effort). |
+| `ANS_DB_PATH` | engine construction | Store path; default `~/.ans/ans.db`. The directory and DB get owner-only permissions when created (best-effort). |
 | `ANS_DOMAINS_DIR` | engine construction | Extra directory of domain TOMLs, prepended to the default search chain. Snapshotted at startup. |
 | `EXA_API_KEY` / `TAVILY_API_KEY` / `ANYSEARCH_API_KEY` | provider adapters | Per-provider keys. All three search on the provider's free quota when one is absent; Exa then switches to its own MCP endpoint. An env key is a startup snapshot (a change needs a restart); a key in the user credential file is reread before every search (#715). |
 | `ANYSEARCH_ENDPOINT` | anysearch adapter | Upstream MCP endpoint override (default `https://api.anysearch.com/mcp`). A value ending in `/v1/search` is rewritten to `<base>/mcp` once per process with a stderr warning. Snapshotted at startup. |

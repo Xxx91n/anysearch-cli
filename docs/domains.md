@@ -7,7 +7,7 @@ A domain is a TOML file that controls which search providers run, which hostname
 Every entry point (CLI and MCP) searches the same directory chain in order, and the first matching `<name>.toml` wins:
 
 1. `ANS_DOMAINS_DIR` — an explicit directory of `<name>.toml` files, if set.
-2. `<project>/.ans/domains/` — project-local domain files. If an older `<project>/domains/` directory exists and `<project>/.ans/domains/` does not yet exist, AnySearch still reads it until the next CLI run in that project moves it into `.ans/` (see [ans-layout.md](ans-layout.md)).
+2. `<project>/.ans/domains/` — project-local domain files.
 3. Built-in domains shipped with AnySearch (`default`, `docs`, `research`). Inside a source checkout, the repository root `domains/` takes precedence over the built package copy so edits take effect immediately.
 
 ## Selecting and Switching Domains
@@ -136,5 +136,5 @@ Because `ans recommend` only sees `name` and `description`, vague descriptions s
 - [rag-adapters.md](rag-adapters.md) — configuring `[rag] adapter` (`none`, `note`, or `fts`) per domain.
 - [vertical-domains.md](vertical-domains.md) — AnySearch's separate vertical-routing axis (`--vertical-domain` and `[sources] vertical`).
 - [mcp-server.md](mcp-server.md) — MCP tool arguments, report envelopes, and environment variables.
-- [ans-layout.md](ans-layout.md) — `.ans` directory layout and project `domains/` migration.
+- [ans-layout.md](ans-layout.md) — `.ans` directory layout.
 - [limitations.md](limitations.md) — known limits across providers, filtering, and exit behavior.

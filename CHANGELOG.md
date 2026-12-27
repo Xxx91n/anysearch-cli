@@ -17,6 +17,18 @@
 ### Changed
 
 - **发布治理：** `docs/publishing.md` 补上 bump 时刻与 tag 时刻两套机器检查、`git tag -a` 要求和错 tag 的处理；`docs/agents/gate-rules.md` 记下两条 `v*` tag ruleset 决策（`v* tag creation` 只限制创建、bypass 仅维护者 `Xxx91n`；`v* tag immutability` 禁止 update / deletion / force push、无 bypass），ruleset 管身份与不可变性、CI 管语义；`tagVersionProblem` 不再建议移动 tag，改为提示 tag 已创建不可移动，并按版本方向给出出路：根版本领先时保留根版本并打它的新 tag；tag 版本领先时把根版本改到 tag 的版本，或从 tag 版本 bump patch 后打新 tag。
+- **数据文件名和模型缓存变量改名（破坏性变更）**：`~/.ans/anysearch.db` → `~/.ans/ans.db`；Antigravity 钩子暂存文件 `anysearch-pending.jsonl` → `ans-pending.jsonl`；Antigravity 规则兜底文件 `anysearch.mdc` → `ans.mdc`；模型缓存目录覆盖变量 `ANYSEARCH_MODEL_CACHE` → `ANS_MODEL_CACHE`。派生文件名（迁移前备份、快照、SQLite sidecar）跟着主名一起变。旧名字一律不读、不兼容、不迁移、不自动删：旧 `~/.ans/anysearch.db` 存在时下次运行直接新建 `ans.db`；旧 `~/.anysearch` / `~/.anysearch-cli` / `<project>/.anysearch` / `<project>/.anysearch-cli` / `<project>/domains/` 原样留在盘上但被忽略；旧 `~/.anysearch-cli/config.toml` 不再读（现行 `~/.ans/config.toml` 不变，里面的 `env_key` 照旧生效）。
+- **保留 #310 的旧库 schema 迁移前备份**：旧 schema 的库打开前仍会生成 `<dbPath>.pre-migration.db` + 同名 `.json` 记录，`ans doctor` 仍显示「库布局 / 迁移前备份」，`ans upgrade prune` 真删前仍拍带时间戳快照。它守的是 schema 迁移，不是文件名迁移。
+- **现行文档同步新名字和新边界**：现行文档、中英 README 和 `apps/plugin/AGENTS.md` 的旧名和旧路径句一并改掉，`docs/ans-layout.md` 删掉旧目录搬迁三节并重写 `## Scope Notes and Breaking Change`；历史记录和本文件旧条目未改。
+
+### Removed
+
+- **#323 旧目录/旧路径兼容**：`ans-layout.ts` 的启动搬迁、`ans-paths.ts` 和 `scripts/ans-home.mjs` 的旧目录读回退、`<project>/domains/` 读回退全部删掉；`~/.ans/.layout.json` 不再写也不再读。
+
+### Known limits
+
+- 不做向下兼容，也不提供迁移命令：旧数据库、旧暂存文件、旧规则文件和旧环境变量都当没看见；要留数据就手动搬到新名字或新目录，不要就手动删。
+- 回退旧版本会读不到改名后的数据（单向）。
 
 ## Unreleased — #1024: Tavily 参数文档与代码参数对齐 2026-12-25 官方文档（调研归档 + registry + CHANGELOG）
 

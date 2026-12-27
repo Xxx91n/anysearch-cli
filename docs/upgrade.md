@@ -170,7 +170,7 @@ Shared flags on `ans upgrade`:
 - `--prefix <dir>`: npm global prefix override for `install` (defaults to asking `npm`).
 - `--apply`: execute the removal plan for `install`.
 - `--json`: machine-readable output.
-- `--db <path>`: persistent store path override (defaults to `ANS_DB_PATH`, then `~/.ans/anysearch.db`).
+- `--db <path>`: persistent store path override (defaults to `ANS_DB_PATH`, then `~/.ans/ans.db`).
 
 Exit codes: `0` ready / drained / switch verified / admission open; `1` open tasks remain, admission closed, disk version unchanged, or unrecognized bin target (`blocked`); `2` usage error.
 
