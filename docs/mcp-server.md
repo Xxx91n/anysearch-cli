@@ -762,7 +762,7 @@ tells servers to use explicit, server-minted handles (SEP-2567).
 - The handle is **not** a security boundary. The store is the isolation unit.
   A client that can reach the server can already
   read the store-level research archive.
-- Memory writes start in the background during the turn. Consolidation state
+- Memory writes start in the background while a call runs. Consolidation state
   is awaited; the L1 rolling summary and L2 recall start fire-and-forget (each
   summary call is bounded by the 90 s summary budget), but the response waits
   for `flush()` to drain them before it returns. A drain failure is ignored so

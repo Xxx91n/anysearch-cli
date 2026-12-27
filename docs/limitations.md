@@ -302,7 +302,7 @@
   empty. A supplied handle is **not** a security boundary. The store is the
   boundary (#130), and a client that can reach the server can
   already read the store-level research archive.
-- **`ans_chat` restore points start in the background during a turn (#132)** —
+- **`ans_chat` restore points start in the background while a chat call runs (#132)** —
   the handle guarantees session identity, not write timing. `consolidation_state`
   is awaited; `rolling_summary` / `l2_recall` start fire-and-forget (each summary
   call is bounded by the 90 s summary budget). The MCP response waits for

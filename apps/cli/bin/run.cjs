@@ -34,23 +34,30 @@ function printVersion(info) {
   process.stdout.write(info.version + "\n");
 }
 
+/** Answer the product-level --installation / --version queries before loading an entry. */
+function handleProductQuery(root, role, arg) {
+  if (arg === "--installation") {
+    printInstallation(root, role, readBuildInfo(root));
+    return true;
+  }
+  if (arg === "--version" || arg === "-v") {
+    printVersion(readBuildInfo(root));
+    return true;
+  }
+  return false;
+}
+
 /**
  * Route `ans mcp ...` to the MCP entry in this process.
  *
  * Design: `ans mcp` is the MCP entry, not a CLI command. Handling it here
  * avoids loading the CLI bundle and spawning a second Node process. The
- * product-level queries keep their `ans-mcp` answers; every other argument is
- * left for the MCP entry's own parser.
+ * product-level queries keep their `ans-mcp` answers when used alone; every
+ * other argument is left for the MCP entry's own parser so unknown flags still
+ * fail with exit 2.
  */
 async function startMcp(root, args) {
-  if (args[0] === "--installation") {
-    printInstallation(root, "ans-mcp", readBuildInfo(root));
-    return;
-  }
-  if (args[0] === "--version" || args[0] === "-v") {
-    printVersion(readBuildInfo(root));
-    return;
-  }
+  if (args.length === 1 && handleProductQuery(root, "ans-mcp", args[0])) return;
   rehydrateConfigEnv(process.env);
   // Drop the `mcp` subcommand token so the MCP entry sees its own argv.
   process.argv.splice(2, 1);
@@ -58,7 +65,7 @@ async function startMcp(root, args) {
 }
 
 /** Start one entry or report its build and installation before loading it. */
-async function start(role) {
+async function start(role, mcpRoute) {
   const [major, minor] = process.versions.node.split(".").map(Number);
   if (major < 22 || (major === 22 && minor < 19)) {
     throw new Error("AnySearch needs Node 22.19.0 or newer; running " + process.versions.node + ".");
@@ -66,25 +73,17 @@ async function start(role) {
   const root = resolve(__dirname, "..");
   const target = targets[role];
   if (!target) throw new Error("Unknown AnySearch entry: " + role);
-  if (role === "ans" && process.argv[2] === "mcp") {
+  if (mcpRoute) {
     return startMcp(root, process.argv.slice(3));
   }
-  const arg = process.argv[2];
-  if (arg === "--installation") {
-    printInstallation(root, role, readBuildInfo(root));
-    return;
-  }
-  if (arg === "--version" || arg === "-v") {
-    printVersion(readBuildInfo(root));
-    return;
-  }
+  if (handleProductQuery(root, role, process.argv[2])) return;
   await import(pathToFileURL(resolve(root, target)).href);
 }
 
 module.exports = function run(role) {
   const mcpRoute = role === "ans" && process.argv[2] === "mcp";
   const effectiveRole = mcpRoute ? "ans-mcp" : role;
-  start(role).catch((error) => {
+  start(role, mcpRoute).catch((error) => {
     process.stderr.write(effectiveRole + ": " + error.message + "\n");
     // Preserve the host hook contract even when startup fails before the
     // adapter loads. CLI and service entry failures must still be nonzero.
