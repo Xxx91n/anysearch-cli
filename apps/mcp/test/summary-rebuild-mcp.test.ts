@@ -333,11 +333,11 @@ const roots: string[] = [];
 
 // #322: M5 is the only case that needs a real `fts` recall, whose vector arm
 // loads a local embedding model. Use ONLY a cache the operator explicitly points
-// at with ANYSEARCH_MODEL_CACHE. Never fall back to ~/.ans/models: probing
+// at with ANS_MODEL_CACHE. Never fall back to ~/.ans/models: probing
 // the real home made "M5 ran or skipped" depend on whatever this machine happened
 // to have downloaded, and quietly borrowed operator data. With no explicit env
 // var, M5 is skipped loudly below — an honest skip, not a silent pass.
-const MODEL_CACHE_DIR = process.env.ANYSEARCH_MODEL_CACHE?.trim();
+const MODEL_CACHE_DIR = process.env.ANS_MODEL_CACHE?.trim();
 const MODEL_CACHE_AVAILABLE = MODEL_CACHE_DIR ? existsSync(join(MODEL_CACHE_DIR, "Xenova")) : false;
 
 function makeRoot(name: string): string {
@@ -348,7 +348,7 @@ function makeRoot(name: string): string {
 
 function makeEnv(root: string, ragAdapter: "none" | "fts" = "none"): Record<string, string> {
   const env: Record<string, string> = {
-    ANS_DB_PATH: join(root, "anysearch.db"),
+    ANS_DB_PATH: join(root, "ans.db"),
     ANS_PI_SESSION_DIR: join(root, "pi"),
     ANS_DOMAINS_DIR: domainDir(root, ragAdapter),
     USERPROFILE: root,
@@ -363,9 +363,9 @@ function makeEnv(root: string, ragAdapter: "none" | "fts" = "none"): Record<stri
   };
   // #322: HOME is a temp dir, so a model cache found under the real profile is
   // never borrowed. Only pass through the cache the operator explicitly set in
-  // ANYSEARCH_MODEL_CACHE; otherwise M5 is skipped loudly by the caller. A test
+  // ANS_MODEL_CACHE; otherwise M5 is skipped loudly by the caller. A test
   // that would need a network download to run is not a test that ran.
-  if (MODEL_CACHE_AVAILABLE && MODEL_CACHE_DIR) env.ANYSEARCH_MODEL_CACHE = MODEL_CACHE_DIR;
+  if (MODEL_CACHE_AVAILABLE && MODEL_CACHE_DIR) env.ANS_MODEL_CACHE = MODEL_CACHE_DIR;
   return env;
 }
 
@@ -405,7 +405,7 @@ endpointUrl = "http://127.0.0.1:" + addr.port + "/v1";
 for (const mode of ["complete", "no-source", "no-task"] as const) {
   const root = makeRoot("legacy-" + mode);
   const sessionId = "mcp-legacy-" + mode;
-  const dbPath = join(root, "anysearch.db");
+  const dbPath = join(root, "ans.db");
   const { anchorId } = await seedSuspendedSummary(dbPath, sessionId, mode);
   const change = "Correction to what I asked: I need the weekEND schedule specifically, not the weekday one.";
   requestLog = [];
@@ -467,7 +467,7 @@ for (const mode of ["complete", "no-source", "no-task"] as const) {
 {
   const root = makeRoot("main");
   const sessionId = "mcp-rebuild-" + Date.now().toString(36);
-  const dbPath = join(root, "anysearch.db");
+  const dbPath = join(root, "ans.db");
   await seedSuspendedSummary(dbPath, sessionId);
   requestLog = [];
   openResponses = new Set();
@@ -590,14 +590,14 @@ for (const mode of ["complete", "no-source", "no-task"] as const) {
 if (!MODEL_CACHE_AVAILABLE) {
   console.error(
     "[summary-rebuild-mcp] SKIP M5: no embedding model cache was explicitly provided via " +
-    "ANYSEARCH_MODEL_CACHE — the fts RAG case needs one to run without a download, " +
+    "ANS_MODEL_CACHE — the fts RAG case needs one to run without a download, " +
     "and the test no longer probes ~/.ans/models on the operator's machine. " +
     "The same behaviour is covered by R18 (store) and K17 (kernel).",
   );
 } else {
   const root = makeRoot("rag");
   const sessionId = "mcp-rag-" + Date.now().toString(36);
-  const dbPath = join(root, "anysearch.db");
+  const dbPath = join(root, "ans.db");
   await seedSuspendedSummary(dbPath, sessionId);
   requestLog = [];
   openResponses = new Set();

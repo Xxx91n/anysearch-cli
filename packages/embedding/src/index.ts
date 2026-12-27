@@ -69,15 +69,20 @@ let modelCacheDirOverride: string | undefined;
  *
  * Must be called before the first embed. `configureEnv` runs once, so a later
  * call changes nothing and does not report that — the directory is already in
- * use. `ANYSEARCH_MODEL_CACHE` still wins over it.
+ * use. `ANS_MODEL_CACHE` still wins over it.
  */
 export function setModelCacheDir(dir: string): void {
   modelCacheDirOverride = dir;
 }
 
+// Design: the cache override is ANS_MODEL_CACHE, not ANYSEARCH_MODEL_CACHE — #323
+// kept the old env var name unchanged, but the rename map (#1068/#1078/#1080)
+// aligns the one data-path env var with the ANS_* prefix used by the layout root
+// and the other data files. The old name is ignored silently, with no fallback:
+// dev stage, no users to keep compatible.
 function configureEnv(mod: TransformersModule): void {
   if (envConfigured) return;
-  mod.env.cacheDir = process.env.ANYSEARCH_MODEL_CACHE ?? modelCacheDirOverride ?? join(homedir(), ".ans", "models");
+  mod.env.cacheDir = process.env.ANS_MODEL_CACHE ?? modelCacheDirOverride ?? join(homedir(), ".ans", "models");
   envConfigured = true;
 }
 
