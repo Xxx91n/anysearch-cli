@@ -277,7 +277,6 @@ function Test-Flag([string]$CommandLine, [string]$Flag) {
 function Test-HttpFlag([string]$CommandLine) {
   if ([string]::IsNullOrEmpty($CommandLine)) { return $false }
   if ($CommandLine -match '(?i)--transport(\s+|=)http(\s|$|")') { return $true }
-  if ($CommandLine -match '(?i)(^|\s)--http(\s|$|")') { return $true }
   return $false
 }
 
@@ -338,7 +337,7 @@ function Test-KnownHostChain([int]$Ppid, $ProcByPid, $ParentCache) {
   return $false
 }
 
-function Get-ItemFromProc($Proc, $ParentName, $Now) {
+function Get-ProcessSummary($Proc, $ParentName, $Now) {
   $created = if ($Proc.CreationDate) { $Proc.CreationDate } else { $null }
   return [pscustomobject]@{
     pid = [int]$Proc.ProcessId
@@ -402,12 +401,12 @@ function New-ServerResult {
   return [pscustomobject]@{ serverJson = $null; serverJsonPidAlive = $null }
 }
 
-function Get-ItemList($Procs, $Now, $ProcByPid, $ParentCache) {
+function Get-ProcessSummaryList($Procs, $Now, $ProcByPid, $ParentCache) {
   $items = @()
   foreach ($p in @($Procs | Sort-Object ProcessId)) {
     $parentInfo = Get-ParentName ([int]$p.ParentProcessId) $ProcByPid $ParentCache
     $parentName = if ($parentInfo) { $parentInfo.name } else { $null }
-    $items += Get-ItemFromProc $p $parentName $Now
+    $items += Get-ProcessSummary $p $parentName $Now
   }
   return @($items)
 }
@@ -433,6 +432,23 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   $cliRoot = Split-Path -Parent $binDir
   if ([string]::IsNullOrEmpty($cliRoot)) { return $null }
   return $cliRoot
+}
+
+function Get-CliRoots($AnsCjsList, $AnsMcpList) {
+  $roots = New-Object System.Collections.Generic.List[string]
+  $seen = @{}
+  foreach ($p in @($AnsCjsList)) {
+    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans.cjs'
+    if ($root) { Add-UniquePath $roots $seen $root }
+  }
+  foreach ($p in @($AnsMcpList)) {
+    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
+    if ($root) { Add-UniquePath $roots $seen $root }
+  }
+  if ($env:APPDATA) {
+    Add-UniquePath $roots $seen (Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli')
+  }
+  return @($roots)
 }
 
 function Get-RepoCommit {
@@ -504,27 +520,10 @@ function Get-StaticMetadata($AnsCjsList, $AnsMcpList) {
   $candidates = New-Object System.Collections.Generic.List[string]
   $seen = @{}
 
-  foreach ($p in @($AnsCjsList)) {
-    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans.cjs'
-    if ($root) {
-      Add-UniquePath $candidates $seen (Join-Path $root 'dist\build-info.json')
-      Add-UniquePath $candidates $seen (Join-Path $root 'mcp\dist\build-info.json')
-      Add-UniquePath $candidates $seen (Join-Path $root 'plugin\dist\build-info.json')
-    }
-  }
-  foreach ($p in @($AnsMcpList)) {
-    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
-    if ($root) {
-      Add-UniquePath $candidates $seen (Join-Path $root 'dist\build-info.json')
-      Add-UniquePath $candidates $seen (Join-Path $root 'mcp\dist\build-info.json')
-      Add-UniquePath $candidates $seen (Join-Path $root 'plugin\dist\build-info.json')
-    }
-  }
-  if ($env:APPDATA) {
-    $defaultRoot = Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli'
-    Add-UniquePath $candidates $seen (Join-Path $defaultRoot 'dist\build-info.json')
-    Add-UniquePath $candidates $seen (Join-Path $defaultRoot 'mcp\dist\build-info.json')
-    Add-UniquePath $candidates $seen (Join-Path $defaultRoot 'plugin\dist\build-info.json')
+  foreach ($root in @(Get-CliRoots $AnsCjsList $AnsMcpList)) {
+    Add-UniquePath $candidates $seen (Join-Path $root 'dist\build-info.json')
+    Add-UniquePath $candidates $seen (Join-Path $root 'mcp\dist\build-info.json')
+    Add-UniquePath $candidates $seen (Join-Path $root 'plugin\dist\build-info.json')
   }
 
   $lastError = $null
@@ -604,16 +603,8 @@ function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
 
   $betterSqliteCandidates = New-Object System.Collections.Generic.List[string]
   $seenBetterSqlite = @{}
-  foreach ($p in @($AnsCjsList)) {
-    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans.cjs'
-    if ($root) { Add-UniquePath $betterSqliteCandidates $seenBetterSqlite (Join-Path $root 'node_modules\better-sqlite3') }
-  }
-  foreach ($p in @($AnsMcpList)) {
-    $root = Get-CliRootFromCommandLine ([string]$p.CommandLine) 'ans-mcp.cjs'
-    if ($root) { Add-UniquePath $betterSqliteCandidates $seenBetterSqlite (Join-Path $root 'node_modules\better-sqlite3') }
-  }
-  if ($env:APPDATA) {
-    Add-UniquePath $betterSqliteCandidates $seenBetterSqlite (Join-Path $env:APPDATA 'npm\node_modules\@anysearch-cli\cli\node_modules\better-sqlite3')
+  foreach ($root in @(Get-CliRoots $AnsCjsList $AnsMcpList)) {
+    Add-UniquePath $betterSqliteCandidates $seenBetterSqlite (Join-Path $root 'node_modules\better-sqlite3')
   }
 
   $betterSqlitePath = $null
@@ -1170,13 +1161,13 @@ function Get-Snapshot($AnsDir, $NOverride) {
 
   $entries = @($entries | Sort-Object @{Expression={ if ($null -ne $_.cmdPid) { 0 } else { 1 } }}, @{Expression={ if ($null -ne $_.cmdPid) { $_.cmdPid } else { 0 } }}, @{Expression={ if ($null -ne $_.nodePid) { $_.nodePid } else { 0 } }})
 
-  $daemons = Get-ItemList $mcpDaemonList $now $procByPid $parentCache
-  $bridges = Get-ItemList $mcpBridgeList $now $procByPid $parentCache
-  $httpStandalone = Get-ItemList $mcpHttpStandaloneList $now $procByPid $parentCache
+  $daemons = Get-ProcessSummaryList $mcpDaemonList $now $procByPid $parentCache
+  $bridges = Get-ProcessSummaryList $mcpBridgeList $now $procByPid $parentCache
+  $httpStandalone = Get-ProcessSummaryList $mcpHttpStandaloneList $now $procByPid $parentCache
 
   $standalone = @()
   foreach ($item in @($ansMcpStandaloneList | Sort-Object @{Expression={ [int]$_.proc.ProcessId }})) {
-    $standalone += Get-ItemFromProc ($item.proc) $item.parentName $now
+    $standalone += Get-ProcessSummary ($item.proc) $item.parentName $now
   }
 
   $capyObj = $null
@@ -1335,39 +1326,37 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$
     $lines += 'median: ' + ($Result.median | ConvertTo-Json -Compress -Depth 6)
     $lines += 'min: ' + ($Result.min | ConvertTo-Json -Compress -Depth 6)
     $lines += 'max: ' + ($Result.max | ConvertTo-Json -Compress -Depth 6)
-    if ($OutPath) { $lines += 'wrote: ' + $OutPath }
-    Write-StdoutUtf8 ($lines -join "`n")
-    return
-  }
-  $lines += 'capturedAt=' + $Result.capturedAt
-  $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
-  if ($Result.buildInfo) {
-    $lines += 'buildInfo: version=' + $Result.buildInfo.version + ' commit=' + $Result.buildInfo.commit + ' builtAt=' + $Result.buildInfo.builtAt + ' path=' + $Result.buildInfo.path
   } else {
-    $lines += 'buildInfo: null (' + $Result.buildInfoError + ')'
+    $lines += 'capturedAt=' + $Result.capturedAt
+    $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
+    if ($Result.buildInfo) {
+      $lines += 'buildInfo: version=' + $Result.buildInfo.version + ' commit=' + $Result.buildInfo.commit + ' builtAt=' + $Result.buildInfo.builtAt + ' path=' + $Result.buildInfo.path
+    } else {
+      $lines += 'buildInfo: null (' + $Result.buildInfoError + ')'
+    }
+    $lines += 'repoCommit=' + $(if ($Result.repoCommit) { $Result.repoCommit } else { 'null' })
+    $lines += 'node=' + $(if ($Result.node.version) { $Result.node.version } else { 'null' }) + ' path=' + $(if ($Result.node.nodePath) { $Result.node.nodePath } else { 'null' })
+    $lines += 'os: version=' + $Result.os.version + ' build=' + $Result.os.build + ' arch=' + $Result.os.processorArchitecture + ' powershell=' + $Result.os.powershellVersion
+    $lines += 'counts: ' + ($Result.counts | ConvertTo-Json -Compress -Depth 4)
+    $lines += 'sums: ' + ($Result.sums | ConvertTo-Json -Compress -Depth 4)
+    $lines += 'averages: ' + ($Result.averages | ConvertTo-Json -Compress -Depth 4)
+    $lines += 'anysearch: ' + ($Result.anysearch | ConvertTo-Json -Compress -Depth 6)
+    $lines += 'excluded: ' + ($Result.excluded | ConvertTo-Json -Compress -Depth 6)
+    $lines += 'pairs=' + @($Result.pairs).Count + ' entries=' + @($Result.entries).Count + ' daemons=' + @($Result.daemons).Count + ' bridges=' + @($Result.bridges).Count + ' standalone=' + @($Result.standalone).Count
+    $pr = $Result.processRecords
+    $prOpen = if ($pr.openByEntry) { $pr.openByEntry | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
+    $prMcpOpen = if ($null -ne $pr.mcpOpen) { $pr.mcpOpen } else { 'null' }
+    $prMcpEnded = if ($null -ne $pr.mcpEnded) { $pr.mcpEnded } else { 'null' }
+    $prTotal = if ($null -ne $pr.totalRows) { $pr.totalRows } else { 'null' }
+    $prError = if ($pr.error) { ' error=' + $pr.error } else { '' }
+    $prCliMatch = if ($null -ne $pr.cliOpenMatchesAnysearch) { $pr.cliOpenMatchesAnysearch } else { 'null' }
+    $lines += 'processRecords: available=' + $pr.available + ' dbPath=' + $(if ($pr.dbPath) { $pr.dbPath } else { 'null' }) + ' openByEntry=' + $prOpen + ' mcpOpen=' + $prMcpOpen + ' mcpEnded=' + $prMcpEnded + ' totalRows=' + $prTotal + ' cliOpenMatchesAnysearch=' + $prCliMatch + $prError
+    $lines += 'discovery: dir=' + $Result.discovery.dir + ' exists=' + $Result.discovery.exists + ' files=' + @($Result.discovery.files).Count
+    $sj = if ($Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
+    $sjAlive = if ($null -ne $Result.serverJsonPidAlive) { $Result.serverJsonPidAlive } else { 'null' }
+    $lines += 'serverJson: ' + $sj + ' pidAlive=' + $sjAlive
+    $lines += 'ports: ' + @($Result.ports).Count + ' lines'
   }
-  $lines += 'repoCommit=' + $(if ($Result.repoCommit) { $Result.repoCommit } else { 'null' })
-  $lines += 'node=' + $(if ($Result.node.version) { $Result.node.version } else { 'null' }) + ' path=' + $(if ($Result.node.nodePath) { $Result.node.nodePath } else { 'null' })
-  $lines += 'os: version=' + $Result.os.version + ' build=' + $Result.os.build + ' arch=' + $Result.os.processorArchitecture + ' powershell=' + $Result.os.powershellVersion
-  $lines += 'counts: ' + ($Result.counts | ConvertTo-Json -Compress -Depth 4)
-  $lines += 'sums: ' + ($Result.sums | ConvertTo-Json -Compress -Depth 4)
-  $lines += 'averages: ' + ($Result.averages | ConvertTo-Json -Compress -Depth 4)
-  $lines += 'anysearch: ' + ($Result.anysearch | ConvertTo-Json -Compress -Depth 6)
-  $lines += 'excluded: ' + ($Result.excluded | ConvertTo-Json -Compress -Depth 6)
-  $lines += 'pairs=' + @($Result.pairs).Count + ' entries=' + @($Result.entries).Count + ' daemons=' + @($Result.daemons).Count + ' bridges=' + @($Result.bridges).Count + ' standalone=' + @($Result.standalone).Count
-  $pr = $Result.processRecords
-  $prOpen = if ($pr.openByEntry) { $pr.openByEntry | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
-  $prMcpOpen = if ($null -ne $pr.mcpOpen) { $pr.mcpOpen } else { 'null' }
-  $prMcpEnded = if ($null -ne $pr.mcpEnded) { $pr.mcpEnded } else { 'null' }
-  $prTotal = if ($null -ne $pr.totalRows) { $pr.totalRows } else { 'null' }
-  $prError = if ($pr.error) { ' error=' + $pr.error } else { '' }
-  $prCliMatch = if ($null -ne $pr.cliOpenMatchesAnysearch) { $pr.cliOpenMatchesAnysearch } else { 'null' }
-  $lines += 'processRecords: available=' + $pr.available + ' dbPath=' + $(if ($pr.dbPath) { $pr.dbPath } else { 'null' }) + ' openByEntry=' + $prOpen + ' mcpOpen=' + $prMcpOpen + ' mcpEnded=' + $prMcpEnded + ' totalRows=' + $prTotal + ' cliOpenMatchesAnysearch=' + $prCliMatch + $prError
-  $lines += 'discovery: dir=' + $Result.discovery.dir + ' exists=' + $Result.discovery.exists + ' files=' + @($Result.discovery.files).Count
-  $sj = if ($Result.serverJson) { $Result.serverJson | ConvertTo-Json -Compress -Depth 4 } else { 'null' }
-  $sjAlive = if ($null -ne $Result.serverJsonPidAlive) { $Result.serverJsonPidAlive } else { 'null' }
-  $lines += 'serverJson: ' + $sj + ' pidAlive=' + $sjAlive
-  $lines += 'ports: ' + @($Result.ports).Count + ' lines'
   if ($OutPath) { $lines += 'wrote: ' + $OutPath }
   Write-StdoutUtf8 ($lines -join "`n")
 }

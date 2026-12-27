@@ -28,7 +28,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 
 | 参数 | 作用 |
 |---|---|
-| `-OutJson <path>` | 把完整 JSON 写到这个文件；这是脚本唯一会写的文件 |
+| `-OutJson <path>` | 把完整 JSON 写到这个文件；这是脚本唯一持久写出的文件（`process_records` 的临时副本查完就删） |
 | `-Samples <n>` | 连续采 n 次，默认 1；大于 1 时输出里多 `samples`、`median`、`min`、`max` |
 | `-IntervalMs <ms>` | 两次采样之间隔多久，默认 1000 毫秒 |
 | `-N <jams>` | 手动指定 jam 数 N；共享 child（Phase 2c）或进程数对不上 jam 数时用 |
@@ -87,8 +87,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
   - Phase 2a（daemon 外壳）：多一个 `mcpDaemon`（`ans-mcp --transport http --daemon`），默认不空闲退出。
   - Phase 2b / 2c（薄桥 + 共享 daemon）：`mcpDaemon` = 1/domain（空闲退出后 0）、`mcpBridge` = 活跃 jam 数、`cmdWrappers` = jam 数。
 - **通过线**（来自 #1120 §6 和 #1057）：
-  - Phase 1：每 jam 私有内存 ≤ 70 MB（预期约 67.1 MB = 64.6 + 2.5）；88 jam 约 5.9 GB（比 10.33 GB 省约 4.4 GB / 43%）；`process_records` 每 jam 1 条 `entry=mcp`，不再有 mcp 的 `entry=cli`。
-  - Phase 2b：每桥私有内存 ≤ 35 MB（暂定，先实测再定死）；daemon 空闲 ≤ 80 MB；88 jam 总私有内存 ≤ 3.5 GB（预期 2.5–3.4 GB）；`mcpDaemon` = 1/domain（空闲退出后 0）；`mcpBridge` = 活跃 jam 数；88 jam = 88 cmd + 88 bridge + 1 daemon = 177 个进程。
+  - Phase 1：每 jam 私有内存 ≤ 70 MB（预期约 67.1 MB = 64.6 + 2.5）；88 jam 约 5.9 GB（比 10.33 GB 省约 4.4 GB / 43%）；`process_records` 每 jam 1 条 `entry=mcp`，不再有 mcp 的 `entry=cli`；冷启动 `ans-mcp` ≤ 2 s；握手 ≤ 200 ms；Phase 1 不承诺空闲回收。
+  - Phase 2b：每桥私有内存 ≤ 35 MB（暂定，先实测再定死）；daemon 空闲 ≤ 80 MB；88 jam 总私有内存 ≤ 3.5 GB（预期 2.5–3.4 GB，省 67–76%）；`mcpDaemon` = 1/domain（空闲退出后 0）；`mcpBridge` = 活跃 jam 数；88 jam = 88 cmd + 88 bridge + 1 daemon = 177 个进程。
   - 空闲回收（Phase 2b / 2c）：所有 jam 停止调用 31 分钟后 `mcpDaemon` = 0、`process_records` 里 `entry=mcp` 行 `ended_at` 非 NULL、发现文件清除或 pid 不存活、下次调用重拉 ≤ 2.5 s；桥可以还在。
 - **skipped 不是通过；没跑就写“没跑”**：验收脚本缺 key 打 SKIPPED、push gate 的 `docs` / `unowned` skipped 都不算绿；没做的项在证据卡里写“没跑”，别留空，也别写成通过。
 
@@ -129,9 +129,9 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 |---|---|---|---|
 | N（jam 数） | <N>（来源：<nSource>） | — | 记录 |
 | anysearch 进程数 | <processCount>（cmd + node/桥/daemon） | Phase 1：88 jam = 176；Phase 2b：88 jam = 177 | <通过 / 不通过 / 记录> |
-| 每 jam 私有内存（总） | <perJam.privateMB> MB | Phase 1：≤ 70 MB；Phase 2b：88 jam 总 ≤ 3.5 GB | <…> |
-| 每桥私有内存 | <perJam.mcpBridgePrivateMB> MB（或 `averages.mcpBridgePrivMB`） | Phase 2b：≤ 35 MB（暂定） | <…> |
-| daemon 私有内存 | <sums.mcpDaemonPrivMB> MB（或 `daemons[].privMB`） | Phase 2b：空闲 ≤ 80 MB | <…> |
+| 每 jam 私有内存（总） | <perJam.privateMB> MB | Phase 1：≤ 70 MB；Phase 2b：记录（总量看下一行） | <…> |
+| 每桥私有内存 | <averages.mcpBridgePrivMB> MB（或 `sums.mcpBridgePrivMB / counts.mcpBridge`） | Phase 2b：≤ 35 MB（暂定） | <…> |
+| daemon 私有内存 | <averages.mcpDaemonPrivMB> MB（或 `daemons[].privMB`） | Phase 2b：空闲 ≤ 80 MB | <…> |
 | 总私有内存 | <privateMB> MB（<N> jam） | Phase 1：88 jam 约 5.9 GB；Phase 2b：88 jam ≤ 3.5 GB | <…> |
 | 每 jam 工作集（辅助） | <perJam.workingSetMB> MB | 不设跨时间门槛，只看同一时刻 | 记录 |
 | `ansMcpPaired` | <n> | Phase 1 起应为 0 | <…> |
@@ -141,7 +141,7 @@ Evidence for **#<票号>** (parent spec **#1120** §6): <Phase 1 / 2b / 2c> MCP 
 | `process_records` open `entry=mcp` | <n> 行 | Phase 1：每 jam 1 条；Phase 2b：daemon 1 条 | <…> |
 | `process_records` open `entry=cli` 且 pid 是 anysearch MCP 进程 | <cliOpenMatchesAnysearch> 行 | Phase 1 起应为 0 | <…> |
 | 排除项 | context-mode <n>、1mcp <n>、ans-plugin-server <n>、ans-hook-* <n>、ansMcpStandalone <n>、mcpHttpStandalone <n> | 不计入 anysearch | 记录 |
-| 空闲回收（Phase 2b / 2c） | <没跑 / 结果> | 停止调用 31 分钟后 `mcpDaemon` = 0、`ended_at` 非 NULL、发现文件清除 | <…> |
+| 空闲回收（Phase 2b / 2c） | <没跑 / 结果> | 停止调用 31 分钟后 `mcpDaemon` = 0、`ended_at` 非 NULL、发现文件清除或 pid 不存活、下次调用重拉 ≤ 2.5 s | <…> |
 
 结论：<通过 / 不通过 / 没跑全>。<没跑的项写“没跑”。>
 
