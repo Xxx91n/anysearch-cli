@@ -4,10 +4,10 @@
 //   user     ~/.ans            (USERPROFILE on Windows, HOME elsewhere)
 //   project  <project>/.ans
 //
-// Every resolver returns the current `.ans` path directly. There is no
-// pre-#323 directory compatibility: old roots are ignored, not read, migrated,
-// or deleted. Builtins only: hook bundles are esbuild-bundled and must not pull
-// the store index's native dependencies.
+// Every resolver returns the current `.ans` path directly; see the Design
+// comments below for why there is no pre-#323 compatibility. Builtins only:
+// hook bundles are esbuild-bundled and must not pull the store index's native
+// dependencies.
 
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";

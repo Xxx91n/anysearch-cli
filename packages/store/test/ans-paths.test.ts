@@ -42,7 +42,9 @@ function sandbox(): { home: string; cwd: string; env: NodeJS.ProcessEnv; done: (
   };
 }
 
-function assertEveryResolverUnderAns(box: { home: string; cwd: string; env: NodeJS.ProcessEnv }): void {
+type Sandbox = ReturnType<typeof sandbox>;
+
+function assertLegacyFallbackResolversUnderAns(box: Sandbox): void {
   assert.equal(ansDbPath(box.env), join(box.home, ".ans", "ans.db"));
   assert.equal(ansProjectIndexDbPath(box.env), join(box.home, ".ans", "project-index.db"));
   assert.equal(ansAttributionRoot(box.env), join(box.home, ".ans", "attribution-gold-revisions"));
@@ -64,12 +66,12 @@ function assertEveryResolverUnderAns(box: { home: string; cwd: string; env: Node
   assert.equal(ansProjectWiringDir(box.cwd), join(box.cwd, ".ans", "host-wiring"));
 }
 
-test("a fresh install resolves every file under .ans, user and project", () => {
+test("a fresh install resolves the layout files under .ans, user and project", () => {
   const box = sandbox();
   try {
     assert.equal(ansHomeDir(box.env), join(box.home, ".ans"));
     assert.equal(ansProjectDir(box.cwd), join(box.cwd, ".ans"));
-    assertEveryResolverUnderAns(box);
+    assertLegacyFallbackResolversUnderAns(box);
   } finally { box.done(); }
 });
 
@@ -82,21 +84,34 @@ test("an old ~/.ans/anysearch.db does not change the database path", () => {
   } finally { box.done(); }
 });
 
-test("old pre-#323 roots are ignored by every resolver", () => {
+test("old pre-#323 roots are ignored by every fallback resolver", () => {
   const box = sandbox();
   try {
     mkdirSync(join(box.home, ".anysearch"), { recursive: true });
     writeFileSync(join(box.home, ".anysearch", "anysearch.db"), "");
+    writeFileSync(join(box.home, ".anysearch", "project-index.db"), "");
+    mkdirSync(join(box.home, ".anysearch", "attribution-gold-revisions"), { recursive: true });
     writeFileSync(join(box.home, ".anysearch", "config.env"), "ANS_DOMAIN=research\n");
+    mkdirSync(join(box.home, ".anysearch", "pi-sessions"), { recursive: true });
     mkdirSync(join(box.home, ".anysearch-cli"), { recursive: true });
-    writeFileSync(join(box.home, ".anysearch-cli", "server-token"), "old-token\n");
     writeFileSync(join(box.home, ".anysearch-cli", "config.toml"), "");
+    writeFileSync(join(box.home, ".anysearch-cli", "credentials.json"), "{}");
+    writeFileSync(join(box.home, ".anysearch-cli", "server-token"), "old-token\n");
+    writeFileSync(join(box.home, ".anysearch-cli", "server.json"), "{}");
+    writeFileSync(join(box.home, ".anysearch-cli", "session"), "");
+    mkdirSync(join(box.home, ".anysearch-cli", "skills"), { recursive: true });
+    mkdirSync(join(box.home, ".anysearch-cli", "host-wiring"), { recursive: true });
+    mkdirSync(join(box.cwd, "domains"), { recursive: true });
     mkdirSync(join(box.cwd, ".anysearch"), { recursive: true });
     writeFileSync(join(box.cwd, ".anysearch", "config.toml"), "");
+    mkdirSync(join(box.cwd, ".anysearch", "skills"), { recursive: true });
+    writeFileSync(join(box.cwd, ".anysearch", "routing-card.json"), "{}");
+    mkdirSync(join(box.cwd, ".anysearch", "host-wiring"), { recursive: true });
     mkdirSync(join(box.cwd, ".anysearch-cli"), { recursive: true });
     writeFileSync(join(box.cwd, ".anysearch-cli", "policy.json"), "{}");
+    writeFileSync(join(box.cwd, ".anysearch-cli", "hitl.pending"), "");
 
-    assertEveryResolverUnderAns(box);
+    assertLegacyFallbackResolversUnderAns(box);
   } finally { box.done(); }
 });
 
