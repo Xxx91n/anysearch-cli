@@ -95,6 +95,8 @@ export function ansProjectDir(cwd: string = process.cwd()): string {
 export const ANS_DB_FILENAME = "ans.db";
 /** The shared project index's file name. */
 export const ANS_PROJECT_INDEX_FILENAME = "project-index.db";
+/** The attribution calibration revisions directory name. */
+export const ANS_ATTRIBUTION_DIR_NAME = "attribution-gold-revisions";
 /** The provider credentials file. */
 const CREDENTIALS_FILENAME = "credentials.json";
 
@@ -123,7 +125,7 @@ export function ansProjectIndexDbPath(env: NodeJS.ProcessEnv = process.env): str
 
 /** Attribution calibration revisions. */
 export function ansAttributionRoot(env: NodeJS.ProcessEnv = process.env): string {
-  return join(ansHomeDir(env), "attribution-gold-revisions");
+  return join(ansHomeDir(env), ANS_ATTRIBUTION_DIR_NAME);
 }
 
 /** The CLI's persisted key=value config (`config.env`). */

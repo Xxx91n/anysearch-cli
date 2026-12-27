@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  ANS_ATTRIBUTION_DIR_NAME,
   ANS_DB_FILENAME,
   ANS_DIR_NAME,
   ansAttributionRoot,
@@ -22,6 +23,7 @@ interface AnsHomeModule {
   ansAttributionRoot(env: NodeJS.ProcessEnv): string;
   NEW_DIR: string;
   DB_FILENAME: string;
+  ATTRIBUTION_DIR: string;
 }
 
 const modulePath = new URL("../../../scripts/ans-home.mjs", import.meta.url).href;
@@ -41,6 +43,7 @@ function sandbox(): { home: string; env: NodeJS.ProcessEnv; done: () => void } {
 test("the scripts' names are the product's", () => {
   assert.equal(ansHome.NEW_DIR, ANS_DIR_NAME);
   assert.equal(ansHome.DB_FILENAME, ANS_DB_FILENAME);
+  assert.equal(ansHome.ATTRIBUTION_DIR, ANS_ATTRIBUTION_DIR_NAME);
 });
 
 test("both sides answer the database path the same way", () => {
