@@ -2,7 +2,7 @@
 // launcher route).
 //
 // Design: unknown flags, bad transport/port values and conflicting mode flags
-// are usage errors (exit 2) instead of silently falling back to stdio/3001.
+// are usage errors (exit 2) — instead of silently falling back to stdio/3001.
 // `--bridge` and `--daemon` are recognised now so their conflicts fail early;
 // the modes themselves land in later Phase 2 tickets.
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";

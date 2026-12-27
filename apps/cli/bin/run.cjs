@@ -57,7 +57,7 @@ function handleProductQuery(root, role, arg) {
 /**
  * Route `ans mcp ...` to the MCP entry in this process.
  *
- * Design: `ans mcp` is the MCP entry, not a CLI command. Handling it here
+ * Design: `ans mcp` is the MCP entry, not a CLI command — handling it here
  * avoids loading the CLI bundle and spawning a second Node process. Only a
  * lone --installation / --version is answered as a product query; any extra
  * argument goes through the MCP entry's own parser so unknown flags still fail

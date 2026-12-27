@@ -1,7 +1,7 @@
 // Launcher-side backfill of ~/.ans/config.env for the `ans mcp` route.
 //
-// Design: the launcher must not load the CLI bundle to reach the MCP entry, so
-// this mirrors `configEnvPath` / `readConfig` / `rehydrateConfigEnv` in
+// Design: the launcher must not load the CLI bundle to reach the MCP entry —
+// so this mirrors `configEnvPath` / `readConfig` / `rehydrateConfigEnv` in
 // `apps/cli/src/config-env.ts` with Node builtins only. Explicit process env
 // always wins (including an explicitly empty value). ANS_DOMAIN is never copied
 // into the process env: resolveActiveDomain reads config.env itself, and a
