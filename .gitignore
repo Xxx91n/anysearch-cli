@@ -51,7 +51,7 @@ apps/mcp/domains/
 # The Antigravity adapter writes .antigravity/rules/ans.mdc into the hook cwd
 # as a runtime fallback — never a repo artifact.
 .antigravity/
-# R86 T2: build provenance stamp (generated artifact)
+# build provenance stamp (generated artifact, never committed)
 apps/cli/.build-stamp.json
 
 # local working area — issue tickets / round artifacts / audit working files.
