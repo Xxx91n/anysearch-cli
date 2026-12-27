@@ -41,9 +41,9 @@ After the setup, the release sequence is:
 # 2. tag the merged commit (authorized step) — annotated, and the tag must be
 #    v<root package.json version>
 git tag -a v0.0.4 && git push origin v0.0.4
-# 3. tag push → the five tag version rules run first (a red tag publishes nothing and
-#    spends no look); then release-gate checks the tag and the seven legs, spends the
-#    one OF look, and appends the look row to the release-ledger branch
+# 3. tag push → the five tag version rules run as the first step of the release-gate job
+#    (a red tag publishes nothing and spends no look); then release-gate waits for the seven
+#    legs, spends the one OF look, and appends the look row to the release-ledger branch
 # 4. publish job runs → npm + provenance; then github-release creates the GitHub Release
 ```
 
@@ -362,8 +362,8 @@ partially landed set. Classify the case before you act:
   warns installers without rewriting history.
 
 A red tag-time gate is not a publish failure: no package is published and no eval
-look is spent. The failed tag cannot be moved or deleted, so fix the tree, bump
-patch, and push a new annotated tag.
+look is spent. The failed tag cannot be moved or deleted: set the root version to
+the tag's version or bump patch, then push a new annotated tag.
 
 **Unpublish boundary** — `npm unpublish` is only for catastrophic accidents
 (credential leak, wrong-package publish, license violation). It is never the
