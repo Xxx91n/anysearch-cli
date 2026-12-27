@@ -4,7 +4,9 @@
 // Design: unknown flags, bad transport/port values and conflicting mode flags
 // are usage errors (exit 2) — instead of silently falling back to stdio/3001.
 // `--bridge` and `--daemon` are recognised so conflicting combinations fail
-// before the server starts; neither mode has an implementation.
+// before the server starts; neither mode has an implementation. All arguments
+// are validated even when --help is present; only the not-implemented mode
+// check yields to --help.
 import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 
 export type McpTransport = "stdio" | "http";
@@ -24,15 +26,15 @@ export const MCP_USAGE =
   "Options:\n" +
   "  --transport stdio|http  Transport mode (default: stdio)\n" +
   "  --port <n>             HTTP port (default: 3001)\n" +
-  "  --bridge               Thin stdio bridge (not implemented yet)\n" +
-  "  --daemon               Shared HTTP daemon (not implemented yet)\n" +
-  "  --help, -h             Print this help\n";
+  "  --bridge               Thin stdio bridge\n" +
+  "  --daemon               Shared HTTP daemon\n" +
+  "  --help, -h             Print this help\n\n" +
+  "  --bridge and --daemon are not implemented yet.\n";
 
 export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   let transport: McpTransport = "stdio";
   let transportSet = false;
   let port = 3001;
-  let portSet = false;
   let bridge = false;
   let daemon = false;
   let help = false;
@@ -73,21 +75,23 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
         return { ok: false, error: "--port must be an integer between 1 and 65535 (got " + (value ?? "nothing") + ")" };
       }
       port = parsed;
-      portSet = true;
       continue;
     }
     return { ok: false, error: "unknown argument: " + arg };
   }
 
-  if (bridge && (transportSet || daemon || portSet)) {
-    return { ok: false, error: "--bridge cannot be combined with --transport, --port or --daemon" };
+  if (bridge && (transportSet || daemon)) {
+    return { ok: false, error: "--bridge cannot be combined with --transport or --daemon" };
   }
   if (daemon && transportSet && transport !== "http") {
     return { ok: false, error: "--daemon implies --transport http; --transport stdio conflicts with it" };
+  }
+  if (help) {
+    return { ok: true, options: { transport, port, help: true } };
   }
   if (bridge || daemon) {
     return { ok: false, error: (bridge ? "--bridge" : "--daemon") + " is not available yet" };
   }
 
-  return { ok: true, options: { transport, port, help } };
+  return { ok: true, options: { transport, port, help: false } };
 }

@@ -37,6 +37,8 @@ test("recognises help flags and still validates other arguments", () => {
   assert.equal(ok(["--help"]).help, true);
   assert.equal(ok(["-h"]).help, true);
   assert.equal(ok(["--transport", "http", "--help"]).help, true);
+  assert.equal(ok(["--bridge", "--help"]).help, true);
+  assert.equal(ok(["--daemon", "--transport", "http", "--help"]).help, true);
   fails(["--help", "--bogus"], /unknown argument: --bogus/);
   fails(["--help", "--port", "99999"], /--port must be an integer between 1 and 65535/);
   fails(["--bridge", "--transport", "stdio", "--help"], /--bridge cannot be combined/);
@@ -75,7 +77,7 @@ test("rejects reserved mode flags and conflicting combinations", () => {
   fails(["--bridge"], /--bridge is not available yet/);
   fails(["--daemon"], /--daemon is not available yet/);
   fails(["--daemon", "--transport", "http"], /--daemon is not available yet/);
-  fails(["--bridge", "--port", "3001"], /--bridge cannot be combined/);
+  fails(["--bridge", "--port", "3001"], /--bridge is not available yet/);
 
   fails(["--bridge", "--transport", "http"], /--bridge cannot be combined/);
   fails(["--transport", "stdio", "--bridge"], /--bridge cannot be combined/);

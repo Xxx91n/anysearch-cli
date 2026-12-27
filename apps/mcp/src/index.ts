@@ -15,6 +15,13 @@ import { MCP_USAGE, parseMcpArgs, type McpTransport } from "./cli-args.js";
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
+function failStartup(error: unknown): never {
+  // Startup died: same sequence as the hooks, before the forced exit.
+  drainExit(() => processRecord);
+  process.stderr.write("anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+  process.exit(1);
+}
+
 async function main(transport: McpTransport, port: number) {
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
@@ -44,14 +51,10 @@ async function main(transport: McpTransport, port: number) {
     const app = createHttpApp(engine, toolState);
 
     // SECURITY: localhost-only binding — no remote access (CWE-306).
-    const server = app.listen(port, "127.0.0.1", () => {
+    const httpServer = app.listen(port, "127.0.0.1", () => {
       process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
     });
-    server.on("error", (error: Error) => {
-      drainExit(() => processRecord);
-      process.stderr.write("anysearch MCP server error: " + error.message + "\n");
-      process.exit(1);
-    });
+    httpServer.on("error", (error: Error) => failStartup(error));
   }
 }
 
@@ -91,10 +94,7 @@ async function entry(): Promise<void> {
 
     await main(options.transport, options.port);
   } catch (e) {
-    // Startup died: same sequence as the hooks, before the forced exit.
-    drainExit(() => processRecord);
-    process.stderr.write("anysearch MCP server error: " + (e instanceof Error ? e.message : String(e)) + "\n");
-    process.exit(1);
+    failStartup(e);
   }
 }
 

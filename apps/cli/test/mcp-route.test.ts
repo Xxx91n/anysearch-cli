@@ -209,6 +209,9 @@ test("ans mcp --help/--version/--installation keep their product semantics witho
     assert.match(help.stderr, /Usage: ans-mcp/);
     assert.equal(existsSync(dbPath), false, flag + " must not create or register in the DB");
   }
+  const bridgeHelp = runLauncher(["mcp", "--bridge", "--help"], env);
+  assert.equal(bridgeHelp.status, 0, bridgeHelp.stderr || String(bridgeHelp.error));
+  assert.match(bridgeHelp.stderr, /Usage: ans-mcp/);
 
   const info = buildInfo();
   for (const flag of ["--version", "-v"]) {
@@ -418,6 +421,29 @@ test("ans mcp --transport http serves /health and records one entry=mcp row", { 
     assert.equal(open[0]!.entry, "mcp");
     assert.equal(open[0]!.pid, child.pid);
     assert.equal(open[0]!.endedAt, null);
+
+    // A second server on the same port must fail through the async listen
+    // error path, not as an uncaught exception, and still end its process row.
+    const secondHome = tempDir(t, "ans-1121-http-busy-");
+    const secondDb = join(secondHome, "busy.db");
+    const second = spawn(process.execPath, [BIN, "mcp", "--transport", "http", "--port", String(port)], {
+      cwd: work,
+      env: sandboxEnv(secondHome, secondDb),
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let secondStderr = "";
+    second.stderr.on("data", (chunk) => { secondStderr += chunk.toString(); });
+    const secondExit = Promise.withResolvers<number | null>();
+    const secondTimer = setTimeout(() => { second.kill(); }, 30000);
+    second.once("exit", (code) => {
+      clearTimeout(secondTimer);
+      secondExit.resolve(code);
+    });
+    assert.equal(await secondExit.promise, 1, "busy port exits 1: " + secondStderr);
+    assert.match(secondStderr, /anysearch MCP server error: .*EADDRINUSE/i);
+    const secondRows = processRows(secondDb);
+    assert.equal(secondRows.length, 1, JSON.stringify(secondRows));
+    assert.ok(typeof secondRows[0]!.endedAt === "string" && secondRows[0]!.endedAt.length > 0, "listen failure drains the row");
   } finally {
     await stopChild(child);
   }
