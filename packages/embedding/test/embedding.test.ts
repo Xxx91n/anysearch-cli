@@ -2,6 +2,8 @@
 // The real-model (network) path lives in test/online/embedding.online.ts, which the default
 // `test` glob (**/*.test.ts|mjs) deliberately does NOT match - see package.json test:online.
 import assert from "node:assert";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   embedText,
   cosineSimilarity,
@@ -134,10 +136,9 @@ async function main(): Promise<void> {
 
   __resetEmbeddingState();
   process.env.ANYSEARCH_MODEL_CACHE = "/old/models";
-  setModelCacheDir("/layout/root/models");
   const envStub3: { env: { cacheDir?: string } } = { env: {} };
   __configureEnvForTest(envStub3);
-  assert.strictEqual(envStub3.env.cacheDir, "/layout/root/models",
+  assert.strictEqual(envStub3.env.cacheDir, join(homedir(), ".ans", "models"),
     "ANYSEARCH_MODEL_CACHE must be ignored, with no fallback");
   delete process.env.ANYSEARCH_MODEL_CACHE;
 

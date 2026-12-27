@@ -462,6 +462,7 @@ test("a run keeps a lowercase ans_model_cache on Windows", { skip: process.platf
     }
   });
 });
+
 test("a red run keeps the test home and prints where it is", async () => {
   await withWorkspace({ pnpm: (bin) => writeLeakyPnpm(bin, 1) }, ({ root, bin }) => {
     const result = runCliIn(root, bin, ["--full"]);
