@@ -207,20 +207,25 @@ test("ensureMdc: {\"mdc\": false} suppresses .mdc write (no file created)", () =
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test("ensureMdc: {\"mdc\": false} leaves an existing .mdc untouched", () => {
+test("ensureMdc: {\"mdc\": false} leaves existing .mdc files untouched", () => {
   const cwd = mkdtempSync(join(tmpdir(), "ans-mdc-optout-"));
   try {
     mkdirSync(join(cwd, ".ans"), { recursive: true });
     writeFileSync(join(cwd, ".ans", "routing-card.json"), JSON.stringify({ mdc: false }));
     mkdirSync(join(cwd, ".antigravity", "rules"), { recursive: true });
     writeFileSync(join(cwd, ".antigravity", "rules", "ans.mdc"), "user-owned content");
+    writeFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "legacy user-owned content");
     ensureMdc(cwd, ".antigravity");
     assert.equal(
       fsReadFileSync(join(cwd, ".antigravity", "rules", "ans.mdc"), "utf8"),
       "user-owned content",
       "existing .mdc must not be overwritten when mdc:false",
     );
-    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "legacy anysearch.mdc should not be written when mdc:false");
+    assert.equal(
+      fsReadFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "utf8"),
+      "legacy user-owned content",
+      "legacy anysearch.mdc must not be touched when mdc:false",
+    );
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 

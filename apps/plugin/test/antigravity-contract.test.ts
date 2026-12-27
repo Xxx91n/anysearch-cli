@@ -78,6 +78,12 @@ function preToolUseStdin(toolName: string, args: Record<string, unknown>, dir: s
   return JSON.stringify({ ...COMMON, artifactDirectoryPath: dir, workspacePaths: [dir], toolCall: { name: toolName, args }, stepIdx: 2 });
 }
 
+// Same ans-tool PreToolUse shape, but no workspace path, so the hook never
+// treats an ambient git repo above the temp dir as the project.
+function noProjectPreToolUseStdin(toolName: string, args: Record<string, unknown>, dir: string): string {
+  return JSON.stringify({ ...COMMON, artifactDirectoryPath: dir, workspacePaths: [], toolCall: { name: toolName, args }, stepIdx: 2 });
+}
+
 // ==== shipped config: official named-hook map ====
 test("configs/antigravity/hooks.json uses the official named-hook schema", () => {
   const cfg = JSON.parse(readFileSync(join(PLUGIN_ROOT, "configs", "antigravity", "hooks.json"), "utf8"));
@@ -192,7 +198,7 @@ testAsync("staged preheat context flushes through the next invocation as injectS
   try {
     // No project identity in the temp dir: the ans-tool PreToolUse stages the
     // "project index unavailable" context, and a later invocation flushes it.
-    await runHook(preToolUseStdin("search_web", { query: "q" }, dir), ["PreToolUse"]);
+    await runHook(noProjectPreToolUseStdin("call_mcp_tool", { toolName: "mcp__anysearch__search_web", query: "q" }, dir), ["PreToolUse"]);
     const pending = join(dir, "ans-pending.jsonl");
     assert.ok(existsSync(pending), "ans-tool PreToolUse must stage ans-pending.jsonl");
     assert.ok(!existsSync(join(dir, "anysearch-pending.jsonl")), "legacy pending file must not be written");
@@ -236,7 +242,7 @@ testAsync("legacy anysearch-pending.jsonl is not read, written, or deleted", asy
     }), ["PostInvocation"]);
     assert.deepEqual(JSON.parse(notFlushed.stdout), {}, "legacy pending must not be flushed");
     assert.equal(readFileSync(legacyPending, "utf8"), legacyText, "legacy pending must be left untouched");
-    await runHook(preToolUseStdin("search_web", { query: "q" }, dir), ["PreToolUse"]);
+    await runHook(noProjectPreToolUseStdin("call_mcp_tool", { toolName: "mcp__anysearch__search_web", query: "q" }, dir), ["PreToolUse"]);
     assert.ok(existsSync(join(dir, "ans-pending.jsonl")), "new pending must be written");
     assert.equal(readFileSync(legacyPending, "utf8"), legacyText, "staging must not write the legacy pending file");
     const flushed = await runHook(JSON.stringify({
