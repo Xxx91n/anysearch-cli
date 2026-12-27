@@ -37,8 +37,8 @@ function readConfigEnv(env = process.env) {
     return {};
   }
   const result = {};
-  for (const line of content.split("\n")) {
-    const match = line.match(/^([A-Z_]+)=(.*)$/);
+  for (const line of content.split(/\r?\n/)) {
+    const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
     if (match) result[match[1]] = match[2];
   }
   return result;

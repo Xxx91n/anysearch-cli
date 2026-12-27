@@ -35,9 +35,11 @@ test("accepts both transports and valid port boundaries", () => {
   assert.equal(ok(["--port", "3001", "--port", "4000"]).port, 4000);
 });
 
-test("recognises help flags", () => {
+test("recognises help flags and lets help win over other arguments", () => {
   assert.equal(ok(["--help"]).help, true);
   assert.equal(ok(["-h"]).help, true);
+  assert.equal(ok(["--help", "--bogus"]).help, true);
+  assert.equal(ok(["--bridge", "--transport", "stdio", "--help"]).help, true);
 });
 
 test("rejects invalid transport values", () => {

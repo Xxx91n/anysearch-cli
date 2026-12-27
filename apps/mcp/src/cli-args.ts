@@ -5,6 +5,7 @@
 // are usage errors (exit 2) instead of silently falling back to stdio/3001.
 // `--bridge` and `--daemon` are recognised now so their conflicts fail early;
 // the modes themselves land in later Phase 2 tickets.
+import { parseDecimalInt } from "@anysearch-cli/retriever/num";
 
 export type McpTransport = "stdio" | "http";
 
@@ -24,22 +25,25 @@ export const MCP_USAGE =
   "Usage: ans-mcp [options]\n\n" +
   "Options:\n" +
   "  --transport stdio|http  Transport mode (default: stdio)\n" +
-  "  --port <n>             HTTP port (default: 3001)\n";
+  "  --port <n>             HTTP port (default: 3001)\n" +
+  "  --bridge               Thin stdio bridge (reserved)\n" +
+  "  --daemon               Shared HTTP daemon (reserved)\n" +
+  "  --help, -h             Print this help\n" +
+  "  --version, -v          Print version\n";
 
 export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    return { ok: true, options: { transport: "stdio", port: 3001, bridge: false, daemon: false, help: true } };
+  }
+
   let transport: McpTransport = "stdio";
   let transportSet = false;
   let port = 3001;
   let bridge = false;
   let daemon = false;
-  let help = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--help" || arg === "-h") {
-      help = true;
-      continue;
-    }
     if (arg === "--bridge") {
       bridge = true;
       continue;
@@ -64,12 +68,12 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
     }
     if (arg === "--port") {
       const value: string | undefined = argv[++i];
-      if (value === undefined || !/^[0-9]+$/.test(value)) {
+      const parsed = value === undefined ? undefined : parseDecimalInt(value);
+      if (parsed === undefined) {
         return { ok: false, error: "--port requires an integer between 1 and 65535" };
       }
-      const parsed = Number(value);
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-        return { ok: false, error: "--port must be between 1 and 65535 (got " + value + ")" };
+      if (parsed < 1 || parsed > 65535) {
+        return { ok: false, error: "--port must be between 1 and 65535 (got " + String(value) + ")" };
       }
       port = parsed;
       continue;
@@ -84,5 +88,5 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
     return { ok: false, error: "--daemon implies --transport http; --transport stdio conflicts with it" };
   }
 
-  return { ok: true, options: { transport, port, bridge, daemon, help } };
+  return { ok: true, options: { transport, port, bridge, daemon, help: false } };
 }

@@ -16,6 +16,13 @@ const targets = {
   "ans-hook-antigravity": "plugin/dist/hooks/adapters/antigravity.cjs",
 };
 
+function checkNodeVersion() {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major < 22 || (major === 22 && minor < 19)) {
+    throw new Error("AnySearch needs Node 22.19.0 or newer; running " + process.versions.node + ".");
+  }
+}
+
 function readBuildInfo(root) {
   return JSON.parse(readFileSync(resolve(root, "dist/build-info.json"), "utf8"));
 }
@@ -51,42 +58,40 @@ function handleProductQuery(root, role, arg) {
  * Route `ans mcp ...` to the MCP entry in this process.
  *
  * Design: `ans mcp` is the MCP entry, not a CLI command. Handling it here
- * avoids loading the CLI bundle and spawning a second Node process. The
- * product-level queries keep their `ans-mcp` answers when used alone; every
- * other argument is left for the MCP entry's own parser so unknown flags still
- * fail with exit 2.
+ * avoids loading the CLI bundle and spawning a second Node process. Only a
+ * lone --installation / --version is answered as a product query; any extra
+ * argument goes through the MCP entry's own parser so unknown flags still fail
+ * with exit 2.
  */
 async function startMcp(root, args) {
   if (args.length === 1 && handleProductQuery(root, "ans-mcp", args[0])) return;
   rehydrateConfigEnv(process.env);
-  // Drop the `mcp` subcommand token so the MCP entry sees its own argv.
+  // One-shot process: the MCP entry reads process.argv.slice(2), so drop the
+  // `mcp` subcommand token before loading it.
   process.argv.splice(2, 1);
   await import(pathToFileURL(resolve(root, targets["ans-mcp"])).href);
 }
 
-/** Start one entry or report its build and installation before loading it. */
-async function start(role, mcpRoute) {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 22 || (major === 22 && minor < 19)) {
-    throw new Error("AnySearch needs Node 22.19.0 or newer; running " + process.versions.node + ".");
-  }
-  const root = resolve(__dirname, "..");
+/** Start one product entry or report its build and installation before loading it. */
+async function startEntry(root, role) {
   const target = targets[role];
   if (!target) throw new Error("Unknown AnySearch entry: " + role);
-  if (mcpRoute) {
-    return startMcp(root, process.argv.slice(3));
-  }
   if (handleProductQuery(root, role, process.argv[2])) return;
   await import(pathToFileURL(resolve(root, target)).href);
 }
 
 module.exports = function run(role) {
   const mcpRoute = role === "ans" && process.argv[2] === "mcp";
-  const effectiveRole = mcpRoute ? "ans-mcp" : role;
-  start(role, mcpRoute).catch((error) => {
-    process.stderr.write(effectiveRole + ": " + error.message + "\n");
+  const entryRole = mcpRoute ? "ans-mcp" : role;
+  const root = resolve(__dirname, "..");
+  Promise.resolve().then(async () => {
+    checkNodeVersion();
+    if (mcpRoute) await startMcp(root, process.argv.slice(3));
+    else await startEntry(root, entryRole);
+  }).catch((error) => {
+    process.stderr.write(entryRole + ": " + error.message + "\n");
     // Preserve the host hook contract even when startup fails before the
     // adapter loads. CLI and service entry failures must still be nonzero.
-    process.exitCode = effectiveRole.startsWith("ans-hook-") ? 0 : 1;
+    process.exitCode = entryRole.startsWith("ans-hook-") ? 0 : 1;
   });
 };

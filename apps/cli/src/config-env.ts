@@ -16,8 +16,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Record<string,
   try {
     const content = readFileSync(configPath(env), "utf8");
     const result: Record<string, string> = {};
-    for (const line of content.split("\n")) {
-      const match = line.match(/^([A-Z_]+)=(.*)$/);
+    for (const line of content.split(/\r?\n/)) {
+      const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
       if (match) result[match[1]] = match[2];
     }
     return result;
@@ -65,6 +65,9 @@ export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv =
 // Rehydrate persisted keys into env where the key is not already defined.
 // Never overwrites explicit env — including an explicitly empty value
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
+// The `ans mcp` launcher route uses its own copy (bin/config-env.cjs) and
+// intentionally skips ANS_DOMAIN so a long-lived MCP bridge can follow later
+// `ans domain` switches; this CLI path keeps filling it for ordinary commands.
 export function rehydrateConfigEnv(): void {
   // Writes into the live process env; a frozen HostEnv would throw on write.
   const env = process.env;

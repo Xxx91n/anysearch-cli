@@ -229,6 +229,16 @@ test("ans mcp --help/--version/--installation keep their product semantics witho
   assert.equal(parsed.version, info.version);
   assert.equal(parsed.node, process.versions.node);
   assert.equal(existsSync(dbPath), false, "--installation must not register a process row");
+
+  const directInstallation = spawnSync(process.execPath, [MCP_BIN, "--installation"], {
+    cwd: APP,
+    env,
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  assert.equal(directInstallation.status, 0, directInstallation.stderr || String(directInstallation.error));
+  assert.equal(parseJson(directInstallation.stdout).entryRole, "ans-mcp");
+  assert.equal(existsSync(dbPath), false, "direct ans-mcp --installation must not register a process row");
 });
 
 test("config.env backfills unset keys for ans mcp but never bakes ANS_DOMAIN", { timeout: 60000 }, (t) => {
@@ -408,5 +418,12 @@ test("ans mcp --transport http serves /health and records one entry=mcp row", { 
     assert.equal(open[0]!.endedAt, null);
   } finally {
     await stopChild(child);
+  }
+  if (process.platform !== "win32") {
+    // SIGTERM takes the same-process exit-drain path on POSIX; Windows kill()
+    // is TerminateProcess and runs no handler.
+    const ended = processRows(dbPath);
+    assert.equal(ended.length, 1, JSON.stringify(ended));
+    assert.ok(typeof ended[0]!.endedAt === "string" && ended[0]!.endedAt.length > 0, "SIGTERM ended the process record");
   }
 });

@@ -1,9 +1,6 @@
-// The launcher backfills ~/.ans/config.env for `ans mcp` without loading the
-// CLI bundle. These tests pin the rules that keep long-lived MCP processes
-// able to follow later `ans domain` switches:
-//   - only unset env keys are filled (explicit empty wins);
-//   - ANS_DOMAIN is never copied into the process env;
-//   - the legacy ~/.anysearch/config.env is read when the new file is absent.
+// Launcher-side config.env backfill for `ans mcp`: a builtins-only copy of the
+// CLI reader. ANS_DOMAIN is skipped so a long-lived MCP bridge can follow later
+// `ans domain` switches; explicit env (including empty) always wins.
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -75,4 +72,15 @@ test("rehydrateConfigEnv is a no-op when config.env is missing or unreadable", (
   const env = { HOME: home, USERPROFILE: home };
   rehydrateConfigEnv(env);
   assert.deepEqual(env, { HOME: home, USERPROFILE: home });
+});
+
+test("reads CRLF files and keys containing digits without keeping a trailing carriage return", (t) => {
+  const home = tempHome(t);
+  const dir = join(home, ".ans");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "config.env"), "ANS_V2_FOO=bar\r\nANS_LLM_MODEL=from-file\r\n", "utf8");
+  const env = { HOME: home, USERPROFILE: home };
+  rehydrateConfigEnv(env);
+  assert.equal(env.ANS_V2_FOO, "bar");
+  assert.equal(env.ANS_LLM_MODEL, "from-file");
 });
