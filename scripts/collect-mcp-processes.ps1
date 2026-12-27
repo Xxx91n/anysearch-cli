@@ -105,6 +105,13 @@ function Test-KnownOption([string]$Value) {
   return ($script:KnownOptions -contains $v)
 }
 
+function Test-MissingValue([string]$Value) {
+  if ([string]::IsNullOrWhiteSpace($Value)) { return $true }
+  if (Test-KnownOption $Value) { return $true }
+  if ($Value.StartsWith('-') -and $Value -notmatch '^-\d+$') { return $true }
+  return $false
+}
+
 $OutJson = $null
 $JsonOnly = $false
 $Samples = 1
@@ -141,7 +148,7 @@ while ($i -lt $args.Count) {
       $i += 1
     }
     '-samples' {
-      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -Samples' }
+      if ($i + 1 -ge $args.Count -or (Test-MissingValue ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -Samples' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -Samples: ' + [string]$args[$i + 1])
@@ -151,7 +158,7 @@ while ($i -lt $args.Count) {
       $i += 2
     }
     '-intervalms' {
-      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -IntervalMs' }
+      if ($i + 1 -ge $args.Count -or (Test-MissingValue ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -IntervalMs' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -IntervalMs: ' + [string]$args[$i + 1])
@@ -161,7 +168,7 @@ while ($i -lt $args.Count) {
       $i += 2
     }
     '-n' {
-      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -N' }
+      if ($i + 1 -ge $args.Count -or (Test-MissingValue ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -N' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -N: ' + [string]$args[$i + 1])
@@ -226,6 +233,14 @@ $script:Warnings = @()
 function ConvertTo-MB([object]$Bytes) {
   if ($null -eq $Bytes) { return $null }
   return [math]::Round([double]$Bytes / 1MB, 1)
+}
+
+function ConvertTo-WinArg([string]$Value) {
+  $v = [string]$Value
+  if ($v -notmatch '[\s"]') { return $v }
+  $escaped = $v -replace '(\\*)"', '$1$1\"'
+  $escaped = $escaped -replace '(\\+)$', '$1$1'
+  return '"' + $escaped + '"'
 }
 
 function Add-ProcStats($Stats, [string]$Category, $Proc) {
@@ -503,7 +518,7 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   foreach ($tok in $tokens) {
     $clean = $tok.Trim('"')
     if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
-      # The first absolute token ending with the entry leaf is the script; later tokens are arguments.
+      # Only absolute paths ending with the entry leaf are accepted; relative ans.cjs in arguments is ignored.
       $candidate = $clean
       break
     }
@@ -768,15 +783,17 @@ const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,f
     [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding($false)))
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $NodePath
-    $psi.Arguments = '"' + $jsFile + '" "' + $betterSqlitePath + '" "' + $copyDb + '"'
+    $psi.Arguments = (ConvertTo-WinArg $jsFile) + ' ' + (ConvertTo-WinArg $betterSqlitePath) + ' ' + (ConvertTo-WinArg $copyDb)
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     $proc = [System.Diagnostics.Process]::Start($psi)
-    $outText = $proc.StandardOutput.ReadToEnd().Trim()
-    $errText = $proc.StandardError.ReadToEnd().Trim()
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
     $proc.WaitForExit()
+    $outText = $outTask.Result.Trim()
+    $errText = $errTask.Result.Trim()
     $nodeExit = $proc.ExitCode
     if ($nodeExit -ne 0) {
       $result.error = 'node query failed (exit ' + $nodeExit + '): ' + $errText
@@ -893,8 +910,10 @@ function Get-ServerJson($AnsDir) {
 function Add-PortFromUrl($List, [string]$Url) {
   if ([string]::IsNullOrEmpty($Url)) { return }
   $candidate = $Url
-  if ($candidate -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') { $candidate = 'http://' + $candidate }
+  $hadScheme = $candidate -match '^[A-Za-z][A-Za-z0-9+.-]*://'
+  if (-not $hadScheme) { $candidate = 'http://' + $candidate }
   try { $uri = [System.Uri]$candidate } catch { return }
+  if ($hadScheme -and $uri.IsDefaultPort) { return }
   $port = $uri.Port
   if ($port -ge 1 -and $port -le 65535 -and -not $List.Contains($port)) { $List.Add($port) }
 }
@@ -1379,11 +1398,14 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     'entries.totalWsMB/totalPrivMB include cmd + node + legacy ans-mcp child (when present).',
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
     'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
-    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN).',
+    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN; null when n is 0).',
+    'perJam.processCount uses 2 decimals; other perJam values use 1 decimal.',
     'when sampleCount is less than samplesRequested, median/min/max use the successful samples only and sampleErrors lists the failures.',
     'httpStandalone processes are listed in httpStandalone, not in entries.',
     'pidAlive is a coarse liveness check; Windows PID reuse means it may not be the same process.',
     'serverJsonError distinguishes a missing server.json from a parse failure.',
+    'nWarning is separate from warnings and is only set when n is 0.',
+    'processRecordsIssues is a human-summary line that collects each sample processRecords error/cleanupWarning; it is not a JSON field.',
     'warnings lists non-fatal lookup failures (for example parent process CIM lookups).',
     'Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows.'
   )
@@ -1479,7 +1501,7 @@ function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
     return [math]::Round($agg[$Key] / $N, $Digits)
   }
   return [pscustomobject]@{
-    perJamN = $N
+    perJamN = if ($N -gt 0) { $N } else { $null }
     anysearch = [pscustomobject]@{
       processCount = ConvertTo-CountOrDecimal ($agg['anysearch.processCount'])
       privateMB = [math]::Round($agg['anysearch.privateMB'], 1)
@@ -1519,7 +1541,7 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
     $lines += 'median.anysearch: ' + ($Result.median.anysearch | ConvertTo-Json -Compress -Depth 6)
     $lines += 'median.counts: ' + ($Result.median.counts | ConvertTo-Json -Compress -Depth 4)
     if ($Result.sampleErrors -and @($Result.sampleErrors).Count -gt 0) {
-      $lines += 'sampleErrors: ' + (@($Result.sampleErrors) -join '; ')
+      $lines += 'sampleErrors: ' + ((@($Result.sampleErrors) | ForEach-Object { ([string]$_ -replace '\s+', ' ') }) -join '; ')
     }
     $prIssues = @()
     foreach ($s in @($Result.samples)) {
@@ -1528,7 +1550,8 @@ function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
         if ($s.processRecords.cleanupWarning) { $prIssues += ('sample ' + $s.capturedAt + ' cleanupWarning=' + $s.processRecords.cleanupWarning) }
       }
     }
-    if ($prIssues.Count -gt 0) { $lines += 'processRecordsIssues: ' + ($prIssues -join '; ') }
+    if ($prIssues.Count -gt 0) { $lines += 'processRecordsIssues: ' + (($prIssues | ForEach-Object { ([string]$_ -replace '\s+', ' ') }) -join '; ') }
+    $lines += 'warnings: ' + @($Result.warnings).Count
   } else {
     $lines += 'capturedAt=' + $Result.capturedAt
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
@@ -1601,6 +1624,8 @@ try {
       nSource = $first.nSource
       nBreakdown = $first.nBreakdown
       nWarning = $first.nWarning
+      warnings = @($first.warnings)
+      serverJsonError = $first.serverJsonError
       commit = $first.commit
       buildInfo = $first.buildInfo
       buildInfoError = $first.buildInfoError

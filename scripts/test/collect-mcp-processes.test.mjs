@@ -19,6 +19,7 @@ function runMockRaw(scenario, extra = "") {
 
 function runMock(scenario, extra = "") {
   const res = runMockRaw(scenario, extra);
+  assert.equal(res.error, undefined, `mock ${scenario} could not spawn powershell.exe: ${res.error}`);
   assert.equal(res.status, 0, `mock ${scenario} failed (exit ${res.status}): ${res.stderr || res.stdout}`);
   return JSON.parse(res.stdout);
 }
@@ -48,6 +49,8 @@ test("phase 1 same-process entry counts mcpEntry and no paired legacy child", { 
   assert.equal(j.anysearch.processCount, 4);
   assert.equal(j.anysearch.perJam.privateMB, 69.5);
   assert.deepEqual(j.entries.map((e) => e.kind), ["mcpEntry", "mcpEntry"]);
+  assert.equal(Object.hasOwn(j, "sampleCount"), false);
+  assert.equal(Object.hasOwn(j, "samplesRequested"), false);
 });
 
 test("phase 0 without cmd wrappers counts direct pairs", { skip }, () => {
@@ -86,6 +89,8 @@ test("direct stdio entry under a cmd wrapper is counted once", { skip }, () => {
   assert.equal(j.counts.mcpEntry, 2);
   assert.equal(j.anysearch.processCount, 3);
   assert.equal(j.anysearch.perJam.privateMB, 61.2);
+  assert.equal(j.nBreakdown.cmdWrappers, 1);
+  assert.equal(j.nBreakdown.directMcpEntry, 1);
 });
 
 test("standalone ans-mcp is excluded from anysearch", { skip }, () => {
@@ -107,6 +112,8 @@ test("daemon cjs processes are counted as daemons", { skip }, () => {
   assert.equal(j.n, 0);
   assert.equal(j.counts.mcpDaemon, 2);
   assert.equal(j.anysearch.processCount, 2);
+  assert.equal(j.daemons.length, 2);
+  assert.ok(j.daemons.every((d) => d.cmd.includes("--daemon")));
 });
 
 test("daemon cmd wrapper is counted in anysearch but not in n", { skip }, () => {
@@ -153,13 +160,17 @@ test("ports only include listening local addresses", { skip }, () => {
 
 test("ports from discovery and server.json URLs keep explicit ports", { skip }, () => {
   const j = runMock("ports-url");
-  assert.ok(j.ports.some((line) => line.includes("127.0.0.1:3001") && line.includes("LISTENING")));
-  assert.ok(j.ports.some((line) => line.includes("127.0.0.1:80") && line.includes("LISTENING")));
+  assert.equal(j.discovery.exists, true);
+  assert.equal(j.discovery.files[0].url, "localhost:3101");
+  assert.equal(j.serverJson.url, "http://localhost:3102");
+  assert.ok(j.ports.some((line) => line.includes("127.0.0.1:3101") && line.includes("LISTENING")));
+  assert.ok(j.ports.some((line) => line.includes("127.0.0.1:3102") && line.includes("LISTENING")));
 });
 
 test("a failed later sample keeps earlier samples and exits 1", { skip }, () => {
   const res = runMockRaw("sample-failure", "-Samples 2 -IntervalMs 0");
   assert.equal(res.status, 1, res.stderr || res.stdout);
+  assert.ok(res.stdout, `sample-failure produced no stdout: ${res.stderr || res.error}`);
   const j = JSON.parse(res.stdout);
   assert.equal(j.sampleCount, 1);
   assert.equal(j.samplesRequested, 2);
@@ -187,17 +198,10 @@ test("help goes to stdout and -Json -Help keeps stdout empty", { skip }, () => {
   assert.match(jsonHelp.stderr, /Usage:/);
 });
 
-test("script and mock stay ASCII-only and keep the expected helpers", () => {
+test("script and mock stay ASCII-only", () => {
   const script = readFileSync(SCRIPT, "utf8");
   const mock = readFileSync(MOCK, "utf8");
   for (const [name, text] of [["script", script], ["mock", mock]]) {
     assert.equal(/[^\x00-\x7F]/.test(text), false, `${name} must stay ASCII-only for Windows PowerShell 5.1`);
   }
-  for (const helper of ["Test-AnsCjsMcpCommandLine", "Test-AnsMcpCommandLine", "Test-AnsCmdMcpCommandLine", "Test-OneMcpProcess", "Get-KeyStats", "Get-Ports"]) {
-    assert.ok(script.includes(`function ${helper}`), `missing helper ${helper}`);
-  }
-});
-
-test("Windows-only mock tests report why they are skipped elsewhere", { skip: process.platform === "win32" }, (t) => {
-  t.diagnostic("collect-mcp-processes.ps1 is a Windows PowerShell script; mock scenarios run on Windows only");
 });

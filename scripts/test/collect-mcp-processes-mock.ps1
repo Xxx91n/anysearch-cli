@@ -24,6 +24,7 @@ function Get-CimInstance {
   }
   if ($ClassName -eq 'Win32_Process') {
     if ($Filter -match "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'") {
+      # Get-Snapshot runs this main Win32_Process query once per sample; sample-failure fails the second sample.
       $global:MainQueryCount += 1
       if ($global:Scenario -eq 'sample-failure' -and $global:MainQueryCount -ge 2) {
         throw 'simulated CIM failure'
@@ -37,9 +38,9 @@ function Get-CimInstance {
       $target = [int]$Matches[1]
       return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
     }
-    throw ('unexpected Win32_Process filter: ' + $Filter)
+    throw ('[' + $global:Scenario + '] unexpected Win32_Process filter: ' + $Filter)
   }
-  throw ('unexpected CIM class: ' + $ClassName)
+  throw ('[' + $global:Scenario + '] unexpected CIM class: ' + $ClassName)
 }
 
 function netstat {
@@ -49,12 +50,16 @@ function netstat {
 
 function Get-Process {
   param([int]$Id, [string]$Name, $ErrorAction)
-  return $null
+  if ($Name -eq 'node') { return $null }
+  if ($Id -gt 0) { return $null }
+  throw ('[' + $global:Scenario + '] unexpected Get-Process call')
 }
 
 function Get-Command {
   param([string]$Name, [string]$CommandType, $ErrorAction)
-  return $null
+  if ($Name -eq 'node') { return [pscustomobject]@{ Source = 'C:\Mock\node.exe' } }
+  if ($Name -eq 'npm') { return $null }
+  throw ('[' + $global:Scenario + '] unexpected Get-Command: ' + $Name)
 }
 
 $capy = New-FakeProc 'Capy.exe' 1 0 '"C:\Capy\Capy.exe"' 200 250
@@ -186,8 +191,8 @@ switch ($Scenario) {
   'ports-url' {
     $global:FakeProcs = @($capy)
     $global:FakeNetstat = @(
-      'TCP    127.0.0.1:3001         0.0.0.0:0              LISTENING       1234',
-      'TCP    127.0.0.1:80           0.0.0.0:0              LISTENING       1234'
+      'TCP    127.0.0.1:3101         0.0.0.0:0              LISTENING       1234',
+      'TCP    127.0.0.1:3102         0.0.0.0:0              LISTENING       1234'
     )
   }
   'sample-failure' {
@@ -201,14 +206,18 @@ switch ($Scenario) {
 }
 
 $tempHome = $null
+$oldUserProfile = $env:USERPROFILE
+$oldHome = $env:HOME
+$oldAppData = $env:APPDATA
 if ($Scenario -eq 'ports-url') {
   $tempHome = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-mock-' + [guid]::NewGuid().ToString('N'))
   $mcpDir = Join-Path $tempHome '.ans\mcp'
   New-Item -ItemType Directory -Path $mcpDir -Force | Out-Null
-  [System.IO.File]::WriteAllText((Join-Path $mcpDir 'default.json'), '{"url":"localhost:3001"}')
-  [System.IO.File]::WriteAllText((Join-Path $tempHome '.ans\server.json'), '{"url":"http://localhost:80"}')
+  [System.IO.File]::WriteAllText((Join-Path $mcpDir 'default.json'), '{"url":"localhost:3101"}')
+  [System.IO.File]::WriteAllText((Join-Path $tempHome '.ans\server.json'), '{"url":"http://localhost:3102"}')
   $env:USERPROFILE = $tempHome
   $env:HOME = $tempHome
+  $env:APPDATA = $tempHome
 }
 
 $code = 0
@@ -218,7 +227,15 @@ try {
   if ($Extra) { $argList += ($Extra -split ' ' | Where-Object { $_ -ne '' }) }
   & $target @argList
   $code = $LASTEXITCODE
+} catch {
+  [Console]::Error.WriteLine('mock failed: ' + $_.Exception.Message)
+  $code = 1
 } finally {
-  if ($tempHome) { Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue }
+  if ($tempHome) {
+    $env:USERPROFILE = $oldUserProfile
+    $env:HOME = $oldHome
+    $env:APPDATA = $oldAppData
+    Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 exit $code
