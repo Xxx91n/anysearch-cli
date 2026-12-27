@@ -1667,7 +1667,7 @@ async function stepOverrideGovernance() {
 }
 
 // ---------------------------------------------------------------------------
-// Step 8 — stdio MCP initialize smoke (fails the gate on timeout or early exit; the exit after a successful initialize is ignored)
+// Step 8 — stdio MCP initialize smoke (resolves and kills on initialize result; any exit before that fails the gate)
 // ---------------------------------------------------------------------------
 async function stepMcpInitialize() {
   report("info", "step 8: spawn plugin MCP over stdio, assert initialize result");

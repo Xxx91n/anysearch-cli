@@ -555,22 +555,6 @@ const DOMAIN_MIN = (name, system, rag = "none") => [
   'rag = { adapter = "' + rag + '" }',
 ];
 
-const strayLegacyNames = { dataDir: ".anysearch", configDir: ".anysearch-cli", db: "anysearch.db", pending: "anysearch-pending.jsonl", mdc: "anysearch.mdc" };
-const strayLegacyDbPath = (home) => join(home, ".ans", strayLegacyNames.db);
-const strayLegacyPaths = (home, cwd) => [
-  ...[home, cwd].flatMap((root) => [
-    join(root, strayLegacyNames.dataDir),
-    join(root, strayLegacyNames.configDir),
-    join(root, strayLegacyNames.db),
-    join(root, strayLegacyNames.pending),
-    join(root, strayLegacyNames.mdc),
-    join(root, ".antigravity", strayLegacyNames.pending),
-    join(root, ".antigravity", "rules", strayLegacyNames.mdc),
-  ]),
-  strayLegacyDbPath(home),
-];
-const legacyFound = (home, cwd) => strayLegacyPaths(home, cwd).filter((p) => existsSync(p));
-
 /**
  * 删掉沙箱，最多重试几次。
  *
@@ -611,6 +595,25 @@ async function main() {
   // and the CLI resolves `prefix` as the project here — the same way it would
   // in a real checkout.
   mkdirSync(join(prefix, ".git"), { recursive: true });
+
+  const strayLegacyNames = { dataDir: ".anysearch", configDir: ".anysearch-cli", db: "anysearch.db", pending: "anysearch-pending.jsonl", mdc: "anysearch.mdc" };
+  const strayLegacyDbPath = (home) => join(home, ".ans", strayLegacyNames.db);
+  const strayLegacyDbSidecars = (dbPath) => ["-wal", "-shm", "-journal"].map((suffix) => dbPath + suffix);
+  const strayLegacyPaths = (home, cwd) => [
+    ...[home, cwd].flatMap((root) => [
+      join(root, strayLegacyNames.dataDir),
+      join(root, strayLegacyNames.configDir),
+      join(root, strayLegacyNames.db),
+      ...strayLegacyDbSidecars(join(root, strayLegacyNames.db)),
+      join(root, strayLegacyNames.pending),
+      join(root, strayLegacyNames.mdc),
+      join(root, ".antigravity", strayLegacyNames.pending),
+      join(root, ".antigravity", "rules", strayLegacyNames.mdc),
+    ]),
+    strayLegacyDbPath(home),
+    ...strayLegacyDbSidecars(strayLegacyDbPath(home)),
+  ];
+  const legacyFound = (home, cwd) => strayLegacyPaths(home, cwd).filter((p) => existsSync(p));
 
   const clients = [];
   try {
@@ -706,6 +709,8 @@ async function main() {
       HOME: work,
       ANS_DB_PATH: join(work, "cli-probe.db"),
       ANS_DOMAINS_DIR: join(work, "empty-domains"),
+      // 宿主 shell 里残留的 ANS_DOMAIN 会让空 domains 目录的 doctor 漂移；显式空串表示这里没有领域。
+      ANS_DOMAIN: "",
     };
     mkdirSync(cliEnv.ANS_DOMAINS_DIR, { recursive: true });
     const v = runAns(["--version"], { cwd: prefix, env: cliEnv });
@@ -747,6 +752,8 @@ async function main() {
       ANS_DB_PATH: join(work, DB_FILENAME),
       ANS_PI_SESSION_DIR: join(work, "pi"),
       ANS_NO_INTERACTIVE: "1",
+      // 宿主 shell 残留的 ANS_DOMAIN 不能带进沙箱；需要领域的子进程自己显式传 probe 等值。
+      ANS_DOMAIN: "",
       // HOME/USERPROFILE 指到沙箱，开发机自己的 ~/.ans 不会混进来。
       USERPROFILE: work,
       HOME: work,
@@ -757,7 +764,7 @@ async function main() {
     // 再让 doctor 报路径。
     const sandboxEnv = (home, extra = {}) => {
       const { ANS_DB_PATH: _dropDb, ...base } = baseEnv;
-      return { ...base, USERPROFILE: home, HOME: home, ANS_PI_SESSION_DIR: join(home, "pi"), ANS_DOMAIN: "", ...extra };
+      return { ...base, USERPROFILE: home, HOME: home, ANS_PI_SESSION_DIR: join(home, "pi"), ...extra };
     };
     {
       const freshHome = join(work, "fresh-default-home");
@@ -772,8 +779,8 @@ async function main() {
       check(existsSync(freshDb), "默认库落在 ~/.ans/" + DB_FILENAME, freshDb);
       const freshStray = legacyFound(freshHome, freshProject);
       check(freshStray.length === 0, "默认路径没有生成旧目录或旧文件名", freshStray.join(","));
-      // doctor 用空 domains 目录：probe 域的 sources.enabled 是空的，doctor 会把它判失败；
-      // 这里只验默认库路径，不验领域配置。
+      // doctor 故意用空域（ANS_DOMAIN=""）跑：probe 域的 sources.enabled 是空的，
+      // doctor 会把它判失败；这里只验默认库路径，不验领域配置。
       const freshDoctor = runAns(["doctor"], {
         cwd: freshProject,
         env: sandboxEnv(freshHome, { ANS_DOMAINS_DIR: cliEnv.ANS_DOMAINS_DIR }),
@@ -1391,12 +1398,14 @@ async function main() {
         if (existsSync(dir)) walk(dir);
         return files.sort();
       };
+      check(oldDirs.every((dir) => existsSync(dir)), "旧目录都建起来了", oldDirs.join(","));
       const oldDirFiles = oldDirs.flatMap(listFiles);
+      check(oldDirFiles.length > 0, "旧目录快照非空", oldDirFiles.join(","));
 
       // 预置一个能打开的旧默认库，带一条哨兵行。产品要是读了它，新库里就会
       // 看到这行；不读的话它一个字节都不会动。
       const oldDb = strayLegacyDbPath(oldHome);
-      const oldSessionId = "legacy-ignored-session-" + createHash("sha256").update(String(Date.now()) + Math.random()).digest("hex").slice(0, 8);
+      const oldSessionId = "legacy-ignored-session-old-db-only";
       const warm = runAns(["consolidate", "--session", "legacy-warm"], {
         cwd: oldProject,
         env: sandboxEnv(oldHome, { ANS_DB_PATH: oldDb, ANS_DOMAIN: "probe" }),
@@ -1414,18 +1423,19 @@ async function main() {
           check(false, "预置旧默认库的哨兵行", String(e?.message || e));
         }
       }
-      const contentFingerprint = (p) => {
-        if (!existsSync(p)) return "";
+      const snapshotOf = (p) => {
+        if (!existsSync(p)) return { path: p, exists: false, content: null, mtime: null };
         const buf = readFileSync(p);
-        return buf.length + ":" + createHash("sha256").update(buf).digest("hex");
+        return {
+          path: p,
+          exists: true,
+          content: buf.length + ":" + createHash("sha256").update(buf).digest("hex"),
+          mtime: statSync(p).mtimeMs,
+        };
       };
-      const mtimeOf = (p) => (existsSync(p) ? statSync(p).mtimeMs : "");
-      const oldDbContent = contentFingerprint(oldDb);
-      const oldDbMtime = mtimeOf(oldDb);
-      const oldDbSidecars = [oldDb + "-wal", oldDb + "-shm"]
-        .map((file) => ({ path: file, content: contentFingerprint(file), mtime: mtimeOf(file) }));
-      const oldFiles = [oldConfig, oldEnvFile, oldToken]
-        .map((file) => ({ path: file, content: contentFingerprint(file), mtime: mtimeOf(file) }));
+      const oldDbSidecars = strayLegacyDbSidecars(oldDb);
+      const oldTracked = [oldDb, ...oldDbSidecars, oldConfig, oldEnvFile, oldToken].map(snapshotOf);
+      check(existsSync(oldDb), "预置旧默认库存在", oldDb);
 
       const oldEnv = sandboxEnv(oldHome, { ANS_DOMAIN: "probe" });
       const oldRun = runAns(["consolidate", "--session", "legacy-ignored"], { cwd: oldProject, env: oldEnv });
@@ -1458,20 +1468,15 @@ async function main() {
       const newDb = ansDbPath(oldEnv);
       check(existsSync(newDb), "新库建在 ~/.ans/" + DB_FILENAME, newDb);
       check(!existsSync(join(oldHome, ".ans", ".layout.json")), "没有生成 .layout.json");
-      check(oldDbContent !== "" && contentFingerprint(oldDb) === oldDbContent, "旧的 ~/.ans/" + strayLegacyNames.db + " 内容一个字节都没动");
-      check(oldDbMtime !== "" && mtimeOf(oldDb) === oldDbMtime, "旧的 ~/.ans/" + strayLegacyNames.db + " 的修改时间没变");
-      const changedOldSidecars = oldDbSidecars
-        .filter(({ path: file, content, mtime }) => contentFingerprint(file) !== content || mtimeOf(file) !== mtime)
-        .map(({ path: file }) => file);
-      check(changedOldSidecars.length === 0, "旧的 ~/.ans/" + strayLegacyNames.db + " 没有多出或改动 -wal / -shm 旁路文件", changedOldSidecars.join(","));
-      const changedOldContent = oldFiles
-        .filter(({ path: file, content }) => contentFingerprint(file) !== content)
-        .map(({ path: file }) => file);
-      check(changedOldContent.length === 0, "旧目录里的文件内容原样留着", changedOldContent.join(","));
-      const changedOldMtime = oldFiles
-        .filter(({ path: file, mtime }) => mtimeOf(file) !== mtime)
-        .map(({ path: file }) => file);
-      check(changedOldMtime.length === 0, "旧目录里的文件修改时间没变", changedOldMtime.join(","));
+      const oldTrackedNow = oldTracked.map((before) => ({ before, after: snapshotOf(before.path) }));
+      const changedOldContent = oldTrackedNow
+        .filter(({ before, after }) => before.exists !== after.exists || before.content !== after.content)
+        .map(({ before }) => before.path);
+      check(changedOldContent.length === 0, "旧库、旁路文件和旧目录文件内容原样留着", changedOldContent.join(","));
+      const changedOldMtime = oldTrackedNow
+        .filter(({ before, after }) => before.exists !== after.exists || before.mtime !== after.mtime)
+        .map(({ before }) => before.path);
+      check(changedOldMtime.length === 0, "旧库、旁路文件和旧目录文件修改时间没变", changedOldMtime.join(","));
       const oldDirFilesAfter = oldDirs.flatMap(listFiles);
       const addedOldDirFiles = oldDirFilesAfter.filter((file) => !oldDirFiles.includes(file));
       const removedOldDirFiles = oldDirFiles.filter((file) => !oldDirFilesAfter.includes(file));
