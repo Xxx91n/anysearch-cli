@@ -202,22 +202,29 @@ test("ensureMdc: {\"mdc\": false} suppresses .mdc write (no file created)", () =
     mkdirSync(join(cwd, ".ans"), { recursive: true });
     writeFileSync(join(cwd, ".ans", "routing-card.json"), JSON.stringify({ mdc: false }));
     ensureMdc(cwd, ".antigravity");
-    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "antigravity .mdc should not be written when mdc:false");
+    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "ans.mdc")), "antigravity ans.mdc should not be written when mdc:false");
+    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "legacy anysearch.mdc should not be written when mdc:false");
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test("ensureMdc: {\"mdc\": false} leaves an existing .mdc untouched", () => {
+test("ensureMdc: {\"mdc\": false} leaves existing .mdc files untouched", () => {
   const cwd = mkdtempSync(join(tmpdir(), "ans-mdc-optout-"));
   try {
     mkdirSync(join(cwd, ".ans"), { recursive: true });
     writeFileSync(join(cwd, ".ans", "routing-card.json"), JSON.stringify({ mdc: false }));
     mkdirSync(join(cwd, ".antigravity", "rules"), { recursive: true });
-    writeFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "user-owned content");
+    writeFileSync(join(cwd, ".antigravity", "rules", "ans.mdc"), "user-owned content");
+    writeFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "legacy user-owned content");
     ensureMdc(cwd, ".antigravity");
     assert.equal(
-      fsReadFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "utf8"),
+      fsReadFileSync(join(cwd, ".antigravity", "rules", "ans.mdc"), "utf8"),
       "user-owned content",
       "existing .mdc must not be overwritten when mdc:false",
+    );
+    assert.equal(
+      fsReadFileSync(join(cwd, ".antigravity", "rules", "anysearch.mdc"), "utf8"),
+      "legacy user-owned content",
+      "legacy anysearch.mdc must not be touched when mdc:false",
     );
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
@@ -226,9 +233,10 @@ test("ensureMdc: no override file writes .mdc as before (default)", () => {
   const cwd = mkdtempSync(join(tmpdir(), "ans-mdc-default-"));
   try {
     ensureMdc(cwd, ".antigravity");
-    const mdcPath = join(cwd, ".antigravity", "rules", "anysearch.mdc");
+    const mdcPath = join(cwd, ".antigravity", "rules", "ans.mdc");
     assert.ok(existsSync(mdcPath), "default behavior must still write .mdc");
     assert.ok(fsReadFileSync(mdcPath, "utf8").includes("anysearch plugin routing card"), "written .mdc should be the routing card");
+    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "legacy anysearch.mdc should not be written");
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -239,7 +247,8 @@ test("ensureMdc: missing mdc key or mdc:true writes .mdc (fail-open)", () => {
       mkdirSync(join(cwd, ".ans"), { recursive: true });
       writeFileSync(join(cwd, ".ans", "routing-card.json"), body);
       ensureMdc(cwd, ".antigravity");
-      assert.ok(existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "mdc should be written for override body: " + body);
+      assert.ok(existsSync(join(cwd, ".antigravity", "rules", "ans.mdc")), "mdc should be written for override body: " + body);
+      assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "legacy anysearch.mdc should not be written for override body: " + body);
     } finally { rmSync(cwd, { recursive: true, force: true }); }
   }
 });
@@ -250,8 +259,25 @@ test("ensureMdc: bad JSON writes .mdc and warns on stderr like the existing over
     mkdirSync(join(cwd, ".ans"), { recursive: true });
     writeFileSync(join(cwd, ".ans", "routing-card.json"), "{not json");
     const stderr = withStderrCaptured(() => ensureMdc(cwd, ".antigravity"));
-    assert.ok(existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "bad JSON must fail open and write .mdc");
+    assert.ok(existsSync(join(cwd, ".antigravity", "rules", "ans.mdc")), "bad JSON must fail open and write .mdc");
+    assert.ok(!existsSync(join(cwd, ".antigravity", "rules", "anysearch.mdc")), "legacy anysearch.mdc should not be written");
     assert.ok(stderr.includes("routing-card.json parse error"), "stderr warning should match the existing override semantics, got: " + stderr);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test("ensureMdc: legacy anysearch.mdc exists -> writes ans.mdc and leaves the old file untouched", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "ans-mdc-legacy-"));
+  try {
+    mkdirSync(join(cwd, ".antigravity", "rules"), { recursive: true });
+    const legacyPath = join(cwd, ".antigravity", "rules", "anysearch.mdc");
+    writeFileSync(legacyPath, "legacy user-owned content");
+    ensureMdc(cwd, ".antigravity");
+    assert.ok(existsSync(join(cwd, ".antigravity", "rules", "ans.mdc")), "new ans.mdc must be written when legacy anysearch.mdc exists");
+    assert.equal(
+      fsReadFileSync(legacyPath, "utf8"),
+      "legacy user-owned content",
+      "legacy anysearch.mdc must not be overwritten or deleted",
+    );
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
@@ -275,7 +301,7 @@ testAsync("Server: /health endpoint returns 200", async () => {
   });
   // #351: the whole environment comes from the shared sandbox, durable database
   // included. Redirecting only the index database and the published address left
-  // the service recording its lifetime in the operator's own ~/.ans/anysearch.db.
+  // the service recording its lifetime in the operator's own ~/.ans/ans.db.
   const { env } = serverSandbox(tmpDir, port, "plugin-test-token");
   const proc = spawnServer(env);
   const exited = new Promise<void>((r) => proc.once("exit", () => r()));

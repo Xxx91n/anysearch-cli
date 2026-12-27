@@ -8,6 +8,7 @@ import { readFileSync, existsSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ansProjectRoutingCardPath } from "@anysearch-cli/store/paths";
 import { renderCard } from "../capabilities.js";
+import { ANTIGRAVITY_MDC_FILE } from "../host-catalog.js";
 
 export const DEFAULT_ROUTING_CARD = renderCard();
 
@@ -31,7 +32,7 @@ export const MDC_CONTENT = [
 export function ensureMdc(cwd: string, rulesRoot: string): void {
   if (mdcOptOut(cwd)) return;
   const rulesDir = join(cwd, rulesRoot, "rules");
-  const mdcPath = join(rulesDir, "anysearch.mdc");
+  const mdcPath = join(rulesDir, ANTIGRAVITY_MDC_FILE);
   try {
     if (existsSync(mdcPath)) {
       const existing = readFileSync(mdcPath, "utf8");

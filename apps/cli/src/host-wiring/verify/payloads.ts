@@ -7,7 +7,7 @@
 // 不依赖用户当前项目、服务或密钥。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { WIRED_HOSTS } from "@anysearch-cli/plugin/host-catalog";
+import { ANTIGRAVITY_PENDING_FILE, WIRED_HOSTS } from "@anysearch-cli/plugin/host-catalog";
 import { isRecord } from "../../type-guards.js";
 
 /** 宿主清单来自 plugin 的 host catalog；加一家宿主时 SESSION_PAYLOADS 少一条会编译不过。 */
@@ -29,7 +29,6 @@ export interface SessionPayload {
 const TOOL_INPUT = { query: "ans host verify" };
 const ANTIGRAVITY_PENDING_TEXT = "ans host verify pending card";
 const ANTIGRAVITY_ARTIFACT_DIR = ".antigravity";
-const ANTIGRAVITY_PENDING_FILE = "anysearch-pending.jsonl";
 const PROVENANCE_PREFIX = "docs/per-platform-verification.md（历史人工记录，不是本次探针结论） — ";
 
 function checkHookSpecificOutput(value: Record<string, unknown>, requireEventName: boolean): string | null {
