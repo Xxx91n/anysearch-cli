@@ -219,12 +219,6 @@ test("ans mcp --help/--version/--installation keep their product semantics witho
     assert.equal(existsSync(dbPath), false, flag + " must not register a process row");
   }
 
-  const combinedVersion = runLauncher(["mcp", "--version", "--port", "3001"], env);
-  assert.equal(combinedVersion.status, 0, combinedVersion.stderr || String(combinedVersion.error));
-  assert.equal(combinedVersion.stdout.trim(), info.version, "combined --version still answers with the product build version");
-  assert.equal(combinedVersion.stderr, "");
-  assert.equal(existsSync(dbPath), false);
-
   const installation = runLauncher(["mcp", "--installation"], env);
   assert.equal(installation.status, 0, installation.stderr || String(installation.error));
   const parsed = parseJson(installation.stdout);
@@ -308,7 +302,7 @@ test("ans mcp rejects invalid arguments with exit 2 and no process row", { timeo
     [["mcp", "--port", "abc"], /--port requires an integer/],
     [["mcp", "--bogus"], /unknown argument: --bogus/],
     [["mcp", "stop"], /unknown argument: stop/],
-    [["mcp", "--version", "--bogus"], /unknown argument: --bogus/],
+    [["mcp", "--version", "--bogus"], /unknown argument: --version/],
     [["mcp", "--installation", "--bogus"], /unknown argument: --installation/],
     [["mcp", "--bridge", "--transport", "http"], /--bridge cannot be combined/],
     [["mcp", "--bridge", "--daemon"], /--bridge cannot be combined/],

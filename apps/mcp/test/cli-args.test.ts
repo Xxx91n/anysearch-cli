@@ -24,7 +24,6 @@ test("defaults to stdio on port 3001", () => {
     bridge: false,
     daemon: false,
     help: false,
-    version: false,
   });
 });
 
@@ -36,11 +35,9 @@ test("accepts both transports and valid port boundaries", () => {
   assert.equal(ok(["--port", "3001", "--port", "4000"]).port, 4000);
 });
 
-test("recognises help and version flags", () => {
+test("recognises help flags", () => {
   assert.equal(ok(["--help"]).help, true);
   assert.equal(ok(["-h"]).help, true);
-  assert.equal(ok(["--version"]).version, true);
-  assert.equal(ok(["-v"]).version, true);
 });
 
 test("rejects invalid transport values", () => {

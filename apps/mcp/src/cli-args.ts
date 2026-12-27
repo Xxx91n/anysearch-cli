@@ -14,7 +14,6 @@ export interface McpOptions {
   bridge: boolean;
   daemon: boolean;
   help: boolean;
-  version: boolean;
 }
 
 export type McpArgsResult =
@@ -34,16 +33,11 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
   let bridge = false;
   let daemon = false;
   let help = false;
-  let version = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--help" || arg === "-h") {
       help = true;
-      continue;
-    }
-    if (arg === "--version" || arg === "-v") {
-      version = true;
       continue;
     }
     if (arg === "--bridge") {
@@ -90,5 +84,5 @@ export function parseMcpArgs(argv: readonly string[]): McpArgsResult {
     return { ok: false, error: "--daemon implies --transport http; --transport stdio conflicts with it" };
   }
 
-  return { ok: true, options: { transport, port, bridge, daemon, help, version } };
+  return { ok: true, options: { transport, port, bridge, daemon, help } };
 }
