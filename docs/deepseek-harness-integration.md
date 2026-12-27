@@ -117,7 +117,8 @@ default is `http://127.0.0.1:33333`). They use the shared
 names the project (a Git root or `.ans/config.toml`); without one the
 hook reports the capability as unavailable. Tool execution posts MCP
 JSON-RPC to `POST {ANS_MCP_URL}/mcp` (default `http://127.0.0.1:3001`; serve
-it with `ans mcp --transport http`). When set, `ANS_MCP_KEY` supplies the
+it with `ans-mcp --transport http` or `ans mcp --transport http`, which routes
+to the same MCP entry in-process). When set, `ANS_MCP_KEY` supplies the
 Bearer token; otherwise the server token is sent. The bundle caches a
 stateless initialize handshake per endpoint. Session errors re-handshake
 once. A transport failure degrades fail-open to empty results. An upstream

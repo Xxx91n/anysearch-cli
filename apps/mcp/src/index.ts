@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // anysearch MCP server entry.
 // dual transport — stdio + Streamable HTTP, factory pattern.
-// independent package, CLI forwards via ans mcp subcommand.
+// The product CLI routes `ans mcp` into this entry in the same process.
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { buildServer, createDefaultEngine } from "./server.js";
 import { createHttpApp } from "./http.js";
@@ -10,33 +10,21 @@ import { markHttpTransport } from "./transport-mode.js";
 import { ansDurableDbPath } from "@anysearch-cli/store";
 import { registerMcpProcess, type McpProcessRecord } from "./mcp-process.js";
 import { drainExit, registerExitDrain } from "./exit-drain.js";
-
-// The /health version banner moved with the HTTP wiring into http.ts (#112),
-// so this entry no longer needs the __PACKAGE_VERSION__ substitution.
-
-const argv = process.argv.slice(2);
-
-// Parse --transport stdio|http and --port <n>
-let transport: "stdio" | "http" = "stdio";
-let port = 3001;
-
-for (let i = 0; i < argv.length; i++) {
-  if (argv[i] === "--transport" && argv[i + 1]) {
-    transport = argv[i + 1] === "http" ? "http" : "stdio";
-    i++;
-  } else if (argv[i] === "--port" && argv[i + 1]) {
-    port = parseInt(argv[i + 1], 10) || 3001;
-    i++;
-  } else if (argv[i] === "--help" || argv[i] === "-h") {
-    process.stderr.write("Usage: ans-mcp [options]\n\nOptions:\n  --transport stdio|http  Transport mode (default: stdio)\n  --port <n>             HTTP port (default: 3001)\n");
-    process.exit(0);
-  }
-}
+import { MCP_USAGE, parseMcpArgs, type McpTransport } from "./cli-args.js";
 
 /** This process's record in the task registry; registered in main(), closed on exit. */
 let processRecord: McpProcessRecord | undefined;
 
-async function main() {
+function failStartup(error: unknown): never {
+  // Startup died: same sequence as the hooks, before the forced exit.
+  try { drainExit(() => processRecord); } catch { /* best-effort drain */ }
+  try {
+    process.stderr.write("anysearch MCP server error: " + (error instanceof Error ? error.message : String(error)) + "\n");
+  } catch { /* dead stderr */ }
+  process.exit(1);
+}
+
+async function main(transport: McpTransport, port: number) {
   // #311: this entry's lifetime is a process record, so an upgrade can see that a
   // resident server is still executing the build it started on. Registration
   // failures only warn — a broken registry must not cost the host its MCP server.
@@ -65,34 +53,51 @@ async function main() {
     const app = createHttpApp(engine, toolState);
 
     // SECURITY: localhost-only binding — no remote access (CWE-306).
-    app.listen(port, "127.0.0.1", () => {
+    const httpServer = app.listen(port, "127.0.0.1", () => {
       process.stderr.write("anysearch MCP server: HTTP transport on port " + port + "\n");
     });
+    httpServer.on("error", (error: Error) => failStartup(error));
   }
 }
 
-// Every way out ends the process record, then drains the store's native
-// handles: `end()` writes through the registry connection, which the drain
-// closes (the registry connection is itself tracked). `end()` is a synchronous
-// SQLite UPDATE that a contended lock can delay up to busy_timeout (5s), so this
-// order costs a slow exit when the DB is locked, but keeps the record from
-// going missing. The sequence and the re-raise live in exit-drain.ts.
-registerExitDrain({
-  getRecord: () => processRecord,
-  reRaise: (signal) => {
-    try {
-      process.kill(process.pid, signal);
-    } catch {
-      // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
-      // record is already ended; exit cleanly instead of reporting a failure.
-      process.exit(0);
+async function entry(): Promise<void> {
+  try {
+    const parsed = parseMcpArgs(process.argv.slice(2));
+    if (!parsed.ok) {
+      process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+      process.exitCode = 2;
+      return;
     }
-  },
-});
+    const options = parsed.options;
+    if (options.help) {
+      process.stderr.write(MCP_USAGE);
+      process.exitCode = 0;
+      return;
+    }
 
-main().catch((e) => {
-  // Startup died: same sequence as the hooks, before the forced exit.
-  drainExit(() => processRecord);
-  process.stderr.write("anysearch MCP server error: " + (e instanceof Error ? e.message : String(e)) + "\n");
-  process.exit(1);
-});
+    // Every way out ends the process record, then drains the store's native
+    // handles: `end()` writes through the registry connection, which the drain
+    // closes (the registry connection is itself tracked). `end()` is a synchronous
+    // SQLite UPDATE that a contended lock can delay up to busy_timeout (5s), so this
+    // order costs a slow exit when the DB is locked, but keeps the record from
+    // going missing. The sequence and the re-raise live in exit-drain.ts.
+    registerExitDrain({
+      getRecord: () => processRecord,
+      reRaise: (signal) => {
+        try {
+          process.kill(process.pid, signal);
+        } catch {
+          // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
+          // record is already ended; exit cleanly instead of reporting a failure.
+          process.exit(0);
+        }
+      },
+    });
+
+    await main(options.transport, options.port);
+  } catch (e) {
+    failStartup(e);
+  }
+}
+
+void entry();

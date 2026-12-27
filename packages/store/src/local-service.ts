@@ -48,7 +48,7 @@ export function readPersistedDomain(env: NodeJS.ProcessEnv = process.env): strin
   } catch {
     return undefined;
   }
-  for (const line of content.split("\n")) {
+  for (const line of content.split(/\r?\n/)) {
     const match = line.match(/^ANS_DOMAIN=(.*)$/);
     if (match) return match[1]!.trim() || undefined;
   }

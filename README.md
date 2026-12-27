@@ -145,7 +145,7 @@ node apps/cli/dist/index.js doctor
 ANS_DOMAIN=docs node apps/cli/dist/index.js search "pnpm workspace"
 
 # source MCP dev (rebuild after MCP or hook edits)
-pnpm -C apps/cli build && pnpm -C apps/cli dev mcp --help
+pnpm -C apps/cli build && node apps/cli/bin/ans.cjs mcp --help
 ```
 
 Run single-package tests with `node --import tsx --test` and full pre-release checks with `node scripts/ship-gate.mjs`.

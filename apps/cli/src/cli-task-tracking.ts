@@ -8,11 +8,9 @@
 // admission (#309) being able to rely on the registry.
 //
 // Classification:
-// - process entry commands (today: `mcp`) register ONLY a process record.
-//   A resident MCP server's lifetime is a process fact, not a business task —
-//   registering it as a task would be exactly the "permanently unfinished
-//   task" the registry exists to avoid. Its business work is per-request
-//   tasks (#303).
+// - every CLI dispatch registers a process record and a task record. `ans mcp`
+//   never reaches this layer: the product launcher routes it straight to the
+//   MCP entry, which owns its own process record.
 // - business commands do real work an upgrade must wait out.
 // - management commands are status/diagnostic/config operations. They are
 //   registered too — with role='management' — so an admission pause can keep
@@ -35,12 +33,6 @@ import { resolveDbPath } from "@anysearch-cli/kernel";
 import { AdmissionClosedError, ensureOwnerOnlyDb, openTaskRegistry, type RegisteredProcess, type RegisteredTask, type TaskRegistry, type TaskRole } from "@anysearch-cli/store";
 import { executingBuildId } from "./build-identity";
 import { runWithCliTask, type CliTaskIdentity } from "./cli-task-context";
-
-/**
- * Commands whose invocation IS a host process rather than one business task.
- * They register a process record only.
- */
-const PROCESS_ENTRY_COMMANDS = new Set(["mcp"]);
 
 /**
  * Commands that are status/diagnostic/config operations rather than work an
@@ -106,8 +98,8 @@ export function tryRegister<T>(write: () => T, label: string): T | undefined {
 }
 
 /**
- * Register this CLI invocation: a process record for the process, and — unless
- * the command is a process entry — a task record for the command's work.
+ * Register this CLI invocation: a process record for the process and a task
+ * record for the command's work. (`ans mcp` never reaches this layer.)
  *
  * The registry shares the durable DB (ANS_DB_PATH / ~/.ans/ans.db)
  * with the engine, on its own connection, opened with the same owner-only
@@ -143,22 +135,20 @@ export function trackCliCommand(cmd: string): CliCommandTracking {
   let taskRecord: RegisteredTask | undefined;
   let identity: CliTaskIdentity | undefined;
   let admissionRefusal: AdmissionClosedError | undefined;
-  if (!PROCESS_ENTRY_COMMANDS.has(cmd)) {
-    const kind = cliTaskKind(cmd);
-    const role = cliTaskRole(cmd);
-    // #309: an admission refusal is a DECISION, not a broken registry, so it is
-    // not squashed into the fail-open branch. It comes back as its own field and
-    // the entry stops; every other write failure keeps the old "warn and run
-    // unregistered" behavior.
-    try {
-      taskRecord = registry.registerTask({ kind, role, entry: "cli" });
-    } catch (e) {
-      if (e instanceof AdmissionClosedError) admissionRefusal = e;
-      else warnOnce("task registration failed (" + errorText(e) + ") — continuing without task registration");
-    }
-    if (taskRecord) {
-      identity = { taskId: taskRecord.taskId, kind, role, attachSession: (s) => taskRecord!.attachSession(s) };
-    }
+  const kind = cliTaskKind(cmd);
+  const role = cliTaskRole(cmd);
+  // #309: an admission refusal is a DECISION, not a broken registry, so it is
+  // not squashed into the fail-open branch. It comes back as its own field and
+  // the entry stops; every other write failure keeps the old "warn and run
+  // unregistered" behavior.
+  try {
+    taskRecord = registry.registerTask({ kind, role, entry: "cli" });
+  } catch (e) {
+    if (e instanceof AdmissionClosedError) admissionRefusal = e;
+    else warnOnce("task registration failed (" + errorText(e) + ") — continuing without task registration");
+  }
+  if (taskRecord) {
+    identity = { taskId: taskRecord.taskId, kind, role, attachSession: (s) => taskRecord!.attachSession(s) };
   }
   return {
     task: identity
