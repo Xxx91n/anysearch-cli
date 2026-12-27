@@ -598,20 +598,21 @@ async function main() {
 
   const strayLegacyNames = { dataDir: ".anysearch", configDir: ".anysearch-cli", db: "anysearch.db", pending: "anysearch-pending.jsonl", mdc: "anysearch.mdc" };
   const strayLegacyDbPath = (home) => join(home, ".ans", strayLegacyNames.db);
+  const strayLegacyArtifactSidecars = (dbPath) => ["-wal", "-shm"].map((suffix) => dbPath + suffix);
   const strayLegacyDbSidecars = (dbPath) => ["-wal", "-shm", "-journal"].map((suffix) => dbPath + suffix);
   const strayLegacyPaths = (home, cwd) => [
     ...[home, cwd].flatMap((root) => [
       join(root, strayLegacyNames.dataDir),
       join(root, strayLegacyNames.configDir),
       join(root, strayLegacyNames.db),
-      ...strayLegacyDbSidecars(join(root, strayLegacyNames.db)),
+      ...strayLegacyArtifactSidecars(join(root, strayLegacyNames.db)),
       join(root, strayLegacyNames.pending),
       join(root, strayLegacyNames.mdc),
       join(root, ".antigravity", strayLegacyNames.pending),
       join(root, ".antigravity", "rules", strayLegacyNames.mdc),
     ]),
     strayLegacyDbPath(home),
-    ...strayLegacyDbSidecars(strayLegacyDbPath(home)),
+    ...strayLegacyArtifactSidecars(strayLegacyDbPath(home)),
   ];
   const legacyFound = (home, cwd) => strayLegacyPaths(home, cwd).filter((p) => existsSync(p));
 
@@ -764,7 +765,7 @@ async function main() {
     // 再让 doctor 报路径。
     const sandboxEnv = (home, extra = {}) => {
       const { ANS_DB_PATH: _dropDb, ...base } = baseEnv;
-      return { ...base, USERPROFILE: home, HOME: home, ANS_PI_SESSION_DIR: join(home, "pi"), ...extra };
+      return { ...base, USERPROFILE: home, HOME: home, ANS_PI_SESSION_DIR: join(home, "pi"), ANS_DOMAIN: "", ...extra };
     };
     {
       const freshHome = join(work, "fresh-default-home");
@@ -1423,6 +1424,7 @@ async function main() {
           check(false, "预置旧默认库的哨兵行", String(e?.message || e));
         }
       }
+      check(existsSync(oldDb), "预置旧默认库存在", oldDb);
       const snapshotOf = (p) => {
         if (!existsSync(p)) return { path: p, exists: false, content: null, mtime: null };
         const buf = readFileSync(p);
@@ -1435,7 +1437,6 @@ async function main() {
       };
       const oldDbSidecars = strayLegacyDbSidecars(oldDb);
       const oldTracked = [oldDb, ...oldDbSidecars, oldConfig, oldEnvFile, oldToken].map(snapshotOf);
-      check(existsSync(oldDb), "预置旧默认库存在", oldDb);
 
       const oldEnv = sandboxEnv(oldHome, { ANS_DOMAIN: "probe" });
       const oldRun = runAns(["consolidate", "--session", "legacy-ignored"], { cwd: oldProject, env: oldEnv });
@@ -1485,6 +1486,9 @@ async function main() {
         "旧目录里没有多出或少了文件",
         JSON.stringify({ added: addedOldDirFiles, removed: removedOldDirFiles }),
       );
+      const intentionalOldPaths = new Set([...oldDirs, oldDb, ...oldDbSidecars]);
+      const strayInA3 = legacyFound(oldHome, oldProject).filter((p) => !intentionalOldPaths.has(p));
+      check(strayInA3.length === 0, "A3 没有额外产生旧目录或旧文件名", strayInA3.join(","));
       check(oldDirs.every((dir) => existsSync(dir)), "旧目录本身没有被删");
       if (existsSync(newDb)) {
         try {
