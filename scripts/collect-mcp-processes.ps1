@@ -98,10 +98,11 @@ function Fail-Usage([string]$Message) {
   exit 2
 }
 
+$script:KnownOptions = @('-outjson', '-json', '-samples', '-intervalms', '-n', '-help', '--help', '-h', '-?', '/?')
+
 function Test-KnownOption([string]$Value) {
   $v = ([string]$Value).ToLowerInvariant()
-  return ($v -eq '-outjson' -or $v -eq '-json' -or $v -eq '-samples' -or $v -eq '-intervalms' -or
-    $v -eq '-n' -or $v -eq '-help' -or $v -eq '--help' -or $v -eq '-h' -or $v -eq '-?' -or $v -eq '/?')
+  return ($script:KnownOptions -contains $v)
 }
 
 $OutJson = $null
@@ -140,7 +141,7 @@ while ($i -lt $args.Count) {
       $i += 1
     }
     '-samples' {
-      if ($i + 1 -ge $args.Count) { Fail-Usage 'missing value for -Samples' }
+      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -Samples' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -Samples: ' + [string]$args[$i + 1])
@@ -150,7 +151,7 @@ while ($i -lt $args.Count) {
       $i += 2
     }
     '-intervalms' {
-      if ($i + 1 -ge $args.Count) { Fail-Usage 'missing value for -IntervalMs' }
+      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -IntervalMs' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -IntervalMs: ' + [string]$args[$i + 1])
@@ -160,7 +161,7 @@ while ($i -lt $args.Count) {
       $i += 2
     }
     '-n' {
-      if ($i + 1 -ge $args.Count) { Fail-Usage 'missing value for -N' }
+      if ($i + 1 -ge $args.Count -or (Test-KnownOption ([string]$args[$i + 1]))) { Fail-Usage 'missing value for -N' }
       $parsed = 0
       if (-not [int]::TryParse([string]$args[$i + 1], [ref]$parsed)) {
         Fail-Usage ('invalid integer for -N: ' + [string]$args[$i + 1])
@@ -502,6 +503,7 @@ function Get-CliRootFromCommandLine([string]$CommandLine, [string]$Leaf) {
   foreach ($tok in $tokens) {
     $clean = $tok.Trim('"')
     if ($clean -match $leafPattern -and $clean -match '^(?:[A-Za-z]:[\\/]|\\\\)') {
+      # The first absolute token ending with the entry leaf is the script; later tokens are arguments.
       $candidate = $clean
       break
     }
@@ -722,7 +724,7 @@ function Get-ProcessRecords($AnsDir, $AnsCjsList, $AnsMcpList, $NodePath) {
   $result.betterSqlitePath = $betterSqlitePath
 
   $js = @'
-const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,fileMustExist:true});const open=db.prepare(`SELECT entry, COUNT(*) AS c FROM process_records WHERE ended_at IS NULL GROUP BY entry ORDER BY entry`).all();const mcpOpen=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NULL`).get().c;const mcpEnded=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NOT NULL`).get().c;const totalRows=db.prepare(`SELECT COUNT(*) AS c FROM process_records`).get().c;const openCliPids=db.prepare(`SELECT pid FROM process_records WHERE entry='cli' AND ended_at IS NULL`).all().map(r=>r.pid);db.close();process.stdout.write(JSON.stringify({openByEntry:open,mcpOpen:mcpOpen,mcpEnded:mcpEnded,totalRows:totalRows,openCliPids:openCliPids}));
+const D=require(process.argv[2]);const db=new D(process.argv[3],{readonly:true,fileMustExist:true});const open=db.prepare(`SELECT entry, COUNT(*) AS c FROM process_records WHERE ended_at IS NULL GROUP BY entry ORDER BY entry`).all();const mcpOpen=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NULL`).get().c;const mcpEnded=db.prepare(`SELECT COUNT(*) AS c FROM process_records WHERE entry='mcp' AND ended_at IS NOT NULL`).get().c;const totalRows=db.prepare(`SELECT COUNT(*) AS c FROM process_records`).get().c;const openCliPids=db.prepare(`SELECT pid FROM process_records WHERE entry='cli' AND ended_at IS NULL`).all().map(r=>r.pid);db.close();process.stdout.write(JSON.stringify({openByEntry:open,mcpOpen:mcpOpen,mcpEnded:mcpEnded,totalRows:totalRows,openCliPids:openCliPids}));
 '@
 
   $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-' + [guid]::NewGuid().ToString('N'))
@@ -762,12 +764,21 @@ const D=require(process.argv[1]);const db=new D(process.argv[2],{readonly:true,f
     if (-not $copied) {
       $result.note = $result.note + ' Source DB changed during copy; the snapshot may be inconsistent.'
     }
-    $out = (& $NodePath -e $js $betterSqlitePath $copyDb 2>$null | Out-String)
-    $nodeExit = $LASTEXITCODE
-    $outText = if ($null -ne $out) { ([string]$out).Trim() } else { '' }
+    $jsFile = Join-Path $tempDir 'query.cjs'
+    [System.IO.File]::WriteAllText($jsFile, $js, (New-Object System.Text.UTF8Encoding($false)))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $NodePath
+    $psi.Arguments = '"' + $jsFile + '" "' + $betterSqlitePath + '" "' + $copyDb + '"'
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $outText = $proc.StandardOutput.ReadToEnd().Trim()
+    $errText = $proc.StandardError.ReadToEnd().Trim()
+    $proc.WaitForExit()
+    $nodeExit = $proc.ExitCode
     if ($nodeExit -ne 0) {
-      $errOut = (& $NodePath -e $js $betterSqlitePath $copyDb 2>&1 | Out-String)
-      $errText = if ($null -ne $errOut) { ([string]$errOut).Trim() } else { '' }
       $result.error = 'node query failed (exit ' + $nodeExit + '): ' + $errText
       return $result
     }
@@ -881,8 +892,9 @@ function Get-ServerJson($AnsDir) {
 
 function Add-PortFromUrl($List, [string]$Url) {
   if ([string]::IsNullOrEmpty($Url)) { return }
-  try { $uri = [System.Uri]$Url } catch { return }
-  if ($uri.IsDefaultPort) { return }
+  $candidate = $Url
+  if ($candidate -notmatch '^[A-Za-z][A-Za-z0-9+.-]*://') { $candidate = 'http://' + $candidate }
+  try { $uri = [System.Uri]$candidate } catch { return }
   $port = $uri.Port
   if ($port -ge 1 -and $port -le 65535 -and -not $List.Contains($port)) { $List.Add($port) }
 }
@@ -1115,9 +1127,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     $n = $cmdWrapperCount + $ansCjsNotUnderCmd.Count + $directEntryNotUnderCmd.Count + $directBridgeNotUnderCmd.Count
     $nSource = 'derived'
   }
-  if ($n -le 0) {
-    $script:Warnings += 'n is 0; pass -N <jams> if jams are running'
-  }
+  $nWarning = if ($n -le 0) { 'n is 0; pass -N <jams> if jams are running' } else { $null }
   $nBreakdown = [pscustomobject]@{
     cmdWrappers = $cmdWrapperCount
     ansCjsNotUnderCmd = $ansCjsNotUnderCmd.Count
@@ -1369,9 +1379,11 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     'entries.totalWsMB/totalPrivMB include cmd + node + legacy ans-mcp child (when present).',
     'processRecords is read from a temp copy of ANS_DB_PATH or ~/.ans/ans.db (read-only); stale rows and PID reuse mean it is NOT a process count.',
     'processRecords is queried once per run after the first successful query and reused for later samples; failed queries are retried on the next sample.',
-    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n.',
+    'top-level n is from the first sample; median/min/max aggregate anysearch and counts, and their perJam values divide by the first sample n (see perJamN).',
+    'when sampleCount is less than samplesRequested, median/min/max use the successful samples only and sampleErrors lists the failures.',
     'httpStandalone processes are listed in httpStandalone, not in entries.',
     'pidAlive is a coarse liveness check; Windows PID reuse means it may not be the same process.',
+    'serverJsonError distinguishes a missing server.json from a parse failure.',
     'warnings lists non-fatal lookup failures (for example parent process CIM lookups).',
     'Private memory (PrivatePageCount) is the primary metric; working set (WorkingSetSize) is auxiliary and can be trimmed by Windows.'
   )
@@ -1381,6 +1393,7 @@ function Get-Snapshot($AnsDir, $NOverride, $CachedProcessRecords) {
     n = $n
     nSource = $nSource
     nBreakdown = $nBreakdown
+    nWarning = $nWarning
     commit = $static.commit
     buildInfo = $static.buildInfo
     buildInfoError = $static.buildInfoError
@@ -1461,11 +1474,12 @@ function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
     $agg[$key] = $v
   }
   $perJam = {
-    param([string]$Key)
+    param([string]$Key, [int]$Digits = 1)
     if ($N -le 0) { return 0 }
-    return [math]::Round($agg[$Key] / $N, 1)
+    return [math]::Round($agg[$Key] / $N, $Digits)
   }
   return [pscustomobject]@{
+    perJamN = $N
     anysearch = [pscustomobject]@{
       processCount = ConvertTo-CountOrDecimal ($agg['anysearch.processCount'])
       privateMB = [math]::Round($agg['anysearch.privateMB'], 1)
@@ -1473,7 +1487,7 @@ function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
       perJam = [pscustomobject]@{
         privateMB = & $perJam 'anysearch.privateMB'
         workingSetMB = & $perJam 'anysearch.workingSetMB'
-        processCount = if ($N -gt 0) { [math]::Round($agg['anysearch.processCount'] / $N, 2) } else { 0 }
+        processCount = & $perJam 'anysearch.processCount' 2
         cmdPrivateMB = & $perJam 'sums.cmdWrappersPrivMB'
         mcpEntryPrivateMB = & $perJam 'sums.mcpEntryPrivMB'
         mcpBridgePrivateMB = & $perJam 'sums.mcpBridgePrivMB'
@@ -1492,23 +1506,33 @@ function Get-KeyStats($Samples, [string]$Mode, [int]$N) {
   }
 }
 
-function Write-HumanSummary($Result, [string]$OutPath, [int]$SampleCount, [int]$Interval) {
+function Write-HumanSummary($Result, [string]$OutPath, [int]$Interval) {
   $lines = @()
   if ($Result.PSObject.Properties['median']) {
     $lines += 'capturedAt=' + $Result.capturedAt
     $lines += 'samples=' + $Result.sampleCount + ' requested=' + $Result.samplesRequested + ' intervalMs=' + $Interval
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
+    if ($Result.nWarning) { $lines += 'nWarning: ' + $Result.nWarning }
     $lines += 'median: ' + ($Result.median | ConvertTo-Json -Compress -Depth 6)
     $lines += 'min: ' + ($Result.min | ConvertTo-Json -Compress -Depth 6)
     $lines += 'max: ' + ($Result.max | ConvertTo-Json -Compress -Depth 6)
     $lines += 'median.anysearch: ' + ($Result.median.anysearch | ConvertTo-Json -Compress -Depth 6)
     $lines += 'median.counts: ' + ($Result.median.counts | ConvertTo-Json -Compress -Depth 4)
     if ($Result.sampleErrors -and @($Result.sampleErrors).Count -gt 0) {
-      $lines += 'sampleErrors: ' + @($Result.sampleErrors).Count
+      $lines += 'sampleErrors: ' + (@($Result.sampleErrors) -join '; ')
     }
+    $prIssues = @()
+    foreach ($s in @($Result.samples)) {
+      if ($s.processRecords) {
+        if ($s.processRecords.error) { $prIssues += ('sample ' + $s.capturedAt + ' error=' + $s.processRecords.error) }
+        if ($s.processRecords.cleanupWarning) { $prIssues += ('sample ' + $s.capturedAt + ' cleanupWarning=' + $s.processRecords.cleanupWarning) }
+      }
+    }
+    if ($prIssues.Count -gt 0) { $lines += 'processRecordsIssues: ' + ($prIssues -join '; ') }
   } else {
     $lines += 'capturedAt=' + $Result.capturedAt
     $lines += 'n=' + $Result.n + ' (' + $Result.nSource + ') breakdown=' + ($Result.nBreakdown | ConvertTo-Json -Compress -Depth 4)
+    if ($Result.nWarning) { $lines += 'nWarning: ' + $Result.nWarning }
     if ($Result.buildInfo) {
       $lines += 'buildInfo: version=' + $Result.buildInfo.version + ' commit=' + $Result.buildInfo.commit + ' builtAt=' + $Result.buildInfo.builtAt + ' path=' + $Result.buildInfo.path
     } else {
@@ -1576,6 +1600,7 @@ try {
       n = $first.n
       nSource = $first.nSource
       nBreakdown = $first.nBreakdown
+      nWarning = $first.nWarning
       commit = $first.commit
       buildInfo = $first.buildInfo
       buildInfoError = $first.buildInfoError
@@ -1612,7 +1637,7 @@ try {
   if ($JsonOnly) {
     Write-StdoutUtf8 $json
   } else {
-    Write-HumanSummary $result $OutJson $sampleList.Count $IntervalMs
+    Write-HumanSummary $result $OutJson $IntervalMs
   }
   if ($sampleErrors.Count -gt 0) {
     [Console]::Error.WriteLine('collect-mcp-processes: ' + $sampleErrors.Count + ' sample(s) failed')

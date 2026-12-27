@@ -39,7 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 
 - `0`：跑完（带 `-OutJson` 时 JSON 已经写好）。
 - `2`：参数不对（比如 `-Samples` 或 `-N` 不是正整数、`-IntervalMs` 是负数、有不认识的参数、该给路径的地方没给），或者不是 Windows，或者 `-OutJson` 指到 `~/.ans` 里 / 父目录不存在。
-- `1`：跑的过程中出错，比如输出文件写不了、查进程表失败。
+- `1`：跑的过程中出错，比如输出文件写不了、查进程表失败；多采样时如果后面的某次采样失败，已成功的样本仍会写出，`sampleErrors` 记原因，退出码也是 1。
 
 不带 `-OutJson` 也不带 `-Json` 时，只往 stdout 打一段给人看的摘要。
 
@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | 字段 | 一句话说明 |
 |---|---|
 | `capturedAt` | 这次采样的时间（ISO 8601，带时区）。 |
-| `n` / `nSource` / `nBreakdown` | `n` 是当前 jam 数 N；`nSource` 是 `derived`（按进程算）或 `override`（`-N` 指定）；`nBreakdown` 记各项计数。 |
+| `n` / `nSource` / `nBreakdown` / `nWarning` | `n` 是当前 jam 数 N；`nSource` 是 `derived`（按进程算）或 `override`（`-N` 指定）；`nBreakdown` 记各项计数；`nWarning` 在 `n` 为 0 时提示用 `-N <jams>` 指定。 |
 | `commit` / `buildInfo` / `buildInfoError` / `repoCommit` | 这次跑的是哪个版本：commit、build-info、读不到 build-info 时的原因、仓库 commit。 |
 | `node` / `os` | 本机 Node 版本和操作系统版本。 |
 | `counts` | 各类进程的数量（`cmdWrappers`、`daemonCmdWrappers`、`mcpEntry`、`mcpBridge`、`mcpDaemon`、`ansMcpPaired` 等）。`daemonCmdWrappers` 是 `--daemon` 外面的 cmd 壳，算进 anysearch 总量但不计入 `n`。 |
@@ -70,7 +70,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\collect-mcp-processe
 | `capyMain` | Capy 主进程的 pid、启动时间和内存。 |
 | `nodeAll` | 全机 `node.exe` 的数量、工作集合计和私有内存合计（用来核对构成）。 |
 | `warnings` | 不影响快照的查询失败记录（比如查父进程 CIM 失败），正常是空数组。 |
-| `samples` / `median` / `min` / `max` / `sampleCount` / `samplesRequested` / `sampleErrors` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（`anysearch` 和 `counts` 关键数字的中位数、最小值和最大值，不含 `n`；里面的 `perJam` 统一除以第一次采样的 `n`）+ `sampleCount`（成功采样数）/ `samplesRequested`（请求采样数）/ `sampleErrors`（失败采样原因）/ `intervalMs`。 |
+| `samples` / `median` / `min` / `max` / `sampleCount` / `samplesRequested` / `sampleErrors` / `intervalMs` | 只有 `-Samples` 大于 1 才有：顶层是元数据 + `samples`（每次采样一个完整快照，字段同上）+ `median` / `min` / `max`（`anysearch` 和 `counts` 关键数字的中位数、最小值和最大值，不含 `n`；里面的 `perJam` 统一除以第一次采样的 `n`，`perJamN` 记这个 `n`）+ `sampleCount`（成功采样数）/ `samplesRequested`（请求采样数）/ `sampleErrors`（失败采样原因列表）/ `intervalMs`。成功样本数少于请求数时，`median`/`min`/`max` 只基于成功样本算。 |
 | `notes` | 口径备注：`n` 怎么算、`perJam` 怎么算、`process_records` 为什么不能当进程数等。 |
 
 ## 量的时候按什么口径（#1057 定的规矩）

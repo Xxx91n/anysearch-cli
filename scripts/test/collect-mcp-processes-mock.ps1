@@ -2,6 +2,8 @@ param([string]$Scenario, [string]$Extra = '')
 
 $global:FakeProcs = @()
 $global:FakeNetstat = @()
+$global:Scenario = $Scenario
+$global:MainQueryCount = 0
 
 function New-FakeProc([string]$Name, [int]$ProcId, [int]$ParentId, [string]$Cmd, [double]$WsMB, [double]$PrivMB) {
   return [pscustomobject]@{
@@ -22,6 +24,10 @@ function Get-CimInstance {
   }
   if ($ClassName -eq 'Win32_Process') {
     if ($Filter -match "Name='node.exe' OR Name='cmd.exe' OR Name='Capy.exe'") {
+      $global:MainQueryCount += 1
+      if ($global:Scenario -eq 'sample-failure' -and $global:MainQueryCount -ge 2) {
+        throw 'simulated CIM failure'
+      }
       return @($global:FakeProcs | Where-Object { $_.Name -in @('node.exe', 'cmd.exe', 'Capy.exe') })
     }
     if ($Filter -match '1mcp') {
@@ -31,13 +37,24 @@ function Get-CimInstance {
       $target = [int]$Matches[1]
       return @($global:FakeProcs | Where-Object { $_.ProcessId -eq $target })
     }
+    throw ('unexpected Win32_Process filter: ' + $Filter)
   }
-  return @()
+  throw ('unexpected CIM class: ' + $ClassName)
 }
 
 function netstat {
   param([Parameter(ValueFromRemainingArguments = $true)]$Rest)
   return @($global:FakeNetstat)
+}
+
+function Get-Process {
+  param([int]$Id, [string]$Name, $ErrorAction)
+  return $null
+}
+
+function Get-Command {
+  param([string]$Name, [string]$CommandType, $ErrorAction)
+  return $null
 }
 
 $capy = New-FakeProc 'Capy.exe' 1 0 '"C:\Capy\Capy.exe"' 200 250
@@ -166,10 +183,42 @@ switch ($Scenario) {
       'UDP    0.0.0.0:3001           *:*                                    1234'
     )
   }
+  'ports-url' {
+    $global:FakeProcs = @($capy)
+    $global:FakeNetstat = @(
+      'TCP    127.0.0.1:3001         0.0.0.0:0              LISTENING       1234',
+      'TCP    127.0.0.1:80           0.0.0.0:0              LISTENING       1234'
+    )
+  }
+  'sample-failure' {
+    $global:FakeProcs = @(
+      $capy,
+      (New-FakeProc 'cmd.exe' 100 1 $cmdLine 1 2.5),
+      (New-FakeProc 'node.exe' 101 100 $ansCjs 10 67)
+    )
+  }
   default { throw "unknown scenario: $Scenario" }
 }
 
-$target = Join-Path (Split-Path -Parent $PSScriptRoot) 'collect-mcp-processes.ps1'
-$argList = @('-Json')
-if ($Extra) { $argList += ($Extra -split ' ' | Where-Object { $_ -ne '' }) }
-& $target @argList
+$tempHome = $null
+if ($Scenario -eq 'ports-url') {
+  $tempHome = Join-Path ([System.IO.Path]::GetTempPath()) ('ans-measure-mock-' + [guid]::NewGuid().ToString('N'))
+  $mcpDir = Join-Path $tempHome '.ans\mcp'
+  New-Item -ItemType Directory -Path $mcpDir -Force | Out-Null
+  [System.IO.File]::WriteAllText((Join-Path $mcpDir 'default.json'), '{"url":"localhost:3001"}')
+  [System.IO.File]::WriteAllText((Join-Path $tempHome '.ans\server.json'), '{"url":"http://localhost:80"}')
+  $env:USERPROFILE = $tempHome
+  $env:HOME = $tempHome
+}
+
+$code = 0
+try {
+  $target = Join-Path (Split-Path -Parent $PSScriptRoot) 'collect-mcp-processes.ps1'
+  $argList = @('-Json')
+  if ($Extra) { $argList += ($Extra -split ' ' | Where-Object { $_ -ne '' }) }
+  & $target @argList
+  $code = $LASTEXITCODE
+} finally {
+  if ($tempHome) { Remove-Item -LiteralPath $tempHome -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit $code
