@@ -51,46 +51,46 @@ async function main(transport: McpTransport, port: number) {
 }
 
 async function entry(): Promise<void> {
-  const parsed = parseMcpArgs(process.argv.slice(2));
-  if (!parsed.ok) {
-    process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
-    process.exitCode = 2;
-    return;
-  }
-  const options = parsed.options;
-  if (options.help) {
-    process.stderr.write(MCP_USAGE);
-    process.exitCode = 0;
-    return;
-  }
-  if (options.bridge || options.daemon) {
-    // Reserved by the Phase 1 argument contract; the modes land in Phase 2.
-    const flag = options.bridge ? "--bridge" : "--daemon";
-    process.stderr.write("ans-mcp: " + flag + " is not available yet\n" + MCP_USAGE);
-    process.exitCode = 2;
-    return;
-  }
-
-  // Every way out ends the process record, then drains the store's native
-  // handles: `end()` writes through the registry connection, which the drain
-  // closes (the registry connection is itself tracked). `end()` is a synchronous
-  // SQLite UPDATE that a contended lock can delay up to busy_timeout (5s), so this
-  // order costs a slow exit when the DB is locked, but keeps the record from
-  // going missing. The sequence and the re-raise live in exit-drain.ts.
-  registerExitDrain({
-    getRecord: () => processRecord,
-    reRaise: (signal) => {
-      try {
-        process.kill(process.pid, signal);
-      } catch {
-        // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
-        // record is already ended; exit cleanly instead of reporting a failure.
-        process.exit(0);
-      }
-    },
-  });
-
   try {
+    // Every way out ends the process record, then drains the store's native
+    // handles: `end()` writes through the registry connection, which the drain
+    // closes (the registry connection is itself tracked). `end()` is a synchronous
+    // SQLite UPDATE that a contended lock can delay up to busy_timeout (5s), so this
+    // order costs a slow exit when the DB is locked, but keeps the record from
+    // going missing. The sequence and the re-raise live in exit-drain.ts.
+    registerExitDrain({
+      getRecord: () => processRecord,
+      reRaise: (signal) => {
+        try {
+          process.kill(process.pid, signal);
+        } catch {
+          // Re-raising SIGHUP throws ENOSYS on Windows (no default action). The
+          // record is already ended; exit cleanly instead of reporting a failure.
+          process.exit(0);
+        }
+      },
+    });
+
+    const parsed = parseMcpArgs(process.argv.slice(2));
+    if (!parsed.ok) {
+      process.stderr.write("ans-mcp: " + parsed.error + "\n" + MCP_USAGE);
+      process.exitCode = 2;
+      return;
+    }
+    const options = parsed.options;
+    if (options.help) {
+      process.stderr.write(MCP_USAGE);
+      process.exitCode = 0;
+      return;
+    }
+    if (options.bridge || options.daemon) {
+      // The bridge and daemon modes are not implemented yet.
+      const flag = options.bridge ? "--bridge" : "--daemon";
+      process.stderr.write("ans-mcp: " + flag + " is not available yet\n" + MCP_USAGE);
+      process.exitCode = 2;
+      return;
+    }
+
     await main(options.transport, options.port);
   } catch (e) {
     // Startup died: same sequence as the hooks, before the forced exit.

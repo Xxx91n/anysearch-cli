@@ -54,6 +54,7 @@ test("launcher and CLI parse config.env the same; only the launcher skips ANS_DO
   const env = { HOME: home, USERPROFILE: home };
   assert.equal(launcher.configEnvPath(env), ansConfigEnvPath(env));
   assert.deepEqual(launcher.readConfigEnv(env), readConfig(env));
+  assert.equal(resolveActiveDomain(env).name, "docs", "CRLF config.env still resolves the saved domain");
   assert.deepEqual(launcher.readConfigEnv(env), {
     ANS_DOMAIN: "docs",
     ANS_LLM_MODEL: "from-file",

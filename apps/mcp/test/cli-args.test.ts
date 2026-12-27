@@ -35,11 +35,13 @@ test("accepts both transports and valid port boundaries", () => {
   assert.equal(ok(["--port", "3001", "--port", "4000"]).port, 4000);
 });
 
-test("recognises help flags and lets help win over other arguments", () => {
+test("recognises help flags and still validates other arguments", () => {
   assert.equal(ok(["--help"]).help, true);
   assert.equal(ok(["-h"]).help, true);
-  assert.equal(ok(["--help", "--bogus"]).help, true);
-  assert.equal(ok(["--bridge", "--transport", "stdio", "--help"]).help, true);
+  assert.equal(ok(["--transport", "http", "--help"]).help, true);
+  fails(["--help", "--bogus"], /unknown argument: --bogus/);
+  fails(["--help", "--port", "99999"], /--port must be an integer between 1 and 65535/);
+  fails(["--bridge", "--transport", "stdio", "--help"], /--bridge cannot be combined/);
 });
 
 test("rejects invalid transport values", () => {
@@ -50,16 +52,18 @@ test("rejects invalid transport values", () => {
 });
 
 test("rejects invalid ports instead of falling back to 3001", () => {
-  fails(["--port"], /--port requires an integer/);
-  fails(["--port", "abc"], /--port requires an integer/);
-  fails(["--port", "0"], /between 1 and 65535/);
-  fails(["--port", "-1"], /--port requires an integer/);
-  fails(["--port", "65536"], /between 1 and 65535/);
-  fails(["--port", "1.5"], /--port requires an integer/);
-  fails(["--port", "+3001"], /--port requires an integer/);
-  fails(["--port", "3e3"], /--port requires an integer/);
-  fails(["--port", " 3001"], /--port requires an integer/);
-  fails(["--port", "--help"], /--port requires an integer/);
+  const invalid = /--port must be an integer between 1 and 65535/;
+  fails(["--port"], invalid);
+  fails(["--port", "abc"], invalid);
+  fails(["--port", "0"], invalid);
+  fails(["--port", "-1"], invalid);
+  fails(["--port", "65536"], invalid);
+  fails(["--port", "99999999999999999999"], invalid);
+  fails(["--port", "1.5"], invalid);
+  fails(["--port", "+3001"], invalid);
+  fails(["--port", "3e3"], invalid);
+  fails(["--port", " 3001"], invalid);
+  fails(["--port", "--help"], invalid);
 });
 
 test("rejects unknown flags and subcommands", () => {

@@ -308,10 +308,12 @@ test("ans mcp rejects invalid arguments with exit 2 and no process row", { timeo
   const env = sandboxEnv(home, dbPath);
   const cases: Array<[string[], RegExp]> = [
     [["mcp", "--transport", "grpc"], /invalid --transport value/],
-    [["mcp", "--port", "0"], /--port must be between 1 and 65535/],
-    [["mcp", "--port", "abc"], /--port requires an integer/],
+    [["mcp", "--port", "0"], /--port must be an integer between 1 and 65535/],
+    [["mcp", "--port", "abc"], /--port must be an integer between 1 and 65535/],
     [["mcp", "--bogus"], /unknown argument: --bogus/],
     [["mcp", "stop"], /unknown argument: stop/],
+    [["mcp", "--help", "--bogus"], /unknown argument: --bogus/],
+    [["mcp", "--port", "0", "--help"], /--port must be an integer between 1 and 65535/],
     [["mcp", "--version", "--bogus"], /unknown argument: --version/],
     [["mcp", "--installation", "--bogus"], /unknown argument: --installation/],
     [["mcp", "--bridge", "--transport", "http"], /--bridge cannot be combined/],

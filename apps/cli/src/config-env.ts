@@ -67,7 +67,9 @@ export function writeConfig(key: string, value: string, env: NodeJS.ProcessEnv =
 // (verify-observation.mjs scrubs ANS_DOMAIN="" to test env-less boot).
 // The `ans mcp` launcher route uses its own copy (bin/config-env.cjs) and
 // intentionally skips ANS_DOMAIN so a long-lived MCP bridge can follow later
-// `ans domain` switches; this CLI path keeps filling it for ordinary commands.
+// `ans domain` switches. Ordinary CLI commands are one-shot: they run in a
+// fresh process and read config.env at startup, so this path keeps filling
+// ANS_DOMAIN for compatibility.
 export function rehydrateConfigEnv(): void {
   // Writes into the live process env; a frozen HostEnv would throw on write.
   const env = process.env;

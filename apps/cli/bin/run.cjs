@@ -59,15 +59,16 @@ function handleProductQuery(root, role, arg) {
  *
  * Design: `ans mcp` is the MCP entry, not a CLI command — handling it here
  * avoids loading the CLI bundle and spawning a second Node process. Only a
- * lone --installation / --version is answered as a product query; any extra
- * argument goes through the MCP entry's own parser so unknown flags still fail
- * with exit 2.
+ * lone --installation / --version / -v is answered as a product query; any
+ * extra argument goes through the MCP entry's own parser so unknown flags still
+ * fail with exit 2.
  */
 async function startMcp(root, args) {
   if (args.length === 1 && handleProductQuery(root, "ans-mcp", args[0])) return;
   rehydrateConfigEnv(process.env);
   // One-shot process: the MCP entry reads process.argv.slice(2), so drop the
-  // `mcp` subcommand token before loading it.
+  // `mcp` subcommand token before loading it. This rewrites global argv for the
+  // rest of this process.
   process.argv.splice(2, 1);
   await import(pathToFileURL(resolve(root, targets["ans-mcp"])).href);
 }
