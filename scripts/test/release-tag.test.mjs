@@ -185,6 +185,11 @@ test("build metadata ties and non-strict values get neutral wording instead of a
   assert.doesNotMatch(unparsed, /make the root version exactly/);
   assert.doesNotMatch(unparsed, /keep the root version/);
   assert.doesNotMatch(unparsed, /set the root version to/);
+
+  const badTag = tagVersionProblem({ refName: "v1.2.3+build_1", rootVersion: "1.2.3" });
+  assert.match(badTag, /not both strict SemVer, so no direction applies/);
+  assert.match(badTag, /fix the root version and tag to the same strict SemVer version/);
+  assert.doesNotMatch(badTag, /make the root version exactly/);
 });
 
 test("a tag naming no version is a problem in every shape it can take", () => {
