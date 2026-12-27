@@ -528,11 +528,14 @@ function runReason(plan) {
 // The child's whole home is a fresh temp dir, so a test that writes to ~/.ans
 // without sandboxing its own run lands here instead of the operator's.
 //
-// Design: replace the child's whole home and drop every ANS_* — a test that
-// resolves the home itself is covered too, and an operator's own ANS_DB_PATH
-// or ANS_PI_SESSION_DIR cannot point a path back at the real user root;
-// redirecting only ~/.ans or keeping ANS_LLM_* for live lanes was rejected
-// because no test in the suite reads those keys from the runner.
+// Design: replace the child's whole home and drop every ANS_* except
+// ANS_MODEL_CACHE — a test that resolves the home itself is covered too, and
+// an operator's own ANS_DB_PATH or ANS_PI_SESSION_DIR cannot point a path back
+// at the real user root; redirecting only ~/.ans or keeping ANS_LLM_* for live
+// lanes was rejected because no test in the suite reads those keys from the
+// runner. ANS_MODEL_CACHE is the exception: summary-rebuild-mcp.test.ts's M5
+// needs an explicit model cache to run without downloading a model, so
+// dropping it would leave M5 skipped on every pre-push and --full run.
 //
 // The repository pointers go too, so a test that makes its own repo cannot
 // commit into the operator's checkout.
@@ -548,9 +551,10 @@ function makeTestHome() {
   const realHome = process.env.USERPROFILE || process.env.HOME || os.homedir();
   const env = gitEnv(process.env);
   // Windows env names are case-insensitive, so the filter is too: a lowercase
-  // ans_db_path still resolves as ANS_DB_PATH in the child.
+  // ans_db_path still resolves as ANS_DB_PATH in the child, and a lowercase
+  // ans_model_cache is kept as ANS_MODEL_CACHE.
   for (const key of Object.keys(env)) {
-    if (/^ans_/i.test(key)) delete env[key];
+    if (/^ans_/i.test(key) && !/^ans_model_cache$/i.test(key)) delete env[key];
   }
   const corepack = corepackHome(env, realHome);
   if (corepack) env.COREPACK_HOME = corepack;
